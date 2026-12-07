@@ -161,7 +161,7 @@ impl super::LinkArchives {
         recipe: &crate::tool_inputs::LinkRecipe,
         runtime: ContentHash,
     ) -> Result<(), AdmissionError> {
-        if !linux(&recipe.target) || self.0.is_empty() {
+        if !linux(&recipe.target) || !self.has_archives() {
             return Ok(());
         }
         let mut selected = None;

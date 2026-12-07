@@ -1,32 +1,36 @@
 //! Bounded admission of attested release recipes on a host's control socket.
 
-mod archives;
 mod bundle;
 mod closure;
-mod constants;
 mod dev_frames;
-pub use dev_frames::DevFrames;
-pub(crate) mod engine;
 pub use closure::{read_listed_recipe, read_stored_recipe};
+pub use dev_frames::DevFrames;
+pub(crate) use hirsel_code_admission::engine;
 #[cfg(test)]
 pub(crate) mod code_store;
 mod exchange;
 pub(crate) mod packed;
 mod prepared;
 use crate::installation::PreparedObjects;
+use hirsel_code_admission::{
+    BodySummary, VerifyCore, bind_module_constants, prepared::PreparedEvidence,
+};
+use prepared::HostInstallation;
 #[cfg(test)]
 use prepared::admit_local_with_verifier;
-use prepared::{HostInstallation, VerifyCore};
 pub use prepared::{admit_local, admit_local_installed, admit_local_serving};
 pub mod incident;
-pub mod limits;
+pub use hirsel_code_admission::limits;
 #[cfg(test)]
 mod operation_tags;
 mod reservation;
 mod types;
-pub use types::{AdmissionError, Limit, LimitContext};
-pub(crate) use types::{BodySource, SlotContract};
-use types::{BodySummary, bind_module_constants};
+pub(crate) use hirsel_code_admission::SlotContract;
+pub use hirsel_code_admission::{
+    AdmissionError, AdmissionLimits, BackendSemantics, EngineTag, Limit, LimitContext, ObjectKey,
+};
+use hirsel_code_admission::{charge_rows, check_hash, check_recipe_hash, decode_rows};
+pub(crate) use types::BodySource;
 mod verdict;
 pub(crate) use verdict::{AdmittedAnnex, AdmittedModule, AssemblyUnit, ExportClosure};
 pub use verdict::{RuntimeRelease, Verdicts};
@@ -36,86 +40,31 @@ mod wf_laws;
 pub use crate::code_store::ObjectKind;
 use crate::code_store::{CodeStore, Object};
 pub use bundle::{
-    AdmittedPublication, admit_bundle, admit_publication, export_bundle,
-    frame_limit as publication_bundle_limit, send_candidate,
+    admit_bundle, export_bundle, frame_limit as publication_bundle_limit, send_candidate,
 };
 pub use exchange::{ControlConnection, send_release, send_release_objects, send_release_until};
-use hirsel_pkg::publication_closure::ExactClosure;
 pub use reservation::AdmissionStore;
 
 use exchange::Exchange;
+#[cfg(test)]
+use hirsel_code_admission::listing::ListedObject;
+use hirsel_code_admission::listing::{Listing, listed_objects};
 use hirsel_core_ids::{CompilerIdentity, ContentHash};
+use hirsel_core_ir::Identity;
 use hirsel_core_ir::address::Group;
 use hirsel_core_ir::decode::Debit;
-pub use hirsel_core_ir::normal::EngineTag;
-use hirsel_core_ir::normal::{self, Annex, DecodedBody};
+use hirsel_core_ir::normal::{Annex, DecodedBody};
 use hirsel_core_ir::release_recipe::{Backend, ObjectRef, Recipe};
-use hirsel_core_ir::{FuncId, Identity};
+#[cfg(test)]
+use hirsel_core_ir::{FuncId, normal};
 use limits::{budget, deadline};
-use reservation::{ListedObject, Listing, Reservation};
-use std::collections::btree_map::Entry;
+use reservation::Reservation;
 use std::fs::OpenOptions;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+use std::time::Instant;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ObjectKey {
-    pub kind: ObjectKind,
-    pub hash: ContentHash,
-}
-
-/// Limits for one admission. The store separately owns the host-wide staging limit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AdmissionLimits {
-    pub recipe_bytes: usize,
-    pub closure_objects: usize,
-    pub object_bytes: u64,
-    pub decoded_bytes: usize,
-    pub members: usize,
-    pub edges: usize,
-    pub nesting: usize,
-    pub outstanding: usize,
-    /// Required for the socket exchange. Local verification has no deadline.
-    pub timeout: Option<Duration>,
-}
-
-/// The implementation table belongs to the engine installation, not the sender.
-pub trait BackendSemantics {
-    fn supports_target(&self, backend: Backend, target: &str) -> bool;
-    fn supports_builtin(&self, backend: Backend, identity: &Identity, version: u32) -> bool;
-    fn supports_tag(&self, backend: Backend, tag: EngineTag) -> bool;
-}
-
-/// The semantics implemented by this installation's two native engines.
-pub struct NativeSemantics;
-
-impl BackendSemantics for NativeSemantics {
-    fn supports_target(&self, backend: Backend, target: &str) -> bool {
-        match backend {
-            Backend::Cranelift => crate::Backend::Cranelift,
-            Backend::Llvm => crate::Backend::Llvm,
-        }
-        .supports_target(target)
-    }
-
-    fn supports_builtin(&self, backend: Backend, identity: &Identity, version: u32) -> bool {
-        match backend {
-            Backend::Cranelift | Backend::Llvm => {
-                identity.dictionaries.is_empty()
-                    && identity.closures.is_empty()
-                    && hirsel_core_ir::address::builtin_semantics_number(&identity.definition)
-                        == Some(version)
-            }
-        }
-    }
-
-    fn supports_tag(&self, backend: Backend, tag: EngineTag) -> bool {
-        match backend {
-            Backend::Cranelift | Backend::Llvm => tag.is_defined(),
-        }
-    }
-}
+pub use hirsel_code_admission::NativeSemantics;
 
 /// A checked recipe and the verified inputs to assembly.
 /// Decoded `Module` and `Annex` payloads are streamed and dropped during verification;
@@ -356,6 +305,24 @@ impl AdmissionStore {
     }
 }
 
+fn verify_archives(
+    root: ContentHash,
+    recipe: &Recipe,
+    budget: &Debit<'_>,
+    load: impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
+) -> Result<crate::foreign_archive::LinkArchives, AdmissionError> {
+    let inputs = hirsel_code_admission::verify_archives(
+        root,
+        recipe,
+        budget,
+        hirsel_code_admission_host::compile_recipe_module,
+        load,
+    )?;
+    Ok(crate::foreign_archive::LinkArchives::from_checked(
+        inputs, recipe,
+    ))
+}
+
 fn verify_release<const ASSEMBLY: bool>(
     root: ContentHash,
     recipe_bytes: Vec<u8>,
@@ -366,292 +333,41 @@ fn verify_release<const ASSEMBLY: bool>(
     verify_core: VerifyCore<'_>,
     prepared: Option<&PreparedObjects>,
     source: std::sync::Arc<BodySource>,
-    mut load: impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
+    load: impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
 ) -> Result<VerifiedRelease, AdmissionError> {
-    let inventory_memory = budget.scratch();
-    charge_rows::<(ObjectKey, bool)>(
-        &inventory_memory,
-        listing.len().saturating_add(1).saturating_mul(4),
-    )
-    .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::Recipe), Some(root)))?;
-    let root_key = ObjectKey {
-        kind: ObjectKind::Recipe,
-        hash: root,
-    };
-    let mut closure = ExactClosure::new(listing.keys().copied().chain([root_key]));
-    closure.require(root_key);
-    let mut frames = match &verify_core {
-        VerifyCore::Dev { frames, reread, .. } => dev_frames::Frames::new(Some(frames), *reread),
-        _ => dev_frames::Frames::new(None, false),
-    };
-    let groups_phase = crate::meter::trace::span("admission groups");
-    let loose_groups = decode_rows(&recipe.groups, budget, |object, budget| {
-        frames
-            .group(object, budget, || {
-                let raw_scratch = budget.scratch();
-                load(ObjectKind::Group, object, &raw_scratch)
-            })
-            .map_err(|e| {
-                e.with_limit_context(Some(root), Some(ObjectKind::Group), Some(object.hash))
-            })
-    })
-    .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::Group), None))?;
-    let (groups, group_hashes, group_is_loose) =
-        packed::merge_groups(root, &recipe, loose_groups, budget)?;
-    drop(groups_phase);
-    let decode = crate::meter::trace::span("admission stream-verify bodies and contracts");
-    let trusted = match verify_core {
-        VerifyCore::Admission | VerifyCore::Dev { .. } => prepared,
-        #[cfg(test)]
-        VerifyCore::Strict => None,
-    };
-    let mut first_engine_err: Option<AdmissionError> = None;
-    let mut first_wf_err: Option<AdmissionError> = None;
-    let mut entry_candidate: Option<(usize, DecodedBody, std::sync::Arc<Annex>)> = None;
-    let mut bodies = packed::stream_verify_bodies(
+    let (checked, link_archives) = hirsel_code_admission::verify_release(
         root,
         &recipe,
-        &mut frames,
+        listing.keys().copied(),
         budget,
         semantics,
-        &verify_core,
-        trusted,
-        prepared,
-        &mut first_engine_err,
-        &mut first_wf_err,
-        &mut entry_candidate,
-        &mut load,
-    )?;
-    drop(decode);
-    let bindings = crate::meter::trace::span("admission check bindings");
-    archives::check_foreign_archive_bindings(&recipe, &budget.scratch(), &mut closure)
-        .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::ForeignArchive), None))?;
-    let entry_ref = entry_candidate
-        .as_ref()
-        .map(|(idx, decoded, annex)| (*idx, decoded, annex.as_ref()));
-    let mut pack_cache: packed::PackCache<'_> = None;
-    let export_groups = closure::check_bindings(
-        &recipe,
-        &groups,
-        &group_hashes,
-        &group_is_loose,
-        &bodies,
-        semantics,
-        budget,
-        &mut closure,
-        trusted,
-        entry_ref,
-        first_engine_err,
-        &mut |body_idx, scratch| {
-            frames.binding_body(&recipe.bodies[body_idx], scratch, || {
-                packed::decode_body_for(
-                    root,
-                    &recipe,
-                    body_idx,
-                    budget,
-                    scratch,
-                    &mut pack_cache,
-                    &mut load,
-                )
-            })
-        },
-    )
-    .map_err(|e| e.with_limit_context(Some(root), None, None))?;
-    let values = decode_rows(&recipe.values, budget, |object, budget| {
-        frames
-            .value(object, budget, || {
-                let raw_scratch = budget.scratch();
-                load(ObjectKind::Value, object, &raw_scratch)
-            })
-            .map_err(|e| {
-                e.with_limit_context(Some(root), Some(ObjectKind::Value), Some(object.hash))
-            })
-    })
-    .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::Value), None))?;
-    constants::bind_constant_slots(
-        root,
-        &recipe,
-        &groups,
-        &mut bodies,
-        values,
-        budget,
-        &mut closure,
-        &verify_core,
-        prepared,
-        &mut first_wf_err,
-        &mut entry_candidate,
-        &mut frames,
-        &mut |body_idx, scratch| {
-            packed::decode_body_for(
-                root,
-                &recipe,
-                body_idx,
-                budget,
-                scratch,
-                &mut pack_cache,
-                &mut load,
-            )
+        verify_core,
+        prepared.map(|objects| PreparedEvidence(&objects.libraries)),
+        load,
+        |budget, load| {
+            if ASSEMBLY {
+                verify_archives(root, &recipe, budget, load)
+            } else {
+                Ok(crate::foreign_archive::LinkArchives::default())
+            }
         },
     )?;
-    drop(pack_cache);
-    if let Some(extra) = closure.extra() {
-        return Err(AdmissionError::Extra(extra.hash));
-    }
-    drop((closure, inventory_memory));
-    drop(bindings);
-    if let Some(err) = first_wf_err {
-        return Err(err);
-    }
-    let link_archives = if ASSEMBLY {
-        archives::verify_archives(root, &recipe, budget, load)?
-    } else {
-        crate::foreign_archive::LinkArchives::default()
-    };
-    budget
-        .check()
-        .map_err(|e| AdmissionError::from(e).with_limit_context(Some(root), None, None))?;
-    let next = frames.next.capped();
-    if let VerifyCore::Dev { frames: prior, .. } = verify_core {
-        *prior = next;
-    }
-    let (entry_idx, entry_decoded, entry_annex) =
-        entry_candidate.expect("checked Serve entry carries startup parameters");
     if let Some(probe) = crate::assembly_memory::Probe::enabled() {
-        probe.sample("admission", 0, recipe.bodies[entry_idx].body.len);
+        probe.sample("admission", 0, recipe.bodies[checked.entry_idx].body.len);
     }
     Ok(VerifiedRelease {
         root,
         recipe_bytes,
         recipe,
-        groups,
-        group_hashes,
-        bodies,
-        serve_entry: (entry_decoded, entry_annex),
+        groups: checked.groups,
+        group_hashes: checked.group_hashes,
+        bodies: checked.bodies,
+        serve_entry: checked.serve_entry,
         source,
-        export_groups: export_groups.exports,
-        place_groups: export_groups.place,
+        export_groups: checked.export_groups,
+        place_groups: checked.place_groups,
         link_archives,
     })
-}
-
-fn require_object(
-    closure: &mut ExactClosure<ObjectKey>,
-    kind: ObjectKind,
-    hash: ContentHash,
-) -> Result<bool, AdmissionError> {
-    closure
-        .require(ObjectKey { kind, hash })
-        .ok_or(AdmissionError::Missing(hash))
-}
-
-fn listed_objects(
-    root: ContentHash,
-    recipe: &Recipe,
-    limits: &AdmissionLimits,
-    budget: &Debit<'_>,
-) -> Result<Listing, AdmissionError> {
-    let loose_bodies = recipe.bodies.iter().filter(|b| b.pack.is_none()).count();
-    let raw_count = loose_bodies
-        .checked_mul(2)
-        .and_then(|n| n.checked_add(recipe.groups.len()))
-        .and_then(|n| n.checked_add(recipe.packs.len()))
-        .and_then(|n| n.checked_add(recipe.values.len()))
-        .and_then(|n| n.checked_add(recipe.foreign_archives.len()));
-    let count = raw_count
-        .filter(|&n| n <= limits.closure_objects)
-        .ok_or_else(|| {
-            AdmissionError::limit_with(
-                Limit::ClosureObjects,
-                LimitContext {
-                    recipe: Some(root),
-                    object_kind: Some(ObjectKind::Recipe),
-                    hash: Some(root),
-                    used: Some(raw_count.map_or(u64::MAX, |n| n as u64)),
-                    limit: Some(limits.closure_objects as u64),
-                },
-            )
-        })?;
-    if recipe.total_groups() > limits.members {
-        return Err(AdmissionError::limit_with(
-            Limit::Members,
-            LimitContext {
-                recipe: Some(root),
-                object_kind: Some(ObjectKind::Recipe),
-                hash: Some(root),
-                used: Some(recipe.total_groups() as u64),
-                limit: Some(limits.members as u64),
-            },
-        ));
-    }
-    charge_rows::<(ObjectKey, ListedObject)>(budget, count.saturating_mul(4))
-        .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::Recipe), Some(root)))?;
-    let mut objects = Listing::new();
-    let mut total = 0_u64;
-    let rows = recipe
-        .groups
-        .iter()
-        .map(|object| (ObjectKind::Group, object))
-        .chain(recipe.packs.iter().map(|object| (ObjectKind::Body, object)))
-        .chain(
-            recipe
-                .bodies
-                .iter()
-                .filter(|row| row.pack.is_none())
-                .flat_map(|row| {
-                    [
-                        (ObjectKind::Body, &row.body),
-                        (ObjectKind::Annex, &row.annex),
-                    ]
-                }),
-        )
-        .chain(
-            recipe
-                .values
-                .iter()
-                .map(|object| (ObjectKind::Value, object)),
-        )
-        .chain(
-            recipe
-                .foreign_archives
-                .iter()
-                .map(|object| (ObjectKind::ForeignArchive, object)),
-        );
-    for (kind, row) in rows {
-        budget.check().map_err(|e| {
-            AdmissionError::from(e).with_limit_context(Some(root), Some(kind), Some(row.hash))
-        })?;
-        let key = ObjectKey {
-            kind,
-            hash: row.hash,
-        };
-        match objects.entry(key) {
-            Entry::Occupied(entry) if entry.get().len != row.len => {
-                return Err(AdmissionError::Malformed(
-                    "inconsistent lengths for an annex",
-                ));
-            }
-            Entry::Occupied(_) => {}
-            Entry::Vacant(entry) => {
-                let next = total.checked_add(row.len);
-                total = next
-                    .filter(|&total| total <= limits.object_bytes)
-                    .ok_or_else(|| {
-                        AdmissionError::limit_with(
-                            Limit::ObjectBytes,
-                            LimitContext {
-                                recipe: Some(root),
-                                object_kind: Some(kind),
-                                hash: Some(row.hash),
-                                used: Some(next.unwrap_or(u64::MAX)),
-                                limit: Some(limits.object_bytes),
-                            },
-                        )
-                    })?;
-                entry.insert(ListedObject::new(row.len));
-            }
-        }
-    }
-    Ok(objects)
 }
 
 fn transfer(
@@ -711,20 +427,6 @@ fn transfer(
         .check()
         .map_err(|e| AdmissionError::from(e).with_limit_context(Some(root), None, None))?;
     Ok(())
-}
-
-fn decode_rows<T, U>(
-    rows: &[T],
-    budget: &Debit<'_>,
-    mut decode: impl FnMut(&T, &Debit<'_>) -> Result<U, AdmissionError>,
-) -> Result<Vec<U>, AdmissionError> {
-    charge_rows::<U>(budget, rows.len())?;
-    let mut decoded = Vec::with_capacity(rows.len());
-    for row in rows {
-        budget.check()?;
-        decoded.push(decode(row, budget)?);
-    }
-    Ok(decoded)
 }
 
 fn read_recipe(
@@ -840,38 +542,4 @@ fn read_verified(
         AdmissionError::from(e).with_limit_context(None, Some(kind), Some(object.hash))
     })?;
     Ok(bytes)
-}
-
-fn check_recipe_hash(bytes: &[u8], root: ContentHash) -> Result<(), AdmissionError> {
-    if Recipe::obsolete_root(bytes, root) {
-        return Err(AdmissionError::Unsupported("code frame version"));
-    }
-    check_hash(Recipe::hash(bytes), root)
-}
-
-fn check_hash(actual: ContentHash, expected: ContentHash) -> Result<(), AdmissionError> {
-    if actual != expected {
-        return Err(AdmissionError::Hash(expected));
-    }
-    Ok(())
-}
-
-fn charge_map<K, V>(budget: &Debit<'_>, count: usize) -> Result<(), AdmissionError> {
-    // Bound hash-table growth and its control bytes as well as the entries.
-    charge_rows::<(K, V, u8)>(budget, count.saturating_mul(4))
-}
-
-fn charge_rows<T>(budget: &Debit<'_>, count: usize) -> Result<(), AdmissionError> {
-    let size = count.checked_mul(size_of::<T>()).ok_or_else(|| {
-        AdmissionError::limit_with(
-            Limit::DecodeBytes,
-            LimitContext {
-                used: Some(u64::MAX),
-                limit: Some(budget.limit_bytes() as u64),
-                ..LimitContext::default()
-            },
-        )
-    })?;
-    budget.charge_bytes(size)?;
-    Ok(())
 }

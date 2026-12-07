@@ -13,7 +13,12 @@ doctest = false
 
 [dependencies]
 hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
-hirsel-core-driver = { path = "../hirsel-core-driver" }
+hirsel-code-admission = { path = "../hirsel-code-admission" }
+hirsel-code-admission-host = { path = "../hirsel-code-admission-host" }
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+hirsel-core-layout = { path = "../hirsel-core-layout" }
+hirsel-pkg = { path = "../hirsel-pkg" }
+hirsel-rt-host = { path = "../hirsel-rt-host" }
 hirsel-core-rt = { path = "../hirsel-core-rt" }
 hirsel-guard = { path = "../hirsel-guard" }
 libc = { version = "0.2", default-features = false }

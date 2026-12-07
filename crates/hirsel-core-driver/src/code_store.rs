@@ -10,10 +10,8 @@
 
 use crate::store::{hpack, packs};
 use hirsel_core_ids::ContentHash;
-use hirsel_core_ids::sha256::Sha256Writer;
 use hirsel_core_ir::release_recipe::ObjectRef;
 use hirsel_host_tools::{durable_publish_new, sync_dir};
-use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions, Permissions},
     io::{self, Read, Write},
@@ -41,84 +39,16 @@ pub(crate) fn release_resident_packs() {
 /// A launcher publish writes its recipe here until the compiling process exits.
 pub const PUBLISH_RECIPE_STAGE: &str = "HIRSEL_PUBLISH_RECIPE_STAGE";
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum ObjectKind {
-    Body,
-    Annex,
-    Group,
-    Recipe,
-    ForeignArchive,
-    /// A computed constant's value (PROG-10).
-    Value,
-}
+pub use hirsel_code_admission::ObjectKind;
 
-impl ObjectKind {
-    fn directory(self) -> &'static str {
-        match self {
-            Self::Body => "bodies",
-            Self::Annex => "annexes",
-            Self::Group => "groups",
-            Self::Recipe => "recipes",
-            Self::ForeignArchive => "archives",
-            Self::Value => "values",
-        }
-    }
-
-    /// The kind's code in a pack row.
-    pub fn code(self) -> u8 {
-        match self {
-            Self::Body => 0,
-            Self::Annex => 1,
-            Self::Group => 2,
-            Self::Recipe => 3,
-            Self::ForeignArchive => 4,
-            Self::Value => 5,
-        }
-    }
-
-    pub(crate) fn from_code(code: u8) -> Option<Self> {
-        Some(match code {
-            0 => Self::Body,
-            1 => Self::Annex,
-            2 => Self::Group,
-            3 => Self::Recipe,
-            4 => Self::ForeignArchive,
-            5 => Self::Value,
-            _ => return None,
-        })
-    }
-
-    fn domain(self) -> Option<&'static str> {
-        Some(match self {
-            Self::Body => hirsel_core_ir::normal::BODY_HASH_DOMAIN,
-            Self::Annex => hirsel_core_ir::normal::ANNEX_HASH_DOMAIN,
-            Self::Group => hirsel_core_ir::address::GROUP_HASH_DOMAIN,
-            Self::Recipe => hirsel_core_ir::release_recipe::HASH_DOMAIN,
-            Self::Value => hirsel_core_ir::static_data::VALUE_OBJECT_DOMAIN,
-            Self::ForeignArchive => return None,
-        })
-    }
-
-    pub fn hash(self, bytes: &[u8]) -> ContentHash {
-        match self.domain() {
-            Some(domain) => ContentHash::of_parts(domain, [bytes]),
-            None => ContentHash(Sha256::digest(bytes).into()),
-        }
-    }
-
-    pub(crate) fn hash_stream(
-        self,
-        length: u64,
-        emit: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-    ) -> io::Result<ContentHash> {
-        match self.domain() {
-            Some(domain) => ContentHash::of_stream(domain, length, emit),
-            None => {
-                let mut hash = Sha256Writer::default();
-                emit(&mut hash)?;
-                Ok(ContentHash(hash.finish()))
-            }
-        }
+fn directory(kind: ObjectKind) -> &'static str {
+    match kind {
+        ObjectKind::Body => "bodies",
+        ObjectKind::Annex => "annexes",
+        ObjectKind::Group => "groups",
+        ObjectKind::Recipe => "recipes",
+        ObjectKind::ForeignArchive => "archives",
+        ObjectKind::Value => "values",
     }
 }
 
@@ -267,7 +197,7 @@ impl CodeStore {
     /// A loose object's path.
     pub fn path(&self, kind: ObjectKind, hash: ContentHash) -> PathBuf {
         self.root
-            .join(kind.directory())
+            .join(directory(kind))
             .join(crate::native::selection(hash))
     }
 
@@ -387,7 +317,7 @@ impl CodeStore {
             ObjectKind::ForeignArchive,
             ObjectKind::Value,
         ] {
-            let directory = self.root.join(kind.directory());
+            let directory = self.root.join(directory(kind));
             let fence = match File::open(&directory) {
                 Ok(file) => file,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,

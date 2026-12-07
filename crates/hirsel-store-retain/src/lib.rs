@@ -2,7 +2,9 @@
 //! Store adapter and its layout. The compiler has no dependency on this link.
 #![no_main]
 
-use hirsel_core_driver::store_retain::Layout;
+use hirsel_code_admission::publication::layout::Layout;
+mod host;
+mod receiver;
 use hirsel_rt_kernel::Context;
 use std::ffi::{CStr, c_char};
 
@@ -45,7 +47,7 @@ unsafe extern "C" fn main(argc: i32, argv: *const *const c_char) -> i32 {
     unsafe {
         // sigpipe-no-rust-startup: this C `main` skips Rust startup, which would ignore SIGPIPE.
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
-        hirsel_core_driver::store_retain::run(
+        receiver::run(
             &args,
             hirsel_store_retain_adapter,
             &hirsel_store_retain_layout,

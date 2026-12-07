@@ -33,59 +33,8 @@ impl HostInstallation<'_> {
             &recipe.prepared,
             budget,
         )?;
-        let mut used = vec![false; libraries.library_count()];
-        for body in &recipe.bodies {
-            budget.check()?;
-            for (idx, flag) in used.iter_mut().enumerate() {
-                if !*flag && libraries.library_covers(idx, body) {
-                    *flag = true;
-                }
-            }
-            if used.iter().all(|&flag| flag) {
-                return Ok(Some(libraries));
-            }
-        }
-        Err(AdmissionError::Binding("unused prepared library"))
-    }
-}
-
-pub(super) enum VerifyCore<'a> {
-    Dev {
-        frames: &'a mut DevFrames,
-        reread: bool,
-        /// Hold each pack the request reads until the Place reply (`BodySource::hold_request`).
-        hold: bool,
-    },
-    Admission,
-    #[cfg(test)]
-    Strict,
-}
-
-impl VerifyCore<'_> {
-    pub(super) fn check(
-        &self,
-        code: &hirsel_core_ir::release_recipe::BodyRef,
-        body: &DecodedBody,
-        prepared: Option<&PreparedObjects>,
-        budget: &Debit<'_>,
-    ) -> Result<(), AdmissionError> {
-        match self {
-            Self::Admission | Self::Dev { .. }
-                if body.constant_slots.is_empty()
-                    && prepared.is_some_and(|library| library.covers(code)) =>
-            {
-                Ok(())
-            }
-            Self::Admission | Self::Dev { .. } => Ok(hirsel_core_ir::wf::metering_with_budget(
-                &body.module,
-                budget,
-            )?),
-            #[cfg(test)]
-            Self::Strict => Ok(hirsel_core_ir::wf::metering_strict_with_budget(
-                &body.module,
-                budget,
-            )?),
-        }
+        hirsel_code_admission::prepared::check_used(recipe, &libraries.libraries, budget)?;
+        Ok(Some(libraries))
     }
 }
 

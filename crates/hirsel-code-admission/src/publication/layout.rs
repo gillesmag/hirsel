@@ -28,7 +28,7 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub(crate) fn words(self) -> [u64; 22] {
+    pub fn words(self) -> [u64; 22] {
         let Self {
             root_limit,
             argument_size,

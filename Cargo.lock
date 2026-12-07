@@ -1190,6 +1190,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-code-admission"
+version = "0.2.0-pre"
+dependencies = [
+ "hirsel-core-ids",
+ "hirsel-core-ir",
+ "hirsel-core-layout",
+ "hirsel-guard",
+ "hirsel-host-tools",
+ "hirsel-meter",
+ "hirsel-native-link",
+ "hirsel-pkg",
+ "hirsel-zstd",
+ "object 0.40.0",
+ "serde",
+ "sha2 0.11.1",
+]
+
+[[package]]
+name = "hirsel-code-admission-host"
+version = "0.1.0"
+dependencies = [
+ "hirsel-code-admission",
+ "hirsel-core-contained",
+ "hirsel-core-ids",
+ "hirsel-core-ir",
+ "hirsel-core-layout",
+ "hirsel-guard",
+ "hirsel-host-tools",
+ "hirsel-pkg",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "hirsel-compiler"
 version = "0.1.0"
 dependencies = [
@@ -1295,6 +1330,8 @@ dependencies = [
  "cranelift-object",
  "gimli",
  "hirsel-bundled",
+ "hirsel-code-admission",
+ "hirsel-code-admission-host",
  "hirsel-compiler",
  "hirsel-compiler-id",
  "hirsel-config-schema",
@@ -2060,9 +2097,14 @@ dependencies = [
 name = "hirsel-store-retain"
 version = "0.1.0"
 dependencies = [
- "hirsel-core-driver",
+ "hirsel-code-admission",
+ "hirsel-code-admission-host",
+ "hirsel-core-ids",
+ "hirsel-core-layout",
  "hirsel-core-rt",
  "hirsel-guard",
+ "hirsel-pkg",
+ "hirsel-rt-host",
  "hirsel-rt-kernel",
  "libc",
 ]

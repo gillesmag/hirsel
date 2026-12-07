@@ -1,9 +1,9 @@
+use crate::AdmissionLimits;
 use crate::ContentHash;
-use crate::code_admission::AdmissionLimits;
 use hirsel_core_ids::CompilerIdentity;
 use hirsel_pkg::publication_closure::Key;
 
-pub(crate) struct Request {
+pub struct Request {
     /// The owner's compiler, which prepared any installed library the root names.
     pub compiler: CompilerIdentity,
     pub root: Key,
@@ -37,7 +37,7 @@ pub fn arguments(
 }
 
 impl Request {
-    pub(crate) fn parse(args: &[&str]) -> Option<Self> {
+    pub fn parse(args: &[&str]) -> Option<Self> {
         let [
             compiler,
             checker,

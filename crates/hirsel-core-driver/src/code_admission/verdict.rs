@@ -520,7 +520,7 @@ impl AdmissionStore {
                             return Err(AdmissionError::Unsupported("engine operation tag"));
                         }
                     }
-                    let link_archives = archives::verify_archives(root, &recipe, held, load)?;
+                    let link_archives = verify_archives(root, &recipe, held, load)?;
                     RuntimeRelease {
                         closure: pass,
                         recipe_bytes,

@@ -1,10 +1,10 @@
 //! Constant-slot binding (PROG-10): every constant slot of an admitted
 //! closure binds to a value object whose claim, type and hash agree.
 
-use super::prepared::VerifyCore;
+use super::VerifyCore;
 use super::types::{BodySummary, bind_module_constants};
 use super::{AdmissionError, ObjectKey, ObjectKind, dev_frames, require_object};
-use crate::installation::PreparedObjects;
+use crate::prepared::PreparedEvidence;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::address::Group;
 use hirsel_core_ir::decode::Debit;
@@ -26,7 +26,7 @@ pub(super) fn bind_constant_slots(
     budget: &Debit<'_>,
     closure: &mut ExactClosure<ObjectKey>,
     verify_core: &VerifyCore<'_>,
-    prepared: Option<&PreparedObjects>,
+    prepared: Option<PreparedEvidence<'_>>,
     first_wf_err: &mut Option<AdmissionError>,
     entry_candidate: &mut Option<(usize, DecodedBody, std::sync::Arc<Annex>)>,
     frames: &mut dev_frames::Frames<'_>,
@@ -87,7 +87,7 @@ pub(super) fn bind_constant_slots(
         if let Some(fact) = &fact
             && frames.bound_before(fact)
         {
-            crate::meter::trace::count("admission constant pairs replayed", 1);
+            hirsel_meter::trace::count("admission constant pairs replayed", 1);
             for (_, object) in &fact.1 {
                 require_object(closure, ObjectKind::Value, *object)?;
             }

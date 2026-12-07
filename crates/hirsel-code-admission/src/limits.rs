@@ -20,7 +20,7 @@ pub fn local_admission_limits() -> AdmissionLimits {
 
 /// The budget for re-reading code this host already holds, bounded by the admitting
 /// envelope's stated `decoded_bytes` and decoder nesting rather than current settings.
-pub(crate) fn listed_budget(decoded_bytes: u64) -> DecodeBudget {
+pub fn listed_budget(decoded_bytes: u64) -> DecodeBudget {
     budget(
         &AdmissionLimits {
             decoded_bytes: usize::try_from(decoded_bytes).unwrap_or(usize::MAX),
@@ -33,7 +33,7 @@ pub(crate) fn listed_budget(decoded_bytes: u64) -> DecodeBudget {
 /// The budget for re-reading code this host already holds. The admission envelope
 /// governs only new admissions (launch.md), so a re-read is bounded by the decoder
 /// nesting, each object's listed length and the process allowance.
-pub(crate) fn local_budget() -> DecodeBudget {
+pub fn local_budget() -> DecodeBudget {
     budget(&local_admission_limits(), None)
 }
 
@@ -56,14 +56,14 @@ pub fn control_limits() -> AdmissionLimits {
     }
 }
 
-pub(super) fn deadline(limits: &AdmissionLimits) -> Result<Instant, AdmissionError> {
+pub fn deadline(limits: &AdmissionLimits) -> Result<Instant, AdmissionError> {
     limits
         .timeout
         .and_then(|timeout| Instant::now().checked_add(timeout))
         .ok_or_else(|| AdmissionError::limit(Limit::Deadline))
 }
 
-pub(super) fn budget(limits: &AdmissionLimits, deadline: Option<Instant>) -> DecodeBudget {
+pub fn budget(limits: &AdmissionLimits, deadline: Option<Instant>) -> DecodeBudget {
     DecodeBudget::new(DecodeLimits {
         bytes: limits.decoded_bytes,
         members: limits.members,

@@ -1,0 +1,21 @@
+[package]
+name = "hirsel-code-admission"
+version = "0.2.0-pre"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hirsel-host-tools = { path = "../hirsel-host-tools" }
+hirsel-native-link = { path = "../hirsel-native-link" }
+object = { version = "=0.40.0", default-features = false, features = ["archive", "elf", "macho", "names", "read_core", "std"] }
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+hirsel-core-ir = { path = "../hirsel-core-ir" }
+hirsel-core-layout = { path = "../hirsel-core-layout" }
+hirsel-guard = { path = "../hirsel-guard" }
+hirsel-meter = { path = "../hirsel-meter" }
+hirsel-pkg = { path = "../hirsel-pkg" }
+hirsel-zstd = { path = "../hirsel-zstd" }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"

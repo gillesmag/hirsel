@@ -12,31 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use tempfile::TempDir;
 
-pub(super) struct ListedObject {
-    pub(super) len: u64,
-    present: bool,
-    installed: bool,
-    pub(super) received: bool,
-    pub(super) requested: bool,
-}
-
-impl ListedObject {
-    pub(super) fn new(len: u64) -> Self {
-        Self {
-            len,
-            present: false,
-            installed: false,
-            received: false,
-            requested: false,
-        }
-    }
-
-    pub(super) fn needed(&self) -> bool {
-        !self.present && !self.received && !self.installed
-    }
-}
-
-pub(super) type Listing = BTreeMap<ObjectKey, ListedObject>;
+use hirsel_code_admission::listing::Listing;
 
 /// The live reservations for a host-owned code store. The host must use this
 /// owner for collection, and keep the contents of published objects immutable.

@@ -1,6 +1,6 @@
 //! FFI-3 admission of an ELF archive member.
+use super::SymbolKind;
 use super::{Import, Member, Symbol};
-use crate::tool_inputs::system::SymbolKind;
 use hirsel_core_ir::decode::{Debit, DecodeResult};
 use hirsel_core_layout::Target;
 use object::read::elf::{ElfFile64, FileHeader, SectionHeader, Sym};

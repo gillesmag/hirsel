@@ -32,11 +32,11 @@ pub use crate::tool_inputs::MissingInstalledLinkInput;
 use crate::{CoreImage, Meter, PackageProduct};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ids::hirsel_version::HirselVersion;
-use hirsel_core_layout::{BuildTarget, Target};
+use hirsel_core_layout::Target;
 use hirsel_host_tools::compiler_executable;
 use hirsel_pkg::installed::running_version;
 use hirsel_pkg::installed::{REGISTRATION as FILE, registration_roots};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -48,83 +48,12 @@ mod prepared_laws;
 mod profiles;
 pub(crate) use prepared::{PreparedLibrary, PreparedObjects};
 
-const VERSION: u32 = 11;
 /// The installed compiler's name in its prefix.
 const EXECUTABLE: &str = "hirsel";
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Observation {
-    None,
-    Prof,
-    Observed,
-}
+pub use hirsel_code_admission_host::registration::{Flavour, Observation, check_runtime_slot};
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct Flavour {
-    pub observation: Observation,
-    pub record: bool,
-    pub embedded: bool,
-}
-
-impl Flavour {
-    pub const PLAIN: Self = Self {
-        observation: Observation::None,
-        record: false,
-        embedded: false,
-    };
-
-    pub const EMBEDDED: Self = Self {
-        embedded: true,
-        ..Self::PLAIN
-    };
-
-    pub const RECORDING: Self = Self {
-        record: true,
-        ..Self::PLAIN
-    };
-
-    pub const PROF: Self = Self {
-        observation: Observation::Prof,
-        record: false,
-        embedded: false,
-    };
-
-    pub const PROF_RECORDING: Self = Self {
-        record: true,
-        ..Self::PROF
-    };
-
-    pub const OBSERVED: Self = Self {
-        observation: Observation::Observed,
-        record: false,
-        embedded: false,
-    };
-
-    pub const OBSERVED_RECORDING: Self = Self {
-        record: true,
-        ..Self::OBSERVED
-    };
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-struct PreparedSelection {
-    directory: PathBuf,
-    image: ContentHash,
-    record: ContentHash,
-}
-
-#[derive(Default)]
-struct Registration {
-    prepared: BTreeMap<String, Vec<PreparedSelection>>,
-    products: BTreeMap<String, PathBuf>,
-    runtimes: BTreeMap<(Flavour, String), PathBuf>,
-    exec_helpers: BTreeMap<String, PathBuf>,
-    /// Each linked target's recipe, relative to the root.
-    links: BTreeMap<String, PathBuf>,
-}
-
-mod registration;
+use hirsel_code_admission_host::registration::{PreparedSelection, Registration};
 
 /// The registration files searched relative to the physical compiler executable.
 pub fn registration_paths(executable: &Path) -> impl Iterator<Item = PathBuf> {
@@ -151,16 +80,8 @@ impl Installed {
         }))
     }
     pub fn discover(executable: &Path) -> io::Result<Option<Self>> {
-        hirsel_host_tools::require_named_compiler(executable)?;
-        let directory = executable
-            .parent()
-            .ok_or_else(|| io::Error::other("compiler has no installation directory"))?;
-        for root in registration_roots(directory) {
-            if let Some(installed) = Self::at(root)? {
-                return Ok(Some(installed));
-            }
-        }
-        Ok(None)
+        Ok(Registration::discover(executable)?
+            .map(|(root, registration)| Self { root, registration }))
     }
     /// An installed helper program under `libexec/hirsel`.
     pub fn libexec(&self, name: &str) -> PathBuf {
@@ -538,27 +459,6 @@ pub fn archive_defines_symbol(bytes: &[u8], symbol: &[u8]) -> bool {
         at = data_end + (size & 1);
     }
     false
-}
-
-/// Check whether the distribution provides this runtime slot for the target.
-pub fn check_runtime_slot(target: &str, flavour: Flavour) -> io::Result<()> {
-    let target = Target::from_triple(target)
-        .ok_or_else(|| io::Error::other("unsupported installed runtime target"))?;
-    let embed_only = match target {
-        Target::X86_64Linux | Target::Aarch64Linux | Target::Aarch64Darwin => false,
-        Target::Aarch64Ios | Target::Aarch64IosSim => true,
-    };
-    if embed_only && !flavour.embedded {
-        return Err(io::Error::other(
-            "iOS targets have only an embed runtime slot",
-        ));
-    }
-    if flavour.embedded && flavour != Flavour::EMBEDDED {
-        return Err(io::Error::other(
-            "the embed runtime slot has no recording or observation flavour",
-        ));
-    }
-    Ok(())
 }
 
 fn read_runtime(path: &Path, target: &str, flavour: Flavour) -> io::Result<Vec<u8>> {

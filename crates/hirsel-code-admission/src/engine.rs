@@ -3,7 +3,7 @@ use super::*;
 use hirsel_core_ir::{Module, RtOp, Wait, normal};
 
 #[derive(Clone, Copy)]
-pub(crate) enum Requirement {
+pub enum Requirement {
     Tag(EngineTag),
     CurrentByteGrant,
     StartupGetter,
@@ -11,7 +11,7 @@ pub(crate) enum Requirement {
     NoReturnableSymbol,
 }
 
-pub(crate) fn visit(
+pub fn visit(
     module: &Module,
     mut require: impl FnMut(Requirement) -> Result<(), AdmissionError>,
 ) -> Result<(), AdmissionError> {
@@ -67,7 +67,7 @@ pub(crate) fn visit(
 
 // Five one-byte tag families and the authority and returnability requirements.
 // Pad the directory row to preserve alignment of the following u32 group table.
-pub(crate) const ROW: usize = 164;
+pub const ROW: usize = 164;
 
 impl Requirement {
     fn code(self) -> u16 {
@@ -106,7 +106,7 @@ impl Requirement {
         })
     }
 
-    pub(crate) fn insert(self, row: &mut [u8; ROW]) {
+    pub fn insert(self, row: &mut [u8; ROW]) {
         let n = usize::from(self.code());
         row[n / 8] |= 1 << (n % 8);
     }

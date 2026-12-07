@@ -1,9 +1,9 @@
 //! Project each verified export onto the groups retained by its executable image.
 use super::*;
 
-pub(in crate::code_admission) struct CheckedGroups {
-    pub(in crate::code_admission) exports: Vec<Vec<usize>>,
-    pub(in crate::code_admission) place: Option<Vec<usize>>,
+pub(crate) struct CheckedGroups {
+    pub(crate) exports: Vec<Vec<usize>>,
+    pub(crate) place: Option<Vec<usize>>,
 }
 
 pub(super) fn export_groups(
@@ -11,7 +11,7 @@ pub(super) fn export_groups(
     secondary: &[(usize, usize)],
     out: &[Vec<usize>],
     group_hashes: &[ContentHash],
-    prepared: Option<&super::super::PreparedObjects>,
+    prepared: Option<super::super::PreparedEvidence<'_>>,
     retained: &Debit<'_>,
 ) -> Result<Vec<Vec<usize>>, AdmissionError> {
     let budget = retained.scratch();

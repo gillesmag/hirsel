@@ -4,8 +4,9 @@ use std::os::unix::fs::PermissionsExt;
 #[test]
 fn sealed_foreign_archives_check_pin_object_features_and_abi() {
     use crate::code_store::ObjectKind;
-    use crate::foreign_archive::{
-        ArchiveOrigin, LinkArchives, SealedArchive, check_distinct_definitions,
+    use crate::foreign_archive::{ForeignDefinitions, LinkArchives};
+    use hirsel_code_admission::foreign::{
+        ArchiveOrigin, SealedArchive, check_distinct_definitions,
     };
     use hirsel_core_ids::DefPath;
     use hirsel_core_ir::Identity;
@@ -148,6 +149,7 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
         ],
         &DecodeBudget::fixture().debit(),
     )
+    .map(ForeignDefinitions)
     .unwrap();
     let (second, second_object) = build_source(
         r#"

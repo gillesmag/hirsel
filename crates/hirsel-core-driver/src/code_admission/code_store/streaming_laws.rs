@@ -758,6 +758,24 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
     let _pub_open = crate::Publication::open(COMPILER, &store, root, &streaming_limits)
         .expect("Publication::open unpacks packed closure");
 
+    // The standalone receiver admits and retains the same packed closure.
+    use hirsel_code_admission::publication::bundle_key;
+    use hirsel_code_admission_host::admit_publication;
+    let bundle = export_bundle(COMPILER, &store, root, &streaming_limits, &NativeSemantics)
+        .expect("the host exports a checked bundle");
+    let key = bundle_key(ObjectKind::Recipe, root);
+    let retained = admit_publication(COMPILER, bundle.as_slice(), key, &streaming_limits)
+        .expect("the retain helper admits the same bundle");
+    assert_eq!(retained.root(), key);
+    assert_eq!(retained.len(), recipe.packs.len() + 1);
+    retained
+        .visit(|key, bytes| {
+            let kind = ObjectKind::from_code(key.kind).unwrap();
+            assert_eq!(kind.hash(bytes).0, key.digest);
+            Ok::<(), std::convert::Infallible>(())
+        })
+        .unwrap();
+
     // Socket admission transfers ONLY the pack chunks over the wire.
     let harness = Harness::new(1 << 24);
     let admitted = harness

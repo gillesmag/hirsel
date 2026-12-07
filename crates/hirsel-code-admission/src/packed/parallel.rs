@@ -25,7 +25,7 @@ pub(super) fn verify_chunk(
     budget: &Debit<'_>,
     frames: &mut dev_frames::Frames<'_>,
     verifier: &VerifyCore<'_>,
-    prepared: Option<&PreparedObjects>,
+    prepared: Option<PreparedEvidence<'_>>,
     supports_tag: &mut impl FnMut(EngineTag) -> bool,
     seen: &mut [u8; engine::ROW],
     engine_error: &mut Option<AdmissionError>,

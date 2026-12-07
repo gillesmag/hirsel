@@ -8,12 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::{Arc, OnceLock};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum SymbolKind {
-    Function,
-    Object,
-}
+pub(crate) use hirsel_code_admission::foreign::SymbolKind;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct SystemSymbol {

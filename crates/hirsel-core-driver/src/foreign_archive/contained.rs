@@ -2,17 +2,13 @@
 //! before anything is compiled or linked.
 use crate::code_admission::AdmissionError;
 use crate::code_store::ObjectKind;
-use crate::foreign_header::Abi;
-use hirsel_core_contained::compile::{self, CheckedModule, Export, admit};
-use hirsel_core_contained::wasmtime::Engine;
+use hirsel_code_admission_host::contained::{admit_checked, precompile, supported_target};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::address::{contained_address, foreign_address};
 use hirsel_core_ir::release_recipe::{ForeignFunction, ForeignLeaf};
-use hirsel_core_layout::{Arch, Target, isa::X86_64_BASE};
+use hirsel_core_layout::Target;
 use hirsel_core_resolve::{ForeignArchiveCapture, ForeignModuleCapture};
-use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
-use std::sync::{Mutex, OnceLock};
 
 /// FFI-16: a contained function is addressed by its module's pin, a linked one
 /// by its archive-set digest.
@@ -35,26 +31,6 @@ pub(crate) fn addresses<'a>(
 pub(crate) fn names(product: &crate::CheckProduct, interface: &str) -> bool {
     let mut headers = product.foreign_headers.iter();
     headers.any(|(f, (i, _))| i.to_string() == interface && product.is_contained(f))
-}
-
-/// FFI-15: the engine that precompiles for `target`, one per target.
-fn engine(target: Target) -> Result<&'static Engine, AdmissionError> {
-    static ENGINES: OnceLock<Mutex<BTreeMap<&'static str, &'static Engine>>> = OnceLock::new();
-    let mut engines = ENGINES.get_or_init(Default::default).lock().unwrap();
-    if let Some(engine) = engines.get(target.triple()) {
-        return Ok(engine);
-    }
-    // SAFETY: These flags select the native backend's baseline for each target.
-    let engine = unsafe {
-        match target.arch() {
-            Arch::X86_64 => compile::engine(target.triple(), X86_64_BASE.cranelift_features()),
-            Arch::Aarch64 => compile::engine(target.triple(), []),
-        }
-    }
-    .map_err(|error| AdmissionError::Refused(format!("FFI-15: {error}")))?;
-    let engine = &*Box::leak(Box::new(engine));
-    engines.insert(target.triple(), engine);
-    Ok(engine)
 }
 
 /// A build's link inputs: its runtime, link recipe and part cache.
@@ -133,27 +109,11 @@ pub(crate) fn compile_bytes(
     {
         return Ok(artifact);
     }
-    let artifact = compile::precompile(engine(target)?, checked)
-        .map_err(|error| AdmissionError::Refused(format!("FFI-15: {error}")))?;
+    let artifact = precompile(target, checked)?;
     if let Some((cache, key)) = key {
         cache.store.put_keyed(key, &artifact)?;
     }
     Ok(artifact)
-}
-
-fn supported_target(target: &str) -> Result<Target, AdmissionError> {
-    let target = Target::from_triple(target)
-        .ok_or_else(|| AdmissionError::Refused(format!("{target} is not a Hirsel target")))?;
-    match target {
-        Target::X86_64Linux | Target::Aarch64Linux | Target::Aarch64Darwin => {}
-        Target::Aarch64Ios | Target::Aarch64IosSim => {
-            return Err(AdmissionError::Refused(format!(
-                "FFI-10: no contained foreign code for {}",
-                target.triple()
-            )));
-        }
-    }
-    Ok(target)
 }
 
 fn sealed_bytes(row: &ForeignArchiveCapture) -> Result<Vec<u8>, AdmissionError> {
@@ -165,56 +125,6 @@ fn sealed_bytes(row: &ForeignArchiveCapture) -> Result<Vec<u8>, AdmissionError> 
     let mut bytes = Vec::with_capacity(row.bytes.len());
     file.read_to_end(&mut bytes)?;
     Ok(bytes)
-}
-
-fn admit_checked<'a>(
-    leaf: &ForeignLeaf,
-    pin: [u8; 32],
-    path: &str,
-    bytes: &'a [u8],
-) -> Result<CheckedModule<'a>, AdmissionError> {
-    let headers = leaf
-        .functions
-        .iter()
-        .map(|function| {
-            let abi = Abi::parse(&function.header)
-                .ok_or(AdmissionError::Binding("invalid foreign function header"))?;
-            let symbol = format!("{}{}", leaf.symbols, function.identity.definition.0.name);
-            let (params, results) = abi.wasm_type();
-            let loans = abi
-                .arguments()
-                .any(|argument| matches!(argument, crate::foreign_header::Argument::List { .. }));
-            Ok((
-                symbol.clone(),
-                params,
-                results,
-                abi.contained_line(&symbol),
-                function.identity.definition.to_string(),
-                loans,
-            ))
-        })
-        .collect::<Result<Vec<_>, AdmissionError>>()?;
-    let reached = headers
-        .iter()
-        .map(|(symbol, params, results, line, site, _)| Export {
-            symbol,
-            params,
-            results,
-            abi_line: line,
-            site,
-        })
-        .collect::<Vec<_>>();
-    let loans = headers.iter().any(|header| header.5);
-    admit(
-        bytes,
-        pin,
-        path,
-        &leaf.module.to_string(),
-        &leaf.symbols,
-        &reached,
-        loans,
-    )
-    .map_err(AdmissionError::Refused)
 }
 
 #[cfg(feature = "native-test-fixtures")]

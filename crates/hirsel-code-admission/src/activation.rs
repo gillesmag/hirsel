@@ -145,7 +145,7 @@ pub(super) fn activation(
     {
         return Err(mismatch());
     }
-    let factory_adapter = pinned(&crate::program_exports::adapter_identity(
+    let factory_adapter = pinned(&crate::placement::adapter_identity(
         &binding.factory.identity,
     ))?;
     let wrapper_idx = body_idx(factory_adapter)?;

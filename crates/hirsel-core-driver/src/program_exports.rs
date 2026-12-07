@@ -16,11 +16,7 @@ pub(crate) struct PlaceSelection {
 
 pub(crate) use hirsel_core_resolve::{ProgramExport, ProgramExportRole};
 
-pub(crate) fn adapter_identity(member: &hirsel_core_ir::Identity) -> hirsel_core_ir::Identity {
-    let mut adapter = member.clone();
-    adapter.definition.item_mut().name.push_str("$pack_export");
-    adapter
-}
+pub(crate) use hirsel_code_admission::placement::adapter_identity;
 
 /// PACK-14/15 export metadata and sealed adapter CoreIR for a closed top-level function.
 #[derive(Clone)]

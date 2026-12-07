@@ -7,19 +7,19 @@ use hirsel_core_ir::{
     decode::{Debit, DecodeError, DecodeResult},
 };
 
-pub(crate) fn runner_member(path: &hirsel_core_ids::DefPath, name: &str, toolchain: bool) -> bool {
+pub fn runner_member(path: &hirsel_core_ids::DefPath, name: &str, toolchain: bool) -> bool {
     path.0.name == name
         && path.0.modules == ["runner"]
         && path.0.package.is_toolchain_runner(toolchain)
 }
 
-pub(crate) struct Descriptor<'a> {
+pub struct Descriptor<'a> {
     pub function: FuncId,
     pub source: FuncId,
     pub name: &'a [u8],
 }
 
-pub(crate) fn from_root<'a>(
+pub fn from_root<'a>(
     module: &'a Module,
     entry: FuncId,
     toolchain: impl Fn(&PackageId) -> bool,
@@ -44,7 +44,7 @@ pub(crate) fn from_root<'a>(
     ]))
 }
 
-pub(crate) fn activation_registration<'a>(
+pub fn activation_registration<'a>(
     module: &'a Module,
     toolchain: impl Fn(&PackageId) -> bool,
     budget: &Debit<'_>,
@@ -197,4 +197,10 @@ fn source_member(module: &Module, function: FuncId, budget: &Debit<'_>) -> Decod
     target.ok_or(DecodeError::Malformed(
         "Serve descriptor lacks its checked function",
     ))
+}
+
+pub fn adapter_identity(member: &hirsel_core_ir::Identity) -> hirsel_core_ir::Identity {
+    let mut adapter = member.clone();
+    adapter.definition.item_mut().name.push_str("$pack_export");
+    adapter
 }

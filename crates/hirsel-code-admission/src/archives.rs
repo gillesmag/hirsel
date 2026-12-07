@@ -2,7 +2,7 @@
 use super::{AdmissionError, ObjectKey, ObjectKind, charge_rows, require_object};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::decode::Debit;
-use hirsel_core_ir::release_recipe::{ObjectRef, Recipe};
+use hirsel_core_ir::release_recipe::{ForeignLeaf, ObjectRef, Recipe};
 use hirsel_pkg::publication_closure::ExactClosure;
 
 pub(super) fn check_foreign_archive_bindings(
@@ -46,19 +46,24 @@ pub(super) fn check_foreign_archive_bindings(
     Ok(())
 }
 
-pub(super) fn verify_archives(
+pub fn verify_archives(
     root: ContentHash,
     recipe: &Recipe,
     budget: &Debit<'_>,
+    mut compile_contained: impl FnMut(
+        &ForeignLeaf,
+        ContentHash,
+        &[u8],
+        &str,
+    ) -> Result<Vec<u8>, AdmissionError>,
     mut load: impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
-) -> Result<crate::foreign_archive::LinkArchives, AdmissionError> {
-    let mut link_archives = crate::foreign_archive::LinkArchives::default();
+) -> Result<crate::foreign::ArchiveInputs, AdmissionError> {
+    let mut link_archives = crate::foreign::ArchiveInputs::default();
     if recipe.has_foreign() {
-        charge_rows::<crate::foreign_archive::ArchiveOrigin<'_>>(
-            budget,
-            recipe.foreign_modules.len(),
-        )
-        .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::ForeignArchive), None))?;
+        charge_rows::<crate::foreign::ArchiveOrigin<'_>>(budget, recipe.foreign_modules.len())
+            .map_err(|e| {
+                e.with_limit_context(Some(root), Some(ObjectKind::ForeignArchive), None)
+            })?;
         for leaf in &recipe.foreign_modules {
             let target = &recipe.launch.target;
             if let Some(module) = leaf.wasm() {
@@ -69,14 +74,7 @@ pub(super) fn verify_archives(
                         Some(module.hash),
                     )
                 })?;
-                let artifact = crate::foreign_archive::contained::compile_bytes(
-                    leaf,
-                    module.hash.0,
-                    &module.hash.to_string(),
-                    &bytes,
-                    target,
-                    None,
-                )?;
+                let artifact = compile_contained(leaf, module.hash, &bytes, target)?;
                 link_archives.contain(module.hash, artifact);
                 continue;
             }

@@ -21,16 +21,6 @@ struct Walked {
     unit: Option<(std::sync::Arc<[u8]>, Vec<u8>)>,
 }
 
-impl Registration {
-    pub(super) fn select(&mut self, target: &str, selection: PreparedSelection) {
-        let rows = self.prepared.entry(target.to_owned()).or_default();
-        match rows.binary_search_by_key(&selection.image, |s| s.image) {
-            Ok(at) => rows[at] = selection,
-            Err(at) => rows.insert(at, selection),
-        }
-    }
-}
-
 impl Installed {
     /// Prepare a host-selected library tree and installed toolchain archives; no
     /// application sources, entry, grants, or requests take part in this installation.

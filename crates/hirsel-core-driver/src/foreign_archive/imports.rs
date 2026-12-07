@@ -1,28 +1,14 @@
 //! FFI-3 import admission against the inputs the target permits.
-use super::{ForeignDefinitions, c_name, collision, context, recipe_binaries, refuse};
+use super::{ForeignDefinitions, c_name, collision, context, elf_version, recipe_binaries, refuse};
 use crate::code_admission::AdmissionError;
 use crate::tool_inputs::LinkRecipe;
 use crate::tool_inputs::system::{SymbolKind, SystemSymbol};
+use hirsel_code_admission::foreign::Import;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[cfg(test)]
 mod tests;
-
-pub(super) struct Import {
-    pub(super) name: Vec<u8>,
-    pub(super) kind: Option<SymbolKind>,
-}
-
-pub(super) fn elf_version(name: &[u8], macho: bool) -> (&[u8], Option<&[u8]>) {
-    if macho {
-        return (name, None);
-    }
-    match name.iter().position(|&byte| byte == b'@') {
-        Some(at) => (&name[..at], Some(&name[at + 1..])),
-        None => (name, None),
-    }
-}
 
 impl ForeignDefinitions<'_> {
     pub(crate) fn check_tool_inputs(
@@ -30,11 +16,11 @@ impl ForeignDefinitions<'_> {
         runtime: &Path,
         recipe: &LinkRecipe,
     ) -> Result<(), AdmissionError> {
-        if self.rows.is_empty() {
+        if self.0.rows.is_empty() {
             return Ok(());
         }
         self.check_link_input(&std::fs::read(runtime)?, "the runtime")?;
-        for input in recipe_binaries(recipe, self.macho)? {
+        for input in recipe_binaries(recipe, self.0.macho)? {
             self.check_input(
                 &std::fs::read(&input)?,
                 &format!("link input {}", input.display()),
@@ -43,13 +29,13 @@ impl ForeignDefinitions<'_> {
         }
         for (library, symbols) in self.system_lists(recipe) {
             for name in symbols.keys() {
-                let (name, _) = elf_version(name.as_bytes(), self.macho);
-                if let Some(&archive) = self.defined.get(name) {
+                let (name, _) = elf_version(name.as_bytes(), self.0.macho);
+                if let Some(&archive) = self.0.defined.get(name) {
                     return Err(collision(
                         name,
                         archive,
                         &format!("link input {library}"),
-                        self.macho,
+                        self.0.macho,
                     ));
                 }
             }
@@ -72,12 +58,12 @@ impl ForeignDefinitions<'_> {
         resolve_imports: bool,
     ) -> Result<(), AdmissionError> {
         hirsel_native_link::input_definitions(bytes, &mut |name| {
-            let (base, _) = elf_version(name, self.macho);
-            if let Some(&archive) = self.defined.get(base) {
-                return Err(collision(base, archive, label, self.macho));
+            let (base, _) = elf_version(name, self.0.macho);
+            if let Some(&archive) = self.0.defined.get(base) {
+                return Err(collision(base, archive, label, self.0.macho));
             }
             if resolve_imports {
-                self.unresolved.remove(name);
+                self.0.unresolved.remove(name);
             }
             Ok(())
         })
@@ -90,7 +76,7 @@ impl ForeignDefinitions<'_> {
         &self,
         recipe: &'a LinkRecipe,
     ) -> impl Iterator<Item = (&'a str, &'a BTreeMap<String, SystemSymbol>)> {
-        let base = if self.macho { "libSystem" } else { "glibc" };
+        let base = if self.0.macho { "libSystem" } else { "glibc" };
         let base_symbols: &BTreeMap<_, _> = &recipe.system.base;
         std::iter::once((base, base_symbols)).chain(
             recipe
@@ -104,16 +90,16 @@ impl ForeignDefinitions<'_> {
     pub(crate) fn check_imports(&self, recipe: &LinkRecipe) -> Result<(), AdmissionError> {
         let target = &recipe.target;
         let mut unused = None;
-        for &(archive, origin, system) in &self.rows {
+        for &(archive, origin, system) in &self.0.rows {
             let context = || context(origin.object, origin.module, target, origin.path);
             let mut used = BTreeSet::new();
             for member in &archive.members {
                 for import in &member.imports {
-                    if !self.unresolved.contains(import.name.as_slice()) {
+                    if !self.0.unresolved.contains(import.name.as_slice()) {
                         continue;
                     }
-                    let (base, version) = elf_version(&import.name, self.macho);
-                    let symbol = c_name(base, self.macho);
+                    let (base, version) = elf_version(&import.name, self.0.macho);
+                    let symbol = c_name(base, self.0.macho);
                     let Some((library, entry, declared)) =
                         self.find_import(recipe, &import.name, base, version, system)
                     else {
