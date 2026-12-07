@@ -1116,3 +1116,735 @@ fn recipe_law_body(
     }
     deploy_result(close(take db))
 }
+
+// L89-S (§15.1, §15.5) hand-derived vectors and anchor laws.
+// Signer is RFC 8032 §7.1 TEST 1; signatures and digests were derived outside
+// the product from STORE-SPEC §15.1 and docs/spec/core-crypto.md ("HSE1 sealed objects").
+
+fn l89s_hex_bytes(hex: Bytes) -> Bytes {
+    let mut out: Bytes = list.with_capacity(list.len(hex) / 2)
+    assert(std.hex.decode(mut out, hex))
+    take out
+}
+
+fn l89s_hex48(hex: Bytes) -> Inline[u8, 48] {
+    let raw = l89s_hex_bytes(hex)
+    assert(list.len(raw) == 48)
+    let mut out: Inline[u8, 48] = [0u8; 48]
+    for i in 0u64 .. 48 {
+        out[i] = raw[i]
+    }
+    out
+}
+
+fn l89s_signer() -> Bytes {
+    l89s_hex_bytes(b"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+}
+
+fn l89s_foreign_signer() -> Bytes {
+    l89s_hex_bytes(b"3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")
+}
+
+fn l89s_attempt() -> Inline[u8, 16] {
+    [0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf]
+}
+
+fn l89s_release() -> Inline[u8, 32] {
+    [
+        0x20,
+        0x21,
+        0x22,
+        0x23,
+        0x24,
+        0x25,
+        0x26,
+        0x27,
+        0x28,
+        0x29,
+        0x2a,
+        0x2b,
+        0x2c,
+        0x2d,
+        0x2e,
+        0x2f,
+        0x30,
+        0x31,
+        0x32,
+        0x33,
+        0x34,
+        0x35,
+        0x36,
+        0x37,
+        0x38,
+        0x39,
+        0x3a,
+        0x3b,
+        0x3c,
+        0x3d,
+        0x3e,
+        0x3f,
+    ]
+}
+
+fn l89s_rows_digest() -> Inline[u8, 48] {
+    l89s_hex48(
+        b"e8b5ca3ff1d40ff5151ecec1213b029567ffeba7ffb72a6020ec37b30aa8a13a5b29fb28f20c9bfb1b6ae28e1b78e7aa",
+    )
+}
+
+fn l89s_vector_manifest() -> format.BackupManifest {
+    format.BackupManifest(
+        signer: l89s_signer(),
+        deployment: b"dep/prod-1",
+        tenant: b"ten/alpha",
+        purpose: 5u8,
+        store_hi: 0x0102030405060708u64,
+        store_lo: 0x1112131415161718u64,
+        attempt: l89s_attempt(),
+        head: 66051u64,
+        activation: 7u64,
+        release: l89s_release(),
+        opened: 17u64,
+        terminal: 19u64,
+        end: 263430u64,
+        suite: 2u8,
+        epoch: 5u64,
+        sequence: 1u64,
+        previous: [0u8; 48],
+        objects: 2u32,
+        rows: l89s_rows_digest(),
+    )
+}
+
+fn l89s_hand_manifest_message() -> Bytes {
+    let mut out: Bytes = list.new()
+    // Domain tag + NUL byte (§15.1 "The manifest").
+    list.append(mut out, b"hirsel store backup manifest v1\x00")
+    // signer: u32 LE len 32 + pubkey.
+    list.append(mut out, b"\x20\x00\x00\x00")
+    list.append(mut out, l89s_signer())
+    // deployment: u32 LE len 10 + "dep/prod-1".
+    list.append(mut out, b"\x0a\x00\x00\x00")
+    list.append(mut out, b"dep/prod-1")
+    // tenant: u32 LE len 9 + "ten/alpha".
+    list.append(mut out, b"\x09\x00\x00\x00")
+    list.append(mut out, b"ten/alpha")
+    // purpose: u8 (5).
+    list.push(mut out, 5u8)
+    // store_hi, store_lo: u64 LE.
+    list.append(mut out, b"\x08\x07\x06\x05\x04\x03\x02\x01")
+    list.append(mut out, b"\x18\x17\x16\x15\x14\x13\x12\x11")
+    // attempt: 16 raw bytes.
+    list.append(mut out, l89s_hex_bytes(b"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"))
+    // head (66051 = 0x010203), activation (7): u64 LE.
+    list.append(mut out, b"\x03\x02\x01\x00\x00\x00\x00\x00")
+    list.append(mut out, b"\x07\x00\x00\x00\x00\x00\x00\x00")
+    // release: 32 raw bytes.
+    list.append(
+        mut out,
+        l89s_hex_bytes(b"202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"),
+    )
+    // opened (17 = 0x11), terminal (19 = 0x13), end (263430 = 0x040506): u64 LE.
+    list.append(mut out, b"\x11\x00\x00\x00\x00\x00\x00\x00")
+    list.append(mut out, b"\x13\x00\x00\x00\x00\x00\x00\x00")
+    list.append(mut out, b"\x06\x05\x04\x00\x00\x00\x00\x00")
+    // suite: u8 (2).
+    list.push(mut out, 2u8)
+    // epoch (5), sequence (1): u64 LE.
+    list.append(mut out, b"\x05\x00\x00\x00\x00\x00\x00\x00")
+    list.append(mut out, b"\x01\x00\x00\x00\x00\x00\x00\x00")
+    // previous: 48 zero bytes.
+    list.fill(mut out, 48, 0u8)
+    // objects: u32 LE (2).
+    list.append(mut out, b"\x02\x00\x00\x00")
+    // rows: 48 raw bytes.
+    list.append(
+        mut out,
+        l89s_hex_bytes(
+            b"e8b5ca3ff1d40ff5151ecec1213b029567ffeba7ffb72a6020ec37b30aa8a13a5b29fb28f20c9bfb1b6ae28e1b78e7aa",
+        ),
+    )
+    take out
+}
+
+fn l89s_make_fake_header_file(
+    header: Bytes,
+    epoch: u64,
+    kid0: Inline[u8, 48],
+    kid1: Inline[u8, 48],
+) -> (Bytes, Inline[u8, 48]) {
+    let mut rec: Bytes = list.new()
+    list.put_word_be(mut rec, epoch)
+    list.put_word_be(mut rec, 2u16)
+    for kid in [kid0, kid1] {
+        for i in 0u64 .. 48 {
+            list.push(mut rec, kid[i])
+        }
+        list.put_word_be(mut rec, 1568u32)
+        list.fill(mut rec, 1568, 0x33u8)
+        list.put_word_be(mut rec, 48u32)
+        list.fill(mut rec, 48, 0x44u8)
+    }
+    list.fill(mut rec, 48, 0x99u8)
+    let rec_digest = format.backup_hse1_recipient_digest(rec)
+    let mut full: Bytes = list.with_capacity(list.len(header) + list.len(rec))
+    list.append(mut full, header)
+    list.append(mut full, rec)
+    (take full, rec_digest)
+}
+
+// L89-S row 1 (§15.1, §15.5): manifest message and RFC 8032 signature, pointer,
+// object id, HSE1 header derivation, OBJECTS row and rows digest, and Merkle
+// roots of 1, 2, 3 and 5 leaves with inclusion proofs.
+@test
+fn backup_sealed_vectors_match_spec() -> Result[(), ()] {
+    let m = l89s_vector_manifest()
+    // 1. Object id (36 bytes: store_hi BE || store_lo BE || attempt || ordinal BE).
+    let want_oid0 = l89s_hex_bytes(
+        b"01020304050607081112131415161718a0a1a2a3a4a5a6a7a8a9aaabacadaeaf00000000",
+    )
+    let want_oid_big = l89s_hex_bytes(
+        b"01020304050607081112131415161718a0a1a2a3a4a5a6a7a8a9aaabacadaeaf01020304",
+    )
+    if format.backup_object_id(m.store_hi, m.store_lo, m.attempt, 0u32) != want_oid0
+        || format.backup_object_id(m.store_hi, m.store_lo, m.attempt, 0x01020304u32) != want_oid_big
+        || format.backup_object_purpose(0u32) != 6u8
+        || format.backup_object_purpose(1u32) != 5u8
+        || format.backup_object_header_name(1u32) != "o-00000001.h"
+        || format.backup_object_body_name(0x1au32) != "o-0000001a.b" {
+        fail("backup object id, purpose or file name differs from §15.1")
+    }
+    // 2. HSE1 headers and header digests D0 (ordinal 0, purpose 6) and D1 (ordinal 1, purpose 5).
+    let mut nonce0: Inline[u8, 32] = [0u8; 32]
+    let mut nonce1: Inline[u8, 32] = [0u8; 32]
+    for i in 0u64 .. 32 {
+        nonce0[i] = int.truncate(0x40 + i)
+        nonce1[i] = int.truncate(0x50 + i)
+    }
+    let plain0 = 131101u64
+    let plain1 = 262161u64
+    let h0 = option.unwrap(format.backup_hse1_header(m, 0u32, nonce0, plain0))
+    let h1 = option.unwrap(format.backup_hse1_header(m, 1u32, nonce1, plain1))
+    let d0 = format.backup_hse1_header_digest(h0)
+    let d1 = format.backup_hse1_header_digest(h1)
+    let want_d0 = l89s_hex48(
+        b"b671b37b06f022469ee82fa164e6311c09a98c2e1c1996becaef5eecc1b9bc637bdc670fdb4b24c41060876c17e08566",
+    )
+    let want_d1 = l89s_hex48(
+        b"c48abcccf3197d709a0a1c9c117c605743d5492668ccb9ecee161cc4149ac0e7dd6bffc5ef25e65b19ce379bbd79ecb1",
+    )
+    if d0 != want_d0 || d1 != want_d1 {
+        fail("HSE1 backup header derivation or digest D differs from §15.1")
+    }
+    if format.backup_body_wire_len(plain0) != Some(plain0 + 3 * 16)
+        || format.backup_body_wire_len(plain1) != Some(plain1 + 5 * 16)
+        || format.backup_body_wire_len(67108865u64) != None {
+        fail("HSE1 body wire length calculation differs from §15.1")
+    }
+    // 3. Merkle roots of 1, 2, 3 and 5 leaves (range.rs tree shape).
+    let chunks = [
+        b"chunk-0-ciphertext-and-16-byte-tag!",
+        b"chunk-1-body-with-different-length",
+        b"chunk-2-payload!",
+        b"chunk-3-another-block-of-bytes",
+        b"chunk-4-final-short-chunk",
+    ]
+    let mut leaves0: List[Inline[u8, 48]] = list.new()
+    for i in 0u64 .. 3 {
+        list.push(mut leaves0, format.backup_merkle_leaf(d0, i, chunks[i]))
+    }
+    let root0_3 = option.unwrap(format.backup_merkle_root(leaves0))
+    let want_root0_3 = l89s_hex48(
+        b"a883d18c1e07e3d86cec6e065297f3f52340e3926eee31c4bcfb87749df8e7e90436cdab62a39a74df41666f532e0a8a",
+    )
+    if root0_3 != want_root0_3 {
+        fail("3-leaf root for ordinal 0 differs from hand vector")
+    }
+    let mut leaves: List[Inline[u8, 48]] = list.new()
+    for i in 0u64 .. 5 {
+        list.push(mut leaves, format.backup_merkle_leaf(d1, i, chunks[i]))
+    }
+    let empty_leaves: List[Inline[u8, 48]] = list.new()
+    if format.backup_merkle_root(empty_leaves) != None {
+        fail("empty leaf list must have no Merkle root")
+    }
+    let want_root1 = l89s_hex48(
+        b"a8a11ffa1030e0b591cec4a24ecf9f35f7148cf15b1fb645433e672055a10020162f632d5c32960aca33519160ea877c",
+    )
+    let want_root2 = l89s_hex48(
+        b"a6ecb1cd4c9286b43db315df1ee35b1daf921848b82c33b8195e4ff2ac510ac617c5efd5790d9a51ffe8e1035fa9ad86",
+    )
+    let want_root3 = l89s_hex48(
+        b"b6deabee8eb45634c2008ce5b4a59079f59719e46d3484da3e12933e92f253bb1296c0390f23ffe1dd231337a6f8b4ba",
+    )
+    let want_root5 = l89s_hex48(
+        b"103a26e6c708737a6a086528c772ddd5020b58d27463f65bd06b312f99d774876e813e5976886d1b17abb7acc415ddba",
+    )
+    let l1 = list.slice(leaves, 0, 1)
+    let l2 = list.slice(leaves, 0, 2)
+    let l3 = list.slice(leaves, 0, 3)
+    if format.backup_merkle_root(l1) != Some(want_root1)
+        || format.backup_merkle_root(l2) != Some(want_root2)
+        || format.backup_merkle_root(l3) != Some(want_root3)
+        || format.backup_merkle_root(leaves) != Some(want_root5) {
+        fail("Merkle root for 1, 2, 3 or 5 leaves differs from hand vector")
+    }
+    for idx in 0u64 .. 5 {
+        let proof = option.unwrap(format.backup_merkle_proof(leaves, idx))
+        if !format.backup_merkle_verify_proof(leaves[idx], idx, 5, proof, want_root5) {
+            fail("Merkle proof failed to verify for leaf")
+        }
+        if format.backup_merkle_verify_proof(leaves[(idx + 1) % 5], idx, 5, proof, want_root5) {
+            fail("Merkle proof accepted wrong leaf")
+        }
+    }
+    // 4. OBJECTS 152-byte rows and `rows` digest.
+    let mut r0: Inline[u8, 48] = [0u8; 48]
+    let mut r1: Inline[u8, 48] = [0u8; 48]
+    for i in 0u64 .. 48 {
+        r0[i] = int.truncate(0x70 + i)
+        r1[i] = int.truncate(0x80 + i)
+    }
+    let row0 = format.BackupObjectRow(
+        header: d0,
+        recipient_header: r0,
+        payload_root: root0_3,
+        plaintext_len: plain0,
+    )
+    let row1 = format.BackupObjectRow(
+        header: d1,
+        recipient_header: r1,
+        payload_root: want_root5,
+        plaintext_len: plain1,
+    )
+    let mut rows_list: List[format.BackupObjectRow] = list.new()
+    list.push(mut rows_list, row0)
+    list.push(mut rows_list, row1)
+    let objects_bytes = format.encode_backup_object_rows(rows_list)
+    if list.len(objects_bytes) != 304
+        || format.backup_rows_digest(objects_bytes) != l89s_rows_digest()
+        || !format.backup_rows_verified(objects_bytes, 2u32, l89s_rows_digest())
+        || format.backup_rows_verified(objects_bytes, 1u32, l89s_rows_digest())
+        || format.decode_backup_object_rows(objects_bytes, 2u32) != Some(rows_list) {
+        fail("OBJECTS row encoding or rows digest differs from §15.1")
+    }
+    // 5. Manifest message, V1 signature verification (raw and decoded), and pointer.
+    let msg = format.backup_manifest_message(m)
+    if msg != l89s_hand_manifest_message() {
+        fail("BackupManifest signing bytes differ from §15.1 hand vector")
+    }
+    let sig = l89s_hex_bytes(
+        b"a5b517cf896799a5069b5505ce9b1e9658c6ce433cc3e43dc9efb42788851126036afa7f607ab9271c3aba4f6c36767fd48078908b220f4df3b1455b21d9ce01",
+    )
+    let signed = format.SignedBackupManifest(manifest: clone(m), signature: sig)
+    if !format.backup_manifest_verified(signed, l89s_signer(), b"dep/prod-1", b"ten/alpha") {
+        fail("RFC 8032 TEST 1 signed manifest failed V1 verification")
+    }
+    if format.backup_manifest_verified(signed, l89s_foreign_signer(), b"dep/prod-1", b"ten/alpha")
+        || format.backup_manifest_verified(signed, l89s_signer(), b"dep/other", b"ten/alpha")
+        || format.backup_manifest_verified(signed, l89s_signer(), b"dep/prod-1", b"ten/other") {
+        fail("V1 accepted a manifest under the wrong signer, deployment or tenant")
+    }
+    let mut tampered = clone(signed)
+    tampered.manifest.end = 263431u64
+    if format.backup_manifest_verified(tampered, l89s_signer(), b"dep/prod-1", b"ten/alpha") {
+        fail("V1 accepted a manifest with a mutated field")
+    }
+    let codec: std.codec.Codec[format.SignedBackupManifest] = std.codec.of()
+    let mut raw_backup: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut raw_backup, signed))
+    match format.verify_backup_manifest_bytes(
+        raw_backup,
+        l89s_signer(),
+        b"dep/prod-1",
+        b"ten/alpha",
+    ) {
+        Ok(verified) if verified == signed => (),
+        _ => fail("V1 raw BACKUP verification refused a valid signed manifest"),
+    }
+    let mut with_trailing = clone(raw_backup)
+    list.push(mut with_trailing, 0u8)
+    match format.verify_backup_manifest_bytes(
+        with_trailing,
+        l89s_signer(),
+        b"dep/prod-1",
+        b"ten/alpha",
+    ) {
+        Error(Unsigned) => (),
+        _ => fail("V1 accepted trailing bytes after SignedBackupManifest"),
+    }
+    let mut oversized: Bytes = list.new()
+    list.fill(mut oversized, 4097, 0u8)
+    match format.verify_backup_manifest_bytes(
+        oversized,
+        l89s_signer(),
+        b"dep/prod-1",
+        b"ten/alpha",
+    ) {
+        Error(Unsigned) => (),
+        _ => fail("V1 accepted a BACKUP payload exceeding 4,096 bytes"),
+    }
+    let want_ptr = format.BackupPointer(
+        sequence: 1u64,
+        manifest: l89s_hex48(
+            b"d13b84e541604226706a7c83178c3785348d9018dc021f19dc9d0bb8fdba8bd42a4e0e7e52a1ae6ef47263c2116c13ba",
+        ),
+    )
+    let ptr = format.backup_pointer(m)
+    let ptr_text = format.format_backup_pointer(ptr)
+    if ptr != want_ptr
+        || ptr_text
+            != "1:d13b84e541604226706a7c83178c3785348d9018dc021f19dc9d0bb8fdba8bd42a4e0e7e52a1ae6ef47263c2116c13ba"
+        || format.parse_backup_pointer(ptr_text) != Some(want_ptr)
+        || format.parse_backup_pointer(
+            "1:D13b84e541604226706a7c83178c3785348d9018dc021f19dc9d0bb8fdba8bd42a4e0e7e52a1ae6ef47263c2116c13ba",
+        )
+            != None
+        || format.parse_backup_pointer(
+            ":d13b84e541604226706a7c83178c3785348d9018dc021f19dc9d0bb8fdba8bd42a4e0e7e52a1ae6ef47263c2116c13ba",
+        )
+            != None {
+        fail("backup pointer digest, formatting or parsing differs from §15.1")
+    }
+    // 7. V4 header file validation: valid header, mixed-epoch header, unsorted recipients, trailing byte.
+    let mut kid0: Inline[u8, 48] = [0u8; 48]
+    let mut kid1: Inline[u8, 48] = [0u8; 48]
+    kid0[0] = 1u8
+    kid1[0] = 2u8
+    let (h1_file, h1_rec_digest) = l89s_make_fake_header_file(h1, m.epoch, kid0, kid1)
+    let row1_live = format.BackupObjectRow(
+        header: d1,
+        recipient_header: h1_rec_digest,
+        payload_root: want_root5,
+        plaintext_len: plain1,
+    )
+    let mut want_kids: List[Inline[u8, 48]] = list.new()
+    list.push(mut want_kids, kid0)
+    list.push(mut want_kids, kid1)
+    if format.backup_hse1_header_recipients(h1_file, m, 1u32, row1_live) != Some(want_kids) {
+        fail("valid HSE1 header file was refused")
+    }
+    let (mixed_epoch_file, _) = l89s_make_fake_header_file(h1, m.epoch - 1, kid0, kid1)
+    if format.backup_hse1_header_recipients(mixed_epoch_file, m, 1u32, row1_live) != None {
+        fail("mixed-epoch HSE1 header file was accepted")
+    }
+    let (unsorted_file, unsorted_rec_digest) = l89s_make_fake_header_file(h1, m.epoch, kid1, kid0)
+    let row1_unsorted = format.BackupObjectRow(
+        header: d1,
+        recipient_header: unsorted_rec_digest,
+        payload_root: want_root5,
+        plaintext_len: plain1,
+    )
+    if format.backup_hse1_header_recipients(unsorted_file, m, 1u32, row1_unsorted) != None {
+        fail("HSE1 header file with unsorted recipients was accepted")
+    }
+    let mut h1_trailing = clone(h1_file)
+    list.push(mut h1_trailing, 0u8)
+    if format.backup_hse1_header_recipients(h1_trailing, m, 1u32, row1_live) != None {
+        fail("HSE1 header file with trailing byte was accepted")
+    }
+    Ok(())
+}
+
+fn l89s_anchor_signed(
+    store_hi: u64,
+    store_lo: u64,
+    attempt: Inline[u8, 16],
+    head: u64,
+    epoch: u64,
+    sequence: u64,
+    previous: Inline[u8, 48],
+    sig_hex: Bytes,
+) -> format.SignedBackupManifest {
+    format.SignedBackupManifest(
+        manifest: format.BackupManifest(
+            signer: l89s_signer(),
+            deployment: b"dep/prod-1",
+            tenant: b"ten/alpha",
+            purpose: 5u8,
+            store_hi,
+            store_lo,
+            attempt,
+            head,
+            activation: 7u64,
+            release: l89s_release(),
+            opened: 17u64,
+            terminal: 19u64,
+            end: 263430u64,
+            suite: 2u8,
+            epoch,
+            sequence,
+            previous,
+            objects: 2u32,
+            rows: l89s_rows_digest(),
+        ),
+        signature: l89s_hex_bytes(sig_hex),
+    )
+}
+
+// L89-S anchor row (§15.1 "The anchor", §15.5): seal A and B from one anchor;
+// step A, step B (Moved, anchor stays A), step A (idempotent A); lower epoch
+// (Epoch); plus invalid initial anchors, skips, replays, wrong StoreId and
+// unsigned manifests.
+@test
+fn backup_anchor_step_enforces_pointer_and_epoch() -> Result[(), ()] {
+    let hi = 0x0102030405060708u64
+    let lo = 0x1112131415161718u64
+    let att0 = l89s_attempt()
+    let mut att_a: Inline[u8, 16] = [0u8; 16]
+    let mut att_b: Inline[u8, 16] = [0u8; 16]
+    for i in 0u64 .. 16 {
+        att_a[i] = int.truncate(0xb0 + i)
+        att_b[i] = int.truncate(0xc0 + i)
+    }
+    let zero: Inline[u8, 48] = [0u8; 48]
+    let s_a0 = l89s_anchor_signed(
+        hi,
+        lo,
+        att0,
+        10u64,
+        5u64,
+        1u64,
+        zero,
+        b"22dc690cf9fc8d347b32637297188d545ba8af74291fbd29b5f486257ae8f490bf27f75999c266353f43ae9c5c0a13752b44e8b26c4ea6b948f2c665116ad501",
+    )
+    let dig_a0 = l89s_hex48(
+        b"b013d8198c160b2a681ebcd6299b97b7074f55f4c09217944ab92bcf10cc211176ea44ca4525c5198d904ebeb24b3e89",
+    )
+    let anchor0 = match format.backup_anchor_step(
+        None,
+        s_a0,
+        l89s_signer(),
+        b"dep/prod-1",
+        b"ten/alpha",
+    ) {
+        Ok(a) => a,
+        Error(_) => fail("initial anchor step for sequence 1 failed"),
+    }
+    if anchor0.sequence != 1u64 || anchor0.epoch != 5u64 || anchor0.manifest != dig_a0 {
+        fail("initial anchor fields do not match A0")
+    }
+    let s_a = l89s_anchor_signed(
+        hi,
+        lo,
+        att_a,
+        20u64,
+        5u64,
+        2u64,
+        dig_a0,
+        b"0dc6f98fff5c069eb76fbca1af71c6d1dbb9ddfc1a979a379bccef49f3344029fccbef30f3c6bafbdd8804d5d05b829f91b9e6795126c5c29fdcef38fb9f6e07",
+    )
+    let dig_a = l89s_hex48(
+        b"734be8e2ab7ae8c0989048a4f29bd9f1ea8eff9b5a95e1109d0ca46c0e09ae4e18dac0e7d652dc07909470e0045b8ae7",
+    )
+    let s_b = l89s_anchor_signed(
+        hi,
+        lo,
+        att_b,
+        21u64,
+        5u64,
+        2u64,
+        dig_a0,
+        b"8f870288e0dfdbe850905f04bf956b27c6b558e63732dd2d64c67339911a0c608ed6b1d811120f6002542a759a2e9fef898d26d783cb02185a0f8980daac8605",
+    )
+    // Step A from anchor0 -> anchorA.
+    let anchor_a = match format.backup_anchor_step(
+        Some(anchor0),
+        s_a,
+        l89s_signer(),
+        b"dep/prod-1",
+        b"ten/alpha",
+    ) {
+        Ok(a) => a,
+        Error(_) => fail("stepping A from anchor0 failed"),
+    }
+    if anchor_a.sequence != 2u64 || anchor_a.epoch != 5u64 || anchor_a.manifest != dig_a {
+        fail("anchor after stepping A does not match A")
+    }
+    // Step B (sibling sealed from anchor0) on anchorA -> Moved, anchor stays A.
+    match format.backup_anchor_step(
+        Some(anchor_a),
+        s_b,
+        l89s_signer(),
+        b"dep/prod-1",
+        b"ten/alpha",
+    ) {
+        Error(Moved) => (),
+        _ => fail("stepping competing sibling B must refuse Moved"),
+    }
+    // Step A again on anchorA -> idempotent Ok(anchorA).
+    match format.backup_anchor_step(
+        Some(anchor_a),
+        s_a,
+        l89s_signer(),
+        b"dep/prod-1",
+        b"ten/alpha",
+    ) {
+        Ok(repeated) if repeated == anchor_a => (),
+        _ => fail("re-stepping installed A must return anchor A unchanged"),
+    }
+    // Step C with lower epoch (4 < 5) on anchorA -> Epoch.
+    let s_c_low = l89s_anchor_signed(
+        hi,
+        lo,
+        att0,
+        30u64,
+        4u64,
+        3u64,
+        dig_a,
+        b"b5f3b06a0b0707918296fb0dc59992aea197bbb1b279b2409ff6fc1d34a04bcf9e2a380773c08cda3349349dec24839203dfc068fc5609345aacb74aa496cb0e",
+    )
+    match format.backup_anchor_step(
+        Some(anchor_a),
+        s_c_low,
+        l89s_signer(),
+        b"dep/prod-1",
+        b"ten/alpha",
+    ) {
+        Error(Epoch) => (),
+        _ => fail("manifest with epoch below anchor's must refuse Epoch"),
+    }
+    // Replay of older A0 -> Moved.
+    match format.backup_anchor_step(
+        Some(anchor_a),
+        s_a0,
+        l89s_signer(),
+        b"dep/prod-1",
+        b"ten/alpha",
+    ) {
+        Error(Moved) => (),
+        _ => fail("replaying older A0 must refuse Moved"),
+    }
+    // Skipped sequence (4 from 2) -> Moved.
+    let s_d_skip = l89s_anchor_signed(
+        hi,
+        lo,
+        att0,
+        40u64,
+        5u64,
+        4u64,
+        dig_a,
+        b"6dd89014e64aa480fecdf118c00d1b8f551082ed652a5ec98e2b2176f59e825a80a9ec7866a3f730d7ffafa30d8b1719380251f50381bb87ed581bea15fa630f",
+    )
+    match format.backup_anchor_step(
+        Some(anchor_a),
+        s_d_skip,
+        l89s_signer(),
+        b"dep/prod-1",
+        b"ten/alpha",
+    ) {
+        Error(Moved) => (),
+        _ => fail("skipped sequence must refuse Moved"),
+    }
+    // Wrong previous (dig_a0 instead of dig_a) at sequence 3 -> Moved.
+    let s_e_prev = l89s_anchor_signed(
+        hi,
+        lo,
+        att0,
+        50u64,
+        5u64,
+        3u64,
+        dig_a0,
+        b"9f70e066c9f90f33c28de87d441f9a210e4cd0d41038a653717a8326b906d3e1e231fa7c672922d3f839c3b5f5601fcfa0c03bc2ce83c007f73ca4fa4e87220e",
+    )
+    match format.backup_anchor_step(
+        Some(anchor_a),
+        s_e_prev,
+        l89s_signer(),
+        b"dep/prod-1",
+        b"ten/alpha",
+    ) {
+        Error(Moved) => (),
+        _ => fail("wrong previous digest must refuse Moved"),
+    }
+    // Different StoreId -> Moved.
+    let s_f_store = l89s_anchor_signed(
+        hi,
+        lo + 1,
+        att0,
+        60u64,
+        5u64,
+        3u64,
+        dig_a,
+        b"977f76dd98ec91879935d5e5203499d4f6c69840a8cb0028d8519adabbea095c4b00a3ff99a2f6b14e43c9ba19da82407e190933e1278fb54191c71cbeaa4402",
+    )
+    match format.backup_anchor_step(
+        Some(anchor_a),
+        s_f_store,
+        l89s_signer(),
+        b"dep/prod-1",
+        b"ten/alpha",
+    ) {
+        Error(Moved) => (),
+        _ => fail("manifest for another StoreId must refuse Moved"),
+    }
+    // None anchor rejects sequence != 1 or nonzero previous -> Moved.
+    let s_g_seq2 = l89s_anchor_signed(
+        hi,
+        lo,
+        att0,
+        70u64,
+        5u64,
+        2u64,
+        zero,
+        b"34acee0a804c3fedfa9c9ad1e22f8017b55a0803d97f10203f67409892c9351ed0d5cad44d268a556b6251d710b9be651b532593f5811eb769f0815e2f6d8505",
+    )
+    let s_h_prev1 = l89s_anchor_signed(
+        hi,
+        lo,
+        att0,
+        80u64,
+        5u64,
+        1u64,
+        dig_a0,
+        b"c8ff1f7934c9925a184cc1de1188fa67af5c8485e3f1925737a06c669031905160e981d7dd0c7423ca3303efba29bbbb1327cfaf904922d9d36bc4b8c92b1501",
+    )
+    match format.backup_anchor_step(None, s_g_seq2, l89s_signer(), b"dep/prod-1", b"ten/alpha") {
+        Error(Moved) => (),
+        _ => fail("None anchor must refuse sequence 2"),
+    }
+    match format.backup_anchor_step(None, s_h_prev1, l89s_signer(), b"dep/prod-1", b"ten/alpha") {
+        Error(Moved) => (),
+        _ => fail("None anchor must refuse nonzero previous"),
+    }
+    // Unsigned check precedes sequence/epoch checks.
+    match format.backup_anchor_step(
+        Some(anchor_a),
+        s_c_low,
+        l89s_foreign_signer(),
+        b"dep/prod-1",
+        b"ten/alpha",
+    ) {
+        Error(Unsigned) => (),
+        _ => fail("invalid signature must refuse Unsigned before epoch/sequence checks"),
+    }
+    // Valid advance with higher epoch (6 > 5) succeeds.
+    let s_i_ok = l89s_anchor_signed(
+        hi,
+        lo,
+        att0,
+        90u64,
+        6u64,
+        3u64,
+        dig_a,
+        b"09f00e6d97550a5c8bed2e3217cb1dbbe841f837a4116bedfa5d01f2bb02bf1bc0098275cce6494e75405370a9c53ff25cb407eabdf6045529a4731fefbb8908",
+    )
+    let dig_i = l89s_hex48(
+        b"1bbcf6994842bcd9872747eb356c9728e7880987b6c1ac0d86cfc3ba389902479fb0908aefefe6444e80a66950e79da5",
+    )
+    match format.backup_anchor_step(
+        Some(anchor_a),
+        s_i_ok,
+        l89s_signer(),
+        b"dep/prod-1",
+        b"ten/alpha",
+    ) {
+        Ok(
+            anchor_i,
+        ) if anchor_i.sequence == 3u64
+            && anchor_i.epoch == 6u64
+            && anchor_i.manifest == dig_i => (),
+        _ => fail("valid advance to sequence 3 and epoch 6 failed"),
+    }
+    Ok(())
+}

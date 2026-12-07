@@ -152,6 +152,7 @@ pkg_v1.Package(
         ("store-types.hirsel", "types"),
         ("store-format.hirsel", "format"),
         ("horizon-signed.hirsel", "format"),
+        ("backup-signed.hirsel", "format"),
         ("store-direct-blob.hirsel", "format"),
         ("archive-format.hirsel", "format"),
         ("restore-origin.hirsel", "manifest"),

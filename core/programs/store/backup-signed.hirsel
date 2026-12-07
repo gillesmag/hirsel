@@ -1,0 +1,758 @@
+// Sealed, signed Store backup records and derivations (STORE-SPEC §15.1, §15.3).
+// All signed records use the Store checkpoint key (§15.1 "The checkpoint key")
+// with domain tag, NUL byte, and std.codec encoding. HSE1 wire values and
+// OBJECTS rows use big-endian integers per docs/spec/core-crypto.md ("HSE1 sealed objects").
+
+pub const BACKUP_HSE1_SUITE: u8 = 2
+
+pub const BACKUP_OBJECT_PURPOSE: u8 = 5
+
+pub const BACKUP_TABLE_PURPOSE: u8 = 6
+
+pub const BACKUP_GENERATION: u64 = 1
+
+pub const BACKUP_CHUNK_BYTES: u64 = 65536
+
+pub const BACKUP_TAG_BYTES: u64 = 16
+
+pub const BACKUP_SLICE_BYTES: u64 = 67108864
+
+pub const BACKUP_ROW_BYTES: u64 = 152
+
+pub const BACKUP_MANIFEST_MAX_BYTES: u64 = 4096
+
+pub const BACKUP_HEADER_MAX_BYTES: u64 = 115258
+
+pub const BACKUP_MAX_OPEN_FAILURES: u64 = 1024
+
+const BACKUP_HSE1_MAX_ID: u64 = 255
+
+const BACKUP_HSE1_MAX_RECIPIENTS: u64 = 64
+
+const BACKUP_HSE1_ENC_LEN: u64 = 1568
+
+const BACKUP_HSE1_WRAP_LEN: u64 = 48
+
+const BACKUP_HSE1_RECIPIENT_LEN: u64 = 1672
+
+const BACKUP_HSE1_HEADER_TAIL: u64 = 44
+
+pub type BackupRefusal: codec + key + shareable + send + cross =
+    Unsigned
+    | Stale
+    | Damaged
+    | Recipient
+    | Spent
+    | Moved
+    | Epoch
+
+pub type BackupManifest: codec + key + shareable + send {
+    signer: Bytes,
+    deployment: Bytes,
+    tenant: Bytes,
+    purpose: u8,
+    store_hi: u64,
+    store_lo: u64,
+    attempt: Inline[u8, 16],
+    head: u64,
+    activation: u64,
+    release: Inline[u8, 32],
+    opened: u64,
+    terminal: u64,
+    end: u64,
+    suite: u8,
+    epoch: u64,
+    sequence: u64,
+    previous: Inline[u8, 48],
+    objects: u32,
+    rows: Inline[u8, 48]
+}
+
+pub type SignedBackupManifest: codec + key + shareable + send {
+    manifest: BackupManifest,
+    signature: Bytes
+}
+
+pub type BackupPointer: codec + key + shareable + send {
+    sequence: u64,
+    manifest: Inline[u8, 48]
+}
+
+pub type BackupAnchor: codec + key + shareable + send {
+    store_hi: u64,
+    store_lo: u64,
+    sequence: u64,
+    epoch: u64,
+    manifest: Inline[u8, 48]
+}
+
+pub type BackupObjectRow: codec + key + shareable + send {
+    header: Inline[u8, 48],
+    recipient_header: Inline[u8, 48],
+    payload_root: Inline[u8, 48],
+    plaintext_len: u64
+}
+
+// Signed bytes for any Store checkpoint-key record (§15.1 "The manifest"):
+// ASCII domain tag, one zero byte, then the record's std.codec encoding.
+pub fn checkpoint_signed_message[T: codec](domain: String, record: T) -> Bytes {
+    let codec: std.codec.Codec[T] = std.codec.of()
+    let mut body = string.into_bytes(string.from(domain))
+    list.push(mut body, 0u8)
+    result.unwrap(std.codec.encode(codec, mut body, record))
+    take body
+}
+
+fn pinned_checkpoint_scope(
+    signer: Bytes,
+    signed_signer: Bytes,
+    deployment: Bytes,
+    signed_deployment: Bytes,
+    tenant: Bytes,
+    signed_tenant: Bytes,
+) -> bool noalloc {
+    list.len(signer) == 32
+        && signed_signer == signer
+        && signed_deployment == deployment
+        && signed_tenant == tenant
+}
+
+// Verify a Store checkpoint-key signature after comparing signer and scope
+// before touching Ed25519 verification. Reused by B6 for signed base manifests.
+pub fn checkpoint_record_verified[T: codec](
+    domain: String,
+    record: T,
+    signature: Bytes,
+    signer: Bytes,
+    signed_signer: Bytes,
+    deployment: Bytes,
+    signed_deployment: Bytes,
+    tenant: Bytes,
+    signed_tenant: Bytes,
+) -> bool {
+    pinned_checkpoint_scope(
+        signer,
+        signed_signer,
+        deployment,
+        signed_deployment,
+        tenant,
+        signed_tenant,
+    )
+        && list.len(signature) == 64
+        && ed25519.verify(signer, checkpoint_signed_message(domain, record), signature)
+}
+
+pub fn backup_manifest_message(manifest: BackupManifest) -> Bytes {
+    checkpoint_signed_message("hirsel store backup manifest v1", manifest)
+}
+
+// V1 signature and scope verification over a decoded SignedBackupManifest.
+pub fn backup_manifest_verified(
+    signed: SignedBackupManifest,
+    signer: Bytes,
+    deployment: Bytes,
+    tenant: Bytes,
+) -> bool {
+    checkpoint_record_verified(
+        "hirsel store backup manifest v1",
+        signed.manifest,
+        signed.signature,
+        signer,
+        signed.manifest.signer,
+        deployment,
+        signed.manifest.deployment,
+        tenant,
+        signed.manifest.tenant,
+    )
+}
+
+// V1 verification over raw BACKUP file bytes (§15.3).
+pub fn verify_backup_manifest_bytes(
+    raw: Bytes,
+    signer: Bytes,
+    deployment: Bytes,
+    tenant: Bytes,
+) -> Result[SignedBackupManifest, BackupRefusal] {
+    if list.len(raw) > BACKUP_MANIFEST_MAX_BYTES {
+        return Error(Unsigned)
+    }
+    let codec: std.codec.Codec[SignedBackupManifest] = std.codec.of()
+    let Ok(signed) = std.codec.decode(codec, raw) else {
+        return Error(Unsigned)
+    }
+    if !backup_manifest_verified(signed, signer, deployment, tenant) {
+        return Error(Unsigned)
+    }
+    Ok(take signed)
+}
+
+pub fn backup_manifest_digest(manifest: BackupManifest) -> Inline[u8, 48] {
+    std.sha384.hash(backup_manifest_message(manifest))
+}
+
+pub fn backup_pointer(manifest: BackupManifest) -> BackupPointer {
+    BackupPointer(sequence: manifest.sequence, manifest: backup_manifest_digest(manifest))
+}
+
+pub fn format_backup_pointer(pointer: BackupPointer) -> String {
+    let mut out = string.with_capacity(120)
+    string.push_u64(mut out, pointer.sequence)
+    string.push_char(mut out, ':')
+    let mut raw: Bytes = list.with_capacity(48)
+    for i in 0u64 .. 48 {
+        list.push(mut raw, pointer.manifest[i])
+    }
+    std.hex.encode(mut out, raw)
+    take out
+}
+
+pub fn parse_backup_pointer(text: String) -> Option[BackupPointer] {
+    let raw_text = string.as_bytes(text)
+    let len = list.len(raw_text)
+    if len < 98 {
+        return None
+    }
+    let colon = len - 97
+    if raw_text[colon] != b':' || colon == 0 {
+        return None
+    }
+    let mut seq = 0u64
+    for i in 0u64 .. colon {
+        let ch = raw_text[i]
+        if ch < b'0' || ch > b'9' {
+            return None
+        }
+        let digit: u64 = int.widen(ch - b'0')
+        if seq > (0xffffffffffffffffu64 - digit) / 10 {
+            return None
+        }
+        seq = seq * 10 + digit
+    }
+    let hex_part = list.slice(raw_text, colon + 1, len)
+    for ch in hex_part {
+        if !(ch >= b'0' && ch <= b'9') && !(ch >= b'a' && ch <= b'f') {
+            return None
+        }
+    }
+    let mut raw: Bytes = list.with_capacity(48)
+    if !std.hex.decode(mut raw, hex_part) || list.len(raw) != 48 {
+        return None
+    }
+    let mut digest: Inline[u8, 48] = [0u8; 48]
+    for i in 0u64 .. 48 {
+        digest[i] = raw[i]
+    }
+    Some(BackupPointer(sequence: seq, manifest: digest))
+}
+
+// Advance a Store's backup anchor (§15.1 "The anchor").
+pub fn backup_anchor_step(
+    current: Option[BackupAnchor],
+    signed: SignedBackupManifest,
+    signer: Bytes,
+    deployment: Bytes,
+    tenant: Bytes,
+) -> Result[BackupAnchor, BackupRefusal] {
+    if !backup_manifest_verified(signed, signer, deployment, tenant) {
+        return Error(Unsigned)
+    }
+    let digest = backup_manifest_digest(signed.manifest)
+    match current {
+        Some(anchor) => {
+            if signed.manifest.store_hi == anchor.store_hi
+                && signed.manifest.store_lo == anchor.store_lo
+                && signed.manifest.sequence == anchor.sequence
+                && digest == anchor.manifest {
+                return Ok(anchor)
+            }
+            if signed.manifest.store_hi != anchor.store_hi
+                || signed.manifest.store_lo != anchor.store_lo
+                || signed.manifest.previous != anchor.manifest
+                || signed.manifest.sequence <= anchor.sequence
+                || signed.manifest.sequence - anchor.sequence != 1 {
+                return Error(Moved)
+            }
+            if signed.manifest.epoch < anchor.epoch {
+                return Error(Epoch)
+            }
+            Ok(BackupAnchor(
+                store_hi: signed.manifest.store_hi,
+                store_lo: signed.manifest.store_lo,
+                sequence: signed.manifest.sequence,
+                epoch: signed.manifest.epoch,
+                manifest: digest,
+            ))
+        },
+        None => {
+            let zero: Inline[u8, 48] = [0u8; 48]
+            if signed.manifest.sequence != 1 || signed.manifest.previous != zero {
+                return Error(Moved)
+            }
+            Ok(BackupAnchor(
+                store_hi: signed.manifest.store_hi,
+                store_lo: signed.manifest.store_lo,
+                sequence: signed.manifest.sequence,
+                epoch: signed.manifest.epoch,
+                manifest: digest,
+            ))
+        },
+    }
+}
+
+pub fn append_backup_object_row(mut out: Bytes, row: BackupObjectRow) {
+    list.reserve(mut out, BACKUP_ROW_BYTES)
+    for i in 0u64 .. 48 {
+        list.push(mut out, row.header[i])
+    }
+    for i in 0u64 .. 48 {
+        list.push(mut out, row.recipient_header[i])
+    }
+    for i in 0u64 .. 48 {
+        list.push(mut out, row.payload_root[i])
+    }
+    list.put_word_be(mut out, row.plaintext_len)
+}
+
+pub fn encode_backup_object_row(row: BackupObjectRow) -> Bytes {
+    let mut out: Bytes = list.with_capacity(BACKUP_ROW_BYTES)
+    append_backup_object_row(mut out, row)
+    take out
+}
+
+pub fn decode_backup_object_row(raw: Bytes, offset: u64) -> Option[BackupObjectRow] noalloc {
+    let len = list.len(raw)
+    if offset > len || len - offset < BACKUP_ROW_BYTES {
+        return None
+    }
+    let mut header: Inline[u8, 48] = [0u8; 48]
+    let mut recipient_header: Inline[u8, 48] = [0u8; 48]
+    let mut payload_root: Inline[u8, 48] = [0u8; 48]
+    for i in 0u64 .. 48 {
+        header[i] = raw[offset + i]
+        recipient_header[i] = raw[offset + 48 + i]
+        payload_root[i] = raw[offset + 96 + i]
+    }
+    let plaintext_len: u64 = list.word_be(raw, offset + 144)
+    Some(BackupObjectRow(header, recipient_header, payload_root, plaintext_len))
+}
+
+pub fn encode_backup_object_rows(rows: List[BackupObjectRow]) -> Bytes {
+    let mut out: Bytes = list.with_capacity(list.len(rows) * BACKUP_ROW_BYTES)
+    for row in rows {
+        append_backup_object_row(mut out, row)
+    }
+    take out
+}
+
+pub fn decode_backup_object_rows(
+    raw: Bytes,
+    expected_objects: u32,
+) -> Option[List[BackupObjectRow]] {
+    let count: u64 = int.widen(expected_objects)
+    if list.len(raw) != count * BACKUP_ROW_BYTES {
+        return None
+    }
+    let mut rows: List[BackupObjectRow] = list.with_capacity(count)
+    for i in 0u64 .. count {
+        let Some(row) = decode_backup_object_row(raw, i * BACKUP_ROW_BYTES) else {
+            return None
+        }
+        list.push(mut rows, row)
+    }
+    Some(take rows)
+}
+
+pub fn backup_rows_digest(objects_bytes: Bytes) -> Inline[u8, 48] noalloc {
+    let tag = string.as_bytes("hirsel store backup objects v1\x00")
+    let mut h = std.sha384.start()
+    std.sha384.add(mut h, tag, 0, list.len(tag))
+    std.sha384.add(mut h, objects_bytes, 0, list.len(objects_bytes))
+    std.sha384.finish(h)
+}
+
+pub fn backup_rows_verified(
+    objects_bytes: Bytes,
+    expected_objects: u32,
+    expected_rows: Inline[u8, 48],
+) -> bool noalloc {
+    let count: u64 = int.widen(expected_objects)
+    list.len(objects_bytes) == count * BACKUP_ROW_BYTES
+        && backup_rows_digest(objects_bytes) == expected_rows
+}
+
+pub fn backup_object_purpose(ordinal: u32) -> u8 noalloc {
+    if ordinal == 0 {
+        BACKUP_TABLE_PURPOSE
+    } else {
+        BACKUP_OBJECT_PURPOSE
+    }
+}
+
+pub fn backup_object_id(
+    store_hi: u64,
+    store_lo: u64,
+    attempt: Inline[u8, 16],
+    ordinal: u32,
+) -> Bytes {
+    let mut out: Bytes = list.with_capacity(36)
+    list.put_word_be(mut out, store_hi)
+    list.put_word_be(mut out, store_lo)
+    for i in 0u64 .. 16 {
+        list.push(mut out, attempt[i])
+    }
+    list.put_word_be(mut out, ordinal)
+    take out
+}
+
+pub fn backup_object_header_name(ordinal: u32) -> String {
+    let mut out = string.with_capacity(12)
+    string.push(mut out, "o-")
+    string.push_uint(mut out, int.widen(ordinal), 16, 8, '0')
+    string.push(mut out, ".h")
+    take out
+}
+
+pub fn backup_object_body_name(ordinal: u32) -> String {
+    let mut out = string.with_capacity(12)
+    string.push(mut out, "o-")
+    string.push_uint(mut out, int.widen(ordinal), 16, 8, '0')
+    string.push(mut out, ".b")
+    take out
+}
+
+pub fn backup_chunk_count(plaintext_len: u64) -> Option[u64] noalloc {
+    if plaintext_len > BACKUP_SLICE_BYTES {
+        return None
+    }
+    if plaintext_len == 0 {
+        return Some(1)
+    }
+    Some((plaintext_len + BACKUP_CHUNK_BYTES - 1) / BACKUP_CHUNK_BYTES)
+}
+
+pub fn backup_chunk_plain_len(plaintext_len: u64, chunk_index: u64) -> Option[u32] noalloc {
+    let Some(count) = backup_chunk_count(plaintext_len) else {
+        return None
+    }
+    if chunk_index >= count {
+        return None
+    }
+    let offset = chunk_index * BACKUP_CHUNK_BYTES
+    let remaining = plaintext_len - offset
+    if remaining > BACKUP_CHUNK_BYTES {
+        Some(int.truncate(BACKUP_CHUNK_BYTES))
+    } else {
+        Some(int.truncate(remaining))
+    }
+}
+
+pub fn backup_body_wire_len(plaintext_len: u64) -> Option[u64] noalloc {
+    let Some(count) = backup_chunk_count(plaintext_len) else {
+        return None
+    }
+    Some(plaintext_len + count * BACKUP_TAG_BYTES)
+}
+
+fn push_hse1_vec(mut out: Bytes, value: Bytes) {
+    let len: u32 = int.truncate(list.len(value))
+    list.put_word_be(mut out, len)
+    list.append(mut out, value)
+}
+
+// Canonical HSE1 immutable header prefix (wire::header_prefix) for a backup object.
+pub fn backup_hse1_header_prefix(manifest: BackupManifest, ordinal: u32) -> Option[Bytes] {
+    if manifest.suite != BACKUP_HSE1_SUITE
+        || list.len(manifest.deployment) > BACKUP_HSE1_MAX_ID
+        || list.len(manifest.tenant) > BACKUP_HSE1_MAX_ID {
+        return None
+    }
+    let mut out: Bytes = list.with_capacity(160)
+    list.append(mut out, b"HSE1")
+    list.push(mut out, manifest.suite)
+    push_hse1_vec(mut out, manifest.deployment)
+    push_hse1_vec(mut out, manifest.tenant)
+    push_hse1_vec(mut out, b"hirsel.store.backup")
+    push_hse1_vec(
+        mut out,
+        backup_object_id(manifest.store_hi, manifest.store_lo, manifest.attempt, ordinal),
+    )
+    list.push(mut out, backup_object_purpose(ordinal))
+    list.put_word_be(mut out, BACKUP_GENERATION)
+    push_hse1_vec(mut out, b"store_restore")
+    Some(take out)
+}
+
+// Canonical HSE1 immutable header H = header_prefix || nonce || chunk_size || plaintext_len.
+pub fn backup_hse1_header(
+    manifest: BackupManifest,
+    ordinal: u32,
+    nonce: Inline[u8, 32],
+    plaintext_len: u64,
+) -> Option[Bytes] {
+    if plaintext_len > BACKUP_SLICE_BYTES {
+        return None
+    }
+    let Some(take prefix) = backup_hse1_header_prefix(manifest, ordinal) else {
+        return None
+    }
+    let mut out = take prefix
+    list.reserve(mut out, BACKUP_HSE1_HEADER_TAIL)
+    for i in 0u64 .. 32 {
+        list.push(mut out, nonce[i])
+    }
+    let chunk_size: u32 = int.truncate(BACKUP_CHUNK_BYTES)
+    list.put_word_be(mut out, chunk_size)
+    list.put_word_be(mut out, plaintext_len)
+    Some(take out)
+}
+
+pub fn backup_hse1_header_digest(header: Bytes) -> Inline[u8, 48] noalloc {
+    let tag = string.as_bytes("hirsel sealed header v1")
+    let mut h = std.sha384.start()
+    std.sha384.add(mut h, tag, 0, list.len(tag))
+    std.sha384.add(mut h, header, 0, list.len(header))
+    std.sha384.finish(h)
+}
+
+pub fn backup_hse1_recipient_digest(recipient_header_and_mac: Bytes) -> Inline[u8, 48] noalloc {
+    std.sha384.hash(recipient_header_and_mac)
+}
+
+fn digest_less(a: Inline[u8, 48], b: Inline[u8, 48]) -> bool noalloc {
+    for i in 0u64 .. 48 {
+        if a[i] != b[i] {
+            return a[i] < b[i]
+        }
+    }
+    false
+}
+
+// Verify an object's `.h` file (H || R || MAC) against the manifest, ordinal and
+// committed OBJECTS row (V4), returning its strictly sorted recipient IDs (for V5).
+pub fn backup_hse1_header_recipients(
+    header_file: Bytes,
+    manifest: BackupManifest,
+    ordinal: u32,
+    row: BackupObjectRow,
+) -> Option[List[Inline[u8, 48]]] {
+    if list.len(header_file) > BACKUP_HEADER_MAX_BYTES || row.plaintext_len > BACKUP_SLICE_BYTES {
+        return None
+    }
+    let Some(prefix) = backup_hse1_header_prefix(manifest, ordinal) else {
+        return None
+    }
+    let prefix_len = list.len(prefix)
+    let header_end = prefix_len + BACKUP_HSE1_HEADER_TAIL
+    let total = list.len(header_file)
+    if total < header_end + 10 + 48 {
+        return None
+    }
+    for i in 0u64 .. prefix_len {
+        if header_file[i] != prefix[i] {
+            return None
+        }
+    }
+    let chunk_size: u32 = list.word_be(header_file, prefix_len + 32)
+    let plain_len: u64 = list.word_be(header_file, prefix_len + 36)
+    if int.widen(chunk_size) != BACKUP_CHUNK_BYTES || plain_len != row.plaintext_len {
+        return None
+    }
+    let header = list.slice(header_file, 0, header_end)
+    if backup_hse1_header_digest(header) != row.header {
+        return None
+    }
+    let seen_epoch: u64 = list.word_be(header_file, header_end)
+    if seen_epoch != manifest.epoch {
+        return None
+    }
+    let raw_count: u16 = list.word_be(header_file, header_end + 8)
+    let count: u64 = int.widen(raw_count)
+    if count == 0 || count > BACKUP_HSE1_MAX_RECIPIENTS {
+        return None
+    }
+    let expected_rec_len = 10 + count * BACKUP_HSE1_RECIPIENT_LEN + 48
+    if total - header_end != expected_rec_len {
+        return None
+    }
+    let mut recipients: List[Inline[u8, 48]] = list.with_capacity(count)
+    let mut at = header_end + 10
+    for idx in 0u64 .. count {
+        let mut kid: Inline[u8, 48] = [0u8; 48]
+        for j in 0u64 .. 48 {
+            kid[j] = header_file[at + j]
+        }
+        if idx > 0 && !digest_less(recipients[idx - 1], kid) {
+            return None
+        }
+        let enc_len: u32 = list.word_be(header_file, at + 48)
+        let wrap_len: u32 = list.word_be(header_file, at + 48 + 4 + BACKUP_HSE1_ENC_LEN)
+        if int.widen(enc_len) != BACKUP_HSE1_ENC_LEN
+            || int.widen(wrap_len) != BACKUP_HSE1_WRAP_LEN {
+            return None
+        }
+        list.push(mut recipients, kid)
+        at = at + BACKUP_HSE1_RECIPIENT_LEN
+    }
+    let rec_and_mac = list.slice(header_file, header_end, total)
+    if backup_hse1_recipient_digest(rec_and_mac) != row.recipient_header {
+        return None
+    }
+    Some(take recipients)
+}
+
+fn add_inline48(mut h: std.sha384.Sha384, digest: Inline[u8, 48]) noalloc {
+    for i in 0u64 .. 48 {
+        std.sha384.add_byte(mut h, digest[i])
+    }
+}
+
+fn add_be_u64(mut h: std.sha384.Sha384, v: u64) noalloc {
+    std.sha384.add_byte(mut h, int.truncate(v >> 56))
+    std.sha384.add_byte(mut h, int.truncate(v >> 48))
+    std.sha384.add_byte(mut h, int.truncate(v >> 40))
+    std.sha384.add_byte(mut h, int.truncate(v >> 32))
+    std.sha384.add_byte(mut h, int.truncate(v >> 24))
+    std.sha384.add_byte(mut h, int.truncate(v >> 16))
+    std.sha384.add_byte(mut h, int.truncate(v >> 8))
+    std.sha384.add_byte(mut h, int.truncate(v))
+}
+
+// Leaf i = SHA-384(0x00 || D || u64_be(i) || chunk_with_tag) (core-crypto.md "HSE1 sealed objects").
+pub fn backup_merkle_leaf(
+    header_digest: Inline[u8, 48],
+    index: u64,
+    chunk_with_tag: Bytes,
+) -> Inline[u8, 48] noalloc {
+    let mut h = std.sha384.start()
+    std.sha384.add_byte(mut h, 0u8)
+    add_inline48(mut h, header_digest)
+    add_be_u64(mut h, index)
+    std.sha384.add(mut h, chunk_with_tag, 0, list.len(chunk_with_tag))
+    std.sha384.finish(h)
+}
+
+// Internal node = SHA-384(0x01 || left || right) (core-crypto.md "HSE1 sealed objects").
+pub fn backup_merkle_node(left: Inline[u8, 48], right: Inline[u8, 48]) -> Inline[u8, 48] noalloc {
+    let mut h = std.sha384.start()
+    std.sha384.add_byte(mut h, 1u8)
+    add_inline48(mut h, left)
+    add_inline48(mut h, right)
+    std.sha384.finish(h)
+}
+
+fn largest_pow2_below(n: u64) -> u64 noalloc {
+    let mut p = 1u64
+    // Bounded: n is a u64, so at most 63 doublings before p >= n - p.
+    while p < n - p limit 64 {
+        p = p * 2
+    }
+    p
+}
+
+fn merkle_root_range(
+    leaves: List[Inline[u8, 48]],
+    start: u64,
+    count: u64,
+) -> Inline[u8, 48] noalloc {
+    if count == 1 {
+        return leaves[start]
+    }
+    let split = largest_pow2_below(count)
+    let left = merkle_root_range(leaves, start, split)
+    let right = merkle_root_range(leaves, start + split, count - split)
+    backup_merkle_node(left, right)
+}
+
+pub fn backup_merkle_root(leaves: List[Inline[u8, 48]]) -> Option[Inline[u8, 48]] noalloc {
+    let n = list.len(leaves)
+    if n == 0 {
+        return None
+    }
+    Some(merkle_root_range(leaves, 0, n))
+}
+
+fn merkle_proof_range(
+    leaves: List[Inline[u8, 48]],
+    start: u64,
+    count: u64,
+    index: u64,
+    mut proof: List[Inline[u8, 48]],
+) {
+    if count == 1 {
+        return ()
+    }
+    let split = largest_pow2_below(count)
+    if index < split {
+        merkle_proof_range(leaves, start, split, index, mut proof)
+        list.push(mut proof, merkle_root_range(leaves, start + split, count - split))
+    } else {
+        merkle_proof_range(leaves, start + split, count - split, index - split, mut proof)
+        list.push(mut proof, merkle_root_range(leaves, start, split))
+    }
+}
+
+pub fn backup_merkle_proof(
+    leaves: List[Inline[u8, 48]],
+    index: u64,
+) -> Option[List[Inline[u8, 48]]] {
+    let n = list.len(leaves)
+    if n == 0 || index >= n {
+        return None
+    }
+    let mut proof: List[Inline[u8, 48]] = list.new()
+    merkle_proof_range(leaves, 0, n, index, mut proof)
+    Some(take proof)
+}
+
+fn merkle_verify_range(
+    leaf: Inline[u8, 48],
+    index: u64,
+    count: u64,
+    proof: List[Inline[u8, 48]],
+    mut cursor: u64,
+) -> Option[Inline[u8, 48]] noalloc {
+    if count == 1 {
+        return Some(leaf)
+    }
+    let split = largest_pow2_below(count)
+    if index < split {
+        let Some(left) = merkle_verify_range(leaf, index, split, proof, mut cursor) else {
+            return None
+        }
+        if cursor >= list.len(proof) {
+            return None
+        }
+        let right = proof[cursor]
+        cursor = cursor + 1
+        Some(backup_merkle_node(left, right))
+    } else {
+        let Some(
+            right,
+        ) = merkle_verify_range(leaf, index - split, count - split, proof, mut cursor) else {
+            return None
+        }
+        if cursor >= list.len(proof) {
+            return None
+        }
+        let left = proof[cursor]
+        cursor = cursor + 1
+        Some(backup_merkle_node(left, right))
+    }
+}
+
+pub fn backup_merkle_verify_proof(
+    leaf: Inline[u8, 48],
+    index: u64,
+    count: u64,
+    proof: List[Inline[u8, 48]],
+    expected_root: Inline[u8, 48],
+) -> bool noalloc {
+    if count == 0 || index >= count {
+        return false
+    }
+    let mut cursor = 0u64
+    match merkle_verify_range(leaf, index, count, proof, mut cursor) {
+        Some(computed) => cursor == list.len(proof) && computed == expected_root,
+        None => false,
+    }
+}

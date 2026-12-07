@@ -6226,7 +6226,7 @@ The target is a flat directory:
 | `OBJECTS` | one 152-byte row per object, in ordinal order |
 | `BACKUP` | the signed manifest, at most 4,096 bytes, written and synced last |
 
-A row is the object's header digest D (48 bytes), its recipient digest SHA-384(R ‖ MAC) (48), its root (48) and `plaintext_len` as a u64. The root is the Merkle root over the object's chunks in order, exactly as the landed range opener computes it (`crates/hirsel-core-net/src/host/hse1/range.rs`). Leaf i is SHA-384(0x00 ‖ D ‖ i as a u64 ‖ chunk i's ciphertext and tag). A node is SHA-384(0x01 ‖ left ‖ right). A tree of n > 1 leaves gives its left side the largest power of two below n, and one leaf is its own root. The leaf carries no length field. The PQC design's draft leaf had one; the opener's form governs.
+A row is the object's header digest D (48 bytes), its recipient digest SHA-384(R ‖ MAC) (48), its root (48) and `plaintext_len` as a u64. The root is the Merkle root over the object's chunks in order, as defined in [HSE1 sealed objects](../../../docs/spec/core-crypto.md#hse1-sealed-objects). Leaf i is SHA-384(0x00 ‖ D ‖ i as a u64 ‖ chunk i's ciphertext and tag). A node is SHA-384(0x01 ‖ left ‖ right). A tree of n > 1 leaves gives its left side the largest power of two below n, and one leaf is its own root. The leaf carries no length field. The PQC design's draft leaf had one; the opener's form governs.
 
 Headers are files of their own so that a change of recipients can replace the headers, `OBJECTS` and `BACKUP` and leave every body in place. No operation here rewraps a backup. Outside its sealed objects a backup shows the scope ids, the StoreId, the manifest's fields, the recipient key ids and the image's total size. File names, the file count and every Store byte are inside sealed objects.
 
@@ -6264,7 +6264,7 @@ pub type BackupPointer: codec + key + shareable + send { sequence: u64, manifest
 - `epoch` and `suite` are the one recipient epoch and suite of every object.
 - The backup's *pointer* is `sequence` with SHA-384 of the message. It prints as `<sequence>:<96 lowercase hex digits>`. `previous` is the digest of the pointer this backup supersedes, and 48 zero bytes at sequence 1.
 
-For chunk i of the object at ordinal o, Store gives the range opener this binding: the StoreId, the attempt as the attachment, o as the sequence, the header fields above, the manifest's epoch, offset 65,536 × i and the chunk's plaintext length. The commitment is the row's D, recipient digest and root, and the writer digest is the opener's range descriptor digest over those values. Every one of them comes from the verified manifest, its verified row and the restore grant. None comes from the object's own header.
+For the object at ordinal o, Store gives `hse1.open` the object's header fields above, the manifest's epoch and the row's D, recipient digest and root, and gives `hse1.open_chunk` each chunk's index and its inclusion proof ([HSE1 sealed objects](../../../docs/spec/core-crypto.md#hse1-sealed-objects)). Every one of them comes from the verified manifest, its verified row and the restore grant. None comes from the object's own header.
 
 <a id="store-checkpoint-key"></a>
 
@@ -6351,15 +6351,15 @@ pub type BackupRefusal = Unsigned | Stale | Damaged | Recipient | Spent | Moved 
 | V4 | For each object the read needs: its header file is H, R and the MAC with nothing after; H's fields are those of §15.1 for this manifest, ordinal and row length, and H hashes to the row's D; R and the MAC hash to the row's recipient digest; the body file has exactly the length its row gives; the leaves of its chunks give the row's root | `Backup(Damaged)`, also for an absent file |
 | V5 | The id of the grant's opener key is among the header's recipients | `Backup(Recipient)` |
 | V6 | The ledger holds fewer than 1,024 charges for D. Store then adds one, durably, before the first use of the key | `Backup(Spent)` |
-| V7 | Each chunk the read needs opens through the HSE1 range opener under the binding of §15.1 | `Backup(Damaged)`, and the charge stays |
+| V7 | The object opens through `hse1.open` and each chunk the read needs opens through `hse1.open_chunk` under the commitment and inclusion proofs of §15.1 | `Backup(Damaged)`. The charge stays on `Tampered` and is removed on any other V7 refusal |
 
 `read_backup_manifest` makes V1 alone and returns the manifest, so that a caller can find the anchor for its StoreId.
 
 **Which backup.** `expect` is one pointer, and it has two sources. A restore of the current backup takes it from the custody's anchor for the manifest's StoreId. A restore of an older checkpoint, or on a host that holds no anchor for that Store, takes it from the operator's explicit authorization of that exact pointer. Either way V2 is one equality. A genuine older backup put in the place of a newer one is `Stale`, and so is a backup whose anchor step lost.
 
-**The ledger** is a directory in the custody. A charge is an empty file named by D's 96 hex digits, a dot and 32 random hex digits, created exclusively and synced with its directory. Store removes its charge when the last chunk the read needs from that object has authenticated. A failed or abandoned read leaves its charge, and the first failure ends the read, so one charge stands for at most one failed open. The charges for D, across every restore and repair through this custody, bound the failed opens under that object's data key at 1,024.
+**The ledger** is a directory in the custody. A charge is an empty file named by D's 96 hex digits, a dot and 32 random hex digits, created exclusively and synced with its directory. Store removes its charge when the last chunk the read needs from that object has authenticated, or on any V7 refusal other than the opener's `Tampered` ([HSE1 sealed objects](../../../docs/spec/core-crypto.md#failed-opens)). A `Tampered` or abandoned read leaves its charge, and the first `Tampered` ends the opening, so one charge stands for at most one failed open. The charges for D, across every restore and repair through this custody, bound the failed opens under that object's data key at 1,024.
 
-V4 precedes every use of a key. A header, MAC or chunk that reaches the opener is therefore, byte for byte, one that the holder of the checkpoint key committed. A party without that key cannot cause one charged failure, in this custody or in a copy of it, so the bound against outside input needs no shared count. The ledger bounds what is left: failed opens of bytes that carry a valid signature. A restore under an explicit pointer on a host whose custody was rebuilt starts from an empty ledger, and the operator's authorization of that exact pointer is its admission.
+V4 precedes every use of a key, and `hse1.open` and `hse1.open_chunk` check the commitment and inclusion proof before touching a key. A header, MAC or chunk that reaches a key is therefore, byte for byte, one that the holder of the checkpoint key committed, even if the target changes between V4 and V7. A party without that key cannot cause one charged failure, in this custody or in a copy of it, so the bound against outside input needs no shared count. The ledger bounds what is left: failed opens of bytes that carry a valid signature. A restore under an explicit pointer on a host whose custody was rebuilt starts from an empty ledger, and the operator's authorization of that exact pointer is its admission.
 
 | Case | Step | Refusal |
 |---|---|---|
@@ -6439,7 +6439,7 @@ The Directory backup tool takes directory descriptors from the driver. A restore
   `Allocation`, `Cache`, `Slots`, `Pins` and `Register` print the same field names.
   The tool returns `Exit(1)` for these refusals, including `Allocation`, so the run
   omits the generic `build.root_limit` advice. 2: usage. 75: the store is held.
-- **Memory.** Offline capture uses Check's parts plus one rounded copy chunk in the tool's build-time root allowance. The writer fallback uses a Directory opening with a 2 GiB share in that root and can refuse `Full`. The restore emitter streams Cold data (§15.3). Sealing and reading a backup hold one chunk with its tag, 65,552 bytes, and at most 2,047 digests for the object in flight.
+- **Memory.** Offline capture uses Check's parts plus one rounded copy chunk in the tool's build-time root allowance. The writer fallback uses a Directory opening with a 2 GiB share in that root and can refuse `Full`. The restore emitter streams Cold data (§15.3). Sealing and reading a backup hold one chunk with its tag, 65,552 bytes, and at most 2,047 digests for the object in flight, plus the host's one private work chunk per open object ([HSE1 sealed objects](../../../docs/spec/core-crypto.md#opening)).
 
 ### 15.5 Law L89 `backup_restore`
 
@@ -6463,7 +6463,7 @@ The case uses a log@1 store with two tables, one of them with a `Many` index. It
 
 | Case | Seeded bug | Expected, source |
 |---|---|---|
-| The manifest message and signature under the RFC 8032 test key, the object id, the `rows` digest, the range descriptor digest, and the roots of 1, 2, 3 and 5 leaves | a field order or byte order that the writer and its own reader share | the hand-derived bytes (§15.1) |
+| The manifest message and signature under the RFC 8032 test key, the object id, the `rows` digest, and the roots of 1, 2, 3 and 5 leaves | a field order or byte order that the writer and its own reader share | the hand-derived bytes (§15.1) |
 | Replace `o-00000001.h` and `.b` with an object the harness seals to the same recipients with the same header fields over other bytes | the read opens each object and trusts its tags and header MAC, without the row | `Backup(Damaged)` and no charge in the ledger (V4) |
 | Back up one Store twice, A then B. Restore A with `expect` from the anchor, then with A's own pointer | the read checks the signature and not the pointer | `Backup(Stale)`, then the rows of the snapshot taken at A (V2) |
 | Remove the last object's files. Shorten the last body by one byte. Remove the last row of `OBJECTS` with its object's files | the read takes objects until a file is absent | `Backup(Damaged)` each time (V3, V4) |
