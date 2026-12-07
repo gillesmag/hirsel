@@ -38,6 +38,22 @@ impl std::fmt::Display for PackageCheckError {
 
 impl std::error::Error for PackageCheckError {}
 
+/// A surface with no envelope to carry a failed check's diagnostics writes their human renderings
+/// to `out` before its one-line refusal, so the reason reaches the caller.
+pub(crate) fn surface(error: Failure, out: &mut dyn std::io::Write) -> Failure {
+    if let Some(failure) = error.downcast_ref::<PackageCheckError>() {
+        for rendered in failure
+            .diagnostics
+            .iter()
+            .filter_map(|d| d.rendered.as_ref())
+        {
+            // The refusal itself still names the package if the stream is gone.
+            let _ = out.write_all(rendered.as_bytes());
+        }
+    }
+    error
+}
+
 /// Published libraries have already been hashed and verified in this resolution.
 /// Workspace and toolchain sources, including tests, are hashed from their capture.
 fn check_key(
@@ -688,3 +704,43 @@ pub(crate) fn run(
 }
 
 pub(crate) mod registry;
+
+#[cfg(test)]
+#[test]
+fn a_surfaced_check_failure_writes_each_rendered_diagnostic_before_its_refusal() {
+    use hirsel_envelope::{Diagnostic, DiagnosticKind, RefusalCode};
+    let rendered = |text: &str| {
+        let mut diagnostic = Diagnostic::error(
+            DiagnosticKind::Refusal,
+            RefusalCode::PackageCheckFailed,
+            "refused",
+        );
+        diagnostic.rendered = Some(text.to_owned());
+        diagnostic
+    };
+    let mut unrendered = rendered("");
+    unrendered.rendered = None;
+    let error: Failure = Box::new(PackageCheckError {
+        id: Id {
+            name: "store".into(),
+            major: 1,
+        },
+        diagnostics: vec![
+            rendered("error[OWN-14]: a.hirsel:3:5\n"),
+            unrendered,
+            rendered("error[CAP-4]: b.hirsel:9:1\n"),
+        ],
+    });
+    let mut stderr = Vec::new();
+    let error = surface(error, &mut stderr);
+    assert_eq!(
+        String::from_utf8(stderr).unwrap(),
+        "error[OWN-14]: a.hirsel:3:5\nerror[CAP-4]: b.hirsel:9:1\n"
+    );
+    assert_eq!(error.to_string(), "store@1 does not check");
+    // Any other failure passes through unwritten.
+    let mut stderr = Vec::new();
+    let error = surface("missing staged manifest".into(), &mut stderr);
+    assert!(stderr.is_empty());
+    assert_eq!(error.to_string(), "missing staged manifest");
+}
