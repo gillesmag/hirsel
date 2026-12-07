@@ -595,9 +595,9 @@
 //! `step` marks a source call, a source loop latch or an entry from core into
 //! user code. Core bodies and compiler glue carry no other Steps. It is fallible
 //! and retains its failure successor and source anchor through every transform.
-//! `rt.step_enter(n) -> bool` reserves n or returns false. `rt.step_enter_clamped(n) -> u64`
-//! reserves up to n and returns its amount. `rt.step_leave()` refunds unused steps.
-//! `rt.step_catch() -> bool` closes a failed scope and catches only chains made
+//! `rt.step_enter(n) -> (bool, site)` reserves n or reports refusal at the reservation site.
+//! `rt.step_enter_clamped(n) -> u64` returns the amount reserved. `rt.step_leave()` refunds unused steps.
+//! `rt.step_catch() -> (bool, site)` closes a failed scope and catches only chains made
 //! entirely of its own OutOfTime causes, refunding their cells. Other chains
 //! keep propagating. An OutOfTime primary bypasses isolate only while its owning
 //! bound remains active; secondary causes do not trigger bypass. Spawned tasks hold the same bound until they end. The native

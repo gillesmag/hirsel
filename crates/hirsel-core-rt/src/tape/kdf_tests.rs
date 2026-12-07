@@ -184,7 +184,7 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
                 assert!(hirsel_core_step_enter(context, 512));
                 assert!(hirsel_rt_kernel::steps::take_many(context, 1, 11));
                 assert_ne!(argon(password, b"mac").status, 0);
-                assert!(hirsel_core_step_catch(context));
+                assert!(hirsel_core_step_catch(context).caught);
                 (*context).limit_exit();
                 (*context).limit_enter(CHARGE - 1).unwrap();
                 let refused = argon(password, b"mac");

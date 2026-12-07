@@ -231,8 +231,8 @@ impl FunctionEmitter<'_> {
         let p = |v: &Value| ptr(v.clone());
         let u = |v: &Value| word(v.clone());
         if op == RtOp::StepEnter {
-            let &[admitted] = site.results.get(&self.body.pools.values).unwrap() else {
-                unreachable!("a step enter has one result")
+            let &[admitted, at_result] = site.results.get(&self.body.pools.values).unwrap() else {
+                unreachable!("a step enter reports admission and site")
             };
             let entered = if self.contain.entered.contains_key(&self.row) {
                 let (made, _) = self.entered_by_first();
@@ -246,6 +246,7 @@ impl FunctionEmitter<'_> {
             };
             if let Some(entered) = entered {
                 self.put(admitted, &entered);
+                self.put(at_result, &at);
                 return Ok(());
             }
         }
@@ -264,11 +265,15 @@ impl FunctionEmitter<'_> {
             ),
             RtOp::StepPaid => self.step_paid_row(&args[0]),
             RtOp::StepRoom => self.step_room_row(&args[0]),
-            RtOp::StepEnter => self.native_call(
-                hirsel_core_step_enter_at,
-                &[B],
-                &[ptr(CONTEXT), u(&args[0]), u(&at)],
-            ),
+            RtOp::StepEnter => {
+                let mut values = self.native_call(
+                    hirsel_core_step_enter_at,
+                    &[B],
+                    &[ptr(CONTEXT), u(&args[0]), u(&at)],
+                );
+                values.push(at);
+                values
+            }
             RtOp::StepEnterClamped => self.native_call(
                 hirsel_core_step_enter_clamped,
                 &[U],
@@ -304,7 +309,7 @@ impl FunctionEmitter<'_> {
                 Vec::new()
             }
             RtOp::Closed(_) => Vec::new(),
-            RtOp::StepCatch => self.native_call(hirsel_core_step_catch, &[B], &[ptr(CONTEXT)]),
+            RtOp::StepCatch => self.native_call(hirsel_core_step_catch, &[B, U], &[ptr(CONTEXT)]),
             RtOp::IsolateEnter => {
                 self.native_call(hirsel_core_isolate_enter, &[B, U], &[ptr(CONTEXT)])
             }

@@ -111,7 +111,7 @@ pub unsafe extern "C" fn hirsel_core_isolate_catch(context: *mut Context) -> Iso
         let cancelled = caught.iter().next().is_some_and(|cause| {
             cause.kind() == crate::cause::CANCELLED
                 || (cause.kind() == crate::cause::OUT_OF_TIME
-                    && crate::steps::is_active(context, cause.message.data.addr() as u64))
+                    && crate::steps::is_active(context, cause.message.len))
         });
         if cancelled {
             release_unused(context, reservation.storage);

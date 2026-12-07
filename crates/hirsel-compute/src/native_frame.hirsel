@@ -24,7 +24,7 @@ fn put_cause(cause: Cause, mut header: Bytes) {
         Fail(_) => (5u32, 0u64, 0u64),
         Cancelled => (6u32, 0u64, 0u64),
         Capacity(c) => (7u32, c.requested, c.available),
-        OutOfTime => (8u32, 0u64, 0u64),
+        OutOfTime(steps) => (8u32, steps, 0u64),
         Stack => (9u32, 0u64, 0u64),
     }
     std.codec.put_u32(mut header, kind)
@@ -33,10 +33,10 @@ fn put_cause(cause: Cause, mut header: Bytes) {
     std.codec.put_u64(mut header, b)
 }
 
-fn stopped(cause: u32, a: u64, b: u64, mut header: Bytes) {
+fn stopped(cause: u32, site: u64, a: u64, b: u64, mut header: Bytes) {
     std.codec.put_u32(mut header, 2)
     std.codec.put_u32(mut header, cause)
-    std.codec.put_u64(mut header, 0)
+    std.codec.put_u64(mut header, site)
     std.codec.put_u64(mut header, a)
     std.codec.put_u64(mut header, b)
     std.codec.put_u32(mut header, 0)

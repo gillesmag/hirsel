@@ -110,10 +110,12 @@ impl Function<'_, '_, '_> {
         } else {
             return Ok(false);
         };
-        let &[admitted] = call.results.get(&self.body.pools.values).unwrap() else {
-            unreachable!("a step enter has one result")
+        let &[admitted, at] = call.results.get(&self.body.pools.values).unwrap() else {
+            unreachable!("a step enter reports admission and site")
         };
         self.set(admitted, ok);
+        let site = self.site()?;
+        self.set(at, site);
         Ok(true)
     }
     /// Lower a leave row whose own runtime entry is `name`. A group's first

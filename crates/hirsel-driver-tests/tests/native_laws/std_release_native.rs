@@ -152,7 +152,7 @@ pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
             let mut kind = " other"
             for c in causes {
                 kind = match c.kind {
-                    OutOfTime => " OutOfTime",
+                    OutOfTime(_) => " OutOfTime",
                     _ => " other",
                 }
                 break

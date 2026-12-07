@@ -4,7 +4,7 @@ use super::wasm::{Hc, run_eval_observed, run_wasm_module};
 use hirsel_core_driver::{
     CheckRequest, Driver, Meter,
     compute::{ComputeKit, ComputeProfile, link_module},
-    native::DEFAULT_INSTANCE_LIMIT,
+    native::{Backend, DEFAULT_INSTANCE_LIMIT},
 };
 use hirsel_core_eval::{self as eval, Outcome as EvalOutcome};
 use hirsel_core_ids::{ContentHash, DefPath, PackageId};
@@ -56,18 +56,11 @@ pub struct CauseExemption {
 
 /// Fields an engine cannot produce by design for a specific trap kind.
 /// Every non-exempt field of every cause is compared verbatim across all engines.
-pub const CAUSE_EXEMPTIONS: &[CauseExemption] = &[
-    CauseExemption {
-        kind: 7, // OutOfTime
-        field: CauseField::A,
-        reason: "Eval and native store the internal step account id on OutOfTime rather than the step budget; only Wasm32 DetailRecord.a carries current_steps->budget",
-    },
-    CauseExemption {
-        kind: 8, // Stack
-        field: CauseField::Site,
-        reason: "the activation at which Stack is raised is build-defined: Eval, native and compute frames differ in size (WASM32-LLVM-BACKEND-SPEC-V2 build-defined item 5)",
-    },
-];
+pub const CAUSE_EXEMPTIONS: &[CauseExemption] = &[CauseExemption {
+    kind: 8, // Stack
+    field: CauseField::Site,
+    reason: "the activation at which Stack is raised is build-defined: Eval, native and compute frames differ in size (WASM32-LLVM-BACKEND-SPEC-V2 build-defined item 5)",
+}];
 
 fn field_exempt(kind: u32, field: CauseField) -> bool {
     CAUSE_EXEMPTIONS
@@ -253,6 +246,13 @@ pub fn eval_outcome(module: &IrModule, call: &CallSpec, report: &eval::Report) -
                             .get(i)
                             .and_then(|h| parse_capacity_head(h))
                             .unwrap_or((0, 0))
+                    } else if kind == 7 {
+                        let steps = report.heads[i]
+                            .strip_prefix("OutOfTime(steps: ")
+                            .unwrap()
+                            .strip_suffix(')')
+                            .unwrap();
+                        (steps.parse().unwrap(), 0)
                     } else {
                         (0, 0)
                     };
@@ -313,26 +313,38 @@ fn result_layout(s: &ir::Signature) -> (bool, Vec<u32>, u32) {
 pub fn run_native(
     module: &IrModule,
     calls: &[CallSpec],
-    runtime_archive: &Path,
-    cc: &Path,
+    env: &ParityEnv,
+    backend: Backend,
 ) -> Result<Vec<Outcome>, Box<dyn Error>> {
+    let (runtime_archive, cc) = (&env.runtime_archive, &env.cc);
     if calls.is_empty() {
         return Ok(Vec::new());
     }
     let layouts = hirsel_core_layout::compute(&module.types)
         .map_err(|e| format!("native layout failed: {e:?}"))?;
-    let object = emit_object_with_layouts(
-        module,
-        &layouts,
-        &CraneliftOptions {
-            target: "x86_64-unknown-linux-gnu",
-            optimize: false,
-            debug_lines: false,
-        },
-        ContentHash([0x90; 32]),
-    )
-    .map_err(|e| format!("cranelift emit failed: {e:?}"))?
-    .bytes;
+    let object = match backend {
+        Backend::Cranelift => {
+            emit_object_with_layouts(
+                module,
+                &layouts,
+                &CraneliftOptions {
+                    target: "x86_64-unknown-linux-gnu",
+                    optimize: false,
+                    debug_lines: false,
+                },
+                ContentHash([0x90; 32]),
+            )
+            .map_err(|e| format!("cranelift emit failed: {e:?}"))?
+            .bytes
+        }
+        Backend::Llvm => hirsel_llvm_lazy::core::emit_object_for_target(
+            module,
+            hirsel_core_layout::Target::X86_64Linux,
+            hirsel_llvm_lazy::core::Optimization::Speed,
+            false,
+            &ir::source::module_sites(module),
+        )?,
+    };
 
     let scratch = tempfile::tempdir()?;
     fs::write(scratch.path().join("input.o"), &object)?;
@@ -503,7 +515,7 @@ pub fn run_native(
                      const HirselCoreCause *val = hirsel_core_cause_value(c);\n\
                      uint64_t kind = hirsel_core_cause_kind(val);\n\
                      uint64_t site = val->site;\n\
-                     uint64_t a = (kind == 6) ? (uint64_t)(uintptr_t)val->message.data : 0;\n\
+                     uint64_t a = (kind == 6 || kind == 7) ? (uint64_t)(uintptr_t)val->message.data : 0;\n\
                      uint64_t b = (kind == 6) ? val->message.len : 0;\n\
                      fwrite(&kind, 8, 1, stdout);\n\
                      fwrite(&site, 8, 1, stdout);\n\
@@ -771,7 +783,7 @@ pub fn run_source_batch(
 
     // 3. Execute on all three independent engines.
     let eval_outcomes = run_eval_observed(&ir_module, &native);
-    let native_outcomes = run_native(&ir_module, &native, &env.runtime_archive, &env.cc)?;
+    let native_outcomes = run_native(&ir_module, &native, env, Backend::Cranelift)?;
     let wasm_outcomes = run_wasm_module(&module, &identities, &counted, &env.kit, profile)?;
     let mut failures = Vec::new();
     for (((call, spec), eval_out), (native_out, wasm_out)) in calls

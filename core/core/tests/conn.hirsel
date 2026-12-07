@@ -314,7 +314,7 @@ fn helper_entry_charges_inherited_bound(tasks: Tasks) -> bool waits {
         Error(Failed(causes)) => {
             for c in causes {
                 return match c.kind {
-                    OutOfTime => true,
+                    OutOfTime(_) => true,
                     _ => false,
                 }
             }

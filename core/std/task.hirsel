@@ -25,7 +25,7 @@ pub fn causes_text(cs: Causes) -> String {
             Division => string.from("Division"),
             Unwrap => string.from("Unwrap"),
             Cancelled => string.from("Cancelled"),
-            OutOfTime => string.from("OutOfTime"),
+            OutOfTime(_) => string.from("OutOfTime"),
             Stack => string.from("Stack"),
         }
     }

@@ -233,14 +233,14 @@ impl Cx<'_, '_, '_> {
             })
         } else {
             if let Some(steps) = steps
-                && let Some([admitted, ..]) =
+                && let Some([admitted, site, ..]) =
                     self.runtime_row(RtOp::StepEnter, &[Arg::Value(steps)], n)
             {
                 let good = self.new_block(&[]);
                 let bad = self.new_block(&[]);
                 self.runtime_branch(admitted, good, bad, n);
                 self.start(bad);
-                let value = self.step_error(error, Some(steps), n);
+                let value = self.step_error(error, Some(steps), site, n);
                 self.exit_edge(fi);
                 self.goto(failed, error, value, n);
                 self.start(good);
@@ -292,6 +292,7 @@ impl Cx<'_, '_, '_> {
         &mut self,
         error: TyId,
         steps: Option<ValueId>,
+        site: ValueId,
         n: NodeId,
     ) -> Option<ValueId> {
         let id = self.place_row(error, "OutOfTime without storage is not built", n)?;
@@ -306,6 +307,14 @@ impl Cx<'_, '_, '_> {
             n,
         );
         self.install(field, Rep::Scalar(Ty::Scalar(Scalar::U64)), steps, n);
+        let word = Ty::Scalar(Scalar::U64);
+        let at = self.address(
+            AddressBase::Address(to),
+            &[Step::Field(1)],
+            PlaceTy::Value(word),
+            n,
+        );
+        self.install(at, Rep::Scalar(word), Some(site), n);
         Some(self.pointer(to, n))
     }
 }

@@ -792,7 +792,7 @@ fn simd_and_step_budget() -> Result[(), ()] {
     _ => fail("expected bounded count to finish"),
   }
   match bounded_count(sample, 2) {
-    Error(OutOfTime(steps: _)) => Ok(()),
+    Error(OutOfTime(..)) => Ok(()),
     _ => fail("expected OutOfTime under 2 steps"),
   }
 }

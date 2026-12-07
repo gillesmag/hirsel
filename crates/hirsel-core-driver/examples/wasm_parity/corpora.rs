@@ -3,7 +3,7 @@ use super::exec::{
     CallSpec, ExpectedOutcome, ParityEnv, SourceCall, cause_code, describe_outcome, outcomes_match,
     run_native, run_source_batch,
 };
-use hirsel_core_driver::{CheckRequest, compute::ComputeProfile};
+use hirsel_core_driver::{CheckRequest, compute::ComputeProfile, native::Backend};
 use hirsel_core_eval as eval;
 use hirsel_core_ids::{DefPath, PackageId};
 use hirsel_core_ir::{FuncId, Identity, Param, text};
@@ -256,10 +256,26 @@ pub fn run_core_ir(
             .map(|&f| module.identity(module.functions[f.index()].instance))
             .collect();
         let eval_out = super::wasm::run_eval_observed(&module, &calls);
-        let native_res = run_native(&module, &calls, &env.runtime_archive, &env.cc);
+        // The two native backends lower step-enter/catch separately. Compare both
+        // against the same eval records, not just their process exit statuses.
+        let mut llvm_fails = Vec::new();
+        if name == "steps.core" {
+            let llvm = run_native(&module, &calls, env, Backend::Llvm)?;
+            for ((call, eval), native) in calls.iter().zip(&eval_out).zip(llvm) {
+                if !outcomes_match(&eval.outcome, &native) {
+                    llvm_fails.push(format!(
+                        "{}: eval {}, llvm {}",
+                        call.label,
+                        eval.describe(),
+                        describe_outcome(&native)
+                    ));
+                }
+            }
+        }
+        let native_res = run_native(&module, &calls, env, Backend::Cranelift);
         let wasm_res =
             super::wasm::run_wasm_module(&module, &exports, &calls, &env.kit, DEFAULT_PROFILE);
-        let fails = match (native_res, wasm_res) {
+        let mut fails: Vec<_> = match (native_res, wasm_res) {
             (Ok(native_out), Ok(wasm_out)) => calls
                 .iter()
                 .zip(eval_out)
@@ -278,6 +294,7 @@ pub fn run_core_ir(
             (Err(ne), _) => vec![format!("{name}: native error: {ne}")],
             (_, Err(we)) => vec![format!("{name}: wasm32 error: {we}")],
         };
+        fails.append(&mut llvm_fails);
         report.record(fails);
         if !filter.keep_going && report.failed > 0 {
             break;

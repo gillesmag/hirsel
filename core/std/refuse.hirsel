@@ -74,7 +74,7 @@ fn cause_name(kind: CauseKind) -> String {
         Unwrap => string.from("fault Unwrap"),
         Cancelled => string.from("fault Cancelled"),
         Capacity(_) => string.from("fault Capacity"),
-        OutOfTime => string.from("fault OutOfTime"),
+        OutOfTime(_) => string.from("fault OutOfTime"),
         Stack => string.from("fault Stack"),
     }
 }

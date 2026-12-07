@@ -9,7 +9,7 @@ fn large(budget: u64) -> Result[u64, OutOfTime] {
 // expect: run repeat_fill() = true
 fn repeat_fill() -> bool {
     match (large(63), large(64)) {
-        (Error(OutOfTime(steps: 63)), Ok(0)) => {}
+        (Error(OutOfTime(steps: 63, ..)), Ok(0)) => {}
         _ => return false,
     }
     let one = bound steps 1 {
@@ -29,7 +29,7 @@ fn repeat_fill() -> bool {
         _ => return false,
     }
     match (above(1), above(2)) {
-        (Error(OutOfTime(steps: 1)), Ok(19)) => true,
+        (Error(OutOfTime(steps: 1, ..)), Ok(19)) => true,
         _ => false,
     }
 }

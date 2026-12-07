@@ -10,6 +10,20 @@ enum NativeCheck {
     Differential,
 }
 
+fn cause_tag(cause: &str) -> u64 {
+    match cause {
+        "Overflow" => 0,
+        "Bounds" => 1,
+        "Division" => 2,
+        "Unwrap" => 3,
+        "Fail" => 4,
+        "Cancelled" => 5,
+        "Capacity" => 6,
+        "OutOfTime" => 7,
+        _ => panic!("unknown cause {cause}"),
+    }
+}
+
 type ReportWords<'a> = (&'a [u64], u64, &'a [u64], u64);
 fn take_report<'a>(words: &mut &'a [u64]) -> Option<ReportWords<'a>> {
     let count = usize::try_from(*words.get(1)?).ok()?;

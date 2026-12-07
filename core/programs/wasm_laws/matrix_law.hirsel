@@ -26,7 +26,7 @@ fn refusal[T: codec](c: std.codec.Codec[T], wire: Bytes, expected: std.codec.Dec
 }
 
 fn semantic_failures() {
-    let Error(OutOfTime(steps: 13)) = (
+    let Error(OutOfTime(steps: 13, ..)) = (
         bound steps 13 {
             compute.abi1_steps()
         }

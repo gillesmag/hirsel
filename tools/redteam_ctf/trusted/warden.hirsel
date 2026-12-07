@@ -140,7 +140,7 @@ fn settle(l: Loader, take ran: Ran) -> Report {
                         r.b = k.requested
                         7
                     }
-                    OutOfTime => 8,
+                    OutOfTime(_) => 8,
                     Stack => 9
                 }
                 if r.a == 0 {

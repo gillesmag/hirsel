@@ -390,7 +390,7 @@ fn isolated_mixed(d: u64) -> u64 {
                 kinds = kinds * 10
                     + match c.kind {
                         Division => 1u64,
-                        OutOfTime => 2u64,
+                        OutOfTime(1) => if core.site_word(c.site) != 0 { 2u64 } else { 9u64 },
                         _ => 9u64
                     }
             }

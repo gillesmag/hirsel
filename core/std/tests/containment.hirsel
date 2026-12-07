@@ -163,7 +163,7 @@ fn deep_clone_stops_before_stack() -> bool {
         },
     )
     match cloned {
-        Ok(Ok(Error(OutOfTime(steps: 1000)))) => true,
+        Ok(Ok(Error(OutOfTime(steps: 1000, ..)))) => true,
         _ => false,
     }
 }

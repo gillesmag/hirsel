@@ -112,6 +112,8 @@ pub(crate) unsafe fn format_cause_at(
             )]
             let detail = std::str::from_utf8_unchecked(bytes);
             format!("{name} at {site}: {detail}")
+        } else if cause.kind() == cause::OUT_OF_TIME {
+            format!("{name}(steps: {}) at {site}", cause.message.data.addr())
         } else if cause.kind() == cause::CAPACITY {
             // `Cause::capacity` keeps `c`'s words in the carrier's data and length.
             let (requested, available) = (cause.message.data.addr(), cause.message.len);

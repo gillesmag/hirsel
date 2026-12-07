@@ -106,7 +106,7 @@ fn sv10_fixed_charge() -> bool {
         p256.verify(key, msg, sig)
     }
     match (work, short) {
-        (Ok(Ok(true)), Error(OutOfTime(steps: 512))) => true,
+        (Ok(Ok(true)), Error(OutOfTime(steps: 512, ..))) => true,
         _ => false,
     }
 }
@@ -124,7 +124,7 @@ fn sv10_der_charge() -> bool {
         p256.verify_der(key, msg, sig)
     }
     match (work, short) {
-        (Ok(Ok(true)), Error(OutOfTime(steps: 512))) => true,
+        (Ok(Ok(true)), Error(OutOfTime(steps: 512, ..))) => true,
         _ => false,
     }
 }

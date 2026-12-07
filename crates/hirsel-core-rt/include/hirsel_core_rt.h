@@ -63,7 +63,8 @@ bool hirsel_core_step_enter(HirselCoreContext *, uint64_t steps);
 bool hirsel_core_step_enter_at(HirselCoreContext *, uint64_t steps, uint64_t site);
 uint64_t hirsel_core_step_enter_clamped(HirselCoreContext *, uint64_t maximum);
 void hirsel_core_step_leave(HirselCoreContext *);
-bool hirsel_core_step_catch(HirselCoreContext *);
+typedef struct { bool caught; uint64_t site; } HirselStepCatch;
+HirselStepCatch hirsel_core_step_catch(HirselCoreContext *);
 uint8_t hirsel_core_step_out(HirselCoreContext *, uint64_t site);
 /* FAIL-17. Records a refused activation entry as a Stack cause at site and
    releases the cleanup margin on the first refusal; returns 1. */

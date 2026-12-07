@@ -104,6 +104,7 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         }
         ("rsa", "verify_pkcs1_sha256" | "verify_pss_sha256") => (0, 4),
         ("core", "replace") => (1, 2),
+        ("core", "unknown_site") => (0, 0),
         ("core", "site_word") => (0, 1),
         ("core", "assert") => (0, 1),
         ("option", "unwrap") => (1, 1),
@@ -378,6 +379,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if module == ["core"] {
             match name {
                 "replace" => return Some(self.replace_value(types[0], vals[0], vals[1], n)),
+                "unknown_site" => return Some(self.konst(Ty::Scalar(Scalar::U64), 0, n)),
                 "site_word" => return Some(vals[0]),
                 "assert" => return Some(self.assert_value(vals[0], n)),
                 _ => {}

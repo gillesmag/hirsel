@@ -343,6 +343,7 @@ impl Dfn<'_, '_> {
             RtOp::StepEnter => {
                 let r = self.rt("hirsel_rt_step_enter", &[a[0].clone()]).unwrap();
                 result(self, 0, r, Type::I32);
+                result(self, 1, site.0, Type::I64);
                 self.stop_test();
             }
             RtOp::StepEnterClamped => {
@@ -363,6 +364,8 @@ impl Dfn<'_, '_> {
             RtOp::StepCatch => {
                 let r = self.rt("hirsel_rt_step_catch", &[]).unwrap();
                 result(self, 0, r, Type::I32);
+                let at = self.code.result_word(0);
+                result(self, 1, at, Type::I64);
             }
             RtOp::WorkSteps => {
                 let r = self

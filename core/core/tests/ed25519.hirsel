@@ -124,7 +124,7 @@ fn sv10_ed25519_charge() -> bool {
         ed25519.verify(key, msg, sig)
     }
     match (work, short) {
-        (Ok(Ok(true)), Error(OutOfTime(steps: 255))) => true,
+        (Ok(Ok(true)), Error(OutOfTime(steps: 255, ..))) => true,
         _ => false,
     }
 }

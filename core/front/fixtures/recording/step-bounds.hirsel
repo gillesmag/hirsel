@@ -152,7 +152,7 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
                     Bounds => return Error(Exit(status: 21)),
                     Unwrap => return Error(Exit(status: 22)),
                     Capacity(_) => return Error(Exit(status: 23)),
-                    OutOfTime => return Error(Exit(status: 24)),
+                    OutOfTime(_) => return Error(Exit(status: 24)),
                     Stack => return Error(Exit(status: 25)),
                     _ => return Error(Exit(status: 26)),
                 }

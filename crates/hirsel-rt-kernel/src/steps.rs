@@ -5,13 +5,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 #[derive(Clone, Copy)]
 pub struct Balance {
+    budget: u64,
     pub left: u64,
     pub exhausted: bool,
 }
 
 impl Balance {
-    pub fn new(left: u64) -> Self {
+    pub fn new(budget: u64, left: u64) -> Self {
         Self {
+            budget,
             left,
             exhausted: false,
         }
@@ -442,7 +444,7 @@ pub fn grant(context: &mut Context) -> Option<(Arc<Account>, u64)> {
 /// returned to read its residual once the helper's unit is done.
 pub(crate) fn install_grant(context: &mut Context, grant: Option<u64>) -> Option<Arc<Account>> {
     let left = grant?;
-    let account = Account::new(context.step_ids.take(), Balance::new(left), None);
+    let account = Account::new(context.step_ids.take(), Balance::new(left, left), None);
     context.step_bounds.push(Bound::Shared(account.clone()));
     context.step_slice_tail = SLICE;
     context.steps = 0;
@@ -610,7 +612,7 @@ fn open_inline(context: &mut Context, steps: u64) {
     rewindow(context, |context| {
         context.step_bounds.push(Bound::Inline {
             id: context.step_ids.take(),
-            balance: Balance::new(steps - window),
+            balance: Balance::new(steps, steps - window),
         });
         context.step_slice_tail -= window;
         context.steps = window as i64;
@@ -625,10 +627,16 @@ pub unsafe extern "C" fn hirsel_core_step_leave(context: *mut Context) {
     leave(unsafe { &mut *context });
 }
 
+#[repr(C)]
+pub struct StepCatch {
+    pub caught: bool,
+    pub site: u64,
+}
+
 /// # Safety
 /// Cleanup finished under the current exhausted scope; its counter is flushed.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_step_catch(context: *mut Context) -> bool {
+pub unsafe extern "C" fn hirsel_core_step_catch(context: *mut Context) -> StepCatch {
     // SAFETY: the caller owns this task and an entered scope.
     let context = unsafe { &mut *context };
     #[expect(clippy::expect_used, reason = "catch runs in an entered scope")]
@@ -637,7 +645,8 @@ pub unsafe extern "C" fn hirsel_core_step_catch(context: *mut Context) -> bool {
         && context
             .causes
             .iter()
-            .all(|c| c.kind() == cause::OUT_OF_TIME && c.message.data.addr() as u64 == id);
+            .all(|c| c.kind() == cause::OUT_OF_TIME && c.message.len == id);
+    let site = context.causes.iter().next().map_or(0, |cause| cause.site);
     if caught {
         let mut chain = std::mem::take(&mut context.causes);
         let obligation = if context.active_resource.is_null() {
@@ -659,7 +668,7 @@ pub unsafe extern "C" fn hirsel_core_step_catch(context: *mut Context) -> bool {
         drop(chain);
     }
     leave(context);
-    caught
+    StepCatch { caught, site }
 }
 
 /// Charge work at its source call, including slice boundaries.
@@ -765,13 +774,17 @@ pub unsafe extern "C" fn hirsel_core_step_out(context: *mut Context, site: u64) 
         }
         #[expect(clippy::unwrap_used, reason = "a refusal has an open scope")]
         let current = ctx.step_bounds.last_mut().unwrap();
-        current.with_balance(|b| b.exhausted = true);
+        let budget = current.with_balance(|b| {
+            b.exhausted = true;
+            b.budget
+        });
         let id = current.id();
         #[cfg(feature = "prof")]
         crate::mem_prof::step_refused();
         ctx.steps = 0;
         let mut cause = cause::Cause::new(cause::OUT_OF_TIME, site);
-        cause.message.data = std::ptr::without_provenance_mut(id as usize);
+        cause.message.data = std::ptr::without_provenance_mut(budget as usize);
+        cause.message.len = id;
         // SAFETY: the failed step owns the active obligation's primary cell.
         unsafe { causes::record(ctx, cause) };
         return 1;

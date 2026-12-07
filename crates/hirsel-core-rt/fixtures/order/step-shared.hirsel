@@ -29,7 +29,7 @@ pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
         }
     }
     match stopped {
-        Error(e) => if e.steps == 131072 {
+        Error(e) => if e.steps == 131072 && core.site_word(e.site) != 0 {
             Ok(())
         } else {
             Error(Exit(status: 1))
@@ -38,4 +38,4 @@ pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
     }
 }
 // expect: returned
-// stop log: dropped task spawned at app@1/@module/main/step-shared.hirsel:25:21 failed: OutOfTime at app@1/@module/main/step-shared.hirsel:15:17
+// stop log: dropped task spawned at app@1/@module/main/step-shared.hirsel:25:21 failed: OutOfTime(steps: 131072) at app@1/@module/main/step-shared.hirsel:15:17

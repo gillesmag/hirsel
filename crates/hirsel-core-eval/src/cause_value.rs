@@ -98,6 +98,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 "Capacity(requested: {}, available: {})",
                 cause.message[0], cause.message[1]
             ),
+            "OutOfTime" => format!("OutOfTime(steps: {})", cause.message[0]),
             kind => kind.to_owned(),
         }
     }
@@ -122,6 +123,8 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     self.put(cell + payload, detail);
                     self.store(cell, 8, cell + payload);
                     self.store(cell + 8, 8, detail.len() as u64);
+                } else if c.kind == "OutOfTime" {
+                    self.store(cell, 8, c.message[0]);
                 } else if c.kind == "Capacity" {
                     // `Capacity(c)`: requested at 0, available at 8.
                     self.store(cell, 8, c.message[0]);

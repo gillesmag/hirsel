@@ -190,7 +190,7 @@ fn cause_mask(causes: Causes) -> u64 {{
     m = m | match c.kind {{
       Overflow => 1u64, Bounds => 2u64, Division => 4u64, Unwrap => 8u64,
       Fail(_) => 16u64, Cancelled => 32u64, Capacity(_) => 64u64,
-      OutOfTime => 128u64, Stack => 256u64,
+      OutOfTime(_) => 128u64, Stack => 256u64,
     }}
   }}
   m

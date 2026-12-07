@@ -371,7 +371,7 @@ fn signals(f: Foreign[laws.Box], tasks: Tasks, out: Stdout) waits {
     let _ = task.join(take a)
 }
 
-// One bounded call's result: "ok N" or "out N" for OutOfTime(steps: N).
+// One bounded call's result: "ok N" or "out N" for OutOfTime(steps: N, ..).
 fn stepped(out: Stdout, label: String, take r: Result[u64, OutOfTime]) waits {
     let mut s = string.from(label)
     match take r {

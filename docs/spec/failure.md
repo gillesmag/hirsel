@@ -24,7 +24,7 @@ raised it:
 | `Fail(text)` | `fail(msg)`, which has type `Never`; `assert(cond)` when `cond` is false, with the fixed text `assert` ([core](core.md#contracts-the-signatures-do-not-state)); a loop limit reached, with the fixed text `loop limit` at its `limit` ([LANG-16](language.md#lang-16-loops)); a foreign call refused by its handle checks, with one of the fixed texts `foreign handle released`, `foreign handle in use`, `foreign handle of another kind` and `foreign pointer already held` ([FFI-6](foreign.md#ffi-6-handles)), or `foreign call needs a host Dir` (the `sqlite` package's slice 2); for contained code, `foreign instance discarded`, `contained loans exceed linear memory`, `contained loan area out of bounds` and `contained trap: X` ([FFI-12](foreign.md#ffi-12-the-contained-abi) to [FFI-14](foreign.md#ffi-14-determinism-traps-and-replay)) |
 | `Cancelled` | a cancellation point that observes cancellation ([CONC-7](tasks.md#conc-7-cancellation-points)) |
 | `Capacity(c)` | an admission the current limit refuses ([MEM-21](budgets.md#mem-21-admission)), `c` the refused charge ([MEM-22](budgets.md#mem-22-the-capacity-value)) |
-| `OutOfTime` | a step past the current step bound ([MEM-30](budgets.md#mem-30-step-bounds)) |
+| `OutOfTime(steps)` | a step past the current step bound, carrying its original budget ([MEM-30](budgets.md#mem-30-step-bounds)) |
 | `Stack` | an activation of user code that the stack allowance refuses (FAIL-17) |
 
 The admissions that return their refusal as a value instead (a bound scope's or an

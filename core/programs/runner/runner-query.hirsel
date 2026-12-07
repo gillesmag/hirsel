@@ -75,7 +75,7 @@ fn query_attempt[H: inert, Env: inert + send, A, R](
         Ok(Ok(take output)) => take output,
         Ok(Error(cs)) => {
             for cause in cs {
-                if let OutOfTime = cause.kind {
+                if let OutOfTime(_) = cause.kind {
                     return Error(Failed(OutOfTime(attempt.steps)))
                 }
             }
@@ -102,7 +102,7 @@ fn encode_query_value[R](
         Ok(Ok(Error(_))) => Error(Failed(Raised(5u32))),
         Ok(Error(cs)) => {
             for cause in cs {
-                if let OutOfTime = cause.kind {
+                if let OutOfTime(_) = cause.kind {
                     return Error(Failed(OutOfTime(steps)))
                 }
             }

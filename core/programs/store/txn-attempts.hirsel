@@ -54,7 +54,7 @@ pub fn cause_number(causes: Causes) -> u32 {
             Fail(_) => 5u32,
             Cancelled => 6u32,
             Capacity(_) => 7u32,
-            OutOfTime => 8u32,
+            OutOfTime(_) => 8u32,
             Stack => 10u32
         }
     }

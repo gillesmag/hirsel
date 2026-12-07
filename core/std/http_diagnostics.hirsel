@@ -109,13 +109,13 @@ fn report_failure(err: Stderr, cfg: http.Config, take report: Note) waits {
                     Fail(_) => " Fail@",
                     Cancelled => " Cancelled@",
                     Capacity(_) => " Capacity@",
-                    OutOfTime => " OutOfTime@",
+                    OutOfTime(_) => " OutOfTime@",
                     Stack => " Stack@",
                 }
                 string.truncate(mut word, 0)
                 string.push(mut word, kind)
                 string.push_u64(mut word, site_word(cause.site))
-                if let OutOfTime = cause.kind {
+                if let OutOfTime(_) = cause.kind {
                     if let Some(Some(n)) = steps {
                         budget_fields(mut word, "handler_steps", n, None, None)
                     }

@@ -1570,7 +1570,7 @@ fn http_law_cause(causes: Causes) -> String {
             Division => string.push(mut message, "Division"),
             Unwrap => string.push(mut message, "Unwrap"),
             Cancelled => string.push(mut message, "Cancelled"),
-            OutOfTime => string.push(mut message, "OutOfTime"),
+            OutOfTime(_) => string.push(mut message, "OutOfTime"),
             Stack => string.push(mut message, "Stack"),
         }
         string.push(mut message, " at native site ")

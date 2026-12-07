@@ -892,7 +892,7 @@ fn cause_failure(causes: Causes) -> FailureInfo {
             Unwrap => failure_info(AtSite(4, site), "Unwrap"),
             Cancelled => failure_info(AtSite(5, site), "Cancelled"),
             Capacity(_) => failure_info(ByteCapacity, "Capacity"),
-            OutOfTime => failure_info(TimedOut, "OutOfTime"),
+            OutOfTime(_) => failure_info(TimedOut, "OutOfTime"),
             Stack => failure_info(AtSite(6, site), "Stack"),
         }
     }
@@ -1622,7 +1622,7 @@ fn enumerate_trial[T](c: Config, g: Gen[T], index: u64, prefix: Option[List[u64]
         Ok(Ok(Error(_))) => TrialTruncated,
         Ok(Error(causes)) => {
             for cause in causes {
-                if let OutOfTime = cause.kind {
+                if let OutOfTime(_) = cause.kind {
                     return TrialTruncated
                 }
                 if let Fail(reason) = cause.kind {

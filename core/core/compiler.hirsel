@@ -1196,7 +1196,7 @@ pub fn evaluate[F](
         return Ok(take reply)
     }
     if tag == 12 {
-        return Error(Compute(OutOfTime(steps: step_limit)))
+        return Error(Compute(OutOfTime(steps: step_limit, site: core.unknown_site())))
     }
     if tag == 13 {
         return Error(Memory(byte_limit))

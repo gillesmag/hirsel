@@ -506,7 +506,8 @@ pub type Argon2Cost {
 pub type Argon2Error = Params | Capacity(Capacity)
 
 pub type OutOfTime {
-    steps: u64
+    steps: u64,
+    site: Site
 }
 
 pub type Closed[T] = Closed(T)
@@ -522,6 +523,9 @@ pub type InboxPoll = Empty | Closed | Capacity(Capacity)
 pub type JoinError = Failed(Causes) | Cancelled(Causes)
 
 pub opaque type Site
+
+/// No source location in this program image (for example, a contained evaluator stop).
+pub fn unknown_site() -> Site noalloc
 
 /// Returns the native site word within the current program image.
 pub fn site_word(site: Site) -> u64 noalloc
@@ -548,7 +552,7 @@ pub type CauseKind =
     | Fail(String)
     | Cancelled
     | Capacity(Capacity)
-    | OutOfTime
+    | OutOfTime(u64)
     | Stack
 
 pub type BuildError = Overflow()

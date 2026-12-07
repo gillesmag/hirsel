@@ -34,7 +34,7 @@ pub fn main(source: Stdin, sink: Stdout) -> Result[(), Exit] waits {
                     result.unwrap(stdout.write_bytes(sink, output))
                 }
             },
-            Ok(Ok(Ok(Error(_)))) => stopped(8, 0, 0, mut header),
+            Ok(Ok(Ok(Error(timeout)))) => stopped(8, core.site_word(timeout.site), timeout.steps, 0, mut header),
             Ok(Ok(Error(causes))) => {
                 std.codec.put_u32(mut header, 2)
                 for cause in causes {
@@ -42,8 +42,8 @@ pub fn main(source: Stdin, sink: Stdout) -> Result[(), Exit] waits {
                 }
                 std.codec.put_u32(mut header, 0)
             },
-            Ok(Error(c)) => stopped(7, c.requested, c.available, mut header),
-            Error(c) => stopped(7, c.requested, c.available, mut header),
+            Ok(Error(c)) => stopped(7, 0, c.requested, c.available, mut header),
+            Error(c) => stopped(7, 0, c.requested, c.available, mut header),
         }
         result.unwrap(stdout.write_bytes(sink, header))
     }

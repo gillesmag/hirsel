@@ -337,16 +337,7 @@ static void diagnostic(void *s,const uint8_t *p,size_t n) { __builtin_abort(); }
                 expected.push(1);
                 expected.push(causes.len() as u64);
                 for (cause_index, cause) in causes.iter().enumerate() {
-                    expected.push(match cause.as_str() {
-                        "Overflow" => 0,
-                        "Bounds" => 1,
-                        "Division" => 2,
-                        "Unwrap" => 3,
-                        "Fail" => 4,
-                        "Cancelled" => 5,
-                        "Capacity" => 6,
-                        _ => panic!("unknown cause {cause}"),
-                    });
+                    expected.push(cause_tag(cause));
                     let site = report.sites.get(cause_index).copied().flatten();
                     expected.push(u64::from(site.is_some()));
                     expected.push(anchor_word(&sites, site));

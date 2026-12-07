@@ -1499,14 +1499,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 error,
             } => {
                 if self.failing {
-                    let Some([caught, ..]) = self.runtime_row(RtOp::StepCatch, &[], n) else {
+                    let Some([caught, site, ..]) = self.runtime_row(RtOp::StepCatch, &[], n) else {
                         return;
                     };
                     let yes = self.new_block(&[]);
                     let no = self.new_block(&[]);
                     self.runtime_branch(caught, yes, no, n);
                     self.start(yes);
-                    let value = self.step_error(error, steps, n);
+                    let value = self.step_error(error, steps, site, n);
                     self.exit_edge(self.patterns.scopes[i].frame.unwrap());
                     self.goto(failed, error, value, n);
                     self.start(no);

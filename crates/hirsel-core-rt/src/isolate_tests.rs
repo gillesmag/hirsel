@@ -203,10 +203,10 @@ fn out_of_time_primary_bypasses_only_isolates_in_its_bound() {
         assert!(hirsel_core_isolate_enter(&mut context).entered);
         assert!(hirsel_rt_kernel::steps::hirsel_core_step_enter(
             &mut context,
-            0
+            13
         ));
         assert!(hirsel_core_isolate_enter(&mut context).entered);
-        context.steps -= 1;
+        context.steps -= 14;
         assert_eq!(
             hirsel_rt_kernel::steps::hirsel_core_step_out(&mut context, 41),
             1
@@ -217,12 +217,12 @@ fn out_of_time_primary_bypasses_only_isolates_in_its_bound() {
         causes::resource_free(resource, 8);
         let inner = hirsel_core_isolate_catch(&mut context);
         assert_eq!((inner.causes.is_null(), inner.status), (true, 1));
-        assert!(!hirsel_rt_kernel::steps::hirsel_core_step_catch(
-            &mut context
-        ));
+        assert!(!hirsel_rt_kernel::steps::hirsel_core_step_catch(&mut context).caught);
         let outer = hirsel_core_isolate_catch(&mut context);
         assert_eq!(outer.status, 0);
         let chain = Causes::from_raw(outer.causes);
+        let timeout = chain.iter().next().unwrap();
+        assert_eq!((timeout.site, timeout.message.data.addr()), (41, 13));
         assert_eq!(
             chain.iter().map(|c| c.kind()).collect::<Vec<_>>(),
             [cause::OUT_OF_TIME, cause::DIVISION]

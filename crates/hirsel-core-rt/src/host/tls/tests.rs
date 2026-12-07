@@ -1136,7 +1136,7 @@ fn scram_iteration_steps(run: &mut Run) {
             assert!(run.scram_verify(result.value, SERVER_FINAL));
         } else {
             assert_ne!(result.status, 0);
-            assert!(unsafe { steps::hirsel_core_step_catch(context) });
+            assert!(unsafe { steps::hirsel_core_step_catch(context).caught });
         }
         run.release_halves(key);
         let observed = peer.joined();

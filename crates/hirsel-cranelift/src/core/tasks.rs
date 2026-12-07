@@ -76,7 +76,8 @@ impl Function<'_, '_, '_> {
                     &[B],
                     &[self.context, args[0], site],
                 )?[0];
-                1
+                outputs[1] = site;
+                2
             }
             RtOp::StepEnterClamped => {
                 outputs[0] = self.c_call(
@@ -116,8 +117,10 @@ impl Function<'_, '_, '_> {
             }
             RtOp::Closed(_) => 0,
             RtOp::StepCatch => {
-                outputs[0] = self.c_call(hirsel_core_step_catch, &[P], &[B], &[self.context])?[0];
-                1
+                let values = self.c_call(hirsel_core_step_catch, &[P], &[B, U], &[self.context])?;
+                outputs[0] = values[0];
+                outputs[1] = values[1];
+                2
             }
             RtOp::IsolateEnter => {
                 let values =

@@ -411,7 +411,7 @@ bound** of `n` allows `n` steps, and the step after them stops the code with the
 `OutOfTime` (FAIL-2), which the scope whose bound ran out catches; no `isolate` catches it
 while that bound is current. `bound steps n
 { body }` evaluates to `Result[T, OutOfTime]`, where `T` is the body's type and `OutOfTime`
-is core's plain record `{ steps: u64 }`. A loop limit
+is core's record `{ steps: u64, site: Site }`: the original budget and the site of the refused step (or of the bound whose reservation was refused). A loop limit
 ([LANG-16](language.md#lang-16-loops)) is separate: it fails, and a step bound returns.
 
 - **Steps.** A call expression takes one step when its call is entered, after its arguments
@@ -542,7 +542,7 @@ is core's plain record `{ steps: u64 }`. A loop limit
   innermost enclosing `bound steps` scope's, else the task's root step bound, else none.
   Every step taken while a bound is current uses one of it. Entering `bound steps n`
   reserves `n` from the current bound, if there is one; when `n` exceeds what it has left,
-  the body does not run and the result is `Error(OutOfTime(steps: n))`. Otherwise a new
+  the body does not run and the result is `Error(OutOfTime(steps: n, site: bound_site))`. Otherwise a new
   bound of `n` is current for the body. On every exit edge the unused part returns to the
   bound current at entry, so an inner scope's steps count against every enclosing bound.
   Nothing can name a bound.
@@ -559,7 +559,7 @@ is core's plain record `{ steps: u64 }`. A loop limit
   with `OutOfTime` ([FAIL-12](failure.md#fail-12-finalizer-failure)): it is abandoned, its
   resource's fields are still cleaned mechanically, and cleanup goes on, so it ends. When the failure reaches the scope
   whose bound ran out and every cause in its chain is that bound's `OutOfTime`, the scope
-  catches it: their cells are refunded and it returns `Error(OutOfTime(steps: n))`. If
+  catches it: their cells are refunded and it returns `Error(OutOfTime(steps: n, site: primary_site))`. If
   cleanup added any other cause, the failure goes on past the scope, as a failure in its
   place would: from there that bound is not current, the failure is an ordinary one, and an
   `isolate` it reaches catches it, `OutOfTime` first among its causes.

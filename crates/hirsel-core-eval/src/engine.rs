@@ -9,13 +9,19 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             RtOp::WorkSteps => self.work_steps(t, a)?,
             RtOp::StepPaid => self.take_steps(t, a[0]).map(|()| vec![])?,
             RtOp::StepRoom => vec![u64::from(self.step_room(t, a[0]))],
-            RtOp::StepEnter => vec![u64::from(self.step_enter(t, a[0])?)],
+            RtOp::StepEnter => vec![
+                u64::from(self.step_enter(t, a[0])?),
+                self.site_word(self.site(t)),
+            ],
             RtOp::StepEnterClamped => vec![self.step_enter_clamped(t, a[0])?],
             RtOp::StepLeave => {
                 self.step_leave(t);
                 vec![]
             }
-            RtOp::StepCatch => vec![u64::from(self.step_catch(t))],
+            RtOp::StepCatch => {
+                let (caught, site) = self.step_catch(t);
+                vec![u64::from(caught), site]
+            }
             RtOp::CauseNext => vec![self.load(a[0] + CELL_NEXT, 8)],
             RtOp::CauseValue => vec![a[0]],
             // Isolation (crate docs): a reservation on entry, set aside with the
@@ -56,7 +62,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         || (cause.kind == "OutOfTime"
                             && t.step_bounds
                                 .iter()
-                                .any(|bound| cause.message[0] == bound.id))
+                                .any(|bound| cause.message[1] == bound.id))
                 }) {
                     // FAIL-16: not caught; the failure goes on past the isolate.
                     self.refund(r.limit, charge::CAUSE_CELL);

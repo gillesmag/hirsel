@@ -55,7 +55,7 @@ fn overrun_probe(
                             loop forever {}
                         },
                     )
-                    if let Error(OutOfTime(steps: n)) = stopped {
+                    if let Error(OutOfTime(steps: n, ..)) = stopped {
                         if n == inner {
                             log.append(returned, 1)
                         }
@@ -155,7 +155,7 @@ pub fn law_rollback_on_overrun(c: Clock) -> bool waits {
                     },
                 )
                 match over {
-                    Error(OutOfTime(steps: n)) => if n != inner {
+                    Error(OutOfTime(steps: n, ..)) => if n != inner {
                         return Error(Missing("overrun bound"))
                     },
                     _ => return Error(Missing("overrun")),

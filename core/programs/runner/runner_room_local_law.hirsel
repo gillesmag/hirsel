@@ -648,7 +648,7 @@ fn clamped_step_bound_reserves_and_refunds() -> Result[(), u32] {
             for _ in 0u64 .. 32u64 {}
         }
     }
-    if let Ok(Error(OutOfTime(steps: 8u64))) = limited_by_parent {} else {
+    if let Ok(Error(OutOfTime(steps: 8u64, ..))) = limited_by_parent {} else {
         return Error(2u32)
     }
     let limited_by_child = bound steps 16u64 {
@@ -656,7 +656,7 @@ fn clamped_step_bound_reserves_and_refunds() -> Result[(), u32] {
             for _ in 0u64 .. 32u64 {}
         }
     }
-    if let Ok(Error(OutOfTime(steps: 8u64))) = limited_by_child {} else {
+    if let Ok(Error(OutOfTime(steps: 8u64, ..))) = limited_by_child {} else {
         return Error(3u32)
     }
     Ok(())

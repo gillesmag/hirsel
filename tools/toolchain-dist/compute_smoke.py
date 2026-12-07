@@ -503,6 +503,7 @@ def parity(compiler, scratch, env):
     (package / 'parity.hirsel').write_text(
         'pub fn identity(x: u64) -> u64 { x }\n'
         'pub fn division(x: u64) -> u64 { 42 / x }\n'
+        'pub fn timeout(x: u64) -> u64 { let mut i = 0u64; while i < x { i += 1 }; i }\n'
         'pub fn different(x: u64) -> u64 {\n'
         '    if target.arch == (Wasm32 : target.Arch) { x + 1 } else { x }\n'
         '}\n' + MACHINE)
@@ -511,6 +512,8 @@ def parity(compiler, scratch, env):
     command = [compiler, 'compute', 'parity', package]
     parity_agrees(compiler, package, scratch, env, 2,
                   '--export', root + 'identity', '--input', '2a00000000000000', '--input', '00')
+    parity_agrees(compiler, package, scratch, env, 1,
+                  '--export', root + 'timeout', '--input', 'ffffffffffffffff')
     inputs = scratch / 'parity.json'
     inputs.write_text(json.dumps([
         {'export': root + 'division', 'input': zero},

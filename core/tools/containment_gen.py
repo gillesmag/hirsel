@@ -335,7 +335,7 @@ fn cause_mask(causes: Causes) -> u64 {{
   for c in causes {{
     m = m | match c.kind {{
       Overflow => 1, Bounds => 2, Division => 4, Unwrap => 8, Fail(_) => 16, Cancelled => 32,
-      Capacity(_) => 64, OutOfTime => 128, Stack => 256,
+      Capacity(_) => 64, OutOfTime(_) => 128, Stack => 256,
     }}
   }}
   m

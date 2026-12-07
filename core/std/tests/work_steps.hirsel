@@ -25,7 +25,7 @@ fn sha256_blocks_steps() -> bool {
         h[0]
     }
     match (done, short) {
-        (Ok(_), Error(OutOfTime(steps: 229))) => true,
+        (Ok(_), Error(OutOfTime(steps: 229, ..))) => true,
         _ => false,
     }
 }
@@ -43,7 +43,7 @@ fn sha256_repro_refused() -> bool {
         h[0]
     }
     match run {
-        Error(OutOfTime(steps: 8000)) => true,
+        Error(OutOfTime(steps: 8000, ..)) => true,
         _ => false,
     }
 }
@@ -63,7 +63,7 @@ fn sha1_blocks_steps() -> bool {
         h[0]
     }
     match (done, short) {
-        (Ok(_), Error(OutOfTime(steps: 229))) => true,
+        (Ok(_), Error(OutOfTime(steps: 229, ..))) => true,
         _ => false,
     }
 }
@@ -83,7 +83,7 @@ fn sha512_blocks_steps() -> bool {
         h[0]
     }
     match (done, short) {
-        (Ok(_), Error(OutOfTime(steps: 1825))) => true,
+        (Ok(_), Error(OutOfTime(steps: 1825, ..))) => true,
         _ => false,
     }
 }
@@ -102,7 +102,7 @@ fn ed25519_verify_steps() -> bool {
         ed25519.verify(key, msg, sig)
     }
     match (done, short) {
-        (Ok(false), Error(OutOfTime(steps: 1168))) => true,
+        (Ok(false), Error(OutOfTime(steps: 1168, ..))) => true,
         _ => false,
     }
 }
@@ -127,7 +127,12 @@ fn p256_verify_steps() -> bool {
         p256.verify_der(key, msg, sig)
     }
     match (done, short, der_done, der_short) {
-        (Ok(false), Error(OutOfTime(steps: 740)), Ok(false), Error(OutOfTime(steps: 740))) => true,
+        (
+            Ok(false),
+            Error(OutOfTime(steps: 740, ..)),
+            Ok(false),
+            Error(OutOfTime(steps: 740, ..)),
+        ) => true,
         _ => false,
     }
 }
@@ -145,7 +150,7 @@ fn p384_verify_steps() -> bool {
         p384.verify(key, msg, sig)
     }
     match (done, short) {
-        (Ok(false), Error(OutOfTime(steps: 9104))) => true,
+        (Ok(false), Error(OutOfTime(steps: 9104, ..))) => true,
         _ => false,
     }
 }
@@ -173,9 +178,9 @@ fn rsa_verify_steps() -> bool {
     match (done, short, pss_done, pss_short) {
         (
             Ok(false),
-            Error(OutOfTime(steps: 2276)),
+            Error(OutOfTime(steps: 2276, ..)),
             Ok(false),
-            Error(OutOfTime(steps: 2276)),
+            Error(OutOfTime(steps: 2276, ..)),
         ) => true,
         _ => false,
     }
@@ -202,7 +207,7 @@ fn aead_seal_steps() -> bool {
         secret.aead_seal(key, ChaCha20Poly1305, nonce, aad, plain, mut dst)
     }
     match (done, short) {
-        (Ok(Ok(57352)), Error(OutOfTime(steps: 257))) => true,
+        (Ok(Ok(57352)), Error(OutOfTime(steps: 257, ..))) => true,
         _ => false,
     }
 }
@@ -230,9 +235,9 @@ fn hmac_steps() -> bool {
     match (done, short, verify_done, verify_short) {
         (
             Ok(Ok(_)),
-            Error(OutOfTime(steps: 229)),
+            Error(OutOfTime(steps: 229, ..)),
             Ok(Ok(false)),
-            Error(OutOfTime(steps: 229)),
+            Error(OutOfTime(steps: 229, ..)),
         ) => true,
         _ => false,
     }
@@ -262,7 +267,7 @@ fn sign_steps() -> bool {
         secret.sign(key, P256, random, msg, mut sig)
     }
     match (done, short) {
-        (Ok(Ok(64)), Error(OutOfTime(steps: 356))) => true,
+        (Ok(Ok(64)), Error(OutOfTime(steps: 356, ..))) => true,
         _ => false,
     }
 }
@@ -290,7 +295,7 @@ fn wrap_unwrap_steps() -> bool {
     let Ok((Ok(_), take blob)) = take done else {
         return false
     }
-    let Error(OutOfTime(steps: 229)) = short else {
+    let Error(OutOfTime(steps: 229, ..)) = short else {
         return false
     }
     let opened = bound steps 230 {
@@ -300,7 +305,7 @@ fn wrap_unwrap_steps() -> bool {
         secret.unwrap(kek, blob, "mac")
     }
     match (opened, refused) {
-        (Ok(Ok(_)), Error(OutOfTime(steps: 229))) => true,
+        (Ok(Ok(_)), Error(OutOfTime(steps: 229, ..))) => true,
         _ => false,
     }
 }
@@ -325,7 +330,7 @@ fn int_parse_steps() -> bool {
         r
     }
     match (done, short) {
-        (Ok(Ok(0)), Error(OutOfTime(steps: 65536))) => true,
+        (Ok(Ok(0)), Error(OutOfTime(steps: 65536, ..))) => true,
         _ => false,
     }
 }
@@ -359,7 +364,12 @@ fn from_utf8_steps() -> bool {
         string.from_utf8(take wide_short)
     }
     match (done, short, wide_done, wide_refused) {
-        (Ok(Ok(_)), Error(OutOfTime(steps: 228)), Ok(Ok(_)), Error(OutOfTime(steps: 7296))) => true,
+        (
+            Ok(Ok(_)),
+            Error(OutOfTime(steps: 228, ..)),
+            Ok(Ok(_)),
+            Error(OutOfTime(steps: 7296, ..)),
+        ) => true,
         _ => false,
     }
 }
@@ -393,7 +403,12 @@ fn from_utf8_split_steps() -> bool {
         string.from_utf8(take mixed_short)
     }
     match (done, refused, mixed_done, mixed_refused) {
-        (Ok(Ok(_)), Error(OutOfTime(steps: 4)), Ok(Ok(_)), Error(OutOfTime(steps: 56))) => true,
+        (
+            Ok(Ok(_)),
+            Error(OutOfTime(steps: 4, ..)),
+            Ok(Ok(_)),
+            Error(OutOfTime(steps: 56, ..)),
+        ) => true,
         _ => false,
     }
 }
@@ -418,7 +433,7 @@ fn base64_steps() -> bool {
     match (done, short) {
         (
             Ok(_),
-            Error(OutOfTime(steps: 7316)),
+            Error(OutOfTime(steps: 7316, ..)),
         ) => base64_phase_steps() && base64_refusal_keeps_output(),
         _ => false,
     }
@@ -519,7 +534,7 @@ fn base64_refusal_keeps_output() -> bool {
         }
     }
     match denied {
-        Ok(Error(OutOfTime(steps: 1))) => true,
+        Ok(Error(OutOfTime(steps: 1, ..))) => true,
         _ => false,
     }
 }
@@ -570,11 +585,16 @@ fn byte_ops_steps() -> bool {
         list.append(mut dst, src)
     }
     match (within, within_short, filled, filled_short) {
-        (Ok(_), Error(OutOfTime(steps: 256)), Ok(_), Error(OutOfTime(steps: 256))) => {}
+        (Ok(_), Error(OutOfTime(steps: 256, ..)), Ok(_), Error(OutOfTime(steps: 256, ..))) => {}
         _ => return false,
     }
     match (compared, compared_short, appended, appended_short) {
-        (Ok(Equal), Error(OutOfTime(steps: 29)), Ok(_), Error(OutOfTime(steps: 256))) => true,
+        (
+            Ok(Equal),
+            Error(OutOfTime(steps: 29, ..)),
+            Ok(_),
+            Error(OutOfTime(steps: 256, ..)),
+        ) => true,
         _ => false,
     }
 }
@@ -605,12 +625,12 @@ fn string_eq_steps() -> bool {
             equal_text(a, b)
         }
         match (caught, paid) {
-            (Error(OutOfTime(steps: 29)), Ok(true)) => equal_text(a, b),
+            (Error(OutOfTime(steps: 29, ..)), Ok(true)) => equal_text(a, b),
             _ => false,
         }
     }
     match (plain, done, short, nested) {
-        (true, Ok(true), Error(OutOfTime(steps: 28)), Ok(true)) => true,
+        (true, Ok(true), Error(OutOfTime(steps: 28, ..)), Ok(true)) => true,
         _ => false,
     }
 }
@@ -649,11 +669,16 @@ fn structural_eq_steps() -> bool {
         p == q
     }
     match (zst, zst_short, words, words_short) {
-        (Ok(true), Error(OutOfTime(steps: 32768)), Ok(true), Error(OutOfTime(steps: 1152))) => {}
+        (
+            Ok(true),
+            Error(OutOfTime(steps: 32768, ..)),
+            Ok(true),
+            Error(OutOfTime(steps: 1152, ..)),
+        ) => {}
         _ => return false,
     }
     match (inl, inl_short) {
-        (Ok(true), Error(OutOfTime(steps: 2048))) => true,
+        (Ok(true), Error(OutOfTime(steps: 2048, ..))) => true,
         _ => false,
     }
 }
@@ -684,7 +709,7 @@ fn inline_columns_steps() -> bool {
         columns.fill(mut c, 65536, 3u8)
     }
     match (moved, moved_short, filled, filled_short) {
-        (Ok(_), Error(OutOfTime(steps: 16)), Ok(_), Error(OutOfTime(steps: 2048))) => true,
+        (Ok(_), Error(OutOfTime(steps: 16, ..)), Ok(_), Error(OutOfTime(steps: 2048, ..))) => true,
         _ => false,
     }
 }
@@ -704,7 +729,7 @@ fn clone_steps() -> bool {
         list.len(b)
     }
     match (done, short) {
-        (Ok(1048576), Error(OutOfTime(steps: 258))) => true,
+        (Ok(1048576), Error(OutOfTime(steps: 258, ..))) => true,
         _ => false,
     }
 }
@@ -724,7 +749,7 @@ fn repeated_list_clone_refuses() -> bool {
         total
     }
     match copied {
-        Error(OutOfTime(steps: 1000)) => true,
+        Error(OutOfTime(steps: 1000, ..)) => true,
         _ => false,
     }
 }
@@ -764,7 +789,12 @@ fn depth_steps() -> bool {
         a < b
     }
     match (eq, eq_short, lt, lt_short) {
-        (Ok(true), Error(OutOfTime(steps: 101)), Ok(false), Error(OutOfTime(steps: 101))) => true,
+        (
+            Ok(true),
+            Error(OutOfTime(steps: 101, ..)),
+            Ok(false),
+            Error(OutOfTime(steps: 101, ..)),
+        ) => true,
         _ => false,
     }
 }
@@ -784,7 +814,7 @@ fn index_candidate_depth_steps() -> bool {
         map.index_of(keys, query)
     }
     match (enough, short) {
-        (Ok(Some(0)), Error(OutOfTime(steps: 101))) => true,
+        (Ok(Some(0)), Error(OutOfTime(steps: 101, ..))) => true,
         _ => false,
     }
 }
@@ -824,7 +854,7 @@ fn map_hit_depth_steps() -> bool {
         map.get(m, query)
     }
     match (enough, short) {
-        (Ok(Some(value)), Error(OutOfTime(steps: 101))) => value == 42,
+        (Ok(Some(value)), Error(OutOfTime(steps: 101, ..))) => value == 42,
         _ => false,
     }
 }
@@ -901,13 +931,13 @@ fn map_set_probe_depth_steps() -> bool {
     }
     match (ins_short, ins_ok, rem_short, rem_ok, set_short, set_ok, srem_short, srem_ok) {
         (
-            Error(OutOfTime(steps: 101)),
+            Error(OutOfTime(steps: 101, ..)),
             Ok(()),
-            Error(OutOfTime(steps: 101)),
+            Error(OutOfTime(steps: 101, ..)),
             Ok(Some(42)),
-            Error(OutOfTime(steps: 103)),
+            Error(OutOfTime(steps: 103, ..)),
             Ok(true),
-            Error(OutOfTime(steps: 103)),
+            Error(OutOfTime(steps: 103, ..)),
             Ok(true),
         ) => true,
         _ => false,
@@ -944,9 +974,9 @@ fn deep_walks_stop() -> bool {
     }
     match (eq, lt, hashed) {
         (
-            Ok(Ok(Error(OutOfTime(steps: 1000)))),
-            Ok(Ok(Error(OutOfTime(steps: 1000)))),
-            Error(OutOfTime(steps: 1000)),
+            Ok(Ok(Error(OutOfTime(steps: 1000, ..)))),
+            Ok(Ok(Error(OutOfTime(steps: 1000, ..)))),
+            Error(OutOfTime(steps: 1000, ..)),
         ) => true,
         _ => false,
     }

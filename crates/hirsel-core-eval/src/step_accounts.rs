@@ -29,6 +29,7 @@ pub(super) struct StepBook {
 }
 
 struct Account {
+    budget: u64,
     left: u64,
     /// The account this one returns its credit to: a nested bound's funder.
     /// A helper's root has none; its owner settles it.
@@ -52,6 +53,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             book.next
         });
         let account = Account {
+            budget: left,
             left,
             parent,
             interest: 1,
@@ -112,6 +114,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             let account = self.account(id);
             if account.available() == 0 {
                 account.exhausted = true;
+                let budget = account.budget;
                 if id == pure::ROOT_STEPS {
                     return Err(Stop::Run(PureStop::OutOfTime));
                 }
@@ -123,7 +126,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     t,
                     Cause {
                         kind: "OutOfTime",
-                        message: [id, 0, 0],
+                        message: [budget, id, 0],
                         site,
                         detail: Default::default(),
                     },
@@ -221,12 +224,13 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         id
     }
 
-    pub(super) fn step_catch(&mut self, t: &mut Task) -> bool {
+    pub(super) fn step_catch(&mut self, t: &mut Task) -> (bool, u64) {
         let id = self.step_leave(t);
         let caught = !t.chain.is_empty()
             && t.chain
                 .iter()
-                .all(|c| c.kind == "OutOfTime" && c.message[0] == id);
+                .all(|c| c.kind == "OutOfTime" && c.message[1] == id);
+        let site = self.site_word(t.chain.first().and_then(|c| c.site));
         if caught {
             t.chain.clear();
             let mut cells = std::mem::take(&mut t.cells).into_iter();
@@ -242,7 +246,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 self.refund(limit, amount);
             }
         }
-        caught
+        (caught, site)
     }
 
     /// A same-unit child's bounds: the spawner's innermost account, shared.

@@ -92,7 +92,7 @@ fn ml7_charge() -> bool {
         mldsa65.verify(key, msg, sig)
     }
     match (work, short) {
-        (Ok(Ok(true)), Error(OutOfTime(steps: 1024))) => true,
+        (Ok(Ok(true)), Error(OutOfTime(steps: 1024, ..))) => true,
         _ => false,
     }
 }

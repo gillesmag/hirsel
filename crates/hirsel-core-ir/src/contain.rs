@@ -67,7 +67,7 @@ fn enter(body: &Body, inst: &Inst) -> Option<(Layer, ValueId, ValueId)> {
             let &[Arg::Value(steps)] = site.args.get(&body.pools.args)? else {
                 return None;
             };
-            let &[admitted] = site.results.get(&body.pools.values)? else {
+            let &[admitted, _] = site.results.get(&body.pools.values)? else {
                 return None;
             };
             Some((Layer::Steps, admitted, steps))
@@ -310,7 +310,7 @@ mod tests {
         let module = crate::text::parse(
             "core v1\n\
              sig g0 = () -> ()\n\
-             sig g1 = (u64) -> (bool)\n\
+             sig g1 = (u64) -> (bool, u64)\n\
              sig g2 = () -> (bool, u64)\n\
              inst n0 = app@1/main/f [] []\n\
              fn f0 = n0 g0 {\n\
@@ -320,12 +320,12 @@ mod tests {
              \x20 branch v1, b1, b6\n\
              b1:\n\
              \x20 v3: u64 = const 64\n\
-             \x20 v4: bool = call rt.step_enter g1 (v3)\n\
+             \x20 v4: bool, v5: u64 = call rt.step_enter g1 (v3)\n\
              \x20 branch v4, b2, b5\n\
              b2:\n\
              \x20 step\n\
-             \x20 v5: bool, v6: u64 = call rt.isolate_enter g2 ()\n\
-             \x20 branch v5, b3, b4\n\
+             \x20 v6: bool, v7: u64 = call rt.isolate_enter g2 ()\n\
+             \x20 branch v6, b3, b4\n\
              b3:\n\
              \x20 call rt.isolate_leave g0 ()\n\
              \x20 jump b4\n\

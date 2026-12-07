@@ -63,6 +63,7 @@ static unsigned catch_steps(void) {
     for (Cell *c = causes.head; c; c = c->next) {
         if (cell_kind(c) != 7 || c->account != current_steps->id) caught = 0;
     }
+    invocation.result[0] = causes.head ? causes.head->value[3] : 0;
     if (caught) {
         Cell *cells = causes.head;
         if (!*obligation) {

@@ -64,7 +64,7 @@ fn castagnoli_steps(input: Bytes) -> bool {
     let Ok(0x3b6bf928u32) = within else {
         return false
     }
-    let Error(OutOfTime(steps: 5)) = exhausted else {
+    let Error(OutOfTime(steps: 5, ..)) = exhausted else {
         return false
     }
     let Ok(0x90cef21au32) = exact else {
@@ -224,7 +224,7 @@ fn nvme_steps(input: Bytes) -> bool {
     let Ok(0xe68402c8169cd272u64) = within else {
         return false
     }
-    let Error(OutOfTime(steps: 9)) = exhausted else {
+    let Error(OutOfTime(steps: 9, ..)) = exhausted else {
         return false
     }
     let Ok(0xd4080d6374a28c69u64) = exact else {

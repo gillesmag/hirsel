@@ -298,53 +298,6 @@ struct Cause {
     b: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CauseField {
-    Site,
-    A,
-    #[allow(dead_code)]
-    B,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct CauseExemption {
-    kind: u32,
-    field: CauseField,
-    #[allow(dead_code)]
-    reason: &'static str,
-}
-
-/// Fields an engine cannot produce by design for a specific trap kind.
-/// Every non-exempt field of every cause is compared verbatim.
-const CAUSE_EXEMPTIONS: &[CauseExemption] = &[
-    CauseExemption {
-        kind: 8, // OutOfTime
-        field: CauseField::Site,
-        reason: "native `bound steps` catches OutOfTime as Result[T, OutOfTime] without a Cause/Site; only Wasm32 hc_detail carries the failing site",
-    },
-    CauseExemption {
-        kind: 8, // OutOfTime
-        field: CauseField::A,
-        reason: "native CauseKind::OutOfTime carries no payload; only Wasm32 DetailRecord.a carries current_steps->budget",
-    },
-];
-
-fn field_exempt(kind: u32, field: CauseField) -> bool {
-    CAUSE_EXEMPTIONS
-        .iter()
-        .any(|entry| entry.kind == kind && entry.field == field)
-}
-
-fn causes_match(native: &[Cause], wasm: &[Cause]) -> bool {
-    native.len() == wasm.len()
-        && native.iter().zip(wasm).all(|(n, w)| {
-            n.kind == w.kind
-                && (field_exempt(n.kind, CauseField::Site) || n.site == w.site)
-                && (field_exempt(n.kind, CauseField::A) || n.a == w.a)
-                && (field_exempt(n.kind, CauseField::B) || n.b == w.b)
-        })
-}
-
 struct SiteResolver<'a> {
     sources: &'a hirsel_core_ir::source::SourceMap,
     starts: Vec<u64>,
@@ -578,6 +531,9 @@ fn parse_native_stderr_cause(line: &str) -> Option<Cause> {
         let (req, inner) = inner.split_once(", available: ")?;
         let (avail, after) = inner.split_once(')')?;
         (req.parse().ok()?, avail.parse().ok()?, after)
+    } else if kind == 8 {
+        let (steps, after) = rest.strip_prefix("(steps: ")?.split_once(')')?;
+        (steps.parse().ok()?, 0, after)
     } else if kind == 5 {
         // Fail("...") at <site>[: detail] — skip quoted string literal.
         let mut chars = rest.strip_prefix("(\"")?.char_indices();
@@ -728,15 +684,6 @@ fn difference(native: &Outcome, wasm: &Outcome) -> Option<String> {
                 native.len().min(wasm.len()),
                 native.len(),
                 wasm.len(),
-            )
-        });
-    }
-    if let (Outcome::Trap(native_causes), Outcome::Trap(wasm_causes)) = (native, wasm) {
-        return (!causes_match(native_causes, wasm_causes)).then(|| {
-            format!(
-                "outcome differs (native {}, Wasm32 {})",
-                describe(native),
-                describe(wasm),
             )
         });
     }

@@ -97,7 +97,7 @@ fn sv17_pkcs1_charge() -> bool {
         rsa.verify_pkcs1_sha256(n, e, msg, sig)
     }
     match (work, short) {
-        (Ok(Ok(true)), Error(OutOfTime(steps: 2047))) => true,
+        (Ok(Ok(true)), Error(OutOfTime(steps: 2047, ..))) => true,
         _ => false,
     }
 }
@@ -114,7 +114,7 @@ fn sv17_pss_charge() -> bool {
         rsa.verify_pss_sha256(n, e, msg, sig)
     }
     match (work, short) {
-        (Ok(Ok(true)), Error(OutOfTime(steps: 2047))) => true,
+        (Ok(Ok(true)), Error(OutOfTime(steps: 2047, ..))) => true,
         _ => false,
     }
 }
