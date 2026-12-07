@@ -1046,6 +1046,7 @@ fn install_cut(
         archive_plan: take archive_plan,
         ..,
     ) = take prepared
+    let gap_was = disk_state(db).archive_hold.released_gap
     let unlink_after = write_disk(
         mut db.disk,
         (take prepared_pages, take compaction, take archive_plan),
@@ -1071,6 +1072,7 @@ fn install_cut(
             install_dir_archive_plan(mut state, take installed_archive)
         },
     )
+    archive_gap_edge(mut db, gap_was)
     db.accounting.checkpointed = generation
     db.accounting.tiered_reserve = cut_pager_reserve(db, delta)
     if db.accounting.changes == pin_changes {

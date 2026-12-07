@@ -2,8 +2,9 @@
 // head sends its `Attention.owed` list as `PlaceOwed` on each change (RUNNER-SPEC §12.5
 // "Owed work to the host"); the Fleet journal helper sends `journal_owed` as the journal ask
 // `Owed` (fleet.md "Owed work"). The host keeps each list in volatile state with the
-// monotonic time it first held each duty, and answers it as `Workload.owed` and
-// `Node.stream_owed`. Nothing here changes health, readiness or admission.
+// monotonic time it first held each duty, one list per serving child, and answers the
+// running child's as `Workload.owed` and the stream's as `Node.stream_owed`. Nothing here
+// changes health, readiness or admission.
 
 // One owed duty as the host holds it: `key` is the duty's codec bytes, which identify it
 // across lists; `since_ns` is when the host first held it, kept across a change of cause.
@@ -14,7 +15,8 @@ type HeldDuty {
     since_ns: u64,
 }
 
-// A serving child's list, by the child's generation.
+// One serving child's list, by the child's generation. A group holds one per serving child
+// that owes work: a cutover candidate runs beside the group's serving child.
 type HeldOwed {
     gen: u64,
     entries: List[HeldDuty],
@@ -48,8 +50,9 @@ fn hold_owed(held: List[HeldDuty], take fresh: List[store.Owed], mono_ns: u64) -
     out
 }
 
-// `PlaceOwed(body)` from the serving child `gen` of group `name`. A list from an older
-// generation than the one held, or one that does not decode, is dropped.
+// `PlaceOwed(body)` from the serving child `gen` of group `name`: it replaces that child's
+// list and no other child's. An empty list holds nothing, and a list that does not decode
+// is dropped.
 fn place_owed(mut h: Host, name: String, gen: u64, body: Bytes, mono_ns: u64) {
     let codec: std.codec.Codec[List[store.Owed]] = std.codec.of()
     let Ok(take fresh) = std.codec.decode(codec, body) else {
@@ -57,15 +60,34 @@ fn place_owed(mut h: Host, name: String, gen: u64, body: Bytes, mono_ns: u64) {
     }
     let mut v = vol_read(h, name)
     let mut held: List[HeldDuty] = list.new()
-    if let Some(was) = v.owed {
-        if was.gen > gen {
-            return
-        }
+    let mut kept: List[HeldOwed] = list.new()
+    for was in v.owed {
         if was.gen == gen {
             held = clone(was.entries)
+        } else {
+            list.push(mut kept, clone(was))
         }
     }
-    v.owed = Some(HeldOwed(gen: gen, entries: hold_owed(held, take fresh, mono_ns)))
+    if list.len(fresh) != 0u64 {
+        list.push(mut kept, HeldOwed(gen: gen, entries: hold_owed(held, take fresh, mono_ns)))
+    }
+    v.owed = take kept
+    vol_put(mut h, name, take v)
+}
+
+// The serving child `gen` of group `name` ended: its list goes with it.
+fn owed_ended(mut h: Host, name: String, gen: u64) {
+    let mut v = vol_read(h, name)
+    let mut kept: List[HeldOwed] = list.new()
+    for was in v.owed {
+        if was.gen != gen {
+            list.push(mut kept, clone(was))
+        }
+    }
+    if list.len(kept) == list.len(v.owed) {
+        return
+    }
+    v.owed = take kept
     vol_put(mut h, name, take v)
 }
 
@@ -88,7 +110,7 @@ fn owing_of(entries: List[HeldDuty], mono_ns: u64) -> List[operator.Owing] {
 // The owed work of the group's running serving child; none once it has ended.
 fn workload_owed(v: Vol, mono_ns: u64) -> List[operator.Owing] {
     if let Some(run) = v.run {
-        if let Some(held) = v.owed {
+        for held in v.owed {
             if run.gen == held.gen {
                 return owing_of(held.entries, mono_ns)
             }

@@ -1,0 +1,212 @@
+// L-OW3: the host tells the operator a Store's owed work (STORE-SPEC §1.16 "Who is told";
+// RUNNER-SPEC §12.5 "Owed work to the host"; fleet.md "Owed work"), over the rig of
+// platform_laws.hirsel.
+
+fn owed_entry(take duty: store.Duty, cause: store.OwedCause) -> store.Owed {
+    store.Owed(duty: take duty, cause: cause)
+}
+
+// `PlaceOwed` as a serving head sends it: the codec of its `Attention.owed`.
+fn place_owed_reply(entries: List[store.Owed]) -> runner.HostReply {
+    let codec: std.codec.Codec[List[store.Owed]] = std.codec.of()
+    let mut body: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut body, entries))
+    PlaceOwed(body)
+}
+
+// One `WorkloadAsk` for the serving group `name`, its RSS sample answered `answer_after_ns`
+// after the ask, so the answer leaves at that later monotonic time.
+fn owed_row(
+    mut r: Rig,
+    take name: String,
+    live: launcher.Child,
+    answer_after_ns: u64,
+) -> operator.Workload waits {
+    r.conns += 1u64
+    let conn = r.conns
+    let reqs = asked(
+        mut r.h,
+        conn,
+        Uid(1001u32),
+        operator.ask_bytes(WorkloadAsk(take name, None)),
+        r.now,
+    )
+    let Some(SampleResidents(_, _)) = list.get(reqs, 0u64) else {
+        fail("L-OW3: the serving group's observation did not sample its child")
+    }
+    r.now.mono_ns += answer_after_ns
+    let mut readings: List[(launcher.Child, u64, u64)] = list.new()
+    list.push(mut readings, (clone(live), r.now.wall_ms, 4096u64))
+    feed(mut r, [ResidentsSampled(conn, take readings)])
+    let replies = got_on(r, conn)
+    let WorkloadAnswer(row) = replies[0u64] else {
+        fail("L-OW3: no workload answer")
+    }
+    clone(row)
+}
+
+fn owing_is(
+    o: operator.Owing,
+    take duty: operator.Duty,
+    cause: operator.OwedCause,
+    for_ms: u64,
+) -> bool {
+    let codec: std.codec.Codec[operator.Owing] = std.codec.of()
+    let mut seen: Bytes = list.new()
+    let mut want: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut seen, o))
+    result
+        .unwrap(std.codec.encode(
+        codec,
+        mut want,
+        operator.Owing(duty: take duty, cause: cause, for_ms: for_ms),
+    ))
+    seen == want
+}
+
+// L-OW3 (STORE-SPEC §1.16 "Who is told"; RUNNER-SPEC §12.5 "Owed work to the host"): a
+// serving child's owed list reaches `Workload.owed` in its order, each duty aged on the
+// host's monotonic clock from when the host first held it, to answer time. A changed
+// cause keeps the age; a duty that clears and returns starts again; the child's end drops
+// the list; health stays Serving throughout.
+@test
+fn workload_lists_owed_work_aged_by_the_host_clock(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "p", "t")
+    op_wake(mut r, "p")
+    answer_opened(mut r, "p", 1u64)
+    let live = last(r, "p")
+    feed(mut r, [Placed(clone(live), place_owed_reply([owed_entry(Reclaim, Transient)]))])
+    r.now.mono_ns += 3u64 * SECOND_NS
+    feed(
+        mut r,
+        [
+            Placed(
+                clone(live),
+                place_owed_reply([owed_entry(Reclaim, Capacity), owed_entry(Archive, Corrupt)]),
+            ),
+        ],
+    )
+    r.now.mono_ns += 2u64 * SECOND_NS
+    let owing = owed_row(mut r, "p", live, SECOND_NS)
+    expect(
+        match owing.health {
+            ServingHealth => true,
+            _ => false
+        },
+        "L-OW3: owed work changed the group's health",
+    )
+    // Reclaim since t0 (3 s + 2 s + 1 s to the answer), Archive since t0 + 3 s.
+    expect(
+        list.len(owing.owed) == 2u64
+            && owing_is(owing.owed[0u64], ReclaimDuty, CapacityCause, 6000u64)
+            && owing_is(owing.owed[1u64], ArchiveDuty, CorruptCause, 3000u64),
+        "L-OW3: the owed list, its causes or its ages did not follow the host clock",
+    )
+    // A second serving child of the group (a cutover candidate) sends its own
+    // list. It neither hides the running child's list nor silences its later sends.
+    let Serving(live_gen) = live.role else {
+        fail("L-OW3: the group's child is not a serving child")
+    }
+    let mut other = clone(live)
+    other.role = Serving(live_gen + 1u64)
+    feed(mut r, [Placed(clone(other), place_owed_reply([owed_entry(Cut, Refused)]))])
+    let beside = owed_row(mut r, "p", live, 0u64)
+    expect(
+        list.len(beside.owed) == 2u64
+            && owing_is(beside.owed[0u64], ReclaimDuty, CapacityCause, 6000u64)
+            && owing_is(beside.owed[1u64], ArchiveDuty, CorruptCause, 3000u64),
+        "L-OW3: another serving child's list replaced the running child's",
+    )
+    // That child's end takes its list with it, and leaves the running child's.
+    feed(
+        mut r,
+        [
+            Ended(
+                clone(other),
+                launcher.End(status: Code(0i32), report: None, readable: false, oom_kills: None),
+            ),
+        ],
+    )
+    feed(mut r, [Placed(clone(live), place_owed_reply(list.new()))])
+    let cleared = owed_row(mut r, "p", live, 0u64)
+    expect(list.len(cleared.owed) == 0u64, "L-OW3: a paid list stayed owed")
+    feed(mut r, [Placed(clone(live), place_owed_reply([owed_entry(Reclaim, Transient)]))])
+    let again = owed_row(mut r, "p", live, SECOND_NS)
+    expect(
+        list.len(again.owed) == 1u64
+            && owing_is(again.owed[0u64], ReclaimDuty, TransientCause, 1000u64),
+        "L-OW3: a duty that cleared and returned kept its old age",
+    )
+    finish(mut r, live, Code(0i32), None)
+    let WorkloadAnswer(gone) = observe_answer(mut r, WorkloadAsk("p", None)) else {
+        fail("L-OW3: no workload answer after the child ended")
+    }
+    expect(list.len(gone.owed) == 0u64, "L-OW3: an ended child's owed work was still listed")
+    unplug(mut r)
+    Ok(())
+}
+
+// One journal helper ask on session `session` at monotonic time `mono_ns`.
+fn owed_journal(mut r: Rig, session: u64, take ask: journal_wire.Ask, mono_ns: u64) waits {
+    let (to, from): (Sender[journal_wire.Answer], Receiver[journal_wire.Answer]) = channel.new(1)
+    let _ = journal_request(mut r.h, session, take ask, take to, mono_ns)
+    let Ok(Done) = channel.try_receive(from) else {
+        fail("L-OW3: the catalog did not take its helper's owed list")
+    }
+}
+
+// L-OW3, the host stream (fleet.md "Owed work"): the helper's parts replace the list only
+// at the final part, `Node.stream_owed` ages each entry on the host clock to answer time,
+// and a new helper connection clears it.
+@test
+fn node_lists_stream_owed_work_from_its_helper(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let _ = event(mut r.h, JournalConnected(5u64), r.now)
+    let t0 = r.now.mono_ns
+    let first_id = store.StoreId(hi: 1u64, lo: 2u64)
+    let second_id = store.StoreId(hi: 3u64, lo: 4u64)
+    owed_journal(
+        mut r,
+        5u64,
+        Owed(
+            [owed_entry(StreamRegister, Transient), owed_entry(StreamSettle(first_id), Capacity)],
+            false,
+        ),
+        t0,
+    )
+    let NodeAnswer(partial) = observe_answer(mut r, NodeAsk) else {
+        fail("L-OW3: no node answer")
+    }
+    expect(list.len(partial.stream_owed) == 0u64, "L-OW3: a part before the final one was listed")
+    owed_journal(mut r, 5u64, Owed([owed_entry(StreamSettle(second_id), Permanent)], true), t0)
+    r.now.mono_ns = t0 + 4u64 * SECOND_NS
+    // `observe_answer` answers 2 s after it asks: 6 s since the list arrived.
+    let NodeAnswer(node) = observe_answer(mut r, NodeAsk) else {
+        fail("L-OW3: no node answer")
+    }
+    expect(
+        list.len(node.stream_owed) == 3u64
+            && owing_is(node.stream_owed[0u64], StreamRegisterDuty, TransientCause, 6000u64)
+            && owing_is(
+                node.stream_owed[1u64],
+                StreamSettleDuty(operator.CatalogStore(hi: 1u64, lo: 2u64)),
+                CapacityCause,
+                6000u64,
+            )
+            && owing_is(
+                node.stream_owed[2u64],
+                StreamSettleDuty(operator.CatalogStore(hi: 3u64, lo: 4u64)),
+                PermanentCause,
+                6000u64,
+            ),
+        "L-OW3: the stream's owed list or its ages did not follow the host clock",
+    )
+    let _ = event(mut r.h, JournalConnected(6u64), r.now)
+    let NodeAnswer(fresh) = observe_answer(mut r, NodeAsk) else {
+        fail("L-OW3: no node answer")
+    }
+    expect(list.len(fresh.stream_owed) == 0u64, "L-OW3: a new helper connection kept the old list")
+    unplug(mut r)
+    Ok(())
+}

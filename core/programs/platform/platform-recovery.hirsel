@@ -1449,6 +1449,8 @@ fn reconcile(
         v.reprobe = false
         v.cause = None
         v.deposed = None
+        // The launcher replays each running child's last `PlaceOwed` after this inventory.
+        v.owed = list.new()
         vol_put(mut h, name, take v)
     }
     let mut answers: List[(launcher.Child, runner.HostReply)] = list.new()

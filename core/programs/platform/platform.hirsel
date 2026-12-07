@@ -362,8 +362,8 @@ type Vol {
     // the group's active request when it answered.
     select_refusal: Option[(Bytes, String)],
     sign_refusal: Option[(Bytes, String)],
-    // The serving child's last owed list (platform-owed.hirsel), by its generation.
-    owed: Option[HeldOwed],
+    // Each serving child's last owed list (platform-owed.hirsel), by its generation.
+    owed: List[HeldOwed],
 }
 
 // A collection the host runs (launch.md "Collect"): none, or asked for and not yet
@@ -1270,6 +1270,9 @@ fn ended(
         },
     }
     let name = string.from(c.group.name)
+    if !control {
+        owed_ended(mut h, name, gen)
+    }
     if control {
         let mut v = vol_read(h, name)
         if v.control == Some(gen) {

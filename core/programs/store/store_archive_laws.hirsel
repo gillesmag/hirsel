@@ -630,6 +630,7 @@ fn la3_run(
         Some(1024u64),
     )?
     let t_off = table(mut db_offline, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let (held_first, _) = attention_mark(db_offline)
     let _ = archive_hold_put(mut db_offline, t_off, 2, 0x22, 1600)?
     let c2 = checkpoint(mut db_offline)?
     durable(mut db_offline, c2)?
@@ -647,6 +648,11 @@ fn la3_run(
         }
     } else {
         fail("L-A3: Attention.archive missing on offline bound store")
+    }
+    // O5: the release changed what `Attention.archive` reports, with no archiver step.
+    let (released_first, _) = attention_mark(db_offline)
+    if released_first == held_first {
+        fail("L-A3: a cut's release reported ArchiveGap and moved no attention mark (O5)")
     }
     // Crash/reopen and reconnect sink.
     close(take db_offline)?

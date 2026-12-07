@@ -862,6 +862,7 @@ fn note_directory_archive_ack(
     let d = log_directory(db)?
     let cur_gen = db.accounting.checkpointed
     let mut unlink_gens: List[u64] = list.new()
+    let gap_was = disk_state(db).archive_hold.released_gap
     edit_disk(
         mut db.disk,
         scoped fn(mut state: DiskState) {
@@ -886,7 +887,17 @@ fn note_directory_archive_ack(
             state.archive_hold.receipts = take kept
         },
     )
+    archive_gap_edge(mut db, gap_was)
     failure_result_from_rep(manifest.remove_archive_receipts(d, unlink_gens))
+}
+
+// `released_gap` decides whether `Attention.archive` reports `ArchiveGap`, and a cut or an
+// acknowledgement changes it with no archiver step: its edge moves the mark's first part
+// (§1.16 O5).
+fn archive_gap_edge(mut db: Db, was: bool) {
+    if disk_state(db).archive_hold.released_gap != was {
+        db.attention_seq = int.saturating_add(db.attention_seq, 1)
+    }
 }
 
 fn disk_session(
