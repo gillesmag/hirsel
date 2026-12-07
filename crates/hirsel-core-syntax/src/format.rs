@@ -9,7 +9,7 @@ use crate::*;
 use std::io;
 #[cfg(test)]
 pub(crate) use verify::same_ast;
-pub(crate) use verify::verify_format;
+pub use verify::verify_format;
 
 /// A verbatim span in both the original and the formatted UTF-8 bytes.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -36,6 +36,20 @@ pub fn format(parsed: &ParseOutput) -> Option<String> {
 /// Invalid or incomplete input has no formatted result.
 pub fn format_anchored(parsed: &ParseOutput) -> Option<Formatted> {
     render(parsed, true)
+}
+
+/// Lay out the smallest nested delimited group containing the selection. The
+/// original line prefix and suffix determine fit, and bytes outside the group
+/// are returned verbatim. Returns `None` if there is no such healthy group.
+#[cfg(feature = "formatter")]
+pub fn format_group_anchored(parsed: &ParseOutput, selection: Span) -> Option<Formatted> {
+    if !parsed.diagnostics.is_empty()
+        || parsed.resource_refusal.is_some()
+        || selection.start > selection.end
+    {
+        return None;
+    }
+    lower::group(&parsed.syntax, selection)
 }
 
 fn render(parsed: &ParseOutput, anchors: bool) -> Option<Formatted> {

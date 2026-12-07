@@ -164,6 +164,7 @@ enum QueryKind {
     Definition(Position),
     Symbols,
     Format,
+    RangeFormat(QueryRange),
     Completion(Position),
     References(Position, bool),
     DocumentHighlight(Position),
@@ -322,6 +323,7 @@ impl State {
                             "definitionProvider": true,
                             "documentSymbolProvider": true,
                             "documentFormattingProvider": true,
+                            "documentRangeFormattingProvider": true,
                             "completionProvider": {"triggerCharacters": ["."]},
                             "referencesProvider": true,
                             "documentHighlightProvider": true,
@@ -558,6 +560,7 @@ impl State {
             "textDocument/definition" => position().map(QueryKind::Definition),
             "textDocument/documentSymbol" => Some(QueryKind::Symbols),
             "textDocument/formatting" => Some(QueryKind::Format),
+            "textDocument/rangeFormatting" => range().map(QueryKind::RangeFormat),
             "textDocument/completion" => position().map(QueryKind::Completion),
             "textDocument/references" => position()
                 .zip(params["context"]["includeDeclaration"].as_bool())
@@ -622,35 +625,44 @@ impl State {
                 .and_then(|snapshot| Some((snapshot, snapshot.origins.get(&path)?)))
             {
                 None => empty_query(&kind),
-                Some((snapshot, text)) => match (kind, snapshot.configs.get(&path)) {
-                    (QueryKind::Hover(position), Some(schema)) => {
-                        config_query::hover(text, schema, position, self.encoding)
-                            .unwrap_or_default()
+                Some((snapshot, text)) => {
+                    let writable =
+                        snapshot.inputs.owns(&path) && !snapshot.immutable.contains(&path);
+                    match (kind, snapshot.configs.get(&path)) {
+                        (QueryKind::Hover(position), Some(schema)) => {
+                            config_query::hover(text, schema, position, self.encoding)
+                                .unwrap_or_default()
+                        }
+                        (QueryKind::Completion(position), Some(schema)) => {
+                            config_query::complete(text, schema, position, self.encoding)
+                                .unwrap_or_else(|| json!([]))
+                        }
+                        (QueryKind::Definition(position), Some(schema)) => {
+                            config_query::definition(text, schema, position, self.encoding)
+                                .and_then(|(span, target)| {
+                                    navigation::definition(
+                                        text,
+                                        span,
+                                        &target,
+                                        &snapshot.origins,
+                                        &snapshot.immutable,
+                                        self.definition_links,
+                                        self.encoding,
+                                    )
+                                })
+                                .unwrap_or_default()
+                        }
+                        (kind @ (QueryKind::Format | QueryKind::RangeFormat(_)), _) if writable => {
+                            formatting::edits(
+                                text,
+                                hirsel_core_syntax::ParseMode::Data,
+                                self.encoding,
+                                kind.format_range(),
+                            )
+                        }
+                        (kind, _) => empty_query(&kind),
                     }
-                    (QueryKind::Completion(position), Some(schema)) => {
-                        config_query::complete(text, schema, position, self.encoding)
-                            .unwrap_or_else(|| json!([]))
-                    }
-                    (QueryKind::Definition(position), Some(schema)) => {
-                        config_query::definition(text, schema, position, self.encoding)
-                            .and_then(|(span, target)| {
-                                navigation::definition(
-                                    text,
-                                    span,
-                                    &target,
-                                    &snapshot.origins,
-                                    &snapshot.immutable,
-                                    self.definition_links,
-                                    self.encoding,
-                                )
-                            })
-                            .unwrap_or_default()
-                    }
-                    (QueryKind::Format, _) => {
-                        formatting::edits(text, hirsel_core_syntax::ParseMode::Data, self.encoding)
-                    }
-                    (kind, _) => empty_query(&kind),
-                },
+                }
             };
             return protocol::result(&id, answer);
         }
@@ -714,7 +726,7 @@ impl State {
                     )
                 })
                 .unwrap_or_default(),
-            QueryKind::Symbols | QueryKind::Format => {
+            QueryKind::Symbols | QueryKind::Format | QueryKind::RangeFormat(_) => {
                 let text = self
                     .inputs
                     .overlay
@@ -726,12 +738,14 @@ impl State {
                     .and_then(|snapshot| snapshot.modes.get(&path))
                     .copied()
                     .unwrap_or(hirsel_core_syntax::ParseMode::Source);
+                let writable = self.inputs.owns(&path)
+                    && snapshot.is_none_or(|snapshot| !snapshot.immutable.contains(&path));
                 match (text, kind) {
                     (Some(text), QueryKind::Symbols) => symbols::outline(text, mode, self.encoding),
-                    (Some(text), QueryKind::Format)
-                        if snapshot.is_none_or(|snapshot| !snapshot.immutable.contains(&path)) =>
+                    (Some(text), kind @ (QueryKind::Format | QueryKind::RangeFormat(_)))
+                        if writable =>
                     {
-                        formatting::edits(text, mode, self.encoding)
+                        formatting::edits(text, mode, self.encoding, kind.format_range())
                     }
                     _ => json!([]),
                 }
@@ -794,6 +808,7 @@ fn empty_query(kind: &QueryKind) -> Value {
     match kind {
         QueryKind::Symbols
         | QueryKind::Format
+        | QueryKind::RangeFormat(_)
         | QueryKind::Completion(_)
         | QueryKind::References(..)
         | QueryKind::DocumentHighlight(_)

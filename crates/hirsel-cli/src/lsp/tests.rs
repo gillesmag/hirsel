@@ -2,6 +2,8 @@
 mod dx_tests;
 #[path = "editor_tests.rs"]
 mod editor_tests;
+#[path = "formatting_tests.rs"]
+mod formatting_tests;
 #[path = "hcfg_tests.rs"]
 mod hcfg_tests;
 #[path = "image_navigation.rs"]
@@ -196,6 +198,13 @@ fn stdio_editor_queries() {
         "{archived_hover}"
     );
 
+    client.request(
+        18,
+        "textDocument/formatting",
+        json!({"textDocument": {"uri": file_uri(&target)}}),
+    );
+    assert_eq!(client.response(18)["result"], json!([]));
+
     let params = json!({"textDocument": {"uri": file_uri(&app)}});
     client.request(6, "textDocument/documentSymbol", params.clone());
     let outline = client.response(6);
@@ -211,10 +220,9 @@ fn stdio_editor_queries() {
     assert_ne!(canonical, document);
     client.request(7, "textDocument/formatting", params.clone());
     let formatted = client.response(7);
-    assert_eq!(formatted["result"][0]["newText"], canonical);
     assert_eq!(
-        formatted["result"][0]["range"]["end"],
-        json!({"line": 7, "character": document.lines().last().unwrap().len()}),
+        formatting_tests::apply_edits(document, &formatted["result"], "utf-16"),
+        canonical,
     );
     client.change(&app, 2, json!([{"text": canonical}]));
     client.request(8, "textDocument/formatting", params.clone());

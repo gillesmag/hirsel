@@ -31,7 +31,9 @@ fn token_ranks(file: &SyntaxFile) -> Vec<usize> {
     ranks
 }
 
-pub(crate) fn verify_format(
+/// Reparse a candidate layout and check that it preserves the original
+/// tokens, tree and comment attachment. Use the original parse mode.
+pub fn verify_format(
     original: &ParseOutput,
     output: &str,
     mode: ParseMode,
