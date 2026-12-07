@@ -669,7 +669,7 @@ type WireCallInput: send =
 
 type WireCallJob[C: send]: send {
     service: Box[Service[C]],
-    work: WireCarried,
+    work: WireProgress,
     input: WireCallInput,
 }
 
@@ -1001,8 +1001,38 @@ fn shared_pack[C: send](
     }
 }
 
-// A bounded, isolated step: its body takes the job from a slot charged to the bound, so
-// a failure drops the session (None).
+// The isolate takes ownership through the serve loop's one reusable slot.
+fn wire_isolated_step[C: send](
+    step_channel: Option[WireStepChannel[C]],
+    service_bytes: u64,
+    take job: WireStepJob[C],
+) -> Option[WireStepped[C]] {
+    let Some(steps) = step_channel else {
+        fail("runner: a session step began without the serve loop's channel")
+    }
+    let ran = bound bytes service_bytes {
+        if let Error(_) = channel.try_send(steps.to, take job) {
+            fail("runner: the serve loop's step channel still holds a job")
+        }
+        let inbox = view steps.from
+        isolate(
+            scoped fn() -> WireStepped[C] {
+                wire_step_job(result.unwrap(channel.try_receive(inbox)))
+            },
+        )
+    }
+    match take ran {
+        Ok(Ok(Ok(take stepped))) => Some(take stepped),
+        _ => {
+            // A failure before the receive can leave the job in the shared channel.
+            let _ = channel.try_receive(steps.from)
+            None
+        },
+    }
+}
+
+// A bounded, isolated allocation: its body takes the job from a slot charged to the
+// bound, so a failure drops the session (None).
 fn shared_allocate[C: send](
     shared: WireShared[C],
     take owned: Box[Service[C]],

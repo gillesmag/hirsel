@@ -80,7 +80,7 @@ fn wire_quiet[G: send](s: WireSession[G], work: WireWork) -> bool {
         && map.len(s.calls.held) == 0u64
         && map.len(s.calls.local_inflight) == 0u64
         && s.calls.refusals == 0u64
-        && map.len(work.granted) == 0u64
+        && map.len(work.state.granted) == 0u64
         && !work.state.requests.plan_call
         && map.len(work.state.requests.timers) == 0u64
         && list.len(work.state.requests.posts) == 0u64

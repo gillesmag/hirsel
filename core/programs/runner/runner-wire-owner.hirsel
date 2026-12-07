@@ -605,7 +605,7 @@ fn wire_row_turn[C: send](
             },
             LatestRead(take answer) => {
                 let _ = replace(mut row.turn.requests.running.reading, None)
-                row.work.reading = false
+                row.work.state.reading = false
                 if row.transport.closing {
                     continue
                 }
@@ -891,9 +891,6 @@ fn wire_owner_job[C: send](
         wire_owner_requeue(mut st, take queued)
         return None
     }
-    let Some(take steps) = replace(mut st.turn.steps, None) else {
-        fail("runner: a session step began without the serve loop's channel")
-    }
     let queued = replace(mut st.turn.requests.queued, deque.new())
     let mut clients = 0u64
     for i in 0u64 .. deque.len(queued) {
@@ -915,26 +912,9 @@ fn wire_owner_job[C: send](
         max_frame: st.turn.turn_route.c.max_frame,
         budget: st.turn.turn_route.c.budget,
     )
-    let ran = bound bytes st.turn.turn_route.c.service_bytes {
-        if let Error(_) = channel.try_send(steps.to, take job) {
-            fail("runner: the serve loop's step channel still holds a job")
-        }
-        let inbox = view steps.from
-        isolate(
-            scoped fn() -> Option[WireStepped[C]] {
-                match channel.try_receive(inbox) {
-                    Ok(take next) => Some(wire_step_job(take next)),
-                    _ => None
-                }
-            },
-        )
-    }
-    // A failed isolate admission may leave the job in the channel.
-    let _ = channel.try_receive(steps.from)
-    st.turn.steps = Some(take steps)
-    match take ran {
-        Ok(Ok(Ok(Some(take stepped)))) => Some(wire_owner_stepped(mut st, take stepped)),
-        _ => {
+    match wire_isolated_step(st.turn.steps, st.turn.turn_route.c.service_bytes, take job) {
+        Some(take after) => Some(wire_owner_stepped(mut st, take after)),
+        None => {
             // The batch's frames went with the service: each frees its read credit.
             for _ in 0u64 .. clients {
                 wire_grant_read(mut st)
@@ -949,7 +929,7 @@ fn wire_owner_job[C: send](
 // tasks it spawned.
 type WireStepJob[C: send]: send {
     service: Box[Service[C]],
-    work: WireCarried,
+    work: WireProgress,
     queued: Deque[WireQueued],
     input: Option[ServiceInput],
     check: bool,
@@ -1044,17 +1024,19 @@ fn wire_owner_requeue[C: send](mut st: WireRow[C], take unrun: Deque[WireQueued]
 
 // The step owns the session's work until the isolate returns. If the step fails, the
 // row has empty work for the close path.
-fn wire_owner_carry[C: send](mut st: WireRow[C]) -> WireCarried {
-    let (take carried, _) = wire_work_parts(replace(mut st.work, wire_work()))
-    take carried
+fn wire_owner_carry[C: send](mut st: WireRow[C]) -> WireProgress {
+    replace(mut st.work.state, wire_progress())
 }
 
 // The work a step gave back: the row takes the tasks it spawned and drops those of the
 // granted calls it let go.
 fn wire_owner_install[C: send](mut st: WireRow[C], take work: WireWork) {
-    let (take carried, take spawned) = wire_work_parts(take work)
-    st.work = wire_work_of(take carried)
-    let WireTasks(asking: take asking, reading: take reading, granted: take launched) = take spawned
+    st.work = take work
+    let WireTasks(
+        asking: take asking,
+        reading: take reading,
+        granted: take launched,
+    ) = replace(mut st.work.spawned, wire_tasks())
     if option.is_some(asking) {
         st.turn.requests.running.asking = take asking
     }
@@ -1073,7 +1055,7 @@ fn wire_owner_install[C: send](mut st: WireRow[C], take work: WireWork) {
     }
     let mut gone: List[u64] = list.new()
     for (generation, _) in st.turn.requests.running.granted {
-        if !map.contains(st.work.granted, generation) {
+        if !map.contains(st.work.state.granted, generation) {
             list.push(mut gone, generation)
         }
     }

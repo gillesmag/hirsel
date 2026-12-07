@@ -1044,13 +1044,13 @@ fn reader_unsubscribe[G: send](mut s: WireSession[G], mut work: WireWork, sub: u
 }
 
 fn reader_latest(mut work: WireWork, id: StreamId) -> Result[(), u16] {
-    if work.reading {
+    if work.state.reading {
         return Error(1008u16)
     }
     if let Some(mut named) = work.state.writes.reader_named {
         named.pending_latest = Some(id)
         list.push(mut named.pending_frames, Latest(id))
-        work.reading = true
+        work.state.reading = true
         return Ok(())
     }
     Error(1013u16)
@@ -1405,7 +1405,7 @@ fn reader_apply_leg_frame[G: send](
             if let Some(mut named) = work.state.writes.reader_named {
                 named.pending_latest = None
             }
-            work.reading = false
+            work.state.reading = false
             wire_queue(
                 mut work.state.writes.output,
                 LatestPosition(id, take found),
@@ -1638,7 +1638,7 @@ fn reader_apply_leg_failed[G: send](
         wire_end(mut s, mut work.state.writes.output, ls.sub, Refused(take why))
     }
     if had_latest {
-        work.reading = false
+        work.state.reading = false
         return Error(1013u16)
     }
     for take l in take locals {

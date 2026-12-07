@@ -23,8 +23,6 @@ type WireOwed: send {
 // for the owner to take.
 pub opaque type WireWork {
     state: WireProgress,
-    reading: bool,
-    granted: Map[u64, u64],
     spawned: WireTasks,
 }
 
@@ -36,14 +34,10 @@ type WireTasks {
     granted: Map[u64, Task[Outcome]],
 }
 
-// What of a session's work crosses into its step's isolate.
-type WireCarried: send {
-    state: WireProgress,
+// The complete sendable part of the work moves through the step channel as one value.
+type WireProgress: send {
     reading: bool,
     granted: Map[u64, u64],
-}
-
-type WireProgress: send {
     opening: WireOpeningProgress,
     requests: WireRequestProgress,
     writes: WireWriteProgress,
@@ -123,30 +117,23 @@ fn wire_require_head(mut state: WireHeadUse, head: WireHead) -> Result[(), Capac
 }
 
 fn wire_work() -> WireWork {
-    wire_work_of(WireCarried(state: wire_progress(), reading: false, granted: map.new()))
+    wire_work_of(wire_progress())
 }
 
 fn wire_tasks() -> WireTasks noalloc {
     WireTasks(asking: None, reading: None, granted: map.new())
 }
 
-fn wire_work_of(take carried: WireCarried) -> WireWork {
-    let WireCarried(state: take state, reading, granted: take live) = take carried
-    WireWork(state: take state, reading, granted: take live, spawned: wire_tasks())
-}
-
-// Splits the work after a step into what crosses into the next and the tasks it spawned.
-fn wire_work_parts(take work: WireWork) -> (WireCarried, WireTasks) {
-    let WireWork(state: take state, reading, granted: take live, spawned: take spawned) = take work
-    (WireCarried(state: take state, reading, granted: take live), take spawned)
+fn wire_work_of(take state: WireProgress) -> WireWork {
+    WireWork(state: take state, spawned: wire_tasks())
 }
 
 fn wire_release_empty_work(mut work: WireWork, mut running: WireTasks) {
     if map.len(running.granted) == 0u64 {
         running.granted = map.new()
     }
-    if map.len(work.granted) == 0u64 {
-        work.granted = map.new()
+    if map.len(work.state.granted) == 0u64 {
+        work.state.granted = map.new()
     }
     if map.len(work.state.requests.timers) == 0u64 {
         work.state.requests.timers = map.new()
@@ -161,6 +148,8 @@ fn wire_release_empty_work(mut work: WireWork, mut running: WireTasks) {
 
 fn wire_progress() -> WireProgress {
     WireProgress(
+        reading: false,
+        granted: map.new(),
         opening: wire_opening_progress(),
         requests: wire_request_progress(),
         writes: wire_write_progress(),
@@ -236,8 +225,10 @@ type WireParkedRequest {
 }
 
 fn park_wire_work(take work: WireWork) -> WireParkedWork {
-    let WireWork(state: take state, reading, granted: take live, ..) = take work
+    let WireWork(state: take state, ..) = take work
     let WireProgress(
+        reading,
+        granted: take live,
         opening: take opening_work,
         requests: take request_work,
         writes: take write_work,
@@ -324,15 +315,13 @@ fn resume_wire_work(take stored_work: WireParkedWork) -> WireWork {
         Some(take active_writes) => box.unbox(take active_writes),
         None => wire_write_progress(),
     }
-    wire_work_of(WireCarried(
-        state: WireProgress(
-            opening: take opening,
-            requests: take requests,
-            writes: take writes,
-            retained: take stable,
-        ),
+    wire_work_of(WireProgress(
         reading,
         granted: take live,
+        opening: take opening,
+        requests: take requests,
+        writes: take writes,
+        retained: take stable,
     ))
 }
 
@@ -1441,7 +1430,7 @@ fn wire_start_granted[G: send](
         return wire_refused(mut s, mut work, stream, p, NoEntry)
     }
     let mut in_use = 0u64
-    for (_, reserved_bytes) in work.granted {
+    for (_, reserved_bytes) in work.state.granted {
         in_use += reserved_bytes
     }
     let available = int.saturating_sub(s.origin.n_granted, in_use)
@@ -1456,7 +1445,7 @@ fn wire_start_granted[G: send](
         return wire_refused(mut s, mut work, stream, p, Budget(Room(requested: cost, available)))
     }
     map.reserve(mut work.state.requests.timers, 1u64)
-    map.reserve(mut work.granted, 1u64)
+    map.reserve(mut work.state.granted, 1u64)
     map.reserve(mut work.spawned.granted, 1u64)
     map.reserve(mut s.calls.held, 1u64)
     let mut fresh: List[WireOwed] = list.new()
@@ -1522,13 +1511,13 @@ fn wire_start_granted[G: send](
     )
     map.insert(mut s.calls.held, take key, take held)
     wire_set_deadline(mut work, until, take time_tick)
-    map.insert(mut work.granted, generation, cost)
+    map.insert(mut work.state.granted, generation, cost)
     map.insert(mut work.spawned.granted, generation, take job)
     Ok(())
 }
 
 fn wire_expired[G: send](mut s: WireSession[G], mut work: WireWork, tick: Tick) {
-    let _ = map.remove(mut work.granted, tick.generation)
+    let _ = map.remove(mut work.state.granted, tick.generation)
     reader_forget_expired(mut work, tick.generation)
     wire_finish_owed(mut s, mut work, tick, Abandoned)
 }
@@ -1539,7 +1528,7 @@ fn wire_finish_granted[G: send](
     tick: Tick,
     take outcome: Outcome,
 ) {
-    if let Some(_) = map.remove(mut work.granted, tick.generation) {
+    if let Some(_) = map.remove(mut work.state.granted, tick.generation) {
         wire_finish_owed(mut s, mut work, tick, take outcome)
     }
 }
@@ -1968,7 +1957,7 @@ fn wire_step_input[G: send](
         },
         WForce => {
             work.state.retained.abandoned += map.len(work.state.requests.timers)
-            let _ = replace(mut work.granted, map.new())
+            let _ = replace(mut work.state.granted, map.new())
             let _ = replace(mut s.calls.held, map.new())
             return Ok(())
         },
@@ -2105,7 +2094,7 @@ fn wire_owned_input[G: send](
                 if let ReaderHead(_) = s.head {
                     reader_latest(mut work, id)?
                 } else {
-                    if work.reading {
+                    if work.state.reading {
                         return Error(1008u16)
                     }
                     let to = match s.me {
@@ -2121,7 +2110,7 @@ fn wire_owned_input[G: send](
                     work
                         .spawned
                         .reading = Some(task.spawn(s.origin.tasks, bytes 4096u64, take job, run))
-                    work.reading = true
+                    work.state.reading = true
                 }
             },
             Set(sub, state) => if let ReaderHead(_) = s.head {
