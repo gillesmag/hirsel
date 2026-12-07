@@ -2,6 +2,9 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+#[path = "sealed_backup_laws.rs"]
+mod backup_delivery;
+
 const FIRST: &[u8] = b"9172 synthetic private fixture, version one";
 const SECOND: &[u8] = b"9172 synthetic private fixture, version two";
 
