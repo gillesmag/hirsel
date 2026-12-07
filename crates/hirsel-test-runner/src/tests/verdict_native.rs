@@ -382,3 +382,101 @@ fn ephemeral_cached_verdict_does_not_shadow_sentinel_verdict() {
     write_cfg(&r_cfg, None, false);
     assert_eq!(run(&r_cfg, &r_passes, &r_cache), "cached");
 }
+
+#[test]
+fn two_level_proxy_skips_reach_on_warm_hit_and_stays_prog4_stable() {
+    use crate::test_run::{Runner, Source, TestCache};
+    use hirsel_core_driver::meter::law_report;
+
+    if std::env::var_os("LD_LIBRARY_PATH").is_some() {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child.env_remove("LD_LIBRARY_PATH");
+        hirsel_test_platform::process::run_exactly(
+            child,
+            "test_run::tests::two_level_proxy_skips_reach_on_warm_hit_and_stays_prog4_stable",
+        );
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let check = |src: &str| {
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(prog4_request(src, dir.path()), &mut Meter::new(false))
+            .unwrap();
+        assert!(product.accepted(), "{:?}", product.diagnostics);
+        product
+    };
+    let test = DefPath::from_full("app@1/main/proxy_law").unwrap();
+    let base = native_options(Backend::Cranelift, dir.path());
+    let cache = TestCache::open(&dir.path().join("passes")).unwrap();
+
+    let run_measured = |product: &hirsel_core_driver::CheckProduct,
+                        opts: &hirsel_core_driver::NativeOptions,
+                        cache: &TestCache,
+                        tag: &str|
+     -> (Source, usize) {
+        let log = dir.path().join(format!("meter-{tag}.jsonl"));
+        std::fs::File::create(&log).unwrap();
+        let report = law_report::Report::open(&log).unwrap();
+        let (outcome, source) = {
+            let _scope = law_report::enter(Some(report));
+            TestProduct(product)
+                .run_test_reusing(&test, opts, None, &Runner::Native, Some(cache), false)
+                .unwrap()
+        };
+        assert!(outcome.passed(), "{tag}: {outcome:?}");
+        let lines = std::fs::read_to_string(&log).unwrap();
+        let reaches = lines
+            .lines()
+            .filter(|l| l.contains("\"compile_check\""))
+            .count();
+        (source, reaches)
+    };
+
+    // 1. Cold run compiles, executes, and records both the pass and its proxy.
+    let p1 = check("@test fn proxy_law() -> Result[(), ()] { Ok(()) }\n");
+    let (s1, r1) = run_measured(&p1, &base, &cache, "cold");
+    assert_eq!(s1, Source::Executed);
+    assert!(r1 > 0, "cold run should perform reach");
+
+    // 2. Warm hit with unchanged snapshot must serve via proxy with zero reach.
+    let (s2, r2) = run_measured(&p1, &base, &cache, "warm");
+    assert_eq!(s2, Source::Cached);
+    assert_eq!(r2, 0, "warm proxy hit must bypass checked_test_launch");
+
+    // 3. PROG-4 edit to an unrelated function below `proxy_law` changes
+    // snapshot without shifting `proxy_law`'s source positions -> proxy miss,
+    // falls back to reach, STILL hits the pass cache, and refreshes the proxy.
+    let p2 =
+        check("@test fn proxy_law() -> Result[(), ()] { Ok(()) }\nfn unrelated() -> i64 { 42 }\n");
+    assert_ne!(p1.snapshot, p2.snapshot);
+    let (s3, r3) = run_measured(&p2, &base, &cache, "prog4-miss");
+    assert_eq!(s3, Source::Cached);
+    assert!(r3 > 0, "changed snapshot must fall back to reach");
+    let (s4, r4) = run_measured(&p2, &base, &cache, "prog4-warm");
+    assert_eq!(s4, Source::Cached);
+    assert_eq!(r4, 0, "refreshed proxy must bypass reach on second hit");
+
+    // 4. Epoch bump invalidates the pass even when the proxy matches.
+    let mut bumped = base.clone();
+    bumped.verdict_epochs.insert("host".into(), 1);
+    let (s5, _) = run_measured(&p2, &bumped, &cache, "epoch-bump");
+    assert_eq!(s5, Source::Executed);
+
+    // 5. --no-cache-write reads through fallback without persisting a proxy.
+    let p3 = check(
+        "@test fn proxy_law() -> Result[(), ()] { Ok(()) }\nfn another_unrelated() -> i64 { 7 }\n",
+    );
+    let ro = cache.clone().without_writes();
+    let (s6, r6) = run_measured(&p3, &base, &ro, "ro-1");
+    assert_eq!(s6, Source::Cached);
+    assert!(r6 > 0);
+    let (s7, r7) = run_measured(&p3, &base, &ro, "ro-2");
+    assert_eq!(s7, Source::Cached);
+    assert!(r7 > 0, "--no-cache-write must not write a proxy entry");
+
+    // 6. Changing the test body invalidates both proxy and pass.
+    let p4 = check("@test fn proxy_law() -> Result[(), ()] {\n    assert(true)\n    Ok(())\n}\n");
+    let (s8, _) = run_measured(&p4, &base, &cache, "body-edit");
+    assert_eq!(s8, Source::Executed);
+}

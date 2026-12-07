@@ -675,6 +675,23 @@ impl<'product> TestProduct<'product> {
         stage_native: bool,
         batch: Option<&mut StagedBatch>,
     ) -> Result<PreparedTestLaunch, NativeStop> {
+        let mut proxy_opts = self.granted(test, options);
+        proxy_opts.store_teardown = self.0.store_teardown_def().is_some();
+        proxy_opts.keep_image = cache.is_some_and(|cache| cache.attempt);
+        let (proxy_key, proxy_hit) = identity::proxy_lookup(
+            self.0,
+            test,
+            &proxy_opts,
+            runner,
+            cache,
+            rerun,
+            seed,
+            laws,
+            recorded.is_some(),
+        )?;
+        if let Some(pass) = proxy_hit {
+            return Ok(PreparedTestLaunch::Cached(cached_outcome(test, pass)));
+        }
         let mut checked = self.checked_test_launch(test, options, recorded, false)?;
         // An attempt reserves its entire executable volume before the compiler
         // starts. Seeds share its bounded native link slots until retirement.
@@ -686,27 +703,19 @@ impl<'product> TestProduct<'product> {
         };
         let key = plan.as_ref().and_then(|plan| plan.key(seed));
         let portable = checked.portable(recorded.is_some(), laws);
+        if let (Some(cache), Some(pkey), Some(inputs)) =
+            (cache, proxy_key, plan.as_ref().and_then(|plan| plan.inputs))
+            && !checked.foreign_laws
+        {
+            cache.record_proxy(pkey, inputs, portable);
+        }
         let cache = cache.map(|cache| cache.configured(checked.options.remote.clone(), portable));
         let claim = plan.as_ref().and_then(|plan| plan.claim(&checked.options));
         let coverage = checked.options.coverage.is_some();
         let served = (cache.as_ref().zip(key.zip(claim)))
             .map(|(cache, (key, claim))| cache.serve(key, claim, rerun, laws, coverage));
         let execution = match served {
-            Some(Ok((output, laws, coverage, wall_time))) => {
-                return Ok(PreparedTestLaunch::Cached(TestOutcome {
-                    definition: test.clone(),
-                    output,
-                    timed_out: false,
-                    wall_time,
-                    corpus: None,
-                    laws,
-                    coverage,
-                    recorded: None,
-                    tape: None,
-                    sweep_failure: None,
-                    outcome_record: None,
-                }));
-            }
+            Some(Ok(pass)) => return Ok(PreparedTestLaunch::Cached(cached_outcome(test, pass))),
             Some(Err(execution)) => execution,
             None => None,
         };
@@ -962,6 +971,22 @@ impl<'product> TestProduct<'product> {
     fn test_needs_exclusive_run(&self, test: &DefPath, options: &NativeOptions) -> bool {
         let options = self.granted(test, options);
         selection::needs_exclusive_run(&self.0, test, &options)
+    }
+}
+
+fn cached_outcome(test: &DefPath, (output, laws, coverage, wall_time): cache::Pass) -> TestOutcome {
+    TestOutcome {
+        definition: test.clone(),
+        output,
+        timed_out: false,
+        wall_time,
+        corpus: None,
+        laws,
+        coverage,
+        recorded: None,
+        tape: None,
+        sweep_failure: None,
+        outcome_record: None,
     }
 }
 

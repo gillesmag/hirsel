@@ -3,7 +3,9 @@ use super::snapshot::Leaves;
 use super::{CheckedLaunch, Runner, SEED_ENV};
 use hirsel_core_driver::native::{EntryDecl, EntryProvider};
 use hirsel_core_driver::store::remote::verdict::Domain;
-use hirsel_core_driver::test_inputs::{TestLeaf, retained_test_closure, test_launch_inputs};
+use hirsel_core_driver::test_inputs::{
+    TestLeaf, retained_test_closure, test_launch_inputs, test_launch_inputs_without_reach,
+};
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop, Reachable};
 use hirsel_core_ids::{ContentHash, DefPath};
 use serde::{Deserialize, Serialize};
@@ -50,10 +52,9 @@ pub(super) fn bindings(decl: &EntryDecl, options: &NativeOptions) -> Bindings {
     }
 }
 
-pub(super) fn live_reason(
+pub(super) fn live_reason_without_reach(
     product: &CheckProduct,
     decl: &EntryDecl,
-    reached: &Reachable<'_>,
     options: &NativeOptions,
     runner: &Runner,
     recorded: bool,
@@ -69,9 +70,6 @@ pub(super) fn live_reason(
         || options.recording && !recorded
     {
         return Some("requested execution evidence");
-    }
-    if reached.native_foreign_functions(product).next().is_some() {
-        return Some("native foreign reach");
     }
     for (i, parameter) in decl.parameters.iter().enumerate() {
         match parameter.foreign_interface() {
@@ -132,6 +130,23 @@ pub(super) fn live_reason(
     None
 }
 
+pub(super) fn live_reason(
+    product: &CheckProduct,
+    decl: &EntryDecl,
+    reached: &Reachable<'_>,
+    options: &NativeOptions,
+    runner: &Runner,
+    recorded: bool,
+) -> Option<&'static str> {
+    if let Some(reason) = live_reason_without_reach(product, decl, options, runner, recorded) {
+        return Some(reason);
+    }
+    if reached.native_foreign_functions(product).next().is_some() {
+        return Some("native foreign reach");
+    }
+    None
+}
+
 fn granted(options: &NativeOptions, kind: &str) -> bool {
     hirsel_pkg::grant::kind(kind).is_some_and(|bit| options.grant_mask & (1 << bit) != 0)
 }
@@ -181,20 +196,125 @@ pub(super) struct InstancePlan {
     pub epoch: u64,
 }
 
+pub(super) fn host_epoch(options: &NativeOptions) -> u64 {
+    let domain = Domain::host(options.compiler);
+    options
+        .verdict_epochs
+        .get(&domain.epoch_name())
+        .copied()
+        .unwrap_or(0)
+        .max((options.remote.as_ref()).map_or(0, |remote| remote.epoch(&domain)))
+}
+
+/// Fast-path proxy key from the checked request snapshot and launch options,
+/// computed with zero reachability or store I/O so warm pass-cache hits skip
+/// `checked_test_launch` and `retained_test_closure`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn proxy_key(
+    product: &CheckProduct,
+    test: &DefPath,
+    options: &NativeOptions,
+    runner: &Runner,
+    laws: bool,
+    recorded: bool,
+) -> Result<Option<ContentHash>, NativeStop> {
+    if product.snapshot == ContentHash::default() || !options.foreign_grants.is_empty() {
+        return Ok(None);
+    }
+    let Some(Ok(decl)) = product.test_entry(test) else {
+        return Ok(None);
+    };
+    if live_reason_without_reach(product, decl, options, runner, recorded).is_some() {
+        return Ok(None);
+    }
+    let isa = hirsel_core_layout::isa::standalone_level();
+    if isa.is_none() {
+        return Ok(None);
+    }
+    let (launch, hirsel_launcher) = test_launch_inputs_without_reach(options)?;
+    if !hirsel_launcher {
+        return Ok(None);
+    }
+    let dispatch = hirsel_core_driver::native::key("hirsel.test-dispatch.v1", &(launch, isa))?;
+    Ok(Some(hirsel_core_driver::native::key(
+        "hirsel.test-pass-proxy.v1",
+        &(
+            product.snapshot,
+            test,
+            decl,
+            dispatch,
+            hirsel_core_driver::native_entry::policy(options),
+            hirsel_core_ids::launch::TEST_SCHEDULE_ENV,
+            laws,
+            options.stack_reserve,
+            options.instance_limit as u64,
+            options.store_teardown,
+            recorded,
+            options.coverage.is_some(),
+        ),
+    )?))
+}
+
+/// Try to serve a cached pass via the two-level proxy key before running
+/// `checked_test_launch`. Returns `(proxy_key, Some(pass))` on a hit so the
+/// caller skips reachability completely, or `(proxy_key, None)` on miss.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn proxy_lookup(
+    product: &CheckProduct,
+    test: &DefPath,
+    options: &NativeOptions,
+    runner: &Runner,
+    cache: Option<&super::cache::TestCache>,
+    rerun: bool,
+    seed: Option<u64>,
+    laws: bool,
+    recorded: bool,
+) -> Result<(Option<ContentHash>, Option<super::cache::Pass>), NativeStop> {
+    let Some(cache) = cache else {
+        return Ok((None, None));
+    };
+    let Some(pkey) = proxy_key(product, test, options, runner, laws, recorded)? else {
+        return Ok((None, None));
+    };
+    if rerun {
+        return Ok((Some(pkey), None));
+    }
+    let Some((inputs, portable)) = cache.proxy(pkey) else {
+        return Ok((Some(pkey), None));
+    };
+    let epoch = host_epoch(options);
+    let key = InstancePlan::key_for(inputs, seed, epoch);
+    let claim = super::cache::Claim {
+        config: inputs,
+        domain: Domain::host(options.compiler),
+        epoch,
+    };
+    let pass = cache.configured(options.remote.clone(), portable).get(
+        key,
+        &claim,
+        laws,
+        options.coverage.is_some(),
+    );
+    Ok((Some(pkey), pass))
+}
+
 impl InstancePlan {
-    /// The pass key of the instance of `seed`: its inputs, the seed and the
-    /// verdict epoch, so a raised epoch misses every pass recorded before.
-    pub(super) fn key(&self, seed: Option<u64>) -> Option<ContentHash> {
-        let inputs = self.inputs?;
+    pub(super) fn key_for(inputs: ContentHash, seed: Option<u64>, epoch: u64) -> ContentHash {
         let seed = seed.map(u64::to_le_bytes);
-        Some(ContentHash::of_parts(
+        ContentHash::of_parts(
             "hirsel.test-pass.v4",
             [
                 inputs.0.as_slice(),
                 seed.as_ref().map_or(&[][..], |bytes| bytes.as_slice()),
-                &self.epoch.to_le_bytes()[..],
+                &epoch.to_le_bytes()[..],
             ],
-        ))
+        )
+    }
+
+    /// The pass key of the instance of `seed`: its inputs, the seed and the
+    /// verdict epoch, so a raised epoch misses every pass recorded before.
+    pub(super) fn key(&self, seed: Option<u64>) -> Option<ContentHash> {
+        Some(Self::key_for(self.inputs?, seed, self.epoch))
     }
 
     /// What a pass of this plan records besides its key, unless the plan is
@@ -281,13 +401,7 @@ impl CheckedLaunch<'_> {
                 .collect::<Result<_, _>>()?,
             None => Vec::new(),
         };
-        let domain = Domain::host(options.compiler);
-        let epoch = options
-            .verdict_epochs
-            .get(&domain.epoch_name())
-            .copied()
-            .unwrap_or(0)
-            .max((options.remote.as_ref()).map_or(0, |remote| remote.epoch(&domain)));
+        let epoch = host_epoch(options);
         Ok(InstancePlan {
             inputs,
             live,

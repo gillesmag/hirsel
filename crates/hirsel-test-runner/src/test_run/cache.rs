@@ -21,13 +21,14 @@ use std::{
 };
 
 const FAILURE_SCHEMA: u32 = 6;
+const PROXY_SCHEMA: u32 = 1;
 const EVIDENCE_LIMIT: u64 = 256 * 1024 * 1024;
 /// The Zstandard level a test snapshot is stored at.
 const SNAPSHOT_LEVEL: i32 = 3;
 
 type Observed = (Output, LawReport, RunCoverage);
 /// A recorded pass and the wall time its execution took.
-type Pass = (Output, LawReport, RunCoverage, Duration);
+pub(super) type Pass = (Output, LawReport, RunCoverage, Duration);
 
 #[derive(Debug)]
 pub(super) enum Miss {
@@ -88,6 +89,15 @@ struct Failures {
     schema: u32,
     scope: ContentHash,
     failed: Vec<(String, Option<u64>)>,
+}
+
+/// Fast-path mapping from a checked snapshot + launch options proxy key to
+/// its content-addressed `test-fixed-inputs.v2` digest and portability flag.
+#[derive(Deserialize, Serialize)]
+struct Proxy {
+    schema: u32,
+    inputs: ContentHash,
+    portable: bool,
 }
 
 #[derive(Clone)]
@@ -288,6 +298,29 @@ impl TestCache {
                 failed: record,
             })?,
         )
+    }
+
+    pub(super) fn proxy(&self, key: ContentHash) -> Option<(ContentHash, bool)> {
+        if !self.local_store {
+            return None;
+        }
+        let bytes = self.store.get_current_bounded(key, 256).ok()??;
+        let entry: Proxy = hirsel_core_driver::decode(&bytes)?;
+        (entry.schema == PROXY_SCHEMA).then_some((entry.inputs, entry.portable))
+    }
+
+    pub(super) fn record_proxy(&self, key: ContentHash, inputs: ContentHash, portable: bool) {
+        if !self.write || !self.local_store || self.read_only {
+            return;
+        }
+        let Ok(bytes) = hirsel_core_driver::encode(&Proxy {
+            schema: PROXY_SCHEMA,
+            inputs,
+            portable,
+        }) else {
+            return;
+        };
+        let _ = self.store.put_mutable(key, &bytes);
     }
 
     fn matches_claim(record: &Record, key: ContentHash, claim: &Claim) -> bool {

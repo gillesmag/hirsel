@@ -166,6 +166,30 @@ pub struct TestLeaf {
     pub edges: Vec<Identity>,
 }
 
+pub fn test_launch_inputs_without_reach(
+    options: &NativeOptions,
+) -> Result<(ContentHash, bool), NativeStop> {
+    let (toolchain, recipe) = match &options.observed {
+        Some(observed) => observed.as_ref().clone(),
+        None if options.output_kind == crate::OutputKind::Module => {
+            crate::tool_inputs::module_toolchain(&options.target)
+        }
+        None => crate::tool_inputs::toolchain(&options.link, &options.target, &options.runtime)?,
+    };
+    let bytes = crate::native::environment(options, toolchain.runtime)?;
+    let environment = ContentHash::of_parts("hirsel.core-environment.v1", [bytes.as_slice()]);
+    let digest = crate::native::key(
+        "hirsel.test-launch-inputs.v1",
+        &(
+            environment,
+            toolchain.image,
+            recipe.identity,
+            crate::tool_inputs::keyed_environment(&[]),
+        ),
+    )?;
+    Ok((digest, recipe.uses_hirsel_launcher(&options.link)))
+}
+
 pub fn test_launch_inputs(
     product: &CheckProduct,
     reached: &Reachable<'_>,
