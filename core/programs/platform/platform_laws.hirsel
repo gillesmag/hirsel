@@ -1464,8 +1464,8 @@ fn deploy_drift_retry(c: Clock, rnd: Random) -> Result[(), ()] waits {
         Some(
             (a, true),
         ) => expect(
-            a == attempt_bytes(retry),
-            "L52: the retry export does not name the fresh attempt",
+            a == attempt_bytes(retry) && held_before_retry_export(r, retry),
+            "L52: the retry did not hold and then export under the fresh attempt",
         ),
         _ => fail("L52: OLD was not asked to export again as a retry")
     }

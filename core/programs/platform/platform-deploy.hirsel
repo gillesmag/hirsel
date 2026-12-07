@@ -874,6 +874,13 @@ fn drift(
     if let Some(c) = discarded {
         list.push(mut out, Stop(child_of(name, g.incarnation, c)))
     }
+    // The hold names the attempt every later abort names: a serving OLD takes the retry's.
+    if !cut.control {
+        list.push(
+            mut out,
+            Command(child_of(name, g.incarnation, cut.old), hold_command(retry.attempt)),
+        )
+    }
     list.push(
         mut out,
         Command(
@@ -908,8 +915,7 @@ fn drift(
         release: clone(retry.release),
         helper: None,
         aborting: false,
-        // A drift retry keeps the original attempt's hold (`retry_of`).
-        hold_asked: true,
+        hold_asked: !cut.control,
         discarded: discarded,
         old_exported: list.new(),
         preview: clone(retry.preview),

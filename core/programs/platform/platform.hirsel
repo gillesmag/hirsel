@@ -1176,10 +1176,20 @@ fn apply_end(
             v.count = 0u64
             v.failing = false
             vol_put(mut h, name, take v)
-            // A deploy that has not been granted its hold is a wake cause (§14.3 "The hold").
-            if e.readable || holds_old(h, name, gen) {
+            if e.readable {
                 launch_or_retry(mut h, name, false, now.mono_ns, mut out)
                 return
+            }
+            // A deploy that has not been granted its hold is a wake cause (§14.3 "The hold").
+            // A relaunch that was refused failed the deploy: the end is then a clean stop.
+            if holds_old(h, name, gen) {
+                launch_or_retry(mut h, name, false, now.mono_ns, mut out)
+                let after = vol_read(h, name)
+                if option.is_some(after.run)
+                    || option.is_some(after.retry_at)
+                    || holds_old(h, name, gen) {
+                    return
+                }
             }
             finish_clean_end(mut h, name, gen, next_due, 0u64, now, mut out)
         },
@@ -1275,10 +1285,11 @@ fn ended(
     desk_ended(mut h, name, c.group.incarnation, gen)
     // OLD's end ends its export and any kept import: a Preparing deploy fails with it.
     let preparing = prep_of(h, name)
+    let mut relaunches = false
     if let Some(take p) = take preparing {
         if p.old == gen && p.control == control {
             // Before its hold is granted, OLD's clean end relaunches it in `apply_end`.
-            let relaunches = !control && is_holding(p) && option.is_some(clean_report(e))
+            relaunches = !control && is_holding(p) && option.is_some(clean_report(e))
             if !relaunches {
                 prep_fail(mut h, name, take p, "OLD ended before the cutover", false, mut out)
             }
@@ -1332,6 +1343,13 @@ fn ended(
         None => {
             if !control && run_gen(h, name) == Some(gen) {
                 apply_end(mut h, name, g, gen, e, now, mut out)
+            }
+            // An end that relaunched nothing (a retiring or deposed group) leaves no OLD
+            // to hold: the deploy fails. A relaunch waiting for the Store is still due.
+            if relaunches && holds_old(h, name, gen) && option.is_none(vol_read(h, name).retry_at) {
+                if let Some(take p) = prep_of(h, name) {
+                    prep_fail(mut h, name, take p, "OLD ended before the cutover", false, mut out)
+                }
             }
         },
     }

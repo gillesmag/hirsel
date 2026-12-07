@@ -1192,6 +1192,22 @@ fn holds_sent(r: Rig) -> u64 {
     n
 }
 
+// Whether OLD was asked to hold under `attempt` before the retry export that names it: an
+// abort that names only the attempt it fails then releases the hold (L52).
+fn held_before_retry_export(r: Rig, attempt: launcher.Attempt) -> bool {
+    let mut held = false
+    let mut held_first = false
+    for q in r.asked {
+        if let Command(_, HostHold(a)) = q {
+            held = a == attempt_bytes(attempt)
+        }
+        if let Command(_, HostExport(a, true)) = q {
+            held_first = held && a == attempt_bytes(attempt)
+        }
+    }
+    held_first
+}
+
 // How many describe children the rig's launcher was asked to start.
 fn describes(r: Rig) -> u64 {
     let mut n = 0u64
@@ -1360,6 +1376,17 @@ fn preparing_end_by_stage(c: Clock, rnd: Random) -> Result[(), ()] waits {
         )
         close_rig(take r)
     }
+    // A retiring group's OLD is not relaunched: its clean end before the grant fails the
+    // deploy instead of leaving it waiting for a hold.
+    let (leaving, stopped) = held_rig(c, rnd)
+    let mut gone = take leaving
+    let _ = must(remove(mut gone.h, "g", Delete), "retire")
+    finish(mut gone, stopped, Code(0i32), Some(None))
+    expect(
+        failed_with(gone, "OLD ended before the cutover") && launches(gone, "g") == 1u64,
+        "holding: a retiring OLD's clean end left the deploy waiting, or relaunched OLD",
+    )
+    close_rig(take gone)
     // After the grant, OLD's clean end at each stage fails the deploy: describing (1),
     // snapshotting (2), previewing (3), exporting (4), preparing (5) and importing (6).
     for stage in [1u64, 2u64, 3u64, 4u64, 5u64, 6u64] {

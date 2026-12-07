@@ -197,9 +197,6 @@ fn prepare_release(
     }
     let (attempt, starts, old, woke) = decided(mut h, take made)?
     let mut out: List[launcher.Request] = list.new()
-    if woke {
-        launch_woken_old(mut h, name, g, old, mut out)?
-    }
     if !starts {
         return Ok(take out)
     }
@@ -259,6 +256,23 @@ fn prepare_release(
         rows: None,
     )
     set_prep(mut h, name, Some(take p))
+    if woke {
+        // The row names the woken child: a launch the Store refused is retried as a relaunch,
+        // and any other failure fails the deploy.
+        if let Error(err) = launch_woken_old(mut h, name, g, old, mut out) {
+            if retryable_store_error(err) {
+                schedule_launch_retry(mut h, name, h.observed_mono_ns)
+            } else if let Some(take waiting) = prep_of(h, name) {
+                prep_fail(
+                    mut h,
+                    name,
+                    take waiting, "OLD could not be launched: \(refused_text(err))",
+                    false,
+                    mut out,
+                )
+            }
+        }
+    }
     Ok(take out)
 }
 
@@ -368,6 +382,8 @@ fn hold_placed(
     }
     match reply {
         PlaceHeld(true) => {
+            // OLD holds from here, whatever an earlier reply cleared: every failure aborts it.
+            p.hold_asked = true
             let Ok(Some(g)) = group_row(h, name) else {
                 prep_fail(
                     mut h,
@@ -386,7 +402,6 @@ fn hold_placed(
                 role: launcher.role_of(mode),
             ))
             p.stage = Describing
-            p.hold_asked = true
             list.push(mut out, helper_launch(name, g, g.assembly, g.assets, take mode))
         },
         PlaceHeld(false) => {
