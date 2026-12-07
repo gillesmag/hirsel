@@ -48,7 +48,7 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                         option.flag.names.contains(&argument.as_str())
                             || matches!(
                                 option.kind,
-                                Kind::OptionalWait(_) | Kind::OptionalMem(..) | Kind::RefuseMem
+                                Kind::OptionalWait(_) | Kind::OptionalMem(..) | Kind::Refuse(_)
                             ) && argument
                                 .split_once('=')
                                 .is_some_and(|(name, _)| option.flag.names.contains(&name))
@@ -98,12 +98,7 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
                         parse(limit)
                     }
                     Kind::Help => return Ok(Action::Help(Some(command))),
-                    Kind::RefuseMem => {
-                        return Err(ParseError::Arguments(
-                            "attach cannot see earlier allocations; use 'hirsel prof run --mem'"
-                                .into(),
-                        ));
-                    }
+                    Kind::Refuse(refusal) => return Err(ParseError::Arguments((*refusal).into())),
                     Kind::OptionalMem(_, parse) => {
                         let value = if let Some((_, value)) = argument.split_once('=') {
                             value.to_owned()
@@ -210,7 +205,7 @@ impl<T: Clone + std::fmt::Debug + Sync> CommandSchema for Schema<T> {
         for Argument { flag, kind, .. } in self.options {
             let metavar = match kind {
                 Kind::OptionalWait(_) => "[=DURATION]".to_owned(),
-                Kind::RefuseMem => continue,
+                Kind::Refuse(_) => continue,
                 Kind::Value(metavar, _) | Kind::OptionalMem(metavar, _) => format!(" {metavar}"),
                 Kind::Switch(_) | Kind::Help => String::new(),
             };

@@ -203,7 +203,8 @@ pub(super) enum Kind<T> {
         &'static str,
         fn(hirsel_core_ids::prof_settings::MemMode) -> T,
     ),
-    RefuseMem,
+    /// A flag the command refuses, with the refusal that names what replaces it.
+    Refuse(&'static str),
 }
 
 #[derive(Clone, Copy, Debug)]

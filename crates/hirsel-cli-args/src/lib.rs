@@ -60,7 +60,18 @@ macro_rules! argument {
     ($ty:ident, REFUSE_MEM, $multiplicity:expr) => {
         Argument {
             flag: flags::ProfMem.0,
-            kind: Kind::RefuseMem,
+            kind: Kind::Refuse(
+                "attach cannot see earlier allocations; use 'hirsel prof run --mem'",
+            ),
+            multiplicity: $multiplicity,
+        }
+    };
+    ($ty:ident, REFUSE_SEED, $multiplicity:expr) => {
+        Argument {
+            flag: flags::SimSeed.0,
+            kind: Kind::Refuse(
+                "fleet sim draws from a Script; for seed N use --script 'Script(N, [])'",
+            ),
             multiplicity: $multiplicity,
         }
     };
@@ -503,7 +514,7 @@ commands! {
     "fleet sim", "fleet sim [package-dir] [--hosts N] [--script SCRIPT] [--rounds R] [--places P] [--partitions K] [--json] [options]", "Run the installed Fleet simulator with scripted faults and check invariants and SM1 traces. Pass a package directory to build from source with build options.";
         Compiler(CompilerOption), One: Setting as Repeatable,
             HELP, Json, FleetScript, FleetHosts, FleetRounds, FleetPlaces, FleetPartitions, FleetPlacement,
-            Release, Backend, Runtime, Libraries, Store;
+            Release, Backend, Runtime, Libraries, Store, REFUSE_SEED;
     "serve", "serve [--settings FILE] [--set KEY=VALUE] [--stop]", "Serve this toolchain's build, run and test requests from every directory.";
         Serve(ServeOption), One: HELP, Setting as Repeatable, SettingsFile as Once, Stop;
     "prof", "prof <command>", "Capture or inspect a CPU profile or symbolize a panic.";
