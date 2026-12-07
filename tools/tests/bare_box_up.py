@@ -74,13 +74,13 @@ def detached_http(hirsel):
 
 
 def loopback_case(hirsel):
-    """Send an admitted release through the founder, then inspect a streamed bucket head."""
+    """Seat a packed release through the founder, then inspect its streamed bucket head."""
     from datetime import datetime, timezone
     import pwd
     import shutil
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    from fleet_deploy_delivery import address, deploy_fixture, submit_fixture, until
+    from fleet_deploy_delivery import address, deploy_fixture, descendants, submit_fixture, until
     from fleet_host_erase import fetch_object
     from fleet_journal_law import build_cell_place, head_frames, swap
     from scratch_xdg import scratch_xdg
@@ -126,7 +126,7 @@ def loopback_case(hirsel):
     assert refused.returncode and 'objects-cache=0' in refused.stderr, refused
     assert not (bad_state / 'bucket').exists()
 
-    recipe, code = build_cell_place(hirsel, work, env, **user)
+    recipe, code = build_cell_place(hirsel, work, env, packed=True, **user)
     addr = address()
     binding = deploy_fixture(work / 'manifest', 'loopback', addr)
     submit_fixture([str(hirsel), 'deploy', '--recipe', recipe, '--code-store', str(code),
@@ -146,12 +146,24 @@ def loopback_case(hirsel):
     assert installed['store_id'], installed
     assignment, = [a for a in operator('host', 'show')['assignments']
                    if a['group'] == 'loopback' and a['current']]
-    assert swap(hirsel, env, STATE, addr, 9441, **user) == 0
     restore = roles['restore']
-    head = fetch_object(endpoint, f"{bucket['prefix']}place/{assignment['place']}/head", bucket=bucket['name'],
-                        access=restore['access_key_id'], secret=restore['secret_access_key'].encode(),
-                        region=bucket['aws_region'], stamp=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ'))
-    assert 0x0100 in head_frames(head), 'the Fleet Place head has no streamed attachment'
+    key = f"{bucket['prefix']}place/{assignment['place']}/head"
+
+    def check_streamed_packed(store_id):
+        pid = run('systemctl', 'show', '-p', 'MainPID', '--value', 'hirsel.service')
+        assert int(pid) > 1
+        children = [argv for _, argv in descendants(pid) if argv]
+        assert any(Path(argv[0]).name == 'pack_host' for argv in children), children
+        assert not any('--hirsel-wake' in argv for argv in children), children
+        head = fetch_object(endpoint, key, bucket=bucket['name'], access=restore['access_key_id'],
+                            secret=restore['secret_access_key'].encode(), region=bucket['aws_region'],
+                            stamp=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ'))
+        assert 0x0100 in head_frames(head), 'the Fleet Place head has no streamed attachment'
+        hi, lo = struct.unpack_from('<QQ', head, 32)
+        assert f'{hi:016x}{lo:016x}' == store_id
+
+    assert swap(hirsel, env, STATE, addr, 9441, **user) == 0
+    check_streamed_packed(installed['store_id'])
 
     def check_restart():
         assert (bucket_dir / 'port.json').read_bytes() == port
@@ -160,6 +172,7 @@ def loopback_case(hirsel):
         recovered = until('the founder did not reseat its Place after restart', served)
         assert recovered['store_id'] == installed['store_id']
         assert swap(hirsel, env, STATE, addr, 9442, **user) == 9441
+        check_streamed_packed(recovered['store_id'])
 
     return check_restart
 

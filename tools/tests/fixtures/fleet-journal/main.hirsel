@@ -37,10 +37,46 @@ pub fn main(
         c,
         code.describe(place),
         code.describe(schema),
+        code.describe(serve_dedicated),
+    )? else {
+        return Ok(())
+    }
+    open(n, c, r, tasks, a, process, errors, telemetry)
+}
+
+pub fn packed(
+    n: Net,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    telemetry: Telemetry,
+) -> Result[(), Exit] waits {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        c,
+        code.describe(place),
+        code.describe(schema),
         code.describe(serve),
     )? else {
         return Ok(())
     }
+    open(n, c, r, tasks, a, process, errors, telemetry)
+}
+
+fn open(
+    n: Net,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    telemetry: Telemetry,
+) -> Result[(), Exit] waits {
     runner.store_place(
         process,
         errors,
@@ -49,6 +85,20 @@ pub fn main(
             configuration(n, c, r, tasks, a, telemetry)
         },
     )
+}
+
+fn serve_dedicated(
+    n: Net,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    telemetry: Telemetry,
+    _input: Stdin,
+) -> Result[(), Exit] waits {
+    serve(n, c, r, tasks, a, process, errors, telemetry)
 }
 
 fn serve(
@@ -60,7 +110,6 @@ fn serve(
     process: Process,
     errors: Stderr,
     telemetry: Telemetry,
-    _input: Stdin,
 ) -> Result[(), Exit] waits {
     runner.serve_main(
         process,

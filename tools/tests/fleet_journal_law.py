@@ -85,20 +85,22 @@ def serving_pids(host):
     return [pid for pid, argv in descendants(host.pid) if argv and argv[0].endswith("/pack_host")]
 
 
-def build_cell_place(hirsel, work, env, **kwargs):
+def build_cell_place(hirsel, work, env, *, packed=False, **kwargs):
     code, package = work / "code", work / "release"
     shutil.copytree("tools/tests/fixtures/fleet-journal", package, ignore=shutil.ignore_patterns("hirsel.lock"))
     if "user" in kwargs:
         for path in [package, *package.rglob("*")]:
             os.chown(path, kwargs["user"], kwargs["group"])
-    build = [hirsel, "build", package, "--entry", "hirsel.ai/fleet_journal_law@1/main/main",
+    entry = 'packed' if packed else 'main'
+    build = [hirsel, "build", package, "--entry", f"hirsel.ai/fleet_journal_law@1/main/{entry}",
              "--emit", "recipe", "--backend", "cranelift", "--code-store", code,
              "--set", "build.root_limit=2147483648", "--set", "place.n_place=1048576"]
-    # The fixture calls runner.seat to consume inherited journal descriptors, a
-    # dedicated launch import. Stdin selects a dedicated executor without a Dir grant.
     for grant in ["Net=Listen 127.0.0.0/8 0-65535", "Clock", "Random", "Telemetry",
-                  "Tasks", "Process", "Stderr", "Stdin"]:
+                  "Tasks", "Process", "Stderr"]:
         build.extend(["--grant", grant])
+    if not packed:
+        # Stdin forces a dedicated executor for the process fault and move laws.
+        build.extend(["--grant", "Stdin"])
     recipe = subprocess.check_output(build, env=env, cwd=work, text=True, **kwargs).strip()
     return recipe, code
 
