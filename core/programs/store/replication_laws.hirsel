@@ -249,9 +249,10 @@ fn replication_run(
     tasks: Tasks,
     sim: s3.bucket.Bucket,
     seed: u64,
+    take plan_in: std.sim.world.Plan,
     follow_plan: FollowerPlan,
 ) -> Result[(), Error] waits {
-    let mut plan = std.sim.world.plan(seed)
+    let mut plan = take plan_in
     let r = provide.random(seed)
     let mut writer = replication_writer(tasks, r, sim, seed, None)?
     let store = history.register_head(writer.register).store
@@ -379,16 +380,24 @@ fn replication_run(
     Ok(())
 }
 
-@test
-fn bucket_test_m2_replication(c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
-    let seed = bucket_law_seed(seed_grant, 711)
+fn replication_script_case(
+    take case: std.prop.Case[std.sim.world.Script, Clock],
+) -> Result[(), String] waits {
+    let std.prop.Case(value: take script, world_seed, tasks, context: c, ..) = take case
     let plan = follower_law_plan(Bucket(bucket_law_lanes(1)), bucket_law_options(false))
     let outcome = bucket_law_admitted(
         bound bytes bucket_law_fixture_bytes(plan, 3) {
-            let mut sim_spec = s3.bucket.spec(seed)
+            let mut sim_spec = s3.bucket.spec(world_seed)
             sim_spec.cut = Some(bucket_law_wire_cut(0, false))
+            sim_spec.plan = std.sim.world.plan_from(script, 1)
             let sim = s3.bucket.start(tasks, c, take sim_spec)
-            let checked = replication_run(tasks, sim, seed, plan)
+            let checked = replication_run(
+                tasks,
+                sim,
+                world_seed,
+                std.sim.world.plan_from(script, 0),
+                plan,
+            )
             let trusted = match take checked {
                 Ok(()) => trust_bucket_sim(tasks, sim, "spare.test"),
                 Error(take problem) => Error(take problem),
@@ -398,5 +407,15 @@ fn bucket_test_m2_replication(c: Clock, tasks: Tasks, seed_grant: Env) -> Result
         },
         "replication fixture",
     )
-    trust_seed_gate("bucket_test_m2_replication", take outcome)
+    match trust_seed_gate("bucket_test_m2_replication", take outcome) {
+        Ok(()) => Ok(()),
+        Error(_) => Error("replication law failed"),
+    }
+}
+
+@test
+fn bucket_test_m2_replication(c: Clock, tasks: Tasks, seed_grant: Env) -> Result[(), ()] waits {
+    let seed = bucket_law_seed(seed_grant, 711)
+    let cfg = store_script_config(seed_grant, seed, 2, 32, 64, 385875968, 1u64 << 48)
+    std.prop.check_tasks(tasks, c, cfg, std.sim.world.script_gen(2, 32), replication_script_case)
 }

@@ -230,8 +230,8 @@ fn claim_fuzz_conclude(
     Ok(true)
 }
 
-fn claim_fuzz_tick(mut fz: ClaimFuzz, mut hand: ClockHand, mut order: std.rand.Pcg) {
-    fz.wall += std.rand.below(mut order, 40)
+fn claim_fuzz_tick(mut fz: ClaimFuzz, mut hand: ClockHand, mut order: std.sim.world.Plan) {
+    fz.wall += std.sim.world.pick(mut order, 40)
     clock.set_wall(mut hand, fz.wall)
 }
 
@@ -241,25 +241,33 @@ fn claim_fuzz_forget(mut fz: ClaimFuzz) {
     }
 }
 
-fn claim_fuzz_run(tasks: Tasks, seed: u64) -> Result[(), Error] waits {
-    let mut order = std.rand.new(seed, 0x6ea1873fbc22b509)
+const CLAIM_FUZZ_PROVIDERS: u64 = 2
+
+const CLAIM_FUZZ_DRAWS: u64 = 192
+
+fn claim_fuzz_run(
+    tasks: Tasks,
+    seed: u64,
+    script: std.sim.world.Script,
+) -> Result[(), Error] waits {
+    let mut order = std.sim.world.plan_from(script, 0)
     let mut alter = std.rand.new(seed, 0xd8b4c729d725e196)
     let mut replies = std.rand.new(seed, 0x67d058efb12c0d83)
     // Four identities stay below the policy's quota of five.
     let mut seeds: Inline[u64, 4] = [0, 0, 0, 0]
     for slot in 0u64 .. CLAIM_FUZZ_SLOTS {
-        seeds[slot] = CLAIM_FUZZ_SLOTS * std.rand.below(mut order, 65536) + slot
+        seeds[slot] = CLAIM_FUZZ_SLOTS * std.sim.world.pick(mut order, 65536) + slot
     }
     // `late` is not replied before the last reopen; `early` is replied before it.
-    let late = std.rand.below(mut order, CLAIM_FUZZ_SLOTS)
-    let early = (late + 1 + std.rand.below(mut order, CLAIM_FUZZ_SLOTS - 1)) % CLAIM_FUZZ_SLOTS
+    let late = std.sim.world.pick(mut order, CLAIM_FUZZ_SLOTS)
+    let early = (late + 1 + std.sim.world.pick(mut order, CLAIM_FUZZ_SLOTS - 1)) % CLAIM_FUZZ_SLOTS
     let (c, started) = provide.clock(0, CLAIM_FUZZ_START)
     let mut hand = take started
     let r = provide.random(seed)
     let (
         root,
         server,
-    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(seed), CSIM_ROOM)
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan_from(script, 1), CSIM_ROOM)
     result.unwrap(host.mkdir(root, "s"))
     result.unwrap(host.sync_dir(root))
     let mut options = claim_crash_opening(true)
@@ -279,12 +287,15 @@ fn claim_fuzz_run(tasks: Tasks, seed: u64) -> Result[(), Error] waits {
         let request = claim_fuzz_request(seeds[late])
         claim_fuzz_must(mut db, mut fz, late, request, request.args, false, CF_MISSING)?
     }
-    for _ in 0u64 .. 32 {
+    for i in 0u64 .. 32 {
+        if i >= 1 && std.sim.world.pick(mut order, 32) == 0 {
+            break
+        }
         claim_fuzz_tick(mut fz, mut hand, mut order)
-        let slot = std.rand.below(mut order, CLAIM_FUZZ_SLOTS)
+        let slot = std.sim.world.pick(mut order, CLAIM_FUZZ_SLOTS)
         let request = claim_fuzz_request(seeds[slot])
-        let action = std.rand.below(mut order, 8)
-        let offer = std.rand.below(mut order, 2) == 0
+        let action = std.sim.world.pick(mut order, 8)
+        let offer = std.sim.world.pick(mut order, 2) == 0
         if action < 3 {
             let _ = claim_fuzz_admit(mut db, mut fz, slot, request, request.args, action < 2)?
         } else if action < 5 {
@@ -320,7 +331,7 @@ fn claim_fuzz_run(tasks: Tasks, seed: u64) -> Result[(), Error] waits {
             late,
             again,
             again.args,
-            std.rand.below(mut order, 2) == 0,
+            std.sim.world.pick(mut order, 2) == 0,
             CF_OWNERLESS,
         )?
         let changed = claim_fuzz_changed(mut alter, again.args)
@@ -339,7 +350,7 @@ fn claim_fuzz_run(tasks: Tasks, seed: u64) -> Result[(), Error] waits {
             early,
             again,
             again.args,
-            std.rand.below(mut order, 2) == 0,
+            std.sim.world.pick(mut order, 2) == 0,
             CF_DUPLICATE,
         )?
         let changed = claim_fuzz_changed(mut alter, again.args)
@@ -381,14 +392,41 @@ fn claim_fuzz_run(tasks: Tasks, seed: u64) -> Result[(), Error] waits {
     Ok(())
 }
 
+fn claim_fuzz_case(take case: std.prop.Case[std.sim.world.Script, ()]) -> Result[(), String] waits {
+    let std.prop.Case(value: take script, world_seed, tasks, ..) = take case
+    match claim_fuzz_run(tasks, world_seed, take script) {
+        Ok(()) => Ok(()),
+        Error(_) => Error("keyed fuzzer failed"),
+    }
+}
+
+fn claim_fuzz_seed(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {
+    let cfg = store_script_config(
+        seed_grant,
+        seed,
+        CLAIM_FUZZ_PROVIDERS,
+        CLAIM_FUZZ_DRAWS,
+        32,
+        201326592,
+        1u64 << 48,
+    )
+    std.prop.check_tasks(
+        tasks,
+        (),
+        cfg,
+        std.sim.world.script_gen(CLAIM_FUZZ_PROVIDERS, CLAIM_FUZZ_DRAWS),
+        claim_fuzz_case,
+    )
+}
+
 // With --seed, that one seed; otherwise four fixed ones.
 @test
-fn claim_regenerated_admissions(tasks: Tasks, seed_grant: Env) -> Result[(), Error] waits {
+fn claim_regenerated_admissions(tasks: Tasks, seed_grant: Env) -> Result[(), ()] waits {
     if let Some(seed) = std.sim.world.test_seed(seed_grant) {
-        return claim_fuzz_run(tasks, seed)
+        return claim_fuzz_seed(tasks, seed_grant, seed)
     }
     for seed in 3460u64 .. 3464 {
-        claim_fuzz_run(tasks, seed)?
+        claim_fuzz_seed(tasks, seed_grant, seed)?
     }
     Ok(())
 }

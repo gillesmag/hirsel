@@ -912,16 +912,6 @@ fn csim_mount_plan(plan: CsimPlan, world_seed: u64, epoch: u64) -> std.sim.world
     std.sim.world.swarm_plan(plan.swarm, std.prop.world_seed(world_seed, 100 + epoch), 400)
 }
 
-fn csim_case(take case: std.prop.Case[CsimPlan, ()]) -> Result[(), String] waits {
-    let _ = csim_run(take case, None)?
-    Ok(())
-}
-
-fn csim_soak_case(take case: std.prop.Case[CsimPlan, ()]) -> Result[(), String] waits {
-    let _ = csim_run_outcomes(take case, None, true)?
-    Ok(())
-}
-
 // One crash-sim case; with a recorder, the retention trace it observed.
 fn csim_run(
     take case: std.prop.Case[CsimPlan, ()],
@@ -936,6 +926,15 @@ fn csim_run_outcomes(
     take case: std.prop.Case[CsimPlan, ()],
     take retention: Option[RtTrace],
     record: bool,
+) -> Result[(Option[RtTrace], Inline[u64, 6]), String] waits {
+    csim_run_outcomes_with(take case, take retention, record, None)
+}
+
+fn csim_run_outcomes_with(
+    take case: std.prop.Case[CsimPlan, ()],
+    take retention: Option[RtTrace],
+    record: bool,
+    take script_opt: Option[std.sim.world.Script],
 ) -> Result[(Option[RtTrace], Inline[u64, 6]), String] waits {
     let std.prop.Case(value: take plan, world_seed, tasks, ..) = take case
     let (c, _hand) = provide.clock(0, 0)
@@ -973,6 +972,12 @@ fn csim_run_outcomes(
         kill_triggered: false,
     )
     let mut kill_rng = std.rand.new(world_seed, 4242)
+    let mut ctrl_plan = match view script_opt {
+        Some(sc) => csim_ctrl_plan(sc),
+        None => std.sim.world.plan(world_seed),
+    }
+    let mut fault_cursor = 0u64
+    let mut crash_cursor = 0u64
     let mut op_counts: Inline[u64, 17] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let mut barrier_counts: Inline[u64, 17] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let mut sync_dir_counts: Inline[u64, 17] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -1016,6 +1021,10 @@ fn csim_run_outcomes(
         st.tap = Some(take rx)
         list.clear(mut st.ev.seen)
         std.sim.fs.torn_writes(image, mut st.ev.seen)
+        let mount_plan = match view script_opt {
+            Some(sc) => csim_script_mount_plan(plan.swarm, sc, mut ctrl_plan, mut fault_cursor),
+            None => csim_mount_plan(plan, world_seed, epoch),
+        }
         let (root, server, gate_tx, ops_counter) = if plan.mid_step_kill {
             let (
                 gtx,
@@ -1030,7 +1039,7 @@ fn csim_run_outcomes(
                 tasks,
                 c,
                 take image,
-                csim_mount_plan(plan, world_seed, epoch),
+                take mount_plan,
                 CSIM_ROOM,
                 take tx,
                 take grx,
@@ -1045,7 +1054,7 @@ fn csim_run_outcomes(
                 tasks,
                 c,
                 take image,
-                csim_mount_plan(plan, world_seed, epoch),
+                take mount_plan,
                 CSIM_ROOM,
                 Some(take tx),
             )
@@ -1124,8 +1133,16 @@ fn csim_run_outcomes(
                 st.kill_triggered = false
                 if plan.mid_step_kill && epoch <= CSIM_STEPS && csim_kill_eligible(step.op) {
                     if let Some(gtx) = view gate_tx {
-                        if std.rand.below(mut kill_rng, csim_kill_chance(step.op)) == 0 {
-                            let mode = std.rand.below(mut kill_rng, 4)
+                        let chance = csim_kill_chance(step.op)
+                        let arm_kill = match view script_opt {
+                            Some(_) => std.sim.world.pick(mut ctrl_plan, chance) == chance - 1,
+                            None => std.rand.below(mut kill_rng, chance) == 0,
+                        }
+                        if arm_kill {
+                            let mode = match view script_opt {
+                                Some(_) => std.sim.world.pick(mut ctrl_plan, 4),
+                                None => std.rand.below(mut kill_rng, 4),
+                            }
                             let (scope, est): (std.sim.fs.GateScope, u64) = if mode < 2 {
                                 let s_est = if sync_dir_counts[step.op] != 0 {
                                     sync_dir_counts[step.op]
@@ -1148,7 +1165,10 @@ fn csim_run_outcomes(
                                 }
                                 (WriteOrBarrier, order.max(1u64, w_est))
                             }
-                            let k = std.rand.below(mut kill_rng, est)
+                            let k = match view script_opt {
+                                Some(_) => std.sim.world.pick(mut ctrl_plan, est),
+                                None => std.rand.below(mut kill_rng, est),
+                            }
                             let (ftx, frx): (Sender[bool], Receiver[bool]) = channel.new(1u64)
                             let _ = channel.try_send(gtx, ArmStop(after: k, scope, fired: take ftx))
                             st.kill_fired = Some(take frx)
@@ -1352,7 +1372,10 @@ fn csim_run_outcomes(
         st.damage_seen = false
         if power {
             st.stats[18] += 1
-            let mut cut = csim_kill_crash_plan(world_seed, epoch, killed_mid_step)
+            let mut cut = match view script_opt {
+                Some(sc) => csim_slice_plan(sc, 0, mut crash_cursor, 4, killed_mid_step),
+                None => csim_kill_crash_plan(world_seed, epoch, killed_mid_step),
+            }
             std.sim.fs.crash(mut image, mut cut)
             st.cut = true
         }
@@ -2137,29 +2160,6 @@ fn twin_scenario(tasks: Tasks, extra: Option[u64]) -> Result[(), String] waits {
         twin_seed(tasks, seed, mut unused)?
     }
     Ok(())
-}
-
-fn csim_seed(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {
-    let cfg = csim_config(seed)
-    let replayable = match env.get(seed_grant, "LAW_CSIM_REPLAY") {
-        Ok(Some(token)) => std.prop.replay(take cfg, token),
-        _ => take cfg,
-    }
-    std.prop.check_tasks(tasks, (), replayable, std.prop.make(csim_draw, csim_show), csim_case)
-}
-
-fn csim_seed_soak(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {
-    let cfg = csim_config(seed)
-    let replayable = match env.get(seed_grant, "LAW_CSIM_REPLAY") {
-        Ok(Some(token)) => std.prop.replay(take cfg, token),
-        _ => take cfg,
-    }
-    let gen = match env.get(seed_grant, "LAW_CSIM_PROFILE") {
-        Ok(Some(name)) if name == "fault" => std.prop.make(csim_draw_profile_fault, csim_show),
-        Ok(Some(name)) if name == "soak" => std.prop.make(csim_draw_profile_soak, csim_show),
-        _ => std.prop.make(csim_draw_soak, csim_show),
-    }
-    std.prop.check_tasks(tasks, (), replayable, gen, csim_soak_case)
 }
 
 // The quick tier: every corpus seed (store_crash_sim_corpus.hirsel), then

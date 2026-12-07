@@ -640,3 +640,305 @@ fn csim_kill_crash_plan(world_seed: u64, epoch: u64, at_kill_point: bool) -> std
     list.push(mut streams, take words)
     std.sim.world.plan_from(std.sim.world.Script(tail: Some(seed), streams: take streams), 0)
 }
+
+// ---- shrinkable std.sim.world.Script support -------------------------------
+const CSIM_SCRIPT_PROVIDERS: u64 = 2
+
+const CSIM_SCRIPT_DRAWS: u64 = 24
+
+type CsimScriptMode: send {
+    // 0 = auto (soak/fault), 1 = SoakProfile, 2 = FaultProfile
+    profile: u64,
+    mid_step_kill: bool,
+    record: bool
+}
+
+fn store_script_config(
+    seed_grant: Env,
+    seed: u64,
+    providers: u64,
+    max_draws: u64,
+    max_shrinks: u64,
+    case_bytes: u64,
+    case_steps: u64,
+) -> std.prop.Config {
+    let mut cfg = std.prop.config()
+    cfg.seed = seed
+    cfg.sim_seed = Some(seed)
+    cfg.cases = 1
+    // A boundary case would give every seed the same empty prefixes.
+    cfg.edge_cases = 0
+    cfg.max_choices = providers * max_draws * 2 + 64
+    // Pass 1 rejects full-prefix span cuts via tape overrun without running
+    // the law, so budget past it to give Pass 2+ `max_shrinks` law runs.
+    cfg.max_shrinks = providers * max_draws + providers + max_shrinks
+    cfg.case_bytes = case_bytes
+    cfg.case_steps = case_steps
+    match env.get(seed_grant, "LAW_SIM_REPLAY") {
+        Ok(Some(token)) => std.prop.replay(take cfg, token),
+        _ => take cfg,
+    }
+}
+
+fn csim_plan_from_script(
+    world_seed: u64,
+    script: std.sim.world.Script,
+    mode: CsimScriptMode,
+) -> CsimPlan {
+    // Workload (options, weights, steps) is fixed by world_seed; the Script
+    // owns the fault mix, one-shot faults, mid-step kills and disk fault draws.
+    let mut w = std.sim.world.plan(world_seed)
+    let group_commits: Inline[u32, 3] = [1, 4, 64]
+    let pack_bytes: Inline[u64, 3] = [8192, 65536, 1048576]
+    let checkpoint_bytes: Inline[u64, 3] = [32768, 131072, 1048576]
+    let probes: Inline[u64, 4] = [65536, 1, 2, 4]
+    let permille: Inline[u64, 3] = [500, 1001, 0]
+    let mut overrides = default_settings()
+    overrides.group_commits = Some(group_commits[std.sim.world.pick(mut w, 3)])
+    overrides.pack_bytes = Some(pack_bytes[std.sim.world.pick(mut w, 3)])
+    overrides.checkpoint_bytes = Some(checkpoint_bytes[std.sim.world.pick(mut w, 3)])
+    overrides.resident_limit = Some(200135528)
+    overrides.writer_pin_bytes = Some(34471936)
+    overrides.cache_bytes = Some(69992448)
+    let floor = result.unwrap(bind_settings(Directory, 2147483648, overrides))
+    let mut options = l70_source_plan(floor, 260 + CSIM_STEPS * 3 * 2048)
+    options.probe_budget = probes[std.sim.world.pick(mut w, 4)]
+    options.compact_permille = permille[std.sim.world.pick(mut w, 3)]
+    let mut weights: Inline[u64, 17] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for op in 0u64 .. 17 {
+        let enabled = std.sim.world.pick(mut w, 2) == 1
+        let weight = 1u64 << std.sim.world.pick(mut w, 3)
+        if enabled {
+            weights[op] = weight
+        }
+    }
+    weights[CS_CUT] += 1
+    let mut total = 0u64
+    for i in 0u64 .. 17 {
+        total += weights[i]
+    }
+    let mut steps: List[CsimStep] = list.new()
+    for i in 0u64 .. CSIM_STEPS {
+        if i >= 4 && std.sim.world.pick(mut w, 32) == 0 {
+            break
+        }
+        let op = csim_pick(weights, std.sim.world.pick(mut w, total))
+        let a = std.sim.world.pick(mut w, 64)
+        let b = std.sim.world.pick(mut w, 64)
+        list.push(mut steps, CsimStep(op, a, b))
+    }
+    let mut p = std.sim.world.plan_from(script, 0)
+    let profile: std.sim.world.SwarmProfile = if mode.profile == 1 {
+        SoakProfile
+    } else if mode.profile == 2 {
+        FaultProfile
+    } else if std.sim.world.pick(mut p, 2) == 0 {
+        SoakProfile
+    } else {
+        FaultProfile
+    }
+    let soak_oneshot: Inline[u64, 5] = [0, 250, 500, 750, 1000]
+    let soak_rate: Inline[u64, 5] = [0, 1, 2, 4, 8]
+    let fault_writes: Inline[u64, 4] = [0, 100, 500, 1000]
+    let fault_rot: Inline[u64, 3] = [0, 1000, 5000]
+    let mut rates: Inline[u64, 6] = [0, 0, 0, 0, 0, 0]
+    for i in 0u64 .. 6 {
+        match profile {
+            SoakProfile => {
+                // 0 turns the fault kind off so shrinking words to 0 removes faults.
+                let roll = std.sim.world.pick(mut p, 8)
+                if roll >= 4 {
+                    rates[i] = if i < 2 {
+                        soak_oneshot[roll - 3]
+                    } else {
+                        soak_rate[roll - 3]
+                    }
+                }
+            },
+            FaultProfile => {
+                if i < 2 {
+                    let roll = std.sim.world.pick(mut p, 8)
+                    if roll >= 4 {
+                        rates[i] = soak_oneshot[roll - 3]
+                    }
+                } else if i < 5 {
+                    rates[i] = fault_writes[std.sim.world.pick(mut p, 4)]
+                } else {
+                    rates[i] = fault_rot[std.sim.world.pick(mut p, 3)]
+                }
+            },
+        }
+    }
+    let swarm = std.sim.world.Swarm(
+        seed: 0,
+        profile,
+        eio: rates[0],
+        sync_unknown: rates[1],
+        writes: std.sim.world.WriteFaults(
+            corrupt: rates[2],
+            misdirect: rates[3],
+            lost_write: rates[4],
+        ),
+        rest: std.sim.world.RestFaults(rot: rates[5]),
+    )
+    CsimPlan(
+        options: take options,
+        weights,
+        swarm,
+        steps: take steps,
+        mid_step_kill: mode.mid_step_kill,
+    )
+}
+
+fn csim_ctrl_plan(script: std.sim.world.Script) -> std.sim.world.Plan {
+    let mut cp = std.sim.world.plan_from(script, 0)
+    // Advance past the 7 fault-mix words consumed by csim_plan_from_script.
+    for _ in 0u64 .. 7 {
+        let _ = std.sim.world.pick(mut cp, 1)
+    }
+    take cp
+}
+
+fn csim_slice_plan(
+    script: std.sim.world.Script,
+    provider: u64,
+    mut cursor: u64,
+    width: u64,
+    prepend_top: bool,
+) -> std.sim.world.Plan {
+    let mut words: List[u64] = list.with_capacity(width + 2)
+    if prepend_top {
+        list.push(mut words, 0xffffffffffffffffu64)
+        list.push(mut words, 0xffffffffffffffffu64)
+    }
+    if provider < list.len(script.streams) {
+        let stream = script.streams[provider]
+        let limit = order.min(list.len(stream), cursor + width)
+        for i in cursor .. limit {
+            list.push(mut words, stream[i])
+        }
+        cursor += width
+    }
+    let mut streams: List[List[u64]] = list.with_capacity(1)
+    list.push(mut streams, take words)
+    std.sim.world.plan_from(std.sim.world.Script(tail: None, streams: take streams), 0)
+}
+
+fn csim_script_mount_plan(
+    swarm: std.sim.world.Swarm,
+    script: std.sim.world.Script,
+    mut ctrl: std.sim.world.Plan,
+    mut fault_cursor: u64,
+) -> std.sim.world.Plan {
+    let mut p = csim_slice_plan(script, 1, mut fault_cursor, 8, false)
+    std.sim.world.set_write_faults(mut p, swarm.writes)
+    std.sim.world.set_rest_faults(mut p, swarm.rest)
+    if swarm.eio != 0 && std.sim.world.pick(mut ctrl, 1000) >= 1000 - swarm.eio {
+        std.sim.world.script(mut p, std.sim.world.pick(mut ctrl, 400), Eio)
+    }
+    if swarm.sync_unknown != 0 && std.sim.world.pick(mut ctrl, 1000) >= 1000 - swarm.sync_unknown {
+        std.sim.world.script(mut p, std.sim.world.pick(mut ctrl, 400), SyncUnknown)
+    }
+    take p
+}
+
+fn csim_script_case(
+    take case: std.prop.Case[std.sim.world.Script, CsimScriptMode],
+) -> Result[(), String] waits {
+    let std.prop.Case(value: take script, index: nth, world_seed, tasks, context: mode) = take case
+    let plan = csim_plan_from_script(world_seed, script, mode)
+    let _ = csim_run_outcomes_with(
+        std.prop.Case(value: take plan, index: nth, world_seed, tasks, context: ()),
+        None,
+        mode.record,
+        Some(take script),
+    )?
+    Ok(())
+}
+
+fn csim_seed_mode(
+    tasks: Tasks,
+    seed_grant: Env,
+    seed: u64,
+    mode: CsimScriptMode,
+) -> Result[(), ()] waits {
+    let cfg = store_script_config(
+        seed_grant,
+        seed,
+        CSIM_SCRIPT_PROVIDERS,
+        CSIM_SCRIPT_DRAWS,
+        24,
+        335544320,
+        (CSIM_STEPS + 8) * 400000000,
+    )
+    std.prop.check_tasks(
+        tasks,
+        mode,
+        cfg,
+        std.sim.world.script_gen(CSIM_SCRIPT_PROVIDERS, CSIM_SCRIPT_DRAWS),
+        csim_script_case,
+    )
+}
+
+fn csim_seed(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {
+    csim_seed_mode(
+        tasks,
+        seed_grant,
+        seed,
+        CsimScriptMode(profile: 1, mid_step_kill: false, record: false),
+    )
+}
+
+fn csim_seed_soak(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {
+    let mode = match env.get(seed_grant, "LAW_CSIM_PROFILE") {
+        Ok(
+            Some(name),
+        ) if name == "fault" => CsimScriptMode(profile: 2, mid_step_kill: true, record: true),
+        Ok(
+            Some(name),
+        ) if name == "soak" => CsimScriptMode(profile: 1, mid_step_kill: false, record: true),
+        _ => CsimScriptMode(profile: 0, mid_step_kill: true, record: true),
+    }
+    csim_seed_mode(tasks, seed_grant, seed, mode)
+}
+
+type BucketSoakCtx: send {
+    c: Clock,
+    r: Random,
+    out: Stdout,
+    compound: bool
+}
+
+fn bucket_soak_case(
+    take case: std.prop.Case[std.sim.world.Script, BucketSoakCtx],
+) -> Result[(), String] waits {
+    let std.prop.Case(value: take script, world_seed, tasks, context: ctx, ..) = take case
+    let mut ctrl = std.sim.world.plan_from(script, 0)
+    let after = std.sim.world.pick(mut ctrl, BUCKET_LAW_CUTS)
+    let apply = std.sim.world.pick(mut ctrl, 2) == 1
+    let mut faults: List[s3.sim.Fault] = list.with_capacity(10)
+    for _ in 0u64 .. 8 {
+        list.push(mut faults, Clean)
+    }
+    list.push(mut faults, ResetBeforeBody)
+    list.push(mut faults, InternalError)
+    let plan = std.sim.world.plan_from(script, 1)
+    let seed = if ctx.compound {
+        BUCKET_LAW_COMPOUND_SEED
+    } else {
+        world_seed
+    }
+    match bucket_law_cut_with(
+        ctx.c,
+        ctx.r,
+        tasks,
+        seed,
+        bucket_law_wire_cut(after, apply),
+        take faults,
+        Some(take plan),
+        Some(ctx.out),
+    ) {
+        Ok(_) => Ok(()),
+        Error(_) => Error("bucket soak failed"),
+    }
+}

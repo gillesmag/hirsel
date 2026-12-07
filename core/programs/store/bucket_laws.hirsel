@@ -5,7 +5,7 @@ const BUCKET_LAW_ROUNDS: u64 = 3
 
 const BUCKET_LAW_CUTS: u64 = 40
 
-const BUCKET_LAW_COMPOUND_SEED: u64 = 32
+const BUCKET_LAW_COMPOUND_SEED: u64 = 3
 
 fn bucket_law_place(host_name: String) -> s3.Bucket {
     let mut endpoint = string.from("http://")
@@ -296,19 +296,23 @@ fn bucket_law_finish(take s: s3.bucket.Bucket) -> s3.sim.Report waits {
 
 // At most one serial GROUP can apply without an answer. Cold recovery has
 // no directory of its own and must recover the register's durable prefix.
-fn bucket_law_cut(
+fn bucket_law_cut_with(
     c: Clock,
     r: Random,
     tasks: Tasks,
     seed: u64,
     cut: s3.sim.Cut,
     take faults: List[s3.sim.Fault],
+    take plan: Option[std.sim.world.Plan],
     out: Option[Stdout],
 ) -> Result[bool, Error] waits {
     let apply = cut.apply
     let mut s_spec = s3.bucket.spec(seed)
     s_spec.cut = Some(cut)
     s_spec.faults = take faults
+    if let Some(take scripted) = take plan {
+        s_spec.plan = take scripted
+    }
     let s = s3.bucket.start(tasks, c, take s_spec)
     let (acked, finished) = bucket_law_write(tasks, r, s, BUCKET_LAW_ROUNDS)
     let recovered = bucket_law_recover(tasks, r, s, "spare.test", seed + 7)
@@ -383,7 +387,7 @@ fn bucket_law_seed(e: Env, fallback: u64) -> u64 {
 @test
 fn bucket_test_l4_cuts(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     for after in 0u64 .. 128 {
-        let finished_applied = bucket_law_cut(
+        let finished_applied = bucket_law_cut_with(
             c,
             r,
             tasks,
@@ -391,14 +395,16 @@ fn bucket_test_l4_cuts(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] w
             bucket_law_wire_cut(after, true),
             list.new(),
             None,
+            None,
         )?
-        let finished_dropped = bucket_law_cut(
+        let finished_dropped = bucket_law_cut_with(
             c,
             r,
             tasks,
             0,
             bucket_law_wire_cut(after, false),
             list.new(),
+            None,
             None,
         )?
         if finished_applied && finished_dropped {
@@ -411,7 +417,7 @@ fn bucket_test_l4_cuts(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] w
     fail("bucket wire cut: the writer never finished the durable row groups")
 }
 
-// One cut per seed with retriable faults on the connections the plan picks.
+// One cut per seed with retriable faults on the connections the Script picks.
 @test
 fn bucket_test_soak(
     c: Clock,
@@ -419,26 +425,14 @@ fn bucket_test_soak(
     tasks: Tasks,
     seed_grant: Env,
     out: Stdout,
-) -> Result[(), Error] waits {
-    let seed = bucket_law_seed(seed_grant, BUCKET_LAW_COMPOUND_SEED)
-    let after = seed % BUCKET_LAW_CUTS
-    let apply = (seed / BUCKET_LAW_CUTS) % 2 == 0
-    let mut faults: List[s3.sim.Fault] = list.with_capacity(10)
-    for _ in 0u64 .. 8 {
-        list.push(mut faults, Clean)
+) -> Result[(), ()] waits {
+    let (seed, compound) = match std.sim.world.test_seed(seed_grant) {
+        Some(active) => (active, false),
+        None => (BUCKET_LAW_COMPOUND_SEED, true),
     }
-    list.push(mut faults, ResetBeforeBody)
-    list.push(mut faults, InternalError)
-    let _ = bucket_law_cut(
-        c,
-        r,
-        tasks,
-        seed,
-        bucket_law_wire_cut(after, apply),
-        take faults,
-        Some(out),
-    )?
-    Ok(())
+    let cfg = store_script_config(seed_grant, seed, 2, 64, 32, 335544320, 1u64 << 48)
+    let ctx = BucketSoakCtx(c, r, out, compound)
+    std.prop.check_tasks(tasks, ctx, cfg, std.sim.world.script_gen(2, 64), bucket_soak_case)
 }
 
 fn bucket_law_fence(r: Random, tasks: Tasks, s: s3.bucket.Bucket) -> Result[(), Error] waits {

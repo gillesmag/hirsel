@@ -106,11 +106,11 @@ fn random_window(model: Map[u64, u8], n: u64, lo: Bound[u64], hi: Bound[u64]) ->
 
 // A bound up to two keys past the table's last key, so ends land on
 // present keys, absent keys and past the table.
-fn random_bound(mut g: std.rand.Pcg, n: u64) -> Bound[u64] {
-    match std.rand.below(mut g, 3) {
+fn random_bound(mut g: std.sim.world.Plan, n: u64) -> Bound[u64] {
+    match std.sim.world.pick(mut g, 3) {
         0 => Unbounded,
-        1 => Included(std.rand.below(mut g, n + 2)),
-        _ => Excluded(std.rand.below(mut g, n + 2)),
+        1 => Included(std.sim.world.pick(mut g, n + 2)),
+        _ => Excluded(std.sim.world.pick(mut g, n + 2)),
     }
 }
 
@@ -874,7 +874,7 @@ fn random_arm(
     c: Clock,
     r: Random,
     tasks: Tasks,
-    seed: u64,
+    take op_plan_in: std.sim.world.Plan,
     take tables: (Table[u64, Bytes], Table[u64, Bytes]),
     swarm: StoreSwarm,
     mut twin: RandomTwin,
@@ -890,7 +890,7 @@ fn random_arm(
     if write_faults {
         trust_opt_out("L69/seeded-write", mut db)
     }
-    let mut g = std.rand.new(seed, 2397)
+    let mut g = take op_plan_in
     let mut initial: Map[u64, u8] = map.new()
     for key in 0u64 .. RANDOM_ROWS {
         map.insert(mut initial, key, 0u8)
@@ -920,11 +920,11 @@ fn random_arm(
         }
         random_twin_turn(mut twin, mut db)?
         if op == SWARM_PUT || op == SWARM_DELETE {
-            let slot = std.rand.below(mut g, list.len(pages.holder_heads(db.holders)))
+            let slot = std.sim.world.pick(mut g, list.len(pages.holder_heads(db.holders)))
             let id = pages.holder_heads(db.holders)[slot].id
             random_twin_meets(mut twin, db, slot)
-            let on_marks = std.rand.below(mut g, 4) == 0
-            let key = std.rand.below(
+            let on_marks = std.sim.world.pick(mut g, 4) == 0
+            let key = std.sim.world.pick(
                 mut g,
                 if on_marks {
                     MARK_ROWS
@@ -935,7 +935,7 @@ fn random_arm(
             let edit: Option[u8] = if op == SWARM_DELETE {
                 None
             } else {
-                Some(int.truncate(1 + std.rand.below(mut g, 254)))
+                Some(int.truncate(1 + std.sim.world.pick(mut g, 254)))
             }
             let edited: Table[u64, Bytes] = if on_marks {
                 clone(marks)
@@ -963,7 +963,7 @@ fn random_arm(
             }
             map.insert(mut model.heads, id, take changed)
         } else if op == SWARM_FORK && list.len(pages.holder_heads(db.holders)) < 4 {
-            let slot = std.rand.below(mut g, list.len(pages.holder_heads(db.holders)))
+            let slot = std.sim.world.pick(mut g, list.len(pages.holder_heads(db.holders)))
             let from = snapshot_of(
                 db,
                 Branch(store: db.store, id: pages.holder_heads(db.holders)[slot].id),
@@ -984,7 +984,7 @@ fn random_arm(
         } else if op == SWARM_PIN && map.len(model.pins) < 3 {
             let name = random_pin_name(model.pinned_count)
             if !map.contains(model.pins, name) {
-                let slot = std.rand.below(mut g, list.len(pages.holder_heads(db.holders)))
+                let slot = std.sim.world.pick(mut g, list.len(pages.holder_heads(db.holders)))
                 let s = snapshot_of(
                     db,
                     Branch(store: db.store, id: pages.holder_heads(db.holders)[slot].id),
@@ -1045,7 +1045,7 @@ fn random_arm(
                 },
             }
         } else if op == SWARM_UNPIN && map.len(model.pins) > 0 {
-            let name = random_pin_name(std.rand.below(mut g, 3))
+            let name = random_pin_name(std.sim.world.pick(mut g, 3))
             if map.contains(model.pins, name) {
                 let _ = unpin(mut db, name)?
                 let _ = map.remove(mut model.pins, name)
@@ -1054,7 +1054,7 @@ fn random_arm(
                 let _ = std.prop.sometimes("unpin", true)
             }
         } else if op == SWARM_DROP && list.len(pages.holder_heads(db.holders)) > 1 {
-            let slot = 1 + std.rand.below(mut g, list.len(pages.holder_heads(db.holders)) - 1)
+            let slot = 1 + std.sim.world.pick(mut g, list.len(pages.holder_heads(db.holders)) - 1)
             let id = pages.holder_heads(db.holders)[slot].id
             let gone = Branch(store: db.store, id)
             let _ = delete_branch(mut db, gone)?
@@ -1071,10 +1071,10 @@ fn random_arm(
             // vopr probe
             let _ = std.prop.sometimes("residency round trip", true)
         } else if op == SWARM_TX {
-            let slot = std.rand.below(mut g, list.len(pages.holder_heads(db.holders)))
+            let slot = std.sim.world.pick(mut g, list.len(pages.holder_heads(db.holders)))
             let id = pages.holder_heads(db.holders)[slot].id
             random_twin_meets(mut twin, db, slot)
-            let on_marks = std.rand.below(mut g, 2) == 0
+            let on_marks = std.sim.world.pick(mut g, 2) == 0
             let n = if on_marks {
                 MARK_ROWS
             } else {
@@ -1087,12 +1087,12 @@ fn random_arm(
             }
             let mut changed: Map[u64, u8] = option.unwrap(map.remove(mut model.heads, id))
             let mut edits: List[(u64, Option[u8])] = list.new()
-            for _ in 0u64 .. 1 + std.rand.below(mut g, 4) {
-                let key = std.rand.below(mut g, n)
-                let edit: Option[u8] = if std.rand.below(mut g, 3) == 0 {
+            for _ in 0u64 .. 1 + std.sim.world.pick(mut g, 4) {
+                let key = std.sim.world.pick(mut g, n)
+                let edit: Option[u8] = if std.sim.world.pick(mut g, 3) == 0 {
                     None
                 } else {
-                    Some(int.truncate(1 + std.rand.below(mut g, 254)))
+                    Some(int.truncate(1 + std.sim.world.pick(mut g, 254)))
                 }
                 match edit {
                     Some(e) => map.insert(mut changed, base + key, e),
@@ -1103,8 +1103,8 @@ fn random_arm(
                 list.push(mut edits, (key, edit))
             }
             let mut probes: List[u64] = list.new()
-            for _ in 0u64 .. 1 + std.rand.below(mut g, 6) {
-                list.push(mut probes, std.rand.below(mut g, n + 2))
+            for _ in 0u64 .. 1 + std.sim.world.pick(mut g, 6) {
+                list.push(mut probes, std.sim.world.pick(mut g, n + 2))
             }
             for (key, _) in edits {
                 list.push(mut probes, key)
@@ -1130,8 +1130,8 @@ fn random_arm(
             let _ = std.prop.sometimes("transaction reads its staged writes", true)
         } else if op == SWARM_DIFF {
             let sides = list.len(pages.holder_heads(db.holders)) + map.len(model.pins)
-            let (take a, take a_model) = random_side(db, model, std.rand.below(mut g, sides))?
-            let (take b, take b_model) = random_side(db, model, std.rand.below(mut g, sides))?
+            let (take a, take a_model) = random_side(db, model, std.sim.world.pick(mut g, sides))?
+            let (take b, take b_model) = random_side(db, model, std.sim.world.pick(mut g, sides))?
             let read_handle = reader(db)?
             random_diff(
                 read_handle,
@@ -1141,7 +1141,7 @@ fn random_arm(
                 b_model,
                 rows,
                 marks,
-                1 + std.rand.below(mut g, 8),
+                1 + std.sim.world.pick(mut g, 8),
             )?
             drop(take a)
             drop(take b)
@@ -1150,8 +1150,11 @@ fn random_arm(
             let _ = std.prop.sometimes("diff two heads or pins", true)
         } else if op == SWARM_SPAN || op == SWARM_SCAN {
             let sides = list.len(pages.holder_heads(db.holders)) + map.len(model.pins)
-            let (take s, take side_model) = random_side(db, model, std.rand.below(mut g, sides))?
-            let on_marks = std.rand.below(mut g, 2) == 0
+            let (
+                take s,
+                take side_model,
+            ) = random_side(db, model, std.sim.world.pick(mut g, sides))?
+            let on_marks = std.sim.world.pick(mut g, 2) == 0
             let n = if on_marks {
                 MARK_ROWS
             } else {
@@ -1165,8 +1168,8 @@ fn random_arm(
             let part = random_part(side_model, on_marks)
             let read_handle = reader(db)?
             if op == SWARM_SPAN {
-                let one_end = std.rand.below(mut g, n + 2)
-                let other_end = std.rand.below(mut g, n + 2)
+                let one_end = std.sim.world.pick(mut g, n + 2)
+                let other_end = std.sim.world.pick(mut g, n + 2)
                 let (lo, hi) = if one_end <= other_end {
                     (one_end, other_end)
                 } else {
@@ -1178,7 +1181,7 @@ fn random_arm(
             } else {
                 let lo = random_bound(mut g, n)
                 let hi = random_bound(mut g, n)
-                random_scan(read_handle, s, t, part, n, lo, hi, std.rand.below(mut g, 2) == 0)?
+                random_scan(read_handle, s, t, part, n, lo, hi, std.sim.world.pick(mut g, 2) == 0)?
                 if count_at(read_handle, s, t, lo, hi)? != random_window(part, n, lo, hi) {
                     fail("L69 random: every head and pin counts the rows its commits wrote")
                 }
@@ -1258,27 +1261,32 @@ fn random_arm(
     close(take reopened)
 }
 
+const L69_SCRIPT_PROVIDERS: u64 = 2
+
+const L69_SCRIPT_DRAWS: u64 = 16
+
 @test
 fn test_l69_random_arm(tasks: Tasks, seed_grant: Env) -> Result[(), ()] waits {
     let seed = match std.sim.world.test_seed(seed_grant) {
         Some(active) => active,
         None => 1u64,
     }
-    let mut cfg = std.prop.config()
-    cfg.seed = seed
-    cfg.sim_seed = Some(seed)
-    cfg.cases = 1
-    cfg.max_choices = 64
-    cfg.max_shrinks = 12
-    cfg.case_bytes = 251658240
-    // Admit the existing per-transaction bound inside the property's task.
-    cfg.case_steps = (RANDOM_ARM_OPS + 2) * RANDOM_TX_STEPS
-    // Use the token from the property report with the same --seed.
-    let replayable = match env.get(seed_grant, "LAW_SWARM_REPLAY") {
-        Ok(Some(token)) => std.prop.replay(take cfg, token),
-        _ => take cfg,
-    }
-    std.prop.check_tasks(tasks, (), replayable, std.prop.make(swarm_draw, swarm_show), swarm_case)
+    let cfg = store_script_config(
+        seed_grant,
+        seed,
+        L69_SCRIPT_PROVIDERS,
+        L69_SCRIPT_DRAWS,
+        24,
+        251658240,
+        (RANDOM_ARM_OPS + 2) * RANDOM_TX_STEPS,
+    )
+    std.prop.check_tasks(
+        tasks,
+        (),
+        cfg,
+        std.sim.world.script_gen(L69_SCRIPT_PROVIDERS, L69_SCRIPT_DRAWS),
+        swarm_case,
+    )
 }
 
 // The seed-3 failure as a fixed case: capture main, run cuts until the probe
@@ -1376,18 +1384,21 @@ const SWARM_MARKS: u64 = 15
 // Receipts the arm's one mount may send; the tap is drained at unmount.
 const SWARM_TAP: u64 = 65536
 
-fn swarm_draw(mut src: std.prop.Source) -> StoreSwarm {
+fn swarm_from_script(world_seed: u64, script: std.sim.world.Script) -> StoreSwarm {
+    // Workload settings and weights are fixed by world_seed; the Script owns
+    // the write-fault mix (provider 0) and disk fault rolls (provider 1).
+    let mut w = std.sim.world.plan(world_seed)
     let group_commits: Inline[u32, 3] = [1, 4, 64]
     let group_bytes: Inline[u64, 3] = [65536, 262144, 4194304]
     let pack_bytes: Inline[u64, 3] = [8192, 65536, 1048576]
     let checkpoint_bytes: Inline[u64, 3] = [32768, 131072, 1048576]
-    let pin_extra = 1048576 * std.prop.below(mut src, 5)
-    let cache_extra = 1048576 * std.prop.below(mut src, 5)
+    let pin_extra = 1048576 * std.sim.world.pick(mut w, 5)
+    let cache_extra = 1048576 * std.sim.world.pick(mut w, 5)
     let mut overrides = default_settings()
-    overrides.group_commits = Some(group_commits[std.prop.below(mut src, 3)])
-    overrides.group_bytes = Some(group_bytes[std.prop.below(mut src, 3)])
-    overrides.pack_bytes = Some(pack_bytes[std.prop.below(mut src, 3)])
-    overrides.checkpoint_bytes = Some(checkpoint_bytes[std.prop.below(mut src, 3)])
+    overrides.group_commits = Some(group_commits[std.sim.world.pick(mut w, 3)])
+    overrides.group_bytes = Some(group_bytes[std.sim.world.pick(mut w, 3)])
+    overrides.pack_bytes = Some(pack_bytes[std.sim.world.pick(mut w, 3)])
+    overrides.checkpoint_bytes = Some(checkpoint_bytes[std.sim.world.pick(mut w, 3)])
     // Start at the Tiered L70 floor. Charge any additional cache and pin
     // space once in the resident budget. Writer pins are part of the cache.
     overrides.resident_limit = Some(200135528 + pin_extra + cache_extra)
@@ -1398,8 +1409,8 @@ fn swarm_draw(mut src: std.prop.Source) -> StoreSwarm {
     options.compact_permille = 1001
     let mut weights: Inline[u64, 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for op in 0u64 .. 16 {
-        let enabled = std.prop.weighted(mut src, 1, 2)
-        let weight = 1u64 << std.prop.below(mut src, 3)
+        let enabled = std.sim.world.pick(mut w, 2) == 1
+        let weight = 1u64 << std.sim.world.pick(mut w, 3)
         if enabled {
             weights[op] = weight
         }
@@ -1407,80 +1418,37 @@ fn swarm_draw(mut src: std.prop.Source) -> StoreSwarm {
     // Each step can check the model even when all optional operations shrink
     // away. A clean end and both recovery paths also check it.
     weights[SWARM_CUT] += 1
-    let ttl_every = 1u64 << std.prop.below(mut src, 4)
-    // The write faults the arm's verdict excuses by receipt.
-    let mut kinds: List[std.sim.world.Fault] = list.new()
-    list.push(mut kinds, Corrupt)
-    list.push(mut kinds, Misdirect)
-    list.push(mut kinds, LostWrite)
-    let faults = std.sim.world.swarm(std.prop.word(mut src), kinds)
+    let ttl_every = 1u64 << std.sim.world.pick(mut w, 4)
+    // The write faults the arm's verdict excuses by receipt; 0 turns a kind off.
+    let mut p = std.sim.world.plan_from(script, 0)
+    let mut rates: Inline[u64, 3] = [0, 0, 0]
+    for i in 0u64 .. 3 {
+        let roll = std.sim.world.pick(mut p, 8)
+        if roll >= 4 {
+            rates[i] = 1u64 << (roll - 4)
+        }
+    }
+    let faults = std.sim.world.Swarm(
+        seed: 0,
+        profile: SoakProfile,
+        eio: 0,
+        sync_unknown: 0,
+        writes: std.sim.world.WriteFaults(
+            corrupt: rates[0],
+            misdirect: rates[1],
+            lost_write: rates[2],
+        ),
+        rest: std.sim.world.RestFaults(rot: 0),
+    )
     StoreSwarm(options: take options, weights, ttl_every, faults)
 }
 
-fn swarm_show(s: StoreSwarm, mut out: String) {
-    let o = view s.options
-    let settings: Inline[
-        (String, u64),
-        11,
-    ] = [
-        ("group_commits", int.widen(o.group_commits)),
-        ("group_bytes", int.widen(o.group_bytes)),
-        ("pack_bytes", o.pack_bytes),
-        ("checkpoint_bytes", o.checkpoint_bytes),
-        ("resident_limit", o.resident_limit),
-        ("cache_bytes", o.cache_bytes),
-        ("writer_pin_bytes", o.writer_pin_bytes),
-        ("dirty_bytes", o.dirty_bytes),
-        ("pager_task_bytes", o.pager_task_bytes),
-        ("ttl_every", s.ttl_every),
-        ("journal_limit", o.journal_limit),
-    ]
-    for (name, value) in settings {
-        string.push(mut out, name)
-        string.push(mut out, "=")
-        string.push_u64(mut out, value)
-        string.push(mut out, " ")
-    }
-    let names: Inline[
-        String,
-        16,
-    ] = [
-        "put",
-        "delete",
-        "fork",
-        "pin",
-        "history",
-        "unpin",
-        "drop",
-        "cut",
-        "crash_before",
-        "crash_after",
-        "residency",
-        "tx",
-        "diff",
-        "span",
-        "scan",
-        "marks",
-    ]
-    std.sim.world.show_swarm(s.faults, mut out)
-    string.push(mut out, " weights[")
-    for i in 0u64 .. 16 {
-        if i != 0 {
-            string.push(mut out, ",")
-        }
-        string.push(mut out, names[i])
-        string.push(mut out, "=")
-        string.push_u64(mut out, s.weights[i])
-    }
-    string.push(mut out, "]")
-}
-
-fn swarm_pick(s: StoreSwarm, mut rng: std.rand.Pcg) -> u64 {
+fn swarm_pick(s: StoreSwarm, mut plan: std.sim.world.Plan) -> u64 {
     let mut total = 0u64
     for i in 0u64 .. 16 {
         total += s.weights[i]
     }
-    let mut choice = std.rand.below(mut rng, total)
+    let mut choice = std.sim.world.pick(mut plan, total)
     for i in 0u64 .. 16 {
         let weight = s.weights[i]
         if choice < weight {
@@ -1496,6 +1464,7 @@ fn swarm_pick(s: StoreSwarm, mut rng: std.rand.Pcg) -> u64 {
 fn swarm_twin_arm(
     tasks: Tasks,
     world_seed: u64,
+    script: std.sim.world.Script,
     swarm: StoreSwarm,
     beside: bool,
 ) -> Result[(TwinTrace, u64), String] waits {
@@ -1519,7 +1488,16 @@ fn swarm_twin_arm(
         33554432,
     )
     let mut twin = random_twin(world_seed, true, beside)
-    match random_arm(disk, c, r, tasks, world_seed, take fixture, swarm, mut twin) {
+    match random_arm(
+        disk,
+        c,
+        r,
+        tasks,
+        std.sim.world.plan(std.prop.world_seed(world_seed, 3)),
+        take fixture,
+        swarm,
+        mut twin,
+    ) {
         Ok(()) => (),
         Error(_) => return Error(
             if beside {
@@ -1554,8 +1532,9 @@ fn swarm_twin_arm(
     ))
 }
 
-fn swarm_case(take case: std.prop.Case[StoreSwarm, ()]) -> Result[(), String] waits {
-    let std.prop.Case(value: take swarm, world_seed, tasks, ..) = take case
+fn swarm_case(take case: std.prop.Case[std.sim.world.Script, ()]) -> Result[(), String] waits {
+    let std.prop.Case(value: take script, world_seed, tasks, ..) = take case
+    let swarm = swarm_from_script(world_seed, script)
     let (c, _hand) = provide.clock(0, 0)
     let r = provide.random(world_seed)
     let (
@@ -1565,7 +1544,8 @@ fn swarm_case(take case: std.prop.Case[StoreSwarm, ()]) -> Result[(), String] wa
     let fixture = random_tables(clean, c, r, tasks, swarm.options)
         ?=> |_| "L69 swarm: clean setup failed"
     let image = sim_disk_unmount(take clean, take init_server)
-    let faults = std.sim.world.swarm_plan(swarm.faults, std.prop.world_seed(world_seed, 1), 0)
+    let mut faults = std.sim.world.plan_from(script, 1)
+    std.sim.world.set_write_faults(mut faults, swarm.faults.writes)
     let (
         tx,
         rx,
@@ -1575,7 +1555,16 @@ fn swarm_case(take case: std.prop.Case[StoreSwarm, ()]) -> Result[(), String] wa
         fault_server,
     ) = sim_disk_mount_tapped(tasks, c, take image, take faults, 33554432, Some(take tx))
     let mut unwatched = random_twin(world_seed, false, false)
-    let verdict = random_arm(disk, c, r, tasks, world_seed, take fixture, swarm, mut unwatched)
+    let verdict = random_arm(
+        disk,
+        c,
+        r,
+        tasks,
+        std.sim.world.plan(std.prop.world_seed(world_seed, 3)),
+        take fixture,
+        swarm,
+        mut unwatched,
+    )
     let final_image = sim_disk_unmount(take disk, take fault_server)
     // Corrupt is expected only after the store read damaged bytes of the
     // file it names (store_crash_sim_oracle.hirsel).
@@ -1589,8 +1578,8 @@ fn swarm_case(take case: std.prop.Case[StoreSwarm, ()]) -> Result[(), String] wa
             "L69 swarm: the disk's receipt tap overflowed, so the fault evidence is incomplete",
         )
     }
-    let (alone, _) = swarm_twin_arm(tasks, world_seed, swarm, false)?
-    let (beside, met) = swarm_twin_arm(tasks, world_seed, swarm, true)?
+    let (alone, _) = swarm_twin_arm(tasks, world_seed, script, swarm, false)?
+    let (beside, met) = swarm_twin_arm(tasks, world_seed, script, swarm, true)?
     twin_compare(world_seed, alone, beside)?
     // vopr probe
     let _ = std.prop.sometimes("a commit on a head the nemesis shares", met != 0)
