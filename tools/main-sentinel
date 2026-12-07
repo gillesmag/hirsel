@@ -5,15 +5,18 @@
     main-sentinel uninstall    stop and remove the units
     main-sentinel tick         check a snapshot of origin/main
     main-sentinel worker       run an asynchronous build, or the tests run, started by a tick
+    main-sentinel release-cycle <series> <sha> [--preempt]
+                               queue one primary tests cycle at origin release/<series>'s head
 
 The primary result describes //:hirsel-toolchain. The aggregate checks first-party
 Rust variants, packages, Apple checks, PIC runtimes and distribution bundles, then, once
 they build, runs tools/buck2/clippy.py: a crate with an error-level Clippy diagnostic is an
 aggregate red named `clippy:<crate>`.
 
-The tests worker accepts one candidate, the newest origin/main when it starts, counts the
-first-parent revisions it skipped since the previous candidate, and runs the primary Buck test
-universe of tools/toolchain-dist/full-tests (`--primary`: every leaf but those labelled `nightly`,
+The tests worker accepts one candidate — a pending one-shot `release-cycle` request at origin's
+`release/<series>` head if one is queued, otherwise the newest origin/main when it starts — counts
+the first-parent main revisions it skipped since the previous candidate, and runs the primary Buck
+test universe of tools/toolchain-dist/full-tests (`--primary`: every leaf but those labelled `nightly`,
 which tier N runs) at that one SHA on the test runner RUNNER, a Kiln box reached over ssh, so this
 host's CPUs stay with interactive lanes. The runner's checkout is prepared at the SHA, then runs
 TEST_CHUNKS sequential `--shard I/N` commands, each in its own transient user unit there (its Buck
@@ -63,6 +66,11 @@ UNITS = HOME / ".config/systemd/user"
 REPOSITORY = HERE.parent
 NAMES = ("hirsel-main-sentinel.service", "hirsel-main-sentinel.timer")
 MAIN = "refs/hirsel-main-sentinel/main"
+RELEASE_REF = "refs/hirsel-main-sentinel/release/"
+RELEASE_REFS = f"{RELEASE_REF}*"
+REQUEST = "release-cycle.json"
+SERIES = re.compile(r"\d+(?:\.\d+)+")
+COMMIT = re.compile(r"[0-9a-f]{40}")
 TARGET = "//:hirsel-toolchain"
 CHECK_WORKERS = ("aggregate",)
 WORKERS = (*CHECK_WORKERS, "tests")
@@ -271,6 +279,15 @@ class Checkout:
         self.git("fetch", "--quiet", "origin", f"+refs/heads/main:{MAIN}")
         return self.git("rev-parse", MAIN)
 
+    def fetch_release(self, series):
+        """Fetch origin's release/<series> and return its head SHA, or None when absent on origin."""
+        branch = f"release/{series}"
+        if origin_branch_head(self.root, branch) is None:
+            return None
+        ref = f"{RELEASE_REF}{series}"
+        self.git("fetch", "--quiet", "origin", f"+refs/heads/{branch}:{ref}")
+        return self.git("rev-parse", ref)
+
     def stale(self, prepared):
         """Whether Buck2 would refuse this tree until it is prepared again."""
         if not (self.root / ".buck2/bin/buck2").exists() or not (self.root / ".buckconfig.local").exists():
@@ -424,7 +441,7 @@ class Runner:
             f"[ -e {self.root}/checkout/.git ] || git clone --quiet https://github.com/{REPOSITORY_SLUG} "
             f"{self.root}/checkout",
             f"cd {self.root}/checkout",
-            f"git fetch --quiet origin +refs/heads/main:{MAIN}",
+            f"git fetch --quiet origin +refs/heads/main:{MAIN} '+refs/heads/release/*:{RELEASE_REFS}'",
             f"git checkout --quiet --force --detach {sha}",
             f"export TMPDIR={self.scratch}",
             'mkdir -p "$TMPDIR"',
@@ -516,8 +533,53 @@ def update_tests(share, change):
     return state
 
 
-def superseded(checkout, previous, sha):
+def origin_branch_head(repo, branch):
+    """SHA of origin's refs/heads/<branch>, or None when origin has no such branch."""
+    full = f"refs/heads/{branch}"
+    done = subprocess.run(["git", "-C", str(repo), "ls-remote", "--heads", "origin", full],
+                          capture_output=True, text=True)
+    if done.returncode:
+        raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
+    for line in done.stdout.splitlines():
+        sha, _, ref = line.partition("\t")
+        if ref == full:
+            return sha
+    return None
+
+
+def read_request(share):
+    """The pending one-shot release-cycle request, or None."""
+    request = read_json(share / REQUEST)
+    if (isinstance(request, dict) and isinstance(request.get("series"), str)
+            and isinstance(request.get("ref"), str) and isinstance(request.get("sha"), str)):
+        return request
+    return None
+
+
+def write_request(share, series, sha):
+    share.mkdir(parents=True, exist_ok=True)
+    request = {"series": series, "ref": f"release/{series}", "sha": sha, "requested_at": now()}
+    with (share / "state.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        write_json(share / REQUEST, request)
+    return request
+
+
+def clear_request_locked(share, request):
+    if read_request(share) == request:
+        (share / REQUEST).unlink(missing_ok=True)
+
+
+def clear_request(share, request):
+    with (share / "state.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        clear_request_locked(share, request)
+
+
+def superseded(checkout, previous, sha, ref="main"):
     """First-parent main revisions after the previous candidate and before sha; None when unknown."""
+    if ref != "main":
+        return None
     if not previous or previous == sha:
         return 0 if previous == sha else None
     if checkout.git("merge-base", "--is-ancestor", previous, sha, check=False).returncode:
@@ -543,26 +605,44 @@ def record_chunk(state, sha, run):
 
 
 def judge_tests(checkout, share, runner):
-    """Accept the newest main, run its whole universe chunk by chunk on the runner, publish one verdict.
-    The local checkout at the SHA gives the baseline and the superseded count."""
-    try:
-        sha = checkout.fetch_main()
-    except subprocess.CalledProcessError as error:
-        log(f"tests could not fetch main: {error.stderr.strip()}")
-        return read_json(share / "state.json")
+    """Accept a pending release-cycle request or the newest main, run its whole universe chunk by
+    chunk on the runner, and publish one verdict. The local checkout at the SHA gives the baseline
+    and the superseded count."""
+    request = read_request(share)
+    if request:
+        ref, sha = request["ref"], request["sha"]
+        try:
+            fetched = checkout.fetch_release(request["series"])
+        except subprocess.CalledProcessError as error:
+            log(f"tests could not fetch {ref}: {error.stderr.strip()}")
+            return read_json(share / "state.json")
+        if fetched != sha:
+            reason = f"origin {ref} is at {fetched}, not {sha}" if fetched else f"origin has no branch {ref}"
+            log(f"tests refused release cycle for {ref} at {sha[:12]}: {reason}")
+            clear_request(share, request)
+            return read_json(share / "state.json")
+    else:
+        ref = "main"
+        try:
+            sha = checkout.fetch_main()
+        except subprocess.CalledProcessError as error:
+            log(f"tests could not fetch main: {error.stderr.strip()}")
+            return read_json(share / "state.json")
     checkout.at(sha)
     committed = checkout.git("show", "-s", "--format=%ct", sha)
     accepted = now()
 
     def accept(before, state):
+        if request:
+            clear_request_locked(share, request)
         previous = before.get("tests") if isinstance(before.get("tests"), dict) else {}
         if previous.get("verdict") == "running":
             log(f"tests run at {str(previous.get('sha'))[:12]} ended without a verdict")
         state["tests"] = {
-            "sha": sha, "verdict": "running", "selection": SELECTION, "chunks": TEST_CHUNKS,
+            "sha": sha, "ref": ref, "verdict": "running", "selection": SELECTION, "chunks": TEST_CHUNKS,
             "committed_at": datetime.fromtimestamp(int(committed), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "accepted_at": accepted, "queue_lag_s": int(stamp_seconds(accepted)) - int(committed),
-            "previous_sha": previous.get("sha"), "superseded": superseded(checkout, previous.get("sha"), sha),
+            "previous_sha": previous.get("sha"), "superseded": superseded(checkout, previous.get("sha"), sha, ref),
             "reds": previous.get("reds") if isinstance(previous.get("reds"), dict) else {},
             "chunk_runs": [],
         }
@@ -653,12 +733,24 @@ def worker_scratch(track):
     return SCRATCH.with_name(f"{SCRATCH.name}-{track}")
 
 
-def start_worker(track, sha=None):
-    unit = unit_name(track)
+def unit_active(unit):
     active = subprocess.run(["systemctl", "--user", "show", "--property=ActiveState", "--value", unit],
                             capture_output=True, text=True)
-    if active.returncode == 0 and active.stdout.strip() not in ("inactive", "failed"):
-        return
+    return active.returncode == 0 and active.stdout.strip() not in ("inactive", "failed")
+
+
+def stop_worker(track):
+    unit = unit_name(track)
+    if unit_active(unit):
+        systemctl("stop", unit, check=False)
+        if track == "tests":
+            Runner().stop()
+
+
+def start_worker(track, sha=None):
+    unit = unit_name(track)
+    if unit_active(unit):
+        return False
     # The tests worker only drives the runner over ssh; its limit only stops a hung run.
     limits = (["--property=RuntimeMaxSec=24h"] if track == "tests"
               else ["--property=RuntimeMaxSec=4h", "--property=CPUQuota=400%"])
@@ -671,6 +763,8 @@ def start_worker(track, sha=None):
         capture_output=True, text=True)
     if done.returncode:
         log(f"{track} did not start: {(done.stderr or done.stdout).strip()}")
+        return False
+    return True
 
 
 def fixed_checkout():
@@ -716,8 +810,41 @@ def tick(_args):
         for track in CHECK_WORKERS:
             if sha not in (state[f"{track}_green_sha"], state[f"{track}_red_sha"]):
                 start_worker(track, sha)
-        if should_run_tests(state, sha):
+        if should_run_tests(state, sha) or read_request(SHARE):
             start_worker("tests")
+    return 0
+
+
+def request_repo(share):
+    checkout = share / "checkout"
+    return checkout if (checkout / ".git").exists() else REPOSITORY
+
+
+def release_cycle(args):
+    """Queue one primary tests cycle at origin's release/<series> head, refusing any other SHA."""
+    if not SERIES.fullmatch(args.series):
+        log(f"invalid release series {args.series!r}; expected e.g. 0.4.5")
+        return 2
+    if not COMMIT.fullmatch(args.sha):
+        log(f"invalid commit {args.sha!r}; expected a 40-character lowercase SHA")
+        return 2
+    branch = f"release/{args.series}"
+    try:
+        head = origin_branch_head(request_repo(SHARE), branch)
+    except subprocess.CalledProcessError as error:
+        log(f"could not inspect origin {branch}: {error.stderr.strip()}")
+        return 1
+    if head != args.sha:
+        reason = f"origin {branch} is at {head}, not {args.sha}" if head else f"origin has no branch {branch}"
+        log(f"refused release cycle: {reason}")
+        return 1
+    write_request(SHARE, args.series, args.sha)
+    if args.preempt:
+        stop_worker("tests")
+    if start_worker("tests") is False:
+        log(f"queued release cycle for {branch} at {args.sha[:12]}; will run after the current tests cycle finishes")
+    else:
+        log(f"requested release cycle for {branch} at {args.sha[:12]}")
     return 0
 
 
@@ -759,13 +886,19 @@ def uninstall(_args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, run in (("install", install), ("uninstall", uninstall), ("tick", tick), ("worker", worker)):
+    for name, run in (("install", install), ("uninstall", uninstall), ("tick", tick),
+                      ("worker", worker), ("release-cycle", release_cycle)):
         command = commands.add_parser(name)
         command.set_defaults(run=run)
         if name == "worker":
             command.add_argument("track", choices=WORKERS)
             command.add_argument("sha", nargs="?",
                                  help="the main head selected by the tick; the tests run accepts its own")
+        elif name == "release-cycle":
+            command.add_argument("series", help="release series, e.g. 0.4.5 (checks origin release/<series>)")
+            command.add_argument("sha", help="full 40-character commit SHA at origin release/<series>'s head")
+            command.add_argument("--preempt", action="store_true",
+                                 help="stop a running tests cycle instead of waiting for it to finish")
     args = parser.parse_args()
     return args.run(args)
 

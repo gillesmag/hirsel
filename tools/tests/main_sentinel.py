@@ -3,6 +3,7 @@
 
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
+import fcntl
 import json
 from pathlib import Path
 import shutil
@@ -145,6 +146,20 @@ class Cycle(unittest.TestCase):
         self.git('commit', '-qm', subject)
         self.git('push', '-q', 'origin', 'HEAD:main')
         return self.git('rev-parse', 'HEAD')
+
+    def commit_on(self, branch, base, subject, **files):
+        self.git('checkout', '-q', '-B', branch, base)
+        try:
+            for name, contents in files.items():
+                target = self.author / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(contents)
+            self.git('add', '.')
+            self.git('commit', '-qm', subject)
+            self.git('push', '-q', 'origin', f'HEAD:{branch}')
+            return self.git('rev-parse', 'HEAD')
+        finally:
+            self.git('checkout', '-q', 'main')
 
     def fake_buck(self, checkout):
         buck = checkout / '.buck2/bin/buck2'
@@ -581,6 +596,129 @@ class Cycle(unittest.TestCase):
         self.assertEqual(self.posted[posted:], [])
         self.assertTrue(entry.should_run_tests(state, sha))
         (self.top / 'transport.json').write_text('{}')
+
+    def test_release_cycle_refuses_any_sha_other_than_origin_release_head(self):
+        self.tick()
+        self.run_tests()
+        self.jobs.clear()
+        with patch.object(entry, 'stop_worker') as stop:
+            self.assertEqual(entry.release_cycle(SimpleNamespace(series='0.4.5', sha=self.base, preempt=False)), 1)
+            rel1 = self.commit_on('release/0.4.5', self.base, 'release fix 1', notes='rel1')
+            rel2 = self.commit_on('release/0.4.5', rel1, 'release fix 2', notes='rel2')
+            main_head = self.commit('main moves on', notes='main')
+            for series, sha, preempt in (
+                ('0.4.5', main_head, False),
+                ('0.4.5', rel1, False),
+                ('0.4.5', rel1, True),
+                ('release/0.4.5', rel2, False),
+                ('../main', rel2, False),
+                ('0.4.5', rel2[:12], False),
+            ):
+                with self.subTest(series=series, sha=sha, preempt=preempt):
+                    self.assertNotEqual(
+                        entry.release_cycle(SimpleNamespace(series=series, sha=sha, preempt=preempt)), 0)
+            stop.assert_not_called()
+        self.assertFalse((self.share / entry.REQUEST).exists())
+        self.assertEqual(self.jobs, [])
+
+        # If origin release/<series> moves before the worker starts, the stale request is refused and cleared.
+        self.assertEqual(entry.release_cycle(SimpleNamespace(series='0.4.5', sha=rel2, preempt=False)), 0)
+        self.assertTrue((self.share / entry.REQUEST).exists())
+        self.commit_on('release/0.4.5', rel2, 'release fix 3', notes='rel3')
+        before = self.state()
+        state = self.run_tests()
+        self.assertEqual(state['tests'], before['tests'])
+        self.assertFalse((self.share / entry.REQUEST).exists())
+
+    def test_release_cycle_runs_once_at_requested_sha_then_returns_to_main(self):
+        self.tick()
+        state = self.run_tests()
+        self.assertEqual((state['tests_finished']['sha'], state['tests_finished']['ref']), (self.base, 'main'))
+
+        rel_known = self.KNOWN_REDS + dedent("""\
+            [reds."//:qual-test-04"]
+            ticket = "FIG-2"
+            owner = "Verification"
+            first_red = "0000000000000000000000000000000000000000"
+            """)
+        rel1 = self.commit_on('release/0.4.5', self.base, 'release fix 1', notes='rel1')
+        rel2 = self.commit_on('release/0.4.5', rel1, 'release fix 2', **{
+            entry.KNOWN_REDS: rel_known,
+            'test-outcomes.json': json.dumps({'root//:qual-test-04': 'fail'}),
+        })
+        main_head = self.commit('main moves ahead', notes='main-head')
+        self.assertEqual(entry.release_cycle(SimpleNamespace(series='0.4.5', sha=rel2, preempt=False)), 0)
+        self.assertTrue((self.share / entry.REQUEST).exists())
+
+        calls_before = len(self.calls())
+        state = self.run_tests()
+        tests, finished = state['tests'], state['tests_finished']
+        self.assertEqual(tests, finished)
+        self.assertEqual((finished['sha'], finished['ref'], finished['selection'], finished['chunks']),
+                         (rel2, 'release/0.4.5', 'primary', 4))
+        self.assertEqual((finished['complete'], finished['verdict'], finished['gate'], finished['superseded']),
+                         (True, 'red', 'success', None))
+        self.assertEqual((finished['reds'], finished['new_reds'], finished['universe']),
+                         ({'//:qual-test-04': rel2}, [], 16))
+        self.assertEqual([run['chunk'] for run in finished['chunk_runs']], ['1/4', '2/4', '3/4', '4/4'])
+        runs = [call for call in self.calls()[calls_before:] if call[2][0].startswith('root//:qual-')]
+        self.assertEqual({sha for _, sha, _ in runs}, {rel2})
+        self.assertEqual(self.posted[-1], (rel2, 'success'))
+        self.assertFalse((self.share / entry.REQUEST).exists())
+
+        # The next tick returns to newest main with no operator step.
+        self.tick()
+        state = self.run_tests()
+        finished = state['tests_finished']
+        self.assertEqual((finished['sha'], finished['ref'], finished['verdict'], finished['superseded']),
+                         (main_head, 'main', 'green', None))
+        self.assertEqual(self.posted[-1], (main_head, 'success'))
+
+        # A pending release request still starts tests on tick even when main already has a verdict.
+        self.assertFalse(entry.should_run_tests(state, main_head))
+        entry.write_request(self.share, '0.4.5', rel2)
+        self.jobs.clear()
+        self.tick()
+        self.assertIn(('tests',), self.jobs)
+        state = self.run_tests()
+        self.assertEqual((state['tests_finished']['sha'], state['tests_finished']['ref']), (rel2, 'release/0.4.5'))
+        self.assertFalse((self.share / entry.REQUEST).exists())
+
+    def test_release_cycle_waits_for_running_tests_unless_preempted(self):
+        rel = self.commit_on('release/0.4.5', self.base, 'release candidate', notes='rel')
+        with patch.object(entry, 'start_worker', return_value=False) as start, \
+                patch.object(entry, 'stop_worker') as stop:
+            self.assertEqual(entry.release_cycle(SimpleNamespace(series='0.4.5', sha=rel, preempt=False)), 0)
+            stop.assert_not_called()
+            start.assert_called_once_with('tests')
+        self.assertEqual(entry.read_request(self.share)['sha'], rel)
+
+        # A second worker cannot run alongside one holding tests.lock, and leaves the request intact.
+        with (self.share / 'tests.lock').open('a') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual(entry.worker(SimpleNamespace(track='tests', sha=None)), 0)
+        self.assertEqual(entry.read_request(self.share)['sha'], rel)
+
+        # Preempting requires --preempt, stops the running tests unit and runner, then starts tests.
+        events = []
+        with patch.object(entry, 'stop_worker', side_effect=lambda track: events.append(('stop', track))), \
+                patch.object(entry, 'start_worker', side_effect=lambda track: events.append(('start', track)) or True):
+            self.assertEqual(entry.release_cycle(SimpleNamespace(series='0.4.5', sha=rel, preempt=True)), 0)
+        self.assertEqual(events, [('stop', 'tests'), ('start', 'tests')])
+
+        with patch.object(entry, 'unit_active', return_value=True), \
+                patch.object(entry, 'systemctl') as systemctl, \
+                patch.object(RUNNER, 'stop') as stop_runner:
+            entry.stop_worker('tests')
+        systemctl.assert_called_once_with('stop', 'hirsel-main-sentinel-tests.service', check=False)
+        stop_runner.assert_called_once_with()
+
+        with patch.object(entry, 'unit_active', return_value=False), \
+                patch.object(entry, 'systemctl') as systemctl, \
+                patch.object(RUNNER, 'stop') as stop_runner:
+            entry.stop_worker('tests')
+        systemctl.assert_not_called()
+        stop_runner.assert_not_called()
 
 
 if __name__ == '__main__':
