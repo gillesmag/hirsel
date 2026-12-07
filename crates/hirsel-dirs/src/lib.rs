@@ -86,20 +86,22 @@ mod laws {
     fn a_base_directory_is_absolute_or_none() {
         type Resolve = fn(&dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf>;
         let cases: [(&str, &str, Resolve); 3] = [
-            ("XDG_CONFIG_HOME", "/home/u/.config", |e| config_home_in(e)),
-            ("XDG_CACHE_HOME", "/home/u/.cache", |e| cache_home_in(e)),
-            ("XDG_STATE_HOME", "/home/u/.local/state", |e| {
+            ("XDG_CONFIG_HOME", "/home/alice/.config", |e| {
+                config_home_in(e)
+            }),
+            ("XDG_CACHE_HOME", "/home/alice/.cache", |e| cache_home_in(e)),
+            ("XDG_STATE_HOME", "/home/alice/.local/state", |e| {
                 state_home_in(e)
             }),
         ];
         for (var, default, resolve) in cases {
             for (vars, expected) in [
-                (vec![(var, "/xdg"), ("HOME", "/home/u")], Some("/xdg")),
+                (vec![(var, "/xdg"), ("HOME", "/home/alice")], Some("/xdg")),
                 (vec![(var, "/xdg")], Some("/xdg")),
-                (vec![("HOME", "/home/u")], Some(default)),
-                (vec![(var, ""), ("HOME", "/home/u")], Some(default)),
-                (vec![(var, "xdg"), ("HOME", "/home/u")], Some(default)),
-                (vec![(var, "./xdg"), ("HOME", "/home/u")], Some(default)),
+                (vec![("HOME", "/home/alice")], Some(default)),
+                (vec![(var, ""), ("HOME", "/home/alice")], Some(default)),
+                (vec![(var, "xdg"), ("HOME", "/home/alice")], Some(default)),
+                (vec![(var, "./xdg"), ("HOME", "/home/alice")], Some(default)),
                 (vec![(var, "xdg"), ("HOME", "home/u")], None),
                 (vec![(var, "xdg"), ("HOME", "")], None),
                 (vec![(var, "xdg")], None),
@@ -112,7 +114,10 @@ mod laws {
                 );
             }
         }
-        assert_eq!(home_in(env(&[("HOME", "/home/u")])), Some("/home/u".into()));
+        assert_eq!(
+            home_in(env(&[("HOME", "/home/alice")])),
+            Some("/home/alice".into())
+        );
         for home in ["", "home/u", "."] {
             assert_eq!(home_in(env(&[("HOME", home)])), None, "{home:?}");
         }
