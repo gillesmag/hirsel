@@ -755,7 +755,7 @@ fn start_front_h2_client(
         retry_at: H2_NEVER_NS,
         acked: false,
         req_flush_pending: false,
-        scan: h2_head_scan_new(),
+        head_deadline: H2_NEVER_NS,
         stop_phase: NotStopping,
         eof: false,
         active_gzip: 0u32,

@@ -15,7 +15,7 @@
     "reason": "30474: a StreamPlan names its lane pool"
   },
   "core/programs/platform/platform_laws.hirsel": {
-    "lines": 2225,
+    "lines": 2220,
     "raise_revision": 2,
     "reason": "9387: VC-04 GroupRow.assets records the served asset generation"
   },
@@ -65,7 +65,7 @@
     "reason": "30380: V-B1 H2 full-inbox ReadPart/Written/OwnTarget backpressure laws"
   },
   "core/programs/runner/runner-front-h2.hirsel": {
-    "lines": 2526,
+    "lines": 2451,
     "raise_revision": 4,
     "reason": "30380: V-B1 H2 full-inbox backpressure and local OwnTarget dispatch"
   },
@@ -130,7 +130,7 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/store_crash_sim_laws.hirsel": {
-    "lines": 2194,
+    "lines": 2190,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -150,7 +150,7 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/tiered_residency_laws.hirsel": {
-    "lines": 2199,
+    "lines": 2198,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
@@ -223,7 +223,7 @@
     "reason": "tape-debugger-c1-6281: debug rows and bundle call sites"
   },
   "crates/hirsel-core-driver/src/native.rs": {
-    "lines": 1453,
+    "lines": 1410,
     "raise_revision": 16,
     "reason": "atom-linker-slab-6370"
   },
@@ -324,7 +324,7 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-ir/src/wf.rs": {
-    "lines": 1361,
+    "lines": 1348,
     "raise_revision": 4,
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
@@ -344,7 +344,7 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-program-tests/tests/llvm_source.rs": {
-    "lines": 4532,
+    "lines": 4531,
     "raise_revision": 2,
     "reason": "coverage-c3-2578"
   },
