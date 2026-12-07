@@ -632,7 +632,7 @@ pub fn main(p: Process, out: Stdout) -> Result[(), Exit] waits {
 #[ignore = "explicit native integration target"]
 fn run_tape_replays_cancelled_process_stop() {
     use hirsel_core_ids::host_op::STOPPED;
-    use hirsel_tape_format::{ABORTED, Frame};
+    use hirsel_tape_format::{Frame, Status};
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -694,7 +694,7 @@ pub fn main(p: Process, tasks: Tasks) -> Result[(), Exit] waits {
             _ => None,
         })
         .expect("watcher's stop wait completed");
-    assert_eq!(completion.status, ABORTED);
+    assert_eq!(completion.status, Status::Aborted);
 
     options.grant_mask = 0;
     options.replay = Some(ReplayPlan {

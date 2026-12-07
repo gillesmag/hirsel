@@ -198,7 +198,7 @@ fn exec_unix_recording_replays_without_host_resources() {
         .count();
     assert_eq!(spawns, 7, "six Streams and one Terminal reach the tape");
     use hirsel_core_ids::host_op::{CLOSE, EXEC_SIGNAL, EXEC_WAIT, SLEEP_UNTIL};
-    use hirsel_tape_format::{Args, Frame, OK, TIMED_OUT};
+    use hirsel_tape_format::{Args, Frame, Status};
     let controls: Vec<_> = frames
         .iter()
         .filter_map(|frame| match frame {
@@ -232,9 +232,12 @@ fn exec_unix_recording_replays_without_host_resources() {
             _ => None,
         })
         .collect();
-    assert_eq!(signals, [(&Args::of(&[1]), OK), (&Args::of(&[2]), OK)]);
+    assert_eq!(
+        signals,
+        [(&Args::of(&[1]), Status::Ok), (&Args::of(&[2]), Status::Ok)]
+    );
     assert!(frames.iter().any(|frame| matches!(frame,
-        Frame::Op { op: EXEC_WAIT, object, out, .. } if *object == sweep_proc && out.status == TIMED_OUT
+        Frame::Op { op: EXEC_WAIT, object, out, .. } if *object == sweep_proc && out.status == Status::TimedOut
     )));
     assert_eq!(
         frames

@@ -1,8 +1,8 @@
 use hirsel_tape_format::BLOCK_HEAD;
 use hirsel_tape_format::{
     Arrival, Cause, CauseDetail, Chooser, Corrupt, Credit, Decoder, Encoder, Ending, Finish, Frame,
-    Grants, Header, HelperOutcome, Index, ReadError, Sent, Settlement, Stop, TakePoint, Taken,
-    TapeKind, Value, block, xxh3,
+    Grants, Header, HelperOutcome, Index, ReadError, Sent, Settlement, Status, Stop, TakePoint,
+    Taken, TapeKind, Value, block, xxh3,
 };
 use std::convert::Infallible;
 
@@ -434,7 +434,7 @@ fn unit_ops() {
         };
         assert_eq!(
             (*got, *ordinal, out.status, out.value),
-            (op, u64::from(object), 0, u64::from(value))
+            (op, u64::from(object), Status::Ok, u64::from(value))
         );
         assert_eq!(Encoder::default().frame(&frames[0]).0, wire);
         let status = wire.len() - 2;
@@ -494,7 +494,10 @@ fn port_delivery() {
     let [frame @ Frame::Done { task: 7, out, .. }] = frames.as_slice() else {
         panic!("{frames:?}");
     };
-    assert_eq!((out.value, out.status, out.written), (42, 0, 1));
+    assert_eq!(
+        (out.value, out.status, out.written),
+        (42, Status::Ok, Some(1))
+    );
     assert_eq!(
         out.payload,
         [words.clone(), vec![0x5a; 65_536 - 72], vec![6, 7, 8]].concat()
@@ -530,7 +533,7 @@ fn port_delivery() {
         .unwrap();
     assert!(matches!(
         &none[1],
-        Frame::Done { out, .. } if (out.value, out.written) == (0, 0) && out.payload.is_empty()
+        Frame::Done { out, .. } if (out.value, out.written) == (0, Some(0)) && out.payload.is_empty()
     ));
     // Total 73, a first chunk of 72, then a DATA of 2 overruns it.
     let mut decoder = Decoder::default();

@@ -1,5 +1,5 @@
 //! Tape data for Exec contains only logical launch authority and ordinals.
-use super::{Args, Cursor, Fault, GrantBody, Out, Provider, Request, Tape, ordinal_of};
+use super::{Args, Cursor, Fault, GrantBody, Out, Provider, Request, Status, Tape, ordinal_of};
 use hirsel_core_ids::host_op::{EXEC_RESIZE, EXEC_SIGNAL, EXEC_SPAWN, EXEC_WAIT};
 use hirsel_core_net::exec::{ArgToken, PinnedProfile};
 use hirsel_rt_host::exec_runtime::{Call, LogicalLaunch, ProcCall, SpawnCall};
@@ -119,14 +119,7 @@ fn field(out: &mut Vec<u8>, bytes: &[u8]) {
 }
 
 pub(super) fn delivery(r: &Request, out: &Out, objects: u64) -> Result<[u64; 3], Fault> {
-    use super::{ABORTED, ERROR, OK, TIMED_OUT};
-    if out.written != 0 {
-        return Err(Fault::Corrupt);
-    }
-    if out.status == OK {
-        if out.error != (0, 0) {
-            return Err(Fault::Corrupt);
-        }
+    if out.status == Status::Ok {
         match r.operation {
             EXEC_SPAWN if out.value == objects + 1 => {
                 // SAFETY: the adapter pins the launch that specified the pipe plan.
@@ -158,11 +151,17 @@ pub(super) fn delivery(r: &Request, out: &Out, objects: u64) -> Result<[u64; 3],
         if out.value != 0 {
             return Err(Fault::Corrupt);
         }
-        match (r.operation, out.status, out.error) {
-            (EXEC_SPAWN, ERROR, (1, 0))
-            | (EXEC_WAIT, TIMED_OUT, (0, 0))
-            | (EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE, ABORTED, (0, 0))
-            | (EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE, ERROR, (4, 1..=4095)) => {}
+        match (r.operation, out.status) {
+            (EXEC_SPAWN, Status::Error { tag: 1, code: 0 })
+            | (EXEC_WAIT, Status::TimedOut)
+            | (EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE, Status::Aborted)
+            | (
+                EXEC_SPAWN | EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE,
+                Status::Error {
+                    tag: 4,
+                    code: 1..=4095,
+                },
+            ) => {}
             _ => return Err(Fault::Corrupt),
         }
     }

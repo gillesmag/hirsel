@@ -99,11 +99,6 @@ pub const T: u8 = 0x10;
 pub const SLICE: u8 = 0x20;
 const PUMP: u8 = 0x40;
 
-pub const OK: u8 = 0;
-pub const ERROR: u8 = 1;
-pub const ABORTED: u8 = 2;
-pub const TIMED_OUT: u8 = 3;
-
 /// END's status: the recording reached the end of the run.
 pub const END_COMPLETE: u8 = 0;
 
@@ -389,8 +384,10 @@ pub fn put_data(out: &mut Vec<u8>, chunk: &[u8]) {
     put_bytes(out, chunk);
 }
 
-/// Whether the operation encodes an extra count or presence bit in its outcome.
-pub fn writes(op: u8) -> bool {
+/// Whether an outcome of `op` with `status` stores its written count: an
+/// extra count or presence bit, or a secret exchange's progress on failure.
+/// Encode and decode both lay the field out by this table.
+pub fn has_written(op: u8, status: Status) -> bool {
     use crate::op::*;
     matches!(
         op,
@@ -405,32 +402,62 @@ pub fn writes(op: u8) -> bool {
             | UDP_TRY_RECV
             | PORT_NEXT
             | CLOCK_IDLE
-    )
+    ) || (matches!(op, SEND_SECRET | SCRAM) && status != Status::Ok)
+}
+
+/// An outcome's status. Only an error carries a tag and code.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Status {
+    #[default]
+    Ok,
+    Error {
+        tag: u8,
+        code: u64,
+    },
+    Aborted,
+    TimedOut,
+}
+impl Status {
+    /// The status's wire byte.
+    pub const fn tag(self) -> u8 {
+        match self {
+            Self::Ok => 0,
+            Self::Error { .. } => 1,
+            Self::Aborted => 2,
+            Self::TimedOut => 3,
+        }
+    }
+    /// The error's tag and code, or (0, 0) for any other status.
+    pub const fn error(self) -> (u8, u64) {
+        match self {
+            Self::Error { tag, code } => (tag, code),
+            _ => (0, 0),
+        }
+    }
 }
 
 /// An outcome as the tape stores it. `value` is stored as given: the recorder
 /// passes a clock reading as its zig-zag delta and a new handle as its ordinal.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Out {
-    pub status: u8,
+    pub status: Status,
     pub value: u64,
-    /// Error tag and code, present exactly when `status` is ERROR.
-    pub error: (u8, u64),
-    pub written: u64,
+    /// Present exactly when `has_written` says the op's outcome stores it.
+    pub written: Option<u64>,
     /// Delivered bytes, directory records, metadata, socket or TLS data.
     pub payload: Vec<u8>,
 }
 impl Out {
     /// The frame bytes, then the payload chunks its DATA frames continue with.
     fn encode<'a>(&'a self, op: u8, out: &mut Vec<u8>, rest: &mut Vec<&'a [u8]>) {
-        out.push(self.status);
+        out.push(self.status.tag());
         put_varint(out, self.value);
-        if self.status == ERROR {
-            out.push(self.error.0);
-            put_varint(out, self.error.1);
+        if let Status::Error { tag, code } = self.status {
+            out.push(tag);
+            put_varint(out, code);
         }
-        if writes(op) || (matches!(op, op::SEND_SECRET | op::SCRAM) && self.status != OK) {
-            put_varint(out, self.written);
+        if has_written(op, self.status) {
+            put_varint(out, self.written.unwrap_or(0));
         }
         if op == op::PORT_NEXT {
             units::put_carrier(out, &self.payload, rest);
@@ -438,12 +465,14 @@ impl Out {
             put_payload(out, &self.payload, rest);
         }
     }
-    fn decode(op: u8, c: &mut Cursor) -> Result<(Self, usize), Corrupt> {
-        let status = c.u8()?;
-        if status > TIMED_OUT {
+    /// The per-op rules for an outcome's status, value and written count,
+    /// which decode applies to every stored outcome.
+    pub fn check(&self, op: u8) -> Result<(), Corrupt> {
+        use Status::{Error, Ok as Done};
+        let (status, value) = (self.status, self.value);
+        if self.written.is_some() != has_written(op, status) {
             return Err(Corrupt);
         }
-        let value = c.varint()?;
         let lit_max = match op {
             op::UNIT_SPAWN if value == 0 => return Err(Corrupt),
             op::UNIT_SPAWN => u64::from(u32::MAX),
@@ -452,68 +481,64 @@ impl Out {
             op::UNIT_CANCEL => 0,
             _ => u64::MAX,
         };
-        if lit_max != u64::MAX && (status != OK || value > lit_max) {
-            return Err(Corrupt);
-        }
-        if matches!(op, op::MEDIA_SIGN_KEY | op::MEDIA_KEY_SHARE) && (status != OK || value == 0) {
-            return Err(Corrupt);
-        }
-        if op == op::MEDIA_CAPTURE && status != OK && status != ERROR {
-            return Err(Corrupt);
-        }
-        if op == op::MEDIA_AGREEMENT && (status != OK || value > 2) {
-            return Err(Corrupt);
-        }
-        if op == op::SCRAM_VERIFY && (status != OK || value > 1) {
-            return Err(Corrupt);
-        }
-        if op == op::SCRAM && (status == OK) != (value != 0) {
-            return Err(Corrupt);
-        }
-        let error = if status == ERROR {
-            (c.u8()?, c.varint()?)
-        } else {
-            (0, 0)
-        };
-        if op == op::SECRET_KDF
-            && !((status == OK && value != 0) || (status == ERROR && error == (1, 0) && value == 0))
-        {
-            return Err(Corrupt);
-        }
-        if op == op::STDIN_READ
-            && status != OK
-            && (value != 0
-                || (status == ERROR && (error.0 != 8 || u32::try_from(error.1).is_err())))
-        {
-            return Err(Corrupt);
-        }
-        // A prompted secret is designated by its delivery position; a failure
-        // is one of the read's own cases or Other(errno), never a length.
-        if op == op::STDIN_SECRET
-            && ((status == OK) != (value != 0)
-                || (status == ERROR
-                    && !((1..=5).contains(&error.0) && error.1 == 0
-                        || error.0 == 8 && u32::try_from(error.1).is_ok())))
-        {
-            return Err(Corrupt);
-        }
-        if (error.0 == 10 && op != op::UNIX_LISTEN) || error.0 == 11 {
-            return Err(Corrupt);
-        }
-        let written = if writes(op) || (matches!(op, op::SEND_SECRET | op::SCRAM) && status != OK) {
-            c.varint()?
-        } else {
-            0
-        };
-        if op == op::CLOCK_IDLE
-            && match (status, written) {
-                (OK, 1) => false,
-                (OK, 0) | (ERROR, 0) => value != 0,
-                _ => true,
+        let refused = (lit_max != u64::MAX && (status != Done || value > lit_max))
+            || match op {
+                op::MEDIA_SIGN_KEY | op::MEDIA_KEY_SHARE => status != Done || value == 0,
+                op::MEDIA_CAPTURE => !matches!(status, Done | Error { .. }),
+                op::MEDIA_AGREEMENT => status != Done || value > 2,
+                op::SCRAM_VERIFY => status != Done || value > 1,
+                op::SCRAM => (status == Done) != (value != 0),
+                op::SECRET_KDF => !matches!(
+                    (status, value),
+                    (Done, 1..) | (Error { tag: 1, code: 0 }, 0)
+                ),
+                op::STDIN_READ => {
+                    status != Done
+                        && (value != 0
+                            || matches!(status, Error { tag, code }
+                                if tag != 8 || u32::try_from(code).is_err()))
+                }
+                // A prompted secret is designated by its delivery position; a
+                // failure is one of the read's own cases or Other(errno), never
+                // a length.
+                op::STDIN_SECRET => {
+                    (status == Done) != (value != 0)
+                        || matches!(status, Error { tag, code }
+                            if !((1..=5).contains(&tag) && code == 0
+                                || tag == 8 && u32::try_from(code).is_ok()))
+                }
+                op::CLOCK_IDLE => match (status, self.written) {
+                    (Done, Some(1)) => false,
+                    (Done | Error { .. }, Some(0)) => value != 0,
+                    _ => true,
+                },
+                _ => false,
             }
-        {
-            return Err(Corrupt);
-        }
+            || matches!(status, Error { tag: 10, .. } if op != op::UNIX_LISTEN)
+            || matches!(status, Error { tag: 11, .. });
+        if refused { Err(Corrupt) } else { Ok(()) }
+    }
+    fn decode(op: u8, c: &mut Cursor) -> Result<(Self, usize), Corrupt> {
+        let tag = c.u8()?;
+        let value = c.varint()?;
+        let status = match tag {
+            0 => Status::Ok,
+            1 => Status::Error {
+                tag: c.u8()?,
+                code: c.varint()?,
+            },
+            2 => Status::Aborted,
+            3 => Status::TimedOut,
+            _ => return Err(Corrupt),
+        };
+        let written = has_written(op, status).then(|| c.varint()).transpose()?;
+        let mut out = Self {
+            status,
+            value,
+            written,
+            payload: vec![],
+        };
+        out.check(op)?;
         let port_total = (op == op::PORT_NEXT)
             .then(|| usize::try_from(c.varint()?).map_err(|_| Corrupt))
             .transpose()?;
@@ -521,15 +546,18 @@ impl Out {
         // before cancellation won. A normal delivery can carry one call.
         if let Some(total) = port_total
             && match (status, written) {
-                (OK | ABORTED, 0) => value != 0 || total != 0,
-                (ERROR, 0) => value != 0 || total != 0 || error != (255, 0),
-                (OK, 1) => total < PORT_CALL_WORDS,
+                (Status::Ok | Status::Aborted, Some(0)) => value != 0 || total != 0,
+                (Status::Error { tag, code }, Some(0)) => {
+                    value != 0 || total != 0 || (tag, code) != (255, 0)
+                }
+                (Status::Ok, Some(1)) => total < PORT_CALL_WORDS,
                 _ => true,
             }
         {
             return Err(Corrupt);
         }
-        let payload = if port_total.is_some() || carries_payload(op) {
+        let ok = status == Status::Ok;
+        if port_total.is_some() || carries_payload(op) {
             let b = c.bytes()?;
             if b.len() > PAYLOAD_CHUNK
                 || port_total.is_some_and(|total| b.len() > total || b.is_empty() != (total == 0))
@@ -537,19 +565,19 @@ impl Out {
                 return Err(Corrupt);
             }
             if let Some(total) = port_total
-                && written == 1
+                && written == Some(1)
             {
                 port::call_header(b, total)?;
             }
             if matches!(op, op::LISTEN | op::ACCEPT | op::LOCAL_ADDR | op::PEER_ADDR) {
-                if status == OK {
+                if ok {
                     payload::address(b)?;
                 } else if !b.is_empty() {
                     return Err(Corrupt);
                 }
             }
             if op == op::MKSTEMP
-                && if status == OK {
+                && if ok {
                     !hirsel_core_ids::host_op::valid_temp_suffix(b)
                 } else {
                     !b.is_empty()
@@ -558,7 +586,7 @@ impl Out {
                 return Err(Corrupt);
             }
             if matches!(op, op::TLS_CONNECT | op::TLS_HELLO | op::TLS_ACCEPT) {
-                if status == OK {
+                if ok {
                     let valid = match op {
                         op::TLS_CONNECT => tls_connect_payload(b).is_ok(),
                         op::TLS_HELLO => tls_hello_payload(b).is_ok(),
@@ -571,17 +599,8 @@ impl Out {
                     return Err(Corrupt);
                 }
             }
-            b.to_vec()
-        } else {
-            vec![]
-        };
-        let out = Self {
-            status,
-            value,
-            error,
-            written,
-            payload,
-        };
+            out.payload = b.to_vec();
+        }
         let total = match port_total {
             Some(total) => total,
             None => out.needs(op)?,
@@ -590,27 +609,30 @@ impl Out {
     }
     /// Total payload length determines whether DATA frames follow.
     fn needs(&self, op: u8) -> Result<usize, Corrupt> {
+        let ok = self.status == Status::Ok;
+        let written = || {
+            self.written
+                .and_then(|w| usize::try_from(w).ok())
+                .ok_or(Corrupt)
+        };
         match op {
-            op::READ | op::READ_AT | op::RECV_BOUNDED | op::STDIN_READ if self.status == OK => {
+            op::READ | op::READ_AT | op::RECV_BOUNDED | op::STDIN_READ if ok => {
                 usize::try_from(self.value).map_err(|_| Corrupt)
             }
-            op::RESOLVE if self.status == OK => usize::try_from(self.value)
+            op::RESOLVE if ok => usize::try_from(self.value)
                 .ok()
                 .and_then(|n| n.checked_mul(hirsel_core_net::IP_RECORD_LEN))
                 .ok_or(Corrupt),
             op::RESOLVE if self.value != 0 => Err(Corrupt),
-            op::DATAGRAM_RECV if self.status == OK => usize::try_from(self.written)
-                .ok()
-                .and_then(|count| count.checked_add(1))
-                .ok_or(Corrupt),
-            op::UDP_RECV | op::UDP_TRY_RECV if self.status == OK => usize::try_from(self.value)
+            op::DATAGRAM_RECV if ok => written()?.checked_add(1).ok_or(Corrupt),
+            op::UDP_RECV | op::UDP_TRY_RECV if ok => usize::try_from(self.value)
                 .ok()
                 .and_then(|count| count.checked_mul(36))
-                .and_then(|records| records.checked_add(usize::try_from(self.written).ok()?))
+                .and_then(|records| records.checked_add(written().ok()?))
                 .ok_or(Corrupt),
             op::UDP_RECV | op::UDP_TRY_RECV => Ok(0),
             op::DATAGRAM_RECV | op::RECV_BOUNDED | op::RESOLVE | op::STDIN_READ => Ok(0),
-            op::RANDOM | op::NEXT_ENTRIES => usize::try_from(self.written).map_err(|_| Corrupt),
+            op::RANDOM | op::NEXT_ENTRIES => written(),
             _ => Ok(self.payload.len()),
         }
     }

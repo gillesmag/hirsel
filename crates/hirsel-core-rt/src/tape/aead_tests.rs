@@ -235,7 +235,7 @@ fn aead_grant_uses_and_refusals_record_and_replay() {
                         op: SECRET_MAC,
                         out,
                         ..
-                    } => Some((out.error.0, out.payload)),
+                    } => Some((out.status.error().0, out.payload)),
                     _ => None,
                 })
                 .collect();

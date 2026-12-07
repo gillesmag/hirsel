@@ -239,7 +239,7 @@ impl Live {
     fn unit_op(&mut self, task: u64, op: u8, object: u64, args: Args, value: u64) {
         self.unit_commit(task);
         let out = Out {
-            status: OK,
+            status: Status::Ok,
             value,
             ..Out::default()
         };

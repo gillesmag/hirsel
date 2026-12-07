@@ -245,8 +245,8 @@ fn write_text(writer: &mut impl Write, record: Record) -> io::Result<()> {
                 )?,
                 Frame::Done { gap, task, out } => writeln!(
                     writer,
-                    "DONE gap={gap} task={task} status={} value={} error={:?} written={} payload={:?}",
-                    out.status, out.value, out.error, out.written, out.payload
+                    "DONE gap={gap} task={task} status={:?} value={} written={:?} payload={:?}",
+                    out.status, out.value, out.written, out.payload
                 )?,
                 Frame::Op {
                     task,
@@ -256,8 +256,8 @@ fn write_text(writer: &mut impl Write, record: Record) -> io::Result<()> {
                     out,
                 } => writeln!(
                     writer,
-                    "OP task={task} op={op} object={object} args={args:?} status={} value={} error={:?} written={} payload={:?}",
-                    out.status, out.value, out.error, out.written, out.payload
+                    "OP task={task} op={op} object={object} args={args:?} status={:?} value={} written={:?} payload={:?}",
+                    out.status, out.value, out.written, out.payload
                 )?,
                 Frame::Repeat { count } => {
                     writeln!(writer, "REPEAT count={count}")?;

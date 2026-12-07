@@ -158,7 +158,7 @@ fn sframe_send_import_replays_without_its_key() {
         assert!(!file.windows(secret.len()).any(|w| w == secret));
     }
     assert!(super::test_frames::tape_frames(file).iter().any(|frame| {
-        matches!(frame, Frame::Op { op: MEDIA_CAPTURE, out, .. } if out.error == (4, 1))
+        matches!(frame, Frame::Op { op: MEDIA_CAPTURE, out, .. } if out.status == Status::Error { tag: 4, code: 1 })
     }));
     // The seal's delivery is what it appended: the ciphertext and tag after the header.
     assert!(file.windows(22).any(|w| w == &unhex(FRAME)[1..]));

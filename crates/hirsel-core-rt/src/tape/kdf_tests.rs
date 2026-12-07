@@ -266,7 +266,7 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
             assert!(
                 delivered
                     .iter()
-                    .all(|out| out.status == OK && out.payload.is_empty())
+                    .all(|out| out.status == Status::Ok && out.payload.is_empty())
             );
             for (raw, hex, b64) in [
                 (IKM, "0b".repeat(22), "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCw=="),
@@ -455,7 +455,7 @@ fn no_key_in_recording() {
             });
             let mut count = 0;
             for out in deliveries {
-                assert_eq!(out.status, OK);
+                assert_eq!(out.status, Status::Ok);
                 assert!(out.payload.is_empty());
                 count += 1;
             }

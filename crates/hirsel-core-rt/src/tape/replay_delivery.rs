@@ -61,7 +61,7 @@ pub(super) unsafe fn replay_out(
     out: Out,
     space: Option<ReadSpace>,
 ) -> Result<Outcome, Fault> {
-    if op == PORT_NEXT && out.written != 0 {
+    if op == PORT_NEXT && out.written.is_some_and(|w| w != 0) {
         return dir_calls::replay_taken(live, generation, object, out);
     }
     let before = r.buffer.len;
@@ -74,8 +74,9 @@ pub(super) unsafe fn replay_out(
             live.objects.len() as u64,
             space.map(|room| room.recorded[0]),
         )?;
-        if out.status == OK && reply == UnixReply::Packet {
-            space.ok_or(Fault::Corrupt)?.require([out.written, 0])?;
+        if out.status == Status::Ok && reply == UnixReply::Packet {
+            let written = out.written.ok_or(Fault::Corrupt)?;
+            space.ok_or(Fault::Corrupt)?.require([written, 0])?;
         }
     }
     if op == CLOSE && r.mode & !3 == hirsel_rt_host::net::SOCKET_CLOSE {
@@ -137,35 +138,37 @@ pub(super) unsafe fn replay_out(
         live.close_udp_pool(object)?;
         return Ok(Outcome::default());
     }
+    let (tag, code) = out.status.error();
     let mut o = Outcome {
         value: out.value,
         error: IoError {
-            tag: out.error.0,
-            code: u32::try_from(out.error.1).map_err(|_| Fault::Corrupt)?,
+            tag,
+            code: u32::try_from(code).map_err(|_| Fault::Corrupt)?,
         },
-        written: out.written,
+        written: out.written.unwrap_or(0),
         status: 0,
         kind: 0,
     };
     match out.status {
-        OK => {}
-        ERROR if out.error.0 != 0 => {}
-        ABORTED
+        Status::Ok => {}
+        Status::Error { tag, .. } if tag != 0 => {}
+        Status::Aborted
             if matches!(op, STOPPED | PORT_NEXT)
                 || live.takes.dir_objects.contains(&(object as usize)) =>
         {
             o.status = Outcome::CANCELLED.status;
         }
-        ABORTED | TIMED_OUT => {
+        Status::Aborted | Status::TimedOut => {
+            let aborted = out.status == Status::Aborted;
             if matches!(op, EXEC_WAIT | EXEC_SIGNAL | EXEC_RESIZE) {
-                o.error.tag = if out.status == ABORTED { 3 } else { 2 };
+                o.error.tag = if aborted { 3 } else { 2 };
             } else if waiting_io(op) {
-                o.error.tag = if out.status == ABORTED { 7 } else { 6 };
+                o.error.tag = if aborted { 7 } else { 6 };
             }
         }
-        _ => return Err(Fault::Corrupt),
+        Status::Error { .. } => return Err(Fault::Corrupt),
     }
-    let ok = out.status == OK;
+    let ok = out.status == Status::Ok;
     if udp_operation(op) {
         if !hirsel_rt_host::udp_net::record::creates(op)
             && live
@@ -178,7 +181,7 @@ pub(super) unsafe fn replay_out(
         if matches!(op, UDP_RECV | UDP_TRY_RECV) && ok {
             space
                 .ok_or(Fault::Corrupt)?
-                .require([out.written, out.value])?;
+                .require([out.written.ok_or(Fault::Corrupt)?, out.value])?;
         }
         // SAFETY: the UDP adapter holds the pinned request and validates every output.
         let count = unsafe {
@@ -445,7 +448,10 @@ pub(super) unsafe fn replay_out(
         let public = out.payload.as_slice();
         // A seed of the wrong length is refused only at delivery.
         if !ok && r.mode == hirsel_rt_host::secret::sign_generation::SEED_MODE {
-            if out.error != (2, 0) || out.value != 0 || !public.is_empty() {
+            if out.status != (Status::Error { tag: 2, code: 0 })
+                || out.value != 0
+                || !public.is_empty()
+            {
                 return Err(Fault::Corrupt);
             }
         } else if !ok
@@ -473,7 +479,7 @@ pub(super) unsafe fn replay_out(
             hirsel_rt_host::secret::kdf::ARGON2ID_MODE
                 | hirsel_rt_host::secret::kdf::BASE64_MODE
                 | hirsel_rt_host::secret::kdf::TLS13_MODE
-        ) || out.error != (1, 0)
+        ) || out.status != (Status::Error { tag: 1, code: 0 })
             || out.value != 0
         {
             return Err(Fault::Corrupt);
@@ -524,11 +530,11 @@ pub(super) unsafe fn replay_out(
             !produced && (out.value != 0 || !out.payload.is_empty())
                 || produced && out.value != out.payload.len() as u64
         } else {
-            !(1..=4).contains(&out.error.0) || !out.payload.is_empty()
+            !(1..=4).contains(&out.status.error().0) || !out.payload.is_empty()
         } {
             return Err(Fault::Corrupt);
         }
-        if out.error.0 == 4 {
+        if out.status.error().0 == 4 {
             o.written = space.ok_or(Fault::Corrupt)?.recorded[0];
         }
         if ok && produced {
@@ -551,8 +557,11 @@ pub(super) unsafe fn replay_out(
         let tag_len = r.buffer.capacity;
         if !ok {
             if !(hirsel_rt_host::secret::is_jws_mac_mode(r.mode)
-                && out.status == ERROR
-                && out.error == (hirsel_rt_host::secret::SHORT_JWS_KEY, 0)
+                && out.status
+                    == (Status::Error {
+                        tag: hirsel_rt_host::secret::SHORT_JWS_KEY,
+                        code: 0,
+                    })
                 && out.value == 0
                 && out.payload.is_empty())
             {
@@ -604,16 +613,17 @@ pub(super) unsafe fn replay_out(
             r.buffer.len += out.payload.len();
         }
     } else if op == WRITE_AT {
-        if out.written > r.buffer.len as u64 || (ok && out.written != r.buffer.len as u64) {
+        let written = out.written.ok_or(Fault::Corrupt)?;
+        if written > r.buffer.len as u64 || (ok && written != r.buffer.len as u64) {
             return Err(Fault::Corrupt);
         }
     } else if op == RECV_READY {
         // Readiness carries no count: only its status and error.
-        if out.value != 0 || out.written != 0 {
+        if out.value != 0 {
             return Err(Fault::Corrupt);
         }
     } else if op == SEND_SECRET {
-        if out.value != 0 || (ok && out.written != 0) {
+        if out.value != 0 {
             return Err(Fault::Corrupt);
         }
     } else if op == SCRAM_VERIFY {
@@ -629,7 +639,8 @@ pub(super) unsafe fn replay_out(
     }
     let count = match op {
         STDOUT | STDERR => {
-            let n = usize::try_from(out.written).map_err(|_| Fault::Corrupt)?;
+            let n = out.written.and_then(|w| usize::try_from(w).ok());
+            let n = n.ok_or(Fault::Corrupt)?;
             if n > r.buffer.len || (ok && n != r.buffer.len) {
                 return Err(Fault::Corrupt);
             }

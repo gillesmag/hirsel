@@ -1,6 +1,6 @@
 //! Canonical UDP operands and checked packet deliveries for the tape provider.
 use super::*;
-use hirsel_tape_format::{Args, Corrupt, Cursor, OK, Out, put_varint};
+use hirsel_tape_format::{Args, Corrupt, Cursor, Out, Status, put_varint};
 
 pub(crate) const RECORD_BYTES: usize = 36;
 pub const CLOSE_MODE: u8 = 0x50;
@@ -138,7 +138,8 @@ pub unsafe fn record(request: &Request, output: &mut Out, handles: Vec<u64>) {
             UDP_RECV | UDP_TRY_RECV => {
                 let bytes = &*call.bytes;
                 let packets = &*call.packets;
-                output.written = (bytes.len - call.tape_start.0) as u64;
+                let written = bytes.len - call.tape_start.0;
+                output.written = Some(written as u64);
                 let count = packets.len - call.tape_start.1;
                 let records = std::slice::from_raw_parts(
                     packets.data.cast::<PacketCarrier>().add(call.tape_start.1),
@@ -153,10 +154,10 @@ pub unsafe fn record(request: &Request, output: &mut Out, handles: Vec<u64>) {
                         .extend_from_slice(&(end - packet.at).to_le_bytes());
                     output.payload.push(packet.ecn);
                 }
-                if output.written != 0 {
+                if written != 0 {
                     output.payload.extend_from_slice(std::slice::from_raw_parts(
                         bytes.data.add(call.tape_start.0),
-                        output.written as usize,
+                        written,
                     ));
                 }
             }
@@ -171,8 +172,9 @@ pub unsafe fn replay(
     next_ordinal: u64,
     replay_capacity: Option<[u64; 2]>,
 ) -> Result<usize, Corrupt> {
-    if out.status != OK {
-        return if out.value == 0 && out.written == 0 && out.payload.is_empty() {
+    if out.status != Status::Ok {
+        return if out.value == 0 && matches!(out.written, None | Some(0)) && out.payload.is_empty()
+        {
             Ok(0)
         } else {
             Err(Corrupt)
@@ -226,7 +228,10 @@ pub unsafe fn replay(
             UDP_RECV | UDP_TRY_RECV => {
                 let [room, entries] = replay_capacity.ok_or(Corrupt)?;
                 let count = usize::try_from(out.value).map_err(|_| Corrupt)?;
-                let total = usize::try_from(out.written).map_err(|_| Corrupt)?;
+                let total = out
+                    .written
+                    .and_then(|w| usize::try_from(w).ok())
+                    .ok_or(Corrupt)?;
                 if request.operation == UDP_TRY_RECV && count == 0 {
                     // An empty try-receive delivered nothing and carries nothing.
                     return if total == 0 && out.payload.is_empty() {

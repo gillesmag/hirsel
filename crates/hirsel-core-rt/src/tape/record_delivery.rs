@@ -22,31 +22,29 @@ pub(super) unsafe fn record_out(
         // tape position.
         o.value = live.schedule.events + 1;
     }
+    let failed = Status::Error {
+        tag: o.error.tag,
+        code: u64::from(o.error.code),
+    };
+    let status = match (r.operation, o.error.tag) {
+        (EXEC_SIGNAL | EXEC_RESIZE, 3) => Status::Aborted,
+        (EXEC_WAIT, 0) => Status::Ok,
+        (EXEC_WAIT, 2) => Status::TimedOut,
+        (EXEC_WAIT, 3) => Status::Aborted,
+        (EXEC_WAIT, _) => failed,
+        (op, 0) if waiting_io(op) => Status::Ok,
+        (op, 6) if waiting_io(op) => Status::TimedOut,
+        (op, 7) if waiting_io(op) => Status::Aborted,
+        (op, _) if waiting_io(op) => failed,
+        _ if o.error == IoError::OK => Status::Ok,
+        _ => failed,
+    };
     let mut out = Out {
-        status: if matches!(r.operation, EXEC_SIGNAL | EXEC_RESIZE) && o.error.tag == 3 {
-            ABORTED
-        } else if r.operation == EXEC_WAIT {
-            match o.error.tag {
-                0 => OK,
-                2 => TIMED_OUT,
-                3 => ABORTED,
-                _ => ERROR,
-            }
-        } else if waiting_io(r.operation) {
-            waiting_io_status(o.error.tag)
-        } else if o.error == IoError::OK {
-            OK
-        } else {
-            ERROR
-        },
+        status,
         value: o.value,
-        error: (o.error.tag, u64::from(o.error.code)),
-        written: o.written,
+        written: has_written(r.operation, status).then_some(o.written),
         payload: vec![],
     };
-    if matches!(r.operation, EXEC_SIGNAL | EXEC_RESIZE) && out.status == ABORTED {
-        out.error = (0, 0);
-    }
     let mut answer = o;
     if r.operation == MEDIA_AGREEMENT {
         // The ordinal names the schedule; the frame's value stays the verdict.
@@ -256,7 +254,7 @@ pub(super) unsafe fn record_out(
         );
     }
     if r.operation == NEXT_ENTRIES {
-        out.written = out.payload.len() as u64;
+        out.written = Some(out.payload.len() as u64);
     }
     (
         out,

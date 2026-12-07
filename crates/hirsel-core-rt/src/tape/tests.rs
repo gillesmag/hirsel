@@ -707,7 +707,7 @@ fn network_outcomes_decode_with_exact_payloads() {
     assert_eq!(read.value, bytes.len() as u64);
     assert_eq!(read.payload, bytes);
     assert_eq!(send.value, 4);
-    assert_eq!((error.status, error.error), (ERROR, (5, 0)));
+    assert_eq!(error.status, Status::Error { tag: 5, code: 0 });
     assert!(error.payload.is_empty());
 }
 
@@ -1733,13 +1733,13 @@ fn unix_tape_rejects_impossible_packet_before_appending() {
     let make = |flag, written, payload: &[u8], outcome| {
         let mut bytes = vec![flag];
         bytes.extend_from_slice(payload);
-        if outcome != OK {
+        if outcome != Status::Ok {
             bytes.clear();
         }
         Out {
             status: outcome,
             value: 3,
-            written,
+            written: Some(written),
             payload: bytes,
             ..Out::default()
         }
@@ -1750,8 +1750,7 @@ fn unix_tape_rejects_impossible_packet_before_appending() {
         object: 1,
         args: Args::of(&[]),
         out: Out {
-            status: ERROR,
-            error: (10, libc::EIO as u64),
+            status: Status::Error { tag: 10, code: 5 },
             ..Out::default()
         },
     };
@@ -1760,11 +1759,11 @@ fn unix_tape_rejects_impossible_packet_before_appending() {
 
     let h = header(REVISION);
     for (is_valid, packet) in [
-        (true, make(1, 2, b"ab", OK)),
-        (false, make(0, 2, b"ab", OK)),
-        (false, make(1, 1, b"a", OK)),
-        (false, make(1, 3, b"abc", OK)),
-        (false, make(0, 0, b"", ABORTED)),
+        (true, make(1, 2, b"ab", Status::Ok)),
+        (false, make(0, 2, b"ab", Status::Ok)),
+        (false, make(1, 1, b"a", Status::Ok)),
+        (false, make(1, 3, b"abc", Status::Ok)),
+        (false, make(0, 0, b"", Status::Aborted)),
     ] {
         let frames = [
             Frame::Grant {

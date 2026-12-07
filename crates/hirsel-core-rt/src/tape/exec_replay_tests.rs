@@ -84,7 +84,7 @@ fn exec_close_rows_match_by_part_and_impossible_spawn_issues_no_handles() {
                     unreachable!()
                 };
                 *out = Out {
-                    status: TIMED_OUT,
+                    status: Status::TimedOut,
                     ..Out::default()
                 };
                 Err(Fault::Corrupt)

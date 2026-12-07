@@ -1227,8 +1227,8 @@ fn host_ready_wait_replays_exactly() {
                 _ => continue,
             };
             if operation == op::RECV_READY {
-                assert_eq!(out.status, hirsel_tape_format::OK);
-                assert_eq!((out.value, out.written), (0, 0));
+                assert_eq!(out.status, hirsel_tape_format::Status::Ok);
+                assert_eq!((out.value, out.written), (0, None));
                 assert!(out.payload.is_empty());
             }
             if matches!(operation, op::RECV_READY | op::RECV_BOUNDED) {
@@ -2145,7 +2145,7 @@ pub fn main(n: Net, password: Secret, out: Stdout) -> Result[(), Exit] waits {
                 _ => continue,
             };
             if matches!(operation, op::SCRAM | op::SCRAM_VERIFY) {
-                assert_eq!(out.status, hirsel_tape_format::OK);
+                assert_eq!(out.status, hirsel_tape_format::Status::Ok);
                 assert!(out.payload.is_empty());
                 calls.push(operation);
             }

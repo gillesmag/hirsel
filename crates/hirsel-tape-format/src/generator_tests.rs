@@ -102,7 +102,10 @@ fn temp_suffix(size: usize) -> Vec<u8> {
 
 fn port_next_out(size: usize, entropy: &[u8]) -> Out {
     if size < PORT_CALL_WORDS {
-        return Out::default();
+        return Out {
+            written: Some(0),
+            ..Out::default()
+        };
     }
     let mut payload = Vec::with_capacity(size);
     // Stat on the root, followed by its one input field.
@@ -111,17 +114,19 @@ fn port_next_out(size: usize, entropy: &[u8]) -> Out {
     }
     payload.extend_from_slice(&entropy[..size - PORT_CALL_WORDS]);
     Out {
-        status: OK,
         value: size as u64,
-        error: (0, 0),
-        written: 1,
+        written: Some(1),
         payload,
+        ..Out::default()
     }
 }
 
 fn udp_receive_out(opcode: u8, size: usize, entropy: &[u8]) -> Out {
     if opcode == op::UDP_TRY_RECV && size == 0 {
-        return Out::default();
+        return Out {
+            written: Some(0),
+            ..Out::default()
+        };
     }
     // Two packet records of 36 bytes each precede the received bytes.
     let data = &entropy[..size.saturating_sub(72)];
@@ -137,7 +142,7 @@ fn udp_receive_out(opcode: u8, size: usize, entropy: &[u8]) -> Out {
     payload.extend_from_slice(data);
     Out {
         value: 2,
-        written: data.len() as u64,
+        written: Some(data.len() as u64),
         payload,
         ..Out::default()
     }
@@ -148,14 +153,10 @@ fn out_for(opcode: u8, size: usize, entropy: &[u8]) -> Out {
         return port_next_out(size, entropy);
     }
     if opcode == op::CLOCK_IDLE {
-        return if size == 0 {
-            Out::default()
-        } else {
-            Out {
-                value: size as u64,
-                written: 1,
-                ..Out::default()
-            }
+        return Out {
+            value: size as u64,
+            written: Some(u64::from(size != 0)),
+            ..Out::default()
         };
     }
     if matches!(opcode, op::UDP_RECV | op::UDP_TRY_RECV) {
@@ -202,7 +203,9 @@ fn out_for(opcode: u8, size: usize, entropy: &[u8]) -> Out {
             payload = entropy[..size.min(PAYLOAD_CHUNK)].to_vec();
         }
     }
-    if writes(opcode) && !matches!(opcode, op::RANDOM | op::NEXT_ENTRIES | op::DATAGRAM_RECV) {
+    if has_written(opcode, Status::Ok)
+        && !matches!(opcode, op::RANDOM | op::NEXT_ENTRIES | op::DATAGRAM_RECV)
+    {
         written = size as u64;
     }
     if opcode == op::UNIT_SPAWN {
@@ -226,11 +229,10 @@ fn out_for(opcode: u8, size: usize, entropy: &[u8]) -> Out {
         value = size as u64 + 1;
     }
     Out {
-        status: OK,
         value,
-        error: (0, 0),
-        written,
+        written: has_written(opcode, Status::Ok).then_some(written),
         payload,
+        ..Out::default()
     }
 }
 
@@ -825,7 +827,7 @@ fn clock_idle_distinguishes_none_from_deadline_zero() {
                 object: 1,
                 args: Args::of(&[]),
                 out: Out {
-                    written,
+                    written: Some(written),
                     value,
                     ..Out::default()
                 },
@@ -837,7 +839,66 @@ fn clock_idle_distinguishes_none_from_deadline_zero() {
     let none = idle(0, 0).unwrap();
     let zero = idle(1, 0).unwrap();
     assert_ne!(none, zero);
-    assert!(matches!(&zero[..], [Frame::Op { out, .. }] if out.written == 1 && out.value == 0));
+    assert!(
+        matches!(&zero[..], [Frame::Op { out, .. }] if out.written == Some(1) && out.value == 0)
+    );
     assert!(idle(0, 1).is_err());
     assert!(idle(2, 0).is_err());
+}
+
+#[test]
+fn out_fields_follow_the_status_and_written_table() {
+    // docs/recording.md `Out`: status u8, value varint, an ERROR's tag u8 and
+    // code varint, then written varint when the op's row records it.
+    let frame_of = |opcode: u8, out: Out| Frame::Op {
+        task: 0,
+        op: opcode,
+        object: 1,
+        args: Args::of(&[]),
+        out,
+    };
+    // The frame bytes before `Out`: a success Out is [0, 0], plus written 0 on WRITE.
+    let head = |opcode: u8| {
+        let out = Out {
+            written: (opcode == op::WRITE).then_some(0),
+            ..Out::default()
+        };
+        let bare = encode(&[frame_of(opcode, out)]);
+        bare[..bare.len() - if opcode == op::WRITE { 3 } else { 2 }].to_vec()
+    };
+    let failed = |written| Out {
+        status: Status::Error { tag: 5, code: 3 },
+        written,
+        ..Out::default()
+    };
+    let written = |n| Out {
+        written: Some(n),
+        ..Out::default()
+    };
+    for (opcode, out, tail) in [
+        // A writing op records written after the error, whatever the status.
+        (op::WRITE, failed(Some(2)), vec![1, 0, 5, 3, 2]),
+        (op::WRITE, written(2), vec![0, 0, 2]),
+        // SEND_SECRET records written only when it failed.
+        (op::SEND_SECRET, failed(Some(2)), vec![1, 0, 5, 3, 2]),
+        (op::SEND_SECRET, Out::default(), vec![0, 0]),
+    ] {
+        let frame = frame_of(opcode, out);
+        let wire = encode(std::slice::from_ref(&frame));
+        assert_eq!(wire, [head(opcode), tail].concat(), "{frame:?}");
+        assert_eq!(Decoder::default().block(&wire, false), Ok(vec![frame]));
+    }
+    // A status past TIMED_OUT, and rows missing the written they must carry.
+    for (opcode, tail) in [
+        (op::WRITE, vec![4, 0, 0]),
+        (op::WRITE, vec![1, 0, 5, 3]),
+        (op::SEND_SECRET, vec![1, 0, 5, 3]),
+    ] {
+        let wire = [head(opcode), tail].concat();
+        assert_eq!(
+            Decoder::default().block(&wire, false),
+            Err(Corrupt),
+            "{wire:?}"
+        );
+    }
 }

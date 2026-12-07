@@ -541,15 +541,6 @@ fn stream_wait(op: u8) -> bool {
     matches!(op, STDIN_READ | STDIN_SECRET | EXEC_WAIT)
 }
 
-fn waiting_io_status(error: u8) -> u8 {
-    match error {
-        0 => OK,
-        6 => TIMED_OUT,
-        7 => ABORTED,
-        _ => ERROR,
-    }
-}
-
 unsafe fn buffer_bytes(buffer: &Buffer) -> &[u8] {
     if buffer.len == 0 {
         &[]

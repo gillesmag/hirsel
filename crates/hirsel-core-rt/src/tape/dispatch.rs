@@ -22,7 +22,7 @@ use hirsel_rt_kernel::{
     },
     tasks,
 };
-use hirsel_tape_format::{self as format, ABORTED, Args, Frame, TIMED_OUT};
+use hirsel_tape_format::{self as format, Args, Frame, Status};
 use std::ptr;
 
 pub(super) trait Hooks: Sync {
@@ -363,7 +363,7 @@ unsafe fn replay(
         else {
             return Err(Fault::Corrupt);
         };
-        if delivered != task || !live.schedule.at(gap) || out.status == ABORTED {
+        if delivered != task || !live.schedule.at(gap) || out.status == Status::Aborted {
             return Err(Fault::Corrupt);
         }
         live.schedule.last = live.schedule.events;
@@ -510,7 +510,7 @@ unsafe fn complete(state: *mut u8, r: *mut Request, token: u64, why: Option<u8>)
             Ok(Frame::Done { gap, task, out })
                 if task == schedule::task(cell)
                     && (unsafe { (*r).operation } != PORT_NEXT
-                        || (out.status == ABORTED) == (why == Some(ABORT_CANCEL)))
+                        || (out.status == Status::Aborted) == (why == Some(ABORT_CANCEL)))
                     && live.schedule.last.checked_add(gap) == Some(live.schedule.events) =>
             {
                 let space = rep.pending_reads.remove(&key);
@@ -602,15 +602,15 @@ unsafe fn complete(state: *mut u8, r: *mut Request, token: u64, why: Option<u8>)
         // A reply already committed wins an abort. A withdrawn local or
         // cross-Unit Dir caller instead observes cancellation on delivery.
         if step.outcome.status == Outcome::CANCELLED.status {
-            out.status = ABORTED;
+            out.status = Status::Aborted;
         }
     } else if let Some(why) = why
         && !waiting_io(unsafe { (*r).operation })
     {
         out.status = if why == ABORT_CANCEL {
-            ABORTED
+            Status::Aborted
         } else {
-            TIMED_OUT
+            Status::TimedOut
         };
     }
     live.write_input(Frame::Done {

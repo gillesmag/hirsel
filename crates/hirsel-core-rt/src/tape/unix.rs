@@ -1,5 +1,5 @@
 //! Path and packet rows for Unix sockets. Endpoints are logical root/path pairs.
-use super::{Args, Fault, Out, Request, ResourceKind, ordinal_of, put_varint};
+use super::{Args, Fault, Out, Request, ResourceKind, Status, ordinal_of, put_varint};
 use hirsel_core_ids::host_op::*;
 use hirsel_rt_host::unix_net::{UnixField, UnixHandle, UnixOperation, UnixReply, UnixRequest};
 
@@ -66,12 +66,8 @@ pub(super) fn delivery(
     objects: u64,
     recorded_spare: Option<u64>,
 ) -> Result<(), Fault> {
-    use super::{ABORTED, ERROR, OK, TIMED_OUT};
     let op = r.operation;
-    if out.status == OK {
-        if out.error != (0, 0) {
-            return Err(Fault::Corrupt);
-        }
+    if out.status == Status::Ok {
         if reply == UnixReply::Packet {
             let space = recorded_spare.ok_or(Fault::Corrupt)?;
             let count = space.min(out.value);
@@ -80,7 +76,7 @@ pub(super) fn delivery(
             };
             if out.value > isize::MAX as u64
                 || flag != u8::from(out.value > space)
-                || out.written != count
+                || out.written != Some(count)
                 || payload.len() as u64 != count
             {
                 return Err(Fault::Corrupt);
@@ -91,20 +87,30 @@ pub(super) fn delivery(
             } else {
                 0
             };
-            if out.value != expected || out.written != 0 || !out.payload.is_empty() {
+            if out.value != expected || !out.payload.is_empty() {
                 return Err(Fault::Corrupt);
             }
         }
     } else {
-        if out.value != 0 || out.written != 0 || !out.payload.is_empty() {
+        if out.value != 0 || out.written.unwrap_or(0) != 0 || !out.payload.is_empty() {
             return Err(Fault::Corrupt);
         }
-        match (out.status, out.error) {
-            (ABORTED | TIMED_OUT, (0, 0)) if can_park(op) => {}
-            (ERROR, (1..=3, 0) | (8, 1..=4095)) => {}
-            (ERROR, (4, 0)) if matches!(op, UNIX_LISTEN | DATAGRAM_BIND) => {}
-            (ERROR, (10, 1..=4095)) if op == UNIX_LISTEN => {}
-            (ERROR, (13, 0)) if delivers_exhausted(NetCall::Host(op)) => {}
+        match out.status {
+            Status::Aborted | Status::TimedOut if can_park(op) => {}
+            Status::Error {
+                tag: 1..=3,
+                code: 0,
+            }
+            | Status::Error {
+                tag: 8,
+                code: 1..=4095,
+            } => {}
+            Status::Error { tag: 4, code: 0 } if matches!(op, UNIX_LISTEN | DATAGRAM_BIND) => {}
+            Status::Error {
+                tag: 10,
+                code: 1..=4095,
+            } if op == UNIX_LISTEN => {}
+            Status::Error { tag: 13, code: 0 } if delivers_exhausted(NetCall::Host(op)) => {}
             _ => return Err(Fault::Corrupt),
         }
     }

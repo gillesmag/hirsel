@@ -136,7 +136,7 @@ impl Closes {
         let Frame::Op { out, .. } = frame else {
             return Err(Fault::Corrupt);
         };
-        if out.value != 0 || out.written != 0 || !out.payload.is_empty() {
+        if out.value != 0 || !out.payload.is_empty() {
             return Err(Fault::Corrupt);
         }
         match self.entries.entry(key) {

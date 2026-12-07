@@ -30,9 +30,15 @@ fn unix_tape_replays_hand_encoded_stream_and_connected_datagram_rows() {
                     object,
                     args: Args::Literal(args.to_vec()),
                     out: Out {
-                        status: if error.0 == 0 { OK } else { ERROR },
+                        status: if error.0 == 0 {
+                            Status::Ok
+                        } else {
+                            Status::Error {
+                                tag: error.0,
+                                code: error.1,
+                            }
+                        },
                         value,
-                        error,
                         ..Out::default()
                     },
                 })

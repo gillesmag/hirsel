@@ -252,12 +252,13 @@ fn promoted_dir_next_records_both_rename_fields_after_a_cancelled_wait() {
         .collect();
     payload.extend_from_slice(b"oldnew-dir");
     let cancelled = Out {
-        status: ABORTED,
+        status: Status::Aborted,
+        written: Some(0),
         ..Out::default()
     };
     let taken = Out {
         value: 1,
-        written: 1,
+        written: Some(1),
         payload,
         ..Out::default()
     };

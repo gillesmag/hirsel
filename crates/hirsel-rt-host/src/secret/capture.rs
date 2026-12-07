@@ -10,7 +10,7 @@ use hirsel_rt_kernel::{
     Context,
     provider::{Buffer, Outcome, Provider, Request, STEP_DONE, Step},
 };
-use hirsel_tape_format::{Args, ERROR, OK, Out, put_varint};
+use hirsel_tape_format::{Args, Out, Status, put_varint};
 
 #[derive(Clone, Copy)]
 pub enum Delivery {
@@ -128,28 +128,29 @@ pub unsafe fn creates_child(request: &Request) -> bool {
 /// The operation is MEDIA_CAPTURE with a live descriptor.
 pub unsafe fn valid(request: &Request, answer: &Out, event: u64) -> bool {
     let call = unsafe { &*request.path.cast::<Capture<'_>>() };
+    let error = answer.status.error();
     match (call.delivery, answer.status) {
-        (Delivery::Ticket { open, bytes }, OK) => {
+        (Delivery::Ticket { open, bytes }, Status::Ok) => {
             answer.value == if open { event } else { bytes as u64 } && answer.payload.len() == bytes
         }
-        (Delivery::Ticket { open, .. }, ERROR) => {
+        (Delivery::Ticket { open, .. }, Status::Error { .. }) => {
             answer.value == 0
                 && answer.payload.is_empty()
-                && (answer.error == (2, 0) || (open && answer.error == (3, 0)))
+                && (error == (2, 0) || (open && error == (3, 0)))
         }
 
-        (Delivery::Child { .. } | Delivery::Import { .. }, OK) => {
+        (Delivery::Child { .. } | Delivery::Import { .. }, Status::Ok) => {
             answer.value == event && answer.payload.is_empty()
         }
-        (Delivery::Import { send_key }, ERROR) => match answer.error {
+        (Delivery::Import { send_key }, Status::Error { .. }) => match error {
             (5, 1) => import_capacity(answer).is_some(),
             (2, 0 | 1) | (4, 1) => answer.value == 0 && answer.payload.is_empty(),
             (4, 0) if send_key => answer.value == 0 && answer.payload.is_empty(),
             _ => false,
         },
-        (Delivery::Scalar { max }, OK) => answer.value <= max && answer.payload.is_empty(),
-        (Delivery::Child { refusals }, ERROR) => {
-            answer.value == 0 && refusals.contains(&answer.error) && answer.payload.is_empty()
+        (Delivery::Scalar { max }, Status::Ok) => answer.value <= max && answer.payload.is_empty(),
+        (Delivery::Child { refusals }, Status::Error { .. }) => {
+            answer.value == 0 && refusals.contains(&error) && answer.payload.is_empty()
         }
         (
             Delivery::Packet {
@@ -157,23 +158,21 @@ pub unsafe fn valid(request: &Request, answer: &Out, event: u64) -> bool {
                 bytes,
                 tampered,
             },
-            OK,
+            Status::Ok,
         ) => tampered != Some(1) && answer.value == value && answer.payload.len() == bytes,
         (
             Delivery::Packet {
                 tampered: Some(reason),
                 ..
             },
-            ERROR,
-        ) => {
-            answer.value == 0 && answer.error == (4, u64::from(reason)) && answer.payload.is_empty()
-        }
+            Status::Error { .. },
+        ) => answer.value == 0 && error == (4, u64::from(reason)) && answer.payload.is_empty(),
         _ => false,
     }
 }
 
 pub fn import_capacity(answer: &Out) -> Option<u64> {
-    if answer.error != (5, 1) {
+    if answer.status != (Status::Error { tag: 5, code: 1 }) {
         return None;
     }
     let mut payload = hirsel_tape_format::Cursor::new(&answer.payload);

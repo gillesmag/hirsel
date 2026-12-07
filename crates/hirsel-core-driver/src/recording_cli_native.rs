@@ -132,7 +132,7 @@ fn recording_cli_replays() {
             _ => None,
         })
         .collect();
-    assert_eq!(draws, [(Some([70000, 0]), 70000, 70000)]);
+    assert_eq!(draws, [(Some([70000, 0]), Some(70000), 70000)]);
     profile_fixture_replay(&common, &app, &random_tape);
     std::fs::write(
         app.join("main.hirsel"),

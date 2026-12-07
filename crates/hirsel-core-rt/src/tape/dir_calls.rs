@@ -28,7 +28,7 @@ pub(super) struct DirCalls {
 }
 
 pub(super) fn record_taken(live: &mut Live, mount: u64, source: Inner, out: &Out) {
-    if out.written == 1 {
+    if out.written == Some(1) {
         live.takes
             .dir_calls
             .recorded
@@ -44,8 +44,8 @@ pub(super) fn replay_taken(
 ) -> Result<Outcome, Fault> {
     if !live.takes.dir_bindings.iter().any(|(dir, binding)| {
         dir.name == super::dir_grants::Name::Root && binding.ordinal as u64 == mount
-    }) || out.status != OK
-        || out.written != 1
+    }) || out.status != Status::Ok
+        || out.written != Some(1)
     {
         return Err(Fault::Corrupt);
     }
