@@ -70,6 +70,7 @@ struct Relay {
 struct StartTokens {
     secret: Option<u64>,
     places: Option<u64>,
+    stderr: Option<u64>,
 }
 
 /// The pack host `program`'s command: a helper's environment and the wake-phase sink.
@@ -255,21 +256,28 @@ impl PackHost {
             (None, None)
         };
         let has_journal = journal.is_some();
-        let rights: Vec<RawFd> = [theirs.as_raw_fd(), place.as_raw_fd(), workdir.as_raw_fd()]
-            .into_iter()
-            .chain(hub.iter().map(AsRawFd::as_raw_fd))
-            .chain(seat.iter().map(AsRawFd::as_raw_fd))
-            .chain(resolver.iter().map(AsRawFd::as_raw_fd))
-            .chain(journal.iter().flat_map(|slot| {
-                [
-                    slot.data.as_raw_fd(),
-                    slot.control.as_raw_fd(),
-                    slot.object.as_raw_fd(),
-                ]
-            }))
-            .chain(assets.iter().map(AsRawFd::as_raw_fd))
-            .chain(store.iter().map(AsRawFd::as_raw_fd))
-            .collect();
+        let (mut stderr_tail, stderr_write) = super::super::stderr_tail::StderrTail::pipe(poll)?;
+        let stderr_token = stderr_tail.arm()?;
+        let rights: Vec<RawFd> = [
+            theirs.as_raw_fd(),
+            place.as_raw_fd(),
+            workdir.as_raw_fd(),
+            stderr_write.as_raw_fd(),
+        ]
+        .into_iter()
+        .chain(hub.iter().map(AsRawFd::as_raw_fd))
+        .chain(seat.iter().map(AsRawFd::as_raw_fd))
+        .chain(resolver.iter().map(AsRawFd::as_raw_fd))
+        .chain(journal.iter().flat_map(|slot| {
+            [
+                slot.data.as_raw_fd(),
+                slot.control.as_raw_fd(),
+                slot.object.as_raw_fd(),
+            ]
+        }))
+        .chain(assets.iter().map(AsRawFd::as_raw_fd))
+        .chain(store.iter().map(AsRawFd::as_raw_fd))
+        .collect();
         let prepared = PreparedChild {
             secret_delivery,
             reattach_front: false,
@@ -286,7 +294,7 @@ impl PackHost {
             cgroup: None,
             places,
             telemetry: None,
-            stderr: None,
+            stderr: Some(stderr_tail),
         };
         let child = launch.child();
         let kept = launch.clone();
@@ -322,6 +330,7 @@ impl PackHost {
         Ok(StartTokens {
             secret: secret_token,
             places: places_token,
+            stderr: stderr_token,
         })
     }
 }
@@ -428,6 +437,10 @@ impl ChildSupervisor {
                 if let Some(token) = tokens.places {
                     self.tokens
                         .insert(token, WatchTarget::Places(child.clone()));
+                }
+                if let Some(token) = tokens.stderr {
+                    self.tokens
+                        .insert(token, WatchTarget::Stderr(child.clone()));
                 }
                 if let Some(signal) = pending_signal {
                     self.signal_packed(&child, signal);
@@ -588,6 +601,7 @@ impl ChildSupervisor {
                         if let Some(stream) = prepared.places {
                             self.tokens.remove(&stream.token());
                         }
+                        self.end_stderr(&child, prepared.stderr, Status::Code(1));
                         self.fail_active_start(&child, Refusal::Spawn(why), notices);
                     }
                 }
@@ -652,6 +666,7 @@ impl ChildSupervisor {
                 if let Some(stream) = prepared.places {
                     self.tokens.remove(&stream.token());
                 }
+                self.end_stderr(&child, prepared.stderr, Status::Signal(libc::SIGKILL));
                 let why = Refusal::Spawn("the pack host was lost".into());
                 self.fail_active_start(&child, why, notices);
             }

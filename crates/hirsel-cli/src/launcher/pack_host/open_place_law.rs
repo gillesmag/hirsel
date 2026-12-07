@@ -380,6 +380,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
             admitted: None,
         };
         let group = fs::File::open(&store).unwrap();
+        let stderr = null().unwrap();
         ContainedWorker::scope(move |runtime| {
             let mut other = start.clone();
             other.digest[0] ^= 1;
@@ -387,7 +388,12 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
                 &mut host,
                 runtime,
                 Order::Start(Box::new(other)),
-                &[control.as_raw_fd(), front.as_raw_fd(), group.as_raw_fd()],
+                &[
+                    control.as_raw_fd(),
+                    front.as_raw_fd(),
+                    group.as_raw_fd(),
+                    stderr.as_raw_fd(),
+                ],
             );
             assert!(matches!(
                 notice(&mut launcher),
@@ -406,9 +412,14 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
                 &mut host,
                 runtime,
                 Order::Start(Box::new(start)),
-                &[control.as_raw_fd(), front.as_raw_fd(), group.as_raw_fd()],
+                &[
+                    control.as_raw_fd(),
+                    front.as_raw_fd(),
+                    group.as_raw_fd(),
+                    stderr.as_raw_fd(),
+                ],
             );
-            drop((control, front, group));
+            drop((control, front, group, stderr));
             assert_eq!(notice(&mut launcher), Notice::Started(child.clone()));
             let HostReply::Opened(opened) = reply(&mut life) else {
                 panic!("the packed Place did not open its Store");

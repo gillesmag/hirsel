@@ -179,9 +179,9 @@ pub(super) struct Stage {
 }
 
 pub(super) enum Order {
-    /// Comes with the Place's lifecycle stream and its Front stream, in that order,
-    /// then its `places` stream when its release has a `Places` or `places.Seed`
-    /// parameter (launch.md "Serving executor").
+    /// Comes with the Place's lifecycle stream, Front stream, working directory and
+    /// stderr pipe, in that order, then its `places` stream when its release has a
+    /// `Places` or `places.Seed` parameter (launch.md "Serving executor").
     Start(Box<Start>),
     /// The ordinary drain: the Place's Process grant is asked to stop.
     Stop(Child),
@@ -515,8 +515,6 @@ struct AdmittedPacked {
     recipe: hirsel_mod::ServingRecipe,
 }
 
-/// The wake phase that says whether a Start used a live generation's checked
-/// binding directory or installed the module cold.
 fn directory_phase(live: bool) -> &'static str {
     if live {
         "directory_hit"
@@ -563,6 +561,7 @@ impl Host<'_> {
         Ok((admitted.plan.clone(), admitted.recipe.clone(), image, live))
     }
 
+    #[expect(clippy::too_many_arguments, reason = "packed Place start rights")]
     fn start(
         &mut self,
         runtime: &mut ContainedWorker,
@@ -570,6 +569,7 @@ impl Host<'_> {
         control: OwnedFd,
         front: OwnedFd,
         workdir: OwnedFd,
+        stderr: OwnedFd,
         places: Option<OwnedFd>,
         seat: Option<SeatRights>,
         resolver: Resolver,
@@ -623,9 +623,10 @@ impl Host<'_> {
             assets,
             args: program_arguments(&start.launch, serve.activation),
             launch,
-            // As for a dedicated child, whose standard streams are /dev/null.
+            // Standard output goes to /dev/null; standard error rides the launcher's
+            // bounded tail pipe so a startup refusal reaches the host log.
             stdout: Some(null()?),
-            stderr: Some(null()?),
+            stderr: Some(stderr),
             serving: Some(ServingScope {
                 front: UnixStream::from(front),
                 control: UnixStream::from(control),
@@ -803,6 +804,7 @@ impl Host<'_> {
                     let control = rights.next().ok_or_else(absent)?;
                     let front = rights.next().ok_or_else(absent)?;
                     let workdir = rights.next().ok_or_else(absent)?;
+                    let stderr = rights.next().ok_or_else(absent)?;
                     let places = start
                         .places
                         .then(|| rights.next().ok_or_else(absent))
@@ -858,8 +860,8 @@ impl Host<'_> {
                         .map_err(Error::from)
                         .and_then(|seat| {
                             self.start(
-                                runtime, *start, control, front, workdir, places, seat, resolver,
-                                assets, store,
+                                runtime, *start, control, front, workdir, stderr, places, seat,
+                                resolver, assets, store,
                             )
                         });
                     if let Err(error) = started {
@@ -990,11 +992,8 @@ pub unsafe fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
 
 /// The pool's own root allowance, apart from each Place's.
 const POOL_BYTES: u64 = 256 << 20;
-/// Address space for installed Place code, and the bytes it may hold: the code slab's
-/// largest band (`hirsel_code::Loader::new` refuses more than 1 GiB).
+/// Installed Place code slab band and capacity (`hirsel_code::Loader::new` caps at 1 GiB).
 const BAND_BYTES: usize = 1 << 30;
 const INSTALLED_BYTES: u64 = 1 << 30;
-/// Code a switch may leave retired while live references hold it, for every installer the
-/// pack host starts. A dev image (cells at edit density, two to four times packed) retires
-/// 50-70 MB where the release default allows 64 MiB in all.
+/// Retired code budget across switches for every installer the pack host starts (dev images retire 50-70 MB).
 const RETIRED_BYTES: u64 = 256 << 20;

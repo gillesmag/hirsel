@@ -131,6 +131,8 @@ pub(super) struct ChildSupervisor {
     deferred_reap: BTreeSet<(u64, u64)>,
     #[cfg(test)]
     pub(super) stderr: Option<File>,
+    #[cfg(test)]
+    pub(in crate::launcher) logged_stderr: Vec<String>,
     pub(super) listeners: FxHashMap<Box<str>, Listening>,
     children: FxHashMap<Child, Kept>,
     pending: FxHashMap<Child, PendingChild>,
@@ -193,6 +195,8 @@ impl ChildSupervisor {
             deferred_reap: BTreeSet::new(),
             #[cfg(test)]
             stderr: None,
+            #[cfg(test)]
+            logged_stderr: Vec::new(),
             listeners: FxHashMap::default(),
             children: FxHashMap::default(),
             pending: FxHashMap::default(),

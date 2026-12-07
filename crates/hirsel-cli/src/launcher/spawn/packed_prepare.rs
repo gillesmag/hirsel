@@ -47,16 +47,23 @@ pub(super) fn spawn(
     input.rewind()?;
     let null = File::options().write(true).open("/dev/null")?;
     #[cfg(test)]
-    let stderr = stderr.unwrap_or(&null);
+    let stderr_override = stderr;
     #[cfg(not(test))]
-    let stderr = &null;
+    let stderr_override: Option<&File> = None;
+    let (stderr_tail, stderr_write) = if stderr_override.is_some() {
+        (None, None)
+    } else {
+        let (tail, write) = super::super::stderr_tail::StderrTail::pipe(poll)?;
+        (Some(tail), Some(write))
+    };
+    let stderr_fd = match &stderr_write {
+        Some(write) => write.as_raw_fd(),
+        None => stderr_override.unwrap_or(&null).as_raw_fd(),
+    };
     let mut slots = vec![
         (above_launch_slots(input.as_raw_fd())?, PackedPrepare::Stdin),
         (above_launch_slots(null.as_raw_fd())?, PackedPrepare::Stdout),
-        (
-            above_launch_slots(stderr.as_raw_fd())?,
-            PackedPrepare::Stderr,
-        ),
+        (above_launch_slots(stderr_fd)?, PackedPrepare::Stderr),
         (
             above_launch_slots(theirs.as_raw_fd())?,
             PackedPrepare::Control,
@@ -73,6 +80,7 @@ pub(super) fn spawn(
         None
     };
     let prepared = prepare(&command, FdTable::program(slots)?)?;
+    drop(stderr_write);
     let group = cgroup_root
         .map(|root| cgroup::Group::create(root, &launch.child()))
         .transpose()?;
@@ -95,7 +103,7 @@ pub(super) fn spawn(
                 cgroup: group,
                 places,
                 telemetry: None,
-                stderr: None,
+                stderr: stderr_tail,
             },
         )),
         Err(error) => {

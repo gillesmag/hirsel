@@ -235,7 +235,7 @@ pub(super) struct PreparedChild {
     pub(super) places: Option<super::supervision::PlacesStream>,
     /// A dedicated serving child's sink region.
     pub(super) telemetry: Option<super::telemetry::Lease>,
-    /// The tail of a dedicated child's standard error, logged if it fails.
+    /// The tail of a child's standard error, logged if it fails.
     pub(super) stderr: Option<super::stderr_tail::StderrTail>,
 }
 
@@ -266,14 +266,17 @@ pub(super) fn spawn_store_control(
     });
     let scratch = File::open(scratch)?;
     let (ours, theirs) = UnixStream::pair()?;
-    let null = File::options().write(true).open("/dev/null")?;
+    let (stderr_tail, stderr_write) = super::stderr_tail::StderrTail::pipe(poll)?;
     let mut slots = vec![
         (above_launch_slots(theirs.as_raw_fd())?, StoreControl::Stdin),
         (
             above_launch_slots(theirs.as_raw_fd())?,
             StoreControl::Stdout,
         ),
-        (above_launch_slots(null.as_raw_fd())?, StoreControl::Stderr),
+        (
+            above_launch_slots(stderr_write.as_raw_fd())?,
+            StoreControl::Stderr,
+        ),
         (above_launch_slots(store.as_raw_fd())?, StoreControl::Store),
         (
             above_launch_slots(scratch.as_raw_fd())?,
@@ -303,6 +306,7 @@ pub(super) fn spawn_store_control(
         })
         .transpose()?;
     let prepared = prepare(&command, FdTable::program(slots)?)?;
+    drop(stderr_write);
     let endpoint = Conn::new(poll, ours)?;
     let group = cgroup_root
         .map(|root| cgroup::Group::create(root, &launch.child()))
@@ -330,7 +334,7 @@ pub(super) fn spawn_store_control(
                 cgroup: group,
                 places: None,
                 telemetry: None,
-                stderr: None,
+                stderr: Some(stderr_tail),
             },
         )),
         Err(error) => {
@@ -406,6 +410,7 @@ pub(super) fn spawn_child(
             if matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..)) =>
         {
             return spawn_packed_inspection(
+                poll,
                 cgroup_root,
                 workdir.as_fd(),
                 launch,
@@ -842,7 +847,15 @@ fn prepare_export(scratch: &Path, export: &str) -> io::Result<PathBuf> {
 }
 
 /// Run a Packed Place's grant-free Describe or Preview in a one-shot helper.
+#[cfg_attr(
+    test,
+    expect(
+        clippy::too_many_arguments,
+        reason = "packed inspection launch context"
+    )
+)]
 fn spawn_packed_inspection(
+    poll: &Readiness,
     cgroup_root: Option<&Path>,
     workdir: BorrowedFd<'_>,
     launch: &Launch,
@@ -875,18 +888,29 @@ fn spawn_packed_inspection(
         .arg(n_place.to_string());
     let out = tempfile::tempfile()?;
     #[cfg(test)]
-    let stderr = stderr.unwrap_or(&null);
+    let stderr_override = stderr;
     #[cfg(not(test))]
-    let stderr = &null;
+    let stderr_override: Option<&File> = None;
+    let (stderr_tail, stderr_write) = if stderr_override.is_some() {
+        (None, None)
+    } else {
+        let (tail, write) = super::stderr_tail::StderrTail::pipe(poll)?;
+        (Some(tail), Some(write))
+    };
+    let stderr_fd = match &stderr_write {
+        Some(write) => write.as_raw_fd(),
+        None => stderr_override.unwrap_or(&null).as_raw_fd(),
+    };
     let slots = vec![
         (
             above_launch_slots(input.as_ref().unwrap_or(&null).as_raw_fd())?,
             Stdio::Stdin,
         ),
         (above_launch_slots(out.as_raw_fd())?, Stdio::Stdout),
-        (above_launch_slots(stderr.as_raw_fd())?, Stdio::Stderr),
+        (above_launch_slots(stderr_fd)?, Stdio::Stderr),
     ];
     let prepared = prepare(&command, FdTable::program(slots)?)?;
+    drop(stderr_write);
     let group = cgroup_root
         .map(|root| cgroup::Group::create(root, &launch.child()))
         .transpose()?;
@@ -909,7 +933,7 @@ fn spawn_packed_inspection(
                 cgroup: group,
                 places: None,
                 telemetry: None,
-                stderr: None,
+                stderr: stderr_tail,
             },
         )),
         Err(error) => {

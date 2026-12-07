@@ -318,6 +318,7 @@ impl ChildSupervisor {
                 self.watch_places(&child, stream)?;
             }
             if let Some(tail) = &mut prepared.stderr
+                && tail.token().is_none_or(|t| !self.tokens.contains_key(&t))
                 && let Some(token) = tail.arm()?
             {
                 self.tokens

@@ -225,16 +225,23 @@ fn switch(install: &Path, work: &Path) {
             admitted: None,
         };
         let group = fs::File::open(work.join("app")).unwrap();
+        let stderr = null().unwrap();
         ContainedWorker::scope(|runtime| {
             order(
                 &mut host,
                 runtime,
                 Order::Start(Box::new(start)),
-                &[control.as_raw_fd(), front.as_raw_fd(), group.as_raw_fd()],
+                &[
+                    control.as_raw_fd(),
+                    front.as_raw_fd(),
+                    group.as_raw_fd(),
+                    stderr.as_raw_fd(),
+                ],
             );
             drop(control);
             drop(front);
             drop(group);
+            drop(stderr);
             assert_eq!(notice(&mut launcher), Notice::Started(child.clone()));
             let HostReply::Opened(ready) = reply(&mut head) else {
                 panic!("the starter did not open its Store");

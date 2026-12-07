@@ -25,7 +25,7 @@ def order():
 def tell(body):
     orders.sendall(struct.pack("<I", len(body)) + body)
 tag, body, fds = order()
-assert tag == 1 and len(fds) == 4 and child[:-12] in body
+assert tag == 1 and len(fds) == 5 and child[:-12] in body
 tell(struct.pack("<I", 1) + child)
 life = socket.socket(fileno=fds[0])
 life.sendall(open("opened", "rb").read())
@@ -58,7 +58,7 @@ tag, body, _ = order()
 assert tag == 2 and body[4:] == child and quiet()
 tell(struct.pack("<I", 3) + child + struct.pack("<Ii", 0, 0))
 tag, body, fds = order()
-assert tag == 1 and len(fds) == 4 and child[:-12] in body
+assert tag == 1 and len(fds) == 5 and child[:-12] in body
 assert struct.pack("<I", 32) + bytes([2] * 32) in body
 tell(struct.pack("<I", 1) + child)
 life = socket.socket(fileno=fds[0])
@@ -381,13 +381,14 @@ def seed_exchange(places):
 
 # 1. The group's directory as a right + places.Seed before Started, then a post-Started request.
 tag, body, fds = order()
-assert tag == 1 and len(fds) == 5, (tag, len(fds))
-assert is_group(fds[2]) and is_group(fds[4])
+assert tag == 1 and len(fds) == 6, (tag, len(fds))
+assert is_group(fds[2]) and is_group(fds[5])
 os.close(fds[2])
-os.close(fds[4])
+os.close(fds[3])
+os.close(fds[5])
 life = socket.socket(fileno=fds[0])
 front = socket.socket(fileno=fds[1])
-places = socket.socket(fileno=fds[3])
+places = socket.socket(fileno=fds[4])
 reply0 = seed_exchange(places)
 assert reply0 == b"\x00seed-before-started", reply0
 tell(struct.pack("<I", 1) + child1)
@@ -403,13 +404,13 @@ places.close()
 
 # 2. The same group's directory + Refused before Started (teardown of pre-watched places).
 tag, body, fds = order()
-assert tag == 1 and len(fds) == 5, (tag, len(fds))
-assert is_group(fds[2]) and is_group(fds[4])
-places2 = socket.socket(fileno=fds[3])
+assert tag == 1 and len(fds) == 6, (tag, len(fds))
+assert is_group(fds[2]) and is_group(fds[5])
+places2 = socket.socket(fileno=fds[4])
 places2.sendall(struct.pack("<Q", 1) + b"\x04")
 why = b"seed start refused"
 tell(struct.pack("<I", 2) + child2 + struct.pack("<I", len(why)) + why)
-for raw in fds[:3] + fds[4:]:
+for raw in fds[:4] + fds[5:]:
     os.close(raw)
 places2.close()
 "#;
@@ -607,8 +608,8 @@ def order():
 def tell(body):
     orders.sendall(struct.pack("<I", len(body)) + body)
 tag, body, fds = order()
-assert tag == 1 and len(fds) == 5 and child[:-12] in body, (tag, len(fds))
-assert open(os.path.join("/dev/fd", str(fds[3]), "web/index.html"), "rb").read() == b"<h1>held</h1>"
+assert tag == 1 and len(fds) == 6 and child[:-12] in body, (tag, len(fds))
+assert open(os.path.join("/dev/fd", str(fds[4]), "web/index.html"), "rb").read() == b"<h1>held</h1>"
 open("ordered", "wb").close()
 while not os.path.exists("go"):
     time.sleep(0.01)
@@ -829,4 +830,121 @@ fn a_workspace_widen_never_passes_the_class_line_memory() {
     workspace.repay(8192);
     assert_eq!(workspace.lend(8193), Err(8192));
     assert_eq!(workspace.lend(8192), Ok(memory));
+}
+
+const STDERR_PACK_HOST: &str = r#"#!/usr/bin/env python3
+import os, socket, struct
+orders = socket.socket(fileno=3)
+def order():
+    head, fds, _, _ = socket.recv_fds(orders, 4, 8)
+    size = struct.unpack("<I", head)[0]
+    body = b""
+    while len(body) < size:
+        body += orders.recv(size - len(body))
+    return struct.unpack("<I", body[:4])[0], body, fds
+def tell(body):
+    orders.sendall(struct.pack("<I", len(body)) + body)
+def close_all(fds):
+    for fd in fds:
+        os.close(fd)
+
+# 1. Start-time non-zero exit after writing a refusal line.
+c1 = open("c1", "rb").read()
+tag, _, fds = order()
+assert tag == 1 and len(fds) == 5
+os.write(fds[3], b"place: missing: streamed object link\n")
+close_all(fds)
+tell(struct.pack("<I", 1) + c1)
+tell(struct.pack("<I", 3) + c1 + struct.pack("<Ii", 0, 1))
+
+# 2. >64 KiB written before Started is drained while starting and capped to its tail.
+c2 = open("c2", "rb").read()
+tag, _, fds = order()
+assert tag == 1 and len(fds) == 5
+payload = b"DROPPED_PREFIX\n" + b"x" * 70000 + b"\nTAIL_MARKER\n"
+view = memoryview(payload)
+while view:
+    view = view[os.write(fds[3], view):]
+close_all(fds)
+tell(struct.pack("<I", 1) + c2)
+tell(struct.pack("<I", 3) + c2 + struct.pack("<Ii", 0, 1))
+
+# 3. Startup refusal before Started logs what was written to stderr.
+c3 = open("c3", "rb").read()
+tag, _, fds = order()
+assert tag == 1 and len(fds) == 5
+os.write(fds[3], b"grant open refused\n")
+close_all(fds)
+why = b"grants: Startup"
+tell(struct.pack("<I", 2) + c3 + struct.pack("<I", len(why)) + why)
+
+# 4. Clean exit logs nothing.
+c4 = open("c4", "rb").read()
+tag, _, fds = order()
+assert tag == 1 and len(fds) == 5
+os.write(fds[3], b"ignored clean stderr\n")
+close_all(fds)
+tell(struct.pack("<I", 1) + c4)
+tell(struct.pack("<I", 3) + c4 + struct.pack("<Ii", 0, 0))
+order()
+"#;
+
+/// A packed child's stderr pipe is drained while starting and running, and its bounded tail is
+/// logged when it ends in failure or is refused at startup, and omitted on a clean exit.
+#[test]
+fn packed_child_stderr_reaches_the_launcher_log_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = super::private_dir(dir.path().join("state")).unwrap();
+    let launcher =
+        Launcher::new(&state, Leader, || Ok(Modules(images(dir.path(), &[SLEEP])))).unwrap();
+    let mut rig = Rig { dir, launcher };
+    let work = rig.work();
+    rig.bind();
+    for (name, generation) in [("c1", 1), ("c2", 2), ("c3", 3), ("c4", 4)] {
+        fs::write(work.join(name), serving(generation).encode()).unwrap();
+    }
+    let host = work.join("stderr-pack-host");
+    fs::write(&host, STDERR_PACK_HOST).unwrap();
+    fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).unwrap();
+    rig.launcher.supervise_pack_host(host, work);
+
+    rig.ask(launch(0, Mode::Serving(1, serve(0, None))));
+    rig.until(|e| ended(e, &serving(1)));
+    assert_eq!(rig.launcher.supervisor.logged_stderr.len(), 1);
+    assert!(
+        rig.launcher.supervisor.logged_stderr[0]
+            .contains("ended (Code(1)): place: missing: streamed object link"),
+        "{:?}",
+        rig.launcher.supervisor.logged_stderr
+    );
+
+    rig.ask(launch(0, Mode::Serving(2, serve(0, None))));
+    rig.until(|e| ended(e, &serving(2)));
+    assert_eq!(rig.launcher.supervisor.logged_stderr.len(), 2);
+    let tail = &rig.launcher.supervisor.logged_stderr[1];
+    assert!(
+        tail.contains("TAIL_MARKER") && !tail.contains("DROPPED_PREFIX"),
+        "{tail}"
+    );
+
+    rig.ask(launch(0, Mode::Serving(3, serve(0, None))));
+    rig.until(|e| {
+        e.iter()
+            .any(|ev| matches!(ev, Event::Refused(c, _) if *c == serving(3)))
+    });
+    assert_eq!(rig.launcher.supervisor.logged_stderr.len(), 3);
+    assert!(
+        rig.launcher.supervisor.logged_stderr[2].contains("grant open refused"),
+        "{:?}",
+        rig.launcher.supervisor.logged_stderr
+    );
+
+    rig.ask(launch(0, Mode::Serving(4, serve(0, None))));
+    rig.until(|e| ended(e, &serving(4)));
+    assert_eq!(
+        rig.launcher.supervisor.logged_stderr.len(),
+        3,
+        "clean exit must not log stderr: {:?}",
+        rig.launcher.supervisor.logged_stderr
+    );
 }

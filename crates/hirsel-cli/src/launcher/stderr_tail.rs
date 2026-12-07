@@ -1,5 +1,5 @@
-//! The bounded tail of a dedicated child's standard error. A child that ends
-//! in failure has its last lines in the launcher's log, so a startup refusal
+//! The bounded tail of a child's standard error. A child that ends in
+//! failure has its last lines in the launcher's log, so a startup refusal
 //! reaches the operator rather than only its exit status.
 use super::ready::{NONE, READ, Readiness, Watch};
 use std::fs::File;
