@@ -39,7 +39,11 @@ pub(super) fn entry_bindings(
                 parameter.name
             ));
         }
-        if grant.kind != GrantKind::Args && !grant.values.is_empty() {
+        // A Hub receives its Places from the host. The approved class still needs
+        // its Serve parameter's name and slot when the recipe supplies no values.
+        if grant.kind == GrantKind::Places
+            || (grant.kind != GrantKind::Args && !grant.values.is_empty())
+        {
             bindings.push(EntryBinding {
                 kind: grant.kind,
                 slot: grant.ordinal,
@@ -309,4 +313,48 @@ pub(super) fn refuse_ungranted(
     }
     lines.push("Declare grants in hirsel.hcfg [program]. If the package declares no program grants, use --dir or --grant for grants available on the command line.".into());
     Err(NativeStop::Entry(lines.join("\n")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fixtures::admission::Fixture;
+
+    #[test]
+    fn host_places_keep_their_serve_slots_without_recipe_values() {
+        let mut fixture = Fixture::new("serve");
+        let fields = [
+            (GrantKind::Args, "core@1/core/Args", "args"),
+            (GrantKind::Places, "core@1/places/Places", "items"),
+            (GrantKind::Env, "core@1/core/Env", "env"),
+            (GrantKind::Places, "core@1/places/Places", "sessions"),
+        ];
+        fixture.recipe.launch.grants = fields
+            .iter()
+            .enumerate()
+            .map(|(slot, &(kind, _, _))| GrantBinding {
+                ordinal: slot as u32,
+                kind,
+                values: Vec::new(),
+                archive: None,
+                policy: None,
+            })
+            .collect();
+        let parameters = fields.map(|(_, ty, name)| EntryParameter {
+            ty: ty.into(),
+            name: name.into(),
+        });
+        let bindings = entry_bindings(&fixture.recipe, &parameters).unwrap();
+        let named_slots: Vec<_> = bindings
+            .iter()
+            .map(|b| (b.kind, b.slot, b.param.as_str(), b.values.as_slice()))
+            .collect();
+        assert_eq!(
+            named_slots,
+            [
+                (GrantKind::Places, 1, "items", [].as_slice()),
+                (GrantKind::Places, 3, "sessions", [].as_slice()),
+            ]
+        );
+    }
 }
