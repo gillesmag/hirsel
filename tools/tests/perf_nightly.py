@@ -11,6 +11,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -296,9 +297,7 @@ class Box:
         self.leased = []
         self.lines = []
         self.clock = 0.0
-        self.probe = lambda: IDLE
-
-    def sealing_lease(self, plan, destination, plan_hash):
+    def sealing_lease(self, plan, destination, plan_hash, **options):
         """A lease that measures and restores: the acquisition and restoration receipts of one window."""
         self.leased.append(plan)
         destination.mkdir()
@@ -309,6 +308,7 @@ class Box:
         (destination / "restoration.json").write_bytes(wire.canonical(
             {"lease": sealed["lease"], "host": HOST, "restored_at": sealed["restored_at"], "released": True,
              "worker_id": IDLE["worker_id"]}))
+        return IDLE | {"ready_at": self.clock}
 
     def say(self, line):
         self.lines.append(line)
@@ -318,7 +318,7 @@ class Box:
 
     def run(self, lease=None, last_start=10_000.0, environments=frozenset({E1})):
         result = lease_tool.windows(self.evidence, self.plans, last_start, environments,
-                                    lease=lease or self.sealing_lease, probe=lambda: self.probe(), say=self.say,
+                                    lease=lease or self.sealing_lease, say=self.say,
                                     now=lambda: self.clock, sleep=self.sleep)
         written = json.loads((self.evidence / "acquired.json").read_text())
         return result, written
@@ -332,32 +332,15 @@ class BoxLoopTest(unittest.TestCase):
         self.assertEqual((result["outcome"], result["sealed"], len(box.leased)), ("stale-admission", [1], 1))
         self.assertEqual(written, result)
 
-    def test_r6_a_busy_box_is_never_leased_and_the_night_defers(self):
-        # Bug: an unattended run drains an executor that is running an action, or measures under load.
+    def test_r7_a_box_lock_held_by_another_run_is_retried_with_the_same_plan(self):
         box = Box(self)
-        box.probe = lambda: IDLE | {"running_actions": 3}
-        result, written = box.run(last_start=600.0)
-        self.assertEqual((written["outcome"], written["sealed"], box.leased), ("deferred-capacity", [], []))
-
-    def test_r7_a_box_busy_after_the_lease_check_is_leased_again_with_the_same_plan(self):
-        # Bug (5319 window 3): one busy moment ends the night, or the retry dies on mkdir of the first
-        # attempt's directory. The first attempt is the real lease, deferred at its second idle check.
-        box = Box(self)
-        loads = iter([0.2, 2.0])
         attempts = []
 
-        def lease(plan, destination, plan_hash):
+        def lease(plan, destination, plan_hash, **options):
             attempts.append(plan)
-            if len(attempts) > 1:
-                return box.sealing_lease(plan, destination, plan_hash)
-            owner = {"pid": IDLE["pid"], "id": IDLE["worker_id"]}
-            with mock.patch.multiple(lease_tool, mainpid=lambda: (owner["pid"], owner["id"]),
-                                     verify=lambda *_, **__: IDLE, load1=lambda: next(loads),
-                                     call=lambda *_, **__: "{}"), \
-                    mock.patch.dict(os.environ, {"HIRSEL_I9_LOCK": str(box.root / "box.lock")}), \
-                    redirect_stdout(io.StringIO()):
-                (box.root / "box.lock").touch()
-                return lease_tool.lease_pair(plan, destination, plan_hash)
+            if len(attempts) == 1:
+                raise lease_tool.LeaseBusy("another run holds the lock")
+            return box.sealing_lease(plan, destination, plan_hash, **options)
 
         result, written = box.run(lease=lease)
         self.assertEqual((written["outcome"], written["sealed"]), ("complete", [1, 2, 3, 4, 5]))
@@ -378,6 +361,131 @@ class BoxLoopTest(unittest.TestCase):
         result, written = box.run()
         self.assertEqual((written["outcome"], written["reason"], written["sealed"], len(box.leased)),
                          ("infrastructure", "controller session lost", [1], 1))
+
+
+class WorkerDrainTest(unittest.TestCase):
+    def setUp(self):
+        self.box = Box(self, plans=1)
+        self.destination = self.box.root / "pair"
+        self.marker = self.destination / "lease-owned.json"
+        lock = self.box.root / "box.lock"
+        lock.touch()
+        self.owner = {"id": IDLE["worker_id"], "pid": IDLE["pid"]}
+        self.drained = False
+        self.armed = False
+        self.actions = 2
+        self.load = 2
+        self.events = []
+        self.measurement_error = None
+        self.enterContext(mock.patch.dict(os.environ, {
+            "HIRSEL_I9_LOCK": str(lock), "HIRSEL_I9_SCHEDULER_ADDRESS": "192.0.2.9"}))
+        self.enterContext(mock.patch.multiple(
+            lease_tool, mainpid=lambda: (self.owner["pid"], self.owner["id"]),
+            find_worker=self.worker, call=self.call, set_drain=self.set_drain, load1=lambda: self.load))
+        self.enterContext(mock.patch.object(lease_tool.subprocess, "run", self.run_command))
+        self.enterContext(mock.patch.object(lease_tool.time, "monotonic", lambda: self.box.clock))
+        self.enterContext(redirect_stdout(io.StringIO()))
+        for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+
+    def worker(self):
+        return {"id": self.owner["id"], "is_paused": False, "is_draining": self.drained,
+                "running_actions": self.actions}
+
+    def call(self, *args, **options):
+        if args[:3] == ("sudo", "-n", "systemd-run"):
+            self.assertIn("--property=Restart=on-failure", args)
+            self.armed = True
+        elif args[:4] == ("sudo", "-n", "systemctl", "stop"):
+            if not args[4].endswith(".timer"):
+                self.events.append("stop measurement")
+        else:
+            self.assertIn("--preflight", args)
+            self.events.append("preflight")
+        return ""
+
+    def set_drain(self, worker, *, drained):
+        self.assertEqual(worker, self.owner["id"])
+        self.assertTrue(self.armed and self.marker.exists())
+        self.drained = drained
+        self.events.append("drain" if drained else "resume")
+
+    def run_command(self, command, **options):
+        if command[:2] == ["systemctl", "is-active"]:
+            return subprocess.CompletedProcess(command, 3, stdout="inactive\n")
+        self.assertTrue(self.drained)
+        self.assertEqual(self.actions, 0)
+        self.assertLess(self.load, 1)
+        self.events.append("measure")
+        if self.measurement_error is not None:
+            raise self.measurement_error
+
+    def pair(self, *, last_start=900, sleep=None):
+        return lease_tool.lease_pair(self.box.plans[0], self.destination, last_start=last_start,
+                                     say=self.box.say, now=lambda: self.box.clock, sleep=sleep or self.box.sleep)
+
+    def settle(self, seconds):
+        self.box.sleep(seconds)
+        self.actions = 0
+        if self.box.clock >= 2 * lease_tool.POLL_SECONDS:
+            self.load = 0.8
+
+    def test_busy_worker_drains_before_measuring_and_resumes_afterward(self):
+        state = self.pair(sleep=self.settle)
+        self.assertEqual((state["running_actions"], state["load1"]), (0, 0.8))
+        self.assertEqual(self.box.clock, 2 * lease_tool.POLL_SECONDS)
+        self.assertEqual(self.events, ["preflight", "drain", "measure", "resume"])
+        self.assertFalse(self.marker.exists())
+        self.assertTrue((self.destination / "restoration.json").exists())
+
+    def test_r6_drain_timeout_resumes_worker_without_measuring(self):
+        with self.assertRaises(lease_tool.CapacityDeferred):
+            self.pair()
+        self.assertEqual(self.box.clock, lease_tool.DRAIN_SECONDS)
+        self.assertEqual(self.events, ["preflight", "drain", "resume"])
+        self.assertFalse(self.destination.exists())
+
+    def test_last_start_during_drain_resumes_worker_without_measuring(self):
+        with self.assertRaises(lease_tool.CapacityDeferred):
+            self.pair(last_start=45, sleep=self.settle)
+        self.assertEqual(self.box.clock, 45)
+        self.assertEqual(self.events, ["preflight", "drain", "resume"])
+
+    def test_measurement_error_resumes_worker(self):
+        self.measurement_error = subprocess.CalledProcessError(1, ["systemd-run"])
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.pair(sleep=self.settle)
+        self.assertEqual(self.events[-2:], ["measure", "resume"])
+        self.assertFalse(self.marker.exists())
+
+    def test_ambiguous_drain_response_resumes_worker_without_measuring(self):
+        def drain(worker, *, drained):
+            self.set_drain(worker, drained=drained)
+            if drained:
+                raise subprocess.TimeoutExpired(["curl"], 7)
+
+        with mock.patch.object(lease_tool, "set_drain", drain):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.pair()
+        self.assertEqual(self.events, ["preflight", "drain", "resume"])
+        self.assertFalse(self.marker.exists())
+
+    def test_measurement_timeout_resumes_worker(self):
+        self.measurement_error = subprocess.TimeoutExpired(["systemd-run"], 970)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.pair(sleep=self.settle)
+        self.assertEqual(self.events[-2:], ["measure", "resume"])
+        self.assertFalse(self.marker.exists())
+
+    def test_watchdog_stops_measurement_before_resuming_after_a_crash(self):
+        self.destination.mkdir()
+        self.marker.write_bytes(wire.canonical({"id": str(uuid4()), "owner": self.owner, "deadline": 1200}))
+        self.armed = self.drained = True
+        with mock.patch.object(lease_tool.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 0, stdout="active\n")):
+            lease_tool.restore(self.marker)
+        self.assertEqual(self.events, ["stop measurement", "resume"])
+        self.assertFalse(self.marker.exists())
 
 
 class Executor:

@@ -224,14 +224,20 @@ next BASE and nothing is compared. Five plans alternate AB and BA order and
 use the `kiln-language` CPU 4 reservation from `STATE/deployment.json`.
 
 The planner stages the tools and plans on the box over ssh, preflights every
-plan there, and runs `tools/perf-i9-lease windows`. That verb leases one idle
-window per plan: it waits for no running actions and load1 below 1, retries
-a deferred window with the same plan, and stops at the last start time with
-`deferred-capacity`. Each window seals its acquisition and restoration
-receipts. A later window on another boot or environment stops the night as
-`infrastructure`. The planner fetches the sealed pairs and records the
-night. A night that cannot be recorded as measured is still recorded with
-its outcome and reason.
+plan there, and runs `tools/perf-i9-lease windows`. Each window takes the
+shared box lock, checks the local executor registration, and asks NativeLink
+to stop assigning new actions to that worker. Running actions finish.
+Measurement starts only at zero actions and load1 below 1. The drain wait
+ends after ten minutes or at the last start time, whichever comes first.
+The worker resumes dispatch between windows and on errors or timeouts. A
+host-local systemd watchdog armed before the drain restores dispatch if the
+lease process dies. Drain and measurement share the existing 20-minute
+lease budget.
+
+Each window seals its acquisition and restoration receipts. A later window
+on another boot or environment stops the night as `infrastructure`. The
+planner fetches the sealed pairs and records the night, including the outcome
+and reason for a night that cannot be recorded as measured.
 
 Frames is 12 rows here and nowhere else. A row joins the nightly set only
 through three A/A windows: `tools/perf-nightly qualify STATE --rows PREFIX`

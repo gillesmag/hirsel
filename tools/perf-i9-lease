@@ -27,8 +27,8 @@ UNIT = "kiln-executor.service"
 TLS = Path("/etc/kiln-executor/tls")
 ACQUISITION_SECONDS = 1030
 WATCHDOG_SECONDS = 1100
+DRAIN_SECONDS = 600
 POLL_SECONDS = 30
-PROBE_ERRORS = 10
 # The watchdog's restoration unit, which runs in a fresh process and so scans the executor's lifetime again.
 RESTORE_SECONDS = 85
 # The one scan of an executor process's lifetime: 8.9 s for a 3-day process (2.47M entries) at load1 17 on
@@ -147,23 +147,25 @@ def restore(marker):
         pair = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True, timeout=5)
         if pair.stdout.strip() not in ("inactive", "failed"):
             call("sudo", "-n", "systemctl", "stop", unit, timeout=22)
-        pid, worker_id = mainpid()
-        if {"pid": pid, "id": worker_id} != owner:
-            raise ValueError("executor changed before restoration")
-        try:
-            set_drain(worker_id, drained=False)
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            print(f"Restore response was ambiguous: {error}", file=sys.stderr, flush=True)
+        worker = find_worker()
+        if worker["id"] == owner["id"] and worker["is_draining"]:
+            try:
+                set_drain(owner["id"], drained=False)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                print(f"Restore response was ambiguous: {error}", file=sys.stderr, flush=True)
+            worker = find_worker()
+        wire.require(worker["id"] != owner["id"] or worker["is_draining"] is False,
+                     "scheduler still reports our registration as draining")
+        # Dispatch is safe even if a changed executor or late restoration makes the pair invalid.
+        marker.unlink()
+        call("sudo", "-n", "systemctl", "stop", f"{unit}-restore.timer", timeout=22)
         worker = verify(owner, drained=False)
         wire.require(time.monotonic() <= lease["deadline"], "executor restored after the 20-minute lease")
         atomic_write_json(marker.parent / "restoration.json", {
             "lease": lease["id"], "host": i9_host(), "restored_at": utc_now(), "released": True,
             "worker_id": worker["id"],
         })
-        marker.unlink()
         print(f"Executor active and connected, undrained registration {worker['id']}", flush=True)
-        # A loaded watchdog timer would make the next lease's systemd-run of the same unit name fail.
-        call("sudo", "-n", "systemctl", "stop", f"{unit}-restore.timer", timeout=22)
 
 def load1():
     return float(Path("/proc/loadavg").read_text().split()[0])
@@ -173,16 +175,31 @@ class CapacityDeferred(ValueError):
     pass
 
 
-def idle(worker):
-    if type(worker["running_actions"]) is not int or worker["running_actions"] != 0 or load1() >= 1:
-        raise CapacityDeferred("executor has actions or host load1 is at least 1")
+class LeaseBusy(BlockingIOError):
+    pass
+
+
+def wait_for_idle(owner, last_start, drain_deadline, *, say, now, sleep):
+    while now() < last_start and time.monotonic() < drain_deadline:
+        worker = verify(owner, drained=True)
+        load = load1()
+        actions = worker["running_actions"]
+        wire.require(type(actions) is int and actions >= 0, "invalid executor action count")
+        _say(say, f"draining {worker['id']}: running_actions={actions} load1={load}")
+        if actions == 0 and load < 1 and now() < last_start and time.monotonic() < drain_deadline:
+            return {"load1": load, "running_actions": actions, "ready_at": now()}
+        remaining = min(last_start - now(), drain_deadline - time.monotonic())
+        if remaining > 0:
+            sleep(min(POLL_SECONDS, remaining))
+    raise CapacityDeferred("executor did not become idle before the drain deadline")
 
 
 def interrupted(signum, _frame):
     raise InterruptedError(f"interrupted by signal {signum}")
 
 
-def lease_pair(plan, destination, expected_plan=None):
+def lease_pair(plan, destination, expected_plan=None, *, last_start=float("inf"),
+               say=print, now=time.time, sleep=time.sleep):
     lock_path = Path(os.environ.get("HIRSEL_I9_LOCK", ""))
     wire.require(lock_path.is_absolute(), "HIRSEL_I9_LOCK must point to the existing shared box lock")
     host_env = f"--setenv=HIRSEL_I9_HOST={i9_host()}"
@@ -194,17 +211,22 @@ def lease_pair(plan, destination, expected_plan=None):
     lease = wire.uuid(request["lease"], "pair lease")
     unit = measure_unit(lease)
     with lock_path.open("r+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        pid, worker_id = mainpid()
-        owner = {"pid": pid, "id": worker_id}
-        idle(verify(owner, drained=False))
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise LeaseBusy("another run holds the i9 box lock") from error
         destination.mkdir()
         try:
             acquisition = destination / "acquisition"
             marker = destination / "lease-owned.json"
             print(call(sys.executable, ACQUIRE, "pair", plan, acquisition, "--preflight",
                        "--plan-sha256", plan_hash).strip(), flush=True)
-            idle(verify(owner, drained=False))
+            pid, worker_id = mainpid()
+            owner = {"pid": pid, "id": worker_id}
+            verify(owner, drained=False)
+            if now() >= last_start:
+                raise CapacityDeferred("last lease start passed during preflight")
+            _say(say, f"requesting drain for {worker_id}")
             started = time.monotonic()
             started_at = utc_now()
             # The watchdog retries restoration if the caller or its SSH session disappears.
@@ -212,14 +234,17 @@ def lease_pair(plan, destination, expected_plan=None):
             call("sudo", "-n", "systemd-run", "--quiet", f"--unit={unit}-restore",
                  f"--on-active={WATCHDOG_SECONDS}s", "--timer-property=AccuracySec=1s",
                  f"--property=RuntimeMaxSec={RESTORE_SECONDS}s", f"--uid={os.getuid()}",
+                 "--property=Restart=on-failure", "--property=RestartSec=5s", "--property=StartLimitIntervalSec=0",
                  f"--setenv=HIRSEL_I9_SCHEDULER_ADDRESS={scheduler_address()}", host_env,
                  "--working-directory=" + str(ROOT), sys.executable, str(Path(__file__)), "--restore-owned", marker)
             for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
                 signal.signal(sig, interrupted)
             try:
                 atomic_write_json(marker, {"owner": owner, "id": lease, "deadline": started + LEASE_SECONDS})
+                if now() >= last_start:
+                    raise CapacityDeferred("last lease start passed while arming restoration")
                 set_drain(worker_id, drained=True)
-                idle(verify(owner, drained=True))
+                state = wait_for_idle(owner, last_start, started + DRAIN_SECONDS, say=say, now=now, sleep=sleep)
                 remaining = ACQUISITION_SECONDS - int(time.monotonic() - started)
                 if remaining <= 0:
                     raise TimeoutError("lease expired before measurement")
@@ -251,8 +276,9 @@ def lease_pair(plan, destination, expected_plan=None):
                 print(f"Lease including restoration took {elapsed:.3f}s", flush=True)
                 if elapsed > LEASE_SECONDS:
                     raise TimeoutError("lease exceeded 20 minutes")
+            return state
         except CapacityDeferred:
-            # Restored, or never drained: the same plan is leased again into a fresh directory.
+            # Preserve the log, but leave no partial acquisition when capacity was unavailable.
             shutil.rmtree(destination)
             raise
 
@@ -291,51 +317,31 @@ def _say(say, line):
         raise Stop("infrastructure", "controller session lost") from None
 
 
-def _idle_box(n, *, probe, say, now, sleep, last_start):
-    errors = 0
-    while True:
-        if now() > last_start:
-            raise Stop("deferred-capacity", f"window {n}: no idle box before the last lease start")
-        try:
-            state = probe()
-        except (KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
-            errors += 1
-            _say(say, f"window {n}: probe failed ({errors} in a row): {' '.join(str(error).split())}")
-            if errors == PROBE_ERRORS:
-                raise Stop("infrastructure", f"{PROBE_ERRORS} probe errors in a row: {error}") from None
-        else:
-            errors = 0
-            _say(say, f"window {n}: running_actions={state['running_actions']} load1={state['load1']} "
-                      f"draining={state['draining']}")
-            if type(state["running_actions"]) is int and state["running_actions"] == 0 and state["load1"] < 1 \
-                    and state["draining"] is False:
-                return state
-        sleep(POLL_SECONDS)
-
-
-def _window(n, plan, plan_hash, destination, *, lease, say, now, sleep, last_start, probe):
+def _window(n, plan, plan_hash, destination, *, lease, say, now, sleep, last_start):
     begun = now()
     attempts = 0
-    while True:
-        state = _idle_box(n, probe=probe, say=say, now=now, sleep=sleep, last_start=last_start)
+    while now() < last_start:
         attempts += 1
         _say(say, f"window {n}: lease attempt {attempts}")
-        leased_at = now()
         try:
-            lease(plan, destination, plan_hash)
-        except (CapacityDeferred, BlockingIOError):
-            # The box got busy after the probe, or another holder has the lock: wait again, same plan.
-            sleep(POLL_SECONDS)
+            state = lease(plan, destination, plan_hash, last_start=last_start, now=now, sleep=sleep)
+        except LeaseBusy:
+            sleep(min(POLL_SECONDS, max(0, last_start - now())))
             continue
+        except CapacityDeferred as error:
+            raise Stop("deferred-capacity", f"window {n}: {error}") from None
+        except Stop:
+            raise
         except (TimeoutError, subprocess.TimeoutExpired) as error:
             raise Stop("timeout", f"window {n}: {error}") from None
         except Exception as error:
             raise Stop("infrastructure", f"window {n}: {error}") from None
-        return {"window": n, "attempts": attempts, "waited_s": int(leased_at - begun),
+        return {"window": n, "attempts": attempts, "waited_s": int(state["ready_at"] - begun),
                 "load1": state["load1"], "running_actions": state["running_actions"]}
+    raise Stop("deferred-capacity", f"window {n}: no idle box before the last lease start")
 
 
-def windows(evidence, plans, last_start, environments, *, lease, probe, say, now, sleep):
+def windows(evidence, plans, last_start, environments, *, lease, say, now, sleep):
     """Leases each plan in turn on an idle box and seals its pair into EVIDENCE/<n>/pair.json.
 
     Writes EVIDENCE/acquired.json on every exit path and returns its document. Holds no ledger."""
@@ -347,7 +353,7 @@ def windows(evidence, plans, last_start, environments, *, lease, probe, say, now
         for n, (plan, plan_hash) in enumerate(zip(plans, hashes), 1):
             window = evidence / str(n)
             acquired["waits"].append(_window(n, plan, plan_hash, window, lease=lease, say=say, now=now,
-                                             sleep=sleep, last_start=last_start, probe=probe))
+                                             sleep=sleep, last_start=last_start))
             try:
                 seal_pair(window / "acquisition/acquisition.json", window / "restoration.json",
                           window / "pair.json")
@@ -377,7 +383,7 @@ def windows(evidence, plans, last_start, environments, *, lease, probe, say, now
 
 def logged_lease(evidence):
     """lease_pair with its own and its children's output in EVIDENCE/lease-<n>.log, never on stdout."""
-    def lease(plan, destination, plan_hash):
+    def lease(plan, destination, plan_hash, **options):
         with (evidence / f"lease-{destination.name}.log").open("ab") as log:
             sys.stdout.flush()
             sys.stderr.flush()
@@ -385,7 +391,8 @@ def logged_lease(evidence):
             os.dup2(log.fileno(), 1)
             os.dup2(log.fileno(), 2)
             try:
-                lease_pair(plan, destination, plan_hash)
+                return lease_pair(plan, destination, plan_hash,
+                                  say=lambda line: os.write(saved[0], (line + "\n").encode()), **options)
             except BaseException as error:
                 print(f"perf-i9-lease: {error}", file=sys.stderr, flush=True)
                 raise
@@ -435,7 +442,7 @@ def main():
         for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, stopped)
         windows(evidence, [plan.resolve() for plan in args.plans], last_start, set(args.environment),
-                lease=logged_lease(evidence), probe=probe, say=say, now=time.time, sleep=time.sleep)
+                lease=logged_lease(evidence), say=say, now=time.time, sleep=time.sleep)
         return
     args = parser.parse_args()
     host = i9_host()
