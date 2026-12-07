@@ -1494,16 +1494,19 @@ fn fleet_consumes_the_hubs_class_removal_after_restart(
     let RemovedChild(
         gone,
         _,
-    ) = result.unwrap(runner.place_registry_remove(mut hub, 0, tag, b"same-key")) else {
+    ) = result
+        .unwrap(runner.place_registry_remove(
+        mut hub,
+        runner.place_class(0, tag, 0),
+        b"same-key",
+    )) else {
         fail("the Hub did not remove the old class child")
     }
     assert(gone == old)
     let RegistryGone = result
         .unwrap(runner.place_registry_ensure(
         mut hub,
-        0,
-        tag,
-        2,
+        runner.place_class(0, tag, 2),
         b"same-key",
         b"seed",
         None,
@@ -1617,8 +1620,8 @@ fn class_law_hub(clock: Clock, random: Random, seed: Bytes) -> store.Db waits {
             store.put(
                 mut tx,
                 e.0,
-                0u32,
-                runner.ClassRecord(store: e.1, secret: clone(e.2), live: 0),
+                runner.place_class_number(runner.place_class_tag("hub", "repos")),
+                runner.ClassRecord(store: e.1, secret: clone(e.2), live: 0, fence: b""),
             )
         },
     ))
@@ -1638,9 +1641,7 @@ fn class_law_child(
     ) = result
         .unwrap(runner.place_registry_ensure(
         mut hub,
-        0,
-        tag,
-        2,
+        runner.place_class(0, tag, 2),
         b"same-key",
         b"seed",
         None,

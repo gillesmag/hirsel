@@ -754,11 +754,11 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
         end_wake(take wake, migrated, false)
         return Ok(None)
     }
-    if list.len(fields.classes) != 0u64 {
-        if let Error(take problem) = reconcile_place_registry(mut db, random, fields.classes) {
-            let _ = close_store(take db)
-            return Error(Open(Store(take problem)))
-        }
+    // A restored Store's foreign registry ends before serving even when this launch carries
+    // no class (A4d ruling 1); `fields.classes` only decides which records are minted.
+    if let Error(take problem) = reconcile_place_registry(mut db, random, fields.classes) {
+        let _ = close_store(take db)
+        return Error(Open(Store(take problem)))
     }
     let running_grants = match take granting {
         Some(take starting) => {

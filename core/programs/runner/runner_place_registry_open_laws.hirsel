@@ -1,0 +1,378 @@
+// G-96 #9 (9424 §11.3, A4d ruling 1): the accepted writable serving open ends a restored Store's
+// foreign Hub registry whatever classes the launch carries. Both laws restore a Hub Store whose
+// registry another StoreId minted, holding more children than one wipe batch, among them
+// `Pending` and `Failed` fork intents, then serve it with zero approved classes.
+
+fn registry_open_schema(mut d: store.Declare) -> Result[store.Table[u64, u64], store.Error] {
+    let def = store.declare_table(
+        mut d,
+        "registry_open_rows",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
+    store.finish(mut d, take def)
+}
+
+fn registry_open_place(mut r: Registry[(), store.Table[u64, u64]]) -> Result[(), RegisterError] {
+    transact_recovered(mut r, code.describe(snapshot_law_write), 65536u64, DEFAULT_STEPS)
+}
+
+type RegistryOpenOperate: send {
+    cfg: PlaceConfig[(), store.Table[u64, u64], (), ()],
+    stop: Receiver[()],
+    status: Latest[Status],
+    watch: Sender[Receiver[Phase]],
+}
+
+fn registry_open_operate(take job: RegistryOpenOperate) -> Result[Ended, StartError] waits {
+    let RegistryOpenOperate(
+        cfg: take cfg,
+        stop: take stop,
+        status: status,
+        watch: take watch,
+    ) = take job
+    operate(take cfg, take stop, status, Some(take watch))
+}
+
+// Serves `dir` under `fields` through `operate`: answers PlaceOpened with HostStoreAccepted,
+// waits until the Place is Ready, and stops it.
+fn registry_open_serve(
+    d: Dir,
+    dir: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    tel: Telemetry,
+    take fields: ServingFields,
+    activation: u64,
+) -> Result[(), String] waits {
+    let n_place = 1048576u64
+    let (
+        take ctrl_listening,
+        ctrl_addr,
+    ) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
+    let mut ctrl_listener = take ctrl_listening
+    let ctrl_place = result.unwrap(host.connect(n, ctrl_addr, Never))
+    let (take ctrl_host, _) = result.unwrap(host.accept(mut ctrl_listener, Never))
+    let (take op_in_raw, take op_out_raw) = net.split(take ctrl_host)
+    let mut op_in = take op_in_raw
+    let mut op_out = take op_out_raw
+    let (
+        take front_listening,
+        front_addr,
+    ) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
+    let mut front_listener = take front_listening
+    let front_end = result.unwrap(host.connect(n, front_addr, Never))
+    let (take front_host, _) = result.unwrap(host.accept(mut front_listener, Never))
+    let mut serving_fields = take fields
+    serving_fields.n_place = n_place
+    serving_fields.n_place_explicit = true
+    let startup = ServingStartup(
+        front: take front_end,
+        lifecycle: LifecycleStartup(
+            stream: take ctrl_place,
+            scratch: triggers.law_directory(d),
+            read_control: code.describe(read_control),
+        ),
+        fields: take serving_fields,
+    )
+    let mut wire_cfg = wire_defaults(65536u64, std.http_origin.native_origin())
+    wire_cfg.n_pool = 4194304u64
+    let mut sizes = store.default_settings()
+    sizes.limits = Some(store.small_place_limits())
+    let cfg: PlaceConfig[
+        (),
+        store.Table[u64, u64],
+        (),
+        (),
+    ] = PlaceConfig(
+        startup: Some(take startup),
+        backing: disk_backing(dir),
+        sizes: take sizes,
+        selection: Current(activation),
+        place: code.describe(registry_open_place),
+        n_place: n_place,
+        schema: code.describe(registry_open_schema),
+        session: take wire_cfg,
+        max_sessions: 1u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks: tasks,
+        clock: c,
+        random: r,
+        telemetry: tel,
+        stop: Stop(lag_ms: 0u64, grace_ms: 2000u64),
+        wire: None,
+        grants: None,
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
+    let (stop_to, stop_from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let (
+        watch_to,
+        watch_from,
+    ): (Sender[Receiver[Phase]], Receiver[Receiver[Phase]]) = channel.new(1u64)
+    let status = result.unwrap(status_root())
+    let need = result.unwrap(operate_task_bytes(cfg))
+    let running = task.spawn(
+        tasks,
+        bytes need,
+        RegistryOpenOperate(
+            cfg: take cfg,
+            stop: take stop_from,
+            status: status,
+            watch: take watch_to,
+        ),
+        registry_open_operate,
+    )
+    let phases = result.unwrap(channel.receive(watch_from))
+    let Some(opened) = read_frame(mut op_in, 4294967295u64, Never) else {
+        let detail = match task.join(take running) {
+            Ok(Error(e)) => start_text(e),
+            Ok(Ok(_)) => "operate returned Ok",
+            Error(_) => "operate task failed",
+        }
+        return Error("operate closed its control stream before PlaceOpened: \(detail)")
+    }
+    let replies: std.codec.Codec[HostReply] = std.codec.of()
+    let Ok(PlaceOpened(_)) = std.codec.decode(replies, opened) else {
+        return Error("the first control frame was not PlaceOpened")
+    }
+    let commands: std.codec.Codec[HostCommand] = std.codec.of()
+    let mut accept: Bytes = list.new()
+    result.unwrap(std.codec.encode(commands, mut accept, HostStoreAccepted))
+    if !send_frame(mut op_out, take accept, 4294967295u64, Never) {
+        return Error("could not send HostStoreAccepted")
+    }
+    let mut ready = false
+    while let Ok(phase) = channel.receive(phases) {
+        if let Ready = phase {
+            ready = true
+            break
+        }
+    }
+    result.unwrap(channel.send(stop_to, ()))
+    let joined = task.join(take running)
+    let _ = (take front_host, take op_out, take op_in)
+    if !ready {
+        return Error("the Place never became Ready")
+    }
+    match take joined {
+        Ok(Ok(Stopped(_))) => Ok(()),
+        Ok(Error(e)) => Error("operate failed: \(start_text(e))"),
+        _ => Error("operate did not stop cleanly"),
+    }
+}
+
+fn registry_open_fields(has_places: bool, take classes: List[PlaceClassBound]) -> ServingFields {
+    let mut fields = standalone_fields(launch_env())
+    fields.has_places = has_places
+    fields.classes = take classes
+    take fields
+}
+
+fn registry_open_intent(n: u64) -> ForkIntent {
+    ForkIntent(
+        parent_key: clone(string.as_bytes("parent-\(n)")),
+        at: Latest,
+        seed_digest: registry_open_bytes(32u64, 3u8),
+        requested_template: None,
+        source: "c-parent",
+        attempt: [7u8; 16],
+    )
+}
+
+fn registry_open_bytes(n: u64, fill: u8) -> Bytes {
+    let mut out: Bytes = list.with_capacity(n)
+    for _ in 0u64 .. n {
+        list.push(mut out, fill)
+    }
+    take out
+}
+
+// Serves a fresh Hub Store with one approved class, then rewrites its registry as if it were
+// restored from another node: the class record names another StoreId and the class holds
+// `children` children, cycling through Live, Pending, Failed and unretired Gone fates.
+// Returns the Store's activation.
+fn registry_open_restored(
+    d: Dir,
+    dir: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    tel: Telemetry,
+    children: u64,
+) -> Result[u64, String] waits {
+    let tag = place_class_tag("hub", "repos")
+    let mut bounds: List[PlaceClassBound] = list.new()
+    list.push(mut bounds, place_class(0u32, tag, 4294967295u32))
+    registry_open_serve(d, dir, c, r, tasks, n, tel, registry_open_fields(true, take bounds), 0u64)?
+    let options = triggers.law_options()
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, clone(options)))
+    let activation = result.unwrap(activation_version(db))
+    let (classes, child_table) = result.unwrap(place_registry(db))
+    let mut foreign = store.identity(db)
+    foreign.lo += 1u64
+    let wrote = store.run(
+        mut db,
+        None,
+        (store.copy_env(classes), store.copy_env(child_table), foreign, children),
+        fn(mut tx, env) -> Result[(), store.Error] {
+            let number = place_class_number(place_class_tag("hub", "repos"))
+            let Some(found) = store.fetch(tx, env.0, number)? else {
+                return Error(Conflict("the serving open minted no class record"))
+            }
+            let mut rec = found
+            rec.store = env.2
+            store.put(mut tx, env.0, number, rec)?
+            for i in 0u64 .. env.3 {
+                let fate: ChildFate = match i % 4u64 {
+                    0u64 => Live(Empty),
+                    1u64 => Pending(registry_open_intent(i)),
+                    2u64 => Failed(registry_open_intent(i), Busy),
+                    _ => Gone(None),
+                }
+                let key = clone(string.as_bytes("key-\(i)"))
+                let place = place_key_from(
+                    place_class_tag("hub", "repos"),
+                    registry_open_bytes(32u64, 9u8),
+                    key,
+                )
+                store.put(
+                    mut tx,
+                    env.1,
+                    place,
+                    ChildRecord(
+                        class: number,
+                        key: clone(key),
+                        seed: b"seed",
+                        digest: registry_open_bytes(32u64, 5u8),
+                        template: None,
+                        fate: fate,
+                        handed: Some(registry_open_bytes(16u64, 1u8)),
+                        retired: false,
+                    ),
+                )?
+            }
+            Ok(())
+        },
+    )
+    let Ok(Committed(store.Done(ticket: ticket, ..))) = wrote else {
+        return Error("could not plant the restored registry")
+    }
+    result.unwrap(store.durable(mut db, ticket))
+    result.unwrap(store.close(take db))
+    Ok(activation)
+}
+
+// (class records, child rows) of the Store at `dir`.
+fn registry_open_rows(dir: Dir, c: Clock, r: Random, tasks: Tasks) -> (u64, u64) waits {
+    let db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
+    let (classes, children) = result.unwrap(place_registry(db))
+    let reader = result.unwrap(store.reader(db))
+    let snap = store.snapshot(db)
+    let mut counts = (0u64, 0u64)
+    {
+        let mut scan = result.unwrap(store.scan(reader, snap, classes, Unbounded, Unbounded))
+        while let Some(_) = result.unwrap(store.next(reader, mut scan)) {
+            counts.0 += 1u64
+        }
+    }
+    {
+        let mut scan = result.unwrap(store.scan(reader, snap, children, Unbounded, Unbounded))
+        while let Some(_) = result.unwrap(store.next(reader, mut scan)) {
+            counts.1 += 1u64
+        }
+    }
+    result.unwrap(store.close(take db))
+    counts
+}
+
+// A restored Hub Store served with zero approved classes has an empty registry once its
+// serving open is accepted: no foreign class record or child (parent key, fork intent or
+// unretired Gone awaiting its retire ask) is left to answer or resume.
+@test
+fn restored_registry_ends_with_zero_classes(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    tel: Telemetry,
+) -> Result[(), String] waits {
+    let dir = triggers.law_directory(d)
+    let activation = registry_open_restored(d, dir, c, r, tasks, n, tel, 150u64)?
+    if registry_open_rows(dir, c, r, tasks) != (1u64, 150u64) {
+        return Error("the restored registry was not planted")
+    }
+    registry_open_serve(
+        d,
+        dir,
+        c,
+        r,
+        tasks,
+        n,
+        tel,
+        registry_open_fields(true, list.new()),
+        activation,
+    )?
+    let (records, rows) = registry_open_rows(dir, c, r, tasks)
+    if records != 0u64 || rows != 0u64 {
+        return Error(
+            "after the accepted open, \(records) class records and \(rows) children survived",
+        )
+    }
+    Ok(())
+}
+
+// The same restored registry, its wipe interrupted after its first batch: the foreign class
+// record still marks the remainder foreign, and the next accepted open with zero approved
+// classes finishes the wipe.
+@test
+fn interrupted_registry_wipe_resumes_with_zero_classes(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    tel: Telemetry,
+) -> Result[(), String] waits {
+    let dir = triggers.law_directory(d)
+    let activation = registry_open_restored(d, dir, c, r, tasks, n, tel, 150u64)?
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
+    let (classes, children) = result.unwrap(place_registry(db))
+    let (
+        ticket,
+        whole,
+    ) = result.unwrap(wipe_place_registry_batches(mut db, classes, children, None, 1u64))
+    result.unwrap(store.durable(mut db, ticket))
+    result.unwrap(store.close(take db))
+    let (records, rows) = registry_open_rows(dir, c, r, tasks)
+    if whole || records != 1u64 || rows != 150u64 - PLACE_REGISTRY_WIPE_BATCH {
+        return Error("the interrupted wipe left \(records) records and \(rows) children")
+    }
+    registry_open_serve(
+        d,
+        dir,
+        c,
+        r,
+        tasks,
+        n,
+        tel,
+        registry_open_fields(true, list.new()),
+        activation,
+    )?
+    let (after_records, after_rows) = registry_open_rows(dir, c, r, tasks)
+    if after_records != 0u64 || after_rows != 0u64 {
+        return Error(
+            "after the accepted open, \(after_records) class records and \(after_rows) children survived",
+        )
+    }
+    Ok(())
+}

@@ -236,10 +236,7 @@ fn class_at(
         return None
     }
     let mut bounds: List[runner.PlaceClassBound] = list.new()
-    list.push(
-        mut bounds,
-        runner.PlaceClassBound(param: int.narrow(param), tag: clone(tag), bound: 4294967295u32),
-    )
+    list.push(mut bounds, runner.place_class(int.narrow(param), tag, 4294967295u32))
     if let Error(_) = runner.reconcile_place_registry(mut hub_db, rnd, bounds) {
         return None
     }
@@ -264,9 +261,7 @@ fn answer(
         let seed_tag = runner.place_class_tag(HUB, "seed")
         let place = match runner.place_registry_ensure(
             mut hub_db,
-            SEED_PARAM,
-            seed_tag,
-            4294967295u32,
+            runner.place_class(SEED_PARAM, seed_tag, 4294967295u32),
             seed.0,
             seed.1,
             None,
@@ -305,9 +300,7 @@ fn answer(
         }
         return match runner.place_registry_ensure(
             mut hub_db,
-            int.narrow(param),
-            tag,
-            4294967295u32,
+            runner.place_class(int.narrow(param), tag, 4294967295u32),
             key,
             body,
             template,
@@ -357,7 +350,11 @@ fn answer(
         if !harness_in_scope(key, prefixes) {
             return tag_reply(4u8)
         }
-        return match runner.place_registry_remove(mut hub_db, int.narrow(param), tag, key) {
+        return match runner.place_registry_remove(
+            mut hub_db,
+            runner.place_class(int.narrow(param), tag, 0u32),
+            key,
+        ) {
             Ok(RemovedChild(take place, _)) => {
                 let _ = runner.place_registry_mark_retired(mut hub_db, take place)
                 tag_reply(0u8)
@@ -393,7 +390,7 @@ fn answer(
             return platform.place_unavailable()
         }
         let Some(
-            (class, _),
+            (class, tag),
         ) = class_at(mut h, mut hub_db, rnd, mut approved, open_params, param) else {
             return platform.place_unavailable()
         }
@@ -404,7 +401,7 @@ fn answer(
         }
         return match runner.place_registry_list(
             hub_db,
-            int.narrow(param),
+            runner.place_class(int.narrow(param), tag, 0u32),
             take after,
             limit,
             take prefixes,
@@ -462,7 +459,11 @@ fn answer(
         }
         let Ok(
             Some((take place, take current_template)),
-        ) = runner.place_registry_lookup_key(hub_db, int.narrow(param), tag, key) else {
+        ) = runner.place_registry_lookup_key(
+            hub_db,
+            runner.place_class(int.narrow(param), tag, 0u32),
+            key,
+        ) else {
             return tag_reply(3u8)
         }
         let reply = platform.harness_upgrade(
@@ -534,11 +535,7 @@ pub fn main(
     let mut seed_bounds: List[runner.PlaceClassBound] = list.new()
     list.push(
         mut seed_bounds,
-        runner.PlaceClassBound(
-            param: SEED_PARAM,
-            tag: runner.place_class_tag(HUB, "seed"),
-            bound: 4294967295u32,
-        ),
+        runner.place_class(SEED_PARAM, runner.place_class_tag(HUB, "seed"), 4294967295u32),
     )
     if let Error(_) = runner.reconcile_place_registry(mut hub_db, rnd, seed_bounds) {
         return Error(Exit(status: 74u8))

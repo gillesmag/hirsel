@@ -340,9 +340,15 @@ fn capture_ended(
                 let recording: Bytes = clone(c.companion)
                 let ordinary: Bytes = clone(c.ordinary)
                 let a = c.attempt
+                // A refused or unreadable class registry ends the capture before the
+                // recording launches (G-96 #8).
                 let classes = match hub_class_bounds(h, name) {
                     Ok(take cs) => take cs,
-                    Error(_) => list.new(),
+                    Error(err) => {
+                        capture_fail(mut h, name, class_of(err), refused_text(err), mut out)
+                        capture_restore(mut h, name, mut out)
+                        return true
+                    },
                 }
                 // The explicit monotonic timer owns the stop. Disable idle unloading.
                 let Start(

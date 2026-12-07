@@ -27,7 +27,12 @@ fn place_registry_round_trips_and_stays_reserved(
                 mut tx,
                 env.0,
                 3u32,
-                ClassRecord(store: env.2, secret: registry_bytes(32u64, 7u8), live: 0u32),
+                ClassRecord(
+                    store: env.2,
+                    secret: registry_bytes(32u64, 7u8),
+                    live: 0u32,
+                    fence: registry_bytes(16u64, 19u8),
+                ),
             )?
             store.put(
                 mut tx,
@@ -61,7 +66,10 @@ fn place_registry_round_trips_and_stays_reserved(
     let Some(child) = store.get(read, snap, stored_children, "cabcdefgh")? else {
         fail("child record missing after reopen")
     }
-    if class.store != hub || class.secret != registry_bytes(32u64, 7u8) || class.live != 0u32 {
+    if class.store != hub
+        || class.secret != registry_bytes(32u64, 7u8)
+        || class.live != 0u32
+        || class.fence != registry_bytes(16u64, 19u8) {
         fail("class record changed")
     }
     let Gone(None) = view child.fate else {
@@ -152,7 +160,7 @@ fn hub_upgrade_defers_missing_child_to_catalog(n: Net, tasks: Tasks) -> Result[(
             let PlaceRegistryCommand(take command) = result.unwrap(channel.receive(commands)) else {
                 fail("expected a place registry command")
             }
-            let RegistryLookupKeyOp(_, _, key, take reply) = box.unbox(take command) else {
+            let RegistryLookupKeyOp(_, key, take reply) = box.unbox(take command) else {
                 fail("expected a child lookup")
             }
             assert(key == b"missing")
@@ -169,10 +177,7 @@ fn hub_upgrade_defers_missing_child_to_catalog(n: Net, tasks: Tasks) -> Result[(
         },
     )
     let mut classes: List[PlaceClassBound] = list.new()
-    list.push(
-        mut classes,
-        PlaceClassBound(param: 0u32, tag: place_class_tag("hub", "repos"), bound: 2u32),
-    )
+    list.push(mut classes, place_class(0u32, place_class_tag("hub", "repos"), 2u32))
     let mut request: Bytes = b"\x06"
     hub_put_bytes(mut request, b"missing")
     hub_put_bytes(mut request, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00")
@@ -204,15 +209,13 @@ fn place_registry_ops_and_restore_wipe(c: Clock, r: Random) -> Result[(), store.
     store.install_activation(mut db, take stage)?
     let tag = place_class_tag("hub", "repos")
     let mut bounds: List[PlaceClassBound] = list.new()
-    list.push(mut bounds, PlaceClassBound(param: 0u32, tag: clone(tag), bound: 2u32))
+    list.push(mut bounds, place_class(0u32, tag, 2u32))
     reconcile_place_registry(mut db, r, bounds)?
     let RegistryCreated(
         take p1,
     ) = place_registry_ensure(
         mut db,
-        0u32,
-        tag,
-        2u32,
+        place_class(0u32, tag, 2u32),
         b"r-1",
         b"seed-a",
         None,
@@ -225,9 +228,7 @@ fn place_registry_ops_and_restore_wipe(c: Clock, r: Random) -> Result[(), store.
         p1_again,
     ) = place_registry_ensure(
         mut db,
-        0u32,
-        tag,
-        2u32,
+        place_class(0u32, tag, 2u32),
         b"r-1",
         b"seed-a",
         None,
@@ -241,9 +242,7 @@ fn place_registry_ops_and_restore_wipe(c: Clock, r: Random) -> Result[(), store.
     }
     let RegistryConflict = place_registry_ensure(
         mut db,
-        0u32,
-        tag,
-        2u32,
+        place_class(0u32, tag, 2u32),
         b"r-1",
         b"seed-b",
         None,
@@ -273,9 +272,7 @@ fn place_registry_ops_and_restore_wipe(c: Clock, r: Random) -> Result[(), store.
         take p2,
     ) = place_registry_ensure(
         mut db,
-        0u32,
-        tag,
-        2u32,
+        place_class(0u32, tag, 2u32),
         b"r-2",
         b"seed-a",
         None,
@@ -288,9 +285,7 @@ fn place_registry_ops_and_restore_wipe(c: Clock, r: Random) -> Result[(), store.
         2u32,
     ) = place_registry_ensure(
         mut db,
-        0u32,
-        tag,
-        2u32,
+        place_class(0u32, tag, 2u32),
         b"r-3",
         b"seed-a",
         None,
@@ -299,11 +294,21 @@ fn place_registry_ops_and_restore_wipe(c: Clock, r: Random) -> Result[(), store.
     )? else {
         fail("class bound not enforced")
     }
-    let items = place_registry_list(db, 0u32, None, 10u64, list.new(), None)?
+    let items = place_registry_list(
+        db,
+        place_class(0u32, tag, 0u32),
+        None,
+        10u64,
+        list.new(),
+        None,
+    )?
     if list.len(items) != 2u64 {
         fail("expected 2 live items")
     }
-    let RemovedChild(gone_p1, handed_p1) = place_registry_remove(mut db, 0u32, tag, b"r-1")? else {
+    let RemovedChild(
+        gone_p1,
+        handed_p1,
+    ) = place_registry_remove(mut db, place_class(0u32, tag, 0u32), b"r-1")? else {
         fail("remove did not mark child Gone")
     }
     if gone_p1 != p1 || handed_p1 != Some(clone(cat_a)) {
@@ -328,13 +333,21 @@ fn place_registry_ops_and_restore_wipe(c: Clock, r: Random) -> Result[(), store.
         None,
         (store.copy_env(class_table), other_store),
         fn(mut tx, env) -> Result[(), store.Error] {
-            let mut rec = option.unwrap(store.fetch(tx, env.0, 0u32)?)
+            let n = place_class_number(place_class_tag("hub", "repos"))
+            let mut rec = option.unwrap(store.fetch(tx, env.0, n)?)
             rec.store = env.1
-            store.put(mut tx, env.0, 0u32, rec)
+            store.put(mut tx, env.0, n, rec)
         },
     )?
     reconcile_place_registry(mut db, r, bounds)?
-    let after_restore = place_registry_list(db, 0u32, None, 10u64, list.new(), None)?
+    let after_restore = place_registry_list(
+        db,
+        place_class(0u32, tag, 0u32),
+        None,
+        10u64,
+        list.new(),
+        None,
+    )?
     if list.len(after_restore) != 0u64 {
         fail("restore wipe did not empty children")
     }
@@ -345,9 +358,7 @@ fn place_registry_ops_and_restore_wipe(c: Clock, r: Random) -> Result[(), store.
         take fresh_p1,
     ) = place_registry_ensure(
         mut db,
-        0u32,
-        tag,
-        2u32,
+        place_class(0u32, tag, 2u32),
         b"r-1",
         b"seed-a",
         None,
@@ -396,4 +407,120 @@ fn registry_bytes(n: u64, fill: u8) -> Bytes {
         list.push(mut out, fill)
     }
     take out
+}
+
+fn listed_by_slot(db: store.Db, bounds: List[PlaceClassBound], at: u64) -> String waits {
+    let Some(class) = hub_find_class(bounds, at) else {
+        return "no class"
+    }
+    let Ok(items) = place_registry_list(db, class, None, 10u64, list.new(), None) else {
+        return "refused"
+    }
+    let mut out = string.new()
+    for item in items {
+        if out != "" {
+            string.push(mut out, ",")
+        }
+        string.push(mut out, result.unwrap(string.from_utf8(clone(item.key))))
+        string.push(mut out, "=")
+        string.push(mut out, item.place)
+    }
+    take out
+}
+
+fn ensured_by_slot(
+    mut db: store.Db,
+    bounds: List[PlaceClassBound],
+    at: u64,
+    key: Bytes,
+) -> Result[RegistryEnsure, store.Error] waits {
+    let Some(class) = hub_find_class(bounds, at) else {
+        return Ok(RegistryDenied)
+    }
+    place_registry_ensure(mut db, class, key, b"seed", None, 256u64, 65536u64)
+}
+
+// G-96 #2 (9424 §11.3): a launch slot binds to its class's Hub-side identity, the class tag.
+// Swapping two populated `Places` slots leaves each grant with only its own class's children
+// and PlaceKeys. Dropping and approving one class again (its bound carries the Catalog's new
+// drop fence) ends that class's registry on the same Store: an empty list and fresh PlaceKeys,
+// the other class unchanged, and a reopen under the same fence adopts the replacement.
+@test
+fn place_registry_slots_follow_class_identity(
+    c: Clock,
+    r: Random,
+) -> Result[(), store.Error] waits {
+    let options = store.writer_opening(Memory, 268435456u64, store.default_settings())
+    let mut db = store.memory(c, r, options)?
+    let declared = store.declare(db, Migrate)?
+    let mut stage = store.finish_migration(db, take declared)?
+    stage_place_registry(mut stage)?
+    store.install_activation(mut db, take stage)?
+    let a = place_class_tag("hub", "a")
+    let b = place_class_tag("hub", "b")
+    let mut first: List[PlaceClassBound] = list.new()
+    list.push(mut first, place_class(0u32, a, 4u32))
+    list.push(mut first, place_class(1u32, b, 4u32))
+    reconcile_place_registry(mut db, r, first)?
+    let RegistryCreated(take pa) = ensured_by_slot(mut db, first, 0u64, b"a-1")? else {
+        fail("slot 0 did not create a-1")
+    }
+    let RegistryCreated(take pb) = ensured_by_slot(mut db, first, 1u64, b"b-1")? else {
+        fail("slot 1 did not create b-1")
+    }
+    // The redeploy swaps the two parameters' positions.
+    let mut swapped: List[PlaceClassBound] = list.new()
+    list.push(mut swapped, place_class(1u32, a, 4u32))
+    list.push(mut swapped, place_class(0u32, b, 4u32))
+    reconcile_place_registry(mut db, r, swapped)?
+    if listed_by_slot(db, swapped, 0u64) != "b-1=\(pb)" {
+        fail(
+            "after the swap, slot 0 lists \(listed_by_slot(db, swapped, 0u64)), not class b's child",
+        )
+    }
+    if listed_by_slot(db, swapped, 1u64) != "a-1=\(pa)" {
+        fail(
+            "after the swap, slot 1 lists \(listed_by_slot(db, swapped, 1u64)), not class a's child",
+        )
+    }
+    let RegistryExists(a_again) = ensured_by_slot(mut db, swapped, 1u64, b"a-1")? else {
+        fail("after the swap, class a's key did not answer Exists")
+    }
+    let RegistryExists(b_again) = ensured_by_slot(mut db, swapped, 0u64, b"b-1")? else {
+        fail("after the swap, class b's key did not answer Exists")
+    }
+    if a_again != pa || b_again != pb {
+        fail("the swap changed a PlaceKey")
+    }
+    // Class a is dropped and approved again: its bound carries the drop's fence.
+    let mut fenced_a = place_class(1u32, a, 4u32)
+    fenced_a.fence = registry_bytes(16u64, 23u8)
+    let mut reapproved: List[PlaceClassBound] = list.new()
+    list.push(mut reapproved, clone(fenced_a))
+    list.push(mut reapproved, place_class(0u32, b, 4u32))
+    reconcile_place_registry(mut db, r, reapproved)?
+    if listed_by_slot(db, reapproved, 1u64) != "" {
+        fail("the reapproved class lists \(listed_by_slot(db, reapproved, 1u64))")
+    }
+    let ChildNone = place_registry_host_child(mut db, pa, registry_bytes(16u64, 1u8))? else {
+        fail("the dropped class's child still answers HostChild")
+    }
+    let RegistryCreated(take fresh) = ensured_by_slot(mut db, reapproved, 1u64, b"a-1")? else {
+        fail("the reapproved class did not create a-1 again")
+    }
+    if fresh == pa {
+        fail("the reapproved class drew its dropped PlaceKey again")
+    }
+    if listed_by_slot(db, reapproved, 0u64) != "b-1=\(pb)" {
+        fail("dropping class a changed class b: \(listed_by_slot(db, reapproved, 0u64))")
+    }
+    // A later open under the same fence adopts the replacement.
+    reconcile_place_registry(mut db, r, reapproved)?
+    let RegistryExists(kept) = ensured_by_slot(mut db, reapproved, 1u64, b"a-1")? else {
+        fail("a reopen under the same fence did not keep the replacement")
+    }
+    if kept != fresh {
+        fail("a reopen under the same fence changed the replacement's PlaceKey")
+    }
+    store.close(take db)
 }

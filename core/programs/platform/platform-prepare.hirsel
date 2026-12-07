@@ -1390,6 +1390,15 @@ fn prep_pending(
             return
         },
     }
+    // A Hub's class bounds are resolved before the row goes Pending: a refused or unreadable
+    // registry fails the attempt and sends no cutover (G-96 #8).
+    let classes = match hub_class_bounds(h, name) {
+        Ok(take cs) => take cs,
+        Error(e) => {
+            prep_fail_as(mut h, name, take p, refused_text(e), class_of(e), true, mut out)
+            return
+        },
+    }
     let made = {
         let t = view h.t
         let q = view p
@@ -1512,10 +1521,6 @@ fn prep_pending(
     if p.control {
         list.push(mut out, take cutover)
         return
-    }
-    let classes = match hub_class_bounds(h, name) {
-        Ok(take cs) => take cs,
-        Error(_) => list.new(),
     }
     let launch = serving_launch(
         name,

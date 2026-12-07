@@ -1,0 +1,316 @@
+// G-96 #8: every serving launch of a Hub carries the class bounds its registry resolves, so a
+// refused or unreadable registry stops the prepare, recovery, deploy and capture paths before
+// any of them commits or emits a serving transition. None of them launches with no classes.
+
+const LEGACY_HUB: String = "class registry is node-local; remove the class and approve it again"
+
+// Plants the class line `repos` on group `hub`. A tagged line is registered in `class_tags` as
+// A4 writes it; an untagged one is the node-local line a pre-A4 Catalog left.
+fn plant_bounds_class(mut r: Rig, hub: String, tagged: bool) waits {
+    let made = {
+        let t = view r.h.t
+        store.run(
+            mut r.h.db,
+            None,
+            (store.copy_env(t), store.copy_env(hub), store.copy_env(tagged)),
+            fn(mut tx, env) -> Result[(), Refused] {
+                let class = ClassId(hub: string.from(env.1), param: "repos")
+                st(store.put(mut tx, env.0.class_names, class, 1u64))?
+                if env.2 {
+                    let tag = runner.place_class_tag(env.1, "repos")
+                    st(store.put(mut tx, env.0.class_tags, tag, clone(class)))?
+                }
+                let line = repos_class()
+                st(store.put(
+                    mut tx,
+                    env.0.classes,
+                    class,
+                    ClassRow(
+                        template: clone(line.template),
+                        children: 4u32,
+                        slot: 0u32,
+                        memory: None,
+                        retire: Keep,
+                        retirement_revision: 1u64,
+                        incarnation: 1u64,
+                        draining: 0u32,
+                        ending: None,
+                        image: None,
+                        published: list.new(),
+                        template_clock: 0u64,
+                        pending: None,
+                    ),
+                ))
+            },
+        )
+    }
+    let _ = must(decided(mut r.h, take made), "#8: plant the class line")
+}
+
+// A `class_fences` handle of another Store: every read through it fails `Foreign`.
+fn foreign_fences(c: Clock, rnd: Random) -> store.Table[Bytes, Bytes] waits {
+    let other = rig(c, rnd, 1u64)
+    let fences = clone(other.h.t.class_fences)
+    close_rig(take other)
+    fences
+}
+
+// Breaks `hub_class_bounds` for `hub`: a pre-A4 line (`legacy`), or an A4 line whose fence
+// read fails.
+fn break_bounds(mut r: Rig, c: Clock, rnd: Random, hub: String, legacy: bool) waits {
+    plant_bounds_class(mut r, hub, !legacy)
+    if !legacy {
+        r.h.t.class_fences = foreign_fences(c, rnd)
+    }
+}
+
+// The deploy refusal a broken registry leaves: the legacy diagnosis, or the Store's.
+fn bounds_refusal(legacy: bool) -> String {
+    if legacy {
+        LEGACY_HUB
+    } else {
+        "store error"
+    }
+}
+
+fn failed_as(r: Rig, name: String, why: String) -> bool waits {
+    match deploy_outcome(r.h, name) {
+        Some(Failed(w)) => w == why,
+        _ => false,
+    }
+}
+
+fn still_pending(r: Rig, name: String) -> bool waits {
+    match deploy_outcome(r.h, name) {
+        Some(Pending) => true,
+        _ => false,
+    }
+}
+
+// Whether `reqs` start a serving or recording child of `name` or send any cutover.
+fn serves_or_cuts(reqs: List[launcher.Request], name: String) -> bool {
+    list.any(
+        reqs,
+        fn(q: launcher.Request) -> bool {
+            match q {
+                Start(l) => l.group.name == name,
+                StartCapture(l, _, _) => l.group.name == name,
+                Command(_, HostCutover(..)) => true,
+                _ => false,
+            }
+        },
+    )
+}
+
+fn aborted(r: Rig, old: launcher.Child) -> bool {
+    list.any(
+        r.asked,
+        fn(q: launcher.Request) -> bool {
+            match q {
+                Command(c, HostAbort(_, _)) => launcher.same_child(c, old),
+                _ => false,
+            }
+        },
+    )
+}
+
+fn answered_error(r: Rig, conn: u64, class: operator.Class, why: String) -> bool {
+    list.any(
+        got_on(r, conn),
+        fn(x: operator.Answer) -> bool {
+            match x {
+                ErrorAnswer(c, text) => class_bytes(c) == class_bytes(class) && text == why,
+                _ => false,
+            }
+        },
+    )
+}
+
+// G-96 #8, prepare (`prep_pending`): OLD's import answer finds the Hub's registry refused or
+// unreadable. The attempt fails with that diagnosis before the row goes Pending: no candidate
+// starts and no cutover is sent, and OLD is aborted.
+@test
+fn prepare_refuses_an_unbounded_hub(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    for legacy in [true, false] {
+        let mut r = rig(c, rnd, 4u64)
+        add(mut r, "g", "t")
+        op_wake(mut r, "g")
+        answer_opened(mut r, "g", 1u64)
+        let old = last(r, "g")
+        to_export(mut r, old, preview_answer(image_two(), release_two()))
+        break_bounds(mut r, c, rnd, "g", legacy)
+        let go = export_to_import(mut r, old)
+        expect(
+            !serves_or_cuts(go, "g") && !still_pending(r, "g"),
+            "#8 prepare: an unbounded Hub went Pending, launched its candidate or was cut over",
+        )
+        pump(mut r, take go)
+        expect(aborted(r, old), "#8 prepare: OLD's attempt was not aborted")
+        old_says(mut r, old, PlaceAborted)
+        expect(
+            failed_as(r, "g", bounds_refusal(legacy)) && gens(r, "g") == one(1u64),
+            "#8 prepare: the deploy did not fail with the registry's diagnosis",
+        )
+        close_rig(take r)
+    }
+    Ok(())
+}
+
+// Restarts the host over `r`'s Store and launcher with `fences` in place before the launcher's
+// inventory resumes anything.
+fn restart_bounds(take r: Rig, take fences: Option[store.Table[Bytes, Bytes]]) -> Rig waits {
+    let Rig(h: take h, f: f, now: now, a: a, req: take req, conns: conns, ..) = take r
+    let rnd = h.random
+    let (
+        opened,
+        hello,
+    ) = must(open(close(take h), rnd, settings(Some(4u64), Some(1000u64))), "#8: reopen")
+    let mut n = Rig(
+        h: take opened,
+        f: clone(f),
+        now: now,
+        starts: list.new(),
+        sent: list.new(),
+        asked: list.new(),
+        d: None,
+        a: a,
+        req: take req,
+        conn: 0u64,
+        conns: conns,
+        got: list.new(),
+    )
+    if let Some(take t) = take fences {
+        n.h.t.class_fences = take t
+    }
+    pump(mut n, take hello)
+    n
+}
+
+// G-96 #8, recovery (`resume_cuts`): a host lost with a Pending cut resumes over a refused or
+// unreadable registry. It neither starts the candidate nor forwards the cutover; a refusal
+// fails the deploy with the legacy diagnosis and aborts OLD, and a read error leaves the row
+// Pending.
+@test
+fn recovery_refuses_an_unbounded_hub(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    for legacy in [true, false] {
+        let (r0, old, go) = cut_case(c, rnd)
+        let _ = take go
+        let mut r = take r0
+        plant_bounds_class(mut r, "g", !legacy)
+        let fences = if legacy {
+            None
+        } else {
+            Some(foreign_fences(c, rnd))
+        }
+        let back = restart_bounds(take r, take fences)
+        expect(
+            list.len(gens(back, "g")) == 0u64
+                && launcher.forwards(back.f) == 0u64
+                && !serves_or_cuts(back.asked, "g"),
+            "#8 recovery: an unbounded Hub's candidate started or its cutover was sent",
+        )
+        if legacy {
+            expect(
+                failed_as(back, "g", LEGACY_HUB) && aborted(back, old),
+                "#8 recovery: the legacy Hub's deploy did not fail with its diagnosis",
+            )
+        } else {
+            expect(still_pending(back, "g"), "#8 recovery: a read error decided the deploy")
+        }
+        close_rig(take back)
+    }
+    Ok(())
+}
+
+// G-96 #8, deploy (`commit_cut` of a Store-control cut): the control owner installs, and the
+// child's registry is then refused or unreadable. The install does not commit and nothing
+// launches; a refusal aborts the cut with the legacy diagnosis.
+@test
+fn control_commit_refuses_an_unbounded_hub(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    for legacy in [true, false] {
+        let mut r = rig(c, rnd, 4u64)
+        let hub = open_publish_hub(mut r, 2u32)
+        open_place_ask(mut r, hub, 1u64, open_publish_request("old"))
+        finish_open_publish(mut r, 81u8, 20u64)
+        open_place_ask(mut r, hub, 2u64, open_publish_request("new"))
+        finish_open_publish(mut r, 82u8, 20u64)
+        let name = must(fill_open_child(mut r, "child", 81u8), "#8: child fill")
+        drain_open_child(mut r, name)
+        list.clear(mut r.asked)
+        open_place_ask(mut r, hub, 5u64, open_upgrade_request(name, 82u8, 1u8))
+        let owner = cold_law_owner(r, name, None)
+        let a = cold_law_prepare(mut r, owner, Some(Release))
+        let mut changes: List[Bytes] = list.new()
+        list.push(mut changes, clone(string.as_bytes("a new table")))
+        old_says(
+            mut r,
+            owner,
+            PlaceImported(
+                image_two(),
+                runner.ImportedMigration(
+                    digest: image_two(),
+                    changes: take changes,
+                    plan_digest: image_two(),
+                ),
+            ),
+        )
+        expect(still_pending(r, name), "#8 deploy: the control cut did not go Pending")
+        break_bounds(mut r, c, rnd, name, legacy)
+        let sent_before = list.len(r.sent)
+        list.clear(mut r.asked)
+        feed(mut r, [CutoverResult(clone(owner), a, PlaceInstalled(2u64, false))])
+        expect(
+            list.len(r.sent) == sent_before && !serves_or_cuts(r.asked, name),
+            "#8 deploy: the control cut launched an unbounded Hub",
+        )
+        if legacy {
+            expect(
+                failed_as(r, name, LEGACY_HUB) && aborted(r, owner),
+                "#8 deploy: the legacy Hub's cut was not aborted with its diagnosis",
+            )
+        } else {
+            expect(still_pending(r, name), "#8 deploy: a read error committed the install")
+        }
+        close_rig(take r)
+    }
+    Ok(())
+}
+
+// G-96 #8, capture (`capture_ended`): OLD drains for a capture, and the Hub's registry is
+// then refused or unreadable. The recording never launches and the capture is refused with
+// the registry's diagnosis.
+@test
+fn capture_refuses_an_unbounded_hub(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    for legacy in [true, false] {
+        let mut r = rig(c, rnd, 4u64)
+        add(mut r, "g", "t")
+        op_wake(mut r, "g")
+        answer_opened(mut r, "g", 1u64)
+        let old = last(r, "g")
+        let catalog = store.identity(r.h.db)
+        let ask = operator.ask_bytes(TapeCaptureAsk("g", Some(old.group.incarnation), 100u64))
+        send(mut r, 100u64, PinnedAsk(catalog.hi, catalog.lo, take ask))
+        let (a, _) = option.unwrap(last_admit(r))
+        feed(mut r, [Admitted(a, image(), summary_of(10u64, 10u64, launcher.no_grants()), "")])
+        feed(mut r, [Assembled(a, image_two(), image_two(), 2u64, 3u64)])
+        break_bounds(mut r, c, rnd, "g", legacy)
+        list.clear(mut r.asked)
+        feed(mut r, [Placed(clone(old), PlaceDrained)])
+        finish(mut r, old, Code(0i32), None)
+        expect(
+            gens(r, "g") == one(1u64) && !serves_or_cuts(r.asked, "g"),
+            "#8 capture: the recording or a serving child launched over an unbounded Hub",
+        )
+        let class: operator.Class = if legacy {
+            DeniedClass
+        } else {
+            StoreClass
+        }
+        expect(
+            answered_error(r, 100u64, class, bounds_refusal(legacy)),
+            "#8 capture: the capture was not refused with the registry's diagnosis",
+        )
+        close_rig(take r)
+    }
+    Ok(())
+}

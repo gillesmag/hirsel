@@ -51,8 +51,13 @@ fn class_registry_survives_the_loss_of_node_state(
             store.put(
                 mut tx,
                 env.0,
-                0u32,
-                runner.ClassRecord(store: env.1, secret: clone(env.2), live: 0u32),
+                runner.place_class_number(runner.place_class_tag("hub", "repos")),
+                runner.ClassRecord(
+                    store: env.1,
+                    secret: clone(env.2),
+                    live: 0u32,
+                    fence: list.new(),
+                ),
             )
         },
     ))
@@ -68,9 +73,7 @@ fn class_registry_survives_the_loss_of_node_state(
     ) = result
         .unwrap(runner.place_registry_ensure(
         mut hub_db,
-        0u32,
-        tag,
-        8u32,
+        runner.place_class(0u32, tag, 8u32),
         b"r-1",
         b"seed-a",
         None,
@@ -84,9 +87,7 @@ fn class_registry_survives_the_loss_of_node_state(
     ) = result
         .unwrap(runner.place_registry_ensure(
         mut hub_db,
-        0u32,
-        tag,
-        8u32,
+        runner.place_class(0u32, tag, 8u32),
         b"r-2",
         b"seed-b",
         None,
@@ -100,9 +101,7 @@ fn class_registry_survives_the_loss_of_node_state(
     ) = result
         .unwrap(runner.place_registry_ensure(
         mut hub_db,
-        0u32,
-        tag,
-        8u32,
+        runner.place_class(0u32, tag, 8u32),
         b"r-3",
         b"seed-c",
         None,
@@ -116,9 +115,7 @@ fn class_registry_survives_the_loss_of_node_state(
     ) = result
         .unwrap(runner.place_registry_ensure(
         mut hub_db,
-        0u32,
-        tag,
-        8u32,
+        runner.place_class(0u32, tag, 8u32),
         b"a/1",
         b"seed-d",
         None,
@@ -149,7 +146,12 @@ fn class_registry_survives_the_loss_of_node_state(
     let RemovedChild(
         _,
         h_c,
-    ) = result.unwrap(runner.place_registry_remove(mut hub_db, 0u32, tag, b"r-3")) else {
+    ) = result
+        .unwrap(runner.place_registry_remove(
+        mut hub_db,
+        runner.place_class(0u32, tag, 0u32),
+        b"r-3",
+    )) else {
         fail("Law 14: Hub Store did not remove C")
     }
     expect(retire_child_on(mut cat1, place_c, h_c) == Done, "Law 14: Catalog 1 did not retire C")
@@ -240,7 +242,12 @@ fn class_registry_survives_the_loss_of_node_state(
     let RemovedChild(
         gone_b,
         handed_b,
-    ) = result.unwrap(runner.place_registry_remove(mut hub_db, 0u32, tag, b"r-2")) else {
+    ) = result
+        .unwrap(runner.place_registry_remove(
+        mut hub_db,
+        runner.place_class(0u32, tag, 0u32),
+        b"r-2",
+    )) else {
         fail("Law 14: Hub Store did not mark B Gone")
     }
     expect(
@@ -265,9 +272,7 @@ fn class_registry_survives_the_loss_of_node_state(
     ) = result
         .unwrap(runner.place_registry_ensure(
         mut hub_db,
-        0u32,
-        tag,
-        8u32,
+        runner.place_class(0u32, tag, 8u32),
         b"b/1",
         b"seed-e",
         None,
@@ -307,7 +312,7 @@ fn class_registry_survives_the_loss_of_node_state(
 
     let mut rst_db = result.unwrap(store.open(tasks, rst_dir, c, rnd, clone(disk_opts)))
     let mut bounds: List[runner.PlaceClassBound] = list.new()
-    list.push(mut bounds, runner.PlaceClassBound(param: 0u32, tag: clone(tag), bound: 8u32))
+    list.push(mut bounds, runner.place_class(0u32, tag, 8u32))
     result.unwrap(runner.reconcile_place_registry(mut rst_db, rnd, bounds))
     expect(
         hub_listed(rst_db, None, 10u64) == "",
@@ -332,9 +337,7 @@ fn class_registry_survives_the_loss_of_node_state(
         ) = result
             .unwrap(runner.place_registry_ensure(
             mut rst_db,
-            0u32,
-            tag,
-            8u32,
+            runner.place_class(0u32, tag, 8u32),
             k,
             b"seed-new",
             None,

@@ -633,6 +633,10 @@ fn register(
         refuse(mut h, conn, InvalidClass, "a registration names its group, tenant and listener")
         return
     }
+    if place_key_named(spec.name) {
+        refuse(mut h, conn, InvalidClass, PLACE_KEY_RESERVED)
+        return
+    }
     if let Some(why) = class_refusal(spec.classes) {
         refuse(mut h, conn, InvalidClass, why)
         return

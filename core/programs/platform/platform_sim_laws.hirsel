@@ -122,9 +122,7 @@ fn one_child_case(c: Clock, rnd: Random, crash_at: u64, wake_at: u64) waits {
         let first = result
             .unwrap(runner.place_registry_ensure(
             mut hub_db,
-            0u32,
-            tag,
-            4u32,
+            runner.place_class(0u32, tag, 4u32),
             b"r-1",
             b"seed-a",
             None,
@@ -139,9 +137,7 @@ fn one_child_case(c: Clock, rnd: Random, crash_at: u64, wake_at: u64) waits {
             let retry = result
                 .unwrap(runner.place_registry_ensure(
                 mut hub_db,
-                0u32,
-                tag,
-                4u32,
+                runner.place_class(0u32, tag, 4u32),
                 b"r-1",
                 b"seed-a",
                 None,

@@ -45,18 +45,22 @@ pub type Executor: codec + send = Packed | Dedicated(String)
 // The Catalog's class line row. `slot` is the position of the Hub's `Places` parameter,
 // populated from the Hub's admitted `Summary.bindings`. `draining` is the cached children
 // marked retiring whose rows have not gone yet. `ending` is set by the class's own
-// retirement; the row goes once every cached child has drained.
+// retirement; the row goes once every cached child has drained. A pre-A4 row decodes with
+// slot 0 and has no `class_tags` entry, which marks it legacy; its node-local child count and
+// secret are dropped, never imported.
 type ClassRow: codec + send {
     template: operator.ClassTemplate,
     children: u32,
-    slot: u32,
+    removed count: u32,
+    slot: u32 = 0u32,
     memory: Option[u64],
     retire: Disposition,
     retirement_revision: u64,
+    removed secret: Bytes,
     // This class line's incarnation under its Hub: a deleted class approved again is a new
     // one, so its children's Places get a new scope (9431 SPEC §4.1). `class_names` keeps the
-    // last one issued.
-    incarnation: u64,
+    // last one issued. A row written before incarnations were issued is the line's first.
+    incarnation: u64 = 1u64,
     draining: u32,
     ending: Option[ClassEnd],
     // A fixed class's image, once assembled at approval. Open classes keep their
@@ -193,6 +197,7 @@ fn class_put(
             row.image = clone(old.image)
         }
     } else {
+        class_number_free(tx, t, class, tag)?
         let issued = match st(store.fetch(tx, t.class_names, class))? {
             Some(n) => n,
             None => 0u64,
@@ -202,6 +207,19 @@ fn class_put(
         st(store.put(mut tx, t.class_tags, tag, clone(class)))?
     }
     st(store.put(mut tx, t.classes, class, row))
+}
+
+// The Hub keys its class registry by the tag's first four bytes (`place_class_number`):
+// refuses a new class whose number another class of the same Hub, ending or not, holds.
+fn class_number_free(tx: store.Tx, t: Tables, class: ClassId, tag: Bytes) -> Result[(), Refused] {
+    let number = runner.place_class_number(tag)
+    for (k, _) in hub_classes(tx, t, class.hub)? {
+        if !same_class(k, class)
+            && runner.place_class_number(runner.place_class_tag(k.hub, k.param)) == number {
+            return Error(Denied("class tag collision"))
+        }
+    }
+    Ok(())
 }
 
 // Records each admitted `Places` binding's slot position onto the Hub's live class rows.
@@ -273,7 +291,14 @@ fn hub_class_bounds(h: Host, hub: String) -> Result[List[launcher.ClassBound], R
                 "class registry is node-local; remove the class and approve it again",
             ))
         }
-        list.push(mut out, launcher.ClassBound(param: c.slot, tag: take tag, bound: c.children))
+        let fence = match st(store.get(reader, snap, h.t.class_fences, tag))? {
+            Some(take found) => take found,
+            None => list.new(),
+        }
+        list.push(
+            mut out,
+            launcher.ClassBound(param: c.slot, tag: take tag, bound: c.children, fence: take fence),
+        )
     }
     Ok(take out)
 }
@@ -680,6 +705,27 @@ fn class_hold(
     true
 }
 
+// A PlaceKey names one class's child and is never another group's route: an ordinary
+// registration cannot take that name, and a cache fill reuses a row only if it is the child.
+const PLACE_KEY_RESERVED: String = "a PlaceKey names a class child, not a registered group"
+
+// Whether `name` has the shape of a PlaceKey, the class-child route namespace.
+fn place_key_named(name: String) -> bool {
+    option.is_some(runner.place_key_tag(name))
+}
+
+// Whether group `g` may answer for route `key`: a PlaceKey routes only to a child of the class
+// its tag names.
+fn routes_key(key: String, g: GroupRow) -> bool {
+    let Some(tag) = runner.place_key_tag(key) else {
+        return true
+    }
+    match view g.class {
+        Some(c) => runner.place_class_tag(c.hub, c.param) == tag,
+        None => false,
+    }
+}
+
 // 9424 §11.3: `sought` for a key with no group row. If the 41-character key's 5-byte tag
 // names a live class on this host, starts at most one HostChild lookup against its Hub
 // (waking the Hub first if it is cold) and answers Waking. Otherwise Unregistered.
@@ -840,6 +886,14 @@ fn cache_fill_child(
                 if let Some(existing) = st(store.fetch(tx, env.0.groups, env.2))? {
                     if option.is_some(existing.retiring) {
                         return Error(Retiring)
+                    }
+                    // The row is reused only if it is this class's child for this key.
+                    let owned = match view existing.class {
+                        Some(owner) => owner.hub == env.1.hub && owner.param == env.1.param,
+                        None => false,
+                    }
+                    if !owned || existing.class_key != env.3.key {
+                        return Error(Denied(PLACE_KEY_RESERVED))
                     }
                     if let Some((fkey, node)) = view env.4 {
                         if option.is_none(st(store.fetch(tx, env.0.assignments, env.2))?) {
@@ -1285,6 +1339,11 @@ fn class_retire_batch(
             let _ = st(store.delete(mut tx, t.class_tags, tag))?
         }
     }
+    // The class's Hub registry outlives its row: a class approved again under this tag
+    // carries a new fence, and its Hub ends the dropped registry before serving it.
+    let previous = st(store.fetch(tx, t.class_fences, tag))?
+    let instance = st(store.cell_fetch(tx, t.catalog_instance))?
+    st(store.put(mut tx, t.class_fences, tag, next_class_fence(previous, instance, tag)))?
     let _ = st(store.delete(mut tx, t.classes, class))?
     if let WithHub(disposition) = cause {
         if list.len(hub_classes(tx, t, class.hub)?) == 0u64 {
@@ -1293,6 +1352,35 @@ fn class_retire_batch(
         }
     }
     Ok((take removed, false))
+}
+
+// A dropped class's fence: SHA-256 over the tag's previous fence, this Catalog's instance and
+// the tag, first 16 bytes. Each drop chains a value no earlier drop under this Catalog drew,
+// and a Catalog that lost its history draws from a new instance.
+fn next_class_fence(previous: Option[Bytes], instance: Option[Bytes], tag: Bytes) -> Bytes {
+    let mut data: Bytes = list.new()
+    let domain = string.as_bytes("hirsel.place.class.fence.v1")
+    list.append(mut data, domain)
+    push_fence_part(mut data, previous)
+    push_fence_part(mut data, instance)
+    list.append(mut data, tag)
+    let d = std.sha256.hash(data)
+    let mut out: Bytes = list.with_capacity(16u64)
+    for i in 0u64 .. 16u64 {
+        list.push(mut out, d[i])
+    }
+    take out
+}
+
+fn push_fence_part(mut data: Bytes, part: Option[Bytes]) {
+    match part {
+        Some(b) => {
+            list.push(mut data, 1u8)
+            list.put_word_le(mut data, list.len(b))
+            list.append(mut data, b)
+        },
+        None => list.push(mut data, 0u8),
+    }
 }
 
 // Carries an ending class as far as it goes now: every cached child retired, and the class

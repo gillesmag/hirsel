@@ -515,9 +515,14 @@ impl Host<'_> {
                     .classes
                     .iter()
                     .filter_map(|c| {
-                        <[u8; 5]>::try_from(c.tag.as_slice())
-                            .ok()
-                            .map(|tag| (c.param, tag, c.bound))
+                        <[u8; 5]>::try_from(c.tag.as_slice()).ok().map(|tag| {
+                            hirsel_core_ids::launch::LaunchClass {
+                                param: c.param,
+                                tag,
+                                bound: c.bound,
+                                fence: c.fence.clone(),
+                            }
+                        })
                     })
                     .collect(),
             );

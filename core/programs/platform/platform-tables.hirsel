@@ -55,6 +55,9 @@ pub opaque type Tables {
     class_names: store.Table[ClassId, u64],
     classes: store.Table[ClassId, ClassRow],
     class_tags: store.Table[Bytes, ClassId],
+    // The drop fence of each class tag whose class was dropped: a class approved again
+    // under the tag carries it to its Hub, which ends the dropped class's registry first.
+    class_fences: store.Table[Bytes, Bytes],
     // 16 random bytes drawn once when this Catalog Store is created (9424 §11.3).
     catalog_instance: store.Cell[Bytes],
     // Fleet-signed horizon policy revision lists by scope bytes (9431 SPEC §4.3, D6).
@@ -69,6 +72,10 @@ fn declared[K, V](
 ) -> Result[store.Table[K, V], store.Error] {
     let table = store.declare_table(mut d, name, take key, take value)?
     store.finish(mut d, take table)
+}
+
+fn class_name_issued(mut _look: store.Lookup, _env: (), take _held: u8) -> Result[u64, ()] {
+    Ok(1u64)
 }
 
 pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Tables, store.Error] {
@@ -88,6 +95,15 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
     if store.version(before) != 0 && store.has_table(before, "platform.class_children")? {
         store.former(mut d, "platform.class_children")?
     }
+    // A Catalog written before class incarnations marked each held line with `1u8`: the
+    // line's first incarnation.
+    store.evolve(
+        mut d,
+        "platform.class_names",
+        store.read_list(0u64, list.new()),
+        (),
+        code.describe(class_name_issued),
+    )?
     Ok(Tables(
         name_generations: declared(
             mut d,
@@ -226,6 +242,12 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
         class_names: declared(mut d, "platform.class_names", class_id_key(), std.codec.of_u64())?,
         classes: declared(mut d, "platform.classes", class_id_key(), std.codec.of())?,
         class_tags: declared(mut d, "platform.class_tags", std.codec.key_bytes(), std.codec.of())?,
+        class_fences: declared(
+            mut d,
+            "platform.class_fences",
+            std.codec.key_bytes(),
+            std.codec.of_bytes(),
+        )?,
         catalog_instance: store.declare_cell(
             mut d,
             "platform.catalog_instance",

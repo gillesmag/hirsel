@@ -188,7 +188,7 @@ pub(super) struct LaunchOptions<'a> {
     pub(super) idle_ms: Option<u64>,
     pub(super) store_id: Option<(u64, u64)>,
     pub(super) witness: Option<u64>,
-    pub(super) classes: Vec<(u32, [u8; 5], u32)>,
+    pub(super) classes: Vec<hirsel_core_ids::launch::LaunchClass>,
     pub(super) prefix: usize,
     pub(super) exec_approvals: Vec<&'a [u8]>,
 }
@@ -459,11 +459,20 @@ pub(super) unsafe fn parse<'a, const OUTPUT_ONLY: bool>(
                 .next()
                 .and_then(|s| s.parse::<u32>().ok())
                 .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+            let fence_hex = parts
+                .next()
+                .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
             if parts.next().is_some() {
                 return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
             }
             let tag: [u8; 5] = prepare_hex(tag_hex.as_bytes())?;
-            classes.push((param, tag, bound));
+            let fence = hex_pairs(fence_hex.as_bytes())?.collect::<io::Result<Vec<u8>>>()?;
+            classes.push(hirsel_core_ids::launch::LaunchClass {
+                param,
+                tag,
+                bound,
+                fence,
+            });
         } else if let Some(value) = argument.strip_prefix(b"--hirsel-n-place=") {
             let bytes = std::str::from_utf8(value)
                 .ok()

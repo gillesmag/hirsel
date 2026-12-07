@@ -426,9 +426,13 @@ pub struct Metadata {
     embedded: bool,
     /// Launch word 29: 1 when the entry declares at least one `Places` parameter.
     has_places: bool,
-    /// Approved classes `(param, tag5, bound)` for a Hub serving launch (9424 §11.3).
-    classes: Vec<(u32, [u8; 5], u32)>,
+    /// Approved classes for a Hub serving launch (9424 §11.3).
+    classes: Vec<LaunchClass>,
 }
+
+#[path = "launch_class.rs"]
+mod launch_class;
+pub use launch_class::LaunchClass;
 
 impl Metadata {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -648,12 +652,12 @@ impl Metadata {
         self.has_places
     }
 
-    pub fn with_classes(mut self, classes: Vec<(u32, [u8; 5], u32)>) -> Self {
+    pub fn with_classes(mut self, classes: Vec<LaunchClass>) -> Self {
         self.classes = classes;
         self
     }
 
-    pub fn classes(&self) -> &[(u32, [u8; 5], u32)] {
+    pub fn classes(&self) -> &[LaunchClass] {
         &self.classes
     }
 
@@ -694,10 +698,8 @@ impl Metadata {
                 .expect("launch classes fit the value codec")
                 .to_le_bytes(),
         );
-        for &(param, tag, bound) in &self.classes {
-            out.extend_from_slice(&param.to_le_bytes());
-            bytes(&mut out, &tag);
-            out.extend_from_slice(&bound.to_le_bytes());
+        for class in &self.classes {
+            class.encode_into(&mut out);
         }
         bytes(&mut out, &self.retention);
         out

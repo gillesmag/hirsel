@@ -261,6 +261,7 @@ pkg_v1.Package(
             ("runner-retention-activation-law.hirsel", "runner"),
             ("runner-place-registry-law.hirsel", "runner"),
             ("runner-reserved-read-law.hirsel", "runner"),
+            ("runner_place_registry_open_laws.hirsel", "runner"),
             ("runner-event-group-law.hirsel", "runner"),
             ("client-events-law.hirsel", "client"),
             ("client-budget-law.hirsel", "client"),
@@ -455,6 +456,14 @@ pkg_v1.Package(
                         Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
                     ])),
                 ),
+            ),
+            (
+                "runner@1/runner/restored_registry_ends_with_zero_classes",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "runner@1/runner/interrupted_registry_wipe_resumes_with_zero_classes",
+                TestRun(root_limit: Some(268435456)),
             ),
             (
                 "runner@1/runner/test_wire_session",

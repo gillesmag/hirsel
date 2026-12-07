@@ -70,6 +70,7 @@ fn reserved_read_law(
                     store: env.2,
                     secret: registry_bytes(32u64, RESERVED_SECRET_FILL),
                     live: 1u32,
+                    fence: b"",
                 ),
             )?
             store.put(

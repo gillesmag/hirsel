@@ -1855,6 +1855,30 @@ fn resume_cuts(
             let Ok(take seat) = launch_seat(h, name, g.incarnation) else {
                 continue
             }
+            // The class bounds are resolved before the cut resumes (G-96 #8): a refusal fails
+            // the deploy and aborts OLD's attempt, and an unreadable registry resumes nothing.
+            let classes = match hub_class_bounds(h, name) {
+                Ok(take cs) => take cs,
+                Error(e) => {
+                    if let Denied(why) = e {
+                        if let Ok(()) = fail_deploy(mut h, name, why) {
+                            list.push(
+                                mut out,
+                                Command(
+                                    deploy_owner(
+                                        name,
+                                        g.incarnation,
+                                        d.old,
+                                        option.is_some(d.cold_due),
+                                    ),
+                                    abort_command(d.attempt, None),
+                                ),
+                            )
+                        }
+                    }
+                    continue
+                },
+            }
             let cut = Cut(
                 control: option.is_some(d.cold_due),
                 attempt: d.attempt,
@@ -1889,10 +1913,6 @@ fn resume_cuts(
             if option.is_some(d.cold_due) {
                 list.push(mut out, take cutover)
             } else {
-                let classes = match hub_class_bounds(h, name) {
-                    Ok(take cs) => take cs,
-                    Error(_) => list.new(),
-                }
                 let launch = serving_launch(
                     name,
                     g,

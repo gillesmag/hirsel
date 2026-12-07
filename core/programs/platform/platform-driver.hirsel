@@ -219,6 +219,9 @@ fn local_add_group_rows(
     spec: NewGroup,
     claim: Option[((u64, Bytes), Bytes)],
 ) -> Result[GroupRow, Refused] {
+    if place_key_named(spec.name) {
+        return Error(Denied(PLACE_KEY_RESERVED))
+    }
     if let Some(_) = st(store.fetch(tx, t.groups, spec.name))? {
         return Error(Exists)
     }

@@ -719,6 +719,16 @@ pub fn stage_place_registry[C, H](
     Ok(())
 }
 
+// Whether the Store holds a Hub class registry, whatever the current launch declares.
+pub fn has_place_registry(db: Db) -> Result[bool, Error] {
+    healthy(db)?
+    Ok(option
+        .is_some(pages.get_page_row(
+        pages.holder_heads(db.holders)[0].roots.catalog,
+        failure_result_from_rep(catalog.table_key(PLACE_CLASSES_TABLE))?,
+    )))
+}
+
 pub fn place_registry[C, H](
     db: Db,
     classes: std.codec.Codec[C],

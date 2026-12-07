@@ -45,8 +45,9 @@ type AssignmentRow: codec + send {
     // Place: the seat incarnation of `STATE/places/<P>/<I>/` (launch.md "Group directories").
     seated_at: u64,
     // The Place's scope as its signed Order names it (9431 SPEC §4.1). Every horizon lookup
-    // for the group reads it here; nothing derives it again from rows that can change.
-    scope: Bytes,
+    // for the group reads it here; nothing derives it again from rows that can change. A row
+    // written before scopes were pinned holds none, and its scope reads as `Missing`.
+    scope: Bytes = b"",
 }
 
 // What an accepted Order committed: nothing to start, a class child's seat (whose first start

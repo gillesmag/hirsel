@@ -426,6 +426,9 @@ fn add_group_rows(
     class: Option[ClassId],
     claim: Option[((u64, Bytes), Bytes)],
 ) -> Result[GroupRow, Refused] {
+    if option.is_none(class) && place_key_named(spec.name) {
+        return Error(Denied(PLACE_KEY_RESERVED))
+    }
     if let Some(_) = st(store.fetch(tx, t.groups, spec.name))? {
         return Error(Exists)
     }

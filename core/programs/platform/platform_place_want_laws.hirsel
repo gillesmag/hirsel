@@ -214,9 +214,7 @@ fn class_child_first_wake_asks_fleet_for_its_place(c: Clock, rnd: Random) -> Res
     ) = result
         .unwrap(runner.place_registry_ensure(
         mut hub_db,
-        0u32,
-        repos_tag(),
-        4u32,
+        runner.place_class(0u32, repos_tag(), 4u32),
         b"r-1",
         b"seed",
         None,

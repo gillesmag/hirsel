@@ -262,7 +262,8 @@ fn sought(mut h: Host, key: String, now: Now, mut out: List[launcher.Request]) w
     let finding: launcher.Finding = match group_row(h, key) {
         Ok(
             Some(g),
-        ) if option.is_none(g.retiring) => match wake_cause(mut h, key, Arrival, now, mut out) {
+        ) if option.is_none(g.retiring)
+            && routes_key(key, g) => match wake_cause(mut h, key, Arrival, now, mut out) {
             Ok(
                 (),
             ) if option.is_some(run_gen(h, key))

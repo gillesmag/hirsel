@@ -177,6 +177,8 @@ pkg_v1.Package(
             ("platform_place_drop_laws.hirsel", "platform"),
             ("platform_seat_control_laws.hirsel", "platform"),
             ("platform_class_laws.hirsel", "platform"),
+            ("platform_class_bounds_laws.hirsel", "platform"),
+            ("platform_prea4_fixture.hirsel", "platform"),
             ("platform_class_extra_laws.hirsel", "platform"),
             ("platform_place_want_laws.hirsel", "platform"),
             ("platform_asset_laws.hirsel", "platform"),
