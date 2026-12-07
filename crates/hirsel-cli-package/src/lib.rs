@@ -9,6 +9,7 @@ hirsel_guard::install!();
 pub mod package_add;
 pub mod package_audit;
 pub mod package_update;
+pub mod progress;
 pub mod receipt;
 pub mod registry_publish;
 pub mod revision;

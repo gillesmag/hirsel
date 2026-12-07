@@ -337,7 +337,8 @@ pub(crate) fn execute(
         locked: false,
         offline,
     };
-    let store = PackageSources::with_transport(path, mode.transport())?.bind_registry(settings)?;
+    let transport = crate::progress::transport("update", mode, receipt.machine());
+    let store = PackageSources::with_transport(path, transport)?.bind_registry(settings)?;
     let scope = lock_scope(cwd)?;
     let workspace = current_scope(cwd, &scope, "update")?.with_library_root(libraries.as_deref());
     receipt.target(

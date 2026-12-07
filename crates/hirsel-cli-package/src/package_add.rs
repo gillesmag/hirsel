@@ -306,7 +306,7 @@ pub(crate) fn execute(
     receipt: &mut EditReceipt,
 ) -> Result<(), Failure> {
     receipt.add_intent(cwd, &invocation);
-    let options = Options::read(invocation)?;
+    let options = Options::read(invocation, receipt.machine())?;
     let scope = lock_scope_for(cwd, options.workspace)?;
     let workspace = current_scope_for(cwd, &scope, "add", options.workspace)?;
     receipt.target(

@@ -91,7 +91,7 @@ pub(crate) fn allow_text(mask: u32) -> String {
 }
 
 impl Options {
-    pub(super) fn read(invocation: Request<Opt>) -> Result<Self, Failure> {
+    pub(super) fn read(invocation: Request<Opt>, json: bool) -> Result<Self, Failure> {
         let mut settings = hirsel_config_schema::launch::Assignments::default();
         let mut expected = None;
         let mut store = None;
@@ -167,11 +167,14 @@ impl Options {
             expected,
             store: PackageSources::with_transport(
                 store,
-                hirsel_pkg::package_lock::Mode {
-                    locked: false,
-                    offline,
-                }
-                .transport(),
+                crate::progress::transport(
+                    "add",
+                    hirsel_pkg::package_lock::Mode {
+                        locked: false,
+                        offline,
+                    },
+                    json,
+                ),
             )?
             .bind_registry(settings)?,
             alias,

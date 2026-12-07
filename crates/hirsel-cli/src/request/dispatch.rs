@@ -830,7 +830,12 @@ pub(in crate::request) fn run_compiler(
         )?));
     }
     let (package_mode, package_store, package_out) = packages::options(&mut invocation, command);
-    let transport = package_mode.transport();
+    let json = invocation.options.contains(&Opt::Json);
+    let transport = if command == "fetch" {
+        hirsel_cli_package::progress::transport("fetch", package_mode, json)
+    } else {
+        package_mode.transport()
+    };
     let mut remote_settings = crate::launch_settings::Assignments::default();
     for setting in invocation.options.extract_if(
         ..,
@@ -873,7 +878,6 @@ pub(in crate::request) fn run_compiler(
         remote_settings,
         compiler,
     )?;
-    let json = invocation.options.contains(&Opt::Json);
     let name = invocation.command.name;
     let store = PackageSources::with_transport;
     let result = if matches!(command, "lock" | "fetch" | "pack") {
