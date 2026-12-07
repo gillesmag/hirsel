@@ -13,6 +13,19 @@ The [specification](spec/index.md) defines the language, its tasks and its
 capabilities. The driver's internals are in
 [its README](../crates/hirsel-core-driver/README.md).
 
+## One program, several platforms
+
+Give callers one target-neutral interface. Inside the backend, `match target.os`
+**directly** to call the Linux or macOS implementation. Every arm is checked,
+including its types, but only the arm selected for the build target is retained.
+A match on a run-time value (even a sum variant created by the backend) does
+not prune the other platform's calls.
+
+For native code, declare the same foreign interface and give each target its own
+archive. A granted module needs no archive row on a target that reaches none of
+its functions. See [`target.os` and foreign reach](../core/std/api/target.md)
+for the branching rules and `target.unsupported`.
+
 ## The installation
 
 Install the toolchain on Linux x86_64 or arm64 (glibc 2.28+) or macOS arm64 (Apple Silicon,

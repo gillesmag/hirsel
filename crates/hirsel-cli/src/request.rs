@@ -1,5 +1,4 @@
-//! Run one compiler request after process setup. Request sequence tests use the same
-//! entry point as the executable.
+//! Run a compiler request after process setup, for the executable and request sequence tests.
 use crate::{definition_path, operator_cli, toolchain};
 use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::{
@@ -212,6 +211,8 @@ fn run_compiler_request(
             if let Some(workspace) = package_stages.measure("workspace", || {
                 if remote_test.is_some() {
                     Ok(remote_workspace.take())
+                } else if inspect_foreign.is_some() {
+                    hirsel_pkg::package_workspace::Workspace::discover_foreign_header(directory)
                 } else {
                     packages::discover(directory, vector, dev.as_deref_mut())
                 }
@@ -632,8 +633,7 @@ fn run_compiler_request(
         (matches!(command, "run" | "test") && output_path.is_none() && !test_explain)
             .then(|| request_store.scratch())
             .transpose()?;
-    // The Cranelift reach walks records keyed by these options. Report option
-    // errors only after check accepts the request.
+    // Cranelift reach keys on these options. Report errors only after check accepts the request.
     let mut prepared = if native_command {
         let prepare = || -> Result<_, Box<dyn std::error::Error>> {
             if release && matches!(command, "build" | "run") && root_limit.is_none() {
