@@ -318,7 +318,7 @@ ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-nat
 owner = "Compiler"
 first_red = "010e3a5ed394"
 
-# fleet_journal_law: `hirsel fleet control` exits at start because the fixture's control credential lacks s3:GetBucketVersioning and s3:GetLifecycleConfiguration, which the start check from 6e8e77b6 (9424-BV) requires.
+# fleet_journal_law: after 0392c39a added versioning/lifecycle to the bucket fixture, run_case fails at fleet_journal_law.py:191 with `AssertionError: PlaceOpened missing` (stderr: `hirsel fleet control: bucket failures in the last 10 s: missing 100; Places 1`); reproduced on 5b0b604d (60cd344e^) and 60cd344e.
 [reds."//:fleet-journal"]
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#runtime-fleet-journal"
 owner = "Runtime"
@@ -384,7 +384,7 @@ first_red = "7688e5970340"
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-cranelift-13-stream-and-refused-reply"
 owner = "S&R"
 first_red = "74e741257001"
-# fleet_host_erase.py:55 expects RemovalStream (13, place, generation, 0); its entry was deleted by 8e0042ca (9395c) while still red.
+# fleet_host_erase.py:55 expects RemovalStream (13, place, generation, 0) but c90e6e2d (A1) deleted ReadFleetTime from OperatorAsk in core/programs/fleet/live_control.hirsel, shifting RemovalStream from 13 to 12; reproduced on 5b0b604d (60cd344e^) and 60cd344e.
 [reds."//:fleet-host-erase"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#runtime-fleet-host-erase-removal-stream"
 owner = "Runtime"
