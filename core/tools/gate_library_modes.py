@@ -6,12 +6,23 @@ import os
 import re
 from pathlib import Path
 import shutil
+import struct
 import tempfile
 import unittest
 
 from case_progress import Case
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def static_pie(elf, machine):
+    """An ordinary Linux Place is a static PIE (09e1f2c9): ET_DYN, no PT_INTERP, no loader."""
+    assert elf[:4] == b'\x7fELF' and elf[4] == 2 and elf[5] == 1, 'not an ELF64 little-endian image'
+    e_type, e_machine = struct.unpack_from('<HH', elf, 16)
+    e_phoff, = struct.unpack_from('<Q', elf, 32)
+    e_phentsize, e_phnum = struct.unpack_from('<HH', elf, 54)
+    segments = [struct.unpack_from('<I', elf, e_phoff + i * e_phentsize)[0] for i in range(e_phnum)]
+    return (e_type, e_machine, 3 in segments) == (3, machine, False)  # ET_DYN, e_machine, PT_INTERP
 
 
 def main():
@@ -282,6 +293,7 @@ def main():
                     self.assertIn('hirsel: main returned an error, exit status 3', missing.stderr.splitlines())
 
                 limit = ['--set', 'build.root_limit=67108864']
+                host_machine, = struct.unpack_from('<H', installed.read_bytes(), 18)
                 invoke('fmt', '--check', str(app))
                 self.assertTrue(json.loads(invoke('check', str(app), '--json').stdout)['result']['accepted'])
                 for engine in ['cranelift', 'llvm']:
@@ -289,6 +301,7 @@ def main():
                         flags = ['--backend', engine, *profile, *limit]
                         program = work / ('program-' + engine + ''.join(profile))
                         self.assertTrue(json.loads(invoke('build', str(app), *flags, '--dir', str(work / 'data'), '-o', str(program), '--json').stdout)['result']['native']['linked'])
+                        self.assertTrue(static_pie(program.read_bytes(), host_machine), program)
                         check_directory_grants(*flags)
                         invoke('test', str(app), '--backend', engine, *profile, '--set', 'tests.root_limit=67108864')
                 # An LLVM build in a fresh store loads the prefix's engine libLLVM, and
@@ -307,7 +320,9 @@ def main():
                 flat_compiler = root / 'bin/hirsel'
                 shutil.copy2(installed, flat_compiler)
                 stock = ROOT / 'tools/buck2/toolchains/llvm-files/lib/libLLVM.so.23.1'
-                flat_env = clean | {'LD_LIBRARY_PATH': str(stock.parent)}
+                # One-shot: the refusals below are the engine load's, and a resident
+                # server that already loaded the pinned engine serves without reloading.
+                flat_env = clean | {'LD_LIBRARY_PATH': str(stock.parent), 'HIRSEL_NO_RESIDENT': '1'}
                 flat_app = work / 'flat-app'
                 invoke('new', str(flat_app))
                 def flat_build():
@@ -343,15 +358,13 @@ def main():
                     aarch64 = ['--backend', engine, '--release', *limit, '--target', 'aarch64-unknown-linux-gnu']
                     program = work / ('program-aarch64-' + engine)
                     self.assertTrue(json.loads(invoke('build', str(app), *aarch64, '--dir', str(work / 'data'), '-o', str(program), '--json').stdout)['result']['native']['linked'])
-                    elf = program.read_bytes()
-                    self.assertEqual(elf[18:20], (183).to_bytes(2, 'little'))  # EM_AARCH64
-                    self.assertIn(b'/lib/ld-linux-aarch64.so.1\0', elf)
+                    self.assertTrue(static_pie(program.read_bytes(), 183), program)  # EM_AARCH64
                     emulated = [*aarch64, '--emulator', str(qemu), '--sysroot', str(arm / 'aarch64-none-linux-gnu/libc')]
                     check_directory_grants(*emulated)
                 self.assertFalse(found.exists(), found.read_text() if found.exists() else '')
                 linker = root / 'bin' / 'ld.lld'
                 linker.unlink()
-                refused = invoke('build', str(app), '--release', *limit, '-o', str(work / 'gone'), expected=2)
+                refused = invoke('build', str(app), '--release', *limit, '--dir', str(work / 'data'), '-o', str(work / 'gone'), expected=2)
                 self.assertIn(str(linker), refused.stderr)
 
         def test_a_copied_bundle_supplies_the_toolchain_packages_to_a_program_outside_the_repo(self):

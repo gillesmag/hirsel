@@ -190,3 +190,49 @@ fn mode_and_routing_follow_t4_contract() {
     assert!(route(&s(&["test", "--workspace", "."])).is_none());
     assert!(route(&s(&["test", "app", "--remote", "https://runner.test"])).is_none());
 }
+
+#[test]
+fn loader_variables_are_startup_variables() {
+    let env = |pairs: &[(&str, &str)]| -> Vec<(Vec<u8>, Vec<u8>)> {
+        pairs
+            .iter()
+            .map(|(n, v)| (n.as_bytes().to_vec(), v.as_bytes().to_vec()))
+            .collect()
+    };
+    let base = env(&[("PATH", "/usr/bin"), ("HOME", "/h/a")]);
+    let digest = startup_digest(&base);
+    // A request's own variables are the client's: they never mismatch.
+    assert_eq!(
+        startup_digest(&env(&[("PATH", "/bin"), ("HOME", "/h/b"), ("LDX", "1")])),
+        digest
+    );
+    // The loader reads these before `main`, so a server started without them
+    // would answer a traced or preloaded client from an untraced process.
+    for name in [
+        "LD_DEBUG",
+        "LD_DEBUG_OUTPUT",
+        "LD_LIBRARY_PATH",
+        "LD_PRELOAD",
+        "LD_AUDIT",
+        "LD_BIND_NOW",
+        "DYLD_INSERT_LIBRARIES",
+        "DYLD_LIBRARY_PATH",
+        "GLIBC_TUNABLES",
+    ] {
+        let mut set = base.clone();
+        set.push((name.as_bytes().to_vec(), b"libs".to_vec()));
+        let traced = startup_digest(&set);
+        assert_ne!(traced, digest, "{name}");
+        set.last_mut().unwrap().1 = b"files".to_vec();
+        assert_ne!(startup_digest(&set), traced, "{name} value");
+    }
+    for name in STARTUP_VARIABLES {
+        let mut set = base.clone();
+        set.push((name.as_bytes().to_vec(), b"1".to_vec()));
+        assert_ne!(startup_digest(&set), digest, "{name}");
+    }
+    // Order is the environment's, not the startup state's.
+    let one = env(&[("LD_DEBUG", "libs"), ("LD_DEBUG_OUTPUT", "/t/l")]);
+    let other = env(&[("LD_DEBUG_OUTPUT", "/t/l"), ("LD_DEBUG", "libs")]);
+    assert_eq!(startup_digest(&one), startup_digest(&other));
+}

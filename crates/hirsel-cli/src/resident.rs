@@ -9,7 +9,7 @@
 //! environment and umask, calls the same [`crate::request`] path with the
 //! client's arguments, and answers with the request's [`Outcome`]; then it
 //! restores its own. Only the variables a process reads once, when it starts
-//! ([`STARTUP_VARIABLES`]), cannot be taken per request: a client whose
+//! ([`STARTUP_VARIABLES`] and the dynamic loader's), cannot be taken per request: a client whose
 //! digest of them differs from the server's receives `Answer::StartupMismatch`
 //! and runs in its own process while the server keeps serving.
 //!
@@ -68,8 +68,9 @@ const PROTOCOL: u32 = 6;
 /// The variables a compiler reads once, when it starts, so that a server
 /// keeps its own: the memory limit and the guard's oracle switch (read at the
 /// first allocation), and the LLVM engine's facts switch, partition bound and
-/// expected build id (read at their first use). Every other variable a
-/// request reads is its client's.
+/// expected build id (read at their first use). The dynamic loader's own
+/// variables ([`loader_variable`]) are startup variables too. Every other
+/// variable a request reads is its client's.
 const STARTUP_VARIABLES: [&str; 5] = [
     "HIRSEL_MEMORY_LIMIT",
     "HIRSEL_GUARD_ORACLE",
@@ -149,7 +150,16 @@ fn environment() -> Vec<(Vec<u8>, Vec<u8>)> {
         .collect()
 }
 
-/// The digest of `env`'s [`STARTUP_VARIABLES`], set or unset.
+/// Whether the platform's dynamic loader reads `name` once, before `main`:
+/// every `LD_*` variable of glibc's ld.so (search path, preloads, audit,
+/// `LD_DEBUG` tracing), every `DYLD_*` variable of dyld, and `GLIBC_TUNABLES`.
+/// A server started without them never sees a client's.
+fn loader_variable(name: &[u8]) -> bool {
+    name.starts_with(b"LD_") || name.starts_with(b"DYLD_") || name == b"GLIBC_TUNABLES"
+}
+
+/// The digest of `env`'s [`STARTUP_VARIABLES`], set or unset, and of every
+/// loader variable it sets ([`loader_variable`]).
 fn startup_digest(env: &[(Vec<u8>, Vec<u8>)]) -> ContentHash {
     let mut parts: Vec<&[u8]> = Vec::new();
     for name in STARTUP_VARIABLES {
@@ -158,6 +168,11 @@ fn startup_digest(env: &[(Vec<u8>, Vec<u8>)]) -> ContentHash {
             Some((_, value)) => parts.extend([&[1u8][..], value]),
             None => parts.push(&[0]),
         }
+    }
+    let mut loader: Vec<_> = env.iter().filter(|(n, _)| loader_variable(n)).collect();
+    loader.sort();
+    for (name, value) in loader {
+        parts.extend([&name[..], &[2u8][..], value]);
     }
     ContentHash::of_parts("hirsel.resident-startup.v1", parts)
 }
