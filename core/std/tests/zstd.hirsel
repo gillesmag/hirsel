@@ -296,7 +296,7 @@ fn entropy_edges() -> bool {
 fn hostile_decode() -> bool {
     let frame = b"\x28\xb5\x2f\xfd\x24\x05\x29\x00\x00hello\xa3\x6d\x9f\x88"
     let bad_sum = b"\x28\xb5\x2f\xfd\x24\x05\x29\x00\x00hello\xa3\x6d\x9f\x89"
-    for i in 0u64 .. list.len(frame) {
+    for i in 0 .. list.len(frame) {
         if !is_error(list.slice(frame, 0, i), 5, 5, Truncated()) {
             return false
         }
@@ -333,7 +333,7 @@ fn hostile_decode() -> bool {
 fn sha256_matches(d: Inline[u8, 32], hex: String) -> bool {
     let alphabet = string.as_bytes("0123456789abcdef")
     let expected = string.as_bytes(hex)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         if alphabet[int.widen(d[i] >> 4)] != expected[i * 2]
             || alphabet[int.widen(d[i] & 15)] != expected[i * 2 + 1] {
             return false

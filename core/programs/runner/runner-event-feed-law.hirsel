@@ -80,7 +80,7 @@ fn event_feed_admission(clock: Clock, random: Random) -> Result[(), String] wait
         newest: None,
         subs: subscriptions(),
     )
-    for who in 0u64 .. 3u64 {
+    for who in 0 .. 3u64 {
         let subject = if who == 1u64 {
             b"denied"
         } else {

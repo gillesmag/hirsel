@@ -77,7 +77,7 @@ fn storage_external(mut s: Schema, digest: Option[Inline[u8, 32]]) {
     match digest {
         Some(b) => {
             put_byte(mut s.cur, 0)
-            for i in 0u64 .. 32u64 {
+            for i in 0 .. 32u64 {
                 put_byte(mut s.cur, b[i])
             }
         }
@@ -742,7 +742,7 @@ pub fn restore_schema(
     let mut offsets: List[u64] = list.new()
     let root = scan(raw, 0u64, list.len(raw), mut offsets) ?=> Schema
     let mut defs: List[Bytes] = list.with_capacity(list.len(offsets))
-    for i in 0u64 .. list.len(offsets) {
+    for i in 0 .. list.len(offsets) {
         let start = offsets[i]
         let end = if i + 1u64 < list.len(offsets) {
             offsets[i + 1u64]

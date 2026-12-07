@@ -208,7 +208,7 @@ fn test_site_streams_large_asset(
     let dir = result.unwrap(std.dir.create_temp(d, mut temp))
     let size = 1048576u64
     let mut payload: Bytes = list.with_capacity(size)
-    for i in 0u64 .. size {
+    for i in 0 .. size {
         list.push(mut payload, int.truncate(i + i / 8192u64))
     }
     result.unwrap(std.file.write(dir, "app.js", payload))

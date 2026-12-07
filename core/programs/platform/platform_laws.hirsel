@@ -41,7 +41,7 @@ type Rig {
 
 fn image() -> Bytes {
     let mut b: Bytes = list.with_capacity(32u64)
-    for _ in 0u64 .. 32u64 {
+    for _ in 0 .. 32u64 {
         list.push(mut b, 7u8)
     }
     b
@@ -49,7 +49,7 @@ fn image() -> Bytes {
 
 fn image_two() -> Bytes {
     let mut b: Bytes = list.with_capacity(32u64)
-    for _ in 0u64 .. 32u64 {
+    for _ in 0 .. 32u64 {
         list.push(mut b, 9u8)
     }
     b
@@ -57,7 +57,7 @@ fn image_two() -> Bytes {
 
 fn image_three() -> Bytes {
     let mut b: Bytes = list.with_capacity(32u64)
-    for _ in 0u64 .. 32u64 {
+    for _ in 0 .. 32u64 {
         list.push(mut b, 11u8)
     }
     b
@@ -141,7 +141,7 @@ fn hang_ups(mut r: Rig, mut out: List[launcher.Request]) waits {
 // A 16-byte request ID numbered n.
 fn request_id(n: u64) -> Bytes {
     let mut b: Bytes = list.with_capacity(16u64)
-    for i in 0u64 .. 16u64 {
+    for i in 0 .. 16u64 {
         let x: u64 = if i < 8u64 {
             (n >> (8u64 * i)) & 255u64
         } else {
@@ -775,7 +775,7 @@ fn wake_only_clean_stop(c: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] w
     let start = b.now.mono_ns
     let mut base = start
     let mut d = SECOND_NS
-    for _ in 0u64 .. 3u64 {
+    for _ in 0 .. 3u64 {
         crash(mut b, "crashy")
         let n = launches(b, "crashy")
         expect(
@@ -1574,7 +1574,7 @@ fn starts_are(r: Rig, want: List[Pair]) -> bool {
     if list.len(got) != list.len(want) {
         return false
     }
-    for i in 0u64 .. list.len(got) {
+    for i in 0 .. list.len(got) {
         if got[i].gen != want[i].gen
             || got[i].activation != want[i].activation
             || got[i].assembly != want[i].assembly {
@@ -1769,7 +1769,7 @@ fn wake_probe_bound(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // Host-only restart: G keeps serving, is adopted, no probe starts, its report writes Clean.
     let mut s = rig(c, rnd, 4u64)
     add(mut s, "g", "t")
-    for _ in 0u64 .. 6u64 {
+    for _ in 0 .. 6u64 {
         op_wake(mut s, "g")
         idle_stop(mut s, "g", None)
     }
@@ -1803,7 +1803,7 @@ fn wake_probe_bound(c: Clock, rnd: Random) -> Result[(), ()] waits {
 
 fn bytes_of(n: u64, b: u8) -> Bytes {
     let mut out: Bytes = list.with_capacity(n)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         list.push(mut out, b)
     }
     out
@@ -1977,7 +1977,7 @@ fn other_registration(name: String) -> operator.Registration {
 fn bind_then_admit(r: Rig, name: String) -> bool {
     let mut bind: Option[u64] = None
     let mut admit: Option[(u64, bool)] = None
-    for i in 0u64 .. list.len(r.asked) {
+    for i in 0 .. list.len(r.asked) {
         match r.asked[i] {
             Bind(g, _) if g.name == name && option.is_none(bind) => {
                 bind = Some(i)
@@ -2032,10 +2032,10 @@ fn recorded_start(r: Rig, name: String) -> bool waits {
                 return false
             }
             let mut want_id: Bytes = list.new()
-            for i in 0u64 .. 8u64 {
+            for i in 0 .. 8u64 {
                 list.push(mut want_id, int.narrow((l.group.incarnation >> (8u64 * i)) & 255u64))
             }
-            for i in 0u64 .. 8u64 {
+            for i in 0 .. 8u64 {
                 list.push(mut want_id, int.narrow((gen >> (8u64 * i)) & 255u64))
             }
             let now_s = r.now.wall_ms / 1000u64

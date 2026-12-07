@@ -133,7 +133,7 @@ pub fn forget_import(mut state: TransferState) {
 fn rebase_kept_delta(mut kept: KeptImportRep, steps: List[ExportStep]) {
     for step in steps {
         for op in step.catalog {
-            for i in 0u64 .. list.len(kept.delta) {
+            for i in 0 .. list.len(kept.delta) {
                 if kept.delta[i].key == op.key {
                     kept.delta[i].before = clone(op.value)
                 }

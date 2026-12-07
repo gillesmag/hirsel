@@ -790,11 +790,11 @@ fn jwt_jwk_key_ops_law() -> u64 {
 }
 
 fn nested_value(mut text: String, depth: u64) {
-    for _i in 0u64 .. depth {
+    for _i in 0 .. depth {
         string.push(mut text, "[")
     }
     string.push(mut text, "null")
-    for _i in 0u64 .. depth {
+    for _i in 0 .. depth {
         string.push(mut text, "]")
     }
 }

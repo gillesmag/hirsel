@@ -572,7 +572,7 @@ fn filter_content[T](
     sub_of: fn(T) -> u32,
 ) {
     let mut kept = 0u64
-    for index in 0u64 .. list.len(items) {
+    for index in 0 .. list.len(items) {
         let listed = option.is_some(sub_generation(stamps, sub_of(items[index])))
         if listed == present {
             list.swap(mut items, kept, index)
@@ -687,7 +687,7 @@ fn wire_call_cost(b: Bytes, remaining: CreditAmount) -> Result[CreditAmount, u16
         return Error(1008u16)
     }
     let mut next = 8u64
-    for _ in 0u64 .. calls {
+    for _ in 0 .. calls {
         if size - next < CALL_ITEM_HEADER_BYTES {
             return Error(1007u16)
         }

@@ -477,7 +477,7 @@ fn seq_model_index(
         }
     }
     let mut all = find(r, s, ix, Unbounded, Unbounded)?
-    for _ in 0u64 .. map.len(model.rows) {
+    for _ in 0 .. map.len(model.rows) {
         if next(r, mut all)? == None {
             fail("sequence index is missing a row")
         }

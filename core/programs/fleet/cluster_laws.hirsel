@@ -974,7 +974,7 @@ fn compute_payload(size: u64, fill: u8, opening: bool) -> Bytes {
 fn queue_frames(mut h: TestHost, node: u64, count: u64, size: u64) -> Bytes {
     let s = result.unwrap(host_links.compute_open(mut h.hub, node))
     let mut sent: Bytes = list.new()
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let frame = compute_payload(size, b'p', i == 0)
         list.append(mut sent, frame)
         result.unwrap(host_links.compute_send(mut h.hub, node, s, take frame))

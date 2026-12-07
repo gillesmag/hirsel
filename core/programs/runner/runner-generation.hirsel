@@ -151,7 +151,7 @@ fn stage_generation[G: send, H: shareable + inert + send, A: send](
     ))
     let _ = channel.send(control.events, WritesPaused)
     state.held_write = list.len(head.waiting) != 0u64
-    for i in 0u64 .. list.len(head.waiting) {
+    for i in 0 .. list.len(head.waiting) {
         head.waiting[i].held_by_pause = true
     }
     staged = Some(take boxed)

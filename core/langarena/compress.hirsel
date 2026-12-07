@@ -31,7 +31,7 @@ fn bwt_encode(input: Bytes) -> Result[Bwt, helper.Error] {
     }
     let mut positions: Inline[u64, 256] = [0; 256]
     let mut total: u64 = 0
-    for i in 0u64 .. 256u64 {
+    for i in 0 .. 256u64 {
         positions[i] = total;
         total += counts[i]
     }
@@ -108,7 +108,7 @@ fn bwt_decode(encoded: Bwt) -> Result[Bytes, helper.Error] {
     }
     let mut positions: Inline[i32, 256] = [0; 256]
     let mut total: i32 = 0
-    for i in 0u64 .. 256u64 {
+    for i in 0 .. 256u64 {
         positions[i] = total;
         total += counts[i]
     }
@@ -137,7 +137,7 @@ fn lzw_encode(input: Bytes) -> Result[Bytes, helper.Error] {
         return Ok(list.new())
     }
     let mut dict: Map[Bytes, u32] = map.new()
-    for i in 0u32 .. 256u32 {
+    for i in 0 .. 256u32 {
         let mut key: Bytes = list.new()
         push(mut key, int.narrow(i))?
         map.insert(mut dict, take key, i)
@@ -198,7 +198,7 @@ fn table(frequencies: List[i32]) -> Result[Table, helper.Error] {
     list.fill(mut low, 256, 0i32)
     list.fill(mut high, 256, 0i32)
     let mut total: i32 = 0
-    for i in 0u64 .. 256u64 {
+    for i in 0 .. 256u64 {
         low[i] = total;
         total += frequencies[i];
         high[i] = total
@@ -300,7 +300,7 @@ fn arith_decode(encoded: Arith) -> Result[Bytes, helper.Error] {
     let mut low_table: Inline[i32, 256] = [0i32; 256]
     let mut high_table: Inline[i32, 256] = [0i32; 256]
     let mut cum: i32 = 0
-    for i in 0u64 .. 256u64 {
+    for i in 0 .. 256u64 {
         low_table[i] = cum;
         cum += encoded.frequencies[i];
         high_table[i] = cum
@@ -310,7 +310,7 @@ fn arith_decode(encoded: Arith) -> Result[Bytes, helper.Error] {
     list.fill(mut output, total, 0u8)
     let mut position: u64 = 0
     let mut value: u64 = 0
-    for _ in 0u64 .. 32u64 {
+    for _ in 0 .. 32u64 {
         value = (value << 1u64) | read_bit(encoded.data, mut position)
     }
     let mut low: u64 = 0
@@ -365,7 +365,7 @@ fn lzw_decode(encoded: Bytes) -> Result[Bytes, helper.Error] {
         return Error(Config)
     }
     let mut dict: List[Bytes] = list.with_capacity(4096)
-    for i in 0u64 .. 256u64 {
+    for i in 0 .. 256u64 {
         let mut phrase: Bytes = list.with_capacity(1)
         push(mut phrase, int.narrow(i))?
         push(mut dict, take phrase)?
@@ -428,7 +428,7 @@ fn node(
 
 fn huff_tree(frequencies: List[i32]) -> Result[Option[Box[Huff]], helper.Error] {
     let mut nodes: List[Box[Huff]] = list.new()
-    for i in 0u64 .. 256u64 {
+    for i in 0 .. 256u64 {
         if frequencies[i] > 0 {
             push(mut nodes, node(frequencies[i], int.narrow(i), true, None, None)?)?
         }

@@ -101,7 +101,7 @@ fn diff_payload(len: u64, tag: u64, aligned: bool) -> Bytes {
     } else {
         list.with_capacity(len)
     }
-    for i in 0u64 .. len {
+    for i in 0 .. len {
         let v: u8 = int.truncate(((tag * 31 + i * 17 + (i >> 8) * 13) % 251) + 1)
         list.push(mut out, v)
     }
@@ -616,7 +616,7 @@ fn diff_assert_equal(seed: u64, arm: String, a: DiffRun, b: DiffRun) {
     if list.len(a.outcomes) != list.len(b.outcomes) {
         diff_fail(seed, arm, "outcome count mismatch")
     }
-    for i in 0u64 .. list.len(a.outcomes) {
+    for i in 0 .. list.len(a.outcomes) {
         let oa = a.outcomes[i]
         let ob = b.outcomes[i]
         if oa.code != ob.code || oa.aux != ob.aux || oa.data != ob.data {
@@ -629,7 +629,7 @@ fn diff_assert_equal(seed: u64, arm: String, a: DiffRun, b: DiffRun) {
     if list.len(a.files) != list.len(b.files) {
         diff_fail(seed, arm, "surviving file count mismatch")
     }
-    for i in 0u64 .. list.len(a.files) {
+    for i in 0 .. list.len(a.files) {
         let fa = a.files[i]
         let fb = b.files[i]
         if fa.name != fb.name || fa.kind != fb.kind {

@@ -277,7 +277,7 @@ pub fn stream_temporary_root_multi(
 ) -> Result[Option[StreamNode], types.Failure] {
     let max_stamp = 18446744073709551614u64
     let mut carry: List[StreamNode] = list.new()
-    for idx in 0u64 .. list.len(tree_levels) {
+    for idx in 0 .. list.len(tree_levels) {
         let mut group: List[StreamNode] = list.new()
         for node in tree_levels[idx] {
             list.push(mut group, clone_stream_node(node))
@@ -359,7 +359,7 @@ pub fn stream_finish_range(
         stream_push_node(mut builder, 0u64, take leaf_node)?
     }
     let mut carry: List[StreamNode] = list.new()
-    for idx in 0u64 .. list.len(builder.levels) {
+    for idx in 0 .. list.len(builder.levels) {
         let mut group: List[StreamNode] = list.new()
         for node in builder.levels[idx] {
             list.push(mut group, clone_stream_node(node))

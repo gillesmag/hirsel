@@ -64,7 +64,7 @@ fn tx_read_fixture(
         None,
         copy_env(handles),
         fn(mut tx: Tx, env: TxReadHandles) -> Result[(), Error] {
-            for key in 0u64 .. TX_READ_ROWS {
+            for key in 0 .. TX_READ_ROWS {
                 put(mut tx, env.rows, key, key)?
             }
             for key in 0u64 .. 3 {
@@ -219,7 +219,7 @@ fn tx_read_check(tx: Tx, env: TxReadHandles, edited: bool) -> Result[u64, Error]
         }
     }
     let mut expected_bucket: List[(u64, u64)] = list.new()
-    for key in 0u64 .. TX_READ_ROWS {
+    for key in 0 .. TX_READ_ROWS {
         if key % 4 == 3 {
             list.push(mut expected_bucket, (key, option.unwrap(tx_read_value(key, edited))))
         }
@@ -247,7 +247,7 @@ fn tx_read_check(tx: Tx, env: TxReadHandles, edited: bool) -> Result[u64, Error]
     // edit) stops after three rows, then the raw entries of bucket 1 stop
     // after two; neither cursor is drained.
     let mut bucket_one: List[(u64, u64)] = list.new()
-    for key in 0u64 .. TX_READ_ROWS {
+    for key in 0 .. TX_READ_ROWS {
         if key % 4 == 1 {
             if let Some(value) = tx_read_value(key, edited) {
                 list.push(mut bucket_one, (key, value))
@@ -831,7 +831,7 @@ fn test_tiered_faults_count_the_cold_path(
         None,
         copy_env((fixture, row_count)),
         fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
-            for key in 0u64 .. env.1 {
+            for key in 0 .. env.1 {
                 put(mut tx, env.0, key, fault_value(key))?
             }
             Ok(())

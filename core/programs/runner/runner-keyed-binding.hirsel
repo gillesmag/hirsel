@@ -56,7 +56,7 @@ fn keyed_registration_error(name: String, take check: BindCheck) -> RegisterErro
 }
 
 fn check_claim_headers[G: send](claim: Claim[G]) -> Result[(), BindCheck] {
-    for i in 0u64 .. list.len(claim.headers) {
+    for i in 0 .. list.len(claim.headers) {
         let name = view claim.headers[i]
         let token = string.as_bytes(name)
         if list.len(token) == 0 {
@@ -67,7 +67,7 @@ fn check_claim_headers[G: send](claim: Claim[G]) -> Result[(), BindCheck] {
                 return Error(Fields)
             }
         }
-        for previous in 0u64 .. i {
+        for previous in 0 .. i {
             if claim.headers[previous] == name {
                 return Error(Fields)
             }

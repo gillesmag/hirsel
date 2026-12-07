@@ -62,7 +62,7 @@ pub fn rebuild_page_store(
             )
             if allow_tiered {
                 let mut paging: Option[Arc[pages.TieredReadInventory]] = None
-                for slot in 0u64 .. list.len(all) {
+                for slot in 0 .. list.len(all) {
                     if pages.needs_read_inventory(
                         all[slot].collections.root,
                         scoped fn(seq: u64) -> bool {

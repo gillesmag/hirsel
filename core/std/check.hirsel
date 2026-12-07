@@ -280,7 +280,7 @@ pub fn add(mut s: Xxh3, b: Bytes, lo: u64, hi: u64) noalloc {
         } else {
             240 - s.total
         }
-        for i in 0u64 .. count {
+        for i in 0 .. count {
             s.short[s.total + i] = chunk[i]
         }
     }
@@ -296,7 +296,7 @@ pub fn add(mut s: Xxh3, b: Bytes, lo: u64, hi: u64) noalloc {
             64 - n
         }
         inline.copy_within(mut s.tail, s.tail_len - keep, 0, keep)
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             s.tail[keep + i] = chunk[i]
         }
         s.tail_len = keep + n
@@ -310,7 +310,7 @@ pub fn add(mut s: Xxh3, b: Bytes, lo: u64, hi: u64) noalloc {
         } else {
             room
         }
-        for i in 0u64 .. count {
+        for i in 0 .. count {
             s.pending[s.pending_len + i] = chunk[i]
         }
         s.pending_len += count
@@ -324,7 +324,7 @@ pub fn add(mut s: Xxh3, b: Bytes, lo: u64, hi: u64) noalloc {
     s.stripes = stripe
     at = end
     s.pending_len = n - at
-    for i in 0u64 .. s.pending_len {
+    for i in 0 .. s.pending_len {
         s.pending[i] = chunk[at + i]
     }
 }

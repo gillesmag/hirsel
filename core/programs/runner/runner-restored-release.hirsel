@@ -140,7 +140,7 @@ pub fn deliver_class_retention(
 fn class_retention_chain(
     policies: List[store.format.SignedHorizonPolicy],
 ) -> Result[(), store.Error] {
-    for i in 0u64 .. list.len(policies) {
+    for i in 0 .. list.len(policies) {
         if policies[i].policy.revision != i + 1 {
             return Error(Missing("class retention revision"))
         }

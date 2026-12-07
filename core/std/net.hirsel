@@ -222,7 +222,7 @@ fn parse_ipv4(b: Bytes, start: u64) -> Result[u32, ParseIpError] noalloc {
     let n = list.len(b)
     let mut at = start
     let mut address: u32 = 0
-    for part in 0u64 .. 4u64 {
+    for part in 0 .. 4u64 {
         let begin = at
         let mut octet: u64 = 0
         while at < n && int.is_ascii_digit(b[at]) {
@@ -568,7 +568,7 @@ fn spell_ip(mut out: Inline[u8, 64], mut at: u64, ip: Ip, mixed: bool) noalloc {
         V6(a, b, c, d, e, f, g, h) => {
             if mixed && a == 0 && b == 0 && c == 0 && d == 0 && e == 0 && f == 0xffff {
                 let lead = string.as_bytes("::ffff:")
-                for i in 0u64 .. list.len(lead) {
+                for i in 0 .. list.len(lead) {
                     out[at] = lead[i]
                     at += 1
                 }
@@ -586,7 +586,7 @@ fn spell_ip(mut out: Inline[u8, 64], mut at: u64, ip: Ip, mixed: bool) noalloc {
 
 fn append_spelling(mut out: String, ascii: Inline[u8, 64], len: u64) {
     string.reserve(mut out, len)
-    for i in 0u64 .. len {
+    for i in 0 .. len {
         string.push_char(mut out, option.unwrap(char.from_u32(int.widen(ascii[i]))))
     }
 }
@@ -672,7 +672,7 @@ pub fn parse_canonical_ip(text: Bytes) -> Option[Ip] noalloc {
     if at != n {
         return None
     }
-    for i in 0u64 .. at {
+    for i in 0 .. at {
         if ascii[i] != text[i] {
             return None
         }

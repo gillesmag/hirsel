@@ -574,7 +574,7 @@ fn jwt_config_refused(r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         "L69: an empty Mac list is refused",
     )
     let mut five: List[MacKey] = list.new()
-    for i in 1u64 .. 6u64 {
+    for i in 1 .. 6u64 {
         let mut kid = string.from("k")
         string.push_u64(mut kid, i)
         list.push(mut five, mac_key(kid, a_times(32u64), "verify"))
@@ -636,7 +636,7 @@ type JwtSeed[G: send]: send {
 
 fn jwt_seed[G: send](take jwt: G, report: Sender[u64]) -> JwtSeed[G] {
     let (serial_to, serials): (Sender[u64], Receiver[u64]) = channel.new(4u64)
-    for n in 1u64 .. 5u64 {
+    for n in 1 .. 5u64 {
         result.unwrap(channel.try_send(serial_to, n))
     }
     JwtSeed(jwt: take jwt, serials: take serials, report: channel.sender(report))

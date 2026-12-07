@@ -250,9 +250,9 @@ fn pointer_safety() -> bool {
 
 fn labels(count: u64, size: u64) -> Bytes {
     let mut out: Bytes = list.new()
-    for _ in 0u64 .. count {
+    for _ in 0 .. count {
         list.push(mut out, int.truncate(size))
-        for _ in 0u64 .. size {
+        for _ in 0 .. size {
             list.push(mut out, b'x')
         }
     }
@@ -636,7 +636,7 @@ fn x_text(count: u64, size: u64, last: u64) -> String {
         } else {
             last
         }
-        for _ in 0u64 .. n {
+        for _ in 0 .. n {
             string.push(mut out, "x")
         }
     }
@@ -755,14 +755,14 @@ fn mangled_messages() -> prop.Gen[Bytes] {
             let mut m: Bytes = list.with_capacity(cut + 16)
             list.append(mut m, list.slice(seed, 0, cut))
             let edits = prop.below(mut s, 9)
-            for _ in 0u64 .. edits {
+            for _ in 0 .. edits {
                 if list.len(m) > 0 {
                     let at = prop.below(mut s, list.len(m))
                     m[at] = edge_byte(mut s)
                 }
             }
             let extra = prop.below(mut s, 17)
-            for _ in 0u64 .. extra {
+            for _ in 0 .. extra {
                 list.push(mut m, edge_byte(mut s))
             }
             take m
@@ -852,7 +852,7 @@ fn query_draws() -> prop.Gen[QueryDraw] {
             let mut text = string.new()
             let mut lower = string.new()
             let mut wire: Bytes = list.new()
-            for i in 0u64 .. count {
+            for i in 0 .. count {
                 if i != 0 {
                     string.push(mut text, ".")
                     string.push(mut lower, ".")
@@ -863,7 +863,7 @@ fn query_draws() -> prop.Gen[QueryDraw] {
                     1 + prop.below(mut s, 63)
                 }
                 list.push(mut wire, int.truncate(size))
-                for _ in 0u64 .. size {
+                for _ in 0 .. size {
                     let (b, low) = label_char(prop.below(mut s, 64))
                     push_byte(mut text, b)
                     push_byte(mut lower, low)

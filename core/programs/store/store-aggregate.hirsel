@@ -50,7 +50,7 @@ pub fn merged_groups(
     let mut shared = 0u64
     if n > 0 {
         shared = list.len(parts[0].key)
-        for i in 1u64 .. n {
+        for i in 1 .. n {
             let key = view parts[i].key
             let mut same = 0u64
             while same < shared
@@ -62,7 +62,7 @@ pub fn merged_groups(
         }
     }
     let mut words: List[u64] = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         list.push(mut words, key_word(parts[i].key, shared, width, shift) | i)
     }
     list.sort_ordered(mut words)
@@ -144,7 +144,7 @@ pub fn group_totals(encoding: GroupFormat, raw: Bytes) -> Result[(u64, u64), typ
                 return Error(pages.malformed(0))
             }
             let mut mask = 0u64
-            for i in 0u64 .. n {
+            for i in 0 .. n {
                 let slot = raw[i]
                 if slot > 63 || (i != 0 && slot <= raw[i - 1]) {
                     return Error(pages.malformed(i))

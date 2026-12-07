@@ -223,7 +223,7 @@ fn promise_resumes_once(
         upkeep: upkeep(operator.upkeep_defaults()),
         tel: head_telemetry(trace_sink, r, 1000000),
     )
-    for _ in 0u64 .. 4u64 {
+    for _ in 0 .. 4u64 {
         if !result.unwrap(advance_triggers(mut head)) {
             return Error(())
         }

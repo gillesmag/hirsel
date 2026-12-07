@@ -431,7 +431,7 @@ fn front_body(
     if input.name != "big" {
         return http_op_increment(mut tx, h, caller, take input)
     }
-    for row in 0u64 .. FRONT_ROWS {
+    for row in 0 .. FRONT_ROWS {
         result.unwrap(store.put(mut tx, h.blobs, row, list.new()))
     }
     Ok(0u64)
@@ -994,7 +994,7 @@ fn keyed_refusal_ceiling_does_not_wrap() -> Result[(), ()] {
         0u64,
     ))
     let mut queue = new_claim_queue(settings)
-    for attempt in 1u64 .. 255u64 {
+    for attempt in 1 .. 255u64 {
         if recovery_refused(mut queue, b"claim") {
             let mut shown = string.from("refusal terminated before 255 at ")
             string.push_u64(mut shown, attempt)

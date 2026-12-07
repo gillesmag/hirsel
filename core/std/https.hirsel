@@ -180,7 +180,7 @@ fn chosen(s: Server, set: List[Certificate], name: String) -> Option[u64] noallo
     let wanted = string.as_bytes(name)
     let mut wild: Option[u64] = None
     if list.len(wanted) > 0 {
-        for i in 0u64 .. list.len(set) {
+        for i in 0 .. list.len(set) {
             for candidate in set[i].names {
                 let pattern = string.as_bytes(candidate)
                 if http1.equal_ascii(pattern, wanted) {
@@ -203,7 +203,7 @@ fn chosen(s: Server, set: List[Certificate], name: String) -> Option[u64] noallo
 }
 
 fn kek_of(s: Server, generation: u32) -> Option[u64] noalloc {
-    for i in 0u64 .. list.len(s.keks) {
+    for i in 0 .. list.len(s.keks) {
         if s.keks[i].generation == generation {
             return Some(i)
         }

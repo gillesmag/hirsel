@@ -89,10 +89,10 @@ fn event_client_peer(take seed: EventClientPeer) waits {
             0u32,
         ),
     )
-    for i in 0u64 .. 4u64 {
+    for i in 0 .. 4u64 {
         event_client_send(mut outgoing, mut output, seed.clock, Placed(Ready(int.narrow(i))))
     }
-    for i in 0u64 .. 2u64 {
+    for i in 0 .. 2u64 {
         let Subscribe(
             id,
             slot,
@@ -688,7 +688,7 @@ fn event_client_held_call(clock: Clock, random: Random, tasks: Tasks) -> Result[
     let reject_event: EventVisitor = fn(_c: Client, _n: EventNotice) {
         fail("invalid unit delivered an event")
     }
-    for _ in 0u64 .. 10u64 {
+    for _ in 0 .. 10u64 {
         match wait_visiting(
             mut connected,
             tasks,
@@ -738,7 +738,7 @@ fn bookmark_peer(take seed: BookmarkPeer) waits {
         Option[u64],
         5,
     ] = [None, Some(11u64), Some(11u64), Some(11u64), Some(12u64)]
-    for index in 0u64 .. 5u64 {
+    for index in 0 .. 5u64 {
         let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
         let dial = result.unwrap(conn.receive(seed.inbox))
         let std.wsock.Upgraded(
@@ -959,7 +959,7 @@ fn changed_peer(take seed: ChangedPeer) waits {
     )
     event_client_send(mut outgoing, mut output, seed.clock, Placed(Ready(0u32)))
     let mut ids: List[u32] = list.new()
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         let Subscribe(
             id,
             0u32,
@@ -1209,7 +1209,7 @@ fn changed_waits_for_its_own_subscription(
         tasks,
         std.clock.deadline_after_ms(host.mono_ns(clock), 2000u64),
     ))
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         match current(connected, handles[2u64], 0u64) {
             Error(
                 SubscriptionEnded(Refused(Budget(room))),
@@ -1252,7 +1252,7 @@ fn cut_peer(take job: CutPeer) waits {
         Unanswered => 3u64,
         _ => 2u64
     }
-    for connection_no in 0u64 .. connections {
+    for connection_no in 0 .. connections {
         let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
         let (take socket, remote) = result.unwrap(host.accept(mut server.listener, Never))
         let std.wsock.Upgraded(
@@ -1605,7 +1605,7 @@ fn start_peer(take job: StartPeer) waits {
     let config = std.wsock.defaults(std.http_origin.native_origin())
     let pool = result.unwrap(std.wsock.pending(config))
     let mut cut: Option[(store.StreamId, u64, Bytes)] = None
-    for connection_no in 0u64 .. 2u64 {
+    for connection_no in 0 .. 2u64 {
         let pending = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
         let (take socket, remote) = result.unwrap(host.accept(mut server.listener, Never))
         let std.wsock.Upgraded(
@@ -1789,7 +1789,7 @@ fn started_calls_finish_in_start_order(
     if !notify(mut c, nudge, 7u64) {
         fail("the client refused its first note registration")
     }
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         let arg: u8 = int.narrow(i)
         result.unwrap(start(mut c, entry, arg, 5000u32, 100u64 + i))
     }
@@ -1801,7 +1801,7 @@ fn started_calls_finish_in_start_order(
     if result.unwrap(channel.receive(woken)) != 7u64 {
         fail("the note carried another value")
     }
-    for next in 0u64 .. 8u64 {
+    for next in 0 .. 8u64 {
         let Some(take done) = finished(mut c) else {
             fail("a started call's result was dropped")
         }
@@ -1857,7 +1857,7 @@ fn started_calls_end_at_connection_loss(
     ))
     let (nudge, woken): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let _ = notify(mut c, nudge, 7u64)
-    for i in 0u64 .. 5u64 {
+    for i in 0 .. 5u64 {
         let arg: u8 = int.narrow(i)
         result.unwrap(start(mut c, entry, arg, 5000u32, i))
     }
@@ -1941,7 +1941,7 @@ fn started_calls_are_bounded(
     let (nudge, woken): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     result.unwrap(channel.send(nudge, 99u64))
     let _ = notify(mut c, nudge, 7u64)
-    for i in 0u64 .. STARTED_MAX {
+    for i in 0 .. STARTED_MAX {
         let arg: u8 = int.narrow(i)
         result.unwrap(start(mut c, entry, arg, 5000u32, i))
     }

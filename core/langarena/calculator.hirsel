@@ -33,7 +33,7 @@ fn snippet(mut out: String, pattern: String, values: Inline[i64, 10]) -> Result[
 
 fn generate(n: i64) -> Result[String, helper.Error] {
     let mut out = string.from("v0 = 1\n")
-    for i in 1i64 .. 11i64 {
+    for i in 1 .. 11i64 {
         string.push(mut out, "v")
         string.push_i64(mut out, i)
         string.push(mut out, " = v")

@@ -478,7 +478,7 @@ fn horizon_debris_page_lists_at_most_a_thousand_keys(
         fail("L58h (t): the `m-` cursor is not at the start before the planted page")
     }
     reclaim_barrier(law.writer)?
-    for k in 0u64 .. list.len(keys) {
+    for k in 0 .. list.len(keys) {
         if !map.contains(planted, keys[k]) {
             continue
         }

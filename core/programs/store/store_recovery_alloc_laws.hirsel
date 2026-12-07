@@ -138,7 +138,7 @@ fn checkpoint_order(
     let mut synced: Map[u64, bool] = map.new()
     let mut dir_sync: Option[u64] = None
     let mut first_final: Option[u64] = None
-    for i in 0u64 .. ack {
+    for i in 0 .. ack {
         match trace[i] {
             FileChanged(node) => {
                 let _ = map.remove(mut synced, node)
@@ -188,7 +188,7 @@ fn test_directory_checkpoint_barrier_order(
 ) -> Result[(), Error] waits {
     let fixture = recovery_cut(tasks, c, r, true)?
     let mut marks: List[u64] = list.new()
-    for i in 0u64 .. list.len(fixture.trace) {
+    for i in 0 .. list.len(fixture.trace) {
         if let DirectorySynced(0, _) = fixture.trace[i] {
             list.push(mut marks, i)
         }

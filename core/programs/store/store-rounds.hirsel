@@ -13,7 +13,7 @@ const IMPORT_PIN: String = "import"
 const BUILD_PIN: String = "build"
 
 fn owner3_pin_slot(db: Db, name: String) -> Option[u64] {
-    for slot in 0u64 .. list.len(pages.holder_pins(db.holders)) {
+    for slot in 0 .. list.len(pages.holder_pins(db.holders)) {
         let held = pages.holder_pins(db.holders)[slot]
         if held.owner == ImportPin && held.name == name {
             return Some(slot)
@@ -40,7 +40,7 @@ fn orphan_owner3_pins(db: Db) -> List[u64] {
         return take out
     }
     let kept_import = transfer.has_import(disk_state(db).transfer)
-    for slot in 0u64 .. list.len(pages.holder_pins(db.holders)) {
+    for slot in 0 .. list.len(pages.holder_pins(db.holders)) {
         let held = pages.holder_pins(db.holders)[slot]
         if held.owner == ImportPin && !(kept_import && held.name == IMPORT_PIN) {
             list.push(mut out, slot)

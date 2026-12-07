@@ -103,7 +103,7 @@ fn captured_tiered(primary: pages.PageTree, bases: pages.TailBases, branch_id: u
     let Some(held) = view bases else {
         return false
     }
-    for k in 0u64 .. list.len(held) {
+    for k in 0 .. list.len(held) {
         if held[k].branch == branch_id && pages.tiered_collections(held[k].roots.collections.root) {
             return true
         }
@@ -121,7 +121,7 @@ fn capture_pin_root(
 ) -> pager.TieredPinRoot {
     let mut root = txn.tiered_pin_root(opened, branch_id, primary)
     if let Some(held) = view bases {
-        for k in 0u64 .. list.len(held) {
+        for k in 0 .. list.len(held) {
             if held[k].branch == branch_id {
                 let tree = view held[k].roots.collections
                 list.push(
@@ -547,7 +547,7 @@ fn look_witness(
         }
     }
     if let Some(held) = view s.bases {
-        for at in 0u64 .. list.len(held) {
+        for at in 0 .. list.len(held) {
             if let Some(inventory) = view held[at].roots.collections.paging {
                 if let Some(w) = read.reader_witness(r.inner, inventory, s.lease) {
                     return Some((w, std.omap.snapshot(inventory.packs)))

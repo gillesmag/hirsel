@@ -920,7 +920,7 @@ fn control_send_frame(output: Stdout, reply: runner.HostReply) -> bool waits {
     if count > 4294967295u64 {
         return false
     }
-    for i in 0u64 .. 4u64 {
+    for i in 0 .. 4u64 {
         frame[i] = int.truncate(count >> (i * 8u64))
     }
     match stdout.write_bytes(output, frame) {

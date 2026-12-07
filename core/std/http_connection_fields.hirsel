@@ -56,7 +56,7 @@ fn ip_literal(b: Bytes) -> bool noalloc {
 pub fn relay_fields(mut out: List[(Bytes, Bytes)], input: Bytes, head: View[http1.Head]) {
     let connections = connection_mask(input, head)
     list.reserve(mut out, head.count)
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let field = head.fields[i]
         let name = list.slice(input, field.name.start, field.name.end)
         if http_request.reserved(name)
@@ -71,7 +71,7 @@ pub fn relay_fields(mut out: List[(Bytes, Bytes)], input: Bytes, head: View[http
 
 pkg fn connection_mask(input: Bytes, head: View[http1.Head]) -> u64 {
     let mut connections = 0u64
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let span = head.fields[i].name
         if http1.equal_ascii(list.slice(input, span.start, span.end), b"connection") {
             connections |= int.wrapping_shl(1u64, int.narrow(i))
@@ -458,7 +458,7 @@ pub fn request_policy(
     let mut upgrade_field = false
     let mut connections: u64 = 0
     let mut wire_fields = framing_fields()
-    for i in 0u64 .. h.count {
+    for i in 0 .. h.count {
         let f = h.fields[i]
         let kind = request_field(part(b, f.name))
         match kind {
@@ -576,7 +576,7 @@ pub fn request_policy(
 
 pub fn collect_framing(b: Bytes, h: View[http1.Head]) -> FramingFields noalloc {
     let mut fields = framing_fields()
-    for i in 0u64 .. h.count {
+    for i in 0 .. h.count {
         let f = h.fields[i]
         count_framing(mut fields, request_field(part(b, f.name)), f.value, i)
     }

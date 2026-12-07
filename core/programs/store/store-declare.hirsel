@@ -92,7 +92,7 @@ pub fn append_fingerprint(
         return Error(Missing("revision"))
     }
     list.reserve(mut out, 32)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.push(mut out, part[i])
     }
     Ok(())
@@ -102,7 +102,7 @@ pub fn index_payload_number(
     mut schemas: List[Bytes],
     description: Bytes,
 ) -> Result[u16, types.Failure] {
-    for i in 0u64 .. list.len(schemas) {
+    for i in 0 .. list.len(schemas) {
         if schemas[i] == description {
             return Ok(int.truncate(i))
         }

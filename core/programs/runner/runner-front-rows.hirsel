@@ -494,7 +494,7 @@ fn front_on_writable(
 // Take every piece the shared receive has. The note is not sent again until a
 // take finds nothing, so a round that stops early asks itself to continue.
 fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bool waits {
-    for _ in 0u64 .. FRONT_TAKE_ROUND {
+    for _ in 0 .. FRONT_TAKE_ROUND {
         if front_readiness_deferred(mut group) {
             return true
         }
@@ -1181,7 +1181,7 @@ fn front_refusal_pool(
 ) -> Result[List[FrontRefusalSlot], NetError] {
     let mut pool: List[FrontRefusalSlot] = list.new()
     list.try_reserve(mut pool, cfg.refuse_max) ?=> |_| Exhausted
-    for position in 0u64 .. cfg.refuse_max {
+    for position in 0 .. cfg.refuse_max {
         let (
             take to,
             take jobs,
@@ -1211,7 +1211,7 @@ fn front_refuse_halves(
     take prior: Bytes,
     accepted: u64,
 ) -> bool {
-    for position in 0u64 .. list.len(pool) {
+    for position in 0 .. list.len(pool) {
         if !pool[position].busy {
             pool[position].busy = true
             return match channel.try_send(

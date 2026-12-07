@@ -639,7 +639,7 @@ fn table_shard(d: Dir, c: Clock, r: Random, tasks: Tasks, entry: u64) -> Result[
     let mut report = string.with_capacity(4096)
     let mut witnessed_by: List[u64] = list.with_capacity(TABLE_DISPOSITIONS)
     list.fill(mut witnessed_by, TABLE_DISPOSITIONS, 0u64)
-    for slot in 0u64 .. TABLE_TOTAL {
+    for slot in 0 .. TABLE_TOTAL {
         let cell = table_cell(slot)
         if cell.entry != entry {
             continue
@@ -676,7 +676,7 @@ fn table_shard(d: Dir, c: Clock, r: Random, tasks: Tasks, entry: u64) -> Result[
         fail("recovery table: a reachable cell has no executed witness")
     }
     // Every disposition this entry point can give has a witness.
-    for disposition in 0u64 .. TABLE_DISPOSITIONS {
+    for disposition in 0 .. TABLE_DISPOSITIONS {
         let possible = if entry == TABLE_OWNER {
             disposition <= TABLE_ABSENT
                 || disposition == TABLE_CORRUPT_HEADER
@@ -702,7 +702,7 @@ fn table_shard(d: Dir, c: Clock, r: Random, tasks: Tasks, entry: u64) -> Result[
 @test
 fn recovery_table_accounts_for_every_cell() -> Result[(), Error] {
     let mut product = 1u64
-    for axis in 0u64 .. TABLE_AXES {
+    for axis in 0 .. TABLE_AXES {
         product = product * table_axis_size(axis)
     }
     if product != TABLE_TOTAL {
@@ -715,7 +715,7 @@ fn recovery_table_accounts_for_every_cell() -> Result[(), Error] {
     let mut impossible = 0u64
     let mut owner = 0u64
     let mut captures = 0u64
-    for slot in 0u64 .. TABLE_TOTAL {
+    for slot in 0 .. TABLE_TOTAL {
         let cell = table_cell(slot)
         match table_verdict(cell) {
             TableImpossible(reason) => {
@@ -739,12 +739,12 @@ fn recovery_table_accounts_for_every_cell() -> Result[(), Error] {
     if impossible + owner + captures != TABLE_TOTAL {
         fail("recovery table: a cell is neither impossible nor reachable")
     }
-    for reason in 0u64 .. TABLE_REASONS {
+    for reason in 0 .. TABLE_REASONS {
         if reasons[reason] == 0 {
             fail("recovery table: an impossibility reason covers no cell")
         }
     }
-    for disposition in 0u64 .. TABLE_DISPOSITIONS {
+    for disposition in 0 .. TABLE_DISPOSITIONS {
         if dispositions[disposition] == 0 {
             fail("recovery table: a disposition has no reachable cell")
         }

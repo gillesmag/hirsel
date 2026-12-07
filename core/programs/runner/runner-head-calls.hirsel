@@ -49,7 +49,7 @@ fn rerun_parked[G: send, H: shareable + inert + send](
     let mut resumed = false
     for id in ready {
         let mut place: Option[u64] = None
-        for i in 0u64 .. list.len(hd.parked) {
+        for i in 0 .. list.len(hd.parked) {
             if store.park_id(hd.parked[i].served) == id {
                 place = Some(i)
             }

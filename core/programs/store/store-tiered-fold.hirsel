@@ -164,7 +164,7 @@ fn fold_prefix_charge(
         total = manifest.disk_allocation(
             scoped fn() -> Result[u64, types.Failure] {
                 let mut charge = total
-                for slot in 0u64 .. end {
+                for slot in 0 .. end {
                     let row = option.unwrap(page_layout.entry(image, slot))
                     if page_layout.level(image) == 0 && list.len(row.key) != 8 {
                         return Error(format.disk_fault(path_name, frame.identity.offset, Malformed))
@@ -193,7 +193,7 @@ fn visit_fold_records[K: ordered + shareable + send, V: shareable + send, S](
     mut state: S,
     visit: scoped[view] fn(mut S, K, V) -> Result[(), types.Failure] waits,
 ) -> Result[(), types.Failure] waits {
-    for slot in 0u64 .. std.omap.node_count(node) {
+    for slot in 0 .. std.omap.node_count(node) {
         if let Some(child) = std.omap.node_child(node, slot) {
             visit_fold_records(child, mut state, visit)?
         } else {

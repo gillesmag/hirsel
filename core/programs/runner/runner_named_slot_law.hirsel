@@ -91,7 +91,7 @@ fn test_named_slots(clock: Clock, random: Random) -> Result[(), String] waits {
     }
     let mut expected: Bytes = list.new()
     list.push(mut expected, 42u8)
-    for _ in 0u64 .. 7u64 {
+    for _ in 0 .. 7u64 {
         list.push(mut expected, 0u8)
     }
     if projected.value != expected {

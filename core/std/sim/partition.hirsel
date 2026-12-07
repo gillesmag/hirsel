@@ -24,7 +24,7 @@ pub type Schedule: send {
 
 fn shuffled(mut plan: sim.world.Plan, nodes: u64) -> List[u64] {
     let mut order: List[u64] = list.with_capacity(nodes)
-    for i in 0u64 .. nodes {
+    for i in 0 .. nodes {
         list.push(mut order, i)
     }
     for i in 0u64 .. nodes - 1 {
@@ -38,20 +38,20 @@ fn shuffled(mut plan: sim.world.Plan, nodes: u64) -> List[u64] {
 
 fn split(mut plan: sim.world.Plan, mode: Mode, nodes: u64) -> List[bool] {
     let mut side: List[bool] = list.with_capacity(nodes)
-    for _ in 0u64 .. nodes {
+    for _ in 0 .. nodes {
         list.push(mut side, false)
     }
     match mode {
         UniformSize => {
             let size = 1 + sim.world.pick(mut plan, nodes - 1)
             let order = shuffled(mut plan, nodes)
-            for i in 0u64 .. size {
+            for i in 0 .. size {
                 side[order[i]] = true
             }
         },
         UniformPartition => {
             let mut same = true
-            for i in 0u64 .. nodes {
+            for i in 0 .. nodes {
                 side[i] = sim.world.pick(mut plan, 2) == 1
                 same = same && side[i] == side[0u64]
             }
@@ -93,7 +93,7 @@ pub fn schedule(mut plan: sim.world.Plan, nodes: u64, start_ns: u64, span_ns: u6
     if let Connected = mode {} else {
         let count = 1 + sim.world.pick(mut plan, 3)
         let slot = span_ns / count
-        for i in 0u64 .. count {
+        for i in 0 .. count {
             let starts_ns = start_ns + i * slot + sim.world.pick(mut plan, slot / 2)
             let ends_ns = starts_ns + slot / 4 + sim.world.pick(mut plan, slot / 4)
             let side = split(mut plan, mode, nodes)
@@ -222,8 +222,8 @@ fn set(mut f: Faults, from: u64, to: u64, blocking: bool) -> Result[(), NetError
 /// longer blocks is restored. Only links whose state changes are touched.
 pub fn step(mut f: Faults, at_ns: u64) -> Result[(), NetError] waits {
     let nodes = list.len(f.ips)
-    for from in 0u64 .. nodes {
-        for to in 0u64 .. nodes {
+    for from in 0 .. nodes {
+        for to in 0 .. nodes {
             let want = from != to && blocked(f.schedule, from, to, at_ns)
             if want != f.cut[from * nodes + to] {
                 set(mut f, from, to, want)?
@@ -247,8 +247,8 @@ pub fn cuts(f: Faults) -> u64 noalloc {
 /// Restores every link this value cut, whatever the schedule says.
 pub fn restore_all(mut f: Faults) -> Result[(), NetError] waits {
     let nodes = list.len(f.ips)
-    for from in 0u64 .. nodes {
-        for to in 0u64 .. nodes {
+    for from in 0 .. nodes {
+        for to in 0 .. nodes {
             if f.cut[from * nodes + to] {
                 set(mut f, from, to, false)?
             }

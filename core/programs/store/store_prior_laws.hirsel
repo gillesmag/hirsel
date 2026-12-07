@@ -568,7 +568,7 @@ fn batch_law_bounds(
         return Error(Missing("unary batch branch"))
     }
     let mut prev: Option[Bytes] = None
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let mut key: Bytes = list.new()
         assert(page_layout.key_at(mut key, image, i))
         if height != 0 && i == 0 {

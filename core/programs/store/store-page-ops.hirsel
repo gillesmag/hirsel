@@ -17,7 +17,7 @@ pub fn data_order(ops: DataRows) -> Result[format.DataOrder, Capacity] {
     }
     let mut slots: List[u64] = list.new()
     list.try_reserve(mut slots, n)?
-    for slot_order in 0u64 .. n {
+    for slot_order in 0 .. n {
         list.push(mut slots, slot_order)
     }
     list.sort(
@@ -86,7 +86,7 @@ pub fn old_data_op_size(ops: DataOps, below: List[Arc[Staged]], streams: bool, k
 }
 
 pub fn stream_control_slot(ops: DataRows) -> Option[u64] {
-    for slot in 0u64 .. data_row_count(ops) {
+    for slot in 0 .. data_row_count(ops) {
         if list.len(data_row(ops, slot).key) == 0u64 {
             return Some(slot)
         }

@@ -109,7 +109,7 @@ fn q2b_handshake(
             0u32,
         ),
     )
-    for i in 0u32 .. 4u32 {
+    for i in 0 .. 4u32 {
         send_wire_frame(mut w, mut out, clock, Placed(Ready(i)))
     }
     (take r, take w, take out)
@@ -674,7 +674,7 @@ fn protocol_laws_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
         fail("expected Latest frame")
     }
     let mut digest: Bytes = list.with_capacity(32u64)
-    for _ in 0u64 .. 32u64 {
+    for _ in 0 .. 32u64 {
         list.push(mut digest, 9u8)
     }
     send_wire_frame(mut w, mut out, clock, LatestPosition(stream, Some((4u64, take digest))))

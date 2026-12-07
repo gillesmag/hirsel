@@ -450,7 +450,7 @@ fn h3_send_relay_gone(mut m: H3FrontMachine, take port: Sender[FrontEvent], leg_
 
 fn h3_drain_relay_gone(mut m: H3FrontMachine) {
     let n = deque.len(m.pending_relay_gone)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         let Some((take port, leg_id)) = deque.pop_front(mut m.pending_relay_gone) else {
             break
         }
@@ -568,7 +568,7 @@ fn h3_choose_identity(certs: List[H3CertEntry], name: String) -> Option[u64] {
     }
     let is_wild = list.len(wanted) >= 3u64 && wanted[0u64] == b'*' && wanted[1u64] == b'.'
     let mut wild: Option[u64] = None
-    for i in 0u64 .. list.len(certs) {
+    for i in 0 .. list.len(certs) {
         for candidate in certs[i].names {
             if std.http1.equal_ascii(string.as_bytes(candidate), wanted) {
                 return Some(i)
@@ -657,7 +657,7 @@ fn h3_sync_edge(mut m: H3FrontMachine) {
     let mut next_names: List[String] = list.new()
     // 1. Install every EdgeHttp route name with the best matching cert (exact > wildcard),
     //    so exact routes covered by a wildcard cert never expose unrouted or Stream siblings.
-    for r_idx in 0u64 .. list.len(routes_arc.items) {
+    for r_idx in 0 .. list.len(routes_arc.items) {
         let route = routes_arc.items[r_idx]
         if let EdgeHttp(..) = route.forward {
             for rname in route.names {
@@ -669,7 +669,7 @@ fn h3_sync_edge(mut m: H3FrontMachine) {
     }
     // 2. Install exact (non-wildcard) cert overrides covered by a wildcard EdgeHttp route so
     //    exact certificates take precedence over wildcard certificates just as in TCP-TLS.
-    for i in 0u64 .. list.len(certs) {
+    for i in 0 .. list.len(certs) {
         for cname in certs[i].names {
             let raw = string.as_bytes(cname)
             if list.len(raw) > 0u64 && raw[0u64] != b'*' {

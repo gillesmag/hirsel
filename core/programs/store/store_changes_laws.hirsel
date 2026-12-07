@@ -138,7 +138,7 @@ fn test_typed_resident(c: Clock) -> Result[(), ()] waits {
 
 fn view_law_payload(length: u64, seed: u64) -> Bytes {
     let mut payload: Bytes = list.with_capacity(length)
-    for i in 0u64 .. length {
+    for i in 0 .. length {
         list.push(mut payload, int.truncate(splitmix64(seed + i)))
     }
     take payload
@@ -725,7 +725,7 @@ pub fn law_look_faults(c: Clock) -> bool waits {
 fn check_delta(a: Snapshot, b: Snapshot, before: List[u64], after: List[u64]) -> bool waits {
     let delta = result.unwrap(changes(law_reader(a), a, b)).rows
     let mut at: u64 = 0
-    for k in 0u64 .. list.len(before) {
+    for k in 0 .. list.len(before) {
         if before[k] != after[k] {
             if at == list.len(delta) {
                 return false

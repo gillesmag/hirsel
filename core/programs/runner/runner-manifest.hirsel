@@ -61,7 +61,7 @@ fn manifest_text(mut out: String, raw: Bytes, span: (u64, u64)) -> Result[(), Ma
 
 fn manifest_bytes(mut out: String, b: Bytes) {
     string.push(mut out, "[")
-    for i in 0u64 .. list.len(b) {
+    for i in 0 .. list.len(b) {
         if i != 0u64 {
             string.push(mut out, ",")
         }
@@ -100,7 +100,7 @@ fn manifest_type(
     } else if op == 18u8 {
         let n = manifest_count(raw, mut at)?
         string.push(mut out, ",[")
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             if i != 0u64 {
                 string.push(mut out, ",")
             }
@@ -140,7 +140,7 @@ fn manifest_schema(mut out: String, raw: Bytes, span: (u64, u64)) -> Result[(), 
     }
     let definitions = manifest_count(schema, mut at)?
     string.push(mut out, "{\"definitions\":[")
-    for d in 0u64 .. definitions {
+    for d in 0 .. definitions {
         if d != 0u64 {
             string.push(mut out, ",")
         }
@@ -391,7 +391,7 @@ fn manifest_entry(mut out: String, entry: Exported) -> Result[(), ManifestError]
     string.push(mut out, ",\"kind\":\"")
     string.push(mut out, kind)
     string.push(mut out, "\",\"module\":[")
-    for i in 0u64 .. list.len(path) {
+    for i in 0 .. list.len(path) {
         if i != 0u64 {
             string.push(mut out, ",")
         }
@@ -434,7 +434,7 @@ fn manifest_entry(mut out: String, entry: Exported) -> Result[(), ManifestError]
     }
     string.push(mut out, ",\"slots\":[")
     if let Some(p) = projection {
-        for i in 0u64 .. list.len(p.slots) {
+        for i in 0 .. list.len(p.slots) {
             if i != 0u64 {
                 string.push(mut out, ",")
             }
@@ -448,7 +448,7 @@ fn manifest_entry(mut out: String, entry: Exported) -> Result[(), ManifestError]
 fn manifest_json(description: Describe) -> Result[String, ManifestError] {
     let mut out = string.new()
     string.push(mut out, "{\"entries\":[")
-    for i in 0u64 .. list.len(description.exported) {
+    for i in 0 .. list.len(description.exported) {
         if i != 0u64 {
             string.push(mut out, ",")
         }
@@ -457,7 +457,7 @@ fn manifest_json(description: Describe) -> Result[String, ManifestError] {
     string.push(mut out, "]")
     if list.len(description.hooks) != 0u64 {
         string.push(mut out, ",\"hooks\":[")
-        for i in 0u64 .. list.len(description.hooks) {
+        for i in 0 .. list.len(description.hooks) {
             let hook = description.hooks[i]
             if i != 0u64 {
                 string.push(mut out, ",")
@@ -490,7 +490,7 @@ fn manifest_json(description: Describe) -> Result[String, ManifestError] {
     string.push(mut out, ",\"target\":")
     std.json.push_quoted(mut out, description.target)
     string.push(mut out, "},\"tables\":[")
-    for i in 0u64 .. list.len(description.tables) {
+    for i in 0 .. list.len(description.tables) {
         let table = description.tables[i]
         if i != 0u64 {
             string.push(mut out, ",")

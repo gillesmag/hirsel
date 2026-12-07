@@ -87,7 +87,7 @@ fn twin_model() -> TwinModel {
     let mut nexts: List[u64] = list.new()
     let mut offsets: List[u64] = list.new()
     let mut retains: List[Option[u64]] = list.new()
-    for log in 0u64 .. TWIN_LOGS {
+    for log in 0 .. TWIN_LOGS {
         list.push(mut first, 0u64)
         list.push(mut nexts, 0u64)
         list.push(mut offsets, 100 * (log + 1))
@@ -101,7 +101,7 @@ fn twin_model() -> TwinModel {
 fn twin_model_sweep(mut m: TwinModel, limit: u64) -> bool {
     let mut budget = limit
     let mut swept = false
-    for log in 0u64 .. TWIN_LOGS {
+    for log in 0 .. TWIN_LOGS {
         if budget == 0 {
             break
         }
@@ -145,7 +145,7 @@ fn twin_model_step(mut m: TwinModel, op: TwinOp) -> Result[(), Error] {
 fn twin_declare(mut db: Db, mode: Mode, m: TwinModel) -> Result[List[Log[u64]], Error] waits {
     let mut declaring = declare(db, mode)?
     let mut logs: List[Log[u64]] = list.with_capacity(TWIN_LOGS)
-    for log in 0u64 .. TWIN_LOGS {
+    for log in 0 .. TWIN_LOGS {
         let retain = match m.retains[log] {
             Some(n) => Keep(n),
             None => Forever,
@@ -161,11 +161,11 @@ fn twin_declare(mut db: Db, mode: Mode, m: TwinModel) -> Result[List[Log[u64]], 
 fn twin_observe(db: Db, logs: List[Log[u64]], mut seen: List[u64]) -> Result[(), Error] waits {
     let r = reader(db)?
     let s = snapshot(db)
-    for log in 0u64 .. TWIN_LOGS {
+    for log in 0 .. TWIN_LOGS {
         let held = log_bounds(r, s, logs[log])?
         list.push(mut seen, held.first)
         list.push(mut seen, held.next)
-        for seq in 0u64 .. held.next {
+        for seq in 0 .. held.next {
             list.push(mut seen, option.unwrap_or(log_get(r, s, logs[log], seq)?, 0u64))
         }
     }
@@ -176,7 +176,7 @@ fn twin_observe(db: Db, logs: List[Log[u64]], mut seen: List[u64]) -> Result[(),
 // it, with an absent seq read as 0 (no Log here stores a 0 value).
 fn twin_expected(m: TwinModel) -> List[u64] {
     let mut seen: List[u64] = list.new()
-    for log in 0u64 .. TWIN_LOGS {
+    for log in 0 .. TWIN_LOGS {
         list.push(mut seen, m.first[log])
         list.push(mut seen, m.next[log])
         for seq in 0u64 .. m.next[log] {
@@ -491,7 +491,7 @@ fn twin_retain_disk(
     let mut cuts = TwinCuts(fired: 0, mid: 0, rolled: 0, kept: 0)
     let mut tiered = false
     let ops = twin_retain_ops()
-    for i in 0u64 .. list.len(ops) {
+    for i in 0 .. list.len(ops) {
         let op = ops[i]
         let mut post = clone(pre)
         twin_model_step(mut post, op)?
@@ -627,7 +627,7 @@ fn twin_trim_fill(mut db: Db, target: Log[Bytes]) -> Result[(), Error] waits {
         copy_env(target),
         fn(mut tx: Tx, l: Log[Bytes]) -> Result[(), Error] {
             let payload = cell_law_value(994, 9)
-            for seq in 2u64 .. TWIN_TRIM_END {
+            for seq in 2 .. TWIN_TRIM_END {
                 cell_law_require(append(mut tx, l, payload)? == seq, "trim join fixture sequence")?
             }
             Ok(())
@@ -1031,7 +1031,7 @@ fn twin_trim_disk(
     )?
     cell_law_require(dry_acked && !dry_fired && n >= 2, "a dry trim writes and acknowledges")?
     let mut cuts = TwinCuts(fired: 0, mid: 0, rolled: 0, kept: 0)
-    for k in 0u64 .. n {
+    for k in 0 .. n {
         let (
             take stopped,
             acked,

@@ -320,7 +320,7 @@ pub fn decode_horizon_record(
     }
     horizon_need(path, cursor, size, 12 * residual_count + 24 + 24 * HORIZON_SWEEPS + 72 + 2)?
     let mut residuals: List[Residual] = list.with_capacity(residual_count)
-    for i in 0u64 .. residual_count {
+    for i in 0 .. residual_count {
         let q = cursor + 12 * i
         list.push(
             mut residuals,
@@ -336,7 +336,7 @@ pub fn decode_horizon_record(
     let reclaimed = format.read_le(p, cursor + 16, 8)
     cursor += 24
     let mut sweeps: List[SweepCursor] = list.with_capacity(HORIZON_SWEEPS)
-    for i in 0u64 .. HORIZON_SWEEPS {
+    for i in 0 .. HORIZON_SWEEPS {
         let s = cursor + 24 * i
         list.push(
             mut sweeps,
@@ -358,7 +358,7 @@ pub fn decode_horizon_record(
     horizon_need(path, cursor, size, 32 * chunk_count + 1)?
     let mut chunks: List[pages.HistoryRef] = list.with_capacity(chunk_count)
     let mut prior_first = 0u64
-    for i in 0u64 .. chunk_count {
+    for i in 0 .. chunk_count {
         let c = cursor + 32 * i
         let chunk = pages.HistoryRef(
             seq: format.read_le(p, c, 8),
@@ -382,7 +382,7 @@ pub fn decode_horizon_record(
     }
     horizon_need(path, cursor, size, BASE_ROW_BYTES * tail_count + 1)?
     let mut tail: List[BaseRow] = list.with_capacity(tail_count)
-    for i in 0u64 .. tail_count {
+    for i in 0 .. tail_count {
         list.push(mut tail, read_base_row(p, cursor + BASE_ROW_BYTES * i))
     }
     cursor += BASE_ROW_BYTES * tail_count
@@ -392,7 +392,7 @@ pub fn decode_horizon_record(
         return Error(format.disk_fault(path, at, Malformed))
     }
     let mut codes: List[ActivationCode] = list.with_capacity(code_count)
-    for i in 0u64 .. code_count {
+    for i in 0 .. code_count {
         list.push(mut codes, read_activation_code(p, cursor + ACTIVATION_CODE_BYTES * i))
     }
     check_rows_and_codes(path, at, tail, codes)?
@@ -480,12 +480,12 @@ pub fn decode_bases_chunk(
         return Error(format.disk_fault(path, 72, Malformed))
     }
     let mut rows: List[BaseRow] = list.with_capacity(row_count)
-    for i in 0u64 .. row_count {
+    for i in 0 .. row_count {
         list.push(mut rows, read_base_row(p, 8 + BASE_ROW_BYTES * i))
     }
     let codes_at = 8 + BASE_ROW_BYTES * row_count
     let mut codes: List[ActivationCode] = list.with_capacity(code_count)
-    for i in 0u64 .. code_count {
+    for i in 0 .. code_count {
         list.push(mut codes, read_activation_code(p, codes_at + ACTIVATION_CODE_BYTES * i))
     }
     check_rows_and_codes(path, 72, rows, codes)?
@@ -568,7 +568,7 @@ pub fn horizon_install(mut r: HorizonRecord, p: format.HorizonPolicy) -> Result[
 // longer days and the later end.
 fn merge_earliest_residuals(mut kept: List[Residual]) {
     let mut first = 0u64
-    for i in 1u64 .. list.len(kept) {
+    for i in 1 .. list.len(kept) {
         if kept[i].end_ms < kept[first].end_ms {
             first = i
         }
@@ -578,7 +578,7 @@ fn merge_earliest_residuals(mut kept: List[Residual]) {
     } else {
         0u64
     }
-    for i in 0u64 .. list.len(kept) {
+    for i in 0 .. list.len(kept) {
         if i != first && kept[i].end_ms < kept[second].end_ms {
             second = i
         }
@@ -588,7 +588,7 @@ fn merge_earliest_residuals(mut kept: List[Residual]) {
         end_ms: order.max(kept[first].end_ms, kept[second].end_ms),
     )
     let mut out: List[Residual] = list.with_capacity(list.len(kept) - 1)
-    for i in 0u64 .. list.len(kept) {
+    for i in 0 .. list.len(kept) {
         if i == first {
             list.push(mut out, merged)
         } else if i != second {

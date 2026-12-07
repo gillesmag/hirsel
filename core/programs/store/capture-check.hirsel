@@ -89,7 +89,7 @@ pub fn check_inventory(
         },
     )
     let mut write = 0u64
-    for read in 0u64 .. list.len(inventory) {
+    for read in 0 .. list.len(inventory) {
         if write != 0 && inventory[write - 1].seq == inventory[read].seq {
             if inventory[write - 1].class != 2 || inventory[read].class != 2 {
                 return Error(format.disk_fault(
@@ -304,7 +304,7 @@ pub fn check_arrive(
 
 pub fn check_repeat_slots(visits: CheckVisits) -> List[(u64, u64)] {
     let mut slots: List[(u64, u64)] = list.with_capacity(visits.repeats)
-    for at in 0u64 .. list.len(visits.repeated) {
+    for at in 0 .. list.len(visits.repeated) {
         if visits.repeated[at] == 0 {
             continue
         }

@@ -30,7 +30,7 @@ fn reply_law_install(mut rig: W3cRig) {
     }
     rig.head.publish_images = false
     result.unwrap(reply_law_place(mut rig.head.r))
-    for i in 3u64 .. 5u64 {
+    for i in 3 .. 5u64 {
         let key = http_law_key(rig.head.r.t.exported[i])
         wire_know(mut rig.owner, rig.head.r, take key)
     }
@@ -246,7 +246,7 @@ fn reply_law_priced_slots(mut rig: W3cRig) {
     rig.owner.seat.handshake = take saved
     let item = CreditAmount(calls: 1, byte_count: 40)
     let want = WindowWant(calls: 1, byte_count: 40, head_bytes: 40)
-    for i in 0u64 .. list.len(negotiated) {
+    for i in 0 .. list.len(negotiated) {
         let expected = if i == 0 {
             296u64
         } else if i < 3 {
@@ -383,7 +383,7 @@ fn reply_law_keyed(mut rig: W3cRig) waits {
     rig
         .head
         .recovery = result.unwrap(startup_claims(mut rig.head.db, rig.head.r, operator.defaults()))
-    for _ in 0u64 .. 6u64 {
+    for _ in 0 .. 6u64 {
         result.unwrap(advance_recovery(mut rig.head))
         result.unwrap(gate(mut rig.head))
         let Command(
@@ -501,7 +501,7 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
     result.unwrap(with_reply_max(mut rig.head.r, 320, reply_law_forms))
     result.unwrap(prepare_event_writers(mut rig.head.r))
     rig.head.session = Some(list.new())
-    for i in 5u64 .. 14u64 {
+    for i in 5 .. 14u64 {
         wire_know(mut rig.owner, rig.head.r, http_law_key(rig.head.r.t.exported[i]))
     }
     reply_law_priced_slots(mut rig)
@@ -513,7 +513,7 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
             .unwrap(start(rig.head.r, tasks, (), law_caller(1), granting, w3c_arg(count)))
         reply_law_plain(finish(take job), count)
     }
-    for row in 7u64 .. 14u64 {
+    for row in 7 .. 14u64 {
         let wire_slot: u32 = int.narrow(row + 1)
         for count in [280u32, 281u32] {
             if row == 7 || row == 11 {

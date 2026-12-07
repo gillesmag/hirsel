@@ -149,7 +149,7 @@ fn unique_backfill_case(c: Clock, rows: u64, duplicate: Option[u64]) -> Result[(
         None,
         (primary_table, rows, duplicate),
         fn(mut tx, input) -> Result[(), Error] {
-            for i in 0u64 .. input.1 {
+            for i in 0 .. input.1 {
                 put(
                     mut tx,
                     input.0,
@@ -205,7 +205,7 @@ fn unique_backfill_case(c: Clock, rows: u64, duplicate: Option[u64]) -> Result[(
         Included(failure_result_from_rep(catalog.prefix(ix.id))?),
         failure_result_from_rep(catalog.prefix(ix.id + 1))?,
     )?
-    for expected in 0u64 .. rows {
+    for expected in 0 .. rows {
         let Some((index_key, raw)) = failure_result_from_rep(catalog.next_bytes(mut cursor))? else {
             return Error(MigrationFault)
         }
@@ -1473,7 +1473,7 @@ fn test_evolve_build_boundaries(c: Clock, tasks: Tasks) -> Result[(), Error] wai
         }
         let r = result.unwrap(reader(db))
         let s = snapshot(db)
-        for k in 0u64 .. n {
+        for k in 0 .. n {
             let a = k * 3 + 1
             let Some(row) = get(r, s, evolved, k)? else {
                 fail("EV-5: a row was lost")
@@ -1797,13 +1797,13 @@ fn test_seed_build_boundaries(c: Clock, tasks: Tasks) -> Result[(), Error] waits
         let (halves, copies) = bind_declaration(mut db, Migrate, sd_halved)?
         let r = result.unwrap(reader(db))
         let s = snapshot(db)
-        for k in 0u64 .. n {
+        for k in 0 .. n {
             if get(r, s, copies, k)? != Some(k * 7 + 1) {
                 fail("EV-5: a copied row is not the literal fold")
             }
         }
         let half = (n + 1) / 2
-        for j in 0u64 .. half {
+        for j in 0 .. half {
             if get(r, s, halves, j)? != Some(j * 3) {
                 fail("EV-5: a co-written row is not the literal fold")
             }

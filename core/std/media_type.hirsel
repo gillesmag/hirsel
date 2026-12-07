@@ -115,7 +115,7 @@ fn read_parameters(mut out: List[(Bytes, Bytes)], text: Bytes) -> Result[(), Err
 }
 
 fn lower(mut text: Bytes) noalloc {
-    for i in 0u64 .. list.len(text) {
+    for i in 0 .. list.len(text) {
         text[i] = int.to_ascii_lower(text[i])
     }
 }
@@ -135,7 +135,7 @@ pub fn parse(text: Bytes) -> Result[MediaType, Error] {
     let mut parameters: List[(Bytes, Bytes)] = list.new()
     parse_parameters(mut parameters, list.slice(text, at, n))?
     let mut names: Map[Bytes, ()] = map.new()
-    for i in 0u64 .. list.len(parameters) {
+    for i in 0 .. list.len(parameters) {
         lower(mut parameters[i].0)
         let key = parameters[i].0
         if map.contains(names, key) {

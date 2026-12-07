@@ -16,7 +16,7 @@ fn stream_reg_answered(mut s: StreamService) {
 // fenced head observations (rule c and cutoff ticket verdicts), closes and
 // head summaries.
 fn stream_service_reports(mut s: StreamService) -> Result[(), types.Failure] waits {
-    for i in 0u64 .. list.len(s.slots) {
+    for i in 0 .. list.len(s.slots) {
         if !stream_slot_reports(mut s, i)? {
             return Ok(())
         }
@@ -381,7 +381,7 @@ fn stream_has_active_settle(s: StreamService, store: types.StoreKey, epoch: u64)
 }
 
 fn stream_active_settle_index(s: StreamService, id: u64) -> Option[u64] {
-    for i in 0u64 .. list.len(s.active_settles) {
+    for i in 0 .. list.len(s.active_settles) {
         if s.active_settles[i].id == id {
             return Some(i)
         }
@@ -414,7 +414,7 @@ fn stream_mark_stalled(mut s: StreamService, store: types.StoreKey, epoch: u64) 
 }
 
 fn stream_reap_closed_slots(mut s: StreamService) {
-    for i in 0u64 .. list.len(s.slots) {
+    for i in 0 .. list.len(s.slots) {
         let has_inbox = option.is_some(s.slots[i].inbox)
         if has_inbox && stream_slot_closed(mut s.slots[i]) {
             stream_reap_slot(mut s, i)
@@ -763,7 +763,7 @@ fn stream_service_poll(mut s: StreamService) -> Result[(), types.Failure] waits 
             },
         }
     }
-    for i in 0u64 .. list.len(s.stall_polls) {
+    for i in 0 .. list.len(s.stall_polls) {
         if now >= s.stall_polls[i].next_poll_ns {
             let slot_i = s.stall_polls[i].slot
             if slot_i < list.len(s.slots) {
@@ -830,7 +830,7 @@ fn stream_service_latched(mut s: StreamService, cause: status.StreamLatch) waits
     list.clear(mut s.stall_polls)
     // §12.11.16 "Entry": a latched incarnation serves no wake.
     list.clear(mut s.parked)
-    for i in 0u64 .. list.len(s.slots) {
+    for i in 0 .. list.len(s.slots) {
         s.slots[i].asked = 0
         stream_set_link_urgent(mut s, i, false)
         stream_answer(mut s, i, SlotLatched(cause))

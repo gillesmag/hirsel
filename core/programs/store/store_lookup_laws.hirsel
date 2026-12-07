@@ -2,7 +2,7 @@ fn equal_reads(a: List[Read], b: List[Read]) -> bool {
     if list.len(a) != list.len(b) {
         return false
     }
-    for i in 0u64 .. list.len(a) {
+    for i in 0 .. list.len(a) {
         let equal = match (a[i], b[i]) {
             (Point(k), Point(j)) => k == j,
             (Span(l, h), Span(low, high)) => l == low && h == high,
@@ -182,13 +182,13 @@ fn probe_scalar_vs_list_bytes(c: Clock, scalar: bool, n: u64, budget: u64) -> bo
         (copy_env(t), copy_env(n), copy_env(budget)),
         fn(mut tx, env) -> Result[bool, Error] {
             let bounded: Result[Result[(), Error], Capacity] = bound bytes env.2 {
-                for i in 0u64 .. env.1 {
+                for i in 0 .. env.1 {
                     put(mut tx, env.0, i, i + 100)?
                 }
-                for i in 0u64 .. env.1 {
+                for i in 0 .. env.1 {
                     put(mut tx, env.0, i, i + 10001)?
                 }
-                for i in 0u64 .. env.1 {
+                for i in 0 .. env.1 {
                     let _ = delete(mut tx, env.0, i)?
                 }
                 Ok(())

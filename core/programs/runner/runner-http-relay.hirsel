@@ -94,7 +94,7 @@ type RelayStart: send {
 
 fn relay_key_max[G: send](template: Template[G], registered: u64) -> u64 {
     let mut maximum = 0u64
-    for at in 0u64 .. registered {
+    for at in 0 .. registered {
         maximum = order.max(maximum, list.len(template.rows[at].key))
     }
     for (key, _) in template.gone {
@@ -484,7 +484,7 @@ fn relay_boot(
     let (end_credit, end_credits): (Sender[()], Receiver[()]) = channel.new(c.http_max)
     let owner = result.unwrap(head_lease(LifecycleHead(channel.sender(head))))
     let mut sends: List[RelaySend] = list.with_capacity(c.sends_max)
-    for _ in 0u64 .. c.sends_max {
+    for _ in 0 .. c.sends_max {
         list.push(mut sends, Vacant)
     }
     let positions: List[RelayPosition] = list.with_capacity(c.positions_max)
@@ -547,7 +547,7 @@ fn relay_step(mut state: RelayState, take message: RelayEvent) waits {
             let _ = channel.try_send(ack, ())
         },
         RelayExpired(id) => {
-            for i in 0u64 .. list.len(state.sends) {
+            for i in 0 .. list.len(state.sends) {
                 let active = match state.sends[i] {
                     Active(n, ..) => n == id,
                     _ => false
@@ -568,7 +568,7 @@ fn relay_step(mut state: RelayState, take message: RelayEvent) waits {
         },
         RelayTold(position, take outcome) => {
             let _ = map.remove(mut state.session_work, position)
-            for i in 0u64 .. list.len(state.sends) {
+            for i in 0 .. list.len(state.sends) {
                 let owed = match state.sends[i] {
                     Active(_, p, _, _) => p == position,
                     _ => false
@@ -585,7 +585,7 @@ fn relay_step(mut state: RelayState, take message: RelayEvent) waits {
                     )
                 }
             }
-            for i in 0u64 .. list.len(state.positions) {
+            for i in 0 .. list.len(state.positions) {
                 if state.positions[i].id == position {
                     let last = list.len(state.positions) - 1u64
                     list.swap(mut state.positions, i, last)
@@ -613,7 +613,7 @@ fn relay_ask(
         return
     }
     let mut vacancy: Option[u64] = None
-    for i in 0u64 .. list.len(s.sends) {
+    for i in 0 .. list.len(s.sends) {
         if let Vacant = s.sends[i] {
             vacancy = Some(i);
             break
@@ -736,7 +736,7 @@ fn relay_ask_local(
         return
     }
     let mut vacancy: Option[u64] = None
-    for i in 0u64 .. list.len(s.sends) {
+    for i in 0 .. list.len(s.sends) {
         if let Vacant = s.sends[i] {
             vacancy = Some(i);
             break

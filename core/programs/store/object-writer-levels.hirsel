@@ -71,7 +71,7 @@ pub fn weak_publisher(
             let mut journal_notices: List[Sender[WeakNotice]] = list.with_capacity(n)
             let mut world_notices: List[Sender[WeakNotice]] = list.with_capacity(n)
             let mut caller_notices: List[Receiver[WeakNotice]] = list.with_capacity(n)
-            for _ in 0u64 .. n {
+            for _ in 0 .. n {
                 let (outlet, inbound): (Sender[WeakNotice], Receiver[WeakNotice]) = channel.new(1)
                 list.push(mut journal_notices, channel.sender(outlet))
                 list.push(mut world_notices, take outlet)

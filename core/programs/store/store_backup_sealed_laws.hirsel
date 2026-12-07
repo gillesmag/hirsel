@@ -167,7 +167,7 @@ fn l89s_check_multi_chunk_rows(
     let rows = deploy_result(table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
     let rd = deploy_result(reader(db))?
     let snap = snapshot(db)
-    for i in 0u64 .. expected_count {
+    for i in 0 .. expected_count {
         let mut want: Bytes = list.with_capacity(48000)
         for j in 0u64 .. 48000 {
             list.push(mut want, int.truncate((i * 31 + j * 17 + 5) % 251))
@@ -264,7 +264,7 @@ fn backup_sealed_l89s_row2_attacker_replaced_object(
     )))?
     let chunks = option.unwrap(format.backup_chunk_count(row1_len))
     let mut bad_body: Bytes = list.new()
-    for ci in 0u64 .. chunks {
+    for ci in 0 .. chunks {
         let clen: u64 = int.widen(option.unwrap(format.backup_chunk_plain_len(row1_len, ci)))
         let mut buf: Bytes = list.with_capacity(clen + 16)
         list.fill(mut buf, clen, 0x5au8)
@@ -926,7 +926,7 @@ fn l89s_backup_staging_crash_body(
     // R4 (partial child pack, complete fenced foundation with staging still present), and R5
     // (staging deleted before R5, then after R5).
     let total_phases = n_files + 6
-    for phase in 0u64 .. total_phases {
+    for phase in 0 .. total_phases {
         let (
             sim_root,
             server_task,
@@ -1222,11 +1222,11 @@ fn backup_sealed_l89s_concurrent_ledger_charge_bound(
             list.push(mut gates, take go_tx)
             list.push(mut readies, take ready_rx)
         }
-        for i in 0u64 .. list.len(readies) {
+        for i in 0 .. list.len(readies) {
             let _ = channel.receive(readies[i])
         }
         // Release all 16 tasks together so they race on V6 at 1,023 charges.
-        for i in 0u64 .. list.len(gates) {
+        for i in 0 .. list.len(gates) {
             let _ = channel.try_send(gates[i], ())
         }
         let mut damaged = 0u64

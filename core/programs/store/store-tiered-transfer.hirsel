@@ -1,7 +1,7 @@
 fn record_migrate_source(mut plan: SchemaPlan, from_id: u32, to_id: u32) -> Result[(), Error] {
     let mut base_source = from_id
     let mut found: Option[u64] = None
-    for i in 0u64 .. list.len(plan.migrate_sources) {
+    for i in 0 .. list.len(plan.migrate_sources) {
         if plan.migrate_sources[i].target == from_id {
             base_source = plan.migrate_sources[i].source
             found = Some(i)
@@ -12,7 +12,7 @@ fn record_migrate_source(mut plan: SchemaPlan, from_id: u32, to_id: u32) -> Resu
         let mut kept: List[
             transfer.MigrateSource,
         ] = list.with_capacity(list.len(plan.migrate_sources))
-        for i in 0u64 .. list.len(plan.migrate_sources) {
+        for i in 0 .. list.len(plan.migrate_sources) {
             if i != at {
                 list.push(mut kept, plan.migrate_sources[i])
             }
@@ -80,7 +80,7 @@ fn stream_flush_chunk(
         emitted,
     ) = hold_owner3_emitted(mut db, builder.pin, pages.share_page_tree(collections))?
     collections = take packed
-    for l in 0u64 .. list.len(builder.levels) {
+    for l in 0 .. list.len(builder.levels) {
         for j in 0u64 .. list.len(builder.levels[l]) {
             let is_hot = if let HotPage(_) = view builder.levels[l][j].slot {
                 true
@@ -180,11 +180,11 @@ fn build_tiered_import_pass2(
     let inventory_codec: std.codec.Codec[transfer.Inventory] = std.codec.of()
     let row_codec: std.codec.Codec[transfer.PreparedRow] = std.codec.of()
     let meta = transfer_result(transfer.prepared_frame(mut input, 0x0081, metadata_codec))?
-    for _ in 0u64 .. meta.changes {
+    for _ in 0 .. meta.changes {
         let _ = transfer_result(transfer.prepared_frame(mut input, 0x0082, delta_codec))?
     }
     let mut inventory: List[transfer.Inventory] = list.with_capacity(meta.ranges)
-    for _ in 0u64 .. meta.ranges {
+    for _ in 0 .. meta.ranges {
         list.push(
             mut inventory,
             transfer_result(transfer.prepared_frame(mut input, 0x0083, inventory_codec))?,
@@ -198,14 +198,14 @@ fn build_tiered_import_pass2(
     }
     let dirty_bytes = disk_state(db).options.dirty_bytes
     let mut stamp_cursor = low + 1
-    for i in 0u64 .. list.len(ranges) {
+    for i in 0 .. list.len(ranges) {
         let desc = inventory[i]
         let target = view ranges[i]
         if target.id != desc.id || target.count != desc.count || target.digest != desc.digest {
             return Error(ImportMalformed)
         }
         if target.kind == 0 || target.residency == ResidentMemory {
-            for _ in 0u64 .. desc.count {
+            for _ in 0 .. desc.count {
                 let _ = transfer_result(transfer.prepared_frame(mut input, 0x0084, row_codec))?
             }
             continue
@@ -220,7 +220,7 @@ fn build_tiered_import_pass2(
             string.from(IMPORT_PIN),
         )
         let mut digest = std.check.start()
-        for _ in 0u64 .. desc.count {
+        for _ in 0 .. desc.count {
             let transfer.PreparedRow(
                 key: take key,
                 value: take encoded,

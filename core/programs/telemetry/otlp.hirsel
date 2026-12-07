@@ -59,7 +59,7 @@ pub fn uint(mut w: Writer, field: u64, x: u64) {
 }
 
 fn le(mut w: Writer, x: u64, size: u64) {
-    for i in 0u64 .. size {
+    for i in 0 .. size {
         let b: u8 = int.narrow((x >> (i * 8)) & 255)
         put(mut w, b)
     }
@@ -372,7 +372,7 @@ pub fn number(mut w: Writer, name: String, p: Point, value: u64, class: String, 
 pub fn histogram(mut w: Writer, name: String, p: Point, cells: List[u64]) {
     let mut count = cells[1]
     let mut used = 0u64
-    for i in 2u64 .. list.len(cells) {
+    for i in 2 .. list.len(cells) {
         count += cells[i]
         if cells[i] != 0 {
             used = i - 1
@@ -395,7 +395,7 @@ pub fn histogram(mut w: Writer, name: String, p: Point, cells: List[u64]) {
     let positive = open(mut w, 8)
     uint(mut w, 1, 1)
     let packed = open(mut w, 2)
-    for i in 0u64 .. used {
+    for i in 0 .. used {
         varint(mut w, cells[2 + i])
     }
     close(mut w, packed)

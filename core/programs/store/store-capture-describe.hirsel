@@ -178,7 +178,7 @@ fn describe_suffix(
     let segs = capture.prepared_segment_count(p.state)
     let mut frame_count = 0u64
     let mut journal_bytes = 0u64
-    for i in 0u64 .. segs {
+    for i in 0 .. segs {
         let (
             size,
             frames,

@@ -328,7 +328,7 @@ pub fn read_steps(
     }
     let step_codec: std.codec.Codec[ExportStep] = std.codec.of()
     let mut steps: List[ReplayStep] = list.with_capacity(order.min(meta.steps, 65536u64))
-    for _ in 0u64 .. meta.steps {
+    for _ in 0 .. meta.steps {
         let ExportStep(
             version: at,
             catalog: take catalog,
@@ -363,7 +363,7 @@ pub fn export_step(
         || list.len(before.keyed) != list.len(after.keyed) {
         return StepDrift
     }
-    for slot in 0u64 .. list.len(before.keyed) {
+    for slot in 0 .. list.len(before.keyed) {
         if pages.tree_stamp(before.keyed[slot]) != pages.tree_stamp(after.keyed[slot]) {
             return StepDrift
         }

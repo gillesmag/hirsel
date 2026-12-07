@@ -114,7 +114,7 @@ fn length_before_reserve() -> bool {
 // expect: run grow_preserves_partial() = true
 fn grow_preserves_partial() -> bool {
     let mut prefix = unhex("82 c1 00 00 00 00")
-    for _ in 0u64 .. 64u64 {
+    for _ in 0 .. 64u64 {
         list.push(mut prefix, 97u8)
     }
     let last = unhex("62")
@@ -335,14 +335,14 @@ fn masked_fill(head: Bytes, n: u64) -> Bytes {
     for i in 0u64 .. 4 {
         list.push(mut b, mask[i])
     }
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         list.push(mut b, 0xfe ^ mask[i % 4])
     }
     take b
 }
 
 fn splits(b: Bytes, plain: Bytes, cuts: u64) -> bool {
-    for k in 0u64 .. cuts {
+    for k in 0 .. cuts {
         let mut d = websocket.decoder(Server, 65536)
         let mut at: u64 = 0
         if event(websocket.next(mut d, list.slice(b, 0, k), mut at)) != 0 {
@@ -569,7 +569,7 @@ fn mask_word_tail() -> bool {
     if websocket.encode_client(mut enc, mut out, true, 2, plain, mask) != Ok(()) || out != wire {
         return false
     }
-    for cut in 0u64 .. list.len(wire) {
+    for cut in 0 .. list.len(wire) {
         let mut dec = websocket.decoder(Server, 256)
         let mut at: u64 = 0
         if event(websocket.next(mut dec, list.slice(wire, 0, cut), mut at)) != 0 {
@@ -724,7 +724,7 @@ fn encode_appends(role: websocket.Role, body: Bytes) -> bool {
 // expect: run encode_sink_prefix() = true
 fn encode_sink_prefix() -> bool {
     let mut wide: Bytes = list.new()
-    for i in 0u64 .. 300u64 {
+    for i in 0 .. 300u64 {
         list.push(mut wide, int.truncate(i))
     }
     encode_appends(Server, b"abc")
@@ -772,7 +772,7 @@ fn fragment_frame_progress() -> bool {
 fn utf8_missing_final_continuation_splits() -> bool {
     let b = unhex("01 01 e2 80 01 82")
     let end = list.len(b)
-    for split in 0u64 .. end {
+    for split in 0 .. end {
         let mut d = websocket.decoder(Client, 256)
         let mut at: u64 = 0
         let Need = websocket.next(mut d, list.slice(b, 0, split), mut at) else {

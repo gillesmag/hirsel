@@ -93,14 +93,14 @@ pub fn place(o: Own, r: u64, sink: u64) -> Option[u64] {
 /// Brings the cells up to the regions the unit holds now.
 fn track(s: TelemetrySource, mut o: Own) {
     let slots = telemetry.cell(s, PROCESS, PROCESS, 0)
-    for r in 0u64 .. slots {
+    for r in 0 .. slots {
         let transfer = telemetry.cell(s, r, PROCESS, 0)
         if r >= list.len(o.transfers) {
             let sinks = telemetry.cell(s, r, PROCESS, 2)
             list.push(mut o.transfers, 0u64)
             list.push(mut o.base, list.len(o.high))
             list.push(mut o.width, sinks)
-            for _ in 0u64 .. sinks {
+            for _ in 0 .. sinks {
                 list.push(mut o.dropped, 0u64)
                 list.push(mut o.dropped, 0u64)
                 list.push(mut o.high, 0u64)
@@ -244,7 +244,7 @@ fn field_key(i: u64) -> String {
 // The event's fields as attributes keyed by position. A field cut short ends them.
 fn fields(mut w: otlp.Writer, raw: Bytes, from: u64, end_at: u64, count: u64) {
     let mut p = from
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         if p >= end_at {
             return
         }

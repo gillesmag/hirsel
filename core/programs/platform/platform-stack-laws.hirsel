@@ -94,7 +94,7 @@ fn stack_validation_precedes_dispatch(c: Clock, rnd: Random) -> Result[(), ()] w
         )),
     )
     expect(errored(r, 100u64, InvalidClass) && admits(r) == 0u64, "a cycle reached admission")
-    for id in 501u64 .. 504u64 {
+    for id in 501 .. 504u64 {
         send(mut r, id, StatusAsk(request_id(id)))
         expect(errored(r, id, UnknownRequestClass), "a cycle reserved a child request")
     }
@@ -263,7 +263,7 @@ fn stack_save_accepts_prefix_split_front(c: Clock, rnd: Random) -> Result[(), ()
         front_with("AUDIO.example", fallback),
         front_with("AUDIO.example", Stream),
     ]
-    for i in 0u64 .. list.len(collisions) {
+    for i in 0 .. list.len(collisions) {
         let id = 530u64 + i
         let conflict = stack_law_create(r, "conflict", id, "127.0.0.1:6704", clone(collisions[i]))
         send(
@@ -736,7 +736,7 @@ fn stack_already_at_preserves_structure_and_runs_unchanged_jobs(
     let mut r = rig(c, rnd, 8u64)
     let names: List[String] = ["a", "b", "c"]
     let mut roots: List[operator.StackRoot] = list.new()
-    for i in 0u64 .. list.len(names) {
+    for i in 0 .. list.len(names) {
         let name = view names[i]
         add(mut r, name, "t")
         list.push(
@@ -755,7 +755,7 @@ fn stack_already_at_preserves_structure_and_runs_unchanged_jobs(
         )),
     )
     let original = stack_law_saved(r, 210u64)
-    for i in 0u64 .. list.len(names) {
+    for i in 0 .. list.len(names) {
         let _ = stack_law_send(mut r, roots[i])
         let a = r.a
         stack_law_admit(mut r, a, "")

@@ -40,7 +40,7 @@ fn sort_with(mut xs: List[i64], sorter: scoped fn(mut List[i64]) noalloc) noallo
 fn signed_and_unsigned(n: u64) -> bool {
     let mut unsigned: List[u64] = list.new()
     let mut signed: List[i64] = list.new()
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let rank = n - 1 - i
         let signed_rank: i64 = int.narrow(rank)
         list.push(mut unsigned, rank * 257)
@@ -57,7 +57,7 @@ fn signed_and_unsigned(n: u64) -> bool {
             )
         },
     )
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let signed_rank: i64 = int.narrow(i)
         if unsigned[i] != i * 257 || signed[i] != (signed_rank - 64) * 257 {
             return false

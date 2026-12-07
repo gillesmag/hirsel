@@ -3,7 +3,7 @@
 fn matches(d: Inline[u8, 32], hex: String) -> bool {
     let alphabet = string.as_bytes("0123456789abcdef")
     let expected = string.as_bytes(hex)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         if alphabet[int.widen(d[i] >> 4)] != expected[i * 2]
             || alphabet[int.widen(d[i] & 15)] != expected[i * 2 + 1] {
             return false
@@ -58,7 +58,7 @@ fn nist_million() -> bool {
     let mut b: Bytes = list.with_capacity(1000)
     list.fill(mut b, 1000, b'a')
     let mut s = sha256.start()
-    for _ in 0u64 .. 1000u64 {
+    for _ in 0 .. 1000u64 {
         sha256.add(mut s, b, 0, 1000)
     }
     matches(sha256.finish(s), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
@@ -1704,7 +1704,7 @@ const HASHES: Inline[
 ]
 
 fn reference(d: Inline[u8, 32], n: u64) -> bool {
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         let a: u32 = int.widen(d[i * 4])
         let b: u32 = int.widen(d[i * 4 + 1])
         let c: u32 = int.widen(d[i * 4 + 2])
@@ -1719,7 +1719,7 @@ fn reference(d: Inline[u8, 32], n: u64) -> bool {
 fn differential(lo: u64, hi: u64) -> bool {
     let mut b: Bytes = list.with_capacity(202)
     list.push(mut b, 99u8)
-    for i in 0u64 .. 200u64 {
+    for i in 0 .. 200u64 {
         list.push(mut b, int.truncate(i * 17 + 3))
     }
     list.push(mut b, 77u8)
@@ -1736,7 +1736,7 @@ fn differential(lo: u64, hi: u64) -> bool {
             }
         }
         let mut s = sha256.start()
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             sha256.add(mut s, b, i + 1, i + 2)
         }
         if !reference(sha256.finish(s), n) {

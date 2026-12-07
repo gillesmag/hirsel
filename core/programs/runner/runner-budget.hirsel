@@ -1001,7 +1001,7 @@ fn report_store_shortage(report: Option[Stderr], short: store.Shortage, cap: Cap
 fn shortage_text(short: store.Shortage, cap: Capacity) -> String {
     let mut line = string.from("place store needs ")
     push_capacity(mut line, cap)
-    for i in 0u64 .. list.len(short.parts) {
+    for i in 0 .. list.len(short.parts) {
         let part = view short.parts[i]
         string.push(mut line, " \(part.0)=\(part.1)")
     }

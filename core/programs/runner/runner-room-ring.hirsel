@@ -31,7 +31,7 @@ fn room_ring_at(ring: RoomRing, at: u64) -> u64 {
 }
 
 fn room_ring_put(mut ring: RoomRing, at: u64, value: u64, width: u64) {
-    for i in 0u64 .. width {
+    for i in 0 .. width {
         let offset = room_ring_at(ring, at + i)
         ring.data[offset] = int.truncate(value >> (8u64 * i))
     }
@@ -39,7 +39,7 @@ fn room_ring_put(mut ring: RoomRing, at: u64, value: u64, width: u64) {
 
 fn room_ring_word(ring: RoomRing, at: u64, width: u64) -> u64 {
     let mut value = 0u64
-    for i in 0u64 .. width {
+    for i in 0 .. width {
         let byte: u64 = int.widen(ring.data[room_ring_at(ring, at + i)])
         value |= byte << (8u64 * i)
     }
@@ -76,7 +76,7 @@ fn room_ring_append(
         },
         1u64,
     )
-    for i in 0u64 .. len {
+    for i in 0 .. len {
         let offset = room_ring_at(ring, at + ROOM_RING_HEADER + i)
         ring.data[offset] = payload[i]
     }
@@ -109,7 +109,7 @@ fn room_ring_emit(ring: RoomRing, at: u64, message: RingMessage, mut out: Bytes)
     )
     std.codec.put_u32(mut out, message.len)
     let len: u64 = int.widen(message.len)
-    for i in 0u64 .. len {
+    for i in 0 .. len {
         list.push(mut out, ring.data[room_ring_at(ring, at + ROOM_RING_HEADER + i)])
     }
 }

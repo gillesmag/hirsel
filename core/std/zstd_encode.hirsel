@@ -149,7 +149,7 @@ fn build_fse_ctable(values: zstd.Weights, accuracy: u64, mut ct: FseCTable) noal
     let mut symbols: Inline[u64, 512] = [0; 512]
     let mut high = size
     let mut cumul: u64 = 0
-    for s in 0u64 .. values.len {
+    for s in 0 .. values.len {
         let v = values.values[s]
         if v == 0 {
             high -= 1
@@ -171,11 +171,11 @@ fn build_fse_ctable(values: zstd.Weights, accuracy: u64, mut ct: FseCTable) noal
     }
     let step = size / 2 + size / 8 + 3
     let mut pos: u64 = 0
-    for s in 0u64 .. values.len {
+    for s in 0 .. values.len {
         let v = values.values[s]
         if v > 1 {
             let p = v - 1
-            for _ in 0u64 .. p {
+            for _ in 0 .. p {
                 symbols[pos] = s
                 pos = (pos + step) & (size - 1)
                 while pos >= high {
@@ -185,7 +185,7 @@ fn build_fse_ctable(values: zstd.Weights, accuracy: u64, mut ct: FseCTable) noal
         }
     }
     let mut seen: Inline[u64, 64] = [0; 64]
-    for i in 0u64 .. size {
+    for i in 0 .. size {
         let sym = symbols[i]
         let base: u64 = int.widen(ct.cumul[sym])
         ct.state_table[base + seen[sym]] = int.narrow(i)
@@ -331,7 +331,7 @@ fn fse_normalize(
     let mut distributed: u64 = 0
     let mut largest: u64 = 0
     let mut largest_p: u64 = 0
-    for s in 0u64 .. alphabet {
+    for s in 0 .. alphabet {
         let c = counts[s]
         if c == 0 {
             norm.values[s] = 1
@@ -368,7 +368,7 @@ fn fse_normalize(
             // All present symbols had -1 count; promote the most frequent symbol.
             let mut best_s: u64 = 0
             let mut best_c: u64 = 0
-            for s in 0u64 .. alphabet {
+            for s in 0 .. alphabet {
                 if counts[s] > best_c {
                     best_c = counts[s]
                     best_s = s
@@ -387,7 +387,7 @@ fn fse_normalize(
             // Decrement the symbol with the largest positive count > 1.
             let mut best_s: u64 = 0
             let mut best_v: u64 = 0
-            for s in 0u64 .. alphabet {
+            for s in 0 .. alphabet {
                 let v = norm.values[s]
                 if v > best_v {
                     best_v = v
@@ -461,7 +461,7 @@ fn fse_cost_bits(
         return 0xffffffffffffffff
     }
     if ct.log == 0 {
-        for s in 0u64 .. alphabet {
+        for s in 0 .. alphabet {
             if counts[s] > 0 && s != ct.rle_sym {
                 return 0xffffffffffffffff
             }
@@ -470,7 +470,7 @@ fn fse_cost_bits(
     }
     let size = 1u64 << ct.log
     let mut scaled: u64 = 0
-    for s in 0u64 .. alphabet {
+    for s in 0 .. alphabet {
         let c = counts[s]
         if c > 0 {
             let p: u64 = int.widen(ct.prob[s])
@@ -521,7 +521,7 @@ fn select_fse_mode(
 ) -> (u64, u64, u64) noalloc {
     let mut distinct: u64 = 0
     let mut only_sym: u64 = 0
-    for s in 0u64 .. alphabet {
+    for s in 0 .. alphabet {
         if counts[s] > 0 {
             distinct += 1
             only_sym = s
@@ -554,7 +554,7 @@ fn select_fse_mode(
             best_mode = 2
             best_cost = cost_comp
             best_hdr_len = sb.len
-            for i in 0u64 .. sb.len {
+            for i in 0 .. sb.len {
                 hdr[i] = sb.buf[i]
             }
         }
@@ -657,12 +657,12 @@ fn build_huff_enc(mut t: EncTables) -> (u64, u64) noalloc {
         return (used, last_sym)
     }
     sort_inline_asc(mut t.sorted, used)
-    for i in 0u64 .. used {
+    for i in 0 .. used {
         t.work[i] = t.sorted[i] >> 8
     }
     huff_depths(mut t.work, used)
     let mut tally: Inline[u64, 12] = [0; 12]
-    for i in 0u64 .. used {
+    for i in 0 .. used {
         let d = zstd.smaller(t.work[i], 11)
         tally[d] += 1
     }
@@ -689,7 +689,7 @@ fn build_huff_enc(mut t: EncTables) -> (u64, u64) noalloc {
         let cnt = tally[w]
         if cnt > 0 {
             max_bits = w
-            for _ in 0u64 .. cnt {
+            for _ in 0 .. cnt {
                 rank -= 1
                 let sym = t.sorted[rank] & 255
                 t.cand_huff.bits[sym] = int.narrow(w)
@@ -724,7 +724,7 @@ fn write_huff_header(mut t: EncTables, last_sym: u64) -> u64 noalloc {
     let mut weights: Inline[u64, 256] = [0; 256]
     let mut w_counts: Inline[u64, 256] = [0; 256]
     let mut distinct_w: u64 = 0
-    for s in 0u64 .. m {
+    for s in 0 .. m {
         let nb: u64 = int.widen(t.cand_huff.bits[s])
         let w = if nb == 0 {
             0u64
@@ -782,7 +782,7 @@ fn write_huff_header(mut t: EncTables, last_sym: u64) -> u64 noalloc {
     }
     if fse_len < direct_len && fse_len <= 128 {
         t.huff_hdr[0] = int.narrow(sb.len)
-        for i in 0u64 .. sb.len {
+        for i in 0 .. sb.len {
             t.huff_hdr[1 + i] = sb.buf[i]
         }
         return fse_len
@@ -898,7 +898,7 @@ fn encode_literals_section(lits: Bytes, mut t: EncTables, mut out: Bytes) -> (u6
         for s in 0u64 .. 256 {
             t.counts[s] = 0
         }
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             let b: u64 = int.widen(lits[i])
             t.counts[b] += 1
         }
@@ -937,7 +937,7 @@ fn encode_literals_section(lits: Bytes, mut t: EncTables, mut out: Bytes) -> (u6
                 let _ = list.push(mut out, 0u8)
             }
             if use_new {
-                for i in 0u64 .. new_hdr_len {
+                for i in 0 .. new_hdr_len {
                     let _ = list.push(mut out, t.huff_hdr[i])
                 }
             }
@@ -1515,7 +1515,7 @@ fn write_seq_table_header(
     if mode == 1 {
         let _ = list.push(mut out, int.narrow(rle_sym))
     } else if mode == 2 {
-        for i in 0u64 .. hdr_len {
+        for i in 0 .. hdr_len {
             let _ = list.push(mut out, hdr[i])
         }
     }
@@ -1577,7 +1577,7 @@ fn build_compressed_block(mut e: State, block_start: u64, end: u64) -> Option[u6
     let mut ll_counts: Inline[u64, 256] = [0; 256]
     let mut of_counts: Inline[u64, 256] = [0; 256]
     let mut ml_counts: Inline[u64, 256] = [0; 256]
-    for i in 0u64 .. seq_count {
+    for i in 0 .. seq_count {
         let packed = e.seqs[i]
         let ll = packed & 0x3ffff
         let ml = (packed >> 18) & 0x3ffff

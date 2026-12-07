@@ -362,7 +362,7 @@ fn anonymous_startup_scan_keeps_current_open_caller(
     let later = Caller(issuer: 1u8, subject: clone(b"cohort-z-subject"))
     let active = Caller(issuer: 1u8, subject: clone(b"cohort-n-subject"))
     let digest = digest_for("anonymous cohort")
-    for n in 0u64 .. 20u64 {
+    for n in 0 .. 20u64 {
         let key = StreamKey(caller: clone(old), id: StreamId(t: birth, n: n))
         let Admitted(take reserved) = result.unwrap(admit(mut initial, key, 0u64, digest)) else {
             return Error(1u64)

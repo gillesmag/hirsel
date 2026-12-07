@@ -107,7 +107,7 @@ fn board_packet(
         || list.len(events) != list.len(letters) {
         return Error("intermediate row or event bytes changed")
     }
-    for n in 0u64 .. list.len(letters) {
+    for n in 0 .. list.len(letters) {
         if events[n].order != int.narrow(n)
             || list.len(events[n].payload) != 1u64
             || events[n].payload[0u64] != letters[n] {
@@ -411,7 +411,7 @@ fn board_socket_trial(
     if let Ok(_) = channel.try_receive(recorded) {
         return Error("socket wrote while publisher held")
     }
-    for _ in 0u64 .. 3u64 {
+    for _ in 0 .. 3u64 {
         result
             .unwrap(channel.send(
             event_sender(publisher_in),
@@ -419,7 +419,7 @@ fn board_socket_trial(
         ))
     }
     // Stage both updates at the owner before allowing its writer to take the first frame.
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         let Ok(WireEvent(e: FromRunner(take notice))) = channel.receive(peer.inbox) else {
             return Error("missing event update")
         }
@@ -429,7 +429,7 @@ fn board_socket_trial(
         return Error("socket wrote while writer held")
     }
     let mut transcript: List[Bytes] = list.new()
-    for i in 0u64 .. 2u64 {
+    for i in 0 .. 2u64 {
         let frame = option.unwrap(result.unwrap(wire_take_output(peer.owner, mut peer.work)))
         let outbound = result
             .unwrap(std.wsock.outbound(
@@ -751,7 +751,7 @@ fn witness_trial(
     ))
     let _ = staged_receive(mut peer, mut socket, commands)
     list.push(mut packets, clone(result.unwrap(channel.receive(writes)).packet))
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         result.unwrap(port_try(peer.to, wire_event(CreditWake)))
     }
     let stream = store.StreamKey(caller, id: store.StreamId(t: store.keyed_time(db), n: seed))
@@ -781,7 +781,7 @@ fn witness_trial(
     ))
     let commit_version = store.version(store.snapshot(db))
     list.push(mut events, witness_sse(mut sse))
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         if let Ok(WireEvent(e: CreditWake)) = channel.try_receive(peer.inbox) {} else {
             fail("witness writer queue")
         }

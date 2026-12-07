@@ -8,7 +8,7 @@
 fn relay_words(raw: Inline[u8, 16]) -> (u64, u64) {
     let mut low = 0u64
     let mut high = 0u64
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         let l: u64 = int.widen(raw[i])
         let h: u64 = int.widen(raw[8u64 + i])
         low = low | (l << (8u64 * i))
@@ -218,7 +218,7 @@ fn room_client_follows_relay_roster(trace_sink: Telemetry) -> Result[(), u64] {
     // four admissions) at the second. The old roster's peer 5 is in no new Part, so a client
     // that kept the old roster would still hold it.
     let mut held: List[RoomOwner] = list.with_capacity(3u64)
-    for i in 6u64 .. 9u64 {
+    for i in 6 .. 9u64 {
         let member = room_law_seed_desk(
             mut relay,
             rounds,
@@ -314,7 +314,7 @@ fn client_until(
     peers: List[u32],
     revision: u64,
 ) -> bool waits {
-    for _ in 0u64 .. 12u64 {
+    for _ in 0 .. 12u64 {
         let m = room_client.member(joined_room)
         if m.roster.revision == Some(revision) && client_peers(m) == peers {
             return true
@@ -609,7 +609,7 @@ fn noted_message(
     sought: Bytes,
 ) -> bool waits {
     let mut into: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
-    for _ in 0u64 .. 64u64 {
+    for _ in 0 .. 64u64 {
         loop {
             match room_client.try_next(mut joined_room, mut into) {
                 Ok(None) => break,
@@ -640,7 +640,7 @@ fn settled_alone(
     mut joined_room: room_client.Membership[List[Bytes], Bytes],
     mut into: List[room_client.RoomIn[List[Bytes], Bytes]],
 ) -> bool waits {
-    for _ in 0u64 .. 12u64 {
+    for _ in 0 .. 12u64 {
         let m = room_client.member(joined_room)
         if let (Some(me), Some(_)) = (m.you, m.roster.revision) {
             if client_peers(m) == one_peer(me) {
@@ -764,10 +764,10 @@ fn room_sender_burst_loses_nothing(
     }
     let burst = 4u64 * wire_defaults(0u64, std.http_origin.native_origin()).room_policy.blocks
     let mut payload: Bytes = list.with_capacity(32764u64)
-    for _ in 0u64 .. 32764u64 {
+    for _ in 0 .. 32764u64 {
         list.push(mut payload, 0x51u8)
     }
-    for _ in 0u64 .. burst {
+    for _ in 0 .. burst {
         room_client.send(mut sender, ToRoom(clone(payload))) ?=> |_| 5u64
     }
     room_client.send(mut sender, ToRoom(b"M")) ?=> |_| 6u64
@@ -931,7 +931,7 @@ fn room_credit_is_shared_across_rooms(trace_sink: Telemetry) -> Result[(), u64] 
         return Error(1u64)
     }
     let payload = room_law_bytes(32764u64, 0x51u8)
-    for _ in 0u64 .. policy.blocks {
+    for _ in 0 .. policy.blocks {
         room_owner_send(mut sender, Some(0u32), None, payload) ?=> |_| 2u64
     }
     if room_owner_credit(mut sender) != None || list.len(sender.messages) != 0u64 {
@@ -967,7 +967,7 @@ fn room_credit_is_shared_across_rooms(trace_sink: Telemetry) -> Result[(), u64] 
         || list.len(sender.messages) != policy.blocks {
         return Error(10u64)
     }
-    for i in 0u64 .. ROOMS_PER_SESSION {
+    for i in 0 .. ROOMS_PER_SESSION {
         if let Some(pen) = sender.pens[i] {
             if pen.lost != 0u32 {
                 return Error(11u64)
@@ -1002,7 +1002,7 @@ fn visits_law_run(
             room_relay_round(mut relay, rounds, take received_event)
             turns += 1u64
         }
-        for i in 0u64 .. list.len(members) {
+        for i in 0 .. list.len(members) {
             room_owner_drain(mut members[i])
             if let Some(take filled) = room_owner_live(mut members[i]) {
                 let id = members[i].id
@@ -1108,7 +1108,7 @@ fn room_work_reads_only_its_room(trace_sink: Telemetry) -> Result[(), u64] {
     ): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(sessions * policy.relay_tokens)
     let (owner, _bells): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(sessions)
     let mut members: List[RoomOwner] = list.with_capacity(sessions)
-    for i in 0u64 .. sessions {
+    for i in 0 .. sessions {
         let mut member = result
             .unwrap(room_owner(
             RoomLink(
@@ -1147,7 +1147,7 @@ fn room_work_reads_only_its_room(trace_sink: Telemetry) -> Result[(), u64] {
         list.push(mut members, take member)
     }
     // Every member reads its image, and one state settles what the joins left queued.
-    for i in 0u64 .. sessions {
+    for i in 0 .. sessions {
         credit_law_settle(mut relay, rounds, mut members[i])
     }
     room_owner_set(mut members[2u64], 0u32, Some(b"settle")) ?=> |_| 7u64
@@ -1189,7 +1189,7 @@ fn independent_room_sender_progress(trace_sink: Telemetry) -> Result[(), u64] {
     ): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(4u64 * policy.relay_tokens)
     let (owner, _bells): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(4u64)
     let mut desks: List[RoomOwner] = list.with_capacity(4u64)
-    for i in 0u64 .. 4u64 {
+    for i in 0 .. 4u64 {
         let desk = room_law_seed_desk(
             mut relay,
             rounds,
@@ -1202,7 +1202,7 @@ fn independent_room_sender_progress(trace_sink: Telemetry) -> Result[(), u64] {
         )
         list.push(mut desks, take desk)
     }
-    for i in 0u64 .. 4u64 {
+    for i in 0 .. 4u64 {
         let Some(part) = room_law_part(mut relay, rounds, mut desks[i], None) else {
             return Error(1u64)
         }
@@ -1212,7 +1212,7 @@ fn independent_room_sender_progress(trace_sink: Telemetry) -> Result[(), u64] {
     }
     // Peer 2 stops reading. Peer 1 spends its whole send credit; one more Send is refused.
     let payload = room_law_bytes(32764u64, 0x51u8)
-    for _ in 0u64 .. policy.blocks {
+    for _ in 0 .. policy.blocks {
         room_owner_send(mut desks[0u64], Some(0u32), Some(2u32), payload) ?=> |_| 3u64
     }
     if room_owner_send(mut desks[0u64], Some(0u32), Some(2u32), payload) != Error(1002u16) {
@@ -1332,7 +1332,7 @@ fn subject_law_attaches(c: Clock, r: Random, tasks: Tasks, n: Net, trace_sink: T
                 let mut member = take joined
                 let mut into: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
                 let mut seated = false
-                for _ in 0u64 .. 12u64 {
+                for _ in 0 .. 12u64 {
                     if let Ok(true) = room_client.next(mut member, mut into) {} else {
                         break
                     }

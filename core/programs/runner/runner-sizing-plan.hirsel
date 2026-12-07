@@ -80,7 +80,7 @@ pub fn sizing_shape(
         return Error(NeedsInput(path: "root_limit", input: "executable owner declarations"))
     }
     let mut paths: Map[String, u64] = map.new()
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let row = view bindings.owners[i]
         let reserved_place = option.is_some(bindings.place)
             && (row.path == "place" || string.starts_with(row.path, "place."))

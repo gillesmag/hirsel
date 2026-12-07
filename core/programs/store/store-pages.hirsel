@@ -18,7 +18,7 @@ pub const KEYED_TREE_COUNT: u64 = 7
 
 fn new_keyed_pages(inline: u64) -> List[PageTree] {
     let mut trees: List[PageTree] = list.with_capacity(KEYED_TREE_COUNT)
-    for _ in 0u64 .. KEYED_TREE_COUNT {
+    for _ in 0 .. KEYED_TREE_COUNT {
         list.push(mut trees, new_page_tree(Unprefixed, inline))
     }
     take trees
@@ -412,7 +412,7 @@ fn count_row_versions(walks: List[page_walk.Walk], mut group: List[u64], key_wid
         },
     )
     let mut charge = 0u64
-    for slot in 0u64 .. list.len(group) {
+    for slot in 0 .. list.len(group) {
         let current = group[slot]
         if slot != 0 && compare_row_versions(walks[current], walks[group[slot - 1]]) == Equal {
             continue
@@ -589,7 +589,7 @@ pub fn page_row_account(roots: List[PageRoots]) -> u64 {
         },
     ) {
         let mut versions: List[Arc[page_layout.Page]] = list.with_capacity(list.len(roots))
-        for slot in 0u64 .. KEYED_TREE_COUNT {
+        for slot in 0 .. KEYED_TREE_COUNT {
             for root in roots {
                 if list.len(root.keyed) != 0 {
                     list.push(mut versions, arc.share(root.keyed[slot].root))
@@ -611,7 +611,7 @@ pub fn page_row_account(roots: List[PageRoots]) -> u64 {
                 list.compare_bytes(a, b)
             },
         )
-        for i in 0u64 .. list.len(versions) {
+        for i in 0 .. list.len(versions) {
             if i == 0 || versions[i - 1] != versions[i] {
                 charge = int.saturating_add(charge, 70 + format.round8(list.len(versions[i])))
             }
@@ -1058,7 +1058,7 @@ pub fn op_slot(ops: DataOps, key: Bytes) -> Option[u64] {
         }
         return None
     }
-    for slot in 0u64 .. n {
+    for slot in 0 .. n {
         if data_row(ops.rows, slot).key == key {
             return Some(slot)
         }

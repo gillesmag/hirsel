@@ -54,14 +54,14 @@ fn list_model() -> bool {
     for n in 0u64 .. 18 {
         let mut h: Heap[u64] = heap.new()
         let mut model: List[u64] = list.new()
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             let x = (i * 37 + 11) % 17
             heap.push(mut h, x)
             list.push(mut model, x)
         }
         while list.len(model) > 0 {
             let mut smallest: u64 = 0
-            for i in 1u64 .. list.len(model) {
+            for i in 1 .. list.len(model) {
                 if model[i] < model[smallest] {
                     smallest = i
                 }

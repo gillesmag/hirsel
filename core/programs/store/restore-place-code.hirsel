@@ -199,7 +199,7 @@ fn code_read_object_ref(
 fn code_skip_identity(raw: Bytes, mut at: u64, key: String) -> Result[(), Error] {
     code_skip_text(raw, mut at, key)?
     let dicts = code_read_uleb(raw, mut at, key)?
-    for _ in 0u64 .. dicts {
+    for _ in 0 .. dicts {
         code_skip_text(raw, mut at, key)?
     }
     let closures = code_read_uleb(raw, mut at, key)?
@@ -282,7 +282,7 @@ fn decode_recipe_members(raw: Bytes, key: String) -> Result[List[CodeMember], Er
     let mut out: List[CodeMember] = list.new()
     // exports
     let export_count = code_read_uleb(raw, mut at, key)?
-    for _ in 0u64 .. export_count {
+    for _ in 0 .. export_count {
         code_skip_text(raw, mut at, key)?
         code_skip_role(raw, mut at, key)?
         code_skip_identity(raw, mut at, key)?
@@ -290,28 +290,28 @@ fn decode_recipe_members(raw: Bytes, key: String) -> Result[List[CodeMember], Er
     }
     // groups
     let group_count = code_read_uleb(raw, mut at, key)?
-    for _ in 0u64 .. group_count {
+    for _ in 0 .. group_count {
         let (h, l) = code_read_object_ref(raw, mut at, key)?
         code_record_member(mut seen, mut out, CodeGroup, h, l, key, at)?
     }
     // inline_groups
     let inline_count = code_read_uleb(raw, mut at, key)?
-    for _ in 0u64 .. inline_count {
+    for _ in 0 .. inline_count {
         code_skip(raw, mut at, 64, key)?
         let slot_count = code_read_uleb(raw, mut at, key)?
-        for _ in 0u64 .. slot_count {
+        for _ in 0 .. slot_count {
             code_skip_binding(raw, mut at, key)?
         }
     }
     // packs (stored under ObjectKind::Body)
     let pack_count = code_read_uleb(raw, mut at, key)?
-    for _ in 0u64 .. pack_count {
+    for _ in 0 .. pack_count {
         let (h, l) = code_read_object_ref(raw, mut at, key)?
         code_record_member(mut seen, mut out, CodeBody, h, l, key, at)?
     }
     // bodies (loose body + annex when raw_pack == 0)
     let body_count = code_read_uleb(raw, mut at, key)?
-    for _ in 0u64 .. body_count {
+    for _ in 0 .. body_count {
         let (bh, bl) = code_read_object_ref(raw, mut at, key)?
         let (ah, al) = code_read_object_ref(raw, mut at, key)?
         let raw_pack = code_read_uleb(raw, mut at, key)?
@@ -324,30 +324,30 @@ fn decode_recipe_members(raw: Bytes, key: String) -> Result[List[CodeMember], Er
     }
     // sources
     let source_count = code_read_uleb(raw, mut at, key)?
-    for _ in 0u64 .. source_count {
+    for _ in 0 .. source_count {
         code_skip_text(raw, mut at, key)?
         code_skip(raw, mut at, 32, key)?
     }
     // values
     let value_count = code_read_uleb(raw, mut at, key)?
-    for _ in 0u64 .. value_count {
+    for _ in 0 .. value_count {
         let (h, l) = code_read_object_ref(raw, mut at, key)?
         code_record_member(mut seen, mut out, CodeValue, h, l, key, at)?
     }
     // foreign_modules
     let foreign_count = code_read_uleb(raw, mut at, key)?
-    for _ in 0u64 .. foreign_count {
+    for _ in 0 .. foreign_count {
         code_skip_text(raw, mut at, key)?
         code_skip_text(raw, mut at, key)?
         let containment = code_read_u8(raw, mut at, key)?
         if containment == 0 {
             let _ = code_read_u8(raw, mut at, key)?
             let target_count = code_read_uleb(raw, mut at, key)?
-            for _ in 0u64 .. target_count {
+            for _ in 0 .. target_count {
                 code_skip_text(raw, mut at, key)?
                 let _ = code_read_object_ref(raw, mut at, key)?
                 let sys_count = code_read_uleb(raw, mut at, key)?
-                for _ in 0u64 .. sys_count {
+                for _ in 0 .. sys_count {
                     code_skip_text(raw, mut at, key)?
                 }
             }
@@ -357,20 +357,20 @@ fn decode_recipe_members(raw: Bytes, key: String) -> Result[List[CodeMember], Er
             return Error(failure_from_rep(format.disk_fault(key, at, Malformed)))
         }
         let fn_count = code_read_uleb(raw, mut at, key)?
-        for _ in 0u64 .. fn_count {
+        for _ in 0 .. fn_count {
             code_skip_identity(raw, mut at, key)?
             code_skip_text(raw, mut at, key)?
         }
     }
     // foreign_archives
     let archive_count = code_read_uleb(raw, mut at, key)?
-    for _ in 0u64 .. archive_count {
+    for _ in 0 .. archive_count {
         let (h, l) = code_read_object_ref(raw, mut at, key)?
         code_record_member(mut seen, mut out, CodeArchive, h, l, key, at)?
     }
     // toolchain
     let tc_count = code_read_uleb(raw, mut at, key)?
-    for _ in 0u64 .. tc_count {
+    for _ in 0 .. tc_count {
         code_skip_text(raw, mut at, key)?
         code_skip_text(raw, mut at, key)?
     }
@@ -388,14 +388,14 @@ fn decode_recipe_members(raw: Bytes, key: String) -> Result[List[CodeMember], Er
     code_skip_text(raw, mut at, key)?
     code_skip(raw, mut at, 17, key)?
     let grant_count = code_read_uleb(raw, mut at, key)?
-    for _ in 0u64 .. grant_count {
+    for _ in 0 .. grant_count {
         let _ = code_read_uleb(raw, mut at, key)?
         let kind = code_read_u8(raw, mut at, key)?
         if kind > CODE_GRANT_MAX {
             return Error(failure_from_rep(format.disk_fault(key, at, Malformed)))
         }
         let val_count = code_read_uleb(raw, mut at, key)?
-        for _ in 0u64 .. val_count {
+        for _ in 0 .. val_count {
             code_skip_text(raw, mut at, key)?
         }
         if kind == CODE_GRANT_FOREIGN {

@@ -170,7 +170,7 @@ fn level_sample(
     while changed forever {
         changed = false
         let n = list.len(opens)
-        for slot_index in 0u64 .. n {
+        for slot_index in 0 .. n {
             if level_sample_open(mut opens[slot_index], holds, mut events, clock) {
                 changed = true
             }
@@ -192,7 +192,7 @@ fn level_sample_open(
         }
     }
     let mut changed = false
-    for slot_index in 0u64 .. list.len(active.names) {
+    for slot_index in 0 .. list.len(active.names) {
         let name = view active.names[slot_index]
         if progress.position > active.synced[slot_index]
             && level_released(name, holds, events, clock) {
@@ -202,7 +202,7 @@ fn level_sample_open(
             let mut seqs = old.seqs
             seqs[slot_index] = progress.seq
             latest.publish(active.frontiers, arc.new(object_writer.WeakFrontiers(seqs)))
-            for weaker in 0u64 .. slot_index + 1 {
+            for weaker in 0 .. slot_index + 1 {
                 // wake-only: durable_weak rereads the published frontiers (weak_covered) each turn
                 let _ = channel.try_send(
                     active.notices[weaker],

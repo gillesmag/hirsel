@@ -414,7 +414,7 @@ pub fn wants(keys: List[Bytes]) -> List[runner.Want] {
     for key in keys {
         let n = list.len(key)
         let mut id: Bytes = list.new()
-        for i in 0u64 .. n - 17u64 {
+        for i in 0 .. n - 17u64 {
             list.push(mut id, key[i])
         }
         let mut at = n - 17u64
@@ -1529,7 +1529,7 @@ fn pair_served[G: send, H: shareable + inert + send](
 }
 
 pub fn slot(keys: List[Bytes], key: Bytes) -> u32 {
-    for i in 0u64 .. list.len(keys) {
+    for i in 0 .. list.len(keys) {
         if keys[i] == key {
             return int.narrow(i)
         }

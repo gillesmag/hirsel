@@ -1136,7 +1136,7 @@ fn l63_check_rows(
     if list.len(seen) != list.len(expected) {
         fail(clone(why))
     }
-    for at in 0u64 .. list.len(expected) {
+    for at in 0 .. list.len(expected) {
         let (key, row) = expected[at]
         match row {
             Some(value) => l62_check_span_row(seen[at], rows_handle, key, value)?,

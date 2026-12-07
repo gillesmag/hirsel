@@ -190,7 +190,7 @@ fn named(mut tx: store.Tx, h: Hd, author: runner.Caller, take s: String) -> Resu
 
 // k rows in one commit: past a small resident_limit, the store refuses the commit.
 fn flood(mut tx: store.Tx, h: Hd, author: runner.Caller, take k: u64) -> Result[u64, u32] {
-    for i in 0u64 .. k {
+    for i in 0 .. k {
         if let Error(_) = store.put(mut tx, h.t, i, i) {
             return Error(1u32)
         }
@@ -1379,7 +1379,7 @@ fn drive_granted_copies(take d: Drive) -> () waits {
         2097152u64 + config.n_granted,
     ))
     // The minted offset is 40. Each call independently returns offset + input.
-    for p in 0u64 .. 2u64 {
+    for p in 0 .. 2u64 {
         wire_client.send_call(wire, wire.stream, p, 0u32, 10000u32, u64_arg(p + 1u64))
         let returned = match wire_client.next(wire) {
             Ok(
@@ -1583,7 +1583,7 @@ fn drive_refusals(take d: Drive) -> () waits {
     ask(s0, d.clock, 0u64, 0u64, k_refuse(), u64_arg(4u64), LATER)
     let e = frame(s0)
     want(err_value(e.outcome) == Some(7u32) && e.version == 3u64, "refusals: Error kept alone at 3")
-    for _ in 0u64 .. 4u64 {
+    for _ in 0 .. 4u64 {
         ask(s0, d.clock, 0u64, 1u64, k_crash(), u64_arg(5u64), LATER)
         let f = frame(s0)
         want(

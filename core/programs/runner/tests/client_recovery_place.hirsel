@@ -344,7 +344,7 @@ fn recovery_inspect(directory: Dir, clock: Clock, out: Stdout, options: store.Op
     let values: std.codec.Codec[u32] = std.codec.of()
     let table = result.unwrap(store.read_only_table(disk, "effects", std.codec.key_u32(), values))
     let mut counts = string.with_capacity(24u64)
-    for key in 21u32 .. 24u32 {
+    for key in 21 .. 24u32 {
         let count = match result.unwrap(store.read_only_get(disk, table, key)) {
             Some(n) => n,
             None => 0u32

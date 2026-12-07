@@ -217,7 +217,7 @@ fn stream_live(
     ops: pages.DataOps,
 ) -> Result[u64, Capacity] {
     let mut live_bytes = resident
-    for slot in 0u64 .. pages.data_row_count(ops.rows) {
+    for slot in 0 .. pages.data_row_count(ops.rows) {
         let operation = pages.data_row(ops.rows, slot)
         let k = operation.key
         if let Some(raw) = operation.value {

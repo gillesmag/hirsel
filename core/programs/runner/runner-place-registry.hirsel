@@ -135,7 +135,7 @@ fn push_base32lower_bytes(src: Bytes, count: u64, mut out: Bytes) {
     let alphabet = string.as_bytes("abcdefghijklmnopqrstuvwxyz234567")
     let mut bits: u16 = 0u16
     let mut pending: u16 = 0u16
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         bits = (bits << 8u16) | int.widen(src[i])
         pending += 8u16
         while pending >= 5u16 {
@@ -150,7 +150,7 @@ fn push_base32lower_inline(src: Inline[u8, 32], count: u64, mut out: Bytes) {
     let alphabet = string.as_bytes("abcdefghijklmnopqrstuvwxyz234567")
     let mut bits: u16 = 0u16
     let mut pending: u16 = 0u16
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         bits = (bits << 8u16) | int.widen(src[i])
         pending += 8u16
         while pending >= 5u16 {
@@ -180,18 +180,18 @@ pub fn place_class_tag(hub: String, param: String) -> Bytes {
     let mut hash = std.sha256.start()
     std.sha256.add(mut hash, domain, 0u64, list.len(domain))
     let hlen = list.len(hb)
-    for i in 0u64 .. 4u64 {
+    for i in 0 .. 4u64 {
         std.sha256.add_byte(mut hash, int.narrow((hlen >> (8u64 * i)) & 255u64))
     }
     std.sha256.add(mut hash, hb, 0u64, hlen)
     let plen = list.len(pb)
-    for i in 0u64 .. 4u64 {
+    for i in 0 .. 4u64 {
         std.sha256.add_byte(mut hash, int.narrow((plen >> (8u64 * i)) & 255u64))
     }
     std.sha256.add(mut hash, pb, 0u64, plen)
     let digest = std.sha256.finish(hash)
     let mut out: Bytes = list.with_capacity(5u64)
-    for i in 0u64 .. 5u64 {
+    for i in 0 .. 5u64 {
         list.push(mut out, digest[i])
     }
     take out
@@ -204,7 +204,7 @@ pub fn place_key_from(tag: Bytes, secret: Bytes, key: Bytes) -> String {
     let n = list.len(key)
     let mut m = std.hmac.start(secret)
     std.hmac.add(mut m, domain, 0u64, list.len(domain))
-    for i in 0u64 .. 4u64 {
+    for i in 0 .. 4u64 {
         std.hmac.add_byte(mut m, int.narrow((n >> (8u64 * i)) & 255u64))
     }
     std.hmac.add(mut m, key, 0u64, n)
@@ -222,7 +222,7 @@ pub fn place_key_tag(place: String) -> Option[Bytes] {
     if list.len(raw) != 41u64 || raw[0u64] != b'c' {
         return None
     }
-    for i in 1u64 .. 41u64 {
+    for i in 1 .. 41u64 {
         let Some(_) = base32lower_digit(raw[i]) else {
             return None
         }
@@ -230,7 +230,7 @@ pub fn place_key_tag(place: String) -> Option[Bytes] {
     let mut tag: Bytes = list.with_capacity(5u64)
     let mut bits: u16 = 0u16
     let mut pending: u16 = 0u16
-    for i in 1u64 .. 9u64 {
+    for i in 1 .. 9u64 {
         let digit = option.unwrap(base32lower_digit(raw[i]))
         bits = (bits << 5u16) | int.widen(digit)
         pending += 5u16
@@ -246,7 +246,7 @@ pub fn place_key_tag(place: String) -> Option[Bytes] {
 fn sha256_bytes(data: Bytes) -> Bytes {
     let d = std.sha256.hash(data)
     let mut out: Bytes = list.with_capacity(32u64)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.push(mut out, d[i])
     }
     take out
@@ -1072,7 +1072,7 @@ fn hub_parse_tail(frame: Bytes, mut at: u64) -> Option[(u64, List[Bytes], Option
     let param = hub_places_word(frame, mut at)?
     let scope_count = hub_places_word(frame, mut at)?
     let mut prefixes: List[Bytes] = list.with_capacity(scope_count)
-    for _ in 0u64 .. scope_count {
+    for _ in 0 .. scope_count {
         list.push(mut prefixes, hub_places_field(frame, mut at)?)
     }
     let template = match hub_places_word(frame, mut at)? {

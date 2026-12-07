@@ -482,7 +482,7 @@ fn emit_capacity_end[B: shareable + send, P: send](
     a.terminal = true
     let owed = collect_owed_recoveries(a)
     let mut fates = take extra_fates
-    for i in 0u64 .. list.len(a.intents) {
+    for i in 0 .. list.len(a.intents) {
         let f = view a.intents[i]
         let is_sent = match f.phase {
             PhaseSent(_) => true,

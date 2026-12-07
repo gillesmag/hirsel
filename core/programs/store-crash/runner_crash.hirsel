@@ -553,7 +553,7 @@ fn secret_client(take d: SecretClient) -> String waits {
     let _ = take head
     let birth = host.wall_ms(c)
     let mut answered = true
-    for p in 0u64 .. 2u64 {
+    for p in 0 .. 2u64 {
         runner.wire_client.send_call(
             wire,
             store.StreamId(t: birth, n: 7u64),
@@ -706,7 +706,7 @@ fn accept_answer(
     session: u64,
     answer: runner.Done,
 ) -> bool {
-    for at in 0u64 .. list.len(pending) {
+    for at in 0 .. list.len(pending) {
         let x = pending[at]
         if x.from == session && x.stream == answer.stream.n && x.p == answer.p {
             let below = match answer.outcome {
@@ -816,7 +816,7 @@ fn client(take c: Client) -> String waits {
         for x in calls {
             send_call(connections[x.from], birth, x, mut t)
         }
-        for i in 0u64 .. list.len(connections) {
+        for i in 0 .. list.len(connections) {
             while owes(t.pending, i) && t.bad == "" {
                 if !heard(connections[i], i, calls, out, mut t) {
                     break
@@ -1003,9 +1003,9 @@ fn drive(
         Some(take given) => take given,
         None => runner_fixtures.ingress.credential(r)
     }
-    for _ in 0u64 .. sessions {
+    for _ in 0 .. sessions {
         let mut keys: List[Bytes] = list.new()
-        for body in 0u64 .. 3u64 {
+        for body in 0 .. 3u64 {
             list.push(mut keys, body_key(body))
         }
         let until: Until = At(c, int.saturating_add(host.mono_ns(c), 5000000000u64))
@@ -1624,11 +1624,11 @@ fn deadline_reopen(d: Dir, c: Clock, r: Random, tasks: Tasks, argv: Args) -> () 
 fn draw_provider_bytes(take seed: (Random, core.Client[()])) -> () waits {
     let (random, take ready) = take seed
     result.unwrap(conn.send(ready, ()))
-    for _ in 0u64 .. 128u64 {
+    for _ in 0 .. 128u64 {
         let mut drawn: Bytes = list.with_capacity(16u64)
         host.random(random, mut drawn)
         let first: u64 = int.widen(drawn[0u64])
-        for i in 1u64 .. 16u64 {
+        for i in 1 .. 16u64 {
             want(int.widen(drawn[i]) == ((first + i) & 255u64), "provider returned mixed entropy")
         }
     }
@@ -1640,7 +1640,7 @@ fn concurrent_provider(d: Dir, r: Random, tasks: Tasks) -> () waits {
     let worker = result
         .unwrap(task.spawn_unit(tasks, bytes 65536u64, (r, take ready), draw_provider_bytes))
     result.unwrap(conn.receive(started))
-    for i in 0u64 .. 128u64 {
+    for i in 0 .. 128u64 {
         let payload = u64_bytes(i)
         let at = i * 8u64
         result.unwrap(host.write_at(mut file, at, payload))

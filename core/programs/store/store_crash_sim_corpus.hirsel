@@ -266,7 +266,7 @@ fn csim_disabled(take given: CsimPlan, off: u64) -> CsimPlan {
         list.clear(mut plan.steps)
     }
     let mut converted = false
-    for i in 0u64 .. list.len(plan.steps) {
+    for i in 0 .. list.len(plan.steps) {
         let op = plan.steps[i].op
         if off == CO_POWER && op == CS_POWER {
             plan.steps[i].op = CS_CRASH

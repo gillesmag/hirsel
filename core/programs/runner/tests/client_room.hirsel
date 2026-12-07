@@ -13,7 +13,7 @@ fn publish_samples(
     mut membership: room_client.Membership[List[Bytes], Bytes],
     first: u8,
 ) waits {
-    for i in 0u8 .. 10u8 {
+    for i in 0 .. 10u8 {
         result.unwrap(room_client.set(mut membership, Some(room_sample(first + i))))
         std.clock.sleep_ns(clock, 100000000u64)
     }
@@ -273,7 +273,7 @@ fn sdk_stable(tasks: Tasks, take dial: room_client.Dial) waits {
         List[Bytes],
         Bytes,
     ] = result.unwrap(room_client.membership(take d))
-    for _ in 0u64 .. 4u64 {
+    for _ in 0 .. 4u64 {
         result.unwrap(room_client.rejoin(mut m))
         while room_client.member(m).you == None {
             let mut events: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
@@ -412,7 +412,7 @@ fn room_sdk_renew(
     ))
     let barrier = client.compute_entry(code.describe(room_law_barrier))
     result.unwrap(room_client.set(mut membership, Some(room_sample(33u8))))
-    for generation in 0u32 .. 4u32 {
+    for generation in 0 .. 4u32 {
         let mut confirmed = false
         while !confirmed {
             let mut events: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()

@@ -123,7 +123,7 @@ pub fn wake_report_main(
 // three re-sends returns that stored reply.
 fn drive_runs_once(take d: Drive) -> () waits {
     let s0 = conn(d, 0u64)
-    for _ in 0u64 .. 4u64 {
+    for _ in 0 .. 4u64 {
         ask(s0, d.clock, 0u64, 0u64, k_tally(), u64_arg(5u64), LATER)
         let f = frame(s0)
         want(

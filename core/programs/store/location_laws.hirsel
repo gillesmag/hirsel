@@ -125,7 +125,7 @@ fn law_check_location_indexes(raw: Bytes, first: u64, frames: u32) {
         }
         let mut row = at + 28
         let mut key_len = 0u64
-        for _ in 0u64 .. row_count {
+        for _ in 0 .. row_count {
             let offset = format.read_le(raw, row, 8)
             let width = format.read_le(raw, row + 8, 4)
             let kind: u64 = int.widen(raw[row + 12])
@@ -499,7 +499,7 @@ fn law_parse_locations(
     law_follow_location(d, mut graph, law_read_location_ptr(raw, 204), 2, LawFrees, LawList(2))?
     let branches = format.read_le(raw, 316, 4)
     let mut at = 320u64
-    for _ in 0u64 .. branches {
+    for _ in 0 .. branches {
         let id = format.read_le(raw, at, 4)
         let name_bytes = format.read_le(raw, at + 4, 2)
         let roots = at + 34 + name_bytes
@@ -526,7 +526,7 @@ fn law_parse_locations(
     }
     let pins = format.read_le(raw, at, 4)
     at += 4
-    for _ in 0u64 .. pins {
+    for _ in 0 .. pins {
         let owner: pages.PinOwner = match raw[at] {
             1 => ApplicationPin,
             2 => ProjectorPin,
@@ -1087,7 +1087,7 @@ fn walk_corrupt_case(
     if list.len(reported) != list.len(expected) {
         fail("§1.2 walker: a report walk gave the wrong number of findings")
     }
-    for i in 0u64 .. list.len(expected) {
+    for i in 0 .. list.len(expected) {
         if reported[i].index != name
             || reported[i].entry != failure_result_from_rep(catalog.logical_key(id, edited))?
             || !walk_fault_is(reported[i].fault, expected[i]) {

@@ -167,12 +167,12 @@ fn row_law_told(closed: List[(u64, FrontCause)], session: u64) -> bool {
 @test
 fn front_place_backlog_wraps_at_its_bound() -> Result[(), String] {
     let mut b = front_backlog(1u64)
-    for k in 1u64 .. 5u64 {
+    for k in 1 .. 5u64 {
         let _ = front_backlog_push(mut b, Sent(k), false)
     }
     let _ = front_backlog_pop(mut b)
     let _ = front_backlog_pop(mut b)
-    for k in 5u64 .. 9u64 {
+    for k in 5 .. 9u64 {
         if !front_backlog_push(mut b, Sent(k), false) {
             return Error("refused \(k) within the bound")
         }
@@ -186,7 +186,7 @@ fn front_place_backlog_wraps_at_its_bound() -> Result[(), String] {
     if !front_backlog_push(mut b, take third, true) {
         return Error("the freed slot refused its item")
     }
-    for k in 3u64 .. 9u64 {
+    for k in 3 .. 9u64 {
         match front_backlog_pop(mut b) {
             Some(Sent(got)) => if got != k {
                 return Error("read \(got) for \(k)")
@@ -221,13 +221,13 @@ fn front_backlog_overflow_closes_its_session_alone(
     let (kept, _, take kept_sink) = framed_law_client(mut law, n)
     let message = framed_law_frame(130u8, b"\x02\x00\x00\x00good")
     let mut twenty: Bytes = list.new()
-    for _ in 0u64 .. 20u64 {
+    for _ in 0 .. 20u64 {
         list.append(mut twenty, message)
     }
     let mut kept_writer = take kept_sink
     result.unwrap(host.send_pair(mut kept_writer, twenty, b"", Never))
     let mut many: Bytes = list.new()
-    for _ in 0u64 .. 64u64 {
+    for _ in 0 .. 64u64 {
         list.append(mut many, message)
     }
     let mut flood_writer = take flood_sink
@@ -263,7 +263,7 @@ fn row_law_large(total: u64, sent: u64) -> Bytes {
     list.push(mut frame, (int.truncate(total / 256u64) : u8))
     list.push(mut frame, (int.truncate(total % 256u64) : u8))
     list.append(mut frame, b"\x00\x00\x00\x00\x02\x00\x00\x00")
-    for _ in 4u64 .. sent {
+    for _ in 4 .. sent {
         list.push(mut frame, 7u8)
     }
     take frame
@@ -271,7 +271,7 @@ fn row_law_large(total: u64, sent: u64) -> Bytes {
 
 fn row_law_fill(count: u64) -> Bytes {
     let mut fill: Bytes = list.with_capacity(count)
-    for _ in 0u64 .. count {
+    for _ in 0 .. count {
         list.push(mut fill, 7u8)
     }
     take fill
@@ -1257,7 +1257,7 @@ fn front_framed_provided_net_releases_open_reader(
         return Error("the first framed client did not reach the Place")
     }
     let mut peers: List[(ReadHalf, WriteHalf)] = list.with_capacity(11u64)
-    for i in 0u64 .. 11u64 {
+    for i in 0 .. 11u64 {
         let (session, take reader, take output) = framed_owner_law_open(mut law, network, until)?
         let mut writer = take output
         let mut message: Bytes = clone(b"\x02\x00\x00\x00peer")
@@ -1330,7 +1330,7 @@ fn front_h1_shared_credit_pauses_and_resumes_in_order(
     // Client A sends a 2048-byte deterministic body.
     let body_len = 2048u64
     let mut body: Bytes = list.with_capacity(body_len)
-    for i in 0u64 .. body_len {
+    for i in 0 .. body_len {
         list.push(mut body, (int.truncate((i * 37u64 + 11u64) % 251u64) : u8))
     }
     let head_a = b"POST /upload HTTP/1.1\r\nHost: test\r\nContent-Length: 2048\r\n\r\n"
@@ -1369,7 +1369,7 @@ fn front_h1_shared_credit_pauses_and_resumes_in_order(
     let mut b_writer = take b_write
     let req_b = b"GET /ping HTTP/1.1\r\nHost: test\r\n\r\n"
     let resp_ok = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         if !edge_law_send_all(mut b_writer, req_b, until) {
             return Error("sibling client B failed to send")
         }

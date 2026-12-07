@@ -79,7 +79,7 @@ fn jwt_client(take d: JwtClient) -> String waits {
     let _ = take head
     let birth = host.wall_ms(c)
     let mut answered = true
-    for p in 0u64 .. 2u64 {
+    for p in 0 .. 2u64 {
         runner.wire_client.send_call(
             wire,
             store.StreamId(t: birth, n: 7u64),

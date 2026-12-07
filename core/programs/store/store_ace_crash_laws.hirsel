@@ -80,7 +80,7 @@ fn ace_inline_val(step: u64, tag: u8) -> Bytes {
     let len = 8u64 + step * 3u64
     let mut out: Bytes = list.with_capacity(len)
     let base: u64 = int.widen(tag)
-    for i in 0u64 .. len {
+    for i in 0 .. len {
         let byte: u8 = int.truncate((base * 31u64 + step * 17u64 + i) % 251u64)
         list.push(mut out, byte)
     }
@@ -90,7 +90,7 @@ fn ace_inline_val(step: u64, tag: u8) -> Bytes {
 fn ace_blob_val(step: u64) -> Bytes {
     let len = 1500u64 + step * 16u64
     let mut out: Bytes = list.with_capacity(len)
-    for i in 0u64 .. len {
+    for i in 0 .. len {
         let byte: u8 = int.truncate((step * 43u64 + i * 7u64) % 251u64)
         list.push(mut out, byte)
     }
@@ -243,7 +243,7 @@ fn ace_write(
     let (take schema, _) = ace_declare(mut db, Open, false)?
     let mut last_ticket: Option[Ticket] = None
     let n = list.len(ops)
-    for idx in 0u64 .. n {
+    for idx in 0 .. n {
         let step = idx + 1u64
         let op = string.from(ops[idx])
         if op == "put_a" {
@@ -523,7 +523,7 @@ fn ace_check_prefix(actual: AceState, ops: List[String], min_k: u64) -> Result[b
         return Ok(true)
     }
     let n = list.len(ops)
-    for idx in 0u64 .. n {
+    for idx in 0 .. n {
         let step = idx + 1u64
         ace_model_step(mut model, string.from(ops[idx]), step)?
         if step >= min_k && ace_states_equal(actual, model) {

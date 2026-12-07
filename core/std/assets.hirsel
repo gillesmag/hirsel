@@ -284,7 +284,7 @@ fn name_kind(item: Entry, requested: List[String]) -> u8 noalloc {
     if n == 0 || n != list.len(item.path) {
         return 0
     }
-    for i in 0u64 .. n - 1 {
+    for i in 0 .. n - 1 {
         if requested[i] != item.path[i] {
             return 0
         }
@@ -344,7 +344,7 @@ fn choose(item: Entry, q: http1.EncodingWeights) -> Option[View[Representation]]
     let mut best = n
     let mut highest: u16 = 0
     let mut priority: u8 = 0
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let (value, prefer) = quality(q, item.formats[i].coding)
         if value > highest || value != 0 && value == highest && prefer > priority {
             best = i
@@ -537,7 +537,7 @@ fn version_reply(
 
 fn find_root_entry(files: Manifest, name: String) -> Option[View[Entry]] in files noalloc {
     let n = list.len(files.entries)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         if list.len(files.entries[i].path) == 1 && files.entries[i].path[0] == name {
             return list.get(files.entries, i)
         }

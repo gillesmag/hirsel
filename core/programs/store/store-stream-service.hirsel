@@ -348,7 +348,7 @@ fn stream_intent_apply(
             )
         },
         Abandon(token) => {
-            for i in 0u64 .. list.len(built.rows) {
+            for i in 0 .. list.len(built.rows) {
                 if types.same(built.rows[i].token.hi, built.rows[i].token.lo, token.hi, token.lo) {
                     built.rows[i].abandoned = true
                 }
@@ -464,7 +464,7 @@ fn stream_reg_write_if(
     if !authorize(mut client)? {
         return Ok(None)
     }
-    for attempt in 0u64 .. STREAM_REG_ATTEMPTS {
+    for attempt in 0 .. STREAM_REG_ATTEMPTS {
         if s3.deadline_after_ms(client, 0) >= deadline {
             break
         }
@@ -701,7 +701,7 @@ fn stream_elect_with_check(
     history.history_check_conditions(mut client, probe, mut lane.body, deadline)?
     let old_inc = lane.reg.inc
     let mut won = false
-    for attempt in 0u64 .. STREAM_REG_ATTEMPTS {
+    for attempt in 0 .. STREAM_REG_ATTEMPTS {
         if s3.deadline_after_ms(client, 0) >= deadline {
             break
         }

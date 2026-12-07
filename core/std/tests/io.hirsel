@@ -57,7 +57,7 @@ fn utf8_refill(d: Dir) -> bool waits {
 fn too_long_keeps_prefix(d: Dir) -> bool waits {
     let mut l = input(d, "abcdef\n", 3)
     let mut line = string.new()
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         match io.read_line(mut l, mut line) {
             Error(Capacity(c)) => if c.requested != 8 || c.available != 3 {
                 return false
@@ -310,9 +310,9 @@ fn out_capacity_returns_before_issue(o: Stdout) -> bool {
 // after LF can receive a borrow mark; the first LF must still be chosen exactly.
 // expect: run newline_word_positions(dir) = true
 fn newline_word_positions(d: Dir) -> bool waits {
-    for n in 0u64 .. 34u64 {
+    for n in 0 .. 34u64 {
         let mut text = string.new()
-        for _ in 0u64 .. n {
+        for _ in 0 .. n {
             string.push(mut text, "x")
         }
         string.push(mut text, "\n\u{b}q\nabcdefghijklmnop\n")

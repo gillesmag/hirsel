@@ -46,7 +46,7 @@ fn claim_fuzz_name(outcome: u64) -> String {
 
 fn claim_fuzz_bytes(mut draw: std.rand.Pcg, width: u64) -> Bytes {
     let mut data: Bytes = list.with_capacity(width)
-    for _ in 0u64 .. width {
+    for _ in 0 .. width {
         list.push(mut data, int.truncate(std.rand.next(mut draw)))
     }
     take data
@@ -236,7 +236,7 @@ fn claim_fuzz_tick(mut fz: ClaimFuzz, mut hand: ClockHand, mut order: std.sim.wo
 }
 
 fn claim_fuzz_forget(mut fz: ClaimFuzz) {
-    for slot in 0u64 .. CLAIM_FUZZ_SLOTS {
+    for slot in 0 .. CLAIM_FUZZ_SLOTS {
         fz.held[slot] = None
     }
 }
@@ -255,7 +255,7 @@ fn claim_fuzz_run(
     let mut replies = std.rand.new(seed, 0x67d058efb12c0d83)
     // Four identities stay below the policy's quota of five.
     let mut seeds: Inline[u64, 4] = [0, 0, 0, 0]
-    for slot in 0u64 .. CLAIM_FUZZ_SLOTS {
+    for slot in 0 .. CLAIM_FUZZ_SLOTS {
         seeds[slot] = CLAIM_FUZZ_SLOTS * std.sim.world.pick(mut order, 65536) + slot
     }
     // `late` is not replied before the last reopen; `early` is replied before it.
@@ -279,7 +279,7 @@ fn claim_fuzz_run(
         reached: [0, 0, 0, 0, 0],
         wall: CLAIM_FUZZ_START,
     )
-    for _ in 0u64 .. CLAIM_FUZZ_SLOTS {
+    for _ in 0 .. CLAIM_FUZZ_SLOTS {
         list.push(mut fz.held, None)
     }
     // The missing-policy case: no claim is live and the caller offers none.
@@ -367,7 +367,7 @@ fn claim_fuzz_run(
         let replied = claim_fuzz_request(seeds[early])
         claim_fuzz_must(mut reopened, mut fz, early, replied, replied.args, false, CF_DUPLICATE)?
     }
-    for slot in 0u64 .. CLAIM_FUZZ_SLOTS {
+    for slot in 0 .. CLAIM_FUZZ_SLOTS {
         claim_fuzz_tick(mut fz, mut hand, mut order)
         let request = claim_fuzz_request(seeds[slot])
         let _ = claim_fuzz_admit(mut reopened, mut fz, slot, request, request.args, true)?

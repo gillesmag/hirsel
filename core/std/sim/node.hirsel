@@ -50,7 +50,7 @@ pub fn crash(take machine: Node) -> Result[(), NetError] waits {
         }
     }
     let mut handles = take running
-    for i in 0u64 .. list.len(handles) {
+    for i in 0 .. list.len(handles) {
         task.cancel(mut handles[i])
     }
     while list.len(handles) > 0 {

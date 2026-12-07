@@ -50,7 +50,7 @@ fn tx_tiered_stage_rows(
     mut ids: u64,
     mut staged: std.omap.OMap[Bytes, Option[Arc[Bytes]]],
 ) -> Result[(), types.Failure] {
-    for slot in 0u64 .. pages.data_row_count(rows) {
+    for slot in 0 .. pages.data_row_count(rows) {
         let op = pages.data_row(rows, slot)
         if let Some(_) = op.trim {
             continue

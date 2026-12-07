@@ -70,7 +70,7 @@ fn prepared_schema_valid(key: Bytes, c: indexes.Catalog) -> bool {
             || c.schemas[total_count - 1u64].number != c.next - 1u16 {
             return false
         }
-        for i in 0u64 .. total_count {
+        for i in 0 .. total_count {
             let schema = c.schemas[i]
             if (i > 0 && schema.number <= c.schemas[i - 1u64].number)
                 || std.codec.fingerprint_of(schema.schema) != schema.fingerprint {
@@ -405,7 +405,7 @@ pub fn validate_delta(change: CatalogChange, initial: u32) -> Result[(), DeployF
                     || list.len(c.schemas) < list.len(before.schemas) {
                     return Error(ImportMalformed)
                 }
-                for i in 0u64 .. list.len(before.schemas) {
+                for i in 0 .. list.len(before.schemas) {
                     let left = before.schemas[i]
                     let right = c.schemas[i]
                     if left.number != right.number
@@ -477,7 +477,7 @@ pub fn read_valid_range(
     let mut digest = std.check.start()
     let mut range_row_bytes = 0u64
     let mut over_inline = 0u64
-    for i in 0u64 .. desc.count {
+    for i in 0 .. desc.count {
         let PreparedRow(
             key: take key,
             value: take encoded,

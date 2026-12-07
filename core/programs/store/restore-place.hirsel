@@ -362,7 +362,7 @@ fn collect_retained_place_bases(
     let horizon = manifest.horizon_of(mark.floor, record.from)
     let mut candidates: List[IndexedBase] = list.new()
     let chunk_count = list.len(record.chunks)
-    for i in 0u64 .. chunk_count {
+    for i in 0 .. chunk_count {
         let bound = if i + 1 < chunk_count {
             record.chunks[i + 1].seq
         } else if list.len(record.tail) != 0 {
@@ -482,7 +482,7 @@ fn place_entry_chain(
         return Error(PlaceDeploy(Store(failure_from_rep(format.disk_fault("head", 72, Malformed)))))
     }
     let mut forward: List[pages.HistoryRef] = list.with_capacity(steps)
-    for i in 0u64 .. steps {
+    for i in 0 .. steps {
         list.push(mut forward, rev[steps - 1 - i])
     }
     Ok(take forward)
@@ -798,7 +798,7 @@ fn plan_place_bounded(
     let mut chosen_eraw: Option[Bytes] = None
     let mut chosen_manifest: Option[manifest.PageManifest] = None
     let mut chosen_entries: List[pages.HistoryRef] = list.new()
-    for i in 0u64 .. base_count {
+    for i in 0 .. base_count {
         let item = bases[i]
         let token = place_base_token(parent, item.row.entry)
         let (take b_mark, take b_eraw, take b_manifest) = if item.is_head {
@@ -911,7 +911,7 @@ fn plan_serving_place_internal(
     want_mount: bool,
 ) -> Result[PlaceMountResolution, DeployError] waits {
     let mut head = read_place_head(mut source.place, source.op_ms)?
-    for _ in 0u64 .. PLACE_RESTORE_RETRIES {
+    for _ in 0 .. PLACE_RESTORE_RETRIES {
         match plan_place_once(
             mut source.place,
             head,

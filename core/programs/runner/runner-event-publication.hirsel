@@ -163,7 +163,7 @@ fn match_events(
     ordered: List[EmittedEvent],
 ) -> Map[u64, EventAudience] {
     let mut audience: Map[u64, EventAudience] = map.new()
-    for position in 0u64 .. list.len(ordered) {
+    for position in 0 .. list.len(ordered) {
         let record = view ordered[position]
         let key: (u32, Bytes) = (record.feed_id, clone(record.topic))
         let Some(first) = map.get(index.members, key) else {

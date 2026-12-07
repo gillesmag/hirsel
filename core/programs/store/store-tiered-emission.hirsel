@@ -161,7 +161,7 @@ pub fn layout_tiered_packs(
     let mut extent = 72u64
     let mut index_room = 0u64
     let mut payload = 0u64
-    for slot in 0u64 .. list.len(frames) {
+    for slot in 0 .. list.len(frames) {
         let item = view frames[slot]
         let width = item.frame.size
         let key_width = list.len(item.key)
@@ -272,7 +272,7 @@ fn seal_tiered_map(
     let width = page_layout.count(image)
     let height = page_layout.level(image)
     let mut changed: Map[u64, page_layout.Slot] = map.new()
-    for slot in 0u64 .. width {
+    for slot in 0 .. width {
         if let Some(take updated) = seal_tiered_map_slot(root, image, slot, emitted)? {
             types.capacity(map.try_reserve(mut changed, 1))?
             map.insert(mut changed, slot, take updated)
@@ -285,7 +285,7 @@ fn seal_tiered_map(
         scoped fn() -> Result[Option[Arc[page_layout.Page]], types.Failure] {
             let mut rows: List[page_layout.Entry] = list.with_capacity(width)
             let mut kids: List[page_layout.Slot] = list.with_capacity(width)
-            for slot in 0u64 .. width {
+            for slot in 0 .. width {
                 let old = option.unwrap(page_layout.child_slot(root, slot))
                 let mut row = option.unwrap(page_layout.entry(image, slot))
                 let child: page_layout.Slot = match map.get(changed, slot) {

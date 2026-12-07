@@ -534,7 +534,7 @@ fn front_mux_emit_response_fields(
     push_field: scoped fn(Bytes, Bytes, bool),
 ) {
     let mut lower: Bytes = list.new()
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let field = head.fields[i]
         let nm = list.slice(raw, field.name.start, field.name.end)
         let val = list.slice(raw, field.value.start, field.value.end)

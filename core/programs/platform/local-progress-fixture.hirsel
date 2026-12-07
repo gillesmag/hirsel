@@ -38,7 +38,7 @@ fn spin_for_token(
 ) -> Result[u64, Capacity] waits {
     let (back, incoming): (Client[u64], Inbox[u64]) = conn.new(1u64, bytes 0u64)?
     result.unwrap(conn.try_send(p.events, Spinner(take back)))
-    for _ in 0u64 .. 5000000u64 {
+    for _ in 0 .. 5000000u64 {
         if let Ok(token) = conn.try_receive(incoming) {
             return Ok(token + 1u64)
         }

@@ -5,7 +5,7 @@
 fn session_catalog_bytes() -> Option[u64] {
     let max = 18446744073709551615u64
     let mut longest: Bytes = list.with_capacity(store.ROW_KEY_LIMIT)
-    for _ in 0u64 .. store.ROW_KEY_LIMIT {
+    for _ in 0 .. store.ROW_KEY_LIMIT {
         list.push(mut longest, 0u8)
     }
     let keys: std.codec.Codec[Bytes] = std.codec.of()

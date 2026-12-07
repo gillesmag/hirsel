@@ -236,7 +236,7 @@ fn bench_desk(
         let now = host.mono_ns(clock)
         if now - scanned > BENCH_SCAN_NS {
             scanned = now
-            for i in 0u64 .. list.len(unacked) {
+            for i in 0 .. list.len(unacked) {
                 if now - unacked[i].sent > BENCH_RESEND_NS {
                     unacked[i].sent = now
                     bench_send(
@@ -357,7 +357,7 @@ fn bench_worker(mut h: TestHost, clock: Clock, out: Stdout) waits {
     let _ = worker_event(mut worker, OpenSession(BENCH_RUN, BENCH_SESSION))
     bench_send(mut h.hub, 0, 0, BenchAssume(2, BENCH_RUN, epoch))
     let mut offers: Map[u64, BenchOffered] = map.new()
-    for slot in 0u64 .. BENCH_SLOTS {
+    for slot in 0 .. BENCH_SLOTS {
         let minted = worker_event(mut worker, Mint(BENCH_RUN, slot))
         bench_offer(mut h.hub, clock, mut offers, minted)
     }

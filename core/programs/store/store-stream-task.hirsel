@@ -492,7 +492,7 @@ fn stream_new_slot(
     }
     stream_sync_links(mut s)
     let mut free: Option[u64] = None
-    for i in 0u64 .. list.len(s.slots) {
+    for i in 0 .. list.len(s.slots) {
         if stream_slot_unused(s.slots[i]) {
             free = Some(i)
             break
@@ -505,7 +505,7 @@ fn stream_new_slot(
         slot_count - 1
     }
     if free == None && list.len(s.slots) >= limit {
-        for i in 0u64 .. list.len(s.slots) {
+        for i in 0 .. list.len(s.slots) {
             if stream_slot_closed(mut s.slots[i]) {
                 stream_reap_slot(mut s, i)
                 stream_sync_slot_link(mut s, i)
@@ -663,7 +663,7 @@ fn stream_answer(mut s: StreamService, slot: u64, take answer: journal.SlotAck) 
 }
 
 fn stream_flush_acks(mut s: StreamService) {
-    for i in 0u64 .. list.len(s.slots) {
+    for i in 0 .. list.len(s.slots) {
         if let Some(take answer) = replace(mut s.slots[i].unsent, None) {
             stream_answer(mut s, i, take answer)
         }
@@ -685,7 +685,7 @@ fn stream_batch_room(batch: List[BatchEntry], width: u64, added: bool) -> u64 {
 }
 
 fn stream_entry_of(batch: List[BatchEntry], slot: u64) -> Option[u64] {
-    for i in 0u64 .. list.len(batch) {
+    for i in 0 .. list.len(batch) {
         if batch[i].slot == slot {
             return Some(i)
         }
@@ -700,7 +700,7 @@ fn stream_gather(
     mut s: StreamService,
     mut batch: List[BatchEntry],
 ) -> Result[(), types.Failure] waits {
-    for i in 0u64 .. list.len(s.slots) {
+    for i in 0 .. list.len(s.slots) {
         if let Some(place) = s.slots[i].place {
             if !place.leased
                 && (
@@ -902,7 +902,7 @@ fn stream_take_park(
     epoch: u64,
     holder: types.StoreKey,
 ) -> Option[s3.ETag] {
-    for i in 0u64 .. list.len(s.parked) {
+    for i in 0 .. list.len(s.parked) {
         let e = s.parked[i]
         if e.store == store {
             let _ = list.remove(mut s.parked, i)
@@ -916,7 +916,7 @@ fn stream_take_park(
 }
 
 fn stream_take_park_any(mut s: StreamService, store: types.StoreKey) -> bool {
-    for i in 0u64 .. list.len(s.parked) {
+    for i in 0 .. list.len(s.parked) {
         if s.parked[i].store == store {
             let _ = list.remove(mut s.parked, i)
             return true
@@ -1048,7 +1048,7 @@ fn stream_service_batch(
 
 fn stream_service_decided(mut s: StreamService, decided: List[SliceDecision]) {
     let waiting = replace(mut s.waiting, list.new())
-    for i in 0u64 .. list.len(decided) {
+    for i in 0 .. list.len(decided) {
         if i >= list.len(waiting) {
             break
         }
@@ -1076,7 +1076,7 @@ fn stream_ticket_stall(
     batch_seq: u64,
     through: u64,
 ) {
-    for i in 0u64 .. list.len(s.tickets) {
+    for i in 0 .. list.len(s.tickets) {
         if s.tickets[i].slot == slot
             && types.same(s.tickets[i].store.hi, s.tickets[i].store.lo, store.hi, store.lo)
             && s.tickets[i].epoch == epoch
@@ -1093,7 +1093,7 @@ fn stream_ticket_stall(
 
 // Finds the active non-fenced slot serving (store, epoch).
 fn stream_serving_slot(s: StreamService, store: types.StoreKey, epoch: u64) -> Option[u64] {
-    for i in 0u64 .. list.len(s.slots) {
+    for i in 0 .. list.len(s.slots) {
         if let Some(place) = s.slots[i].place {
             if !place.fenced
                 && types.same(place.store.hi, place.store.lo, store.hi, store.lo)
@@ -1251,7 +1251,7 @@ fn stream_sync_janitor_link(mut s: StreamService) {
 
 fn stream_sync_links(mut s: StreamService) {
     stream_sync_janitor_link(mut s)
-    for i in 0u64 .. list.len(s.slots) {
+    for i in 0 .. list.len(s.slots) {
         stream_sync_slot_link(mut s, i)
     }
 }

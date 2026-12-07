@@ -1545,7 +1545,7 @@ fn horizon_255th_chunk_is_a_limit_and_publishes_nothing(
     let mut record = take found
     let epoch = head.pair.epoch
     let mut newest_rows: List[manifest.BaseRow] = list.with_capacity(manifest.BASES_CHUNK_ROWS)
-    for i in 0u64 .. manifest.BASES_CHUNK_ROWS {
+    for i in 0 .. manifest.BASES_CHUNK_ROWS {
         list.push(mut newest_rows, horizon_law_row(254 + i, epoch))
     }
     let mut payload = failure_result_from_rep(manifest.bases_chunk_bytes(
@@ -1571,7 +1571,7 @@ fn horizon_255th_chunk_is_a_limit_and_publishes_nothing(
     }
     list.push(mut chunks, newest)
     let mut tail: List[manifest.BaseRow] = list.new()
-    for i in 0u64 .. manifest.HORIZON_TAIL_ROWS {
+    for i in 0 .. manifest.HORIZON_TAIL_ROWS {
         list.push(mut tail, horizon_law_row(255 + i, epoch))
     }
     record.chunks = take chunks

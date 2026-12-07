@@ -297,7 +297,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                         // An app HTTP read renders through its generation's plans; one
                         // whose plans this switch replaces is reset.
                         let mut replanned: List[u64] = list.new()
-                        for i in 0u64 .. list.len(joined) {
+                        for i in 0 .. list.len(joined) {
                             if replaced_plan(joined[i].plan, Some(handle)) {
                                 list.push(mut replanned, joined[i].who)
                             }
@@ -335,7 +335,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                 }
             },
             Halt => {
-                for i in 0u64 .. list.len(joined) {
+                for i in 0 .. list.len(joined) {
                     revoke_room_grants(mut joined[i])
                 }
                 round_disarm(take rounds)
@@ -591,7 +591,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                             tracked.observed_ns,
                         )
                             / 1000000u64
-                        for i in 0u64 .. list.len(joined) {
+                        for i in 0 .. list.len(joined) {
                             if joined[i].who == who {
                                 let _ = offer_joined(
                                     mut joined[i],
@@ -645,7 +645,7 @@ fn reserve_join(
 fn reserve_publication_slots() -> Result[List[Arc[()]], Capacity] {
     bound bytes publisher_join_slot_bytes() {
         let mut seats: List[Arc[()]] = list.with_capacity(SESSION_OUTPUT_C)
-        for _ in 0u64 .. SESSION_OUTPUT_C {
+        for _ in 0 .. SESSION_OUTPUT_C {
             list.push(mut seats, arc.new(()))
         }
         take seats
@@ -656,7 +656,7 @@ fn reserve_publication_slots() -> Result[List[Arc[()]], Capacity] {
 // The publisher owns the only handles from which new shares can be made.
 fn offer_joined(mut owner: Joiner, take notice: Notice) -> Offered {
     let mut pending = take notice
-    for i in 0u64 .. list.len(owner.slots) {
+    for i in 0 .. list.len(owner.slots) {
         if let Some(()) = arc.with_unique(mut owner.slots[i], scoped fn(mut _slot: ()) {}) {
             if let Updated(mut publication) = pending.e {
                 publication.slot = Some(arc.share(owner.slots[i]))
@@ -668,7 +668,7 @@ fn offer_joined(mut owner: Joiner, take notice: Notice) -> Offered {
 }
 
 fn reply_joiner(joined: List[Joiner], owner: u64) -> Option[u64] {
-    for i in 0u64 .. list.len(joined) {
+    for i in 0 .. list.len(joined) {
         if let Some(identity) = joined[i].identity {
             if latest.read(identity).number == owner {
                 return Some(i)
@@ -764,7 +764,7 @@ fn collect_answers(
 
 // Every answer leaves after the round at `at`, so a later read's base is at or past it.
 fn tell_relay(mut relay: List[Option[RelayTell]], at: u64) {
-    for i in 0u64 .. list.len(relay) {
+    for i in 0 .. list.len(relay) {
         if let Some(
             RelayTell(to: take to, position: id, result: take answer),
         ) = list.set(mut relay, i, None) {
@@ -993,7 +993,7 @@ fn retire_reader_content(
 ) -> Owes {
     let age = int.saturating_sub(host.mono_ns(clock), observed_ns) / 1000000u64
     let mut reset = owes_new()
-    for i in 0u64 .. list.len(joined) {
+    for i in 0 .. list.len(joined) {
         let who = joined[i].who
         if option.is_some(seat_position(subs.by_session, who))
             || map.contains(owes.at, who)

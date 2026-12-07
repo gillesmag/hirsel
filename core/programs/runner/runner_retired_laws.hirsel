@@ -929,7 +929,7 @@ fn retired_session(c: Clock, r: Random, tasks: Tasks, end: u64) -> bool waits {
             },
             _ => return false,
         }
-        for _ in 0u64 .. 2u64 {
+        for _ in 0 .. 2u64 {
             if let Error(_) = send_input(to, Drained) {
                 return false
             }
@@ -1292,7 +1292,7 @@ fn trap_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
     let before = latest.read(register).at == v0
     let mut answers = no_owed()
     let gone = wire_port(channel.sender(s_to))
-    for i in 0u64 .. 16384u64 {
+    for i in 0 .. 16384u64 {
         let row = DeliveryRow(stream: list.new(), p: i, outcome: Immediate(Abandoned), credit: None)
         owe_to(mut answers, 999u64, gone, take row)
     }
@@ -1470,7 +1470,7 @@ fn queued_versions(updates: List[Update], n: u64) -> bool {
     if list.len(updates) != n {
         return false
     }
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         if updates[i].version != i + 1u64 {
             return false
         }
@@ -1589,7 +1589,7 @@ fn retirement_passes_a_held_caller(
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let mut open: List[store.Completion] = list.new()
     let mut free: List[Caller] = list.new()
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         let caller = option.unwrap(anonymous_caller(random))
         let stream = store.StreamKey(caller: clone(caller), id: store.StreamId(t: rig.t, n: 1u64))
         let Admitted(
@@ -1632,7 +1632,7 @@ fn retirement_passes_a_held_caller(
         }
         retire_head_caller(mut rig.head, caller)
     }
-    for _ in 0u64 .. 16u64 {
+    for _ in 0 .. 16u64 {
         let _ = result.unwrap(advance_stream_retirement(mut rig.head))
     }
     for caller in free {

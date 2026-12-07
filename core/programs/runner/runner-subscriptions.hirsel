@@ -386,7 +386,7 @@ fn stage_routes(
     }
     let mut nodes: List[Box[Route]] = list.with_capacity(list.len(reads) + count)
     if let Some(spans) = c {
-        for i in 0u64 .. count {
+        for i in 0 .. count {
             let span = view spans[i]
             add_route(
                 mut nodes,

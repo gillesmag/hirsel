@@ -326,7 +326,7 @@ fn expiry_law_store(
     )?
     let rows = store.finish(mut d, take decl)?
     let _ = store.seal(mut db, take d)?
-    for i in 0u64 .. 7u64 {
+    for i in 0 .. 7u64 {
         let filled = store.run(
             mut db,
             None,

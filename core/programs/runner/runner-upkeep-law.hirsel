@@ -71,7 +71,7 @@ fn test_head_builds_demoted_index(
         None,
         t,
         fn(mut tx, rows) -> Result[(), store.Error] {
-            for k in 0u64 .. 3000u64 {
+            for k in 0 .. 3000u64 {
                 store.put(mut tx, rows, k, k % 7u64)?
             }
             Ok(())
@@ -165,7 +165,7 @@ fn test_head_sweeps_log_retention(
         None,
         events,
         fn(mut tx, l) -> Result[(), store.Error] {
-            for k in 0u64 .. 10u64 {
+            for k in 0 .. 10u64 {
                 let _ = store.append(mut tx, l, k)?
             }
             Ok(())
@@ -478,7 +478,7 @@ fn test_upkeep_rest_at_max_store_time(
         0,
     ))
     hd.upkeep = upkeep(operator.upkeep_policy(reversed))
-    for count in 1u64 .. 3u64 {
+    for count in 1 .. 3u64 {
         if !advance_maintenance(mut hd)?
             || hd.upkeep.walks != count
             || hd.upkeep.tours != count - 1 {
@@ -666,7 +666,7 @@ fn test_head_steps_projector(
         None,
         t,
         fn(mut tx, rows) -> Result[(), store.Error] {
-            for k in 0u64 .. 300u64 {
+            for k in 0 .. 300u64 {
                 store.put(mut tx, rows, k, k % 7u64)?
             }
             Ok(())

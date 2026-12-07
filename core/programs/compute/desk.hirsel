@@ -278,7 +278,7 @@ fn retire[H: key + shareable, R: key + shareable](
             let moved_id = ready[last]
             list.swap(mut ready, pos, last)
             let mut moved = option.unwrap(list.set(mut s.entries, moved_id, None))
-            for i in 0u64 .. list.len(moved.positions) {
+            for i in 0 .. list.len(moved.positions) {
                 if moved.positions[i].principal == pid {
                     moved.positions[i].index = pos
                     break
@@ -576,7 +576,7 @@ fn eligible[H: key + shareable, R: key + shareable](
     if grant_count(s.pending, principal) == 0 {
         return None
     }
-    for class_id in 0u64 .. s.config.classes {
+    for class_id in 0 .. s.config.classes {
         let ask = waiting(s, class_id, principal)
         if let Some(_) = ask {
             return ask
@@ -695,7 +695,7 @@ pub fn step[H: key + shareable, R: key + shareable](
             if stream != 0 {
                 if let Some(first_slot) = first {
                     if first_slot == list.len(s.entries) {
-                        for _ in 0u64 .. s.config.slots_per_worker {
+                        for _ in 0 .. s.config.slots_per_worker {
                             list.push(mut s.entries, None)
                         }
                     } else {

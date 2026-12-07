@@ -203,7 +203,7 @@ fn r53_zone(take zone: R53Zone) waits {
                     lost_at = lost
                 },
                 Release => {
-                    for i in 0u64 .. list.len(changes) {
+                    for i in 0 .. list.len(changes) {
                         if changes[i].held && !changes[i].insync {
                             changes[i].insync = true
                             let _ = channel.send(zone.events, InSync(i + 1u64))
@@ -229,7 +229,7 @@ fn r53_zone(take zone: R53Zone) waits {
             }
             let next = apply_batch(sets, string.from(text))
             let id = list.len(changes) + 1u64
-            for i in 0u64 .. 2u64 {
+            for i in 0 .. 2u64 {
                 for ip in sets[i] {
                     if !holds_ip(next[i], ip) {
                         let _ = channel.send(zone.events, Removed(ip, id))

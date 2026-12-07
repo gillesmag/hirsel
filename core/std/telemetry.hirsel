@@ -165,7 +165,7 @@ pub fn names() -> Names noalloc {
 /// Cost: O(names). Fails: Fail past 2^31 names. Alloc: a copy of a new s, GROWTH of r.
 pub fn name(mut r: Names, s: String) -> telemetry.Name {
     let n = list.len(r.texts)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         if r.texts[i] == s {
             return telemetry.Name(id: int.narrow(i))
         }
@@ -275,7 +275,7 @@ fn put(mut out: Inline[u8, 240], at: u64, f: Field) -> (u64, bool) noalloc {
             }
             let short: u8 = int.narrow(len)
             out[at + 1] = short
-            for i in 0u64 .. len {
+            for i in 0 .. len {
                 out[at + 2 + i] = b[i]
             }
             (2 + len, whole)
@@ -298,7 +298,7 @@ pkg fn pack(
     }
     if let Some(x) = at {
         let b = w3c(x)
-        for i in 0u64 .. 25u64 {
+        for i in 0 .. 25u64 {
             out[3 + i] = b[i]
         }
     }
@@ -339,7 +339,7 @@ pub fn event(s: Scope, level: Level, id: telemetry.Name, fields: View[List[Field
     }
     if used <= SHORT_BYTES {
         let mut short: Inline[u8, 64] = [0; 64]
-        for i in 0u64 .. used {
+        for i in 0 .. used {
             short[i] = full[i]
         }
         telemetry.emit(s.t, named, short)
@@ -359,7 +359,7 @@ pub fn annotate(s: Scope, key: telemetry.Name, value: Field) noalloc {
     full[0] = 4
     if let Some(x) = s.at {
         let b = w3c(x)
-        for i in 0u64 .. 25u64 {
+        for i in 0 .. 25u64 {
             full[3 + i] = b[i]
         }
     }
@@ -377,7 +377,7 @@ pub fn annotate(s: Scope, key: telemetry.Name, value: Field) noalloc {
     let used = EVENT_HEAD + wrote
     if used <= SHORT_BYTES {
         let mut short: Inline[u8, 64] = [0; 64]
-        for i in 0u64 .. used {
+        for i in 0 .. used {
             short[i] = full[i]
         }
         telemetry.emit(s.t, key, short)

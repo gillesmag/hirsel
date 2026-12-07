@@ -288,7 +288,7 @@ fn restore_verify_upload(
     while pos < size limit size {
         let mut batch: List[s3.GetRange] = list.with_capacity(lanes)
         let mut cursor = pos
-        for _ in 0u64 .. lanes {
+        for _ in 0 .. lanes {
             if cursor == size {
                 break
             }

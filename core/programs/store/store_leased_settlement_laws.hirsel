@@ -27,7 +27,7 @@ fn leased_open(
         None,
         copy_env(rows),
         fn(mut tx: Tx, t: Table[u64, u64]) -> Result[(), Error] {
-            for k in 1u64 .. 4u64 {
+            for k in 1 .. 4u64 {
                 put(mut tx, t, k, k * 10u64)?
             }
             Ok(())
@@ -79,7 +79,7 @@ fn leased_rows_are(
     if list.len(seen) != list.len(expected) {
         return Ok(false)
     }
-    for i in 0u64 .. list.len(seen) {
+    for i in 0 .. list.len(seen) {
         let mut key: Bytes = list.new()
         list.put_word_be(mut key, expected[i].0)
         if seen[i].0 != key || row_value(t.readers, t.id, seen[i].1)? != expected[i].1 {

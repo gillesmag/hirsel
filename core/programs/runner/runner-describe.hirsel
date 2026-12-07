@@ -43,7 +43,7 @@ pub fn release_digest(exported: List[Exported]) -> Result[Bytes, std.codec.Encod
     std.sha256.add(mut hash, payload, 0u64, list.len(payload))
     let digest = std.sha256.finish(hash)
     let mut out: Bytes = list.with_capacity(32u64)
-    for index in 0u64 .. 32u64 {
+    for index in 0 .. 32u64 {
         list.push(mut out, digest[index])
     }
     Ok(take out)
@@ -149,7 +149,7 @@ fn preview_answers[G: send, H: shareable + inert + send](
 ) -> Result[List[Entry], RegisterError] {
     let old = preview_old_entries(previous)?
     let mut answers: List[Entry] = list.with_capacity(list.len(old))
-    for i in 0u64 .. list.len(old) {
+    for i in 0 .. list.len(old) {
         let row = view old[i]
         let key = entry_key(
             view row.described.identity,

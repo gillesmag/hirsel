@@ -78,7 +78,7 @@ pub fn clear_parked(mut state: PagerState) {
 }
 
 pub fn revoke_parked(mut state: PagerState, root: TieredPinRoot) {
-    for k in 0u64 .. list.len(state.parked.entries) {
+    for k in 0 .. list.len(state.parked.entries) {
         revoke_entry(mut state.parked, k, root)
     }
 }
@@ -208,7 +208,7 @@ fn install_parked(
         },
     }
     let mut others = 0u64
-    for j in 0u64 .. list.len(state.parked.entries) {
+    for j in 0 .. list.len(state.parked.entries) {
         if j != k {
             others = int.saturating_add(others, state.parked.entries[j].pins.retained)
         }
@@ -248,7 +248,7 @@ pub fn poll_parked(mut state: PagerState, root: TieredPinRoot) -> Result[List[u6
         state.parked.drain = None
     }
     let n = list.len(state.parked.entries)
-    for k in 0u64 .. n {
+    for k in 0 .. n {
         if state.parked.entries[k].ready {
             continue
         }

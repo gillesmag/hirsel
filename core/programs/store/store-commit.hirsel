@@ -370,7 +370,7 @@ fn draft_row_account(db: Db, i: u64, proposed: pages.Roots) -> Result[u64, Error
             ] = list.with_capacity(
                 list.len(pages.holder_heads(db.holders)) + list.len(pages.holder_pins(db.holders)),
             )
-            for slot in 0u64 .. list.len(pages.holder_heads(db.holders)) {
+            for slot in 0 .. list.len(pages.holder_heads(db.holders)) {
                 let root = if slot == i {
                     pages.share_roots(proposed)
                 } else {

@@ -2,10 +2,10 @@
 // The list model is the rotation [head+1..cap,1..head], with99 at the chosen end.
 fn grow_at_head(cap: u64, head: u64, front: bool) -> bool {
     let mut d: Deque[u64] = deque.new()
-    for i in 0u64 .. cap {
+    for i in 0 .. cap {
         deque.push_back(mut d, i + 1)
     }
-    for _ in 0u64 .. head {
+    for _ in 0 .. head {
         let x = option.unwrap(deque.pop_front(mut d))
         deque.push_back(mut d, x)
     }
@@ -20,7 +20,7 @@ fn grow_at_head(cap: u64, head: u64, front: bool) -> bool {
     if front && option.unwrap(deque.pop_front(mut d)) != 99 {
         return false
     }
-    for i in 0u64 .. cap {
+    for i in 0 .. cap {
         if option.unwrap(deque.pop_front(mut d)) != (head + i) % cap + 1 {
             return false
         }
@@ -37,7 +37,7 @@ fn grow_at_head(cap: u64, head: u64, front: bool) -> bool {
 fn growth_every_head() -> bool {
     let mut cap: u64 = 1
     while cap <= 8 {
-        for head in 0u64 .. cap {
+        for head in 0 .. cap {
             if !grow_at_head(cap, head, false) || !grow_at_head(cap, head, true) {
                 return false
             }
@@ -66,10 +66,10 @@ fn refuse_at_head(cap: u64, head: u64, front: bool) -> bool {
     refused_request(isolate(
         fn() -> Result[(), Capacity] {
             let mut d: Deque[String] = deque.new()
-            for i in 0u64 .. cap {
+            for i in 0 .. cap {
                 deque.push_back(mut d, label(i))
             }
-            for _ in 0u64 .. head {
+            for _ in 0 .. head {
                 let x = option.unwrap(deque.pop_front(mut d))
                 deque.push_back(mut d, take x)
             }
@@ -91,7 +91,7 @@ fn refuse_at_head(cap: u64, head: u64, front: bool) -> bool {
 fn refused_growth_every_head() -> bool {
     let mut cap: u64 = 1
     while cap <= 8 {
-        for head in 0u64 .. cap {
+        for head in 0 .. cap {
             if !refuse_at_head(cap, head, false) || !refuse_at_head(cap, head, true) {
                 return false
             }

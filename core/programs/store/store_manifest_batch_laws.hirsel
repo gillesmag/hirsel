@@ -43,7 +43,7 @@ fn manifest_law_drain(mut queue: manifest.CutQueue, seq: u64, row: manifest.Defe
 fn manifest_law_scan(root: Arc[page_layout.Page], expected: Map[u64, Bytes], limit: u64) {
     for reverse in [false, true] {
         let mut cursor = page_layout.cursor_open(arc.share(root), None, true, reverse)
-        for slot in 0u64 .. limit {
+        for slot in 0 .. limit {
             let seq = if reverse {
                 limit - 1 - slot
             } else {
@@ -93,7 +93,7 @@ fn test_manifest_settled_rows() -> Result[(), Error] {
             list.push(mut queue.added, take row)
             next_free += 1
         }
-        for seq in 0u64 .. first {
+        for seq in 0 .. first {
             if map.contains(frees, seq) && cut != 3 && seq % 7 == 0 {
                 let row = manifest_law_free(seq + 1)
                 map.insert(mut frees, seq, manifest.deferred_free_value(row))

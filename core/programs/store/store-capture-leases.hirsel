@@ -80,7 +80,7 @@ fn capture_at(
     let mut inventories: List[Arc[pages.TieredReadInventory]] = list.new()
     keep_capture_inventory(mut inventories, primary)
     if let Some(tails) = view bases {
-        for i in 0u64 .. list.len(tails) {
+        for i in 0 .. list.len(tails) {
             let tail = view tails[i]
             if tail.branch == branch_id {
                 keep_capture_inventory(mut inventories, tail.roots.collections)

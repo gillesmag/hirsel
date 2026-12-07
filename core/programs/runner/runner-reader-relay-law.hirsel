@@ -139,7 +139,7 @@ fn relay_law_full_place(mut r: Registry[(), Qh]) -> Result[(), RegisterError] {
 fn relay_law_full_keys() -> List[Bytes] {
     let reg = result.unwrap(placed(code.describe(relay_law_full_place), 1048576u64))
     let mut keys: List[Bytes] = list.with_capacity(list.len(reg.t.exported))
-    for i in 0u64 .. list.len(reg.t.exported) {
+    for i in 0 .. list.len(reg.t.exported) {
         list.push(mut keys, http_law_key(reg.t.exported[i]))
     }
     take keys
@@ -1351,7 +1351,7 @@ fn test_reader_b_l2_outcome_with_its_state(
     let mut bg_pack = take bg_enc
     let mut bg_win = bg_win0
     let mut commit_ms = 0u64
-    for bg_p in 0u64 .. 6u64 {
+    for bg_p in 0 .. 6u64 {
         let t0 = host.mono_ns(slow_time)
         let bg_pre = relay_law_send_call(
             mut bg_in,

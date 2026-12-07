@@ -18,7 +18,7 @@ fn horizon_read_all_stdin(input: Stdin) -> Result[Bytes, Exit] waits {
 fn horizon_split_space(line: String) -> (String, String) {
     let raw = string.as_bytes(line)
     let total = list.len(raw)
-    for i in 0u64 .. total {
+    for i in 0 .. total {
         if raw[i] == 32u8 {
             let Ok(head) = string.from_utf8(clone(list.slice(raw, 0, i))) else {
                 return (clone(line), string.new())

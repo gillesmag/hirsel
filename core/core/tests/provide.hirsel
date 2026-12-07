@@ -1646,7 +1646,7 @@ fn net_secret(tasks: Tasks) -> bool waits {
             provide.payload(call, 2, mut m)
             // The one group [5, 0, 0, 0]: the secret after "Auth ".
             let mut placed = list.len(m) == 32 && m[0] == 5u8
-            for i in 1u64 .. list.len(m) {
+            for i in 1 .. list.len(m) {
                 placed = placed && m[i] == 0u8
             }
             let text = match string.from_utf8(take p) {

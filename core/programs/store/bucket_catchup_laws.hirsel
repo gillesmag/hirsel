@@ -69,7 +69,7 @@ fn bucket_catchup_setup_ev6(
         None,
         copy_env(users),
         fn(mut tx: Tx, t: Table[u64, EvOne]) -> Result[(), Error] {
-            for k in 0u64 .. LCU_ROWS {
+            for k in 0 .. LCU_ROWS {
                 put(mut tx, t, k, EvOne(a: 1 + k % 2))?
             }
             Ok(())
@@ -88,7 +88,7 @@ fn bucket_ev6_expect_rows(
     let rows = bind_declaration(mut db, Open, rd_evolved)?
     let at = snapshot(db)
     let rd = reader(db)?
-    for k in 0u64 .. LCU_ROWS {
+    for k in 0 .. LCU_ROWS {
         let Some(row) = get(rd, at, rows, k)? else {
             fail("SE-R5b: source row missing after Bucket install")
         }
@@ -242,7 +242,7 @@ fn bucket_se_r5b_cross_checkpoint_law(
         None,
         copy_env(users),
         fn(mut tx: Tx, t: Table[u64, EvOne]) -> Result[(), Error] {
-            for k in 0u64 .. LCU_ROWS {
+            for k in 0 .. LCU_ROWS {
                 put(mut tx, t, k, EvOne(a: 1 + k % 2))?
             }
             Ok(())
@@ -320,7 +320,7 @@ fn bucket_se_r5b_cross_checkpoint_law(
         None,
         copy_env(users),
         fn(mut tx: Tx, t: Table[u64, EvOne]) -> Result[(), Error] {
-            for k in 0u64 .. LCU_ROWS {
+            for k in 0 .. LCU_ROWS {
                 put(mut tx, t, k, EvOne(a: 1 + k % 2))?
             }
             Ok(())
@@ -384,7 +384,7 @@ fn bucket_se_r5b_cross_checkpoint_law(
     let _ = deploy_result(seal(mut reopened, take reopened_decl))?
     let rd = deploy_result(reader(reopened))?
     let snap = snapshot(reopened)
-    for k in 0u64 .. LCU_ROWS {
+    for k in 0 .. LCU_ROWS {
         let Some(row) = deploy_result(get(rd, snap, rows_after, k))? else {
             fail("SE-R5b cross-cp: source row missing after reopen")
         }
@@ -477,7 +477,7 @@ fn bucket_se_r5b_steps_and_refusals_law(
         None,
         copy_env(base.users),
         fn(mut tx, users) -> Result[(), Error] {
-            for user in 0u64 .. LCU_ROWS {
+            for user in 0 .. LCU_ROWS {
                 put(mut tx, users, user, 1u64)?
             }
             Ok(())

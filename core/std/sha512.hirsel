@@ -40,7 +40,7 @@ pub fn add(mut s: Sha512, input: Bytes, lo: u64, hi: u64) noalloc {
     } else {
         room
     }
-    for i in 0u64 .. first {
+    for i in 0 .. first {
         s.pending[s.used + i] = b[i]
     }
     s.used += first
@@ -52,7 +52,7 @@ pub fn add(mut s: Sha512, input: Bytes, lo: u64, hi: u64) noalloc {
     sha512.blocks(mut s.h, b, first, whole)
     let at = first + whole * 128
     s.used = n - at
-    for i in 0u64 .. s.used {
+    for i in 0 .. s.used {
         s.pending[i] = b[at + i]
     }
 }
@@ -85,7 +85,7 @@ pub fn finish(s: Sha512) -> Inline[u8, 64] noalloc {
     inline.set_word_be(mut tail, 120, s.total << 3)
     sha512.block(mut h, tail)
     let mut out: Inline[u8, 64] = [0; 64]
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         inline.set_word_be(mut out, i * 8, h[i])
     }
     out

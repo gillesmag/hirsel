@@ -108,7 +108,7 @@ fn write_run[T: plain](
     let mut at: u64 = 0
     while at < count {
         let n = order.min(64, count - at)
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             scratch[i] = byte(value, at + i)
         }
         io.write_bytes(mut w, bytebuf.view_inline(scratch, 0, n))?

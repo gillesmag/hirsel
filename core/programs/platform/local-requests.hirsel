@@ -755,7 +755,7 @@ fn on_project_pin(
 
 fn on_pin_answered(mut a: Actor, req: u64, take result: Shared[runner.LivePinResult]) {
     let mut found: Option[u64] = None
-    for i in 0u64 .. list.len(a.pin_ops) {
+    for i in 0 .. list.len(a.pin_ops) {
         if a.pin_ops[i].req == req {
             found = Some(i)
             break

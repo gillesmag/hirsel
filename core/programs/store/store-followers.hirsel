@@ -604,7 +604,7 @@ fn capture_tip(
     if !types.same(captured.store.hi, captured.store.lo, b.store.hi, b.store.lo) {
         return Error(Foreign)
     }
-    for i in 0u64 .. list.len(captured.state.tips) {
+    for i in 0 .. list.len(captured.state.tips) {
         let tip = view captured.state.tips[i]
         if tip.id == b.id {
             return Ok(tip)
@@ -912,7 +912,7 @@ fn read_only_checkpoint(
             )
             if let Some(_) = directory {
                 let mut paging: Option[Arc[pages.TieredReadInventory]] = None
-                for slot in 0u64 .. list.len(holders) {
+                for slot in 0 .. list.len(holders) {
                     if pages.tiered_collections(holders[slot].collections.root) {
                         if let None = paging {
                             paging = Some(

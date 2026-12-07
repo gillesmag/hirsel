@@ -261,7 +261,7 @@ fn crash_install_init_with(
     stage_activation(mut staging, 1u64, None, description, std.codec.of_bytes(), description)?
     install_activation(mut db, take staging)?
     let target = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    for k in 0u64 .. 96u64 {
+    for k in 0 .. 96u64 {
         if !typed_put(mut db, target, k, k + 1) {
             fail("install seed row")
         }
@@ -613,7 +613,7 @@ fn crash_install_read(
         return Ok(false)
     }
     let t = system_table(db, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    for k in 0u64 .. 96u64 {
+    for k in 0 .. 96u64 {
         if get(result.unwrap(reader(db)), snap, t, k)?
             != Some(
                 k
@@ -642,7 +642,7 @@ fn crash_install_read(
         let mut reopened = open_funded(tasks, d, c, r, disk_crash_options("install"))?
         let _ = declare_after(mut reopened, Open)?
         trust_store(mut reopened)?
-        for k in 0u64 .. 96u64 {
+        for k in 0 .. 96u64 {
             if get(result.unwrap(reader(reopened)), snapshot(reopened), t, k)?
                 != Some(k + 1001u64) {
                 return Ok(false)
@@ -979,7 +979,7 @@ fn lix_next(seed: u64) -> u64 {
 fn lix_expected(id: u32, model: List[Option[u64]]) -> Result[List[Bytes], Error] {
     let mut out: List[Bytes] = list.new()
     for j in 0u64 .. 7 {
-        for k in 0u64 .. list.len(model) {
+        for k in 0 .. list.len(model) {
             let Some(v) = model[k] else {
                 continue
             }
@@ -1157,7 +1157,7 @@ fn lix_duplicate_case(c: Clock, rows: u64, duplicate: Option[u64]) -> Result[(),
         None,
         (copy_env(t), rows),
         fn(mut tx, input) -> Result[(), Error] {
-            for i in 0u64 .. input.1 {
+            for i in 0 .. input.1 {
                 put(mut tx, input.0, i, i)?
             }
             Ok(())
@@ -1225,7 +1225,7 @@ fn lix_duplicate_case(c: Clock, rows: u64, duplicate: Option[u64]) -> Result[(),
         if list.len(found) != rows {
             fail("L-IX: the unique index holds one entry per row")
         }
-        for i in 0u64 .. rows {
+        for i in 0 .. rows {
             let j: u64 = list.word_be(found[i], 4)
             if j != i {
                 fail("L-IX: the unique index holds one entry per row")

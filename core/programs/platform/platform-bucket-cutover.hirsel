@@ -221,7 +221,7 @@ pub fn install_bucket_cutover(
     }
     let mut places: Map[u64, ()] = map.new()
     let mut approved: List[CheckedBucketChild] = list.with_capacity(list.len(children))
-    for i in 0u64 .. list.len(children) {
+    for i in 0 .. list.len(children) {
         let child = view children[i]
         let expected = view inventory[i]
         let source = view child.source

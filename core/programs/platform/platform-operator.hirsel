@@ -1041,7 +1041,7 @@ fn workloads(h: Host, after: Option[String]) -> Result[operator.Answer, Refused]
     let mut rows = st(store.scan(reader, snap, h.t.groups, take lower, Unbounded))?
     let mut page: List[operator.Workload] = list.new()
     let mut last_name: Option[String] = None
-    for _ in 0u64 .. h.policy.workload_page {
+    for _ in 0 .. h.policy.workload_page {
         let Some((name, g)) = st(store.next(reader, mut rows))? else {
             return Ok(WorkloadsAnswer(take page, None))
         }

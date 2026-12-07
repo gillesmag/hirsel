@@ -490,7 +490,7 @@ fn law_call_argument_crash_recovery(
             fail("crash changed keyed argument bytes")
         }
     }
-    for _ in 0u64 .. 3u64 {
+    for _ in 0 .. 3u64 {
         result.unwrap(advance_recovery(mut after.head))
     }
     for n in [0u64, ARG_LAW_LIMIT - 1, ARG_LAW_LIMIT] {

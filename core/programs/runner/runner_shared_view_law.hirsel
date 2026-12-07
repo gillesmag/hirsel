@@ -196,13 +196,13 @@ fn test_caller_cover_projection(c: Clock, r: Random) -> Result[(), String] waits
         newest: None,
         subs: subscriptions(),
     )
-    for who in 1u64 .. 4u64 {
+    for who in 1 .. 4u64 {
         let _ = event_law_at_base(mut topics, mut b, who, 1u32, 1u64, gap_law_input(key, who, 7u8))
     }
     if list.len(b.subs.indexed.rows) != 3u64 {
         return Error("caller admissions were merged")
     }
-    for version in 1u64 .. 3u64 {
+    for version in 1 .. 3u64 {
         set(mut db, h.rows, 1u64, version * 10u64)
         set(mut db, h.rows, 2u64, version * 20u64)
         let newest = store.snapshot(db)
@@ -426,7 +426,7 @@ fn projection_transcript(
         None,
     ))
     let mut packets: Map[(u64, u64), List[Bytes]] = map.new()
-    for turn in 1u64 .. list.len(images) {
+    for turn in 1 .. list.len(images) {
         let boundary = EventBoundary(
             image: clone(images[turn]),
             tail: gap_law_tail(int.narrow(turn)),
@@ -442,7 +442,7 @@ fn projection_transcript(
             box.new(take boundary),
             1048576u64,
         )
-        for i in 0u64 .. list.len(peers) {
+        for i in 0 .. list.len(peers) {
             let recipient = peers[i].who
             let frames = projection_frames(mut peers[i], outbound)
             map.insert(mut packets, (turn, recipient), take frames)
@@ -463,7 +463,7 @@ fn test_caller_cover_projection_differential(
     image_law_write(mut db, h, Fill(5u64, 0u64))
     let mut images: List[store.Snapshot] = list.new()
     list.push(mut images, store.snapshot(db))
-    for turn in 1u64 .. 5u64 {
+    for turn in 1 .. 5u64 {
         if turn == 3u64 {
             set(mut db, h.rows, 0u64, 0u64)
         }
@@ -472,16 +472,16 @@ fn test_caller_cover_projection_differential(
         image_law_write(mut db, h, Fill(2u64, 0u64))
         list.push(mut images, store.snapshot(db))
     }
-    for seed in 0u64 .. 6u64 {
+    for seed in 0 .. 6u64 {
         let end = 11u64 + seed % 4u64
         let together = projection_transcript(db, h, images, seed, 1u64, end, c, r, tasks)
         // These peers have equal table spans and log key bounds, but distinct moving tail lengths.
         if seed == 0u64 && map.get(together, (1u64, 9u64)) == map.get(together, (1u64, 10u64)) {
             return Error("moving log tails produced indistinguishable frames")
         }
-        for who in 1u64 .. end {
+        for who in 1 .. end {
             let alone = projection_transcript(db, h, images, seed, who, who + 1u64, c, r, tasks)
-            for turn in 1u64 .. list.len(images) {
+            for turn in 1 .. list.len(images) {
                 let key = (turn, who)
                 let expected = option.unwrap(map.get(alone, key))
                 let actual = option.unwrap(map.get(together, key))

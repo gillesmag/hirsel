@@ -3,7 +3,7 @@
 fn law_erase_claim(designation: u64, erase_step: EraseStep) -> Bytes {
     let mut holder: Bytes = list.new()
     let mut pinned_holder: Bytes = list.new()
-    for _ in 0u64 .. 16u64 {
+    for _ in 0 .. 16u64 {
         list.push(mut holder, 17u8)
         list.push(mut pinned_holder, 34u8)
     }
@@ -120,7 +120,7 @@ fn catalog_remove_follows_designation(c: Clock, rnd: Random) -> Result[(), ()] w
     }
     // A FinishErase without a pinned terminal pair is refused.
     let mut unpinned_holder: Bytes = list.new()
-    for _ in 0u64 .. 16u64 {
+    for _ in 0 .. 16u64 {
         list.push(mut unpinned_holder, 17u8)
     }
     let claim_codec: std.codec.Codec[EraseClaim] = std.codec.of()

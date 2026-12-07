@@ -704,7 +704,7 @@ fn object_owed_head_poll_law(
     let deadline = s3.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
     let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
     let mut reached = false
-    for _ in 0u64 .. OWED_POLL_FROM {
+    for _ in 0 .. OWED_POLL_FROM {
         match history.history_fetch(mut witness, "head", mut workspace.witness, deadline) {
             Ok(_) => (),
             Error(Remote(Fatal(_))) => {

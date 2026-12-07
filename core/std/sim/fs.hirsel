@@ -112,7 +112,7 @@ pub fn name_changes(fs: Fs) -> List[NameChange] {
 }
 
 fn node_path(fs: Fs, node: u64) -> String {
-    for id in 0u64 .. list.len(fs.nodes) {
+    for id in 0 .. list.len(fs.nodes) {
         for (name, child) in current(fs.nodes[id]).names {
             if child == node {
                 let mut p = node_path(fs, id)
@@ -173,7 +173,7 @@ fn damaged_read(mut fs: Fs, mut session: Session, node: u64, op: String, at: u64
 // nothing when no named file has a durable byte.
 fn rot(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan) {
     let mut total: u64 = 0
-    for id in 0u64 .. list.len(fs.nodes) {
+    for id in 0 .. list.len(fs.nodes) {
         if !fs.nodes[id].directory && string.byte_len(node_path(fs, id)) != 0 {
             total += list.len(sim.fs_disk.visible(fs.nodes[id].history[0]))
         }
@@ -183,7 +183,7 @@ fn rot(mut fs: Fs, mut session: Session, mut plan: sim.world.Plan) {
     }
     let mut at = sim.world.pick(mut plan, total)
     let bit: u8 = int.truncate(sim.world.pick(mut plan, 8))
-    for id in 0u64 .. list.len(fs.nodes) {
+    for id in 0 .. list.len(fs.nodes) {
         if fs.nodes[id].directory || string.byte_len(node_path(fs, id)) == 0 {
             continue
         }
@@ -330,7 +330,7 @@ pub fn crash(mut fs: Fs, mut plan: sim.world.Plan) {
     let mut torn: List[sim.world.Receipt] = list.new()
     let mut edits: List[NameEdit] = list.new()
     list.clear(mut fs.renamed)
-    for i in 0u64 .. list.len(fs.nodes) {
+    for i in 0 .. list.len(fs.nodes) {
         let mut at = list.len(fs.nodes[i].history) - 1
         while at > 0 && fs.nodes[i].history[at].sequence > cut {
             at -= 1
@@ -412,7 +412,7 @@ pub fn crash(mut fs: Fs, mut plan: sim.world.Plan) {
         }
     }
     // A torn write is reported under the name the cut left its file.
-    for i in 0u64 .. list.len(torn) {
+    for i in 0 .. list.len(torn) {
         torn[i].path = node_path(fs, torn[i].node)
     }
     fs.torn = take torn

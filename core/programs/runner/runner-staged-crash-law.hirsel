@@ -458,7 +458,7 @@ pub fn session_crash_main(
             }
             result.unwrap(store.durable(mut db, done.ticket))
         }
-        for pass in 0u64 .. 2u64 {
+        for pass in 0 .. 2u64 {
             if pass == 1u64 {
                 result.unwrap(store.close(take db))
                 db = result

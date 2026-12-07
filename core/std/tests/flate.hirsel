@@ -123,7 +123,7 @@ fn split_decode() -> bool {
 
 // A failed decode leaves the sink at its entry length, though it decoded bytes first.
 fn truncated(format: flate.Format, data: Bytes, max: u64) -> bool {
-    for at in 0u64 .. list.len(data) {
+    for at in 0 .. list.len(data) {
         let mut out: Bytes = list.new()
         list.append(mut out, b"pre")
         match flate.decode(mut out, format, list.slice(data, 0, at), max) {
@@ -301,7 +301,7 @@ fn split_encode(mut e: flate.Encoder, format: flate.Format, data: Bytes, level: 
 fn sha256_matches(d: Inline[u8, 32], hex: String) -> bool {
     let alphabet = string.as_bytes("0123456789abcdef")
     let expected = string.as_bytes(hex)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         if alphabet[int.widen(d[i] >> 4)] != expected[i * 2]
             || alphabet[int.widen(d[i] & 15)] != expected[i * 2 + 1] {
             return false

@@ -549,11 +549,11 @@ fn compact_row_reads(
             row,
         )?
     }
-    for at in 0u64 .. list.len(queued) {
+    for at in 0 .. list.len(queued) {
         compact_queue_row(mut work, mut reads, source, first_added + at, queued[at], seq, row)?
     }
     let key = catalog.prefix(row.collection)?
-    for slot in 0u64 .. list.len(work.roots) {
+    for slot in 0 .. list.len(work.roots) {
         let Some(
             edge,
         ) = promotion_collection_root(work.roots[slot].collections, row.collection)? else {

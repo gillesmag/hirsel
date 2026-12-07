@@ -53,7 +53,7 @@ fn sizing_words_stop_at_special_bytes() -> bool {
         let mut plain = string.from("\"")
         let mut escaped = string.from("\"")
         let mut bad = string.from("\"")
-        for _ in 0u64 .. n {
+        for _ in 0 .. n {
             string.push(mut plain, " ")
             string.push(mut escaped, "x")
             string.push(mut bad, "x")
@@ -93,7 +93,7 @@ fn size_of_empty_object() -> u64 {
 fn number_words_keep_grammar_and_range() -> bool {
     for n in 0u64 .. 24 {
         let mut s = string.from("0.")
-        for _ in 0u64 .. n {
+        for _ in 0 .. n {
             string.push(mut s, "0")
         }
         string.push(mut s, "125")
@@ -2122,7 +2122,7 @@ fn typed_json_schema_contract() -> bool {
     if out != typed_input("keep") {
         return false
     }
-    for i in 0u64 .. SCHEMA_EXAMPLES {
+    for i in 0 .. SCHEMA_EXAMPLES {
         let example = schema_example(i)
         match json.from_string(format, example.document, 65536) {
             Ok(value) => {

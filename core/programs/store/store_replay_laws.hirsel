@@ -69,7 +69,7 @@ fn replay_law_compare(primary: pages.Tip, replayed: pages.Tip) {
     if list.len(a.keyed) != list.len(b.keyed) {
         replay_law_mismatch(primary, "keyed tree count")
     }
-    for i in 0u64 .. list.len(a.keyed) {
+    for i in 0 .. list.len(a.keyed) {
         if !replay_law_same_rows(a.keyed[i].root, b.keyed[i].root, false) {
             replay_law_mismatch(primary, "keyed rows")
         }

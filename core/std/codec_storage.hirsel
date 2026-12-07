@@ -90,13 +90,13 @@ pub fn hash(domain: String, data: Bytes) -> Inline[u8, 32] {
 }
 
 fn push_digest(mut out: Bytes, digest: Inline[u8, 32]) {
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.push(mut out, digest[i])
     }
 }
 
 fn word(mut out: Bytes, k: u64, width: u64) {
-    for i in 0u64 .. width {
+    for i in 0 .. width {
         list.push(mut out, int.truncate(k >> (8 * i)))
     }
 }
@@ -108,17 +108,17 @@ fn components(nodes: List[Node]) -> List[List[u64]] {
     let mut rev: List[List[u64]] = list.with_capacity(n)
     let mut seen: List[bool] = list.with_capacity(n)
     let mut order: List[u64] = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         list.push(mut rev, list.new())
     }
     list.fill(mut seen, n, false)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         for e in nodes[i].edges {
             list.push(mut rev[e.target], i)
         }
     }
     let mut walk: List[(u64, u64)] = list.new()
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         if seen[i] {
             continue
         }
@@ -202,7 +202,7 @@ pub fn finish(g: Graph) -> Option[Inline[u8, 32]] {
     let n = list.len(g.nodes)
     let mut hashes: List[Inline[u8, 32]] = list.with_capacity(n)
     let mut local: List[Option[u64]] = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         list.push(mut hashes, [0; 32])
         list.push(mut local, None)
     }
@@ -227,14 +227,14 @@ pub fn finish(g: Graph) -> Option[Inline[u8, 32]] {
         let count = list.len(members)
         let mut data: Bytes = list.new()
         word(mut data, count, 4)
-        for k in 0u64 .. count {
+        for k in 0 .. count {
             let _ = list.set(mut local, members[k], Some(k))
         }
         for i in members {
             append_node(mut data, g.nodes[i], local, hashes)
         }
         let digest = hash(group_domain, data)
-        for k in 0u64 .. count {
+        for k in 0 .. count {
             let i = members[k]
             let mut selected: Bytes = list.with_capacity(37)
             list.push(mut selected, 1)
@@ -265,7 +265,7 @@ pub fn opaque_fingerprint(
         return None
     }
     let mut data: Bytes = list.with_capacity(105)
-    for i in 0u64 .. 96u64 {
+    for i in 0 .. 96u64 {
         list.push(mut data, raw[i])
     }
     list.put_word_le(mut data, smallest)
@@ -285,7 +285,7 @@ pub fn opaque_key_fingerprint(rev: Option[Inline[u8, 96]]) -> Option[Inline[u8, 
         return None
     }
     let mut data: Bytes = list.with_capacity(96)
-    for i in 0u64 .. 96u64 {
+    for i in 0 .. 96u64 {
         list.push(mut data, raw[i])
     }
     Some(hash("hirsel.key-opaque.v1", data))
@@ -301,7 +301,7 @@ pub fn revisions(
         return None
     }
     let mut out: Inline[u8, 96] = [0; 96]
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         out[i] = e[i]
         out[32 + i] = d[i]
         out[64 + i] = w[i]

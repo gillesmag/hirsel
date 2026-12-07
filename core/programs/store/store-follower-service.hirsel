@@ -228,7 +228,7 @@ fn follower_pager_store(response: FollowerResponse) -> Option[types.StoreKey] {
                 return Some(store_key_to_rep(snap.store))
             }
             if let Some(bases) = snap.bases {
-                for i in 0u64 .. list.len(bases) {
+                for i in 0 .. list.len(bases) {
                     if follower_needs_pager(bases[i].roots.collections) {
                         return Some(store_key_to_rep(snap.store))
                     }

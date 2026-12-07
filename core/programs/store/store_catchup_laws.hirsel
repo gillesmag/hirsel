@@ -41,7 +41,7 @@ type LcuDamage = Undamaged | CheckpointPack | SettledLeaf
 
 fn lcu_unique_expected(id: u32, model: List[Option[u64]]) -> Result[List[(Bytes, u64)], Error] {
     let mut pairs: List[(u64, u64)] = list.new()
-    for k in 0u64 .. list.len(model) {
+    for k in 0 .. list.len(model) {
         if let Some(v) = model[k] {
             list.push(mut pairs, (v, k))
         }
@@ -207,7 +207,7 @@ fn lcu_round(
             None,
             (copy_env(t), next_value),
             fn(mut tx: Tx, input: (Table[u64, u64], u64)) -> Result[(), Error] {
-                for k in 0u64 .. LCU_ROWS {
+                for k in 0 .. LCU_ROWS {
                     put(mut tx, input.0, k, input.1 + k)?
                 }
                 Ok(())
@@ -216,7 +216,7 @@ fn lcu_round(
         let Committed(_) = take ran else {
             return Error(MigrationFault)
         }
-        for k in 0u64 .. LCU_ROWS {
+        for k in 0 .. LCU_ROWS {
             model[k] = Some(next_value + k)
         }
         next_value += LCU_ROWS
@@ -230,7 +230,7 @@ fn lcu_round(
         return lcu_swap(mut db, t, a, b, mut model)
     }
     let round_writes = lcu_writes(state, mut next_value, list.len(model))
-    for i in 0u64 .. list.len(round_writes) {
+    for i in 0 .. list.len(round_writes) {
         if code_byte == 99u8 && i > 0 {
             let _ = checkpoint(mut db)?
         }
@@ -247,7 +247,7 @@ fn lcu_writes(seed: u64, mut next_value: u64, rows: u64) -> List[(u64, Option[u6
     let mut state = lix_next(seed)
     let writes = 3 + state % 4
     let mut round_writes: List[(u64, Option[u64])] = list.new()
-    for _ in 0u64 .. writes {
+    for _ in 0 .. writes {
         state = lix_next(state)
         let k = state % rows
         state = lix_next(state)
@@ -326,7 +326,7 @@ fn lcu_no_import_pin(db: Db) -> bool {
 fn lcu_indexed_expected(model: List[Option[u64]]) -> Result[List[(u64, u64)], Error] {
     let mut out: List[(u64, u64)] = list.new()
     for j in 0u64 .. 7 {
-        for k in 0u64 .. list.len(model) {
+        for k in 0 .. list.len(model) {
             let Some(v) = model[k] else {
                 continue
             }
@@ -509,7 +509,7 @@ fn lcu_case(
         None,
         copy_env(t),
         fn(mut tx: Tx, rows_table: Table[u64, u64]) -> Result[(), Error] {
-            for k in 0u64 .. LCU_ROWS {
+            for k in 0 .. LCU_ROWS {
                 put(mut tx, rows_table, k, 3 * k)?
             }
             Ok(())
@@ -976,7 +976,7 @@ fn lcu_crash_init(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error
         None,
         copy_env(t),
         fn(mut tx: Tx, rows_table: Table[u64, u64]) -> Result[(), Error] {
-            for k in 0u64 .. LCU_CRASH_ROWS {
+            for k in 0 .. LCU_CRASH_ROWS {
                 put(mut tx, rows_table, k, 3 * k)?
             }
             Ok(())
@@ -1079,7 +1079,7 @@ fn lcu_crash_state(mut db: Db) -> Result[Option[u32], Error] waits {
     // NEW is installed only after every round, so its rows are the model's.
     let model = lcu_crash_model()
     let snap = snapshot(db)
-    for k in 0u64 .. list.len(model) {
+    for k in 0 .. list.len(model) {
         if get(result.unwrap(reader(db)), snap, t, k)? != model[k] {
             fail("catch-up crash: NEW's rows differ from the rounds' model")
         }
@@ -1155,7 +1155,7 @@ fn test_prepared_hop_lookup_changes(
         None,
         copy_env(users),
         fn(mut tx: Tx, t: Table[u64, EvOne]) -> Result[(), Error] {
-            for k in 0u64 .. LCU_ROWS {
+            for k in 0 .. LCU_ROWS {
                 put(mut tx, t, k, EvOne(a: 1 + k % 2))?
             }
             Ok(())
@@ -1236,7 +1236,7 @@ fn ev6_literal_rows(mut db: Db) -> Result[(), Error] waits {
     let rows = bind_declaration(mut db, Open, rd_evolved)?
     let at = snapshot(db)
     let rd = reader(db)?
-    for k in 0u64 .. LCU_ROWS {
+    for k in 0 .. LCU_ROWS {
         let Some(row) = get(rd, at, rows, k)? else {
             fail("EV-6: source row missing after install")
         }
@@ -1309,7 +1309,7 @@ fn ev6_fold(db: Db, t: Ev6Tables) -> Result[Map[u64, u64], Error] waits {
     let at = snapshot(db)
     let rd = reader(db)?
     let mut expected: Map[u64, u64] = map.new()
-    for k in 0u64 .. LCU_ROWS {
+    for k in 0 .. LCU_ROWS {
         let Some(org) = get(rd, at, t.users, k)? else {
             continue
         }
@@ -1396,7 +1396,7 @@ fn test_prepared_nested_seed_under_writes(
         None,
         copy_env(t),
         fn(mut tx, e) -> Result[(), Error] {
-            for k in 0u64 .. LCU_ROWS {
+            for k in 0 .. LCU_ROWS {
                 let org = match k {
                     0u64 => 1u64,
                     1u64 => 2u64,
@@ -1512,7 +1512,7 @@ fn test_prepared_nested_seed_under_writes(
         None,
         copy_env(t),
         fn(mut tx, e) -> Result[(), Error] {
-            for k in 1000u64 .. 1500u64 {
+            for k in 1000 .. 1500u64 {
                 put(mut tx, e.plans, k, k)?
             }
             put(mut tx, e.users, 3u64, 5u64)
@@ -1617,7 +1617,7 @@ fn test_prepared_retained_variant_inserted_after_export(
         None,
         other_rows,
         fn(mut tx, t) -> Result[(), Error] {
-            for k in 0u64 .. 1024u64 {
+            for k in 0 .. 1024u64 {
                 put(mut tx, t, k, k)?
             }
             Ok(())
@@ -1702,7 +1702,7 @@ fn test_prepared_unique_lookup_demoted(
         None,
         copy_env(base.users),
         fn(mut tx, users) -> Result[(), Error] {
-            for user in 0u64 .. LCU_ROWS {
+            for user in 0 .. LCU_ROWS {
                 put(mut tx, users, user, 1u64)?
             }
             Ok(())

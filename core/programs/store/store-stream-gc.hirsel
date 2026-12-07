@@ -41,7 +41,7 @@ fn stream_attach_head_ranges(
 
 fn stream_head_ranges_contain(ranges: HeadRanges, inc: u64, seq: u64) -> bool {
     let n: u64 = int.widen(ranges.count)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let r_inc = ranges.items[3 * i]
         let lo = ranges.items[3 * i + 1]
         let hi = ranges.items[3 * i + 2]
@@ -140,7 +140,7 @@ pub fn stream_gc_owe_settle(
     store: types.StoreKey,
     wanted: Option[status.OwedCause],
 ) {
-    for i in 0u64 .. list.len(gc.owed.settles) {
+    for i in 0 .. list.len(gc.owed.settles) {
         if gc.owed.settles[i].store == store {
             match wanted {
                 Some(cause) => {
@@ -245,7 +245,7 @@ fn stream_gc_add_entry(
     inc: u64,
     seq: u64,
 ) -> Result[(), types.Failure] {
-    for i in 0u64 .. list.len(gc.entries) {
+    for i in 0 .. list.len(gc.entries) {
         if types.same(gc.entries[i].store.hi, gc.entries[i].store.lo, store.hi, store.lo)
             && gc.entries[i].epoch == epoch {
             let n = list.len(gc.entries[i].batches)
@@ -276,7 +276,7 @@ fn stream_gc_ensure_pin(
     seq: u64,
     now: u64,
 ) -> Result[(), types.Failure] {
-    for i in 0u64 .. list.len(gc.pins) {
+    for i in 0 .. list.len(gc.pins) {
         if types.same(gc.pins[i].store.hi, gc.pins[i].store.lo, store.hi, store.lo) {
             if format.stream_pair_below(inc, seq, gc.pins[i].pin_inc, gc.pins[i].pin_seq) {
                 gc.pins[i].pin_inc = inc

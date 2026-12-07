@@ -60,7 +60,7 @@ pub fn ndjson[E, A, S](tape: Tape[E, A, S], mut out: String) -> Result[(), Error
 }
 
 fn ndjson_rows[E, A, S](tape: Tape[E, A, S], mut out: String) -> Result[(), Error] {
-    for i in 0u64 .. list.len(tape.rows) {
+    for i in 0 .. list.len(tape.rows) {
         string.push(mut out, "{\"seed\":")
         string.push_u64(mut out, tape.seed)
         string.push(mut out, ",\"index\":")
@@ -103,7 +103,7 @@ fn itf_document[E, A, S](
         string.push(mut out, "}")
     }
     string.push(mut out, "},\"vars\":[\"event\",\"actions\",\"state\"],\"states\":[")
-    for i in 0u64 .. list.len(tape.rows) {
+    for i in 0 .. list.len(tape.rows) {
         comma(mut out, i)
         string.push(mut out, "{\"#meta\":{\"index\":")
         string.push_u64(mut out, i)

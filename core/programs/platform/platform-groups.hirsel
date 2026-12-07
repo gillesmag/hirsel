@@ -520,7 +520,7 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
     let max = 18446744073709551615u64
     let name_key = encoded_key_len(std.codec.key_string(), spec.name)
     let mut widest: Bytes = list.with_capacity(16u64)
-    for _ in 0u64 .. 16u64 {
+    for _ in 0 .. 16u64 {
         list.push(mut widest, 255u8)
     }
     let mut identity: Bytes = list.with_capacity(32)

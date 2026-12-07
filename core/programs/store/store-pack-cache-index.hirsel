@@ -508,7 +508,7 @@ fn pack_cache_walk(mut index: PackCacheIndex) -> Result[(), types.Failure] waits
 // The listed name is the one this index would write for the key it parsed.
 fn pack_cache_canonical(name: String, raw: Bytes, from: u64) -> bool {
     let rendered = string.as_bytes(name)
-    for at in 0u64 .. list.len(rendered) {
+    for at in 0 .. list.len(rendered) {
         if raw[from + at] != rendered[at] {
             return false
         }

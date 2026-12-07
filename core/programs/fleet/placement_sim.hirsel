@@ -127,7 +127,7 @@ fn new_world(
     } else {
         1
     }
-    for desk in 1u64 .. n + 1 {
+    for desk in 1 .. n + 1 {
         let cfg = compute.desk.Config(
             session: 1,
             workers: workers,
@@ -141,7 +141,7 @@ fn new_world(
             shares: one(compute.desk.Share(principal: PRINCIPAL, weight: 1)),
         )
         map.insert(mut world.desks, desk, compute.desk.init(take cfg))
-        for conn in 1u64 .. dispatchers + 1 {
+        for conn in 1 .. dispatchers + 1 {
             let _ = desk_event(mut world, desk, Connect(conn))
         }
     }
@@ -155,7 +155,7 @@ fn new_world(
     } else {
         1
     }
-    for host in 0u64 .. workers {
+    for host in 0 .. workers {
         let mut slot_classes: List[u64] = list.new()
         list.fill(mut slot_classes, per_worker, 0)
         let worker = compute.worker.init(
@@ -183,7 +183,7 @@ fn new_world(
         )
         map.insert(mut world.workers, host, take worker)
         open_worker(mut world, host, RUN)
-        for slot in 0u64 .. per_worker {
+        for slot in 0 .. per_worker {
             let actions = worker_event(mut world, host, Mint(RUN, slot))
             deliver(mut world, actions)
         }
@@ -482,7 +482,7 @@ fn saturate_sender(
 
 pub fn check_control_liveness(bypass_egress: bool) -> Result[(), ControlFault] {
     let mut arrivals: List[ControlArrival] = list.new()
-    for sender in 0u64 .. CONTROL_SENDERS {
+    for sender in 0 .. CONTROL_SENDERS {
         saturate_sender(mut arrivals, sender, bypass_egress)?
     }
     list.sort(
@@ -628,7 +628,7 @@ pub type Trial: codec + key + send {
 
 fn erlang_b(capacity: u64, traffic: f64) -> f64 {
     let mut b: f64 = 1.0
-    for slot in 1u64 .. capacity + 1 {
+    for slot in 1 .. capacity + 1 {
         let i: f64 = float.from_int(slot)
         b = traffic * b / (i + traffic * b)
     }
@@ -1107,7 +1107,7 @@ fn recover_desk(prefix: FaultPrefix, suppress_reoffer: bool) -> Result[Recovery,
     )
     let mut world = new_world(1, 1, 1, true, Some(take initial_audit))
     let a_grant = option.unwrap(pop(mut world, PRIMARY, 1, 0, 1))
-    for _ in 0u64 .. prefix.duplicate_offers {
+    for _ in 0 .. prefix.duplicate_offers {
         let offer = compute.protocol.Offer(credit: a_grant, class_id: 0, principals: one(PRINCIPAL))
         let _ = desk_event(mut world, PRIMARY, Offer(take offer, RUN))
         if pop(mut world, PRIMARY, 1, 0, 1) != None {
@@ -1121,7 +1121,7 @@ fn recover_desk(prefix: FaultPrefix, suppress_reoffer: bool) -> Result[Recovery,
         }
         // The child still has DETECT_US of bounded work when the network heals.
         enqueue(mut queue, HEAL_US + DETECT_US, RetireChild(child))
-        for _ in 0u64 .. held_replays {
+        for _ in 0 .. held_replays {
             enqueue(mut queue, HEAL_US + LINK_US, ReplayAtWorker)
         }
         true

@@ -101,7 +101,7 @@ pub fn sweep[C, E: key](
     let mut count = 0u64
     let mut runs = 0u64
     let mut failed = 0u64
-    for call in 0u64 .. calls {
+    for call in 0 .. calls {
         let mut limit = 0u64
         while count < REFUSAL_REDS {
             runs += 1

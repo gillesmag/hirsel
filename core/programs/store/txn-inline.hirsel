@@ -43,7 +43,7 @@ fn inline_rows(
     let count = pages.data_row_count(rows)
     let mut end = 0u64
     let mut batch = false
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let slot = pager.ordered_slot(order, i)
         let row = pages.data_row(rows, slot)
         let Some(raw) = view row.value else {

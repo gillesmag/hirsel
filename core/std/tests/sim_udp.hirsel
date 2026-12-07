@@ -70,7 +70,7 @@ fn send_one(mut socket: UdpSocket, to: Addr, data: Bytes, ecn: u8) waits {
 fn batch(mut socket: UdpSocket, to: Addr, n: u64) waits {
     let mut data: Bytes = list.with_capacity(n)
     let mut tx: List[UdpTx] = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         list.push(mut data, int.truncate(i))
         list.push(mut tx, UdpTx(to, at: i, len: 1, ecn: int.truncate(i % 4), dscp: 0))
     }

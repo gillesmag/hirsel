@@ -132,7 +132,7 @@ fn match_and_validate_replies[B: shareable + send, P: send](
     let mut matched: List[(u64, IntentId, runner.Outcome, u64)] = list.new()
     let mut seen_intents: Map[u64, ()] = map.new()
     for d in done {
-        for i in 0u64 .. list.len(a.intents) {
+        for i in 0 .. list.len(a.intents) {
             let f = view a.intents[i]
             if f.stream == Some(d.stream) && f.p == Some(d.p) {
                 match f.phase {
@@ -156,7 +156,7 @@ fn match_and_validate_replies[B: shareable + send, P: send](
         }
     }
     for l in local {
-        for i in 0u64 .. list.len(a.intents) {
+        for i in 0 .. list.len(a.intents) {
             let f = view a.intents[i]
             if f.local && f.local_id == Some(l.id) {
                 if let PhaseSent(_) = f.phase {
@@ -734,7 +734,7 @@ fn drain_commands[B: shareable + send, P: send](mut a: ActorState[B, P]) waits {
             CmdAcknowledge(ticket, intent) => {
                 let mut found: Option[u64] = None
                 let mut is_retained = false
-                for i in 0u64 .. list.len(a.intents) {
+                for i in 0 .. list.len(a.intents) {
                     if a.intents[i].intent == intent {
                         found = Some(i)
                         if let PhaseRetained(_) = a.intents[i].phase {

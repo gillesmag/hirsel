@@ -197,7 +197,7 @@ fn capture_scan(
     replay.next_node = order.max(replay.next_node, fixed)
     failure_result_from_rep(pager.replay_mark(mut replay))?
     // Scan the oldest segment first and transfer each descriptor once.
-    for i in 0u64 .. segment_count / 2 {
+    for i in 0 .. segment_count / 2 {
         list.swap(mut segments, i, segment_count - i - 1)
     }
     while let Some(take segment) = list.pop(mut segments) limit list.len(segments) {

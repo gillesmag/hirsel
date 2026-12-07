@@ -7,7 +7,7 @@ pub fn main(argv: Args, out: Stdout) -> Result[(), Exit] waits {
         list.push(mut image, int.truncate(i * 17 + 3))
     }
     let mut crc: u32 = 0
-    for _ in 0u64 .. loops {
+    for _ in 0 .. loops {
         crc = crc32c.update(crc, image)
     }
     let mut rendered = string.new()

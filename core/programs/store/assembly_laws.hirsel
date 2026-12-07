@@ -192,7 +192,7 @@ fn pages_match(
         if list.len(page.rows) != page_rows || page.byte_count != page_rows * 22 {
             return false
         }
-        for slot_order in 0u64 .. page_rows {
+        for slot_order in 0 .. page_rows {
             if page.rows[slot_order] != expected[offset + slot_order] {
                 return false
             }

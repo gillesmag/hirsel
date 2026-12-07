@@ -1967,7 +1967,7 @@ fn emit(mut f: Frame, mut s: Scratch, value: u8) {
 fn remember(f: Frame, mut s: Scratch) {
     let n = list.len(s.pending)
     let start = f.size - n
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let slot = (start + i) % f.window
         let value = s.pending[i]
         if list.len(s.history) == slot {
@@ -2002,7 +2002,7 @@ fn emit_match(
         return Error(Corrupt())
     }
     let start = f.size - list.len(s.pending)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let byte = if distance > f.size {
             dict[dictionary_size - (distance - f.size)]
         } else {
@@ -2071,7 +2071,7 @@ fn compressed_block(
         let mut ll = backward(stream, mut b, s.tables[0].literals.log)?
         let mut off_state = backward(stream, mut b, s.tables[0].offsets.log)?
         let mut ml = backward(stream, mut b, s.tables[0].matches.log)?
-        for i in 0u64 .. count {
+        for i in 0 .. count {
             let l: u64 = int.widen(s.tables[0].literals.entries[ll])
             let o: u64 = int.widen(s.tables[0].offsets.entries[off_state])
             let m: u64 = int.widen(s.tables[0].matches.entries[ml])
@@ -2138,7 +2138,7 @@ fn block(
             }
         } else if size != 0 {
             let byte = d.payload[0]
-            for i in 0u64 .. size {
+            for i in 0 .. size {
                 emit(mut d.frame, mut d.scratch, byte)
             }
         }
@@ -2450,7 +2450,7 @@ fn frame_prefix(data: Bytes, at: u64) -> bool noalloc {
     let n = smaller(4, list.len(data) - at)
     let mut standard = true
     let mut skippable = true
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let byte: u32 = int.widen(data[at + i])
         let shift: u32 = int.narrow(8 * i)
         standard = standard && byte == (0xfd2fb528u32 >> shift) & 255

@@ -136,7 +136,7 @@ pub fn new_member[S]() -> Member[S] {
 pub fn incarnation_of(words: (u64, u64)) -> Incarnation {
     let (low, high) = words
     let mut raw: Inline[u8, 16] = [0u8; 16]
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         raw[i] = int.truncate(low >> (8u64 * i))
         raw[8u64 + i] = int.truncate(high >> (8u64 * i))
     }

@@ -15,7 +15,7 @@ fn log(out: Stdout, take line: String) -> Result[(), ()] waits {
 // 65535-octet initial window, so flow-control cases see DATA to account.
 fn page() -> Bytes {
     let mut body: Bytes = list.with_capacity(1024)
-    for i in 0u64 .. 1024u64 {
+    for i in 0 .. 1024u64 {
         list.push(mut body, b'a' + int.narrow(i % 26u64))
     }
     take body

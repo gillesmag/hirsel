@@ -92,7 +92,7 @@ fn tiered_wait_for_fold(
     let Some(overlays) = view base.replay else {
         return Ok(())
     }
-    for slot in 0u64 .. pages.data_row_count(operations) {
+    for slot in 0 .. pages.data_row_count(operations) {
         let op = ordered_row(operations, order, slot)
         let collection: u32 = list.word_be(op.key, 0)
         if let Some(_) = std.omap.get(overlays.collections, collection) {
@@ -121,7 +121,7 @@ pub fn prepare_tiered_writes(
     let mut draw = first_stamp
     let mut touched: List[PlannedCollection] = list.new()
     let edges = pinned_page_edges(visible)?
-    for slot in 0u64 .. pages.data_row_count(operations) {
+    for slot in 0 .. pages.data_row_count(operations) {
         let op = ordered_row(operations, order, slot)
         let id = list.slice(op.key, 0, 4)
         let Some(descriptor) = page_layout.lookup(base.root, id) else {
@@ -293,7 +293,7 @@ pub fn plan_tiered_edits(
     order: format.DataOrder,
     first: u64,
 ) -> Result[Option[TieredWritePlan], types.Failure] {
-    for slot in 0u64 .. pages.data_row_count(ops) {
+    for slot in 0 .. pages.data_row_count(ops) {
         if tiered_data_key(base, pages.data_row(ops, slot).key) {
             return Ok(Some(prepare_tiered_writes(attempt, visible, base, ops, order, first)?))
         }

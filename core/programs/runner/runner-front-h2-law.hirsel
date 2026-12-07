@@ -64,7 +64,7 @@ fn h2_law_put_u32(mut b: Bytes, v: u32) {
 
 fn h2_law_get_u32(b: Bytes, at: u64) -> u32 {
     let mut v: u32 = 0u32
-    for i in 0u64 .. 4u64 {
+    for i in 0 .. 4u64 {
         let byte: u32 = int.widen(b[at + i])
         v = (v << 8u32) | byte
     }
@@ -465,7 +465,7 @@ fn front_h2_hpack_ack_preserves_newest_entry(tasks: Tasks) -> Result[(), String]
     // Prime the dynamic table with a large, legal entry that cannot survive the shrink.
     let mut prime = h2_law_block(b"/honest", b"localhost")
     list.append(mut prime, b"\x40\x01x\x7f\x01")
-    for _ in 0u64 .. 128u64 {
+    for _ in 0 .. 128u64 {
         list.push(mut prime, b'a')
     }
     h2_law_headers(mut flight, 1u32, true, prime)
@@ -487,7 +487,7 @@ fn front_h2_hpack_ack_preserves_newest_entry(tasks: Tasks) -> Result[(), String]
         || settings_count * 6u64 != list.len(settings.payload) {
         return Error("invalid h2 server SETTINGS")
     }
-    for i in 0u64 .. settings_count {
+    for i in 0 .. settings_count {
         let at = i * 6u64
         if settings.payload[at] == 0u8 && settings.payload[at + 1u64] == 1u8 {
             table_max = h2_law_get_u32(settings.payload, at + 2u64)
@@ -548,7 +548,7 @@ fn front_h2_stream_pool_shrinks_and_receipt_waits_for_commit() -> Result[(), Str
     h2.engine.start(mut c, mut out)
     let mut flight: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
     list.append(mut flight, h2_law_raw_frame(4u8, 0u8, 0u32, b""))
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         let sid: u32 = int.narrow(i * 2u64 + 1u64)
         h2_law_headers(mut flight, sid, true, h2_law_block(b"/honest", b"localhost"))
     }
@@ -571,7 +571,7 @@ fn front_h2_stream_pool_shrinks_and_receipt_waits_for_commit() -> Result[(), Str
     let Ok(ok_fields) = h2_status_fields(200u16, None, 0u64, None) else {
         return Error("could not build 200 fields")
     }
-    for i in 1u64 .. 32u64 {
+    for i in 1 .. 32u64 {
         let sid: u32 = int.narrow(i * 2u64 + 1u64)
         let _ = h2.engine.send_headers(mut c, mut pool, sid, ok_fields, true, mut scratch, mut out)
         let _ = h2.engine.release_stream(mut c, mut pool, sid)
@@ -755,7 +755,7 @@ fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String]
     let mut running: List[u32] = list.new()
     let mut burst: Bytes = list.new()
     let steps = 48u64 + h2_lcg_next(mut rng) % 32u64
-    for _step in 0u64 .. steps {
+    for _step in 0 .. steps {
         let mut action = h2_lcg_next(mut rng) % 10u64
         if action == 4u64 && list.len(running) == 0u64 {
             action = 2u64
@@ -839,7 +839,7 @@ fn run_a4_seed(tasks: Tasks, seed: u64, cap: u64) -> Result[A4SeedStats, String]
     // No credit leaked: with all work released, `cap` honest requests at once all complete.
     let mut recovery: List[u32] = list.new()
     let mut wave: Bytes = list.new()
-    for _k in 0u64 .. cap {
+    for _k in 0 .. cap {
         h2_law_headers(mut wave, next_sid, true, honest_hdr)
         map.insert(mut heard.honest, next_sid, 0u8)
         list.push(mut recovery, next_sid)
@@ -902,7 +902,7 @@ fn front_h2_a4_credit_follows_work_under_seeded_adversary(
     let mut saturated = 0u64
     let mut refused = 0u64
     let mut provoked = 0u64
-    for seed in 1u64 .. 33u64 {
+    for seed in 1 .. 33u64 {
         let stats = run_a4_seed(tasks, seed, 1u64 + seed % 5u64)?
         if stats.saturated {
             saturated += 1u64
@@ -1756,7 +1756,7 @@ fn drain_stream_of(uri: Bytes) -> Option[u32] {
         return None
     }
     let mut id: u32 = 0u32
-    for i in 2u64 .. list.len(uri) {
+    for i in 2 .. list.len(uri) {
         let digit = uri[i]
         if digit < b'0' || digit > b'9' {
             return None
@@ -1819,7 +1819,7 @@ fn drain_await_open(
 fn drain_body(id: u32, n: u64) -> Bytes {
     let mut body: Bytes = list.with_capacity(n)
     let salt: u64 = int.widen(id)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         list.push(mut body, int.narrow((i * 7u64 + (i >> 8u64) + salt * 31u64) & 0xffu64))
     }
     take body
@@ -1998,7 +1998,7 @@ fn run_drain_seed(
     )
     // One route per client stream id, so the Place knows which stream each Open is.
     let mut table: List[(String, String)] = list.new()
-    for k in 0u64 .. 24u64 {
+    for k in 0 .. 24u64 {
         let mut path = string.from("/s")
         string.push_u64(mut path, 2u64 * k + 1u64)
         list.push(mut table, (string.from("GET"), take path))
@@ -2153,7 +2153,7 @@ fn run_drain_seed(
     // Streams in flight before Stop, each inside its handler.
     let before = 1u64 + h2_lcg_next(mut rng) % 4u64
     let mut burst: Bytes = list.new()
-    for _k in 0u64 .. before {
+    for _k in 0 .. before {
         let mut block: Bytes = clone(b"\x20")
         list.append(mut block, h2_law_block(drain_uri(next_id), b"web.test"))
         h2_law_headers(mut burst, next_id, true, block)
@@ -2249,7 +2249,7 @@ fn run_drain_seed(
     // Streams the client opens before it has seen the final GOAWAY.
     let between = h2_lcg_next(mut rng) % 3u64
     list.clear(mut burst)
-    for _k in 0u64 .. between {
+    for _k in 0 .. between {
         h2_law_headers(mut burst, next_id, true, h2_law_block(drain_uri(next_id), b"web.test"))
         list.push(mut sent, next_id)
         next_id += 2u32
@@ -2321,7 +2321,7 @@ fn run_drain_seed(
             // Streams above it, then a PING whose ACK shows the server has read them.
             let after = 1u64 + h2_lcg_next(mut rng) % 2u64
             list.clear(mut burst)
-            for _k in 0u64 .. after {
+            for _k in 0 .. after {
                 h2_law_headers(
                     mut burst,
                     next_id,
@@ -2475,7 +2475,7 @@ fn front_h2_edge_stop_drains_at_goaway_boundary(
     tasks: Tasks,
 ) -> Result[(), String] waits {
     let (take e, roots) = edge_law_setup(r)
-    for seed in 0u64 .. 24u64 {
+    for seed in 0 .. 24u64 {
         run_drain_seed(tasks, r, e, roots, seed)?
     }
     Ok(())
@@ -2577,7 +2577,7 @@ fn front_gzip_law_h2(
 
 fn h2_backpressure_pattern(n: u64, salt: u64) -> Bytes {
     let mut out: Bytes = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         list.push(mut out, int.narrow((i * 13u64 + (i >> 7u64) + salt) & 0xffu64))
     }
     take out
@@ -2698,7 +2698,7 @@ fn run_h2_bp_own_place(take job: H2BpOwnPlaceJob) -> H2BpOwnPlaceReport waits {
                                 option.unwrap(encode_front_output(Frames(take hspans, take head))),
                                 16384u64,
                             )
-                            for i in 0u64 .. resp_chunks {
+                            for i in 0 .. resp_chunks {
                                 let lo = i * resp_chunk_len
                                 let piece: Bytes = clone(list.slice(
                                     resp_body,
@@ -2878,7 +2878,7 @@ fn front_h2_full_inbox_preserves_read_part_and_written_receipts(
     }
     // Send the first 40,000 bytes (> 32,768 half-window) in 5 DATA frames while target_tx is FULL.
     let mut first_half: Bytes = list.new()
-    for i in 0u64 .. 5u64 {
+    for i in 0 .. 5u64 {
         let lo = i * 8000u64
         list.append(
             mut first_half,
@@ -2927,7 +2927,7 @@ fn front_h2_full_inbox_preserves_read_part_and_written_receipts(
         return Error("could not send second 40000 ReadCredit")
     }
     let mut second_half: Bytes = list.new()
-    for i in 0u64 .. 5u64 {
+    for i in 0 .. 5u64 {
         let lo = half_body + i * 8000u64
         let flags = if i == 4u64 {
             0x1u8
@@ -3119,11 +3119,11 @@ fn front_h2_own_target_full_inbox_no_deadlock_or_loss(tasks: Tasks) -> Result[()
     // Wait so OwnTarget opens the session and receives ReadCredit(16384) before the DATA burst.
     host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 5000000u64))
     // Plug control.events (cap 8) full and blast 24 DATA frames in one TCP flight.
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         let _ = channel.try_send(control.events, LinkRoom)
     }
     let mut burst: Bytes = list.new()
-    for i in 0u64 .. body_frames {
+    for i in 0 .. body_frames {
         let lo = i * frame_len
         let flags = if i == body_frames - 1u64 {
             0x1u8

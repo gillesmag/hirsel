@@ -12,7 +12,7 @@ fn head(mut out: Bytes, tag: u8, len: u64) {
     }
     let count: u8 = int.truncate(width)
     list.push(mut out, 128u8 | count)
-    for i in 0u64 .. width {
+    for i in 0 .. width {
         list.push(mut out, int.truncate(len >> ((width - i - 1) * 8)))
     }
 }

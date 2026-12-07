@@ -46,7 +46,7 @@ fn agrees(actual: bitset.BitSet, model: List[bool]) -> bool {
         return false
     }
     let end = list.len(model) + 2
-    for from in 0u64 .. end {
+    for from in 0 .. end {
         if !same_next(bitset.next_set(actual, from), model_next(model, from)) {
             return false
         }

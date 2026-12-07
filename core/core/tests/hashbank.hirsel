@@ -50,7 +50,7 @@ fn turn(
     more: u64,
 ) -> bool {
     let mut removed: List[u64] = list.new()
-    for _ in 0u64 .. gone {
+    for _ in 0 .. gone {
         let at = next(mut state) % list.len(model)
         let last = list.len(model) - 1
         let hash = model[at]
@@ -59,7 +59,7 @@ fn turn(
         list.push(mut removed, hash)
     }
     let mut added: List[u64] = list.new()
-    for _ in 0u64 .. more {
+    for _ in 0 .. more {
         let hash = draw(mut state)
         list.push(mut added, hash)
         list.push(mut model, hash)
@@ -111,7 +111,7 @@ fn draft_holds_its_hashes() -> bool {
     for rows in [0u64, 1u64, 3u64, 256u64, 257u64, 1000u64] {
         let mut model: List[u64] = list.new()
         let mut draft = option.unwrap(hashbank.draft(rows))
-        for _ in 0u64 .. rows {
+        for _ in 0 .. rows {
             let hash = draw(mut state)
             hashbank.add(mut draft, hash)
             list.push(mut model, hash)
@@ -133,7 +133,7 @@ fn draft_holds_its_hashes() -> bool {
 fn spread(rows: u64) -> hashbank.Bank {
     let mut state = 99u64
     let mut draft = option.unwrap(hashbank.draft(rows))
-    for _ in 0u64 .. rows {
+    for _ in 0 .. rows {
         hashbank.add(mut draft, next(mut state) & 0xffffffff)
     }
     hashbank.seal(take draft)

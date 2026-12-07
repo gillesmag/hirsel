@@ -93,7 +93,7 @@ fn read_scrub_history(d: Dir, id: StoreId) -> Result[Option[ScrubHistory], Error
         None,
         optional_store_key_to_rep(Some(id)),
     ))?
-    if 72u64 >= list.len(raw) {
+    if 72 >= list.len(raw) {
         return Error(failure_from_rep(format.disk_fault("SCRUB", 72u64, Truncated)))
     }
     let frame = failure_result_from_rep(manifest.disk_frame_bytes(
@@ -278,7 +278,7 @@ pub fn begin_maintenance_scrub_with_mode(
     if total > 0 {
         let mut rng = std.rand.new(started_ms, tour.generation)
         let mut byte = std.rand.below(mut rng, total)
-        for i in 0u64 .. list.len(tour.packs) {
+        for i in 0 .. list.len(tour.packs) {
             let pack = tour.packs[i]
             let size = pages.sealed_pack_bytes(pack.class, pack.frames, pack.payload_bytes)
             if byte < size {

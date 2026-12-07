@@ -28,7 +28,7 @@ fn keyed_draft_live(
     current: u64,
 ) -> u64 {
     let mut total = current
-    for slot in 0u64 .. list.len(edits) {
+    for slot in 0 .. list.len(edits) {
         let edit = view edits[slot]
         if !retained {
             total = int.saturating_sub(
@@ -302,7 +302,7 @@ pub fn claim_parse(raw: Bytes) -> Result[ClaimRow, types.Failure] {
         return Error(pages.malformed(0))
     }
     let mut digest_bytes: Inline[u8, 32] = [0u8; 32]
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         digest_bytes[i] = raw[1 + i]
     }
     let reply_max = format.read_le(raw, 41, 8)

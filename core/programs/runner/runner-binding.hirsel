@@ -504,7 +504,7 @@ fn launch_target_bytes() -> LaunchBytes {
 
 fn launch_bytes(payload: LaunchBytes) -> Bytes {
     let mut raw: Bytes = list.with_capacity(payload.size)
-    for i in 0u64 .. payload.size {
+    for i in 0 .. payload.size {
         list.push(mut raw, int.narrow(launch_word(payload.field, i)))
     }
     take raw

@@ -134,7 +134,7 @@ fn ss_check_rows(
 ) -> Result[(), String] waits {
     let rd = reader(db) ?=> |e| ss_text(what, e)
     let s = snapshot(db)
-    for k in 0u64 .. SS_ROWS {
+    for k in 0 .. SS_ROWS {
         if get(rd, s, rows, k) ?=> |e| ss_text(what, e) != Some(ss_want(k)) {
             return Error(ss_named(what, "lost an acknowledged row"))
         }
@@ -217,7 +217,7 @@ fn ss_base(
     let dir = host.open_dir(d, "s") ?=> |_| "split slot: setup open_dir failed"
     let mut db = open_funded(tasks, dir, c, r, clone(options)) ?=> |e| ss_text("setup open", e)
     let rows = ss_schema(mut db) ?=> |e| ss_text("setup schema", e)
-    for _ in 0u64 .. rounds {
+    for _ in 0 .. rounds {
         ss_put(mut db, rows, ss_edits(0, SS_ROWS, 1))?
         let _ = checkpoint(mut db) ?=> |e| ss_text("setup checkpoint", e)
     }
@@ -509,7 +509,7 @@ fn ss_read_only(
     let (d, server) = sim_disk_mount(tasks, c, clone(split.image), std.sim.world.plan(6), CSIM_ROOM)
     let dir = host.open_dir(d, "s") ?=> |_| "split slot: the store directory is gone"
     let source = open_read_only_funded(dir, c, clone(options)) ?=> |e| ss_text("read-only open", e)
-    for k in 0u64 .. SS_ROWS {
+    for k in 0 .. SS_ROWS {
         if read_only_get(source, rows, k) ?=> |e| ss_text("read-only get", e) != Some(ss_want(k)) {
             return Error("split slot: the read-only open lost an acknowledged row")
         }
@@ -520,7 +520,7 @@ fn ss_read_only(
     if list.len(after) != list.len(split.files) {
         return Error("split slot: the read-only open created or removed a file")
     }
-    for i in 0u64 .. list.len(after) {
+    for i in 0 .. list.len(after) {
         if after[i].name != split.files[i].name || after[i].raw != split.files[i].raw {
             return Error(ss_named("the read-only open changed", after[i].name))
         }
@@ -585,7 +585,7 @@ fn ss_guard(
         return Error("split slot: no sync_dir precedes the mirror")
     }
     let mut rename_images = 0u64
-    for k in 0u64 .. list.len(images) {
+    for k in 0 .. list.len(images) {
         if k <= rename + 1 {
             let now = ss_mounted_files(tasks, c, clone(images[k]))?
             ss_untouched(split, now, ss_at("before the mirror barrier", k))?

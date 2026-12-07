@@ -182,7 +182,7 @@ fn stream_service_expected(commits: u64) -> List[ServiceStep] {
     )
     list.push(mut steps, service_step("GET", stream_service_key("reg"), true, 200))
     list.push(mut steps, service_step("GET", "marker-1", true, 404))
-    for k in 0u64 .. commits {
+    for k in 0 .. commits {
         let mut name = string.with_capacity(48)
         format.stream_batch_key(mut name, 1, k + 2)
         list.push(mut steps, service_step("PUT", stream_service_key(take name), true, 200))
@@ -196,7 +196,7 @@ fn stream_service_expected(commits: u64) -> List[ServiceStep] {
     list.push(mut steps, service_step("GET", "marker-3", true, 404))
     // Close settle: reads each commit batch of the live tail (INDEX + slice),
     // writes 1 GROUP entry and 1 head PUT dropping ATTACH (2 A).
-    for k in 0u64 .. commits {
+    for k in 0 .. commits {
         let mut name = string.with_capacity(48)
         format.stream_batch_key(mut name, 1, k + 2)
         let key = stream_service_key(take name)
@@ -224,7 +224,7 @@ fn bucket_stream_streamed_genesis(c: Clock, r: Random, tasks: Tasks) -> Result[(
     outcome?
     let expected = stream_service_expected(2)
     let mut from = list.len(report.requests)
-    for i in 0u64 .. list.len(report.requests) {
+    for i in 0 .. list.len(report.requests) {
         if string.starts_with(report.requests[i].key, "p1/") {
             from = i
             break
@@ -233,7 +233,7 @@ fn bucket_stream_streamed_genesis(c: Clock, r: Random, tasks: Tasks) -> Result[(
     if list.len(report.requests) - from != list.len(expected) {
         fail("the streamed Place sent other than §12.11.5's and §12.11.4's requests")
     }
-    for i in 0u64 .. list.len(expected) {
+    for i in 0 .. list.len(expected) {
         let want = expected[i]
         let got = report.requests[from + i]
         let key_ok = if want.exact {
@@ -296,7 +296,7 @@ fn stream_service_genesis_run(
     let mut db = open_authority_funded(tasks, take attached, s.time, r, options)
         ?=> |Refusal(error: take problem, ..)| take problem
     stream_service_marker(s, tasks, string.from("marker-1"))?
-    for _ in 0u64 .. commits {
+    for _ in 0 .. commits {
         let receipt = bucket_order_commit(mut db)?
         durable(mut db, receipt)?
     }
@@ -728,7 +728,7 @@ fn stream_cost_run(
     plan.batching.max_wait_ms = Some(wait_ms)
     let mut service = stream_service_start(s, tasks, s.time, r, plan)?
     let mut places: List[Task[Result[(), Error]]] = list.with_capacity(STREAM_COST_PLACES)
-    for nth in 0u64 .. STREAM_COST_PLACES {
+    for nth in 0 .. STREAM_COST_PLACES {
         let mut place_prefix = string.from("p")
         string.push_u64(mut place_prefix, nth)
         string.push_char(mut place_prefix, '/')

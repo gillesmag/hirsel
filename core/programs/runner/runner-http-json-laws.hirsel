@@ -243,7 +243,7 @@ fn test_l13(c: Clock) -> Result[(), ()] waits {
     let recursive: std.codec.Codec[HttpLawLongVariant] = std.codec.of()
     let plan = http_law_json_plan(recursive)
     let mut binary: Bytes = list.new()
-    for _ in 0u64 .. 21u64 {
+    for _ in 0 .. 21u64 {
         list.append(mut binary, b"\x00\x00\x00\x00\x01\x00\x00\x00")
     }
     list.append(mut binary, b"\x01\x00\x00\x00")
@@ -699,7 +699,7 @@ fn key_wire_events(
 fn key_wire_event(mut e: KeyWireEvents) -> Bytes waits {
     loop {
         let mut size = 0u64
-        for i in 1u64 .. list.len(e.pending) {
+        for i in 1 .. list.len(e.pending) {
             if size == 0u64 && e.pending[i] == b'\n' && e.pending[i - 1u64] == b'\n' {
                 size = i + 1u64
             }
@@ -708,7 +708,7 @@ fn key_wire_event(mut e: KeyWireEvents) -> Bytes waits {
             let mut whole: Bytes = list.with_capacity(size)
             list.append(mut whole, list.slice(e.pending, 0u64, size))
             let rest = list.len(e.pending) - size
-            for i in 0u64 .. rest {
+            for i in 0 .. rest {
                 e.pending[i] = e.pending[size + i]
             }
             list.truncate(mut e.pending, rest)

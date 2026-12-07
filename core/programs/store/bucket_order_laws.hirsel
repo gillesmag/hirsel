@@ -315,7 +315,7 @@ fn bucket_ack_history(report: s3.sim.Report, expected: u64) -> Result[(), Error]
 fn bucket_law_head_history(report: s3.sim.Report) -> Result[(), Error] {
     let mut last_head: Map[String, u64] = map.new()
     let mut requests: Map[u64, ()] = map.new()
-    for i in 0u64 .. list.len(report.head_writes) {
+    for i in 0 .. list.len(report.head_writes) {
         let event = view report.head_writes[i]
         if event.request == 0
             || event.request > report.attempts

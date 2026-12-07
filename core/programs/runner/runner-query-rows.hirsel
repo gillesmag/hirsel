@@ -442,7 +442,7 @@ fn covered_window_pages(
     // Only window edges can change membership. Shared ranges page through changes and trims.
     let mut was = false
     let mut now = false
-    for i in 0u64 .. int.saturating_sub(list.len(edges), 1u64) {
+    for i in 0 .. int.saturating_sub(list.len(edges), 1u64) {
         let edge = view edges[i]
         if edge.before {
             was = !was

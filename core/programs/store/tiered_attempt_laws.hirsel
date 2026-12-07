@@ -107,7 +107,7 @@ fn fetch_many_fixture(
         None,
         copy_env(rows),
         fn(mut tx: Tx, t: Table[u64, u64]) -> Result[(), Error] {
-            for key in 0u64 .. FETCH_MANY_ROWS {
+            for key in 0 .. FETCH_MANY_ROWS {
                 put(mut tx, t, key, key * 3)?
             }
             Ok(())
@@ -616,7 +616,7 @@ fn bucket_rows_body(tx: Tx, env: (TxReadHandles, bool)) -> Result[List[(u64, u64
         }
         return Ok(take found)
     }
-    for key in 0u64 .. TX_READ_ROWS {
+    for key in 0 .. TX_READ_ROWS {
         if key % 4 == 3 {
             let Some(value) = fetch(tx, env.0.rows, key)? else {
                 return Error(Stale(env.0.rows.id))
@@ -659,7 +659,7 @@ fn test_index_walk_cold_primaries_rerun_once(
     drop(take read_handle)
     close(take db)?
     let mut expected: List[(u64, u64)] = list.new()
-    for key in 0u64 .. TX_READ_ROWS {
+    for key in 0 .. TX_READ_ROWS {
         if key % 4 == 3 {
             list.push(mut expected, (key, key))
         }
@@ -748,7 +748,7 @@ fn test_snapshot_index_page_cold_primaries_rerun_once(
     }
     close(take db)?
     let mut expected: List[(u64, u64)] = list.new()
-    for key in 0u64 .. TX_READ_ROWS {
+    for key in 0 .. TX_READ_ROWS {
         if key % 4 == 3 {
             list.push(mut expected, (key, key))
         }

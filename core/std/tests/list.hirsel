@@ -988,7 +988,7 @@ fn sort_law_key(i: u64, n: u64, shape: u64) -> u64 {
 
 fn sort_law_input(n: u64, shape: u64) -> List[SortLawItem] {
     let mut xs: List[SortLawItem] = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let payload = string.from("live")
         list.push(mut xs, SortLawItem(id: i, key: sort_law_key(i, n, shape), payload: take payload))
     }
@@ -1028,7 +1028,7 @@ fn sort_run_and_duplicate_law() -> bool {
             if !sort_law_permutation(xs, n, shape) {
                 return false
             }
-            for i in 1u64 .. n {
+            for i in 1 .. n {
                 if xs[i - 1].key > xs[i].key {
                     return false
                 }
@@ -1531,7 +1531,7 @@ fn find_byte_matches_scalar() -> bool {
     let len: u64 = 389
     let mut xs: Bytes = list.with_capacity(len)
     let mut state: u32 = 0x8c11d14b
-    for _ in 0u64 .. len {
+    for _ in 0 .. len {
         state = int.wrapping_add(int.wrapping_mul(state, 1664525), 1013904223)
         let byte: u8 = int.narrow(state >> 24)
         list.push(mut xs, byte)

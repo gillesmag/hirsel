@@ -496,7 +496,7 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
 const ASSIGNMENT_CONTEXT: String = "hirsel platform assignment v3"
 
 fn push_u64_le(mut b: Bytes, v: u64) {
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         list.push(mut b, int.narrow((v >> (8u64 * i)) & 255u64))
     }
 }

@@ -22,7 +22,7 @@ fn owned_growth(out: Stdout, head: u64, front: bool) -> u64 {
     for i in 0u64 .. 4 {
         deque.push_back(mut d, result.unwrap(GrowthDrop(out, id: i)))
     }
-    for _ in 0u64 .. head {
+    for _ in 0 .. head {
         let x = option.unwrap(deque.pop_front(mut d))
         deque.push_back(mut d, take x)
     }

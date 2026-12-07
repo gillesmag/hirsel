@@ -386,7 +386,7 @@ fn tail_run(mut t: Tail, inbox: Receiver[TailInput]) waits {
         let mut wake = poll
         if list.len(t.waiting) != 0u64 {
             wake = order.min(wake, clock.deadline_after_ms(host.mono_ns(t.clock), t.config.wait_ms))
-            for i in 0u64 .. list.len(t.waiting) {
+            for i in 0 .. list.len(t.waiting) {
                 wake = order.min(wake, t.waiting[i].deadline_ns)
             }
         }

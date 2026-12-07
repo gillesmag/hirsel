@@ -214,7 +214,7 @@ fn fleet_delivers_the_pinned_horizon_prefix(
         scope: clone(scope),
         days: None,
     )
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         list.clear(mut cl.wires1)
         live.send_stream(mut cl.b.hub, 0u64, HorizonReleaseAsk(clone(release)))
         let requested = host.mono_ns(clock)

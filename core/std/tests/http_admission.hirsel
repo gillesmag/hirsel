@@ -240,7 +240,7 @@ fn unix_source(
     let UnixPeer = peer else {
         return Error(403)
     }
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let f = head.fields[i]
         if http1.equal_ascii(
             list.slice(raw, f.name.start, f.name.end),

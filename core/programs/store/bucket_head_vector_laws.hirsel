@@ -288,7 +288,7 @@ fn bucket_test_head_bound(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error
 fn bound_text(lead: String, size: u64) -> String {
     let mut text = string.with_capacity(size)
     string.push(mut text, lead)
-    for _ in 1u64 .. size {
+    for _ in 1 .. size {
         string.push(mut text, "x")
     }
     take text

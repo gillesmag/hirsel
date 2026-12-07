@@ -610,7 +610,7 @@ fn decoded_scalar(
     let mut value: u32 = int.widen(bits)
     let mut i = next
     let mut sequence: Inline[u8, 4] = [0; 4]
-    for k in 1u64 .. octets {
+    for k in 1 .. octets {
         if i == end {
             return Error(NotUtf8(start))
         }
@@ -879,7 +879,7 @@ fn upper_hex_byte(byte: u8) -> u8 noalloc {
 }
 
 fn byte_index(data: Bytes, wanted: u8) -> Option[u64] noalloc {
-    for i in 0u64 .. list.len(data) {
+    for i in 0 .. list.len(data) {
         if data[i] == wanted {
             return Some(i)
         }

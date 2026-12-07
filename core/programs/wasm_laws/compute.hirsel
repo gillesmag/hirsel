@@ -449,7 +449,7 @@ pub fn abi9_fingerprint() -> Bytes {
     let c: std.codec.Codec[AbiRow] = std.codec.of()
     let fingerprint = option.unwrap(std.codec.fingerprint(c))
     let mut out: Bytes = list.with_capacity(32)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.push(mut out, fingerprint[i])
     }
     take out
@@ -626,7 +626,7 @@ pub fn cell_box(n: u64, depth: u64) -> u64 {
     let dropped = cell.new(CellMeter(steps: n + 10))
     let _ = cell.get(dropped)
     let mut head: BoxChain = End
-    for i in 0u64 .. depth {
+    for i in 0 .. depth {
         let prev = take head
         head = Link(i, box.new(take prev))
     }

@@ -1413,7 +1413,7 @@ fn wire_front_cause(cause: FrontCause) -> CloseCause noalloc {
 fn wire_control_payload(payload: Bytes) -> Box[std.websocket.Control] {
     let mut data: Inline[u8, 125] = [0u8; 125]
     let count = order.min(list.len(payload), 125u64)
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         data[i] = payload[i]
     }
     box.new(std.websocket.Control(data: data, len: count))

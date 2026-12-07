@@ -275,10 +275,10 @@ fn append_page_manifest(mut raw: Bytes, m: PageManifest) -> Result[(), types.Fai
         )?
     }
     types.capacity(format.le(mut raw, m.streams_max, 8))?
-    for slot in 0u64 .. list.len(m.branches) {
+    for slot in 0 .. list.len(m.branches) {
         append_keyed_roots(mut raw, slot, m.branches[slot].roots)?
     }
-    for slot in 0u64 .. list.len(m.pins) {
+    for slot in 0 .. list.len(m.pins) {
         append_keyed_roots(mut raw, list.len(m.branches) + slot, m.pins[slot].roots)?
     }
     Ok(())
@@ -332,7 +332,7 @@ fn read_keyed_roots(
         next_holder = holder + 1
         let mut keyed: List[page_layout.PagePtr] = list.with_capacity(pages.KEYED_TREE_COUNT)
         let mut any = false
-        for _ in 0u64 .. pages.KEYED_TREE_COUNT {
+        for _ in 0 .. pages.KEYED_TREE_COUNT {
             let ptr = read_page_ptr(file, raw, mut at)?
             any = any || ptr.stamp != 0
             list.push(mut keyed, ptr)
@@ -403,7 +403,7 @@ pub fn decode_page_manifest(
     }
     let mut branches: List[LocatedBranch] = list.with_capacity(branch_count)
     let mut main_transition = false
-    for i in 0u64 .. branch_count {
+    for i in 0 .. branch_count {
         let id: u32 = int.truncate(format.disk_number(file, raw, mut at, 4)?)
         if (i == 0 && id != 0) || (i != 0 && id <= branches[i - 1].id) {
             return Error(format.disk_fault(file, at, Order))
@@ -440,7 +440,7 @@ pub fn decode_page_manifest(
     }
     let pin_count = format.disk_count(file, raw, mut at, 130)?
     let mut pins: List[LocatedPin] = list.with_capacity(pin_count)
-    for i in 0u64 .. pin_count {
+    for i in 0 .. pin_count {
         let owner: pages.PinOwner = match format.disk_number(file, raw, mut at, 1)? {
             1 => ApplicationPin,
             2 => ProjectorPin,

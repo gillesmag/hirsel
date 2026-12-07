@@ -127,7 +127,7 @@ fn fixed_round_trip[T: key](c: codec.Codec[T], value: T, wire: Bytes) -> bool {
     if decoded != value || written != wire {
         return false
     }
-    for end in 0u64 .. list.len(wire) {
+    for end in 0 .. list.len(wire) {
         let mut prefix: Bytes = list.new()
         list.append(mut prefix, list.slice(wire, 0, end))
         match codec.decode(c, prefix) {

@@ -306,7 +306,7 @@ fn framing_error(e: http.BodyError) -> Error noalloc {
 
 fn persistent(wire: Bytes, h: View[http1.Head]) -> bool noalloc {
     let mut keep = h.version == 1
-    for i in 0u64 .. h.count {
+    for i in 0 .. h.count {
         let f = h.fields[i]
         if http1.equal_ascii(
             list.slice(wire, f.name.start, f.name.end),
@@ -1411,7 +1411,7 @@ pub fn relay_fields(c: Connection, mut out: List[(Bytes, Bytes)]) {
     let parsed = view h.parsed
     let connections = http_connection_fields.connection_mask(h.raw, parsed)
     list.reserve(mut out, h.parsed.count)
-    for i in 0u64 .. h.parsed.count {
+    for i in 0 .. h.parsed.count {
         let field = h.parsed.fields[i]
         let name = list.slice(h.raw, field.name.start, field.name.end)
         if http_connection_fields.is_hop_by_hop(name)

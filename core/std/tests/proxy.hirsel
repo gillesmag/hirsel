@@ -48,7 +48,7 @@ fn proxy_v2_header(tasks: Tasks) -> u64 waits {
         ),
     ] {
         let mut buffer: Bytes = list.with_capacity(length + 3)
-        for i in 0u64 .. length {
+        for i in 0 .. length {
             let expected = if i < 16 {
                 16u64
             } else {
@@ -261,7 +261,7 @@ fn proxy_accept_cases(tasks: Tasks, take stream: Bytes) -> u64 waits {
         mut cases,
         (trusted_ip, b"\r\n\r\n", [(16u64, 4u64), (12u64, 0u64), (0u64, 0u64), (0u64, 0u64)], 2u64),
     )
-    for i in 0u64 .. list.len(cases) {
+    for i in 0 .. list.len(cases) {
         let (ip, take wire, reads, read_count) = list.remove(mut cases, 0)
         let (network, take port) = provide.net(bytes 4096)
         let fixture = ProxyPeer(port: take port, ip, wire: take wire, reads, read_count)

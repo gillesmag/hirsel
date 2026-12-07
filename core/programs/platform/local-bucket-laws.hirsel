@@ -379,7 +379,7 @@ fn run_janitor_law(
     // The dead place's pin is the host's only ordinary one, so every start is refused
     // until the host's janitor has closed the place's streams.
     let mut again: Option[local.Lease] = None
-    for _ in 0u64 .. 300u64 {
+    for _ in 0 .. 300u64 {
         if let Ok(take lease) = local.route(door, id) {
             again = Some(take lease)
             break
@@ -578,7 +578,7 @@ fn run_bucket_delete_law(
         Error(_) => return Error("L4: the first host did not start"),
     }
     let mut ids: List[u64] = list.new()
-    for i in 0u64 .. DELETE_LAW_SESSIONS {
+    for i in 0 .. DELETE_LAW_SESSIONS {
         let unseeded: local.Seed = fn(mut _db: store.Db) -> Result[(), String] {
             Ok(())
         }
@@ -637,7 +637,7 @@ fn run_bucket_delete_law(
         std.clock.deadline_after_ms(host.mono_ns(clock), 15000u64),
     ))
     let mut partly = false
-    for i in 0u64 .. list.len(ids) {
+    for i in 0 .. list.len(ids) {
         let held = keys_under(before, ids[i])
         let n = list.len(held)
         if n < 2u64 {
@@ -651,7 +651,7 @@ fn run_bucket_delete_law(
         if cut_at > 0u64 && cut_at < n {
             partly = true
         }
-        for j in 0u64 .. cut_at {
+        for j in 0 .. cut_at {
             result
                 .unwrap(s3.erase(
                 mut client,
@@ -732,7 +732,7 @@ fn test_local_bucket_delete_resumes(
 
 fn fill(n: u64, v: u8) -> Bytes {
     let mut b: Bytes = list.with_capacity(n)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         list.push(mut b, v)
     }
     b
@@ -911,7 +911,7 @@ type CodeFixture {
 fn code_digest(b: Bytes) -> Bytes {
     let d = std.sha256.hash(b)
     let mut out: Bytes = list.with_capacity(32u64)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.push(mut out, d[i])
     }
     out
@@ -935,7 +935,7 @@ fn code_law_hash(kind: String, b: Bytes) -> Bytes {
     }
     let d = store.code_content_hash(domain, b)
     let mut out: Bytes = list.with_capacity(32u64)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.push(mut out, d[i])
     }
     out
@@ -951,7 +951,7 @@ fn code_law_key(kind: String, hash: Bytes) -> String {
 
 fn code_law_bytes(tag: String, n: u64) -> Bytes {
     let mut b = string.into_bytes(string.from(tag))
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         list.push(mut b, int.narrow(i & 255u64))
     }
     b
@@ -1234,7 +1234,7 @@ fn release_is_recorded_only_over_a_complete_closure(
             total += 1u64
         }
     }
-    for after in 0u64 .. total {
+    for after in 0 .. total {
         for apply in [false, true] {
             let b = code_law_bucket(tasks, clock, after, apply)
             // Request `after + 1` is the cut one, so no stop below `total` leaves a whole run.

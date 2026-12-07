@@ -1,6 +1,6 @@
 fn front_accepts_gzip(raw: Bytes, head: std.http1.Head) -> bool noalloc {
     let mut weights = std.http1.encoding_weights()
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let f = head.fields[i]
         if std.http1.equal_ascii(
             list.slice(raw, f.name.start, f.name.end),
@@ -46,7 +46,7 @@ fn front_encoding(
         return Unchanged
     }
     let mut content_type = false
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let field = head.fields[i]
         let name = list.slice(raw, field.name.start, field.name.end)
         let value = list.slice(raw, field.value.start, field.value.end)
@@ -89,7 +89,7 @@ fn front_encoding_omit(mode: FrontEncoding, name: Bytes) -> bool noalloc {
 }
 
 fn front_has_header(raw: Bytes, head: std.http1.Head, wanted: Bytes) -> bool noalloc {
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let f = head.fields[i]
         if std.http1.equal_ascii(list.slice(raw, f.name.start, f.name.end), wanted) {
             return true
@@ -99,7 +99,7 @@ fn front_has_header(raw: Bytes, head: std.http1.Head, wanted: Bytes) -> bool noa
 }
 
 fn front_response_closes(raw: Bytes, head: std.http1.Head) -> bool noalloc {
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let f = head.fields[i]
         if std.http1.equal_ascii(
             list.slice(raw, f.name.start, f.name.end),
@@ -117,7 +117,7 @@ fn front_response_closes(raw: Bytes, head: std.http1.Head) -> bool noalloc {
 }
 
 fn front_encoding_has_vary(raw: Bytes, head: std.http1.Head) -> bool noalloc {
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let f = head.fields[i]
         if std.http1.equal_ascii(
             list.slice(raw, f.name.start, f.name.end),
@@ -242,7 +242,7 @@ fn front_http1_head(
     write: scoped fn(Bytes) -> bool,
 ) -> bool {
     let mut at = 0u64
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let f = head.fields[i]
         let name = list.slice(raw, f.name.start, f.name.end)
         let value = list.slice(raw, f.value.start, f.value.end)

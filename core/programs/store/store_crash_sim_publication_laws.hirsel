@@ -565,12 +565,12 @@ fn o5_pin_ahead_of_image(db: Db, row: Projection) -> bool {
 // directory listing.
 @test
 fn projector_survives_power_cut_in_merge_and_retire(tasks: Tasks) -> Result[(), Error] waits {
-    for point in 0u64 .. O5_PROJECTOR_POINTS {
+    for point in 0 .. O5_PROJECTOR_POINTS {
         // Which unsynced writes a crash keeps is drawn from its plan, so each
         // point tries seeded crashes until one leaves its work open to
         // resume. Every recovery must match the oracle.
         let mut opened = false
-        for attempt in 0u64 .. O5_PROJECTOR_CRASHES {
+        for attempt in 0 .. O5_PROJECTOR_CRASHES {
             if o5_projector_point(tasks, point, attempt)? {
                 opened = true
                 break

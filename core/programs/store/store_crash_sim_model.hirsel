@@ -117,7 +117,7 @@ fn csim_value(key: u64, edit: u8) -> Bytes {
     let width = 8u64 + band * 400u64
     let mut out: Bytes = list.with_capacity(width)
     list.push(mut out, edit)
-    for i in 1u64 .. width {
+    for i in 1 .. width {
         list.push(mut out, int.truncate((key * 31u64 + e * 7u64 + i) % 251u64))
     }
     take out
@@ -200,7 +200,7 @@ fn csim_draw_with(
         total += weights[i]
     }
     let mut steps: List[CsimStep] = list.new()
-    for i in 0u64 .. CSIM_STEPS {
+    for i in 0 .. CSIM_STEPS {
         let step = std.prop.span(
             mut src,
             1,
@@ -316,7 +316,7 @@ fn csim_world_equal(x: CsimWorld, y: CsimWorld) -> bool {
 
 fn csim_show_rows(rows: Map[u64, u8], mut out: String) {
     string.push(mut out, "{")
-    for k in 0u64 .. CSIM_KEYS {
+    for k in 0 .. CSIM_KEYS {
         if let Some(e) = map.get(rows, k) {
             string.push(mut out, "\(k):")
             let edit: u64 = int.widen(e)
@@ -385,7 +385,7 @@ fn csim_read(db: Db, rows: Table[u64, Bytes], s: Snapshot) -> Result[Map[u64, u8
         }
     }
     // A point read must agree with the scan for every key.
-    for k in 0u64 .. CSIM_KEYS {
+    for k in 0 .. CSIM_KEYS {
         let point = get(rd, s, rows, k) ?=> |e| Unreadable(e)
         let agrees = match (point, map.get(found, k)) {
             (None, None) => true,
@@ -718,7 +718,7 @@ fn csim_plan_from_script(
         total += weights[i]
     }
     let mut steps: List[CsimStep] = list.new()
-    for i in 0u64 .. CSIM_STEPS {
+    for i in 0 .. CSIM_STEPS {
         if i >= 4 && std.sim.world.pick(mut w, 32) == 0 {
             break
         }

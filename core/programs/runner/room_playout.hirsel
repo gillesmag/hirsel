@@ -56,7 +56,7 @@ fn clear_playback[S](mut active: Option[Playback[S]]) {
 // between retained states' media times.
 fn delay_us[S](track: Track[S], min_delay_us: u64) -> u64 {
     let mut gaps: List[i64] = list.new()
-    for i in 1u64 .. list.len(track.states) {
+    for i in 1 .. list.len(track.states) {
         list.push(mut gaps, track.states[i].media_us - track.states[i - 1].media_us)
     }
     list.sort_ordered(mut gaps)
@@ -168,7 +168,7 @@ fn sample_track[S: codec](mut track: Track[S], now_us: u64) -> Sample[S] {
         )
     }
     let mut previous = 0u64
-    for i in 0u64 .. list.len(track.states) {
+    for i in 0 .. list.len(track.states) {
         let lo = track.states[previous].media_us
         if at <= lo {
             break

@@ -73,7 +73,7 @@ pub fn admit(
     }
     let mut totals: List[Balance] = list.new()
     let mut progress: List[Leg] = list.new()
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let leg = plan.legs[i]
         if !reservation.valid(leg)
             || leg.id.coordinator != plan.coordinator
@@ -119,7 +119,7 @@ pub fn admit(
 }
 
 fn all_debits_posted(order: Order) -> bool {
-    for i in 0u64 .. list.len(order.plan.legs) {
+    for i in 0 .. list.len(order.plan.legs) {
         if order.plan.legs[i].side == (Debit : reservation.Side)
             && order.progress[i].terminal_receipt == None {
             return false
@@ -131,7 +131,7 @@ fn all_debits_posted(order: Order) -> bool {
 pub fn eligible(order: Order) -> List[Work] {
     let credits = all_debits_posted(order)
     let mut work: List[Work] = list.new()
-    for i in 0u64 .. list.len(order.plan.legs) {
+    for i in 0 .. list.len(order.plan.legs) {
         let leg = order.plan.legs[i]
         let phase: Option[reservation.Phase] = match order.decision {
             Collecting => if order.progress[i].reserve_receipt == None {
@@ -227,7 +227,7 @@ pub fn decide(order: Order, observation: Observation, now_ms: u64) -> Result[Ord
         Wake => (),
     }
     if next.decision == (Collecting : reservation.Decision) {
-        for i in 0u64 .. list.len(next.progress) {
+        for i in 0 .. list.len(next.progress) {
             if next.progress[i].reserve_receipt == None {
                 return Ok(take next)
             }

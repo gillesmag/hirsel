@@ -159,7 +159,7 @@ fn restamp_tiered_frames(
     mut frames: List[TieredEmitFrame],
     mut next_stamp: u64,
 ) -> Result[(), types.Failure] {
-    for slot in 0u64 .. list.len(frames) {
+    for slot in 0 .. list.len(frames) {
         frames[slot].frame.stamp = issue_residency_stamp(mut next_stamp)?
     }
     Ok(())

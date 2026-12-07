@@ -402,7 +402,7 @@ fn room_desk_seats(relay: RoomRelay, id: RoomSession) -> u64 {
         return 0u64
     }
     let mut occupied = 0u64
-    for i in 0u64 .. ROOMS_PER_SESSION {
+    for i in 0 .. ROOMS_PER_SESSION {
         if option.is_some(desk.seats[i]) {
             occupied = occupied | (1u64 << i)
         }
@@ -441,7 +441,7 @@ fn draw_room_incarnation(random: Random) -> Inline[u8, 16] {
     let mut raw: Bytes = list.with_capacity(16u64)
     host.random(random, mut raw)
     let mut incarnation: Inline[u8, 16] = [0u8; 16]
-    for i in 0u64 .. 16u64 {
+    for i in 0 .. 16u64 {
         incarnation[i] = raw[i]
     }
     incarnation
@@ -459,7 +459,7 @@ fn make_room_roster(
     }
     let seats = peers + spokes
     let mut members: List[Option[RoomPeer]] = list.with_capacity(seats)
-    for _ in 0u64 .. seats {
+    for _ in 0 .. seats {
         list.push(mut members, None)
     }
     let mut selected: List[Option[u32]] = list.with_capacity(seats)
@@ -582,7 +582,7 @@ fn room_mark_changed(mut relay: RoomRelay, room_index: u64, peer_index: u64) {
     let public = relay.rooms[room_index].public
     if peer_index >= public {
         let spokes = room_spokes(relay.rooms[room_index])
-        for hub in 0u64 .. public {
+        for hub in 0 .. public {
             relay.rooms[room_index].hub_changed[
                 hub * spokes + peer_index - public
             ] = ROOM_STATE_PENDING
@@ -593,7 +593,7 @@ fn room_mark_changed(mut relay: RoomRelay, room_index: u64, peer_index: u64) {
         return
     }
     let peers = list.len(relay.rooms[room_index].peers)
-    for i in 0u64 .. peers {
+    for i in 0 .. peers {
         if let Some(peer) = relay.rooms[room_index].peers[i] {
             room_mark_seat(mut relay, peer.session, int.widen(peer.seat), peer_index)
         }
@@ -801,7 +801,7 @@ fn room_admit_seat(mut relay: RoomRelay, id: RoomSession, index: u8) -> bool {
 
 fn room_refresh(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession) {
     let occupied = room_desk_seats(relay, id)
-    for i in 0u64 .. ROOMS_PER_SESSION {
+    for i in 0 .. ROOMS_PER_SESSION {
         if occupied & (1u64 << i) == 0u64 {
             continue
         }
@@ -937,7 +937,7 @@ fn locate_message_sender(
     block: RoomMsgBlock,
 ) -> Option[(u8, u64, u64, u32)] {
     let desk = map.get(relay.desks, id)?
-    for i in 0u64 .. ROOMS_PER_SESSION {
+    for i in 0 .. ROOMS_PER_SESSION {
         let Some(room_seat) = desk.seats[i] else {
             continue
         }
@@ -1058,7 +1058,7 @@ fn room_relay_message(
     } else {
         relay.rooms[room_index].public
     }
-    for i in 0u64 .. reach {
+    for i in 0 .. reach {
         if let Some(to) = relay.rooms[room_index].peers[i] {
             room_deliver_message(mut relay, rounds, from, to, from_peer, from_slot, block)
         }
@@ -1206,7 +1206,7 @@ fn rooms_owned(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession) {
 }
 
 fn room_drop_desk(mut relay: RoomRelay, id: RoomSession) {
-    for i in 0u64 .. ROOMS_PER_SESSION {
+    for i in 0 .. ROOMS_PER_SESSION {
         room_leave_seat(mut relay, id, int.narrow(i))
     }
     if let Some(take removed) = map.remove(mut relay.desks, id) {

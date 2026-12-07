@@ -138,7 +138,7 @@ fn horizon_merge_activation_stage(
             return Error(Foreign)
         }
         let overlap = order.min(list.len(old_stage.policies), list.len(candidate.policies))
-        for i in 0u64 .. overlap {
+        for i in 0 .. overlap {
             let kept = view old_stage.policies[i]
             let incoming = view candidate.policies[i]
             if kept.revision != incoming.revision
@@ -330,7 +330,7 @@ fn horizon_select(
         return Ok(start)
     }
     let count = list.len(r.chunks)
-    for back in 0u64 .. count {
+    for back in 0 .. count {
         let at = count - 1 - back
         let reference = r.chunks[at]
         let (take chunk_rows, take chunk_codes) = horizon_chunk(mut lane, id, reference, deadline)?

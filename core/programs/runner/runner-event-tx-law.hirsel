@@ -111,7 +111,7 @@ fn event_attempt_rollback(clock: Clock, random: Random) -> Result[(), String] wa
         return Error("wrong event count or commit version")
     }
     let expected = b"ADE"
-    for i in 0u64 .. list.len(events) {
+    for i in 0 .. list.len(events) {
         let entry = view events[i]
         if entry.feed_id != 0u32
             || entry.topic != b"\x07"
@@ -138,7 +138,7 @@ fn event_recovered_transfer(clock: Clock, random: Random) -> Result[(), String] 
     )
     let digest = store.request_digest(b"event-law", b"input")
     let plan = store.Plan(n_e: 131072u64, s_e: 1000000u64, reply_max: 16u64, trace: None)
-    for pos in 0u64 .. 3u64 {
+    for pos in 0 .. 3u64 {
         let Admitted(take token) = result.unwrap(store.admit(mut db, stream, pos, digest)) else {
             return Error("fresh position refused")
         }
@@ -273,7 +273,7 @@ fn capacity_feed() -> Feed[(), Bytes, (), ()] {
 
 fn cap_topic(n: u64) -> Bytes {
     let mut key: Bytes = list.with_capacity(n)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         list.push(mut key, 65u8)
     }
     take key
@@ -290,7 +290,7 @@ fn event_capacity_limits(clock: Clock, random: Random) -> Result[(), String] wai
     let handles = result.unwrap(install_subs_data(mut db))
     let declarations = draft_law_directory(capacity_feed())
     let exact = option.unwrap(charge.shared(bytes[Emission])) + event_bytes_charge(1024u64)
-    for arm in 0u64 .. 9u64 {
+    for arm in 0 .. 9u64 {
         let before = store.main_commit_version(db)
         let available = if arm == 2u64 {
             exact - 1u64

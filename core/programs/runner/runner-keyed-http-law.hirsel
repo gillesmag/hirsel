@@ -116,7 +116,7 @@ fn keyed_http_changed_result(mut r: Registry[(), HttpLawHandles]) -> Result[(), 
 fn keyed_http_principal_claim(_grant: (), request: ClaimRequest) -> Result[Claimed, ()] {
     let mut subject: Bytes = list.new()
     let mut key: Bytes = list.new()
-    for i in 0u64 .. list.len(request.headers) {
+    for i in 0 .. list.len(request.headers) {
         if request.headers[i].0 == "authorization" {
             subject = std.http.copy_bytes(request.headers[i].1)
         }
@@ -1323,7 +1323,7 @@ fn keyed_join_body(
         None => 0u64
     }
     let (to, _from): (Sender[()], Receiver[()]) = channel.new(37u64)
-    for _ in 0u64 .. 37u64 {
+    for _ in 0 .. 37u64 {
         let _ = channel.try_send(to, ())
     }
     result.unwrap(store.put(mut tx, h.counter, 0u64, previous + 1u64))
@@ -1801,7 +1801,7 @@ pub fn keyed_http_claim_deploy(
             code.describe(keyed_http_retired_new_function),
             code.describe(keyed_http_retired_new_headers),
         ]
-        for i in 0u64 .. 4u64 {
+        for i in 0 .. 4u64 {
             keyed_http_refuse_changed_claim(dir, clock, random, tasks, changed[i], trace_sink)
         }
     } else {

@@ -264,7 +264,7 @@ pub fn tiered_warm_decode(body: Bytes) -> Option[List[WarmPack]] {
     if let Error(_) = list.try_reserve(mut rows, count) {
         return None
     }
-    for slot in 0u64 .. count {
+    for slot in 0 .. count {
         let at = 24 + slot * WARM_ROW
         let class = list.word_le(body, at + 32)
         let heat = list.word_le(body, at + 40)
@@ -359,7 +359,7 @@ pub fn tiered_cache_lookup(
 
 pub fn tiered_cache_refresh_overlap(mut pager_cache: TieredCache) {
     let mut kept = 0u64
-    for slot in 0u64 .. list.len(pager_cache.overlap) {
+    for slot in 0 .. list.len(pager_cache.overlap) {
         let frame = option.unwrap(list.set(mut pager_cache.overlap, slot, None))
         let charge = tiered_frame_charge(frame)
         match arc.try_unwrap(take frame) {
@@ -377,7 +377,7 @@ pub fn tiered_cache_refresh_overlap(mut pager_cache: TieredCache) {
 
 pub fn tiered_cache_refresh_grants(mut pager_cache: TieredCache) {
     let mut kept = 0u64
-    for slot in 0u64 .. list.len(pager_cache.reader_grants) {
+    for slot in 0 .. list.len(pager_cache.reader_grants) {
         let grant = option.unwrap(list.set(mut pager_cache.reader_grants, slot, None))
         match arc.try_unwrap(take grant) {
             Ok(released) => {

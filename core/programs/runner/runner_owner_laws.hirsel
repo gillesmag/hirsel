@@ -34,7 +34,7 @@ pub fn law_owner_takes_queued() -> bool {
         _ => false
     }
     let mixed = wakes == 1u64 && run == 1u64 && held_sent && left && queued_versions(updates, 3u64)
-    for v in 2u64 .. 7u64 {
+    for v in 2 .. 7u64 {
         deque.push_back(mut mail, queued_update(v))
     }
     let mut full: List[Update] = list.new()
@@ -71,7 +71,7 @@ pub fn law_owner_takes_queued() -> bool {
 pub fn law_owner_take_wakes() -> bool {
     let mut run = 0u64
     let mut wakes = 0u64
-    for _ in 0u64 .. 129u64 {
+    for _ in 0 .. 129u64 {
         if wire_taken(mut run, 64u64) {
             wakes += 1u64
         }
@@ -313,7 +313,7 @@ fn terminal_update_releases_lease_and_allows_ninth_room(
         ),
     )
     let mut owes = owes_new()
-    for sub in 0u32 .. 9u32 {
+    for sub in 0 .. 9u32 {
         let wire_slot = if sub < 8u32 {
             0u32
         } else {
@@ -550,7 +550,7 @@ fn room_law_socket(
 }
 
 fn room_law_you(connection: wire_client.Conn) -> Option[u32] waits {
-    for _ in 0u64 .. 6u64 {
+    for _ in 0 .. 6u64 {
         match wire_client.next(connection) {
             Ok(Live(parts)) => {
                 for part in parts {
@@ -569,7 +569,7 @@ fn room_law_you(connection: wire_client.Conn) -> Option[u32] waits {
 }
 
 fn room_law_full(connection: wire_client.Conn) -> bool waits {
-    for _ in 0u64 .. 6u64 {
+    for _ in 0 .. 6u64 {
         match wire_client.next(connection) {
             Ok(Live(parts)) => {
                 for part in parts {
@@ -594,7 +594,7 @@ fn room_law_count(
     direct: bool,
 ) -> Option[u64] waits {
     let mut count = 0u64
-    for _ in 0u64 .. 12u64 {
+    for _ in 0 .. 12u64 {
         match wire_client.next(connection) {
             Ok(Live(parts)) => {
                 for part in parts {
@@ -622,7 +622,7 @@ fn room_law_count(
 fn room_law_reached_barrier(connection: wire_client.Conn, c: Clock) -> bool waits {
     let stream = store.StreamId(t: host.wall_ms(c), n: 1u64)
     wire_client.send_call(connection, stream, 0u64, 1u32, 2000u32, b"\x05\x00\x00\x00")
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         match wire_client.next(connection) {
             Ok(Batch(_, _, _, _, done, _)) => {
                 for answer in done {
@@ -743,7 +743,7 @@ fn waiter_set_not_installed_after_promotion(
     wire_client.send_frame(waiter, Set(0u32, Some(clone(after))))
     let mut empty = false
     let mut recorded = false
-    for _ in 0u64 .. 12u64 {
+    for _ in 0 .. 12u64 {
         match wire_client.next(observer) {
             Ok(Live(parts)) => {
                 for part in parts {
@@ -782,7 +782,7 @@ fn waiter_set_not_installed_after_promotion(
 fn room_law_bytes(len: u64, byte: u8) -> Bytes {
     let mut data: Bytes = list.with_capacity(len + 4u64)
     std.codec.put_u32(mut data, int.narrow(len))
-    for _ in 0u64 .. len {
+    for _ in 0 .. len {
         list.push(mut data, byte)
     }
     take data
@@ -968,7 +968,7 @@ fn room_law_churn_identity(trace_sink: Telemetry) -> Result[(), u64] {
         || !initial.snapshot {
         return Error(11u64)
     }
-    for i in 0u64 .. 300u64 {
+    for i in 0 .. 300u64 {
         let mut member = room_law_seed_desk(
             mut relay,
             rounds,
@@ -1009,7 +1009,7 @@ fn room_law_churn_identity(trace_sink: Telemetry) -> Result[(), u64] {
         room_law_disconnect(mut relay, rounds, inbox, mut member)
     }
     let mut members: List[RoomOwner] = list.with_capacity(6u64)
-    for i in 2u64 .. 8u64 {
+    for i in 2 .. 8u64 {
         let id = RoomSession(low: i, high: 0u64)
         let member = room_law_seed_desk(
             mut relay,
@@ -1142,7 +1142,7 @@ fn message_delivered_under_full_state_churn(trace_sink: Telemetry) -> Result[(),
         trace_sink,
     )
     let mut senders: List[RoomOwner] = list.with_capacity(8u64)
-    for i in 1u64 .. 9u64 {
+    for i in 1 .. 9u64 {
         let sender = room_law_seed_desk(
             mut relay,
             rounds,
@@ -1182,7 +1182,7 @@ fn message_delivered_under_full_state_churn(trace_sink: Telemetry) -> Result[(),
         return Error(5u64)
     }
     let state = room_law_bytes(8188u64, 0x31u8)
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         let who = senders[i].id
         let carrier = box
             .new(RoomCarrier(
@@ -1284,7 +1284,7 @@ fn roster_diffs_served_under_sustained_messages(trace_sink: Telemetry) -> Result
         trace_sink,
     )
     let mut senders: List[RoomOwner] = list.with_capacity(8u64)
-    for i in 1u64 .. 9u64 {
+    for i in 1 .. 9u64 {
         let sender = room_law_seed_desk(
             mut relay,
             rounds,
@@ -1301,7 +1301,7 @@ fn roster_diffs_served_under_sustained_messages(trace_sink: Telemetry) -> Result
         return Error(1u64)
     }
     let state = room_law_bytes(8188u64, 0x31u8)
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         let carrier = box
             .new(RoomCarrier(
             room_slot: 0u8,
@@ -1321,7 +1321,7 @@ fn roster_diffs_served_under_sustained_messages(trace_sink: Telemetry) -> Result
     let mut states = 0u64
     let mut delivered = 0u64
     let mut pending = 0u64
-    for flush in 0u64 .. 3u64 {
+    for flush in 0 .. 3u64 {
         if pending == 0u64 {
             let msg = box
                 .new(RoomMsgBlock(
@@ -1368,12 +1368,12 @@ fn room_decode_capacity_reports_loss(
     }
     let mut raw_value: Bytes = list.with_capacity(8192u64)
     std.codec.put_u32(mut raw_value, 2047u32)
-    for _ in 0u64 .. 2047u64 {
+    for _ in 0 .. 2047u64 {
         std.codec.put_u32(mut raw_value, 0u32)
     }
     wire_client.send_frame(sender, Set(0u32, Some(take raw_value)))
     let mut losses = 0u32
-    for _ in 0u64 .. 6u64 {
+    for _ in 0 .. 6u64 {
         match wire_client.next(sender) {
             Ok(Live(parts)) => {
                 for part in parts {
@@ -1457,7 +1457,7 @@ fn room_session_charge_covers_maximum_session(trace_sink: Telemetry) -> Result[(
                     RoomSession(low: 0u64, high: 0u64),
                     wire_port(channel.sender(to_owner)),
                 ))
-                for sub in 0u32 .. 8u32 {
+                for sub in 0 .. 8u32 {
                     let mut arg: Bytes = list.with_capacity(ROOM_ARGS_MAX)
                     list.fill(mut arg, ROOM_ARGS_MAX, 0x41u8)
                     let mut subject: Bytes = list.with_capacity(SUBJECT_MAX)
@@ -1556,7 +1556,7 @@ fn front_sessions_keep_credit_and_writes_with_their_exchange(
     let mut control_input = result.unwrap(front_service_input(network))
     let peer = std.net.localhost(8000u16)
     let mut callers: List[Task[Result[Bytes, NetError]]] = list.with_capacity(2u64)
-    for id in 1u64 .. 3u64 {
+    for id in 1 .. 3u64 {
         send_law_front_frame(
             mut control_input,
             Open(
@@ -1797,7 +1797,7 @@ fn front_group_routes_pipelined_http_and_upgrade(
         18446744073709551615u64,
         None,
     ))
-    for i in 0u64 .. 5u64 {
+    for i in 0 .. 5u64 {
         let opened = front_input(mut input, 4096u64)
         let (id, peer, take method, take uri, key) = match take opened {
             Some(
@@ -2155,7 +2155,7 @@ fn framed_law_frame(first: u8, payload: Bytes) -> Bytes {
     let mut frame: Bytes = list.with_capacity(6u64 + list.len(payload))
     list.push(mut frame, first)
     list.push(mut frame, (int.truncate(128u64 + list.len(payload)) : u8))
-    for _ in 0u64 .. 4u64 {
+    for _ in 0 .. 4u64 {
         list.push(mut frame, 0u8)
     }
     list.append(mut frame, payload)
@@ -2167,11 +2167,11 @@ fn framed_law_frame(first: u8, payload: Bytes) -> Bytes {
 fn framed_law_call(count: u8) -> Bytes {
     let mut item: Bytes = list.with_capacity(52u64)
     list.push(mut item, 1u8)
-    for _ in 0u64 .. 3u64 {
+    for _ in 0 .. 3u64 {
         list.push(mut item, 0u8)
     }
     list.push(mut item, count)
-    for _ in 0u64 .. 47u64 {
+    for _ in 0 .. 47u64 {
         list.push(mut item, 0u8)
     }
     take item
@@ -2254,7 +2254,7 @@ fn front_cut_follows_an_earlier_close(n: Net, c: Clock, tasks: Tasks) -> Result[
     let mut law = framed_law(n, c, tasks)
     // Every peer stays open to the end, so the Front sends nothing more for a closed session.
     let mut peers: List[(ReadHalf, WriteHalf)] = list.with_capacity(2u64)
-    for pass in 0u64 .. 2u64 {
+    for pass in 0 .. 2u64 {
         let (broken, take bad_source, take bad_sink) = framed_law_client(mut law, n)
         let mut bad_writer = take bad_sink
         let mut bad_reader = take bad_source
@@ -2366,7 +2366,7 @@ fn front_preflight_holds_calls_to_the_issued_grant(
     framed_law_send(mut law, ResumeAccept(1u64))
     let mut window: Bytes = list.with_capacity(44u64)
     list.push(mut window, 12u8)
-    for at in 1u64 .. 44u64 {
+    for at in 1 .. 44u64 {
         list.push(
             mut window,
             if at == 28u64 {
@@ -2397,7 +2397,7 @@ fn front_preflight_holds_calls_to_the_issued_grant(
 
 @test
 fn every_front_admission_source_blocks_idle(tasks: Tasks) -> Result[(), u64] waits {
-    for bits in 0u64 .. 8u64 {
+    for bits in 0 .. 8u64 {
         let (to, inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(1u64)
         let queued = (bits & 4u64) != 0u64
         if queued {

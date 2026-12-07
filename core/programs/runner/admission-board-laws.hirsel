@@ -6,11 +6,11 @@ const REPAIR_VALUE: u64 = 20000u64
 
 fn repair_board(mark: u8) -> List[SubRow] {
     let mut rows: List[SubRow] = list.new()
-    for k in 0u64 .. REPAIR_KEYS {
+    for k in 0 .. REPAIR_KEYS {
         let mut key: Bytes = list.new()
         std.codec.put_u64(mut key, k)
         let mut value: Bytes = list.new()
-        for _ in 0u64 .. REPAIR_VALUE {
+        for _ in 0 .. REPAIR_VALUE {
             list.push(mut value, mark)
         }
         list.push(mut rows, SubRow(sub: 1u32, key: take key, value: Some(take value)))
@@ -104,7 +104,7 @@ pub fn law_repair_coalesced(tasks: Tasks, c: Clock, r: Random) -> bool {
         }
     }
     let mut exact = map.len(image) == REPAIR_KEYS
-    for k in 0u64 .. REPAIR_KEYS {
+    for k in 0 .. REPAIR_KEYS {
         let mut key: Bytes = list.new()
         std.codec.put_u64(mut key, k)
         exact = exact

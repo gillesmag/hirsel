@@ -579,7 +579,7 @@ fn replay_tape(text: String) -> List[u64] {
     }
     // Each choice takes at least one byte. Reserve only space justified by the input.
     let mut tape: List[u64] = list.with_capacity(order.min(count, list.len(data) - at))
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let Some(index) = read_uleb(data, mut at) else {
             bad_replay(
                 if i == 0 {
@@ -625,7 +625,7 @@ pub fn replay[S: key, A](m: Model[S, A], b: Bounds, text: String) -> Replayed {
         Ok(None) => {},
     }
     let mut counts = witness_counts(m)
-    for i in 1u64 .. list.len(tape) {
+    for i in 1 .. list.len(tape) {
         let gathered = with_replay_state(
             m.init[initial],
             current,

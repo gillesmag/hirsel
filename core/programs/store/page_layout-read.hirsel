@@ -158,7 +158,7 @@ pub fn collection_entry(
 pub fn rank(root: Arc[Page], key: Bytes, inclusive: bool) -> u64 noalloc {
     if let Some(slot) = descend(root.image, key) {
         let mut prior = 0u64
-        for i in 0u64 .. slot {
+        for i in 0 .. slot {
             let (child_rows, _) = stored_totals(root.image, i)
             prior = int.saturating_add(prior, child_rows)
         }
@@ -187,7 +187,7 @@ pub fn leaf_at_rank(root: Arc[Page], ordinal: u64) -> Option[View[Arc[Page]]] in
     } else {
         root.rows - 1 - ordinal
     }
-    for i in 0u64 .. kids {
+    for i in 0 .. kids {
         let slot = if forward {
             i
         } else {

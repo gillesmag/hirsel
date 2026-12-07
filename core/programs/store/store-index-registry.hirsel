@@ -311,7 +311,7 @@ pub fn decode_catalog(raw: Bytes) -> Result[Catalog, types.Failure] {
     }
     let schema_count = take_le(raw, mut at, 2)?
     let mut schemas: List[catalog.ValueSchema] = list.new()
-    for _ in 0u64 .. schema_count {
+    for _ in 0 .. schema_count {
         let number: u16 = int.truncate(take_le(raw, mut at, 2)?)
         let fingerprint = take_le(raw, mut at, 8)?
         let schema = take_blob(raw, mut at)?
@@ -373,7 +373,7 @@ fn decode_index_record(raw: Bytes, mut at: u64) -> Result[IndexRecord, types.Fai
     }
     let mut payload_schemas: List[Bytes] = list.new()
     let payload_count = take_le(raw, mut at, 2)?
-    for _ in 0u64 .. payload_count {
+    for _ in 0 .. payload_count {
         list.push(mut payload_schemas, take_blob(raw, mut at)?)
     }
     let project_id = take_blob(raw, mut at)?
@@ -592,7 +592,7 @@ pub fn rebuild_cause(
             catalog.note_cause(mut out, "revision layout")
         } else {
             let mut from = 0u64
-            for i in 0u64 .. list.len(ends) {
+            for i in 0 .. list.len(ends) {
                 let end = ends[i]
                 if list.slice(old.revision, from, end) != list.slice(proposed.revision, from, end) {
                     catalog.note_cause(mut out, catalog.revision_part(i))
@@ -674,7 +674,7 @@ pub fn binding_at(bindings: IndexBindings, slot: u64) -> View[RegisteredIndex] i
 
 pub fn find_binding_index(bindings: IndexBindings, table_id: u32, index_id: u32) -> Option[u64] {
     let n = list.len(bindings.items)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let slot = n - 1 - i
         let binding = view bindings.items[slot]
         if binding.table == table_id && binding.index.id == index_id {
@@ -690,7 +690,7 @@ fn matches_record(index: RegisteredIndex, record: Catalog) -> bool {
 
 pub fn matching_binding_index(bindings: IndexBindings, record: Catalog) -> Option[u64] {
     let n = list.len(bindings.items)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let slot = n - 1 - i
         let binding = view bindings.items[slot]
         if binding.table == record.owner && matches_record(binding.index, record) {
@@ -707,7 +707,7 @@ pub fn binding_for_schema(
     record: Catalog,
 ) -> Option[View[RegisteredIndex]] in bindings {
     let n = list.len(bindings.items)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let binding = view bindings.items[n - 1 - i]
         let held = view binding.index
         if binding.table == table_id && held.schema == schema && matches_record(held, record) {
@@ -906,7 +906,7 @@ pub fn drift_rows(owner: IndexOwner) -> View[List[DriftRep]] in owner {
 }
 
 fn drift_slot(owner: IndexOwner, table: u32, id: u32) -> Option[u64] {
-    for at in 0u64 .. list.len(owner.drift) {
+    for at in 0 .. list.len(owner.drift) {
         if owner.drift[at].table == table && owner.drift[at].id == id {
             return Some(at)
         }

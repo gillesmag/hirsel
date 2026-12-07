@@ -192,7 +192,7 @@ fn ranks_match_iteration(m: omap.OMap[u64, u64], max_rank: u64) -> bool {
 fn nth_matches_ordered_iteration() -> bool {
     let size = 200u64
     let mut keys: List[u64] = list.with_capacity(size)
-    for i in 0u64 .. size {
+    for i in 0 .. size {
         list.push(mut keys, 2 * i)
     }
     let mut state = 2975u64
@@ -874,7 +874,7 @@ fn shared_byte_versions() -> bool {
         if !byte_equal(m, xs) {
             return false
         }
-        for i in 0u64 .. list.len(held) {
+        for i in 0 .. list.len(held) {
             if !byte_equal(held[i], models[i]) {
                 return false
             }

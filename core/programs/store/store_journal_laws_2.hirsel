@@ -13,7 +13,7 @@ fn journal_test_fork_preparation(
         result.unwrap(bind_settings(Memory, 1074790400u64, default_settings())),
     )
     let slots = list.capacity(pages.holder_heads(mem.holders))
-    for id in 1u64 .. slots {
+    for id in 1 .. slots {
         let saved = snapshot(mem)
         let name = failure_result_from_rep(types.capacity(manifest.disk_path("branch-", id, "")))?
         let _ = fork(mut mem, name, saved)?
@@ -689,7 +689,7 @@ fn journal_poison_write(
 
 // A Barrier-only group: the journal wakes, finds no frame, answers Written.
 fn journal_frameless_wakes(db: Db, wakes: u64) -> Result[(), Error] waits {
-    for _ in 0u64 .. wakes {
+    for _ in 0 .. wakes {
         if let Some(disk) = db.disk {
             result.unwrap(journal_send_barrier(disk))
         }

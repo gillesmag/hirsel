@@ -92,7 +92,7 @@ fn counters_take_consecutive_blocks() -> bool {
 }
 
 fn bytes_at(out: Inline[u8, 240], at: u64, want: Bytes) -> bool {
-    for i in 0u64 .. list.len(want) {
+    for i in 0 .. list.len(want) {
         if out[at + i] != want[i] {
             return false
         }

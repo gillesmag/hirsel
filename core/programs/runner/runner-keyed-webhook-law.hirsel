@@ -116,7 +116,7 @@ fn webhook_law_refusing_claim(
     }
     let _ = channel.try_send(grant.seen, ClaimStepping)
     let mut sum = list.len(request.body)
-    for i in 0u64 .. 8192u64 {
+    for i in 0 .. 8192u64 {
         sum += i
     }
     let _ = channel.try_send(grant.seen, ClaimFinished(sum))

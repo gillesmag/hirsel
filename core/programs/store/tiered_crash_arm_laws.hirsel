@@ -76,7 +76,7 @@ fn crash_arm_check(
             db,
             Branch(store: db.store, id: pages.holder_heads(db.holders)[slot].id),
         )?
-        for key in 0u64 .. row_count {
+        for key in 0 .. row_count {
             if get(read_handle, s, rows, key)? != Some(compact_value_of(key, 0, width)) {
                 fail("§13.6 crash: every branch reads every row")
             }
@@ -509,7 +509,7 @@ fn residency_history_walk(
         mut receipt,
     )?
     let mut previous = 0u64
-    for i in 0u64 .. retained {
+    for i in 0 .. retained {
         let row = residency_wire_ref(entry, 213 + 32 * i, true)
         if row.seq <= previous || row.seq >= selected.seq || i == 0 && row.seq != floor {
             fail("retained checkpoint order or floor disagrees with HEAD")
@@ -720,7 +720,7 @@ fn residency_check_recovered_sequence(
     } else {
         20u64
     }
-    for _ in 0u64 .. expected_rows {
+    for _ in 0 .. expected_rows {
         if next(r, mut indexed)? == None {
             fail("sequence crash lost an index row")
         }
@@ -1066,7 +1066,7 @@ fn tiered_residency_object_crash(
             for at in cuts {
                 let expected = view trace.requests[at]
                 let mut nth = 1u64
-                for i in 0u64 .. at {
+                for i in 0 .. at {
                     let preceding = view trace.requests[i]
                     if preceding.method == expected.method && preceding.key == expected.key {
                         nth += 1

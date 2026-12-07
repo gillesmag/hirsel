@@ -1290,7 +1290,7 @@ fn place_wedge_vote(take voter: PlaceWedgeVoter) -> () waits {
 
 fn place_wedge_events(take to: Sender[LifeEvent]) -> () waits {
     let _ = channel.send(to, StopRequested(RequestedStop))
-    for _ in 0u64 .. 12u64 {
+    for _ in 0 .. 12u64 {
         let _ = channel.send(to, HeadIdle(false))
     }
 }

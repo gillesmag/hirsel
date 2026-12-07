@@ -516,7 +516,7 @@ type Pair {
 fn aborted_candidate_never_receives_a_serving_route(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // A candidate can hold the prepared digest while its Store evidence names the wrong
     // identity or allowance. Neither acknowledgement may leave the catalog in that case.
-    for mismatch in 0u64 .. 3u64 {
+    for mismatch in 0 .. 3u64 {
         let (setup, _, go) = cut_case(c, rnd)
         let mut trial = take setup
         pump(mut trial, take go)

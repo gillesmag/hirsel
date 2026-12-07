@@ -129,7 +129,7 @@ pub fn stream_register_decode_reuse(
         )?
     }
     let mut cursor = format.REG_FIXED_BYTES
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         let state = p[cursor + 48]
         if state > 1 {
             return Error(format.disk_fault("reg", 72, Malformed))
@@ -224,7 +224,7 @@ pub fn stream_batch_head(
     )?
     let mut cursor = 16u64
     let mut slice_at = byte_len
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let store = types.StoreKey(
             hi: format.read_le(p, cursor, 8),
             lo: format.read_le(p, cursor + 8, 8),
@@ -267,7 +267,7 @@ pub fn stream_batch_check(
         return Error(format.disk_fault(key, 72, Malformed))
     }
     let mut body_end = found.byte_len
-    for i in 0u64 .. list.len(found.rows) {
+    for i in 0 .. list.len(found.rows) {
         body_end = found.rows[i].offset + found.rows[i].len
     }
     if list.len(raw) < body_end + 16 + format.STREAM_FOOTER_BYTES {
@@ -999,7 +999,7 @@ fn remember_roots(
     if roots.catalog.stamp != 0 {
         map.insert(mut owners, HolderSource(kind, owner, 2), roots.catalog.stamp)
     }
-    for slot in 0u64 .. list.len(roots.keyed) {
+    for slot in 0 .. list.len(roots.keyed) {
         let stamp = roots.keyed[slot].stamp
         if stamp != 0 {
             map.insert(mut owners, HolderSource(kind, owner, int.narrow(3 + slot)), stamp)
@@ -1012,7 +1012,7 @@ pub fn located_owners(manifest: PageManifest) -> Map[IncomingEdge, u64] {
     for tip in manifest.branches {
         remember_roots(mut owners, 0, int.widen(tip.id), tip.roots)
     }
-    for serial in 0u64 .. list.len(manifest.pins) {
+    for serial in 0 .. list.len(manifest.pins) {
         remember_roots(mut owners, 1, serial, manifest.pins[serial].roots)
     }
     take owners
@@ -1343,7 +1343,7 @@ pub fn stream_xindex_decode(
     let mut cursor = 36u64
     let mut x_entries: List[format.XIndexEntry] = list.new()
     types.capacity(list.try_reserve(mut x_entries, entry_count))?
-    for _ in 0u64 .. entry_count {
+    for _ in 0 .. entry_count {
         if size - cursor < 28 {
             return Error(format.disk_fault(key, 72, Malformed))
         }
@@ -1359,7 +1359,7 @@ pub fn stream_xindex_decode(
         }
         let mut batches: List[(u64, u64)] = list.new()
         types.capacity(list.try_reserve(mut batches, bc))?
-        for _ in 0u64 .. bc {
+        for _ in 0 .. bc {
             let bi = format.read_le(p, cursor, 8)
             let bs = format.read_le(p, cursor + 8, 8)
             cursor += 16
@@ -1374,7 +1374,7 @@ pub fn stream_xindex_decode(
     cursor += 4
     let mut pins: List[format.StreamPin] = list.new()
     types.capacity(list.try_reserve(mut pins, pin_count))?
-    for _ in 0u64 .. pin_count {
+    for _ in 0 .. pin_count {
         if size - cursor < 36 {
             return Error(format.disk_fault(key, 72, Malformed))
         }

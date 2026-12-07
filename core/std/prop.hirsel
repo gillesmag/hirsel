@@ -442,7 +442,7 @@ pub fn list_of[T](take g: Gen[T], min: u64, max: u64) -> Gen[List[T]] {
             let mut values: List[T] = list.new()
             let mut text = string.new()
             show_open(s, mut text, "[")
-            for i in 0u64 .. max {
+            for i in 0 .. max {
                 let element = span(
                     mut s,
                     1,
@@ -811,7 +811,7 @@ fn parse_token(text: String, max_choices: u64) -> Replay {
         bad_token()
     }
     let mut values: List[u64] = list.with_capacity(count)
-    for _ in 0u64 .. count {
+    for _ in 0 .. count {
         match read_uleb(data, mut at) {
             Some(n) => list.push(mut values, n),
             None => bad_token(),
@@ -1034,7 +1034,7 @@ fn smaller(a: List[Choice], b: List[Choice]) -> bool noalloc {
     if len_a != len_b {
         return len_a < len_b
     }
-    for i in 0u64 .. len_a {
+    for i in 0 .. len_a {
         if a[i].value != b[i].value {
             return a[i].value < b[i].value
         }
@@ -1045,7 +1045,7 @@ fn smaller(a: List[Choice], b: List[Choice]) -> bool noalloc {
 fn cut_span(mut scan: Cursor, spans: List[Span]) -> Option[Edit] noalloc {
     let mut best: Option[u64] = None
     let mut width: u64 = 0
-    for i in 0u64 .. list.len(spans) {
+    for i in 0 .. list.len(spans) {
         let size = spans[i].end - spans[i].start
         if size > width && (size < scan.span_width || (size == scan.span_width && i >= scan.left)) {
             best = Some(i)
@@ -1202,7 +1202,7 @@ fn next_number(mut scan: Cursor, value: u64) -> Option[u64] noalloc {
 
 fn group_start(tape: List[Choice], i: u64) -> bool noalloc {
     let value = tape[i].value
-    for j in 0u64 .. i {
+    for j in 0 .. i {
         if tape[j].value == value {
             return false
         }
@@ -1260,7 +1260,7 @@ fn transfer_pair(mut scan: Cursor, tape: List[Choice]) -> Option[Edit] noalloc {
 fn span_order(a: Span, b: Span, tape: List[Choice]) -> Order noalloc {
     let na = a.end - a.start
     let nb = b.end - b.start
-    for i in 0u64 .. order.min(na, nb) {
+    for i in 0 .. order.min(na, nb) {
         let va = tape[a.start + i].value
         let vb = tape[b.start + i].value
         if va != vb {
@@ -1276,7 +1276,7 @@ fn same_siblings(a: Span, b: Span) -> bool noalloc {
 
 fn first_sibling(spans: List[Span], at: u64) -> bool noalloc {
     let selected = spans[at]
-    for i in 0u64 .. at {
+    for i in 0 .. at {
         if same_siblings(spans[i], selected) {
             return false
         }
@@ -1356,7 +1356,7 @@ fn push_sorted_siblings(mut out: List[u64], best: Counterexample, first: u64) {
         },
     )
     let mut from: u64 = 0
-    for i in 0u64 .. list.len(siblings) {
+    for i in 0 .. list.len(siblings) {
         let old = best.spans[siblings[i]]
         let item = best.spans[sorted[i]]
         push_values(mut out, best.tape, from, old.start)
@@ -1382,7 +1382,7 @@ fn apply_edit(best: Counterexample, edit: Edit) -> List[u64] {
         },
         SortSiblings(at) => push_sorted_siblings(mut out, best, at),
         _ => {
-            for i in 0u64 .. n {
+            for i in 0 .. n {
                 list.push(mut out, edit_value(edit, tape, i))
             }
         },
@@ -1663,7 +1663,7 @@ pub fn all[T](c: Config, g: Gen[T], law: own fn(T) -> Result[(), String]) -> All
     let mut prefix: Option[List[u64]] = Some(list.new())
     let mut run: u64 = 0
     let mut discarded: u64 = 0
-    for index in 0u64 .. c.cases {
+    for index in 0 .. c.cases {
         match enumerate_trial(c, g, index, prefix) {
             WordAt(at) => return Unbounded(at),
             TrialTruncated => return Truncated(run, discarded),
@@ -2059,7 +2059,7 @@ fn consumed(s: Source, values: List[u64]) -> bool noalloc {
     if s.overrun || s.invalid || list.len(s.tape) != list.len(values) {
         return false
     }
-    for i in 0u64 .. list.len(s.tape) {
+    for i in 0 .. list.len(s.tape) {
         if s.tape[i].value != values[i] {
             return false
         }

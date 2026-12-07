@@ -55,7 +55,7 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
     let slow = failed_read_owner(mut joined, mut rounds, 1u64)
     let fast = failed_read_owner(mut joined, mut rounds, 2u64)
     let mut waiting: List[Replies] = list.new()
-    for who in 1u64 .. 3u64 {
+    for who in 1 .. 3u64 {
         let first = event_law_at_base(
             mut topics,
             mut board,
@@ -79,7 +79,7 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
     if list.len(owe_completes(owe_content_view(repeated))) != 1u64 {
         return Error("duplicate topic admission")
     }
-    for i in 0u64 .. 2u64 {
+    for i in 0 .. 2u64 {
         let base = store.main_commit_version(db)
         let mut owes = owes_new()
         let exact = apply_event_audience(
@@ -118,7 +118,7 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
             if !prefix.exact {
                 return Error("slow prefix")
             }
-            for _ in 0u64 .. 8u64 {
+            for _ in 0 .. 8u64 {
                 result.unwrap(port_try(slow.to, wire_event(CreditWake)))
             }
             keep_row(
@@ -131,13 +131,13 @@ fn event_slow_owner(clock: Clock, random: Random) -> Result[(), String] waits {
         }
     }
     let at = store.main_commit_version(db)
-    for _ in 0u64 .. 3u64 {
+    for _ in 0 .. 3u64 {
         settle(mut board.subs, mut joined, mut waiting, list.new(), at)
     }
     if !gap_waiting(joined[0u64]) || list.len(waiting) != 1u64 {
         return Error("gap or outcome lost while full")
     }
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         if let Ok(WireEvent(e: CreditWake)) = channel.try_receive(slow.from) {} else {
             return Error("slow FIFO")
         }

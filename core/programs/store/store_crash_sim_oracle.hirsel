@@ -277,7 +277,7 @@ fn csim_rollback_allowed(ev: CsimEvidence, found: u64, floor: u64, open_seen: u6
             _ => (w.receipt.landed < w.receipt.at, csim_synced(ev, w.receipt)),
         }
         if at_rest_or_synced && (older || found + ev.group + 1 >= w.worlds) {
-            for i in 0u64 .. list.len(ev.seen) {
+            for i in 0 .. list.len(ev.seen) {
                 let r = ev.seen[i]
                 if csim_damaged_read(r)
                     && r.node == w.receipt.node

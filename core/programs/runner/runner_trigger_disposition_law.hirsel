@@ -267,7 +267,7 @@ fn disposition_verify(
     let r = result.unwrap(store.reader(db))
     let names = disposition_names()
     let mut expected: Map[triggers.Id, ()] = map.new()
-    for i in 0u64 .. list.len(ids) {
+    for i in 0 .. list.len(ids) {
         let name = view names[i]
         let id = ids[i]
         let value = result.unwrap(store.get(r, snap, h.effects, name))
@@ -368,7 +368,7 @@ fn disposition_matrix(kind: DispositionKind, emitting: bool, tasks: Tasks, rando
     let names = disposition_names()
     let mut runs: List[triggers.Id] = list.new()
     let mut alarms: List[triggers.Id] = list.new()
-    for i in 0u64 .. list.len(armed.value) {
+    for i in 0 .. list.len(armed.value) {
         let id = armed.value[i]
         let name = view names[i]
         let run = if periodic(kind) {

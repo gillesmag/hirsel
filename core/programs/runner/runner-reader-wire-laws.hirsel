@@ -161,7 +161,7 @@ fn test_reader_omission_fences_cached_content(
     }
     // The reader has no connected hold carrier or hint here. Hold its old base in
     // memory, cut at the same branch version, then hit the warmed query again.
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         let cut = result.unwrap(store.checkpoint(mut db))
         result.unwrap(store.durable(mut db, cut))
     }

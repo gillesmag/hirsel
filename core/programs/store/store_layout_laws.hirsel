@@ -39,7 +39,7 @@ fn overrun_probe(
         None,
         keep,
         scoped fn(mut tx: Tx) -> Result[(), Error] {
-            for k in 1u64 .. rows {
+            for k in 1 .. rows {
                 put(mut tx, t, k, k)?
             }
             let _ = rollback_writes_on_overrun(

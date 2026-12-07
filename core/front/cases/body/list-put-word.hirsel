@@ -10,7 +10,7 @@
 // catches an endian/width error even if word_le has the same error.
 fn bytes_match(b: Bytes, at: u64) -> bool {
     let mut ok = true
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         ok = ok && b[at + i] == int.truncate(i + 1)
     }
     ok && list.word_le(b, at) == 0x0807060504030201u64

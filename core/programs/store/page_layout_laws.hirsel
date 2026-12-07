@@ -356,7 +356,7 @@ fn malformed_slots_holds() -> bool {
     list.set_word_le(mut alias, 57, 31u16)
     list.set_word_le(mut dangling, 57, 55u16)
     list.set_word_le(mut wide, 31, 4090u16)
-    for n in 0u64 .. list.len(good) {
+    for n in 0 .. list.len(good) {
         if !malformed(list.slice(good, 0, n), Collection) {
             return false
         }
@@ -420,7 +420,7 @@ fn sealed_branch(suffix: Bytes, stamp: u64) -> Bytes {
 // local outcomes AP3 names, without a trap; only a collection map may report
 // UnsupportedPage.
 fn decodes_locally(raw: Bytes, domain: page_layout.Domain, flip: u8) -> bool {
-    for i in 0u64 .. list.len(raw) {
+    for i in 0 .. list.len(raw) {
         let mut edited: Bytes = clone(raw)
         edited[i] = edited[i] ^ flip
         match page_layout.decode(take edited, domain) {
@@ -607,7 +607,7 @@ fn matches_model(image: page_layout.Image, rows: List[(u64, u64)]) -> bool {
     if page_layout.count(image) != n || page_layout.stamp(image) != 17 {
         return false
     }
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let pair = rows[i]
         let key = model_key(pair.0)
         if page_layout.search(image, key) != (i, true)
@@ -751,7 +751,7 @@ fn long_key(byte: u8, common: bool) -> Bytes {
 
 fn bulk_rows(n: u64, common: bool) -> List[page_layout.Row] {
     let mut rows: List[page_layout.Row] = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let mut value: Bytes = list.with_capacity(1024)
         list.fill(mut value, 1024, 255)
         list.push(

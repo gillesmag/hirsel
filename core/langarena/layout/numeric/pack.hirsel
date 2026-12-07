@@ -10,15 +10,15 @@ fn fixed(seed: u64) -> u64 {
     let mut values: Inline[u64, 64] = [0u64; 64]
     let mut indices: Inline[u64, 64] = [0u64; 64]
     let mut stencil: Inline[u64, 64] = [0u64; 64]
-    for i in 0u64 .. 64u64 {
+    for i in 0 .. 64u64 {
         values[i] = (i * 37 + seed) % 1000;
         indices[i] = (i * 17 + 3) % 64
     }
-    for i in 0u64 .. 64u64 {
+    for i in 0 .. 64u64 {
         stencil[i] = values[(i + 63) % 64] + values[i] + values[(i + 1) % 64]
     }
     let mut total: u64 = 0
-    for i in 0u64 .. 64u64 {
+    for i in 0 .. 64u64 {
         total += stencil[indices[i]]
     }
     total

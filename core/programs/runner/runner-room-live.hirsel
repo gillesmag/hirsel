@@ -105,7 +105,7 @@ fn room_part_start(
             result.unwrap(std.codec.encode(codec, mut out, reason))
         },
     }
-    for i in 0u64 .. 16u64 {
+    for i in 0 .. 16u64 {
         list.push(mut out, incarnation[i])
     }
     std.codec.put_u64(mut out, revision)
@@ -130,7 +130,7 @@ fn room_live_full(mut buffer: RoomLiveBuffer, part: RoomPartIdentity, reason: Ro
         part,
         scoped fn(mut data: Bytes) {
             room_part_start(mut data, part.sub, Waiting(reason), [0u8; 16], 0u64, false)
-            for _ in 0u64 .. 4u64 {
+            for _ in 0 .. 4u64 {
                 std.codec.put_u32(mut data, 0u32)
             }
             room_part_end(mut data, 0u32, 0u32)
@@ -147,7 +147,7 @@ fn room_live_frame(mut buffer: RoomLiveBuffer) {
     } else {
         10u64
     }
-    for _ in 0u64 .. header {
+    for _ in 0 .. header {
         list.push(mut buffer.data, 0u8)
     }
     list.copy_within(mut buffer.data, 0u64, header, size)

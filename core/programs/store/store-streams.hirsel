@@ -130,7 +130,7 @@ fn reclaim_front(
         false,
         txn.stream_prefix_end(caller_prefix),
     ))?
-    for reclaimed in 0u64 .. 3u64 {
+    for reclaimed in 0 .. 3u64 {
         let Some((take key, _)) = failure_result_from_rep(catalog.next_page_range(mut rows))? else {
             break
         }
@@ -170,7 +170,7 @@ pub fn reclaim_streams(mut db: Db, caller: Caller) -> Result[u64, Error] waits {
         txn.stream_prefix_end(caller_prefix),
     ))?
     let mut deletes: List[Bytes] = list.with_capacity(metadata.count)
-    for _ in 0u64 .. metadata.count {
+    for _ in 0 .. metadata.count {
         let (
             take key,
             _,
@@ -230,7 +230,7 @@ pub fn reclaim_startup_streams(
     current: scoped[view] fn(Caller) -> bool,
 ) -> Result[Option[AnonymousCursor], Error] waits {
     let mut next_key = failure_result_from_rep(types.copied(cursor.key))?
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         let caller = {
             let mut rows = failure_result_from_rep(pages.open_page_range(
                 pages.holder_heads(db.holders)[0].roots.streams,
@@ -301,7 +301,7 @@ pub fn sweep_streams(
     let mut after: Option[txn.StreamSweepCursor] = None
     let mut edits: List[txn.StreamSweepEdit] = list.new()
     let mut deletes: List[Bytes] = list.new()
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         let Some((take key, _)) = failure_result_from_rep(catalog.next_page_range(mut rows))? else {
             after = None;
             break
@@ -578,7 +578,7 @@ pub fn release_stream_admit(mut db: Db, name: StreamKey, p: u64) -> Result[(), E
 /// The digest's 32 bytes, as a streams value stores them.
 pub fn request_digest_bytes(d: RequestDigest) -> Bytes {
     let mut out: Bytes = list.with_capacity(32u64)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.push(mut out, d.b[i])
     }
     take out

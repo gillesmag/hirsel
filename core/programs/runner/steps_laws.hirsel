@@ -818,7 +818,7 @@ pub fn journal_law_steps_revision(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let mut law = law_open(d, c, r, tasks)
     let id = law_enroll(mut law, 5u64)
     let first = law_attempt(mut law, id, string.as_bytes("r1"))
-    for index in 0u64 .. 4u64 {
+    for index in 0 .. 4u64 {
         let _ = law_transaction(mut law, first, index, code.describe(law_bump), 1u64)
     }
     let mut reopened = law_reopen(take law)

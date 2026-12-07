@@ -497,12 +497,12 @@ fn valid_asset_manifest(m: operator.AssetManifest) -> Option[String] {
     if list.len(m.roots) == 0u64 {
         return Some("asset manifest declares no target directories")
     }
-    for i in 0u64 .. list.len(m.roots) {
+    for i in 0 .. list.len(m.roots) {
         let r = view m.roots[i]
         if !asset_plain_path(r) {
             return Some("asset target directory `\(r)` is not a plain relative path")
         }
-        for j in 0u64 .. i {
+        for j in 0 .. i {
             let prior = view m.roots[j]
             if prior == r || asset_under_root(r, prior) || asset_under_root(prior, r) {
                 return Some("duplicate or overlapping asset target directory `\(r)`")
@@ -511,7 +511,7 @@ fn valid_asset_manifest(m: operator.AssetManifest) -> Option[String] {
     }
     let empty = sha256.hash(list.new())
     let mut paths: Map[Bytes, ()] = map.new()
-    for i in 0u64 .. list.len(m.files) {
+    for i in 0 .. list.len(m.files) {
         let f = view m.files[i]
         if !asset_plain_path(f.path) {
             return Some("asset file `\(f.path)` is not a plain relative path")
@@ -530,7 +530,7 @@ fn valid_asset_manifest(m: operator.AssetManifest) -> Option[String] {
             return Some("asset file `\(f.path)` digest must be 32 bytes")
         }
         if f.len == 0u64 {
-            for k in 0u64 .. 32u64 {
+            for k in 0 .. 32u64 {
                 if f.digest[k] != empty[k] {
                     return Some("empty asset file `\(f.path)` has wrong digest")
                 }

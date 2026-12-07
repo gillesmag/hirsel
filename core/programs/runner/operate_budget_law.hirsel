@@ -122,7 +122,7 @@ fn bucket_budget_config(
 
 fn budget_adopt_auth() -> store.ClaimAuth {
     let mut attempt: Bytes = list.with_capacity(16u64)
-    for i in 0u64 .. 16u64 {
+    for i in 0 .. 16u64 {
         list.push(mut attempt, int.narrow(i + 1u64))
     }
     store.ClaimAuth(expect: None, expect_progress: None, attempt: take attempt, class: Adopt)
@@ -400,7 +400,7 @@ fn seed_budget_bucket(
         n_place: 262144u64,
         prepared: list.new(),
     )
-    for activation in 1u64 .. 4u64 {
+    for activation in 1 .. 4u64 {
         let declaration = result.unwrap(store.declare(db, Migrate))
         let mut staged = result.unwrap(store.finish_migration(db, take declaration))
         result.unwrap(store.stage_activation(mut staged, activation, None, raw, codec, record))

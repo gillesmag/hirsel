@@ -76,7 +76,7 @@ fn crash_after_each_ack(tasks: Tasks) -> Result[(), store.Error] waits {
             if bounds.first != 0 || bounds.next != list.len(parents) {
                 fail("private append changed parent bounds")
             }
-            for seq in 0u64 .. list.len(parents) {
+            for seq in 0 .. list.len(parents) {
                 if store.log_get(reader, snap, h.parent, seq)? != Some(clone(parents[seq])) {
                     fail("private append changed parent bytes")
                 }

@@ -854,7 +854,7 @@ fn app_http_service_stream_follows_both_admissions(
     svc_expect(n, c, addr, "/drop-member", "guest", 200u16, b"")
     http_switch_stream(c, mut reading, mut seen, None, 5000u64)
     let mut chunks = 0u64
-    for at in 0u64 .. list.len(seen.sent) {
+    for at in 0 .. list.len(seen.sent) {
         if seen.sent[at] == 90u8 {
             chunks += 1u64
         }
@@ -1554,7 +1554,7 @@ fn svc_cut_law(
         }
         successor = svc_cut_next(c, reports, "across the cut").instance
     }
-    for _ in 0u64 .. 3u64 {
+    for _ in 0 .. 3u64 {
         if svc_cut_next(c, reports, "after the cut").instance != successor {
             fail("the old worker ran after the successor's started")
         }

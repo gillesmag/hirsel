@@ -156,7 +156,7 @@ fn draft_tiered_index_chunk(
     let mut step_rows: List[
         transfer.StepOp,
     ] = list.with_capacity(pages.data_row_count(operations.rows))
-    for slot in 0u64 .. pages.data_row_count(operations.rows) {
+    for slot in 0 .. pages.data_row_count(operations.rows) {
         let op = pager.ordered_row(operations.rows, order, slot)
         let prior = match write_plan.deltas[slot] {
             Some(TieredPrior(w)) => w,

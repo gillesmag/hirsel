@@ -528,7 +528,7 @@ fn hex_bytes(text: Bytes) -> Bytes {
 @test
 fn place_request_vectors() -> Result[(), ()] {
     let mut key: Bytes = list.with_capacity(32u64)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.push(mut key, int.narrow(i))
     }
     let node = 0x0102030405060708u64

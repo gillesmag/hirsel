@@ -74,7 +74,7 @@ fn sizing_root_margin_and_surplus() -> Result[(), ()] {
         fail("quota rounding must fit at the representable boundary")
     }
     let shards = [4u64, 4u64, 3u64]
-    for i in 0u64 .. 3u64 {
+    for i in 0 .. 3u64 {
         if result.unwrap(size_owner_quota(11u64, 3u64, i)) != shards[i] {
             fail("owner subdivision must assign the remainder in canonical order")
         }
@@ -941,7 +941,7 @@ fn sizing_room_stack(
     }
     let (ready, sibling_ready): (Sender[()], Receiver[()]) = channel.new(2u64)
     let mut running_siblings: List[(Sender[()], Task[()])] = list.new()
-    for i in 0u64 .. list.len(siblings) {
+    for i in 0 .. list.len(siblings) {
         let grant = report.root.charges[i + 1u64].grant
         let (release, stopped): (Sender[()], Receiver[()]) = channel.new(1u64)
         let child = task.spawn(
@@ -979,7 +979,7 @@ fn sizing_room_stack(
         Bytes,
     ] = room_local.join(take handle, r, clone(keys[0u64]), local_law_arg(1u32), None) ?=> |_| 14u64
     let mut parts: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
-    for _ in 0u64 .. 12u64 {
+    for _ in 0 .. 12u64 {
         if room_local.member(member).you != None {
             break
         }

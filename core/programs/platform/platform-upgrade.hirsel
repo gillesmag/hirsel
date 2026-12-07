@@ -22,7 +22,7 @@ fn upgrade_fates(raw: Bytes) -> Option[places.Fates] {
         return None
     }
     let mut entries: List[places.EntryFate] = list.with_capacity(count)
-    for _ in 0u64 .. count {
+    for _ in 0 .. count {
         let path = place_field(raw, mut at)?
         if at >= list.len(raw) {
             return None

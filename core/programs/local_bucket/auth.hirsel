@@ -50,7 +50,7 @@ fn parse_sigv4_credential(auth: String) -> Option[(String, String, String)] {
 }
 
 fn find_principal(principals: List[Principal], access_key: String) -> Option[u64] {
-    for i in 0u64 .. list.len(principals) {
+    for i in 0 .. list.len(principals) {
         if principals[i].access_key_id == access_key {
             return Some(i)
         }

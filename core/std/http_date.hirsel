@@ -24,7 +24,7 @@ fn matches(data: Bytes, at: u64, text: Bytes) -> bool noalloc {
     if at > list.len(data) || list.len(data) - at < list.len(text) {
         return false
     }
-    for i in 0u64 .. list.len(text) {
+    for i in 0 .. list.len(text) {
         if data[at + i] != text[i] {
             return false
         }

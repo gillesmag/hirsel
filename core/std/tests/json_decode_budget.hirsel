@@ -46,7 +46,7 @@ fn quoted_growth_boundaries() -> bool {
     for n in sizes {
         let mut words: List[u16] = list.new()
         let mut entries: Map[String, Bytes] = map.new()
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             list.push(mut words, int.truncate(i))
             let mut k = string.from("é\n😀\\\"/")
             string.push_u64(mut k, i)

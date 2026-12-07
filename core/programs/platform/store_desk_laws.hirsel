@@ -52,7 +52,7 @@ fn desk_law_store(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[Dir, stor
         None,
         (items, single, history),
         fn(mut tx, env) -> Result[(), store.Error] {
-            for k in 0u64 .. 40u64 {
+            for k in 0 .. 40u64 {
                 store.put(mut tx, env.0, k, k * 7u64)?
             }
             store.cell_set(mut tx, env.1, 9u64)?
@@ -247,7 +247,7 @@ fn stats_prints_persisted_scrub_round(
         None,
         items,
         fn(mut tx, t) -> Result[(), store.Error] {
-            for k in 0u64 .. 20u64 {
+            for k in 0 .. 20u64 {
                 store.put(mut tx, t, k, k * 3u64)?
             }
             Ok(())
@@ -342,7 +342,7 @@ fn desk_law_tiered_store(
         None,
         items,
         fn(mut tx, t) -> Result[(), store.Error] {
-            for k in 0u64 .. 40u64 {
+            for k in 0 .. 40u64 {
                 store.put(mut tx, t, k, k * 7u64)?
             }
             Ok(())
@@ -492,7 +492,7 @@ fn desk_least_share_funds_the_account(
     )?
     let items = store.finish(mut schema, take created)?
     let _ = store.seal(mut db, take schema)?
-    for batch in 0u64 .. 4u64 {
+    for batch in 0 .. 4u64 {
         let wrote = store.run(
             mut db,
             None,
@@ -500,7 +500,7 @@ fn desk_least_share_funds_the_account(
             fn(mut tx, env) -> Result[(), store.Error] {
                 for k in env.1 * 500u64 .. env.1 * 500u64 + 500u64 {
                     let mut value: Bytes = list.with_capacity(1024)
-                    for _ in 0u64 .. 1024u64 {
+                    for _ in 0 .. 1024u64 {
                         list.push(mut value, 7u8)
                     }
                     store.put(mut tx, env.0, k, value)?
@@ -1513,7 +1513,7 @@ fn place_desk_diff_plans_agree(
         fail("L-D4: forced merge forward failed")
     }
     let mut fwd_changes_body: List[String] = list.new()
-    for i in 1u64 .. list.len(fwd_changes) {
+    for i in 1 .. list.len(fwd_changes) {
         list.push(mut fwd_changes_body, clone(fwd_changes[i]))
     }
     if desk_law_lines(fwd_changes_body) != desk_law_lines(fwd_merge) {
@@ -1579,7 +1579,7 @@ fn place_desk_diff_plans_agree(
         fail("L-D4: forced merge reversed failed")
     }
     let mut rev_changes_body: List[String] = list.new()
-    for i in 1u64 .. list.len(rev_changes) {
+    for i in 1 .. list.len(rev_changes) {
         list.push(mut rev_changes_body, clone(rev_changes[i]))
     }
     if desk_law_lines(rev_changes_body) != desk_law_lines(rev_merge) {
@@ -1737,7 +1737,7 @@ fn place_desk_refusals_read_no_rows(
         (DeskTarget(At(77u32, tip.at), 77u32), "hirsel store: refused: NoData\n", "NoData(branch)"),
     ]
     for (sel, expected_prefix, label) in cases {
-        for which in 0u64 .. 4u64 {
+        for which in 0 .. 4u64 {
             let mut printed: List[String] = list.new()
             let mut errs: List[String] = list.new()
             let out = scoped fn(line: String) -> Result[(), Exit] {

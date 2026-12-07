@@ -178,7 +178,7 @@ fn beat_once(mut i: Incumbent) -> bool waits {
 }
 
 fn beat_for(mut i: Incumbent, count: u64) waits {
-    for _ in 0u64 .. count {
+    for _ in 0 .. count {
         assert(beat_once(mut i))
         std.clock.sleep_ns(i.time, ELECT_BEAT_MS * 1000000)
     }
@@ -287,7 +287,7 @@ fn audit(report: s3.sim.Report) -> Takeover {
     let mut deposed_applied: List[String] = list.new()
     let mut refused = false
     let mut after_refusal = 0u64
-    for i in 0u64 .. list.len(report.requests) {
+    for i in 0 .. list.len(report.requests) {
         let r = report.requests[i]
         if r.method != "PUT" {
             continue
@@ -407,7 +407,7 @@ fn race(c: Clock, tasks: Tasks, base: u64, adopt_first: bool) waits {
     // Head PUTs refused around the takeover; refusals after the first deposed
     // one are the deposed incumbent's later beats.
     let mut refused = 0u64
-    for i in 0u64 .. list.len(report.requests) {
+    for i in 0 .. list.len(report.requests) {
         let r = report.requests[i]
         if r.method != "PUT" || r.key != ELECT_HEAD || r.applied {
             continue
@@ -463,7 +463,7 @@ fn control_election_stalled_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()] 
     let report = s3.bucket.finish(take bucket)
     let t = audit(report)
     // The standby sent no head PUT before the Adopt that won.
-    for i in 0u64 .. t.adopt {
+    for i in 0 .. t.adopt {
         let r = report.requests[i]
         assert(!(r.method == "PUT" && r.key == ELECT_HEAD && from_spare(report, r.request)))
     }
@@ -502,7 +502,7 @@ fn control_election_isolated_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()]
     let t = audit(report)
     // The last applied beat is the one whose reply was lost.
     let mut puts = 0u64
-    for i in 0u64 .. list.len(report.requests) {
+    for i in 0 .. list.len(report.requests) {
         let r = report.requests[i]
         if r.method == "PUT" && r.key == ELECT_HEAD && !from_spare(report, r.request) && r.applied {
             puts += 1
@@ -518,7 +518,7 @@ fn control_election_isolated_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()]
 // Two enrolled nodes, the second revoked: rows the incumbent commits before the
 // takeover, which the successor must load from the Store rather than rebuild.
 fn enroll_rows(mut db: store.Db, cell: store.Cell[fleet_kernel.roster.Roster]) waits {
-    for node in 2u64 .. 4u64 {
+    for node in 2 .. 4u64 {
         let _ = result
             .unwrap(host_links.commit(
             mut db,
@@ -663,7 +663,7 @@ fn orphan_entry(report: s3.sim.Report, adopt: u64, key: String, epoch: u64) {
     string.push_char(mut deposed, '-')
     assert(string.starts_with(stamped, deposed))
     let mut puts = 0u64
-    for i in 0u64 .. list.len(report.requests) {
+    for i in 0 .. list.len(report.requests) {
         let r = report.requests[i]
         if r.method == "PUT" && r.key == key {
             assert(i > adopt)
@@ -689,7 +689,7 @@ fn control_election_deposed_receipts(c: Clock, tasks: Tasks) -> Result[(), ()] w
     let won = result.unwrap(task.join(take standby))
     check_successor(inc, won)
     check_roster(won.roster)
-    for _ in 0u64 .. 3u64 {
+    for _ in 0 .. 3u64 {
         let refused = match store.run(
             mut inc.db,
             None,

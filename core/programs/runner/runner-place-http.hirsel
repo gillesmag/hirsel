@@ -97,7 +97,7 @@ fn check_place_upgrades[S: send](
     let built = std.router.build(take snapshot)
         ?=> |_| Route(BindError(op: "app HTTP routes", check: Route))
     let table = std.router.published_routes(built)
-    for i in 0u64 .. list.len(table) {
+    for i in 0 .. list.len(table) {
         if option.is_some(std.router.registered_entry(built, i).route.upgrade_bytes) {
             let (method, pattern) = view table[i]
             return Error(Exceeds(Bound(

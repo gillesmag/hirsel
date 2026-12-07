@@ -52,7 +52,7 @@ fn slot_law_bucket_client(
 
 fn slot_law_long_prefix() -> String {
     let mut s = string.from("places/")
-    for _ in 0u64 .. 48u64 {
+    for _ in 0 .. 48u64 {
         string.push(mut s, "segment012345678/")
     }
     take s
@@ -259,9 +259,9 @@ fn journal_slot_relay_tight_grants(
     // 3. Exercise multi-chunk SlotFrame + SlotMore (4 x 2,048 B = 8,192 B) -> SlotAcked.
     let chunk = slot_chunk_bytes(grant.slot_bytes)
     let total = 4u64 * chunk
-    for part_i in 0u64 .. 4u64 {
+    for part_i in 0 .. 4u64 {
         let mut piece: Bytes = list.with_capacity(chunk)
-        for _ in 0u64 .. chunk {
+        for _ in 0 .. chunk {
             list.push(mut piece, 0x5Au8)
         }
         if part_i == 0u64 {

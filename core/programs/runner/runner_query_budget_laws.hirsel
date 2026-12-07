@@ -166,7 +166,7 @@ fn budget_split_image(db: store.Db, h: Qh, input: BudgetQuery, steps: u64) -> bo
         return false
     }
     let (_, id) = store.table_identity(h.t)
-    for offset in 0u64 .. input.rows {
+    for offset in 0 .. input.rows {
         let raw = view image.rows[offset]
         let k = budget_data_key(offset)
         let mut expected_key: Bytes = list.new()

@@ -474,7 +474,7 @@ fn journal_offer_ready(h: Host, group: String) -> Result[bool, Refused] waits {
 
 // The first queued offer whose group holds a grant. An offer without one waits in the queue.
 fn journal_granted_offer(mut h: Host) -> Option[u64] waits {
-    for i in 0u64 .. list.len(h.journal.offers) {
+    for i in 0 .. list.len(h.journal.offers) {
         let name = string.from(h.journal.offers[i].1.group.name)
         if let Ok(true) = journal_offer_ready(h, name) {
             return Some(i)

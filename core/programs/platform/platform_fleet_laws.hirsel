@@ -398,7 +398,7 @@ fn fleet_signed_by_key(rnd: Random, message: Bytes) -> Bytes {
 fn permit_claim() -> Bytes {
     let mut holder: Bytes = list.new()
     let mut attempt: Bytes = list.new()
-    for _ in 0u64 .. 16u64 {
+    for _ in 0 .. 16u64 {
         list.push(mut holder, 17u8)
         list.push(mut attempt, 34u8)
     }
@@ -833,7 +833,7 @@ fn law_port80(n: Net, c: Clock, at: Addr, target: String) -> Bytes waits {
 
 fn law_has(b: Bytes, wanted: Bytes) -> bool {
     let w = list.len(wanted)
-    for at in 0u64 .. list.len(b) {
+    for at in 0 .. list.len(b) {
         if at + w <= list.len(b) && list.slice(b, at, at + w) == wanted {
             return true
         }
@@ -851,7 +851,7 @@ fn challenge_any_host(n: Net, c: Clock, tasks: Tasks) -> Result[(), u64] waits {
     let mut addresses: List[Addr] = list.new()
     let mut serving: List[Task[()]] = list.new()
     let mut places: List[Task[()]] = list.new()
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         let Ok((take directory, take place)) = runner.front_directory(tasks, None) else {
             return Error(1)
         }
@@ -1713,7 +1713,7 @@ fn stream_need_is_driven_by_the_start_not_by_place_order(
     law_grant(mut r.h, 55u64, law_stream_grant_for(rnd, 10u64, 9u64, 254u64), r.now)
     law_grant(mut r.h, 56u64, law_stream_grant_for(rnd, 20u64, 9u64, 254u64), r.now)
     let mut bulk_grants: List[(u64, operator.StreamGrant)] = list.new()
-    for p in 101u64 .. 356u64 {
+    for p in 101 .. 356u64 {
         list.push(mut bulk_grants, (p, law_stream_grant_for(rnd, p, 9u64, 254u64)))
     }
     let seeded = {

@@ -209,7 +209,7 @@ pub fn history_read_mark(
         },
     )?
     let mut final_item = 0u64
-    for i in 0u64 .. row_count {
+    for i in 0 .. row_count {
         let at = 85 + 32 * i
         let earlier = pages.HistoryRef(
             seq: format.read_le(row, at, 8),

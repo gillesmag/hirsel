@@ -1394,7 +1394,7 @@ fn upload_of(h: Host, conn: u64, d: Bytes, a: launcher.Attempt) -> Option[String
 fn digest_bytes(text: String) -> Bytes {
     let digest = sha256.hash(string.as_bytes(text))
     let mut out: Bytes = list.with_capacity(32u64)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.push(mut out, digest[i])
     }
     out

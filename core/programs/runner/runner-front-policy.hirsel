@@ -30,7 +30,7 @@ type EdgeBinding: send {
 
 fn edge_authority(raw: Bytes, head: std.http1.Head) -> Result[String, u16] {
     let mut found: Option[String] = None
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let f = head.fields[i]
         if std.http1.equal_ascii(list.slice(raw, f.name.start, f.name.end), b"host") {
             let value = list.slice(raw, f.value.start, f.value.end)
@@ -70,7 +70,7 @@ fn edge_policy_route(
     let mut rank = 0u8
     let mut width = 0u64
     let mut selected: Option[(u64, u64)] = None
-    for i in 0u64 .. list.len(routes) {
+    for i in 0 .. list.len(routes) {
         let row = routes[i]
         let mut kind = 0u8
         for name in row.names {
@@ -90,7 +90,7 @@ fn edge_policy_route(
             selected = None
         }
         if let EdgeHttp(_, routes_for_host) = row.forward {
-            for j in 0u64 .. list.len(routes_for_host) {
+            for j in 0 .. list.len(routes_for_host) {
                 let score = match routes_for_host[j].prefix {
                     Some(
                         prefix,
@@ -203,7 +203,7 @@ fn edge_request_policy(
     let (_, framing) = std.http_connection_fields.request_policy(raw, view head)?
     let _ = std.http_connection_fields.frame_fields(raw, view head, framing, maximum)
         ?=> |problem| problem.status
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let f = head.fields[i]
         let nm = list.slice(raw, f.name.start, f.name.end)
         let val = list.slice(raw, f.value.start, f.value.end)
@@ -442,7 +442,7 @@ fn edge_rewrite_head(
 ) -> bool {
     let mut at = 0u64
     let mut out: Bytes = list.new()
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let f = head.fields[i]
         if omit(list.slice(raw, f.name.start, f.name.end)) {
             list.append(mut out, list.slice(raw, at, f.name.start))
@@ -504,7 +504,7 @@ fn edge_response_headers(
     policy: EdgeResponsePolicy,
 ) -> bool {
     let mut private = policy.no_store
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let f = head.fields[i]
         let name = list.slice(raw, f.name.start, f.name.end)
         if std.http1.equal_ascii(name, b"set-cookie")

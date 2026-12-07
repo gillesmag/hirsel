@@ -18,7 +18,7 @@ pub fn named_caller(supplied: Bytes) -> Result[runner.BoundCaller, runner.BindRe
     std.sha256.add(mut hash, supplied, 0u64, list.len(supplied))
     let digest = std.sha256.finish(hash)
     let mut subject: Bytes = list.with_capacity(16u64)
-    for i in 0u64 .. 16u64 {
+    for i in 0 .. 16u64 {
         list.push(mut subject, digest[i])
     }
     Ok(runner.BoundCaller(

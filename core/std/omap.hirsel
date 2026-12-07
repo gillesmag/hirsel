@@ -214,7 +214,7 @@ fn branch_storage[K: ordered + shareable + send, V: shareable + send](
     let mut decoded = 0u64
     if let Some(keys) = lows {
         fixed += 32 + 16 * list.capacity(keys)
-        for slot in 0u64 .. list.len(keys) {
+        for slot in 0 .. list.len(keys) {
             if let Decoded(_) = keys[slot] {
                 decoded += 1
             }
@@ -258,7 +258,7 @@ fn node_storage_charge[K: ordered + shareable + send, V: shareable + send](
     if let Some(lows) = n.lows {
         // The counted List and its 16-byte tagged separators.
         total = int.saturating_add(total, 32 + 16 * list.capacity(lows))
-        for slot in 0u64 .. list.len(lows) {
+        for slot in 0 .. list.len(lows) {
             if let Decoded(_) = lows[slot] {
                 total = int.saturating_add(total, storage_round(int.saturating_add(8, key_bytes)))
             }
@@ -772,7 +772,7 @@ fn split_leaves[K: ordered + shareable + send, V: shareable + send](
     for _ in mid .. total {
         list.push(mut right, option.unwrap(list.pop(mut left)))
     }
-    for i in 0u64 .. (total - mid) / 2 {
+    for i in 0 .. (total - mid) / 2 {
         list.swap(mut right, i, total - mid - 1 - i)
     }
     ids += 1
@@ -796,7 +796,7 @@ fn split_branches[K: ordered + shareable + send, V: shareable + send](
     for _ in mid .. total {
         list.push(mut right, option.unwrap(list.pop(mut left)))
     }
-    for i in 0u64 .. (total - mid) / 2 {
+    for i in 0 .. (total - mid) / 2 {
         list.swap(mut right, i, total - mid - 1 - i)
     }
     let left_node = fresh_branch(mut ids, take left)
@@ -1046,7 +1046,7 @@ fn split_owned_node[K: ordered + shareable + send, V: shareable + send](
             list.push(mut kids, take child)
         }
     }
-    for i in 0u64 .. width / 2 {
+    for i in 0 .. width / 2 {
         if is_leaf {
             list.swap(mut rows, i, width - 1 - i)
         } else {
@@ -1418,7 +1418,7 @@ fn rank[K: ordered + shareable + send, V: shareable + send](
     }
     let child = child_index(n, k)
     let mut before: u64 = 0
-    for i in 0u64 .. child {
+    for i in 0 .. child {
         before += n.kids[i].size
     }
     before + rank(n.kids[child], k, include)
@@ -1695,7 +1695,7 @@ fn join_nodes[K: ordered + shareable + send, V: shareable + send](
             list.push(mut kids, arc.share(child))
         }
     } else if a.depth > b.depth {
-        for i in 0u64 .. ac - 1u64 {
+        for i in 0 .. ac - 1u64 {
             list.push(mut kids, arc.share(a.kids[i]))
         }
         let (take leading, take second) = join_nodes(mut ids, a.kids[ac - 1], b)
@@ -1709,7 +1709,7 @@ fn join_nodes[K: ordered + shareable + send, V: shareable + send](
         if let Some(take other) = take second {
             list.push(mut kids, take other)
         }
-        for i in 1u64 .. bc {
+        for i in 1 .. bc {
             list.push(mut kids, arc.share(b.kids[i]))
         }
     }

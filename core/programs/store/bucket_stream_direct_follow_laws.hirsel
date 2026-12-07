@@ -295,7 +295,7 @@ fn df_l90_8_run(
     let _ = take db1
     // Migrations 1..7 (epochs 2..8) connect via "s3.test" so forced open-time cuts
     // are refused by `CompleteExpired` (AP16) while open + commit succeed cleanly.
-    for step in 1u64 .. 8u64 {
+    for step in 1 .. 8u64 {
         let mut db_step = if step % 2 == 1 {
             df_open_attached_host(
                 s,
@@ -571,7 +571,7 @@ fn bucket_stream_follower_round(c: Clock, r: Random, tasks: Tasks) -> Result[(),
     let mut last_batch_idx = 0u64
     let mut reg_idx = 0u64
     let mut head_idx = 0u64
-    for i in 0u64 .. list.len(report.requests) {
+    for i in 0 .. list.len(report.requests) {
         let req = view report.requests[i]
         if req.key == "l90-f-clean-start" {
             in_clean = true
@@ -836,7 +836,7 @@ fn df_l90_n_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Erro
     let mut svc1 = df_start_service_host(s, tasks, r, "s3.test", 301, df_sid_a(), 36, 0, 50)?
     let mut dbs: List[Db] = list.with_capacity(n)
     // Open 32 Places and commit row 1 on each (acked -> batches 1..64).
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let mut db = df_open_attached_host(
             s,
             tasks,
@@ -852,12 +852,12 @@ fn df_l90_n_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Erro
     }
     // Issue row 2 commit on all 32 Places -> batch 65 is dropped until svc1 latches Unreachable!
     let mut tickets: List[Ticket] = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let t = df_commit_ticket(mut dbs[i], 2)?
         list.push(mut tickets, take t)
     }
     // Every outstanding ticket must end Undecided, and every Db must become Latched(Unreachable).
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         match durable(mut dbs[i], tickets[i]) {
             Error(Undecided) => (),
             Ok(()) => fail("L90-N: dropped batch ticket returned Ok"),
@@ -879,7 +879,7 @@ fn df_l90_n_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Erro
     let mut round = 0u64
     while round < 2 limit 2 {
         let mut handles: List[Task[Result[u64, Error]]] = list.with_capacity(16)
-        for j in 0u64 .. 16u64 {
+        for j in 0 .. 16u64 {
             let idx = round * 16 + j
             let slot = journal_slot(mut svc2, df_place_prefix(idx))?
             let job = BlastReopenJob(

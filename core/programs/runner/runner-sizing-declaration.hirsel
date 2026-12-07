@@ -257,7 +257,7 @@ fn verify_size_plan(
         || proof.floor > proof.total {
         return Error(InvalidField(path: "root_limit", reason: "sizing proof does not balance"))
     }
-    for i in 0u64 .. list.len(proof.charges) {
+    for i in 0 .. list.len(proof.charges) {
         if balance.owners[i].grant != proof.charges[i].grant
             || balance.owners[i].parent_bytes != proof.charges[i].parent_bytes {
             return Error(InvalidField(

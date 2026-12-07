@@ -173,7 +173,7 @@ fn pending_handshakes_leave_seated_rows_runnable(tasks: Tasks) -> Result[(), Str
     }
     opening_law_send(mut output, Sent(1u64))
     let peer = std.net.localhost(3030u16)
-    for id in 2u64 .. limit {
+    for id in 2 .. limit {
         opening_law_send(
             mut output,
             Open(
@@ -569,7 +569,7 @@ fn exchange_completions_release_seats_and_refusals_under_full_inbox(
     clock.advance_to(mut ticks, expired)
     let _ = clock.idle(mut ticks)
     // Unblock the serve loop so it drains both ServeInput and completed completions.
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         if let Ok(ServeIdleChecked(Error(_))) = channel.receive(events_rx) {} else {
             let _ = task.cancel_join(take server)
             let _ = task.cancel_join(take reader)
@@ -589,7 +589,7 @@ fn exchange_completions_release_seats_and_refusals_under_full_inbox(
     }
     // Confirm every seat is free and admits a new session.
     let first_new = parked_id + SERVE_REFUSALS + 1u64
-    for offset in 0u64 .. limit {
+    for offset in 0 .. limit {
         let id = first_new + offset
         opening_law_send(
             mut output,

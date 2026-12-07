@@ -121,7 +121,7 @@ fn serve(
 fn browser_origin(a: Args) -> Result[std.http_origin.OriginPolicy, runner.MainError] {
     let mut origins: List[String] = list.new()
     let invalid: runner.MainError = Usage(Exit(status: 2u8))
-    for i in 0u64 .. args.len(a) {
+    for i in 0 .. args.len(a) {
         if args.get(a, i) == Some("--origin") {
             let Some(origin) = args.get(a, i + 1u64) else {
                 return Error(invalid)

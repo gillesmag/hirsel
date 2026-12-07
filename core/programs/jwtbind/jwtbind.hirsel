@@ -240,11 +240,11 @@ fn check_mac(keys: List[MacKey], allow: std.jwt.Allow) -> Result[(), ConfigError
     if n == 0u64 || n > MAC_KEYS_MAX {
         return Error(MacKeys)
     }
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         if string.byte_len(keys[i].kid) == 0u64 {
             return Error(MacKeys)
         }
-        for j in 0u64 .. i {
+        for j in 0 .. i {
             if keys[j].kid == keys[i].kid {
                 return Error(MacKeys)
             }
@@ -562,7 +562,7 @@ fn strip_scheme(credential: Bytes) -> View[Bytes] in credential {
     if n >= 7u64 && credential[6u64] == 0x20u8 {
         let scheme = b"bearer"
         let mut matched = true
-        for i in 0u64 .. 6u64 {
+        for i in 0 .. 6u64 {
             let c = credential[i]
             let lower = if c >= 0x41u8 && c <= 0x5au8 {
                 c + 0x20u8

@@ -1322,7 +1322,7 @@ fn drive_cut_with_limit(
 
 // TEND-9: the class after `served` that owes a quantum, or None.
 fn tend_class(db: Db) -> Option[u8] {
-    for k in 1u8 .. 4u8 {
+    for k in 1 .. 4u8 {
         let class = (db.tend.served + k) % 3u8
         let owed = match class {
             0 => cut_owed(db),
@@ -1582,7 +1582,7 @@ fn requested_pin_releases(mut db: Db) -> HolderDelta {
     let disk = is_disk(db)
     let kept_import = disk && transfer.has_import(disk_state(db).transfer)
     let pins = pages.holder_pins(db.holders)
-    for slot in 0u64 .. list.len(pins) {
+    for slot in 0 .. list.len(pins) {
         let held = pins[slot]
         let drop_projector = held.owner == ProjectorPin && contains_name(names, held.name)
         let drop_orphan = disk
@@ -1923,7 +1923,7 @@ fn projector_debt(db: Db) -> (u64, u64, u64) {
 // projector until reopen or `rebuild`.
 fn tend_projector(mut db: Db, limits: Limits) -> Result[Tended, ProjectError[Error]] waits {
     let n = list.len(db.projectors)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let k = (db.tend.next_projector + i) % n
         if !projector_runnable(db, db.projectors[k]) && !follower_watches(db, db.projectors[k]) {
             continue

@@ -67,7 +67,7 @@ fn address(k: u64) -> Ip {
 }
 
 fn index_of(ip: Ip) -> u64 {
-    for k in 0u64 .. ADDRESSES {
+    for k in 0 .. ADDRESSES {
         if address(k) == ip {
             return k
         }
@@ -80,7 +80,7 @@ fn change_of(k: u64) -> certs.DnsChange {
 }
 
 fn change_index(c: certs.DnsChange) -> u64 {
-    for k in 0u64 .. ADDRESSES {
+    for k in 0 .. ADDRESSES {
         if change_of(k) == c {
             return k
         }
@@ -139,7 +139,7 @@ fn drain_actions(w: World, mut out: List[Act]) {
     if w.acked {
         return
     }
-    for k in 0u64 .. ADDRESSES {
+    for k in 0 .. ADDRESSES {
         if w.zone[k].change == 1u8 {
             list.push(mut out, Sync(k))
         }
@@ -153,7 +153,7 @@ fn drain_actions(w: World, mut out: List[Act]) {
             list.push(mut out, Begin)
             // The pump withdraws a host only while no drain record holds it.
             if w.durable == None {
-                for k in 0u64 .. ADDRESSES {
+                for k in 0 .. ADDRESSES {
                     if w.zone[k].present {
                         list.push(mut out, PumpKept(k))
                         list.push(mut out, PumpLost(k))
@@ -188,7 +188,7 @@ fn crash(mut n: World) {
     n.drain = steering.idle()
     n.running = false
     n.call = NoCall
-    for k in 0u64 .. ADDRESSES {
+    for k in 0 .. ADDRESSES {
         n.loose[k] = None
         n.timers[k] = Unarmed
     }
@@ -200,7 +200,7 @@ fn drain_step(w: World, a: Act) -> World {
     match a {
         Begin => {
             let mut addresses: List[(Ip, Option[steering.AddressStep])] = list.new()
-            for k in 0u64 .. ADDRESSES {
+            for k in 0 .. ADDRESSES {
                 list.push(mut addresses, (address(k), clone(n.loose[k])))
             }
             n.running = true
@@ -354,7 +354,7 @@ fn drain_model() -> std.model.Model[World, Act] {
     let mut loose: List[Option[steering.AddressStep]] = list.new()
     let mut timers: List[Timer] = list.new()
     let mut zone: List[Zone] = list.new()
-    for _ in 0u64 .. ADDRESSES {
+    for _ in 0 .. ADDRESSES {
         list.push(mut loose, None)
         list.push(mut timers, Unarmed)
         list.push(mut zone, Zone(present: true, change: 0u8))

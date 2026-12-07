@@ -318,7 +318,7 @@ fn drive(take d: Drive) -> () waits {
         ask(c, trace, args(d.seed, 1u64, 1u64, 1u64), key, gap)
         let _ = frame(c, trace)
     } else {
-        for p in 0u64 .. 3u64 {
+        for p in 0 .. 3u64 {
             ask(b, trace, args(d.seed, 1u64, p, p), key, 50000000u64 + delay(d.seed, p + 10u64))
             let _ = frame(b, trace)
         }

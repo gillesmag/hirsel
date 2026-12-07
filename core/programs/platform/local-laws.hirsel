@@ -8,7 +8,7 @@ fn local_test_caller(
     }
     let digest = std.sha256.hash(supplied)
     let mut subject: Bytes = list.with_capacity(16u64)
-    for i in 0u64 .. 16u64 {
+    for i in 0 .. 16u64 {
         list.push(mut subject, digest[i])
     }
     Ok(Named(runner.BoundCaller(
@@ -1299,7 +1299,7 @@ pub fn law_local_creates_to_max_places(
     }
     let door = local.door(made)
     let mut refused: Option[String] = None
-    for i in 0u64 .. CREATES {
+    for i in 0 .. CREATES {
         let unseeded: local.Seed = fn(mut db: store.Db) -> Result[(), String] {
             Ok(())
         }
@@ -1837,7 +1837,7 @@ fn pin_project_over_budget(
     let h = store.bind_snapshot(snap, schema) ?=> |_| "bind snapshot"
     let _ = store.get(reader, snap, h.t, 1u64) ?=> |_| "get"
     let mut big: Bytes = list.with_capacity(524288u64)
-    for _ in 0u64 .. 524288u64 {
+    for _ in 0 .. 524288u64 {
         list.push(mut big, 7u8)
     }
     Ok(take big)

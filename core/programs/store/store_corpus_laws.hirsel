@@ -119,7 +119,7 @@ fn corpus_verify_changed_tags(mut db: Db) -> Result[(), Error] waits {
 fn corpus_pattern(len: u64, seed: u8) -> Bytes {
     let mut out: Bytes = list.with_capacity(len)
     let base: u64 = int.widen(seed)
-    for i in 0u64 .. len {
+    for i in 0 .. len {
         let byte: u8 = int.truncate((base + i * 13u64) % 251u64)
         list.push(mut out, byte)
     }
@@ -285,7 +285,7 @@ fn corpus_canonical_dump(mut db: Db, schema: CorpusSchema) -> Result[String, Err
         string.push(mut out, "\n")
     }
     string.push(mut out, "aggregate by_bucket\n")
-    for g in 0u64 .. 2u64 {
+    for g in 0 .. 2u64 {
         let Seen(
             Seen(value: take res, ..),
         ) = look(

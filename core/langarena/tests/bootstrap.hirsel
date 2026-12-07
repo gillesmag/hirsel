@@ -20,7 +20,7 @@ fn encode(s: String) -> Result[String, helper.Error] {
             0
         }
         let word = (a << 16u32) | (b << 8u32) | c
-        for shift in 0u32 .. 4u32 {
+        for shift in 0 .. 4u32 {
             let digit = (word >> (18u32 - shift * 6u32)) & 63u32
             let code: u32 = if shift == 2 && i + 1 >= n || shift == 3 && i + 2 >= n {
                 61

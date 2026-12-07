@@ -1433,7 +1433,7 @@ fn unheard(take rows: List[SubRow], dropped: List[u32]) -> List[SubRow] {
 fn word(v: u8) -> Bytes {
     let mut out: Bytes = list.new()
     list.push(mut out, v)
-    for _ in 0u64 .. 7u64 {
+    for _ in 0 .. 7u64 {
         list.push(mut out, 0u8)
     }
     out

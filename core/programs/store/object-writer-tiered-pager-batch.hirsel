@@ -40,7 +40,7 @@ fn tiered_pager_local_batch(
     let mut opened: List[Option[Result[HostFile, IoError]]] = list.new()
     // Plan last uses before opening any file. This inventory and Directory
     // are fixed for the round, so each local sequence names one immutable pack.
-    for slot in 0u64 .. width {
+    for slot in 0 .. width {
         let seq = format.tiered_frame_id(edges[slot]).pack
         let assigned = map.update(
             mut groups,
@@ -56,7 +56,7 @@ fn tiered_pager_local_batch(
             list.push(mut opened, None)
         }
     }
-    for slot in 0u64 .. width {
+    for slot in 0 .. width {
         let edge = view edges[slot]
         let (index, end) = option.unwrap(map.get(groups, format.tiered_frame_id(edge).pack))
         let last = slot == end
@@ -112,7 +112,7 @@ fn tiered_pager_bucket_batch(
             let mut positions: List[
                 Option[Result[Arc[format.TieredFrame], types.Failure]],
             ] = list.with_capacity(width)
-            for _ in 0u64 .. width {
+            for _ in 0 .. width {
                 list.push(mut positions, None)
             }
             Ok((take positions, list.with_capacity(width)))
@@ -120,7 +120,7 @@ fn tiered_pager_bucket_batch(
     )?
     let mut outcomes = take positions
     let mut misses = take pending
-    for slot in 0u64 .. width {
+    for slot in 0 .. width {
         let edge = view edges[slot]
         let bound_target = pager.tiered_pager_demand_target(demand, edge)
         let target = match take bound_target {
@@ -253,7 +253,7 @@ fn fetch_bucket_batch(
         }
         return Ok(())
     }
-    for at in 0u64 .. window_count {
+    for at in 0 .. window_count {
         let request = batch.requests[at]
         let members = view batch.members[at]
         if let Some(mut local) = cache {

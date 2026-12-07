@@ -26,7 +26,7 @@ fn residency_rows(mut db: Db, row_count: u64) -> Result[Table[u64, Bytes], Error
         None,
         copy_env((fixture, row_count)),
         fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
-            for key in 0u64 .. env.1 {
+            for key in 0 .. env.1 {
                 put(mut tx, env.0, key, residency_value(key))?
             }
             Ok(())
@@ -44,7 +44,7 @@ fn residency_check_rows(
     row_count: u64,
 ) -> Result[(), Error] waits {
     let read_handle = reader(db)?
-    for key in 0u64 .. row_count {
+    for key in 0 .. row_count {
         if get(read_handle, s, rows, key)? != Some(residency_value(key)) {
             fail("residency: every row reads back unchanged")
         }

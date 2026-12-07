@@ -147,7 +147,7 @@ fn history_config(
             list.with_capacity(level_total)
         },
     )?
-    for slot_index in 0u64 .. level_total {
+    for slot_index in 0 .. level_total {
         let name = history_text(raw, mut cursor, 1, 64, frame_at)?
         let survives = if slot_index + 1 == level_total {
             2u8
@@ -276,7 +276,7 @@ fn history_erase_gate_at(
         return Error(format.disk_fault("head", at, Malformed))
     }
     let mut digest: Inline[u8, 32] = [0; 32]
-    for i in 0u64 .. format.ERASE_GATE_BYTES {
+    for i in 0 .. format.ERASE_GATE_BYTES {
         digest[i] = raw[gate.payload + i]
     }
     Ok(digest)
@@ -566,7 +566,7 @@ pub fn history_config_bytes(config: HistoryConfig) -> Result[Bytes, types.Failur
     if level_total == 0 || level_total > 16 {
         return Error(Limit(Name))
     }
-    for i in 0u64 .. level_total {
+    for i in 0 .. level_total {
         let level_name = view config.levels[i]
         let size = string.byte_len(level_name)
         if size == 0 || size > 64 {
@@ -600,7 +600,7 @@ pub fn history_config_bytes(config: HistoryConfig) -> Result[Bytes, types.Failur
             history_append_text(mut raw_bytes, place.bucket)
             history_append_text(mut raw_bytes, place.prefix)
             list.push(mut raw_bytes, int.narrow(level_total))
-            for i in 0u64 .. level_total {
+            for i in 0 .. level_total {
                 history_append_text(mut raw_bytes, config.levels[i])
                 list.push(
                     mut raw_bytes,

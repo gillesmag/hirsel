@@ -1547,7 +1547,7 @@ fn l63_edit_leaf(
     stamp: u64,
 ) -> Result[Arc[page_layout.Page], Error] {
     let mut rows: List[page_layout.Entry] = list.with_capacity(n)
-    for offset in 0u64 .. n {
+    for offset in 0 .. n {
         let width = if offset == 0 {
             widths.0
         } else {

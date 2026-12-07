@@ -417,7 +417,7 @@ fn decimal_span_bounds() -> u64 {
 // expect: run byte_ascii_matches_char() = 0
 fn byte_ascii_matches_char() -> u64 {
     let mut bad: u64 = 0
-    for v in 0u32 .. 256u32 {
+    for v in 0 .. 256u32 {
         let b: u8 = int.narrow(v)
         let c = option.unwrap(char.from_u32(v))
         let digit = v >= 0x30 && v <= 0x39
@@ -477,7 +477,7 @@ fn rust_integer_radix_cases() -> bool {
 // expect: run ascii_digit_values() = true
 fn ascii_digit_values() -> bool {
     let bases: Inline[u32, 4] = [2, 10, 16, 36]
-    for n in 0u32 .. 256u32 {
+    for n in 0 .. 256u32 {
         let b: u8 = int.narrow(n)
         let value: u32 = if n >= 48 && n <= 57 {
             n - 48

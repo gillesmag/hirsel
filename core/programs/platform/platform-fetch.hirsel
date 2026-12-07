@@ -79,7 +79,7 @@ pub fn fetch_need(
         list.push(mut frames, tag)
         list.append(mut frames, hash)
         let n = list.len(body)
-        for i in 0u64 .. 8u64 {
+        for i in 0 .. 8u64 {
             list.push(mut frames, int.narrow((n >> (8u64 * i)) & 255u64))
         }
         list.append(mut frames, body)
@@ -229,7 +229,7 @@ fn put_object(
     if list.len(named) != 32u64 {
         return Error(Unpublishable(clone(w)))
     }
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         if named[i] != hash[i] {
             return Error(Mismatched(clone(w)))
         }

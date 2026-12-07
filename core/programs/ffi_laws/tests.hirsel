@@ -1,6 +1,6 @@
 fn allocate_while_parked(take n: u64) -> u64 {
     let mut count = 0u64
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         let mut scratch: Bytes = list.with_capacity(16)
         list.push(mut scratch, 1u8)
         count = count + list.len(scratch)
@@ -29,7 +29,7 @@ fn fl5_mutable_loan(f: Foreign[laws.Laws], tasks: Tasks) -> Result[(), ()] waits
 @test
 fn fl5_immutable_slice(f: Foreign[laws.Laws]) -> Result[(), ()] {
     let mut c: Bytes = list.with_capacity(12)
-    for i in 0u64 .. 12u64 {
+    for i in 0 .. 12u64 {
         let byte: u8 = int.narrow(i)
         list.push(mut c, byte)
     }
@@ -344,7 +344,7 @@ fn fl18_full_helper_pool(f: Foreign[laws.Laws], tasks: Tasks) -> Result[(), ()] 
     let second = task.spawn(tasks, bytes 65536, (f, channel.sender(ready)), hold_helper)
     let third = task.spawn(tasks, bytes 65536, (f, channel.sender(ready)), hold_helper)
     let fourth = task.spawn(tasks, bytes 65536, (f, channel.sender(ready)), hold_helper)
-    for _ in 0u64 .. 4u64 {
+    for _ in 0 .. 4u64 {
         let _ = channel.receive(pending)
     }
     while native.held(f) != 4 {}

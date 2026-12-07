@@ -98,7 +98,7 @@ fn history_locator_rows(
     admit: scoped fn(u64) -> Result[(), types.Failure],
 ) -> Result[(), types.Failure] waits {
     let row_count = list.len(raw) / 32
-    for i in 0u64 .. row_count {
+    for i in 0 .. row_count {
         let item = history_locate_row(raw, i * 32)
         if item.seq == 0 || item.epoch == 0 || item.epoch > checkpoint_ref.epoch || item.len < 72 {
             return Error(format.disk_fault(file, i * 32, Malformed))
@@ -152,7 +152,7 @@ fn history_locator_rows(
         if depth > 1 {
             admit(order.max(4, child_count) * bytes[pages.HistoryRef])?
             types.capacity(list.try_reserve(mut children, child_count))?
-            for j in 0u64 .. child_count {
+            for j in 0 .. child_count {
                 list.push(mut children, history_locate_row(child_rows, j * 32))
             }
         }

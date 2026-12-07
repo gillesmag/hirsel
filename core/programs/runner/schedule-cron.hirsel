@@ -156,7 +156,7 @@ fn next_cron(fields: CronFields, after: u64) -> Option[u64] {
     let mut from_minute: u64 = int.widen(std.time.minute(civil))
     // The Gregorian calendar and weekdays repeat every 400 years. Visit
     // the first day of the next cycle too, since we can start partway through a day.
-    for delta in 0i64 .. 146098i64 {
+    for delta in 0 .. 146098i64 {
         let date = std.time.from_days(first_day + delta)?
         if cron_day(fields, date) {
             for h in from_hour .. 24u64 {

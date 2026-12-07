@@ -92,7 +92,7 @@ fn dns_event(take job: SteeringCa) waits {
                 fail("Fleet sent no Cloudflare record")
             }
             let mut wrote = false
-            for i in 0u64 .. list.len(records) {
+            for i in 0 .. list.len(records) {
                 if payload == writing(records[i]) {
                     if records[i].present {
                         fail("Fleet duplicated a surviving record")

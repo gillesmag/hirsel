@@ -41,7 +41,7 @@ fn read_stdin_lines(input: Stdin) -> Result[List[String], Exit] waits {
     let mut lines: List[String] = list.new()
     let len = list.len(raw)
     let mut start = 0u64
-    for i in 0u64 .. len {
+    for i in 0 .. len {
         if raw[i] == b'\n' {
             let mut end = i
             if end > start && raw[end - 1u64] == b'\r' {
@@ -113,7 +113,7 @@ fn split_colons(text: String) -> List[String] {
     let len = list.len(raw)
     let mut parts: List[String] = list.new()
     let mut start = 0u64
-    for i in 0u64 .. len {
+    for i in 0 .. len {
         if raw[i] == b':' {
             let slice = list.slice(raw, start, i)
             let text_part = result.unwrap(string.from_utf8(clone(slice)))
@@ -221,7 +221,7 @@ pub fn seal_main(
         return Error(Exit(status: 2u8))
     }
     let mut recipients: List[Bytes] = list.with_capacity(recipient_count)
-    for i in 0u64 .. recipient_count {
+    for i in 0 .. recipient_count {
         list.push(mut recipients, hex_bytes_exact(lines[6u64 + i], 1568)?)
     }
     let grant = store.backup_seal(

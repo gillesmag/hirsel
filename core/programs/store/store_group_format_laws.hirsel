@@ -219,7 +219,7 @@ fn group_merge_refuses_overlapping_posting_parts() -> Result[(), String] {
         match indexes.merged_groups(take scrambled) {
             Ok((keys, counts, sums)) => {
                 let mut got: List[(Bytes, u64, u64)] = list.new()
-                for i in 0u64 .. list.len(keys) {
+                for i in 0 .. list.len(keys) {
                     list.push(mut got, (clone(keys[i]), counts[i], sums[i]))
                 }
                 if got != want {
@@ -295,7 +295,7 @@ fn group_slots(m: u64, seed: u64) -> List[u64] {
         list.push(mut deck, slot)
     }
     let mut state = seed
-    for i in 0u64 .. m {
+    for i in 0 .. m {
         state = splitmix64(state)
         let j = i + state % (64 - i)
         let held = deck[i]
@@ -303,7 +303,7 @@ fn group_slots(m: u64, seed: u64) -> List[u64] {
         deck[j] = held
     }
     let mut chosen: List[u64] = list.with_capacity(m)
-    for i in 0u64 .. m {
+    for i in 0 .. m {
         list.push(mut chosen, deck[i])
     }
     list.sort_ordered(mut chosen)

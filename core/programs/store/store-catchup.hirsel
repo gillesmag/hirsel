@@ -274,7 +274,7 @@ pub fn catch_up_rows(
                 HopRows(_) => 1u64,
                 FoldRows(f) => list.len(f.slots),
             }
-            for i in 0u64 .. n_targets {
+            for i in 0 .. n_targets {
                 map.insert(mut builds, build.target + int.truncate(i), ())
             }
         }
@@ -289,7 +289,7 @@ pub fn catch_up_rows(
     staged.plan.schema.next_node = next_node
     let mut touched: List[transfer.Touch] = list.new()
     if let Some(mut registered) = staged.plan.row_builds {
-        for slot in 0u64 .. list.len(registered) {
+        for slot in 0 .. list.len(registered) {
             deploy_result(replay_built_rows(
                 mut registered[slot],
                 mut staged.plan.schema,

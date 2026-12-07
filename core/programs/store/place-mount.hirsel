@@ -47,7 +47,7 @@ fn place_mount_tiered(mount: PlaceMount) -> bool {
         return true
     }
     if let Some(held) = view mount.bases {
-        for at in 0u64 .. list.len(held) {
+        for at in 0 .. list.len(held) {
             if let Some(_) = held[at].roots.collections.paging {
                 return true
             }
@@ -174,7 +174,7 @@ fn capture_mounted_branch(
     replay: pager.JournalReplay,
 ) -> Result[PlaceMount, Error] {
     let mut found: Option[(u64, pages.Roots)] = None
-    for i in 0u64 .. list.len(replay.state.tips) {
+    for i in 0 .. list.len(replay.state.tips) {
         if replay.state.tips[i].id == point.branch {
             found = Some((replay.state.tips[i].head, pages.share_roots(replay.state.tips[i].roots)))
             break
@@ -483,7 +483,7 @@ fn open_serving_place_mount(
     target: RestoreTarget,
 ) -> Result[PlaceMountOpen, DeployError] waits {
     let mut head = read_place_head(mut source.place, source.op_ms)?
-    for _ in 0u64 .. PLACE_RESTORE_RETRIES {
+    for _ in 0 .. PLACE_RESTORE_RETRIES {
         match plan_place_once(
             mut source.place,
             head,
@@ -638,7 +638,7 @@ fn open_serving_place_mount_pair(
     to: RestoreTarget,
 ) -> Result[PlaceMountPairOpen, DeployError] waits {
     let mut head = read_place_head(mut source.place, source.op_ms)?
-    for _ in 0u64 .. PLACE_RESTORE_RETRIES {
+    for _ in 0 .. PLACE_RESTORE_RETRIES {
         match open_place_mount_pair_once(
             mut source.place,
             mut source.code,

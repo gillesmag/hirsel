@@ -3,7 +3,7 @@ fn check_stream_ops(path: String, raw: Bytes, mut at: u64, control: bool) -> Res
     if control && op_count != 1 {
         return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
     }
-    for _ in 0u64 .. op_count {
+    for _ in 0 .. op_count {
         let kind = failure_result_from_rep(format.disk_number(path, raw, mut at, 1))?
         let (
             key,
@@ -46,7 +46,7 @@ fn check_keyed_ops(path: String, raw: Bytes, mut at: u64) -> Result[bool, Error]
         return Error(failure_from_rep(format.disk_fault(path, at, Malformed)))
     }
     let mut deleted = false
-    for _ in 0u64 .. op_count {
+    for _ in 0 .. op_count {
         let tree = failure_result_from_rep(format.disk_number(path, raw, mut at, 1))?
         let key_max = match tree {
             0 => 65u64,
@@ -120,7 +120,7 @@ fn check_journal_commit(
         return Error(failure_from_rep(format.disk_fault(path, offset, Malformed)))
     }
     let mut next_tag = 0u64
-    for _ in 0u64 .. sections {
+    for _ in 0 .. sections {
         let tag = failure_result_from_rep(format.disk_number(path, raw, mut at, 1))?
         if tag < next_tag || tag > 3 {
             return Error(failure_from_rep(format.disk_fault(path, offset, Malformed)))
@@ -207,7 +207,7 @@ fn check_journal(
     }
     let dir = capture.prepared_dir(p.state)
     let id = capture.prepared_id(p.state)
-    for i in 0u64 .. capture.prepared_segment_count(p.state) {
+    for i in 0 .. capture.prepared_segment_count(p.state) {
         let (
             size,
             _,

@@ -33,10 +33,10 @@ fn residency_diff_open(
         Some(1048576u64),
         copy_env(fixture),
         fn(mut tx: Tx, f: ResidencyDiffFixture) -> Result[(), Error] {
-            for k in 1u64 .. 4u64 {
+            for k in 1 .. 4u64 {
                 put(mut tx, f.rows, k, int.narrow(k * 10u64))?
             }
-            for value in 10u32 .. 13u32 {
+            for value in 10 .. 13u32 {
                 let _ = append(mut tx, f.events, value)?
             }
             Ok(())
@@ -74,7 +74,7 @@ fn residency_rows_are(
     if list.len(seen) != list.len(expected) {
         fail(clone(why))
     }
-    for i in 0u64 .. list.len(seen) {
+    for i in 0 .. list.len(seen) {
         if seen[i].tree_key != residency_key(t, expected[i].0)? {
             fail(clone(why))
         }

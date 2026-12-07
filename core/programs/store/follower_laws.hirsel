@@ -18,7 +18,7 @@ fn follower_law_plan(kind: Kind, o: OpenPlan) -> FollowerPlan {
 
 fn follower_law_service_bytes(plan: FollowerPlan, slots: u64) -> u64 {
     let mut plans: List[FollowerPlan] = list.with_capacity(slots)
-    for _ in 0u64 .. slots {
+    for _ in 0 .. slots {
         list.push(mut plans, clone(plan))
     }
     option.unwrap(service_bytes(plans))
@@ -748,7 +748,7 @@ fn follower_starter_trial(
         if follower_law_room() != service_room {
             fail("L85: room after binding the follower")
         }
-        for _ in 0u64 .. 3u64 {
+        for _ in 0 .. 3u64 {
             let _ = fresh(mut opened, clock.deadline_after_ms(host.mono_ns(c), 30000u64))?
             if follower_law_room() != service_room {
                 fail("L85: room after fresh")

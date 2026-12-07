@@ -6,7 +6,7 @@ pub fn journal_apply_commit(
     // Section 3.4 step 6: the branch must exist, and the version is its head + 1.
     let total_count = list.len(replay.state.tips)
     let mut i = total_count
-    for k in 0u64 .. total_count {
+    for k in 0 .. total_count {
         if replay.state.tips[k].id == commit.branch {
             i = k
         }
@@ -100,7 +100,7 @@ pub fn journal_apply_ops(
     let mut next_stamp = catalog.stamp_after(ids)?
     let domain = pages.tree_domain(tree)
     let mut processed = 0u64
-    for slot in 0u64 .. list.len(ops) {
+    for slot in 0 .. list.len(ops) {
         if slot < processed {
             continue
         }

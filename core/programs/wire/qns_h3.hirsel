@@ -87,7 +87,7 @@ fn edge_from_der(
     directory: runner.FrontDirectory,
 ) -> Option[runner.Edge] waits {
     let mut chain: Bytes = list.new()
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let mut cert_name = string.from("cert-")
         string.push_u64(mut cert_name, i)
         string.push(mut cert_name, ".der")

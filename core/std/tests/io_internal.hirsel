@@ -14,7 +14,7 @@ fn scan_prefix_bounds() -> bool {
             if newline_or_end(b, base, end) != end {
                 return false
             }
-            for at in 0u64 .. n {
+            for at in 0 .. n {
                 b[base + at] = 10
                 let found = newline_or_end(b, base, end)
                 b[base + at] = 255

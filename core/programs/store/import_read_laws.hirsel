@@ -236,7 +236,7 @@ fn law_prepared_read(
 }
 
 fn prepared_read_boundary_sweep(d: Dir, tasks: Tasks) -> bool waits {
-    for limit in 120u64 .. 641u64 {
+    for limit in 120 .. 641u64 {
         let before = joined_read(
             tasks,
             PreparedRead(d: d, limit: limit, original: true),
@@ -582,7 +582,7 @@ fn rewrite_law_append(
         1u32
     }
     list.put_word_le(mut payload, row_count)
-    for i in 0u32 .. row_count {
+    for i in 0 .. row_count {
         let key = if i == 0 {
             keys.0
         } else {

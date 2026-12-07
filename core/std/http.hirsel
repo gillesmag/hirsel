@@ -486,7 +486,7 @@ fn canonical_target(
         return Some(string.from("*"))
     }
     let mut out = string.from("/")
-    for i in 0u64 .. list.len(normalized) {
+    for i in 0 .. list.len(normalized) {
         if i != 0 {
             let _ = string.push(mut out, "/")
         }
@@ -632,7 +632,7 @@ pub fn field_at(r: Request, name: Bytes, index: u64) -> Option[View[Bytes]] in r
         return Some(part(r.input, span))
     }
     let mut remaining = index
-    for i in 0u64 .. r.head.count {
+    for i in 0 .. r.head.count {
         let (received, value) = option.unwrap(header_at(r, i))
         if !http1.equal_ascii(received, name) {
             continue
@@ -663,7 +663,7 @@ pub fn upgrade_offer(r: Request, protocol: String) -> Result[u64, HandlerError] 
     if !r.meta.upgrade_requested || !http1.valid_upgrade_protocol(offered) {
         return Error(InvalidUpgrade)
     }
-    for i in 0u64 .. r.head.count {
+    for i in 0 .. r.head.count {
         let f = r.head.fields[i]
         if http1.equal_ascii(part(r.input, f.name), string.as_bytes("upgrade"))
             && http1.contains(part(r.input, f.value), offered) {

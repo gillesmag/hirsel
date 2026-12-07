@@ -56,7 +56,7 @@ fn l96_delete_bytes(mut db: Db, t: Table[u64, Bytes], k: u64) -> Result[(), Erro
 fn l96_blob_value(tag: u8, size: u64) -> Bytes {
     let mut out: Bytes = list.with_capacity(size)
     let wide_tag: u64 = int.widen(tag)
-    for i in 0u64 .. size {
+    for i in 0 .. size {
         list.push(mut out, int.truncate((wide_tag * 17u64 + i * 13u64) % 251u64))
     }
     take out
@@ -583,7 +583,7 @@ fn l96_find_bytes(haystack: Bytes, needle: Bytes) -> Option[u64] {
     }
     for i in 0u64 .. h - n + 1 {
         let mut matched = true
-        for j in 0u64 .. n {
+        for j in 0 .. n {
             if haystack[i + j] != needle[j] {
                 matched = false
                 break

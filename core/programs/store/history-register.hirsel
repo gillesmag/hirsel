@@ -379,7 +379,7 @@ const HISTORY_PROBE_TAG: String = "\"hirsel-store-condition-probe\""
 fn history_probe_tag() -> s3.ETag {
     let text = string.as_bytes(HISTORY_PROBE_TAG)
     let mut tag = s3.ETag(octets: [0; 64], len: list.len(text))
-    for i in 0u64 .. tag.len {
+    for i in 0 .. tag.len {
         tag.octets[i] = text[i]
     }
     tag

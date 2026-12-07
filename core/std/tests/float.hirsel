@@ -1077,7 +1077,7 @@ const TRIG_CASES: Inline[
 
 // expect: run trig_libm_bits() = 0
 fn trig_libm_bits() -> u64 {
-    for i in 0u64 .. 16u64 {
+    for i in 0 .. 16u64 {
         let (input, sin_bits, cos_bits, pair_sin_bits, pair_cos_bits) = TRIG_CASES[i]
         let x = float.from_bits64(input)
         let (s, c) = float.sin_cos(x)

@@ -66,7 +66,7 @@ pub fn fleet_bucket_command(
     }
     let mut rows: List[platform.BucketChild] = list.with_capacity(list.len(inventory))
     let co: std.codec.Codec[platform.BucketChild] = std.codec.of()
-    for i in 0u64 .. list.len(inventory) {
+    for i in 0 .. list.len(inventory) {
         let mut raw: Bytes = list.new()
         std.file.read(work, mut raw, "child-\(i)") ?=> |_| Exit(status: 74)
         let child = std.codec.decode(co, raw) ?=> |_| usage()

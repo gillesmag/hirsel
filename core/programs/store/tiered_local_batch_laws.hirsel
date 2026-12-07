@@ -175,7 +175,7 @@ fn local_batch_check_frames(delivery: pager.TieredPointDelivery, width: u64) {
     if list.len(delivery.frames) != width {
         fail("local batch: wrong delivered frame count")
     }
-    for at in 0u64 .. width {
+    for at in 0 .. width {
         let frame = view delivery.frames[at]
         let TieredValue(payload) = view frame.payload else {
             fail("local batch: expected a BLOB")

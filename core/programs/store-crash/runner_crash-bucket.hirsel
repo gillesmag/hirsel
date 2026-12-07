@@ -7,7 +7,7 @@
 const BUCKET_ACCESS: String = "AKIAHIRSELBUCKETT1"
 
 fn bucket_endpoint(argv: Args) -> String {
-    for i in 0u64 .. args.len(argv) {
+    for i in 0 .. args.len(argv) {
         let name = option.unwrap(args.get(argv, i))
         if let Some(value) = std.string.strip_prefix(name, "--bucket=") {
             return string.from(value)
@@ -17,7 +17,7 @@ fn bucket_endpoint(argv: Args) -> String {
 }
 
 fn has_flag(argv: Args, flag: String) -> bool {
-    for i in 0u64 .. args.len(argv) {
+    for i in 0 .. args.len(argv) {
         if option.unwrap(args.get(argv, i)) == flag {
             return true
         }

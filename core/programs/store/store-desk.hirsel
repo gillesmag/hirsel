@@ -246,7 +246,7 @@ pub fn desk_pins_sweep(mut pins: DeskPins, db: Db) {
     let now = host.mono_ns(db.clock)
     let mut i = 0u64
     let held = list.len(pins.pins)
-    for _ in 0u64 .. held {
+    for _ in 0 .. held {
         if pins.pins[i].ends <= now {
             let _ = list.remove(mut pins.pins, i)
         } else {
@@ -405,7 +405,7 @@ fn desk_timeline_resolve(
             if v > tl.entries[total - 1u64].version {
                 return Error(Store("Future"))
             }
-            for i in 0u64 .. total {
+            for i in 0 .. total {
                 if tl.entries[i].version == v {
                     return Ok(clone(tl.entries[i].at))
                 }
@@ -423,7 +423,7 @@ fn desk_timeline_resolve(
                 return Error(Store("Future"))
             }
             let mut best = 0u64
-            for i in 0u64 .. total {
+            for i in 0 .. total {
                 if tl.entries[i].wall_ms <= ms {
                     best = i
                 } else {
@@ -460,7 +460,7 @@ fn desk_timeline_resolve_diff_boundary(
             if v > tl.entries[total - 1u64].version {
                 return Error(Store("Future"))
             }
-            for i in 0u64 .. total {
+            for i in 0 .. total {
                 if tl.entries[i].version == v {
                     return Ok(clone(tl.entries[i].at))
                 }
@@ -478,7 +478,7 @@ fn desk_timeline_resolve_diff_boundary(
                 return Error(Store("Future"))
             }
             let mut best = 0u64
-            for i in 0u64 .. total {
+            for i in 0 .. total {
                 if tl.entries[i].wall_ms <= ms {
                     best = i
                 } else {
@@ -538,7 +538,7 @@ pub fn desk_lease_target(
         desk_pins_sweep(mut pins, db)
         let now = host.mono_ns(db.clock)
         let ends = int.saturating_add(now, pins.lease_ns)
-        for i in 0u64 .. list.len(pins.pins) {
+        for i in 0 .. list.len(pins.pins) {
             if pins.pins[i].number == number {
                 pins.pins[i].ends = order.min(ends, pins.pins[i].dies)
                 if let DeskDiffBase = target {
@@ -603,7 +603,7 @@ pub fn desk_lease(
     let now = host.mono_ns(db.clock)
     let ends = int.saturating_add(now, pins.lease_ns)
     if number != 0 {
-        for i in 0u64 .. list.len(pins.pins) {
+        for i in 0 .. list.len(pins.pins) {
             if pins.pins[i].number == number {
                 pins.pins[i].ends = order.min(ends, pins.pins[i].dies)
                 return Ok((number, clone(pins.pins[i].at)))

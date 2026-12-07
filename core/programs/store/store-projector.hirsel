@@ -365,7 +365,7 @@ fn step_declared[K, V, E: inert + send](
 }
 
 fn projector_slot(db: Db, name: String) -> Option[u64] {
-    for k in 0u64 .. list.len(db.projectors) {
+    for k in 0 .. list.len(db.projectors) {
         if pages.same_name(db.projectors[k].state.decl.name, name) {
             return Some(k)
         }
@@ -697,7 +697,7 @@ fn publish_merge(mut row: Projection, merge: Merge) -> Result[(), Error] {
         return Error(failure_from_rep(pages.malformed(0)))
     }
     let mut start = total
-    for k in 0u64 .. total {
+    for k in 0 .. total {
         if row.generations[k].id == merge.inputs[0] {
             start = k
             break
@@ -707,7 +707,7 @@ fn publish_merge(mut row: Projection, merge: Merge) -> Result[(), Error] {
         return Error(failure_from_rep(pages.malformed(0)))
     }
     let mut rows = 0u64
-    for j in 0u64 .. span {
+    for j in 0 .. span {
         if row.generations[start + j].id != merge.inputs[j] {
             return Error(failure_from_rep(pages.malformed(0)))
         }
@@ -720,7 +720,7 @@ fn publish_merge(mut row: Projection, merge: Merge) -> Result[(), Error] {
         rows: rows,
     )
     let mut kept: List[Generation] = list.new()
-    for k in 0u64 .. total {
+    for k in 0 .. total {
         if k == start {
             list.push(mut kept, merged)
         }
@@ -729,7 +729,7 @@ fn publish_merge(mut row: Projection, merge: Merge) -> Result[(), Error] {
         }
     }
     row.generations = take kept
-    for j in 0u64 .. span {
+    for j in 0 .. span {
         list.push(mut row.retiring, merge.inputs[j])
     }
     row.merge = None
@@ -966,7 +966,7 @@ fn rebind_projection[K, V, E: inert + send, A](
     let mut ready: Projection = clone(row)
     ready.binding = Some(source_binding)
     ready.image = None
-    for k in 0u64 .. list.len(row.generations) {
+    for k in 0 .. list.len(row.generations) {
         list.push(mut ready.retiring, row.generations[k].id)
     }
     ready.generations = list.new()
@@ -1035,7 +1035,7 @@ fn publish_projection_page[K, V, E: inert + send, A](
                 Generation(id: generation, from: image.position, to: at, rows: rows),
             )
         } else {
-            for k in 0u64 .. list.len(row.generations) {
+            for k in 0 .. list.len(row.generations) {
                 list.push(mut ready.retiring, row.generations[k].id)
             }
             if let Some(merge) = row.merge {
@@ -1364,7 +1364,7 @@ pub fn rebuild(mut db: Db, name: String) -> Result[Ticket, Error] waits {
 }
 
 fn pin_index(db: Db, owner: pages.PinOwner, name: String) -> u64 {
-    for k in 0u64 .. list.len(pages.holder_pins(db.holders)) {
+    for k in 0 .. list.len(pages.holder_pins(db.holders)) {
         if pages.holder_pins(db.holders)[k].owner == owner
             && pages.same_name(pages.holder_pins(db.holders)[k].name, name) {
             return k

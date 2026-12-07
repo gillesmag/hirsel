@@ -148,7 +148,7 @@ fn merge_keys(
     rows: u64,
 ) -> Result[List[u64], Error] {
     let mut keys: List[u64] = list.new()
-    for k in 0u64 .. list.len(inputs) {
+    for k in 0 .. list.len(inputs) {
         let generation = inputs[k]
         let mut cursor = range(
             tx,
@@ -156,7 +156,7 @@ fn merge_keys(
             Included((generation, low)),
             Included((generation, 18446744073709551615u64)),
         )?
-        for _ in 0u64 .. rows {
+        for _ in 0 .. rows {
             let Some(((_, key), _)) = next_in(tx, mut cursor)? else {
                 break
             }
@@ -165,7 +165,7 @@ fn merge_keys(
     }
     list.sort_ordered(mut keys)
     let mut distinct: List[u64] = list.new()
-    for k in 0u64 .. list.len(keys) {
+    for k in 0 .. list.len(keys) {
         if list.len(distinct) == rows {
             break
         }
@@ -184,7 +184,7 @@ fn newest_slot(
     inputs: List[u32],
     key: u64,
 ) -> Result[Option[Slot], Error] {
-    for j in 0u64 .. list.len(inputs) {
+    for j in 0 .. list.len(inputs) {
         let generation = inputs[list.len(inputs) - 1 - j]
         if let Some(slot) = fetch(tx, image_table, (generation, key))? {
             return Ok(Some(slot))
@@ -207,7 +207,7 @@ fn projector_merge_law(
         None => 0u64,
     }
     let keys = merge_keys(tx, image_table, merge.inputs, low, limits.rows)?
-    for k in 0u64 .. list.len(keys) {
+    for k in 0 .. list.len(keys) {
         let Some(slot) = newest_slot(tx, image_table, merge.inputs, keys[k])? else {
             return Error(MigrationFault)
         }
@@ -237,7 +237,7 @@ fn projector_drop_law(
             Included((generation, 18446744073709551615u64)),
         )?
         let mut keys: List[(u32, u64)] = list.new()
-        for _ in 0u64 .. limits.rows {
+        for _ in 0 .. limits.rows {
             let Some((key, _)) = next_in(tx, mut cursor)? else {
                 break
             }
@@ -294,7 +294,7 @@ fn projected_row(
 ) -> Result[Option[u64], Error] waits {
     let r = reader(db)?
     let here = snapshot(db)
-    for j in 0u64 .. list.len(generations) {
+    for j in 0 .. list.len(generations) {
         let generation = generations[list.len(generations) - 1 - j].id
         match get(r, here, images, (generation, key))? {
             Some(Present(value)) => return Ok(Some(value)),
@@ -367,7 +367,7 @@ fn projection_matches_rebuild(
     let tail = tail_rows(db, fixture, image.slot)?
     let r = reader(db)?
     let here = snapshot(db)
-    for key in 0u64 .. keys {
+    for key in 0 .. keys {
         let seen = match option.copied(map.get(tail, key)) {
             Some(changed) => changed,
             None => projected_row(db, fixture.image_table, shown.generations, key)?,
@@ -377,10 +377,10 @@ fn projection_matches_rebuild(
         }
     }
     let mut known: List[u32] = list.new()
-    for k in 0u64 .. list.len(row.generations) {
+    for k in 0 .. list.len(row.generations) {
         list.push(mut known, row.generations[k].id)
     }
-    for k in 0u64 .. list.len(row.retiring) {
+    for k in 0 .. list.len(row.retiring) {
         list.push(mut known, row.retiring[k])
     }
     if let Some(merge) = row.merge {
@@ -412,7 +412,7 @@ fn churn(mut db: Db, t: Table[u64, u64], round: u64) -> Result[(), Error] waits 
         input,
         fn(mut tx, env) -> Result[(), Error] {
             let mut x = env.1
-            for _ in 0u64 .. 3u64 {
+            for _ in 0 .. 3u64 {
                 x = splitmix64(x)
                 let key = (x >> 33) % 24
                 if (x >> 20) % 3 == 0 {

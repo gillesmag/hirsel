@@ -120,7 +120,7 @@ fn event_backup_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     ))
     result.unwrap(store.close(take db))
     archive_no_events(child_dir)?
-    for path in 0u64 .. 2u64 {
+    for path in 0 .. 2u64 {
         let mut reopened = result.unwrap(store.open(
             tasks,
             if path == 0u64 {

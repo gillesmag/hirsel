@@ -28,8 +28,8 @@ fn link_neighbors(mut cells: List[List[Cell]], w: u64, h: u64) {
         for x in 0 .. w {
             let xi: i64 = int.narrow(x)
             let yi: i64 = int.narrow(y)
-            for dy in -1i64 .. 2i64 {
-                for dx in -1i64 .. 2i64 {
+            for dy in -1 .. 2i64 {
+                for dx in -1 .. 2i64 {
                     if dx != 0 || dy != 0 {
                         let nx: u64 = int.narrow((xi + dx + wi) % wi)
                         let ny: u64 = int.narrow((yi + dy + he) % he)

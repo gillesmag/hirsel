@@ -72,7 +72,7 @@ pub fn dispatch(
         if list.len(decoded) < 4 {
             return Error(Config)
         }
-        for at in 0u64 .. 4u64 {
+        for at in 0 .. 4u64 {
             string.push_char(mut message, option.unwrap(char.from_u32(int.widen(decoded[at]))))
         }
         string.push(mut message, "...")

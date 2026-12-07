@@ -487,14 +487,14 @@ fn hot_merge(
     mut out: transfer.StreamBuilder,
     number: Option[u32],
 ) -> Result[(), Error] waits {
-    for i in 0u64 .. list.len(sources) {
+    for i in 0 .. list.len(sources) {
         hot_advance(db, map, mut sources[i])?
     }
     let mut held: Option[(Bytes, Bytes)] = None
     // Unbounded: merges sources row by row until all end.
     loop forever {
         let mut least: Option[u64] = None
-        for i in 0u64 .. list.len(sources) {
+        for i in 0 .. list.len(sources) {
             if let Some((key, _)) = sources[i].head {
                 let lower = match least {
                     Some(j) => match sources[j].head {
@@ -558,7 +558,7 @@ fn hot_finish(mut db: Db, mut work: HotBuild, take target0: HotTarget) -> Result
             4u64,
         ),
     )
-    for number in 1u32 .. target.runs {
+    for number in 1 .. target.runs {
         let (take low, take high) = run_bounds(target.scratch_id, number)?
         list.push(mut queue, hot_source(take low, take high, 8u64))
     }
@@ -627,7 +627,7 @@ fn hot_finish(mut db: Db, mut work: HotBuild, take target0: HotTarget) -> Result
     )?
     hot_put(mut db, mut last_builder, mut work.map, target.id)?
     let mut draw = pages.holder_next_node(db.holders)
-    for gone in 0u32 .. 2u32 {
+    for gone in 0 .. 2u32 {
         let private_from = failure_result_from_rep(catalog.stamp_after(draw))?
         let mut drawn = private_from
         let _ = failure_result_from_rep(catalog.drop_collection(

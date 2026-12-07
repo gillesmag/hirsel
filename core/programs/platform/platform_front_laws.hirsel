@@ -314,7 +314,7 @@ fn front_edge_routes_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
     expect(saw_web_key && saw_turn_ns, "A8a: decoded routes did not preserve Http key and Turn ns")
     // A front write that would pass 262,144 bytes is refused TableFull.
     let mut huge_names: List[operator.FrontName] = list.new()
-    for i in 0u64 .. 4500u64 {
+    for i in 0 .. 4500u64 {
         let mut s = string.from("name-")
         string.push_u64(mut s, i)
         string.push(mut s, ".aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example")
@@ -398,7 +398,7 @@ fn restart_binds_send_routes_once(c: Clock, rnd: Random) -> Result[(), ()] waits
     let n = 16u64
     let mut r = rig(c, rnd, 4u64)
     let mut ports: Map[String, u16] = map.new()
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let mut name = string.from("s")
         string.push_u64(mut name, 10u64 + i)
         let mut sni = string.from(name)
@@ -546,7 +546,7 @@ fn edge_handshake_never_gaps(n: Net, r: Random, tasks: Tasks) -> Result[(), u64]
     let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
     let mut listening = take listener
     let none: List[String] = list.new()
-    for round in 0u64 .. 5u64 {
+    for round in 0 .. 5u64 {
         let name = if round == 4 {
             "nobody.test"
         } else {
@@ -625,7 +625,7 @@ fn edge_rows_reach_set(n: Net, r: Random, tasks: Tasks, c: Clock) -> Result[(), 
     let mut proven = runner.edge_proven()
     let (take listener, address) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
     let mut listening = take listener
-    for phase in 0u64 .. 3u64 {
+    for phase in 0 .. 3u64 {
         let mut rows: List[runner.EdgeCertificate] = list.new()
         let mut tickets: List[runner.EdgeTicket] = list.new()
         if phase != 2u64 {

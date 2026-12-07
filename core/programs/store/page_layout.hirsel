@@ -337,7 +337,7 @@ pub fn restore_cold_slots(
             } else {
                 descend(page.image, key)
             }
-            for slot in 0u64 .. list.len(page.kids) {
+            for slot in 0 .. list.len(page.kids) {
                 let below = match path {
                     Some(at) if at != slot => 0xffffffffffffffffu64,
                     _ => first_stamp,
@@ -598,7 +598,7 @@ fn valid_entry(domain: Domain, lvl: u8, i: u64, row: Entry) -> Result[(), Error]
 }
 
 fn check_order(rows: List[Entry], lvl: u8, domain: Domain) -> Result[(), Error] noalloc {
-    for i in 0u64 .. list.len(rows) {
+    for i in 0 .. list.len(rows) {
         valid_entry(domain, lvl, i, rows[i])?
         if i > 0 && list.compare_bytes(rows[i - 1].key, rows[i].key) != Less {
             return Error(OutOfOrder)
@@ -693,7 +693,7 @@ fn uncompressed_width(image: Image) -> u64 noalloc {
     let n = count(image)
     let keyed = n - order.min(first_key_slot(level(image)), n)
     let mut sum = keyed * u16_at(image.raw, 4) + 2 * n
-    for slot in 0u64 .. n {
+    for slot in 0 .. n {
         sum += entry_size(image, slot)
     }
     sum
@@ -746,7 +746,7 @@ fn pack_entries(rows: List[Entry], lvl: u8, id: u64, domain: Domain) -> Result[I
         list.copy_from_slice(mut raw, HEADER, list.slice(rows[first].key, 0, p))
     }
     let mut at = HEADER + p
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         put16(mut raw, slot_start + 2 * i, at)
         at = write_entry(
             mut raw,
@@ -883,7 +883,7 @@ fn check_attachment(image: Image, kids: List[Slot], blobs: List[BlobSlot]) -> Re
         return Error(MalformedPage)
     }
     let mut body_count = 0u64
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let at = entry_at(image, i)
         let value = at + 2 + u16_at(image.raw, at)
         if owns_kids {
@@ -964,7 +964,7 @@ pub fn empty(lvl: u8, id: u64, domain: Domain) -> Arc[Page] {
 fn rows_of(image: Image) -> List[Entry] {
     let n = count(image)
     let mut rows: List[Entry] = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         list.push(mut rows, option.unwrap(entry(image, i)))
     }
     rows
@@ -1002,7 +1002,7 @@ fn write_sealed(
         )
     }
     let mut at = start + HEADER + sealed_prefix
-    for slot in 0u64 .. n {
+    for slot in 0 .. n {
         put16(mut raw, start + slot_start + 2 * slot, at - start)
         let source = entry_at(image, slot)
         let stored = u16_at(image.raw, source)
@@ -1080,7 +1080,7 @@ pub fn canonicalize(mut root: Arc[Page]) -> Result[(), Error] {
         mut root,
         scoped fn(mut page: Page) -> Result[(), Error] {
             if page.loose_below {
-                for slot in 0u64 .. list.len(page.kids) {
+                for slot in 0 .. list.len(page.kids) {
                     if let HotPage(mut kid) = page.kids[slot] {
                         canonicalize(mut kid)?
                     }
@@ -1112,7 +1112,7 @@ pub fn canonical(root: Arc[Page]) -> Result[bool, Error] {
         return Ok(list.len(root.image.raw) == HEADER)
     }
     let (image, bodies) = sealed_image(root.image, list.len(root.blobs))?
-    for i in 0u64 .. list.len(bodies) {
+    for i in 0 .. list.len(bodies) {
         let numbered: u64 = int.widen(bodies[i])
         if numbered != i {
             return Ok(false)
@@ -1873,7 +1873,7 @@ fn bulk_level(nodes: List[Built], domain: Domain, mut next: u64) -> Result[List[
     let n = list.len(nodes)
     let mut seps: List[Bytes] = list.with_capacity(n)
     list.push(mut seps, list.new())
-    for i in 1u64 .. n {
+    for i in 1 .. n {
         let mut sep: Bytes = list.new()
         separator(mut sep, nodes[i - 1].last, nodes[i].first)?
         list.push(mut seps, take sep)
@@ -1932,7 +1932,7 @@ pub fn bulk(
     }
     let n = list.len(rows)
     let mut blobs = 0u64
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let key = view rows[i].key
         let width = list.len(rows[i].value)
         if list.len(key) > key_limit(domain) || width > VALUE_MAX {

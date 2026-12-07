@@ -104,7 +104,7 @@ fn fingerprint[A, R, E](
     std.sha256.add(mut hash, raw, 0u64, list.len(raw))
     let digest = std.sha256.finish(hash)
     let mut result: Bytes = list.with_capacity(32u64)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         let _ = list.push(mut result, digest[i])
     }
     Ok(Fingerprint(contract: take result))

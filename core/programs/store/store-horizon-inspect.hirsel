@@ -699,7 +699,7 @@ pub fn horizon_format(report: HorizonReport) -> String {
         HorizonAt(instant) => string.push(mut out, "horizon: \(instant)\n"),
         HorizonUnbounded(reasons) => {
             string.push(mut out, "horizon: unbounded (")
-            for i in 0u64 .. list.len(reasons) {
+            for i in 0 .. list.len(reasons) {
                 if i != 0 {
                     string.push(mut out, ", ")
                 }

@@ -57,7 +57,7 @@ pub fn journal_law_payload() -> bool {
         },
         None => return false
     }
-    for i in 0u64 .. list.len(payload) {
+    for i in 0 .. list.len(payload) {
         if !disk_corrupt(journal_decode_commit("j-7", list.slice(payload, 0, i))) {
             return false
         }
@@ -372,13 +372,13 @@ const TAIL_COMMITS: u64 = 7
 
 fn journal_tail_write(take writer: Db, t: Table[u64, u64], out: Stdout) -> Result[(), Error] waits {
     let mut db = take writer
-    for k in 0u64 .. TAIL_COMMITS {
+    for k in 0 .. TAIL_COMMITS {
         let committed = run(
             mut db,
             None,
             (copy_env(t), copy_env(k)),
             fn(mut tx, call_env) -> Result[(), Error] {
-                for i in 0u64 .. TAIL_PUTS {
+                for i in 0 .. TAIL_PUTS {
                     put(mut tx, call_env.0, 1000 * call_env.1 + i, 1000 * call_env.1 + i + 10)?
                 }
                 Ok(())
@@ -407,8 +407,8 @@ fn journal_tail_read(db: Db, t: Table[u64, u64], minimum: u64) -> Result[bool, E
         return Ok(false)
     }
     let sh = view t
-    for k in 0u64 .. TAIL_COMMITS {
-        for i in 0u64 .. TAIL_PUTS {
+    for k in 0 .. TAIL_COMMITS {
+        for i in 0 .. TAIL_PUTS {
             let key = 1000 * k + i
             let expected = if k + 2 <= head {
                 Some(key + 10)
@@ -467,7 +467,7 @@ fn test_s4_transfer_budget(c: Clock) -> Result[(), String] waits {
             20,
             None,
             scoped fn(mut tx: Tx) -> Result[(), Error] {
-                for i in 0u32 .. 10000u32 {
+                for i in 0 .. 10000u32 {
                     put_bytes(mut tx, 1, s4_account_key(from + i + 1), types.key_word(1000000000))?
                 }
                 Ok(())

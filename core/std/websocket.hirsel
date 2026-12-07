@@ -15,7 +15,7 @@ fn part(b: Bytes, s: http1.Span) -> View[Bytes] in b noalloc {
 
 fn field(b: Bytes, h: http1.Head, name: String) -> Result[Option[http1.Span], u16] noalloc {
     let mut found: Option[http1.Span] = None
-    for i in 0u64 .. h.count {
+    for i in 0 .. h.count {
         let f = h.fields[i]
         if http1.equal_ascii(part(b, f.name), string.as_bytes(name)) {
             if found != None {
@@ -35,7 +35,7 @@ fn is_field(b: Bytes, h: http1.Head, name: String, value: String) -> bool noallo
 }
 
 fn connection(b: Bytes, h: http1.Head) -> bool noalloc {
-    for i in 0u64 .. h.count {
+    for i in 0 .. h.count {
         let f = h.fields[i]
         if http1.equal_ascii(part(b, f.name), string.as_bytes("connection"))
             && http1.contains(part(b, f.value), string.as_bytes("upgrade")) {
@@ -396,7 +396,7 @@ fn validate_fragment(utf: Utf8, b: Bytes) -> Option[Utf8] noalloc {
             Error(Some(_)) => return None,
             Error(None) => {
                 let mut pending = utf
-                for i in 0u64 .. used {
+                for i in 0 .. used {
                     pending.tail[prior + i] = b[i]
                 }
                 return Some(pending)
@@ -516,7 +516,7 @@ fn length_check(mut d: Decoder) -> u16 noalloc {
         if tag == 127 && d.header[2] & 128 != 0 {
             return 1002
         }
-        for i in 2u64 .. d.length_end {
+        for i in 2 .. d.length_end {
             let b: u64 = int.widen(d.header[i])
             length = (length << 8) | b
         }
@@ -569,7 +569,7 @@ fn room(mut d: Decoder, arriving: u64, max: u64) {
 // operations replace its unsafe aligned u32 view. phase follows read splits.
 fn append_masked(mut out: Bytes, input: Bytes, mask: Inline[u8, 4], phase: u64) {
     let mut word: u64 = 0
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         let x: u64 = int.widen(mask[(phase + i) % 4])
         word |= x << (i * 8)
     }
@@ -690,7 +690,7 @@ fn decode_next(
             remaining
         }
         if d.opcode >= 8 {
-            for i in 0u64 .. count {
+            for i in 0 .. count {
                 let mask: u8 = if d.masked {
                     d.header[d.length_end + ((d.received + i) % 4)]
                 } else {
@@ -705,7 +705,7 @@ fn decode_next(
                 let have = order.min(8u64, total)
                 let present = order.min(have, start)
                 let mut prefix = 0u64
-                for i in 0u64 .. present {
+                for i in 0 .. present {
                     let byte: u64 = int.widen(d.message[i])
                     prefix |= byte << (i * 8u64)
                 }
@@ -733,7 +733,7 @@ fn decode_next(
             let input = list.slice(b, cursor, cursor + count)
             if d.masked {
                 let mut mask: Inline[u8, 4] = [0; 4]
-                for i in 0u64 .. 4u64 {
+                for i in 0 .. 4u64 {
                     mask[i] = d.header[d.length_end + i]
                 }
                 append_masked(mut d.message, input, mask, d.received % 4)
@@ -873,7 +873,7 @@ fn encode_frame(
     }
     if opcode == 8 {
         let mut c = Control(data: [0; 125], len: n)
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             c.data[i] = payload[i]
         }
         let code = close_error(c)
@@ -883,7 +883,7 @@ fn encode_frame(
     }
     if let Some(key) = mask {
         write_head(mut out, n, fin, opcode, true)
-        for i in 0u64 .. 4u64 {
+        for i in 0 .. 4u64 {
             let _ = list.push(mut out, key[i])
         }
         append_masked(mut out, payload, key, 0)
@@ -949,7 +949,7 @@ fn write_head(mut out: Bytes, n: u64, fin: bool, opcode: u8, masked: bool) {
                 0
             },
     )
-    for i in 0u64 .. wide {
+    for i in 0 .. wide {
         let x: u8 = int.truncate(n >> ((wide - i - 1) * 8))
         let _ = list.push(mut out, x)
     }
@@ -975,7 +975,7 @@ pub fn binary_head(e: ServerEncoder, mut out: Bytes, n: u64) -> Result[(), u16] 
 /// or a Close echo. O(len), at most 125 bytes. Ex: `websocket.control(c, mut out)`.
 pub fn control(c: Control, mut out: Bytes) {
     list.reserve(mut out, c.len)
-    for i in 0u64 .. c.len {
+    for i in 0 .. c.len {
         let _ = list.push(mut out, c.data[i])
     }
 }
@@ -1115,7 +1115,7 @@ fn append_protocols(mut out: Bytes, protocols: List[String]) -> Result[(), Error
         return Ok(())
     }
     append_head(mut out, b"Sec-WebSocket-Protocol: ")?
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let name = string.as_bytes(protocols[i])
         if list.len(name) == 0 {
             return Error(InvalidRequest)
@@ -1125,7 +1125,7 @@ fn append_protocols(mut out: Bytes, protocols: List[String]) -> Result[(), Error
                 return Error(InvalidRequest)
             }
         }
-        for earlier in 0u64 .. i {
+        for earlier in 0 .. i {
             if protocols[earlier] == protocols[i] {
                 return Error(InvalidRequest)
             }
@@ -1316,7 +1316,7 @@ fn verify(o: Offer, input: Bytes) -> Progress {
     let mut connects = false
     let mut challenge = false
     let mut selected: Option[String] = None
-    for i in 0u64 .. o.head.count {
+    for i in 0 .. o.head.count {
         let f = o.head.fields[i]
         let name = list.slice(input, f.name.start, f.name.end)
         let value = list.slice(input, f.value.start, f.value.end)

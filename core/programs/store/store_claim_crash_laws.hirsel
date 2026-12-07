@@ -38,7 +38,7 @@ fn claim_roots_survive_checkpoint(
             fail("checkpoint lost a keyed root or reserve")
         }
         let expected: Inline[u64, 7] = [1u64, 2u64, 1u64, 1u64, 1u64, 1u64, 1u64]
-        for slot in 0u64 .. 7u64 {
+        for slot in 0 .. 7u64 {
             let (rows, _) = page_layout.totals(trees[slot].root)
             if rows != expected[slot] {
                 fail("checkpoint changed keyed tree cardinality")
@@ -296,7 +296,7 @@ fn claim_terminal_credit_survives_reopen(
     // frames so the fixture does not need a maximum-size staging allocation.
     let mut remaining = options.journal_limit - accounts(db).journal - 2 * hand_frame
     let keep: Option[fn(Error) -> bool] = None
-    for left in 0u64 .. 8u64 {
+    for left in 0 .. 8u64 {
         let width = remaining / (8 - left) - 73
         let prepared = append_transaction_at(
             mut db,
@@ -776,7 +776,7 @@ fn claim_crash_expect(db: Db, floor: u64, rows: Table[u64, u64]) -> Result[bool,
         return Ok(false)
     }
     let expected = claim_crash_trees(head)
-    for slot in 0u64 .. 7u64 {
+    for slot in 0 .. 7u64 {
         let (seen, _) = page_layout.totals(roots[slot].root)
         if seen != expected[slot] {
             return Ok(false)
@@ -809,7 +809,7 @@ fn claim_crash_recover(mut db: Db, rows: Table[u64, u64]) -> Result[bool, Error]
     // are absent: a retry there is a new operation, not this claim.
     let admitted: Inline[u64, 3] = [2u64, 3u64, 7u64]
     let replied: Inline[u64, 3] = [4u64, 5u64, 8u64]
-    for i in 0u64 .. 3u64 {
+    for i in 0 .. 3u64 {
         let which = i + 1
         if head < admitted[i] || (which < 3 && head >= 6) {
             continue
@@ -943,7 +943,7 @@ fn claim_expires_from_its_reply() -> Result[(), Error] waits {
         u64,
         3,
     ] = [18446744073709551614u64, 18446744073709551615u64, 18446744073709551615u64]
-    for i in 0u64 .. 3u64 {
+    for i in 0 .. 3u64 {
         let (edge_time, _) = provide.clock(0, walls[i])
         let mut edge = test_db(edge_time, 134217728)
         let Accepted(
@@ -1107,7 +1107,7 @@ fn claim_reserve_fill(
     let keep: Option[fn(Error) -> bool] = None
     let widths: Inline[u64, 4] = [1048576u64, 65536u64, 4096u64, 256u64]
     let mut slot = first_slot
-    for band in 0u64 .. 4u64 {
+    for band in 0 .. 4u64 {
         let width = widths[band]
         let mut room = true
         // Unbounded: fills the fixture until the room runs out.
@@ -1314,7 +1314,7 @@ fn claim_queue_cut_pins_fit_after_reopen(
         fn(mut tx: Tx, tbl: Table[u64, Bytes]) -> Result[(), Error] {
             let mut bytes_out: Bytes = list.with_capacity(256)
             list.fill(mut bytes_out, 256, 1u8)
-            for i in 0u64 .. 256u64 {
+            for i in 0 .. 256u64 {
                 put(mut tx, tbl, i, bytes_out)?
             }
             Ok(())

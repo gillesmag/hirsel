@@ -119,7 +119,7 @@ fn h2_build_http1_request(f: h2.hpack.Fields, end_stream: bool) -> Result[MuxPar
     let mut path: Bytes = list.new()
     let mut acc = front_mux_req_accum(None)
     let count = h2.hpack.count(f)
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let nm = h2.hpack.name(f, i)
         let val = h2.hpack.value(f, i)
         if list.len(nm) > 0u64 && nm[0u64] == b':' {

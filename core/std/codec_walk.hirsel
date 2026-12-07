@@ -99,7 +99,7 @@ fn walk_at[E](
                 return Ok(())
             }
             visit(Items(n)) ?=> Stopped
-            for _ in 0u64 .. n {
+            for _ in 0 .. n {
                 walk_at(s, expr, child, b, mut pos, visit, depth + 1, check_keys)?
             }
         },
@@ -108,7 +108,7 @@ fn walk_at[E](
             let value = codec.schema_next(expr, child)
             visit(Pairs(n)) ?=> Stopped
             let first = pos
-            for i in 0u64 .. n {
+            for i in 0 .. n {
                 let key_at = pos
                 walk_at(s, expr, child, b, mut pos, visit, depth + 1, check_keys)?
                 if check_keys
@@ -143,7 +143,7 @@ fn walk_at[E](
             let n = codec.schema_word(expr, child)
             visit(Group(n)) ?=> Stopped
             let mut item = child + 4
-            for _ in 0u64 .. n {
+            for _ in 0 .. n {
                 walk_at(s, expr, item, b, mut pos, visit, depth + 1, check_keys)?
                 item = codec.schema_next(expr, item)
             }
@@ -182,7 +182,7 @@ fn has_earlier_key(
     let ignore = scoped fn(_step: Step) -> Result[(), ()] {
         Ok(())
     }
-    for _ in 0u64 .. count {
+    for _ in 0 .. count {
         let start = at
         unvisited(walk_at(s, expr, key, b, mut at, ignore, depth, false))?
         if list.slice(b, start, at) == candidate {
@@ -215,7 +215,7 @@ fn zero_width(s: codec.Schema, expr: Bytes, at: u64, depth: u64) -> bool noalloc
     if op == 18 {
         let n = codec.schema_word(expr, at + 1)
         let mut item = at + 5
-        for _ in 0u64 .. n {
+        for _ in 0 .. n {
             if !zero_width(s, expr, item, depth + 1) {
                 return false
             }
@@ -235,7 +235,7 @@ fn zero_width(s: codec.Schema, expr: Bytes, at: u64, depth: u64) -> bool noalloc
     }
     let n = codec.schema_word(def_bytes, 1)
     let mut field = 5u64
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         let label = field + 1
         let item = label + 4 + codec.schema_word(def_bytes, label)
         if def_bytes[field] == 0 && !zero_width(s, def_bytes, item, depth + 1) {
@@ -263,7 +263,7 @@ fn walk_definition[E](
     let mut at = 5u64
     if def_bytes[0] == 0 {
         let mut live = 0u64
-        for _ in 0u64 .. n {
+        for _ in 0 .. n {
             if def_bytes[at] == 0 {
                 live += 1
             }
@@ -271,7 +271,7 @@ fn walk_definition[E](
         }
         visit(Record(def, live)) ?=> Stopped
         at = 5
-        for _ in 0u64 .. n {
+        for _ in 0 .. n {
             let label = at + 1
             let item = label + 4 + codec.schema_word(def_bytes, label)
             if def_bytes[at] == 0 {
@@ -285,11 +285,11 @@ fn walk_definition[E](
     }
     let tag_at = pos
     let tag: u64 = int.widen(codec.take_tag(b, mut pos, int.narrow(n)) ?=> Malformed)
-    for _ in 0u64 .. tag {
+    for _ in 0 .. tag {
         at += 5 + codec.schema_word(def_bytes, at + 1)
         let width = codec.schema_word(def_bytes, at)
         at += 4
-        for _ in 0u64 .. width {
+        for _ in 0 .. width {
             at = codec.schema_next(def_bytes, at)
         }
     }
@@ -301,7 +301,7 @@ fn walk_definition[E](
     let width = codec.schema_word(def_bytes, at)
     at += 4
     visit(Variant(def, label, width)) ?=> Stopped
-    for _ in 0u64 .. width {
+    for _ in 0 .. width {
         walk_at(s, def_bytes, at, b, mut pos, visit, depth, check_keys)?
         at = codec.schema_next(def_bytes, at)
     }

@@ -64,7 +64,7 @@ fn signed_wire(
     s3.sim_wire.sorted_keys(mut signed_names, headers)
     let mut signed_str = string.new()
     let mut canonical_headers = string.new()
-    for i in 0u64 .. list.len(signed_names) {
+    for i in 0 .. list.len(signed_names) {
         let name = signed_names[i]
         if i != 0u64 {
             string.push(mut signed_str, ";")
@@ -97,7 +97,7 @@ fn signed_wire(
     let mut q_keys: List[String] = list.new()
     s3.sim_wire.sorted_keys(mut q_keys, query_map)
     let mut canon_query = string.new()
-    for i in 0u64 .. list.len(q_keys) {
+    for i in 0 .. list.len(q_keys) {
         if i != 0u64 {
             string.push(mut canon_query, "&")
         }
@@ -157,7 +157,7 @@ fn signed_wire(
 
 fn filled_bytes(n: u64, seed: u8) -> Bytes {
     let mut out: Bytes = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         list.push(mut out, int.wrapping_add(seed, int.narrow(i % 251u64)))
     }
     take out

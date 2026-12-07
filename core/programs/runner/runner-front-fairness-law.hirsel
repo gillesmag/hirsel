@@ -6,15 +6,15 @@ fn cold_law_flood(take job: (WriteHalf, Receiver[()])) waits {
     let mut large: Bytes = list.new()
     let mut first: Bytes = list.with_capacity(124u64)
     list.append(mut first, b"\x02\x00\x00\x00")
-    for _ in 0u64 .. 120u64 {
+    for _ in 0 .. 120u64 {
         list.push(mut first, 7u8)
     }
     list.append(mut large, framed_law_frame(2u8, first))
     let mut middle: Bytes = list.with_capacity(125u64)
-    for _ in 0u64 .. 125u64 {
+    for _ in 0 .. 125u64 {
         list.push(mut middle, 7u8)
     }
-    for _ in 0u64 .. 7u64 {
+    for _ in 0 .. 7u64 {
         list.append(mut large, framed_law_frame(0u8, middle))
     }
     list.append(mut large, framed_law_frame(128u8, list.slice(middle, 0u64, 25u64)))
@@ -22,7 +22,7 @@ fn cold_law_flood(take job: (WriteHalf, Receiver[()])) waits {
         return
     }
     let mut batch: Bytes = list.new()
-    for _ in 0u64 .. 64u64 {
+    for _ in 0 .. 64u64 {
         list.append(mut batch, framed_law_frame(130u8, b"\x02\x00\x00\x00good"))
     }
     loop {
@@ -267,7 +267,7 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     // Open 8 streams through the engine so state transitions are real.
     let mut flight: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
     list.append(mut flight, h2_law_raw_frame(4u8, 0u8, 0u32, b""))
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         let sid: u32 = int.narrow(i * 2u64 + 1u64)
         h2_law_headers(mut flight, sid, true, h2_law_block(b"/z", b"localhost"))
     }
@@ -280,7 +280,7 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
         }
     }
     let (ev_tx, _ev_rx): (Sender[FrontEvent], Receiver[FrontEvent]) = channel.new(16u64)
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         let sid: u32 = int.narrow(i * 2u64 + 1u64)
         let s = h2_new_stream(
             None,

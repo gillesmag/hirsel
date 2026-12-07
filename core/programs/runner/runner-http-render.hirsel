@@ -21,7 +21,7 @@ pub scoped type HttpRenderRow {
 pub fn http_render_rows(batch: HttpRenderBatch, visit: scoped fn(HttpRenderRow)) {
     let mut at = 0u64
     let count: u64 = int.widen(result.unwrap(std.codec.take_u32(batch.rows, mut at)))
-    for _ in 0u64 .. count {
+    for _ in 0 .. count {
         let row = result.unwrap(http_envelope_row(batch.rows, mut at))
         let value: Option[View[Bytes]] = match row.value {
             Some(span) => Some(list.slice(batch.rows, span.start, span.end)),
@@ -102,7 +102,7 @@ fn http_render_batch(
     let head = http_group_head(payload, complete) ?=> |_| Binary(Invalid(0u64))
     let mut cursor = head.rows_at
     let row_count: u64 = int.widen(std.codec.take_u32(payload, mut cursor) ?=> Binary)
-    for _ in 0u64 .. row_count {
+    for _ in 0 .. row_count {
         let _ = http_envelope_row(payload, mut cursor) ?=> |_| Binary(Invalid(0u64))
     }
     let value: Option[View[Bytes]] = match head.value {

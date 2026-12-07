@@ -87,7 +87,7 @@ fn copies(limit: u64, n: u64) -> Result[Result[Result[bool, Capacity], Causes], 
             bound bytes limit {
                 region r {
                     let mut same = true
-                    for i in 0u64 .. n {
+                    for i in 0 .. n {
                         same = same && text.as_string(text.copy_in(r, "x")) == "x"
                     }
                     same

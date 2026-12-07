@@ -271,7 +271,7 @@ fn measured_conversion(take from: ReadHalf, until: Until) -> (u64, u64) waits {
         }
     }
     assert(list.len(data) == PAYLOAD)
-    for i in 3u64 .. PAYLOAD {
+    for i in 3 .. PAYLOAD {
         assert(data[i] == b'z')
     }
     let low: u64 = int.widen(data[0])

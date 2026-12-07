@@ -60,7 +60,7 @@ type Trim {
 
 fn key_before(a: Bytes, b: Bytes) -> bool {
     let shared = order.min(list.len(a), list.len(b))
-    for i in 0u64 .. shared {
+    for i in 0 .. shared {
         if a[i] != b[i] {
             return a[i] < b[i]
         }
@@ -97,7 +97,7 @@ fn changes(
     let mut out = Changes(gone: list.new(), added: list.new())
     let mut trims: List[Trim] = list.new()
     let count = pages.data_row_count(rows)
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let op = pages.data_row(rows, i)
         if let Some(_) = op.trim {
             let id: u32 = list.word_be(op.key, 0)
@@ -110,7 +110,7 @@ fn changes(
     let mut held: Option[u32] = None
     let mut before: Option[Arc[page_layout.Page]] = None
     let mut after: Option[Arc[page_layout.Page]] = None
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let op = pages.data_row(rows, i)
         if let Some(_) = op.trim {
             continue

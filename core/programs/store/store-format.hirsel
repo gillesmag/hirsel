@@ -222,7 +222,7 @@ pub fn seal_frame_at(
     std.check.add(mut state, out, end, end + BINDING_BYTES)
     std.check.add(mut state, out, start, start + 8)
     std.check.add(mut state, out, start + 16, end)
-    for _ in 0u64 .. BINDING_BYTES {
+    for _ in 0 .. BINDING_BYTES {
         let _ = list.pop(mut out)
     }
     list.set_word_le(mut out, start + 8, std.check.finish(state))
@@ -431,7 +431,7 @@ pub fn journal_ops(
     } else {
         types.FORMAT_VALUE_MAX
     }
-    for i in 0u64 .. operation_count {
+    for i in 0 .. operation_count {
         let op_at = at
         let kind = disk_number(file, raw, mut at, 1)?
         if kind == 3 && !stream {

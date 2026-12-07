@@ -43,7 +43,7 @@ pub fn add(mut s: Sha1, input: Bytes, lo: u64, hi: u64) noalloc {
         } else {
             room
         }
-        for i in 0u64 .. count {
+        for i in 0 .. count {
             s.pending[s.used + i] = b[i]
         }
         s.used += count
@@ -58,7 +58,7 @@ pub fn add(mut s: Sha1, input: Bytes, lo: u64, hi: u64) noalloc {
     sha1.compress(mut s.h, b, at, whole)
     at += whole * 64
     s.used = n - at
-    for i in 0u64 .. s.used {
+    for i in 0 .. s.used {
         s.pending[i] = b[at + i]
     }
 }
@@ -87,17 +87,17 @@ pub fn finish(s: Sha1) -> Inline[u8, 20] noalloc {
     }
     if s.used >= 56 {
         sha1.block(mut h, tail)
-        for i in 0u64 .. 64u64 {
+        for i in 0 .. 64u64 {
             tail[i] = 0
         }
     }
     let bits = s.total << 3
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         tail[56 + i] = int.truncate(bits >> ((7 - i) * 8))
     }
     sha1.block(mut h, tail)
     let mut out: Inline[u8, 20] = [0; 20]
-    for i in 0u64 .. 20u64 {
+    for i in 0 .. 20u64 {
         let shift: u32 = int.narrow(24 - (i % 4) * 8)
         out[i] = int.truncate(h[i / 4] >> shift)
     }

@@ -19,7 +19,7 @@ fn claim_operation(prefix: Bytes, name: Bytes) -> Bytes {
     let mut at = 0u64
     while at < list.len(name) {
         let mut packed = 0u16
-        for _ in 0u64 .. 3u64 {
+        for _ in 0 .. 3u64 {
             packed *= 40u16
             if at < list.len(name) {
                 let digit = option

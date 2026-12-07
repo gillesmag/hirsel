@@ -816,7 +816,7 @@ fn export_full_with_id(
     }
     let selected = export_select_full(collections, a.scope, err)?
     let mut receipts: List[ExportCollectionReceipt] = list.with_capacity(list.len(selected))
-    for i in 0u64 .. list.len(selected) {
+    for i in 0 .. list.len(selected) {
         let col: store.desk_frame.Collection = clone(selected[i])
         let mut schemas: List[(u16, std.codec.Schema)] = list.new()
         export_restore_schemas(col.values, mut schemas, err)?
@@ -944,7 +944,7 @@ fn export_since(
     let after = session_catalog(to, err)?
     let names = export_select_since(before, after, a.scope, err)?
     let mut receipts: List[ExportCollectionReceipt] = list.with_capacity(list.len(names))
-    for i in 0u64 .. list.len(names) {
+    for i in 0 .. list.len(names) {
         let name: String = clone(names[i])
         let in_from = find_collection(before, name)
         let in_to = find_collection(after, name)

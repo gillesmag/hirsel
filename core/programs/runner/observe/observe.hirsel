@@ -586,7 +586,7 @@ pub fn law_prefix() -> bool {
         )),
     )
     let mut s = state()
-    for i in 0u64 .. list.len(trace) / 2u64 {
+    for i in 0 .. list.len(trace) / 2u64 {
         step(mut s, trace[i])
     }
     let h = Header(has_clock: true, has_digest: false, has_ran: false, complete: false)
@@ -611,7 +611,7 @@ fn remove_send(mut q: Deque[Pending], newest: bool, earliest: bool) -> Option[Pe
     }
     let mut chosen = 0u64
     let mut deadline = 18446744073709551615u64
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let p = option.unwrap(deque.get(q, i))
         if p.deadline < deadline {
             deadline = p.deadline;

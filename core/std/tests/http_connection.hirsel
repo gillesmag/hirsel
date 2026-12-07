@@ -210,7 +210,7 @@ fn drip(take plan: Drip) waits {
     let Drip(w: take w, c, start, first_ms, every_ms) = take plan
     let mut output = take w
     let raw = string.as_bytes("GET / HTTP/1.1\r\nHost: a\r\n\r\n")
-    for i in 0u64 .. list.len(raw) {
+    for i in 0 .. list.len(raw) {
         host.sleep_until(c, after_ms(start, first_ms + i * every_ms))
         if !client_send(mut output, list.slice(raw, i, i + 1), At(c, after_ms(start, 70))) {
             return
@@ -375,7 +375,7 @@ fn pipelined(
     }
     let nbytes = list.len(received)
     let mut offset: u64 = 0
-    for _ in 0u64 .. count {
+    for _ in 0 .. count {
         let mut h = http1.head()
         if http1.response(list.slice(received, offset, nbytes), mut h) != Complete
             || h.status != status {
@@ -471,7 +471,7 @@ fn route_wire(
     }
     let mut saw_length = length == ""
     let mut saw_allow = allow == ""
-    for i in 0u64 .. h.count {
+    for i in 0 .. h.count {
         let f = h.fields[i]
         let name = list.slice(received, f.name.start, f.name.end)
         let value = list.slice(received, f.value.start, f.value.end)
@@ -839,7 +839,7 @@ fn connect_route(
 }
 
 fn framing_free(received: Bytes, h: http1.Head) -> bool {
-    for i in 0u64 .. h.count {
+    for i in 0 .. h.count {
         let name = list.slice(received, h.fields[i].name.start, h.fields[i].name.end)
         if http1.equal_ascii(name, b"content-length")
             || http1.equal_ascii(name, b"transfer-encoding") {
@@ -1378,7 +1378,7 @@ fn http_stream_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 }
 
 fn asset_field(raw: Bytes, h: http1.Head, name: String, expected: String) -> bool {
-    for i in 0u64 .. h.count {
+    for i in 0 .. h.count {
         let f = h.fields[i]
         if http1.equal_ascii(list.slice(raw, f.name.start, f.name.end), string.as_bytes(name)) {
             return list.slice(raw, f.value.start, f.value.end) == string.as_bytes(expected)
@@ -2511,7 +2511,7 @@ fn client_response(
         }
     }
     let mut content_len: u64 = 0
-    for i in 0u64 .. h.count {
+    for i in 0 .. h.count {
         let f = h.fields[i]
         if http1.equal_ascii(
             list.slice(received, f.name.start, f.name.end),
@@ -2763,7 +2763,7 @@ fn fetch_pool_peer(take input: FetchPoolPeer) -> bool waits {
     let until = At(clock, after_ms(host.mono_ns(clock), 2000))
     let expected = b"GET /pool HTTP/1.1\r\n"
     let mut request: Bytes = list.with_capacity(1024)
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let mut h = http1.head()
         loop {
             if http1.request(request, mut h) == Complete {

@@ -22,7 +22,7 @@ fn chunk(i: rules.rules.Bit) -> u32 {
 
 fn zero_chunk() -> Bytes {
     let mut data: Bytes = list.with_capacity(64u64)
-    for _ in 0u64 .. 64u64 {
+    for _ in 0 .. 64u64 {
         list.push(mut data, 0u8)
     }
     data
@@ -202,7 +202,7 @@ fn checkbox_caller(
     std.sha256.add(mut hash, supplied, 0u64, list.len(supplied))
     let digest = std.sha256.finish(hash)
     let mut subject: Bytes = list.with_capacity(16u64)
-    for i in 0u64 .. 16u64 {
+    for i in 0 .. 16u64 {
         list.push(mut subject, digest[i])
     }
     Ok(Named(runner.BoundCaller(
@@ -442,7 +442,7 @@ fn at_bit(raw: u32, expected_chunk: u32, expected_byte: u64, expected_mask: u8) 
     if chunk(i) != expected_chunk || !flip(mut data, i) {
         return false
     }
-    for offset in 0u64 .. 64u64 {
+    for offset in 0 .. 64u64 {
         let want = if offset == expected_byte {
             expected_mask
         } else {

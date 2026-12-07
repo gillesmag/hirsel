@@ -2,7 +2,7 @@ pub fn tiered_collections(root: Arc[page_layout.Page]) -> bool {
     let image = page_layout.image_of(root)
     let slots = page_layout.count(image)
     if page_layout.level(image) == 0 {
-        for slot in 0u64 .. slots {
+        for slot in 0 .. slots {
             // AP7 puts residency immediately after the collection kind.
             if unwrap_collection_descriptor(page_layout.value_at(root, slot)).residency
                 == ResidentTiered {
@@ -10,7 +10,7 @@ pub fn tiered_collections(root: Arc[page_layout.Page]) -> bool {
             }
         }
     } else {
-        for slot in 0u64 .. slots {
+        for slot in 0 .. slots {
             if tiered_collections(option.unwrap(page_layout.child(root, slot))) {
                 return true
             }

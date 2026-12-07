@@ -248,7 +248,7 @@ fn refused_half(mut l: Listener, key: Secret, send: Secret) -> bool waits {
             let mut one: List[Secret] = list.with_capacity(1)
             list.push(mut one, secret.share(send))
             let mut marks: List[u64] = list.with_capacity(4)
-            for _ in 0u64 .. 4u64 {
+            for _ in 0 .. 4u64 {
                 list.push(mut marks, 0)
             }
             let wire = string.into_bytes(string.from("x"))

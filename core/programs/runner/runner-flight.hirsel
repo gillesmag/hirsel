@@ -36,7 +36,7 @@ fn flight_dispatched(at: Option[u64]) -> FlightStages noalloc {
 
 fn flight_config(a: Args) -> Result[Option[FlightConfig], StartError] noalloc {
     let mut config: Option[FlightConfig] = None
-    for index in 0u64 .. args.len(a) {
+    for index in 0 .. args.len(a) {
         let argument = option.unwrap(args.get(a, index))
         if let Some((flag, value)) = std.string.split_once(argument, "=") {
             if flag != "--runner-slow-request-flight" {

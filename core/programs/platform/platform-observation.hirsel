@@ -61,7 +61,7 @@ fn residents_sampled(mut h: Host, conn: u64, take readings: List[(launcher.Child
         },
         WorkloadsAnswer(take rows, take next) => {
             let mut sampled = take rows
-            for i in 0u64 .. list.len(sampled) {
+            for i in 0 .. list.len(sampled) {
                 sampled_row(mut sampled[i], samples)
             }
             WorkloadsAnswer(take sampled, take next)

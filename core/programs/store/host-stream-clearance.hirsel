@@ -54,7 +54,7 @@ fn stream_fence_removed(mut s: StreamService, store: types.StoreKey) -> Result[(
         types.capacity(map.try_reserve(mut s.removed, 1))?
         map.insert(mut s.removed, store, true)
     }
-    for i in 0u64 .. list.len(s.slots) {
+    for i in 0 .. list.len(s.slots) {
         let epoch = match s.slots[i].place {
             Some(mut place) if place.store == store => {
                 place.fenced = true
@@ -290,7 +290,7 @@ fn stream_retiring_take(
     mut retiring: List[StreamRetiring],
     sid: types.HostStreamIdRep,
 ) -> Option[StreamRetiring] {
-    for i in 0u64 .. list.len(retiring) {
+    for i in 0 .. list.len(retiring) {
         if format.stream_same(retiring[i].lane.sid, sid) {
             return Some(list.remove(mut retiring, i))
         }

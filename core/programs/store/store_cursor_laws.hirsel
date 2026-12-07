@@ -1,6 +1,6 @@
 fn cursor_law_rows(mut db: Db, t: Table[u64, u64], row_count: u64) -> Result[(), Error] {
     let mut rows: List[page_layout.Row] = list.with_capacity(row_count)
-    for i in 0u64 .. row_count {
+    for i in 0 .. row_count {
         let key = types.key_word(2 * i)
         let mut raw: Bytes = list.with_capacity(10)
         list.put_word_le(mut raw, t.readers.current)
@@ -35,7 +35,7 @@ fn scan_cursor_budget(s: Snapshot, t: Table[u64, u64], row_count: u64) -> Result
     let observed = bound steps(150 * row_count - 1) {
         let mut rows = take opened
         let mut matches = true
-        for i in 0u64 .. row_count {
+        for i in 0 .. row_count {
             let key = start + 2 * i
             match next(read_handle, mut rows) {
                 Ok(Some(row)) if row == (key, key + 1) => {},
@@ -201,7 +201,7 @@ fn scan_span_budget(s: Snapshot, t: Table[u64, u64]) -> Result[(), Error] waits 
     let observed = bound steps(150 * row_count - 1) {
         let mut rows = take opened
         let mut matches = true
-        for i in 0u64 .. row_count {
+        for i in 0 .. row_count {
             let key = start + 2 * i
             match next_span_change(read_handle, mut rows) {
                 Ok(Some(row)) => {

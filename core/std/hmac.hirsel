@@ -5,7 +5,7 @@ pub opaque type Hmac {
 }
 
 fn mask_block(mut block: Inline[u8, 64], mask: u8) noalloc {
-    for i in 0u64 .. 64u64 {
+    for i in 0 .. 64u64 {
         block[i] ^= mask
     }
 }
@@ -16,11 +16,11 @@ pub fn start(key: Bytes) -> Hmac noalloc {
     let mut block: Inline[u8, 64] = [0; 64]
     if n > 64 {
         let digest = sha256.hash(key)
-        for i in 0u64 .. 32u64 {
+        for i in 0 .. 32u64 {
             block[i] = digest[i]
         }
     } else {
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             block[i] = key[i]
         }
     }
@@ -71,11 +71,11 @@ pub fn start_sha1(key: Bytes) -> HmacSha1 noalloc {
         let mut hash = sha1.start()
         sha1.add(mut hash, key, 0, n)
         let digest = sha1.finish(hash)
-        for i in 0u64 .. 20u64 {
+        for i in 0 .. 20u64 {
             block[i] = digest[i]
         }
     } else {
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             block[i] = key[i]
         }
     }
@@ -120,7 +120,7 @@ pub fn equal(a: Bytes, b: Bytes) -> bool noalloc {
         return false
     }
     let mut diff: u8 = 0
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         diff |= a[i] ^ b[i]
     }
     diff == 0

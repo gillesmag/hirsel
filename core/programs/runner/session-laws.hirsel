@@ -375,7 +375,7 @@ fn credit_queue_work_grows_linearly() -> Result[(), String] {
     let grant = CreditAmount(calls: 1u64, byte_count: 100u64)
     let limit = CreditAmount(calls: 2u64 * peers, byte_count: 200u64 * peers)
     let mut book = place_credit(limit, 1u64, 4294967296u64, WIRE_SESSION_CEILING)
-    for i in 0u64 .. peers {
+    for i in 0 .. peers {
         let _ = credit_join(
             mut book,
             credit_law_caller(i),
@@ -387,7 +387,7 @@ fn credit_queue_work_grows_linearly() -> Result[(), String] {
     if list.len(grants) != peers || !credit_window_balanced(book) {
         return Error("every waiting peer fits the limit and must be raised")
     }
-    for i in 0u64 .. peers {
+    for i in 0 .. peers {
         let (epoch, given) = grants[i]
         if epoch != i + 1u64 || given.calls != grant.calls || given.byte_count != grant.byte_count {
             return Error("peers were not raised once each in the order they began waiting")
@@ -457,7 +457,7 @@ fn idle_floor_fifo() -> bool {
         WIRE_SESSION_CEILING,
         WIRE_SESSION_CEILING,
     )
-    for caller in 1u8 .. 5u8 {
+    for caller in 1 .. 5u8 {
         let mut key: Bytes = list.with_capacity(1u64)
         list.push(mut key, caller)
         let _ = credit_join(mut book, take key, want, one_reply_bound(DEFAULT_REPLY_MAX))
@@ -466,7 +466,7 @@ fn idle_floor_fifo() -> bool {
     if list.len(grants) != 3u64 || !credit_window_balanced(book) {
         return false
     }
-    for i in 0u64 .. list.len(grants) {
+    for i in 0 .. list.len(grants) {
         let (epoch, grant) = grants[i]
         if epoch != i + 1u64
             || grant.calls != item.calls
@@ -493,7 +493,7 @@ fn idle_floor_fifo() -> bool {
         || !credit_arrived(mut book, epoch, item) {
         return false
     }
-    for completed in 2u64 .. 5u64 {
+    for completed in 2 .. 5u64 {
         credit_finished(mut book, completed, item, DEFAULT_REPLY_MAX)
         if !credit_window_balanced(book) {
             return false
@@ -513,7 +513,7 @@ fn parked_share_blocks_head() -> bool {
         WIRE_SESSION_CEILING,
     )
     let mut owners: SeatTable[u64, CreditOwner] = seat_table()
-    for caller in 1u8 .. 4u8 {
+    for caller in 1 .. 4u8 {
         let mut key: Bytes = list.with_capacity(1u64)
         list.push(mut key, caller)
         let epoch = credit_join(mut book, take key, want, one_reply_bound(DEFAULT_REPLY_MAX))
@@ -576,7 +576,7 @@ fn large_head_release() -> bool {
     let head = byte_limit
     let limit = CreditAmount(calls: 8u64, byte_count: byte_limit)
     let mut book = place_credit(limit, 2u64, WIRE_SESSION_CEILING, WIRE_SESSION_CEILING)
-    for caller in 1u8 .. 5u8 {
+    for caller in 1 .. 5u8 {
         let mut key: Bytes = list.with_capacity(1u64)
         list.push(mut key, caller)
         let epoch = credit_join(mut book, take key, small_want, one_reply_bound(DEFAULT_REPLY_MAX))
@@ -595,7 +595,7 @@ fn large_head_release() -> bool {
         WindowWant(calls: 1u32, byte_count: head, head_bytes: int.narrow(head)),
         one_reply_bound(DEFAULT_REPLY_MAX),
     )
-    for epoch in 1u64 .. 5u64 {
+    for epoch in 1 .. 5u64 {
         if credit_window_update(mut book, epoch, small, small_want) == InvalidWindow {
             return false
         }
@@ -662,7 +662,7 @@ fn fragmented_credit_with_bounded_scratch() -> bool {
     std.codec.put_u32(mut payload, 0u32)
     std.codec.put_u32(mut payload, 100u32)
     std.codec.put_u32(mut payload, int.narrow(arg_len))
-    for _ in 0u64 .. arg_len {
+    for _ in 0 .. arg_len {
         list.push(mut payload, 42u8)
     }
     std.codec.put_u32(mut payload, 0u32)
@@ -817,7 +817,7 @@ fn idle_wire_charge(
     let mut table_report = string.from(
         "Serve table total backing (owner, row, front seat, mono deadline, wall deadline) ",
     )
-    for index in 0u64 .. 5u64 {
+    for index in 0 .. 5u64 {
         let size = sample.serve_tables[index]
         table_total += size
         string.push_u64(mut table_report, size)
@@ -923,7 +923,7 @@ fn idle_wire_cycle(
     // The Bytes codec contributes its four-byte length before the call argument.
     let length = frame - CALL_FRAME_HEADER_BYTES - CALL_ITEM_HEADER_BYTES - 4u64
     let mut peak = 0u64
-    for wire_seat in 1u64 .. 3u64 {
+    for wire_seat in 1 .. 3u64 {
         let mut peer = result
             .unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), None, 5000u64))
         let sub = result.unwrap(fixture.subscribe(mut peer, view_entry, 0u32, 5000u64))
@@ -942,7 +942,7 @@ fn idle_wire_cycle(
         } else if list.len(seen.rows) != 0u64 {
             fail("the seat without hooks observed a hook write")
         }
-        for unit in 1u64 .. 4u64 {
+        for unit in 1 .. 4u64 {
             let marker = wire_seat * 7u64 + unit
             let mut input: Bytes = list.with_capacity(length)
             list.fill(mut input, length, int.narrow(marker))
@@ -1410,7 +1410,7 @@ fn reclaim_law_event(
 fn reclaim_law_calls(mut b: ReclaimLawPeer, clock: Clock, initial: CallCredit) -> () waits {
     let mut grant = initial
     let stream = store.StreamId(t: b.birth, n: 1u64)
-    for send in 0u64 .. 3u64 {
+    for send in 0 .. 3u64 {
         let p = if send == 2u64 {
             1u64
         } else {
@@ -1855,7 +1855,7 @@ fn test_reader_rebases_idle_cuts(real: Clock, rnd: Random, tasks: Tasks) -> Resu
     if first.version != version || !reader_law_same(image, holder.image) {
         fail("idle cut: reader and holder opened on different images")
     }
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         let cut = result.unwrap(store.checkpoint(mut holder.db))
         result.unwrap(store.durable(mut holder.db, cut))
         result.unwrap(channel.send(reader.to, Observe))
@@ -2255,7 +2255,7 @@ fn test_reader_prefix(real: Clock, rnd: Random, tasks: Tasks) -> Result[(), ()] 
     // The opening steps put a holder checkpoint between two commits a session of the reader
     // receives; the drawn steps follow.
     let opening: Inline[u64, 6] = [9u64, 0u64, 10u64, 5u64, 0u64, 10u64]
-    for turn in 0u64 .. 54u64 {
+    for turn in 0 .. 54u64 {
         let op = if turn < 6u64 {
             opening[turn]
         } else {
@@ -2358,7 +2358,7 @@ fn test_bounded_stale_holds(real: Clock, rnd: Random, tasks: Tasks) -> Result[()
     if let None = reader_law_bounded(first, asked, loose, commits) {
         fail("B-L3: a reader within its bound did not serve")
     }
-    for k in 1u64 .. 17u64 {
+    for k in 1 .. 17u64 {
         let version = reader_law_commit(mut hd, k, Some(k))
         list.push(mut commits, (version, host.mono_ns(s.time)))
     }

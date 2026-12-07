@@ -47,7 +47,7 @@ pub fn source(schemas: List[codec.Schema]) -> Result[List[Module], SourceError] 
     let mut modules: List[Module] = list.new()
     for m in merged {
         let mut found = list.len(modules)
-        for i in 0u64 .. list.len(modules) {
+        for i in 0 .. list.len(modules) {
             if modules[i].package == m.package && modules[i].module == m.module {
                 found = i
             }
@@ -83,7 +83,7 @@ fn merge(s: codec.Schema, mut merged: List[Merged]) -> Result[(), SourceError] {
         let k = list.len(d) - list.len(codec.schema_definition(s, i))
         let kind = d[k]
         let mut found = list.len(merged)
-        for j in 0u64 .. list.len(merged) {
+        for j in 0 .. list.len(merged) {
             if merged[j].path == path {
                 found = j
             }
@@ -117,7 +117,7 @@ fn merge(s: codec.Schema, mut merged: List[Merged]) -> Result[(), SourceError] {
         }
         let n = codec.schema_word(d, k + 1)
         let mut at = k + 5
-        for _ in 0u64 .. n {
+        for _ in 0 .. n {
             let live = d[at] == 0
             let entry = text_at(d, at + 1)
             at += 5 + codec.schema_word(d, at + 1)
@@ -129,7 +129,7 @@ fn merge(s: codec.Schema, mut merged: List[Merged]) -> Result[(), SourceError] {
                 w
             }
             let mut types: List[String] = list.new()
-            for _ in 0u64 .. width {
+            for _ in 0 .. width {
                 let mut t = string.new()
                 type_text(s, d, at, merged[m].package, merged[m].module, mut t)?
                 list.push(mut types, take t)
@@ -148,7 +148,7 @@ fn enter(
     take types: List[String],
 ) -> Result[(), SourceError] {
     let mut found = list.len(m.entries)
-    for i in 0u64 .. list.len(m.entries) {
+    for i in 0 .. list.len(m.entries) {
         if m.entries[i].name == entry_name {
             found = i
         }
@@ -207,7 +207,7 @@ fn declare(m: Merged, mut out: String) -> Result[(), SourceError] {
             return Ok(())
         }
         string.push(mut out, " {")
-        for i in 0u64 .. list.len(m.entries) {
+        for i in 0 .. list.len(m.entries) {
             let e = m.entries[i]
             string.push(
                 mut out,
@@ -237,7 +237,7 @@ fn declare(m: Merged, mut out: String) -> Result[(), SourceError] {
         return Error(Empty(string.from(m.path)))
     }
     string.push(mut out, " =")
-    for i in 0u64 .. list.len(m.entries) {
+    for i in 0 .. list.len(m.entries) {
         let e = m.entries[i]
         string.push(
             mut out,
@@ -257,7 +257,7 @@ fn declare(m: Merged, mut out: String) -> Result[(), SourceError] {
         }
         if list.len(e.types) != 0 {
             string.push(mut out, "(")
-            for j in 0u64 .. list.len(e.types) {
+            for j in 0 .. list.len(e.types) {
                 if j != 0 {
                     string.push(mut out, ", ")
                 }
@@ -274,7 +274,7 @@ fn declare(m: Merged, mut out: String) -> Result[(), SourceError] {
 fn snake(type_name: String) -> String {
     let b = string.as_bytes(type_name)
     let mut raw: Bytes = list.with_capacity(list.len(b) + 4)
-    for i in 0u64 .. list.len(b) {
+    for i in 0 .. list.len(b) {
         let x = b[i]
         if x >= b'A' && x <= b'Z' {
             if i != 0 {
@@ -370,7 +370,7 @@ pub fn type_text(
             }
             string.push(mut out, "(")
             let mut item = child + 4
-            for i in 0u64 .. n {
+            for i in 0 .. n {
                 if i != 0 {
                     string.push(mut out, ", ")
                 }
@@ -402,7 +402,7 @@ pub fn type_text(
                 return Error(Generic(take path))
             }
             i += 4
-            for a in 0u64 .. args {
+            for a in 0 .. args {
                 string.push(
                     mut out,
                     if a == 0 {
@@ -439,7 +439,7 @@ fn text_at(b: Bytes, at: u64) -> String {
 fn split_path(path: String) -> (String, String, String) {
     let b = string.as_bytes(path)
     let mut start = 0u64
-    for i in 0u64 .. list.len(b) {
+    for i in 0 .. list.len(b) {
         if b[i] == b'/' {
             start = i
         }
@@ -598,7 +598,7 @@ pub fn tokens(
     }
     let functions = identifiers(names)
     let mut out = string.new()
-    for i in 0u64 .. list.len(list_of) {
+    for i in 0 .. list.len(list_of) {
         let t = list_of[i]
         if i != 0 {
             string.push(mut out, "\n")

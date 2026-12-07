@@ -1208,7 +1208,7 @@ fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
     let requested = Addr(ip: loopback, port: 0)
     let opts = UdpOptions(slots: 1, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
     let mut held: List[UdpSocket] = list.with_capacity(4)
-    for _ in 0u64 .. 4u64 {
+    for _ in 0 .. 4u64 {
         let (take socket, addr) = result.unwrap(host.udp_bind(narrow, requested, opts))
         if addr.port < 40000
             || addr.port > 40003
@@ -1238,10 +1238,10 @@ fn udp_gro_first_truncates(n: Net, clock: Clock, _tasks: Tasks) -> bool waits {
         UdpOptions(slots: 1, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0),
     ))
     let mut data: Bytes = list.with_capacity(2400)
-    for _ in 0u64 .. 1200u64 {
+    for _ in 0 .. 1200u64 {
         list.push(mut data, 65u8)
     }
-    for _ in 0u64 .. 1200u64 {
+    for _ in 0 .. 1200u64 {
         list.push(mut data, 66u8)
     }
     let mut tx: List[UdpTx] = list.with_capacity(2)
@@ -1568,7 +1568,7 @@ fn udp_try_recv_drains_without_waiting(n: Net, clock: Clock, _tasks: Tasks) -> b
     }
     let mut payload: Bytes = list.with_capacity(3)
     let mut tx: List[UdpTx] = list.with_capacity(3)
-    for i in 0u64 .. 3u64 {
+    for i in 0 .. 3u64 {
         list.push(mut payload, int.truncate(i + 1))
         list.push(mut tx, UdpTx(to: addr, at: i, len: 1, ecn: 0, dscp: 0))
     }
@@ -1582,7 +1582,7 @@ fn udp_try_recv_drains_without_waiting(n: Net, clock: Clock, _tasks: Tasks) -> b
         return false
     }
     let mut drained: u64 = 0
-    for _ in 0u64 .. 1000000u64 {
+    for _ in 0 .. 1000000u64 {
         drained += result.unwrap(host.udp_try_recv(mut receiver, mut data, mut packets))
         if drained == 2 {
             break
@@ -1635,7 +1635,7 @@ fn udp_staging_server(
         take bind,
         provide.net_reply(UdpSockets(first: 17, count: 1, addr: sock_addr)),
     ))
-    for index in 0u64 .. 2u64 {
+    for index in 0 .. 2u64 {
         let Some(take incoming) = provide.next(mut served) else {
             return false
         }
@@ -1736,7 +1736,7 @@ fn udp_staging_case(tasks: Tasks, settlement: UdpSettlement) -> bool waits {
     let mut same = addr == endpoint
     let mut incoming: Bytes = list.with_capacity(1)
     let mut packets: List[UdpPacket] = list.with_capacity(1)
-    for index in 0u64 .. 2u64 {
+    for index in 0 .. 2u64 {
         let should_deliver = match settlement {
             ReplyAndReuse => true,
             DropAndReuse => index == 1,

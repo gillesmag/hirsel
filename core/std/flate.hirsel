@@ -163,7 +163,7 @@ fn fixed_symbol(mut b: Bits, input: Bytes) -> Result[u64, FlateError] noalloc {
 fn build_codes(mut tables: List[u16], root: u64, start: u64, n: u64) -> bool noalloc {
     let mut count: Inline[u16, 16] = [0; 16]
     let mut max: u64 = 0
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let length: u64 = int.widen(tables[start + i])
         if length > 0 {
             count[length] += 1
@@ -189,7 +189,7 @@ fn build_codes(mut tables: List[u16], root: u64, start: u64, n: u64) -> bool noa
         return false
     }
     tables[root] = int.narrow(max)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let length: u64 = int.widen(tables[start + i])
         if length > 0 {
             tables[root + 16 + offsets[length]] = int.narrow(i)
@@ -209,7 +209,7 @@ fn read_symbol(
     let mut code: u64 = 0
     let mut first: u64 = 0
     let mut index = root + 16
-    for length in 1u64 .. (max + 1) {
+    for length in 1 .. (max + 1) {
         code = code * 2 + read_bits(mut b, input, 1)?
         let count: u64 = int.widen(tables[root + length])
         let next = first + count
@@ -1171,7 +1171,7 @@ fn depths(mut a: List[u64]) noalloc {
 // zlib writes, so every reader accepts the table.
 fn build_lengths(mut e: Encoder, lo: u64, n: u64, limit: u64) {
     list.clear(mut e.sorted)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         e.lengths[lo + i] = 0
         let count: u64 = int.widen(e.counts[lo + i])
         if count != 0 {
@@ -1196,13 +1196,13 @@ fn build_lengths(mut e: Encoder, lo: u64, n: u64, limit: u64) {
     }
     sort_ascending(mut e.sorted)
     list.clear(mut e.work)
-    for i in 0u64 .. used {
+    for i in 0 .. used {
         let weight = e.sorted[i] >> 16
         let _ = list.push(mut e.work, weight)
     }
     depths(mut e.work)
     list.fill_slice(mut e.tally, 0, 16, 0)
-    for i in 0u64 .. used {
+    for i in 0 .. used {
         let depth = smaller(e.work[i], limit)
         e.tally[depth] += 1
     }
@@ -1241,7 +1241,7 @@ fn build_lengths(mut e: Encoder, lo: u64, n: u64, limit: u64) {
 // Sets the canonical codes of the n symbols from lo from their lengths.
 fn assign_codes(mut e: Encoder, lo: u64, n: u64) {
     list.fill_slice(mut e.tally, 0, 16, 0)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let width: u64 = int.widen(e.lengths[lo + i])
         if width != 0 {
             e.tally[width] += 1
@@ -1256,7 +1256,7 @@ fn assign_codes(mut e: Encoder, lo: u64, n: u64) {
         let _ = list.push(mut e.work, code)
         bits += 1
     }
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let width: u64 = int.widen(e.lengths[lo + i])
         if width == 0 {
             e.codes[lo + i] = 0
@@ -1337,7 +1337,7 @@ fn run_extra(symbol: u64) -> u64 noalloc {
 
 fn write_tokens(mut e: Encoder) {
     let n = list.len(e.tokens)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let token: u64 = int.widen(e.tokens[i])
         if token < 256 {
             write_code(mut e, token)
@@ -1434,12 +1434,12 @@ fn coded_block(mut e: Encoder, last: bool) {
         write_bits(mut e, literals - 257, 5)
         write_bits(mut e, distances - 1, 5)
         write_bits(mut e, header_codes - 4, 4)
-        for i in 0u64 .. header_codes {
+        for i in 0 .. header_codes {
             let width: u64 = int.widen(e.lengths[HEADER_CODES + ORDER[i]])
             write_bits(mut e, width, 3)
         }
         let n = list.len(e.runs)
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             let packed: u64 = int.widen(e.runs[i])
             let symbol = packed & 255
             write_code(mut e, HEADER_CODES + symbol)

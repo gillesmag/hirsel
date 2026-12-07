@@ -489,7 +489,7 @@ fn window_case(
         request += 1u64
     }
     let mut chosen: List[store.format.SignedHorizonPolicy] = list.new()
-    for i in 0u64 .. installed {
+    for i in 0 .. installed {
         list.push(mut chosen, clone(signed[i]))
     }
     let mut public: Bytes = list.with_capacity(32)

@@ -246,7 +246,7 @@ fn tend_commit_path_plans_no_cut(tasks: Tasks) -> Result[(), String] waits {
     }
     let before = db.accounting.checkpointed
     let mut owned = take db
-    for i in 0u64 .. TEND_COMMITS {
+    for i in 0 .. TEND_COMMITS {
         let measured = bound steps TEND_COMMIT_STEPS {
             let mut active = take owned
             let done = tend_commit(mut active, rows, tend_edits(i * 97 % TEND_SEED_ROWS, 4, 1u8))
@@ -379,10 +379,10 @@ fn o5_packs_listed(db: Db, dir: Dir) -> Result[bool, Error] waits {
 // of `commits` four-row commits at edit 1 (tend_edits).
 fn o5_expected(commits: u64) -> Map[u64, u8] {
     let mut rows: Map[u64, u8] = map.new()
-    for k in 0u64 .. O5_SEED_ROWS {
+    for k in 0 .. O5_SEED_ROWS {
         map.insert(mut rows, k, 0u8)
     }
-    for i in 0u64 .. commits {
+    for i in 0 .. commits {
         for k in (i * 97) % O5_SEED_ROWS .. (i * 97) % O5_SEED_ROWS + 4 {
             map.insert(mut rows, k, 1u8)
         }
@@ -542,7 +542,7 @@ fn o5_cut_point(tasks: Tasks, target: u64) -> Result[Option[()], String] waits {
 @test
 fn tend_cut_survives_power_cut_at_each_stage(tasks: Tasks) -> Result[(), String] waits {
     let mut missed = string.new()
-    for target in 0u64 .. O5_STAGES {
+    for target in 0 .. O5_STAGES {
         if let None = o5_cut_point(tasks, target)? {
             string.push(mut missed, " \(target)")
         }

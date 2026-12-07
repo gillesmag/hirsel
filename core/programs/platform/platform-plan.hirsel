@@ -494,7 +494,7 @@ fn class_grants(classes: List[operator.ClassLine], tenant: String) -> launcher.G
 // root that is not a 32-byte hash (launch.md "Open classes"). An open line's kinds are its
 // closed allow list by type.
 fn class_refusal(classes: List[operator.ClassLine]) -> Option[String] {
-    for i in 0u64 .. list.len(classes) {
+    for i in 0 .. list.len(classes) {
         if classes[i].param == "" {
             return Some("a Place class names the Places parameter it binds")
         }
@@ -513,7 +513,7 @@ fn class_refusal(classes: List[operator.ClassLine]) -> Option[String] {
         if classes[i].children > 4294967295u64 {
             return Some("Place class `\(classes[i].param)` holds at most 4294967295 children")
         }
-        for j in 0u64 .. i {
+        for j in 0 .. i {
             if classes[j].param == classes[i].param {
                 return Some("two Place classes bind parameter `\(classes[i].param)`")
             }

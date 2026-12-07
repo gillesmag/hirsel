@@ -1615,7 +1615,7 @@ fn bucket_test_pack_cache(
         warmup_budget_bytes: 0,
     )
     let arms: Inline[Option[pager.ObjectsCache], 4] = [None, None, Some(local), Some(local)]
-    for i in 0u64 .. BUCKET_LAW_ROUNDS {
+    for i in 0 .. BUCKET_LAW_ROUNDS {
         if i != 0 {
             result.unwrap(std.dir.remove_all(local.dir, history.OBJECTS_CACHE_DIR))
         }

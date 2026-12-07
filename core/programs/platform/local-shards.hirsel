@@ -356,7 +356,7 @@ fn start_shards[T: cross](
         Inbox[runner.PlaceEvent],
     ) = conn.new(256u64, bytes 0u64) ?=> |_| Full
     let mut shards: List[Shard] = list.new()
-    for index in 0u64 .. units {
+    for index in 0 .. units {
         let (
             ready,
             commands,
@@ -460,7 +460,7 @@ fn forward_places(take relay: ForwardPlaces) -> () waits {
 
 fn most_room(shards: List[Shard]) -> u64 {
     let mut best = 0u64
-    for i in 1u64 .. list.len(shards) {
+    for i in 1 .. list.len(shards) {
         let better = option.is_some(shards[best].failed)
             || (option.is_none(shards[i].failed) && shards[i].room > shards[best].room)
         if better {
@@ -584,7 +584,7 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
                 }
             },
             Finished(job, take ended) => {
-                for i in 0u64 .. list.len(running) {
+                for i in 0 .. list.len(running) {
                     if running[i].job == job {
                         let RunningPlace(
                             front: front,
@@ -694,7 +694,7 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
 }
 
 fn shard_writer(mut running: List[RunningPlace], job: u64) -> Option[runner.LiveWriter] {
-    for i in 0u64 .. list.len(running) {
+    for i in 0 .. list.len(running) {
         if running[i].job == job {
             if let Some(w) = view running[i].writer {
                 return Some(runner.copy_live_writer(w))

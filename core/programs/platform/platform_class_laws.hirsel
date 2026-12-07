@@ -29,7 +29,7 @@ fn repos_tag() -> Bytes {
 
 fn fixed_test_secret() -> Bytes {
     let mut secret: Bytes = list.with_capacity(32u64)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.push(mut secret, int.narrow(i))
     }
     take secret

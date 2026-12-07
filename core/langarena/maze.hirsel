@@ -41,7 +41,7 @@ fn make(width: u64, height: u64, mut g: helper.Lcg) -> Result[Maze, helper.Error
             let border = x == 0 || y == 0 || x == w - 1 || y == h - 1
             if !border {
                 neighbors = [(y - 1, x), (y + 1, x), (y, x + 1), (y, x - 1)]
-                for _ in 0u64 .. 4u64 {
+                for _ in 0 .. 4u64 {
                     let i: u64 = int.narrow(helper.next_int(mut g, 4))
                     let j: u64 = int.narrow(helper.next_int(mut g, 4))
                     if i != j {

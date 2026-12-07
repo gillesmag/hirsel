@@ -12,7 +12,7 @@ pub fn roots_match_head(at_version: u64, roots: pages.Roots, head: pages.Head) -
     ) {
         return false
     }
-    for slot in 0u64 .. list.len(head.roots.keyed) {
+    for slot in 0 .. list.len(head.roots.keyed) {
         if pages.tree_stamp(head.roots.keyed[slot]) != pages.tree_stamp(roots.keyed[slot]) {
             return false
         }
@@ -23,7 +23,7 @@ pub fn roots_match_head(at_version: u64, roots: pages.Roots, head: pages.Head) -
 pub fn without_generation(retiring: List[u32], generation: u32) -> List[u32] {
     let mut kept: List[u32] = list.new()
     let mut found = false
-    for k in 0u64 .. list.len(retiring) {
+    for k in 0 .. list.len(retiring) {
         if !found && retiring[k] == generation {
             found = true
         } else {
@@ -55,7 +55,7 @@ pub fn generations_contiguous(
         return count == 0
     }
     let mut at = 0u64
-    for slot in 0u64 .. count {
+    for slot in 0 .. count {
         let (first, last) = bounds(slot)
         if first != at || last < first {
             return false
@@ -85,7 +85,7 @@ pub fn merge_start(
     let mut closest = m - 2
     let mut closest_rows = 0u64
     let mut closest_newer = 0u64
-    for j in 0u64 .. m - 1 {
+    for j in 0 .. m - 1 {
         let k = m - 2 - j
         newer = int.saturating_add(newer, rows(k + 1))
         if rows(k) <= int.saturating_mul(ratio, newer) {

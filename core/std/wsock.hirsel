@@ -70,7 +70,7 @@ pub fn pending(config: Config) -> Result[PendingPool, Error] {
         return Error(Configuration)
     }
     let (tx, rx): (Sender[()], Receiver[()]) = channel.new(config.pending_max)
-    for i in 0u64 .. config.pending_max {
+    for i in 0 .. config.pending_max {
         // try_send-drop-ok: fresh channel prefilled before any receiver runs
         let _ = channel.try_send(tx, ())
     }

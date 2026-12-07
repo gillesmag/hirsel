@@ -274,7 +274,7 @@ fn verify_cold_pack_index(
             order.compare(a.offset, b.offset)
         },
     )
-    for i in 1u64 .. list.len(reached) {
+    for i in 1 .. list.len(reached) {
         if reached[i].offset == reached[i - 1].offset {
             return Error(format.disk_fault(path, reached[i].offset, Malformed))
         }

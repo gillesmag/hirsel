@@ -62,7 +62,7 @@ pub fn tiered_bucket_windows(
     let demand_count = list.len(demands)
     let mut expanded: List[(TieredRange, u64)] = list.new()
     types.capacity(list.try_reserve(mut expanded, demand_count))?
-    for slot in 0u64 .. demand_count {
+    for slot in 0 .. demand_count {
         let demand = demands[slot]
         let expected = format.tiered_frame_id(demand.target)
         if expected.pack != pack_ref.seq {

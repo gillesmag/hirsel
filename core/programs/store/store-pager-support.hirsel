@@ -142,11 +142,11 @@ pub fn encode_frame(
         1u64
     }
     let mut size = 21 + 5 * sections + keyed_size
-    for slot in 0u64 .. pages.data_row_count(ops) {
+    for slot in 0 .. pages.data_row_count(ops) {
         let operation = pages.data_row(ops, slot)
         size += format.data_op_size(operation, false)
     }
-    for slot in 0u64 .. pages.data_row_count(streams) {
+    for slot in 0 .. pages.data_row_count(streams) {
         let operation = pages.data_row(streams, slot)
         size += format.data_op_size(operation, true)
     }
@@ -309,7 +309,7 @@ fn encode_data_ops(
     }
     format.le(mut payload, 0, 1)?
     format.le(mut payload, pages.data_row_count(ops), 4)?
-    for slot_order in 0u64 .. pages.data_row_count(ops) {
+    for slot_order in 0 .. pages.data_row_count(ops) {
         let op = ordered_row(ops, order, slot_order)
         let delta = match tiered {
             Some(slots) => slots[slot_order],
@@ -348,7 +348,7 @@ fn encode_stream_ops(
     format.le(mut payload, 1, 1)?
     format.le(mut payload, stream_count, 4)?
     let order = pages.data_order(ops)?
-    for slot_order in 0u64 .. pages.data_row_count(ops) {
+    for slot_order in 0 .. pages.data_row_count(ops) {
         let operation = ordered_row(ops, order, slot_order)
         if list.len(operation.key) != 0u64 {
             format.encode_data_op(mut payload, operation.key, operation.value, None)?
@@ -500,7 +500,7 @@ pub fn empty_park_queue() -> ParkQueue noalloc {
 }
 
 pub fn park_slot(q: ParkQueue, id: u64) -> Option[u64] noalloc {
-    for k in 0u64 .. list.len(q.entries) {
+    for k in 0 .. list.len(q.entries) {
         if q.entries[k].id == id {
             return Some(k)
         }
@@ -539,7 +539,7 @@ pub fn parked_in_flight(q: ParkQueue) -> bool noalloc {
 }
 
 pub fn first_unsent(q: ParkQueue) -> Option[u64] noalloc {
-    for k in 0u64 .. list.len(q.entries) {
+    for k in 0 .. list.len(q.entries) {
         if let Some(_) = q.entries[k].demand {
             return Some(k)
         }

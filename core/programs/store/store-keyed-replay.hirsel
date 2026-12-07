@@ -8,7 +8,7 @@ fn decode_keyed_edits(
         return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
     }
     let mut edits: List[format.KeyedEdit] = list.new()
-    for _ in 0u64 .. edit_count {
+    for _ in 0 .. edit_count {
         let tree: u8 = int.truncate(
             failure_result_from_rep(format.disk_number(file, raw, mut at, 1))?,
         )

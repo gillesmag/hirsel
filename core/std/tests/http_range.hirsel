@@ -12,7 +12,7 @@ fn after_ms(at: u64, ms: u64) -> u64 {
 // are equal and a shifted slice never matches.
 fn object_bytes() -> Bytes {
     let mut out: Bytes = list.with_capacity(SIZE)
-    for i in 0u64 .. SIZE {
+    for i in 0 .. SIZE {
         list.push(mut out, int.narrow((i * 7 + 3) % 251))
     }
     take out
@@ -144,7 +144,7 @@ fn exchange(n: Net, c: Clock, addr: Addr, ask: Bytes, capacity: u64) -> Bytes wa
 
 fn field_values(wire: Bytes, h: http1.Head, name: Bytes) -> List[Bytes] {
     let mut values: List[Bytes] = list.new()
-    for i in 0u64 .. h.count {
+    for i in 0 .. h.count {
         let f = h.fields[i]
         if http1.equal_ascii(list.slice(wire, f.name.start, f.name.end), name) {
             list.push(mut values, http.copy_bytes(list.slice(wire, f.value.start, f.value.end)))
@@ -287,7 +287,7 @@ fn serve_asset_slices(take job: (Listener, Clock, Tasks, assets.Manifest)) waits
 // expect: run http_embedded_asset_range(network) = true
 fn http_embedded_asset_range(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut backing: Bytes = list.with_capacity(SLICE_BACKING_SIZE)
-    for i in 0u64 .. SLICE_BACKING_SIZE {
+    for i in 0 .. SLICE_BACKING_SIZE {
         list.push(mut backing, slice_byte(i))
     }
     let mut formats: List[assets.Representation] = list.with_capacity(1)
@@ -421,7 +421,7 @@ fn expect_shared_slice(wire: Bytes, status: u16, length: Bytes, at: u64, sent: u
         assert(one_value(wire, head, b"Content-Range", b"bytes 139-32906/65536"))
     }
     assert(list.len(wire) - head.end == sent)
-    for i in 0u64 .. sent {
+    for i in 0 .. sent {
         assert(wire[head.end + i] == slice_byte(at + i))
     }
 }
@@ -432,7 +432,7 @@ fn expect_shared_slice(wire: Bytes, status: u16, length: Bytes, at: u64, sent: u
 fn http_shared_slice_wire_and_budget(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let (listener, address) = result.unwrap(host.listen(n, net.localhost(0), 4))
     let mut backing: Bytes = list.with_capacity(SLICE_BACKING_SIZE)
-    for i in 0u64 .. SLICE_BACKING_SIZE {
+    for i in 0 .. SLICE_BACKING_SIZE {
         list.push(mut backing, slice_byte(i))
     }
     let server = task.spawn(
@@ -616,7 +616,7 @@ fn exchange_capped(n: Net, c: Clock, addr: Addr, ask: Bytes, cap: u64) -> (Bytes
 
 fn repeat_range(spec: String, count: u64) -> String {
     let mut header = string.from("Range: bytes=")
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         if i != 0 {
             string.push(mut header, ",")
         }
@@ -739,7 +739,7 @@ fn http_range_source_range_amplification(n: Net, c: Clock, tasks: Tasks) -> bool
 fn ref_merge_spans(take raw: List[(u64, u64)]) -> List[(u64, u64)] {
     let mut spans = take raw
     let n = list.len(spans)
-    for i in 1u64 .. n {
+    for i in 1 .. n {
         let key = spans[i]
         let mut j = i
         while j > 0
@@ -848,7 +848,7 @@ fn http_range_source_random_ranges(n: Net, c: Clock, tasks: Tasks) -> bool waits
         }
         let mut header = string.from("Range: bytes=")
         let mut raw_spans: List[(u64, u64)] = list.new()
-        for r in 0u64 .. count {
+        for r in 0 .. count {
             if r != 0 {
                 string.push(mut header, ",")
             }
@@ -941,7 +941,7 @@ fn http_range_source_random_ranges(n: Net, c: Clock, tasks: Tasks) -> bool waits
                 let mut delim = http.copy_bytes(b"--")
                 list.extend(mut delim, boundary)
                 let mut cursor = 0u64
-                for idx in 0u64 .. list.len(expected) {
+                for idx in 0 .. list.len(expected) {
                     if idx != 0 {
                         assert(list.slice(body, cursor, cursor + 2) == b"\r\n")
                         cursor += 2

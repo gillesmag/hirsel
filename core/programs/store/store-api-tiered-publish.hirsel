@@ -462,7 +462,7 @@ fn install_tiered_holders(
         _ => None,
     }
     let head_count = list.len(pages.holder_heads(db.holders))
-    for slot in 0u64 .. head_count {
+    for slot in 0 .. head_count {
         if removed == Some(slot) {
             continue
         }
@@ -484,7 +484,7 @@ fn install_tiered_holders(
     let dropped = removed_pins(delta)
     let mut inserted = false
     let pin_count = list.len(pages.holder_pins(db.holders))
-    for slot in 0u64 .. pin_count {
+    for slot in 0 .. pin_count {
         if list.contains(dropped, slot) {
             continue
         }

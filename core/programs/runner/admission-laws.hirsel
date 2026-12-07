@@ -12,7 +12,7 @@ fn wire_call_ready[G: send, H: shareable + inert + send](
 fn w3c_bytes(take count: u32) -> Result[Bytes, Capacity] {
     let mut b: Bytes = list.new()
     let n: u64 = int.widen(count)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         list.push(mut b, 3u8)
     }
     Ok(take b)
@@ -79,7 +79,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     wire_law_open(mut s, take caller)
     wire_know(mut s, reg, take key)
     wire_know(mut s, reg, take transaction_key)
-    for stream in 0u32 .. 5u32 {
+    for stream in 0 .. 5u32 {
         let mut arg: Bytes = list.new()
         std.codec.put_u32(mut arg, 8156u32)
         let at = host.mono_ns(clock)
@@ -101,7 +101,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     if wire_units(s) != 5u64 {
         return false
     }
-    for completed in 0u64 .. 5u64 {
+    for completed in 0 .. 5u64 {
         let selected = result.unwrap(wire_step(mut s, mut work, WPoll(true)))
         if let None = selected {
             return false
@@ -120,7 +120,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     }
     // One durable group retains its units and V1 rows until Sent.
     let mut answers: List[DeliveryRow] = list.new()
-    for stream in 0u32 .. 5u32 {
+    for stream in 0 .. 5u32 {
         let mut arg: Bytes = list.new()
         std.codec.put_u32(mut arg, 8152u32)
         let at = host.mono_ns(clock)
@@ -188,7 +188,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     )
     let _ = credit_raises(mut book)
     let (release, returned): (Sender[CreditRelease], Receiver[CreditRelease]) = channel.new(10u64)
-    for stream in 5u32 .. 10u32 {
+    for stream in 5 .. 10u32 {
         if !credit_arrived(mut book, epoch, item) {
             return false
         }
@@ -252,7 +252,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
         return false
     }
     // The unused head halves returned at refusal. The row halves survive Reset until Sent.
-    for seq in 5u64 .. 10u64 {
+    for seq in 5 .. 10u64 {
         if let Ok(CallReleased(part)) = channel.try_receive(returned) {
             if part.sequence != seq
                 || part.epoch != epoch
@@ -340,7 +340,7 @@ pub fn law_unread_client(tasks: Tasks, clock: Clock, random: Random) -> bool {
     }
     let unchanged = s.seat.last == 7u64 && list.len(work.state.writes.output) == 0u64
     let mut released_rows: Map[u64, ()] = map.new()
-    for _ in 5u64 .. 10u64 {
+    for _ in 5 .. 10u64 {
         if let Ok(CallReleased(part)) = channel.try_receive(returned) {
             if part.epoch != epoch
                 || (int.widen(part.byte_count) : u64) != item.byte_count
@@ -949,7 +949,7 @@ pub fn law_full_head_waits(
     let mut rig = w3c_rig(tasks, clock, random, trace_sink)
     let filling = result.unwrap(head_lease(copy_wire_head(rig.owner.head)))
     let deadline = int.saturating_add(host.mono_ns(clock), 10000000000u64)
-    for p in 0u64 .. 5u64 {
+    for p in 0 .. 5u64 {
         let key = w3c_retired()
         let arg: Bytes = list.new()
         let digest = store.request_digest(key, arg)
@@ -979,7 +979,7 @@ pub fn law_full_head_waits(
             return false
         }
     }
-    for stream in 0u32 .. 5u32 {
+    for stream in 0 .. 5u32 {
         let at = host.mono_ns(clock)
         let pending = WirePending(
             stream: store.StreamId(t: 0u64, n: int.widen(stream)),
@@ -997,7 +997,7 @@ pub fn law_full_head_waits(
     if map.len(rig.work.state.requests.timers) != 5u64 {
         return false
     }
-    for _ in 0u64 .. 5u64 {
+    for _ in 0 .. 5u64 {
         let _ = result.unwrap(channel.try_receive(rig.requests))
     }
     if let PostTaken = wire_post(mut rig.work, wire_me(rig.owner)) {} else {
@@ -1145,7 +1145,7 @@ fn reply_at_done_max_survives_claim_reopen(
     // A 4-byte Result tag, 4-byte Bytes count, and 8152 bytes fill the reply.
     let args = w3c_arg(8152u32)
     let mut value = b"\x00\x00\x00\x00\xd8\x1f\x00\x00"
-    for _ in 0u64 .. 8152u64 {
+    for _ in 0 .. 8152u64 {
         list.push(mut value, 3u8)
     }
     let expected = Returned(take value)
@@ -1595,7 +1595,7 @@ pub fn law_dropped_keeps_outcomes(tasks: Tasks, c: Clock, r: Random) -> bool {
     let mut owner = take initial
     let mut work = wire_work()
     let mut ok = true
-    for p in 5u64 .. 7u64 {
+    for p in 5 .. 7u64 {
         let mut whole: List[Group] = list.new()
         list.push(mut whole, Complete(1u32, list.new(), list.new()))
         let mut done: List[Done] = list.new()
@@ -1943,7 +1943,7 @@ fn storm_drive(
     if policy.status != 403u16 || list.len(policy.body) != 0u64 {
         fail("HTTP hook denial")
     }
-    for _ in 0u64 .. 61u64 {
+    for _ in 0 .. 61u64 {
         if storm_post(net, time, http_addr, b"bad", birth).status != 401u16 {
             fail("admission ran out before the shared burst of 64")
         }
@@ -2000,7 +2000,7 @@ fn storm_drive(
     }
     clock.advance_to(mut refill_hand, 1015625000u64)
     let mut incomplete: List[std.wsock.Connected] = list.new()
-    for _ in 0u64 .. 3u64 {
+    for _ in 0 .. 3u64 {
         list.push(
             mut incomplete,
             result.unwrap(std.wsock.local_client(dialer, config.socket, time, random, None)),

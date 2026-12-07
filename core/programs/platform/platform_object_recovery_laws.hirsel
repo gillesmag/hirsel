@@ -280,7 +280,7 @@ fn witness_store_options() -> store.Opening {
 }
 
 fn witness_empty_commits(mut writer: store.Db, commits: u64) -> Result[(), store.Error] waits {
-    for _ in 0u64 .. commits {
+    for _ in 0 .. commits {
         let put = store.run(
             mut writer,
             None,

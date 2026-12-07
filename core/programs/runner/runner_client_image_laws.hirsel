@@ -35,7 +35,7 @@ fn model_at(model: List[Option[u64]], k: u64) -> Option[u64] {
 // The u64 codec's value bytes, little-endian (codec.md), written out here.
 fn le_word(v: u64) -> Bytes {
     let mut out: Bytes = list.new()
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         list.push(mut out, int.truncate((v >> (8u64 * i)) & 255u64))
     }
     out

@@ -540,7 +540,7 @@ fn decode_message(m: Bytes) -> Result[Answer, Error] {
     let mut records: List[Record] = list.new()
     let mut payload: Option[u16] = None
     let mut code_high = 0u16
-    for i in 0u64 .. total {
+    for i in 0 .. total {
         let owner = read_name(m, mut at, n, Short)?
         if n - at < 10 {
             return Error(Short)
@@ -1068,7 +1068,7 @@ fn canonical_name(answer: Answer, first: Name, limit: u64) -> Result[Name, Error
     loop {
         let mut target: Option[(u64, View[Bytes])] = None
         let n = list.len(answer.records)
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             let row = view answer.records[i]
             if row.owner.wire == wire {
                 match row.data {

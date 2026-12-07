@@ -33,7 +33,7 @@ fn large(mut tx: store.Tx, h: H, author: runner.Caller, take count: u32) -> Resu
     }
     let mut b: Bytes = list.new()
     let n: u64 = int.widen(count)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         list.push(mut b, 1u8)
     }
     Ok(take b)
@@ -42,7 +42,7 @@ fn large(mut tx: store.Tx, h: H, author: runner.Caller, take count: u32) -> Resu
 fn big(take count: u32) -> Result[Bytes, Capacity] {
     let mut b: Bytes = list.new()
     let n: u64 = int.widen(count)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         list.push(mut b, 2u8)
     }
     Ok(take b)
@@ -82,7 +82,7 @@ fn read(tx: store.Tx, h: H, take _arg: u32) -> Result[runner.Answer[()], Capacit
 
 fn caller_key(caller: runner.Caller) -> u64 {
     let mut key = 0u64
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         key = (key << 8) | int.widen(caller.subject[i])
     }
     key
@@ -418,7 +418,7 @@ fn serve_place(
     // An admitted, unreplied position on the retained key exercises V5 on resend.
     // The key is the runner's own stream key for the client's fixed token and stream 77.
     let mut token: Bytes = list.new()
-    for _ in 0u64 .. 16u64 {
+    for _ in 0 .. 16u64 {
         list.push(mut token, 0u8)
     }
     let given = result.unwrap(runner_fixtures.ingress.named_caller(token))

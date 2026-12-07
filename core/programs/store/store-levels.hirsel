@@ -37,7 +37,7 @@ pub fn durable_at(mut db: Db, receipt: Ticket, requested: Level) -> Result[(), E
     }
     if object_writer_open(db) {
         let level_total = list.len(object_writer.levels(object_state(db)))
-        for slot_index in 0u64 .. level_total {
+        for slot_index in 0 .. level_total {
             if requested.name == object_writer.levels(object_state(db))[slot_index] {
                 if slot_index + 1 == level_total {
                     return durable(mut db, receipt)

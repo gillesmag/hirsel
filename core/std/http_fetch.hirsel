@@ -323,7 +323,7 @@ fn select(table: List[Entry], host: String) -> Option[Presenting] {
     let name = normal(host)
     let mut best: u64 = 0
     let mut chosen: Option[u64] = None
-    for i in 0u64 .. list.len(table) {
+    for i in 0 .. list.len(table) {
         let rank = coverage(table[i], name)
         if rank > best {
             best = rank
@@ -1050,7 +1050,7 @@ fn redirect(
     h: http_client.ResponseHead,
 ) -> Result[Option[HopUrl], http_client.FetchError] {
     let mut location: Option[String] = None
-    for i in 0u64 .. http_client.field_count(h) {
+    for i in 0 .. http_client.field_count(h) {
         if let Some((name, value)) = http_client.field_at(h, i) {
             if !http1.equal_ascii(name, b"location") {
                 continue

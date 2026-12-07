@@ -188,7 +188,7 @@ fn stream_b4_retired_unchanged_run(
     stream_gc_make_place(s, tasks, r, 83, string.from("pX/"))?
     let mut y = stream_gc_open_attached(s, tasks, r, mut svc, 84, string.from("pY/"))? // batch 1
     let mut x = stream_gc_open_attached(s, tasks, r, mut svc, 85, string.from("pX/"))? // batch 2
-    for k in 1u64 .. 7u64 {
+    for k in 1 .. 7u64 {
         bucket_law_commit(mut y, k)? // batches 3..8
     }
     bucket_law_commit(mut x, 1)? // batch 9
@@ -263,7 +263,7 @@ fn stream_b4_head_moved_run(
     stream_gc_make_place(s, tasks, r, 83, string.from("pX/"))?
     let mut y = stream_gc_open_attached(s, tasks, r, mut svc, 84, string.from("pY/"))? // batch 1
     let mut x = stream_gc_open_attached(s, tasks, r, mut svc, 85, string.from("pX/"))? // batch 2
-    for k in 1u64 .. 7u64 {
+    for k in 1 .. 7u64 {
         bucket_law_commit(mut y, k)? // batches 3..8
     }
     bucket_law_commit(mut x, 1)? // batch 9
@@ -338,7 +338,7 @@ fn stream_b4_sealed_range_run(
     stream_gc_make_place(s, tasks, r, 83, string.from("pX/"))?
     let mut y = stream_gc_open_attached(s, tasks, r, mut svc, 84, string.from("pY/"))? // batch 1
     let mut x1 = stream_gc_open_attached(s, tasks, r, mut svc, 85, string.from("pX/"))? // batch 2
-    for k in 1u64 .. 8u64 {
+    for k in 1 .. 8u64 {
         bucket_law_commit(mut y, k)? // batches 3..9
     }
     bucket_law_commit(mut x1, 1)? // batch 10: X
@@ -710,7 +710,7 @@ fn fleet_shared_writers(
 // all 3 acked rows. Red for a new holder whose deletes start at `low`.
 @test
 fn bucket_stream_retire_crash(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    for j in 0u64 .. 3u64 {
+    for j in 0 .. 3u64 {
         stream_retire_crash(c, r, tasks, j)?
     }
     Ok(())
@@ -842,7 +842,7 @@ fn stream_retire_crash_run(
 ) -> Result[(), Error] waits {
     let mut svc_b = stream_retire_orphaned(s, tasks, r, doomed)?
     std.clock.sleep_ns(s.time, 2 * GC_IDLE_MS * 1000000)
-    for seq in 1u64 .. 4u64 {
+    for seq in 1 .. 4u64 {
         if !stream_retire_absent(s, tasks, stream_retire_batch(1, seq))? {
             let _ = close_journal_service(take svc_b)
             fail("L90-G: the new holder's idle sweep left a retired batch")
@@ -1227,7 +1227,7 @@ fn stream_retire_lag_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result
     let mut hints: List[(StoreId, String)] = list.new()
     list.push(mut hints, (x_store, string.from("pX/")))
     let mut retired: Option[StreamRetirement] = None
-    for _ in 0u64 .. RETIRE_ORDERS {
+    for _ in 0 .. RETIRE_ORDERS {
         match journal_retire_stream(mut recovery, 6, clone(order), hints) {
             Ok(take done) => {
                 retired = Some(take done)
@@ -1343,7 +1343,7 @@ fn stream_retire_size_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Resul
     // While retirement state is held, Serving batches still fit the service budget.
     bucket_law_commit(mut y, 1)?
     let mut retired: Option[StreamRetirement] = None
-    for _ in 0u64 .. RETIRE_ORDERS {
+    for _ in 0 .. RETIRE_ORDERS {
         match journal_retire_stream(mut recovery, 6, clone(order), hints) {
             Ok(take done) => {
                 retired = Some(take done)

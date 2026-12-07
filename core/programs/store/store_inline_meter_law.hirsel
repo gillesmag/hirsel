@@ -93,7 +93,7 @@ fn inline_meter_arm(c: Clock, held: bool, neighbours: u64) -> Result[(u64, u64),
         return Error(Missing("seed transfer"))
     }
     // The neighbouring commits leave the transfer's base rows and tree shape intact.
-    for i in 0u64 .. neighbours {
+    for i in 0 .. neighbours {
         if !put_one(mut db, 1, 50) {
             return Error(Missing("neighbour"))
         }

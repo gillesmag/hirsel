@@ -159,7 +159,7 @@ fn test_l68_cut_emits_hot_tiered_write(
     assert(page_layout.key_at(mut row_key, image, 1))
     let mut written: Bytes = clone(option.unwrap(page_layout.value_at(memory_leaf, 1)))
     let mut changed = 0u64
-    for at in 0u64 .. list.len(written) {
+    for at in 0 .. list.len(written) {
         if written[at] == 30u8 {
             let _ = list.set(mut written, at, 31u8)
             changed += 1

@@ -34,7 +34,7 @@ fn restored_setup(
     opts.settings.create = Some(true)
     let mut db = result.unwrap(store.open(tasks, source, c, rnd, opts))
     let rows = result.unwrap(store.bind_declaration(mut db, Migrate, restored_rows))
-    for key in 0u64 .. 12u64 {
+    for key in 0 .. 12u64 {
         let wrote = result
             .unwrap(store.run(
             mut db,
@@ -257,7 +257,7 @@ fn open_restored_claim(
     let rows = result.unwrap(store.bind_declaration(mut db, Open, restored_rows))
     let read = result.unwrap(store.reader(db))
     let mut walked = result.unwrap(store.scan(read, store.snapshot(db), rows, Unbounded, Unbounded))
-    for key in 0u64 .. 12u64 {
+    for key in 0 .. 12u64 {
         expect(
             result.unwrap(store.next(read, mut walked)) == Some((key, key * 17u64 + 3u64)),
             "Bucket child changed an acknowledged row",
@@ -367,7 +367,7 @@ fn test_la11_host_adopts_restored_child(
     }
     let _ = take refused_client
     unplug(mut rejected)
-    for case in 0u64 .. 4u64 {
+    for case in 0 .. 4u64 {
         let mut before = rig(c, rnd, 2)
         let mut client = restored_client(sim, tasks, 3350 + case)
         if case == 3 {

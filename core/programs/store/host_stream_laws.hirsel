@@ -496,7 +496,7 @@ fn bucket_stream_full_slot_keeps_place_send(
     // Three chunks: the slot holds two.
     let total = 3 * stream_slot_chunk(room)
     let mut raw: Bytes = list.with_capacity(total)
-    for i in 0u64 .. total {
+    for i in 0 .. total {
         let octet: u8 = int.truncate(i % 251)
         list.push(mut raw, octet)
     }

@@ -294,7 +294,7 @@ pub fn check_trigger_model(tasks: Tasks, seed: u64) waits {
         _ => fail("trigger model: duplicate allow must return AlreadyTriggerable"),
     }
     let mut slots: List[ModelSlot] = list.new()
-    for _ in 0u64 .. 3u64 {
+    for _ in 0 .. 3u64 {
         list.push(
             mut slots,
             ModelSlot(
@@ -329,7 +329,7 @@ pub fn check_trigger_model(tasks: Tasks, seed: u64) waits {
     model_check(mut law, 2u64, Write)
     model_check(mut law, 2u64, Start)
     let mut plan = std.sim.world.plan(seed)
-    for _ in 0u64 .. 96u64 {
+    for _ in 0 .. 96u64 {
         let i = std.sim.world.pick(mut plan, 3u64)
         let op = match std.sim.world.pick(mut plan, 7u64) {
             0u64 => match law.slots[i].expected.phase {

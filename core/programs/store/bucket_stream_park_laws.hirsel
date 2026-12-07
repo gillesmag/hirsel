@@ -121,7 +121,7 @@ fn pk_rows_mask(mut db: Db) -> Result[u64, Error] waits {
     let s = snapshot(db)
     let mut mask = 0u64
     let mut bit = 1u64
-    for k in 1u64 .. 9u64 {
+    for k in 1 .. 9u64 {
         if let Some(value) = get(result.unwrap(reader(db)), s, rows, k)? {
             if value != bucket_law_value(k) {
                 return Error(Foreign)
@@ -143,7 +143,7 @@ fn pk_fresh_rows(
 ) -> Result[u64, Error] waits {
     let mut rest = pk_fresh_mask(s, tasks, r, seed, place_prefix)?
     let mut rows = 0u64
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         if rest % 2 == 0 {
             break
         }
@@ -1693,7 +1693,7 @@ fn pk7_janitor(
     id: StoreId,
 ) -> Result[(), Error] waits {
     let mut closed = false
-    for step in 0u64 .. 24u64 {
+    for step in 0 .. 24u64 {
         std.clock.sleep_ns(s.time, DF_IDLE_MS * 1000000)
         for take ask in journal_janitor_asks(mut svc)? {
             let done = stream_janitor_close_place(

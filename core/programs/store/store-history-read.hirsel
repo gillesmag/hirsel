@@ -92,7 +92,7 @@ fn history_apply_suffix(
     ceiling: Option[u64],
     deadline: u64,
 ) -> Result[(), Error] waits {
-    for i in 0u64 .. list.len(chain) {
+    for i in 0 .. list.len(chain) {
         let reference = history.history_length(chain[i], after + i + 1)
         let name = failure_result_from_rep(history.history_read_key("e-", reference))?
         let raw = failure_result_from_rep(history.history_read_object(

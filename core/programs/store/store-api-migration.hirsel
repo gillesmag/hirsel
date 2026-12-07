@@ -381,7 +381,7 @@ pub fn refusal_line(r: EvolutionRefusal) -> String {
 }
 
 fn push_headlines(mut text: String, found: List[EvolutionRefusal]) {
-    for i in 0u64 .. list.len(found) {
+    for i in 0 .. list.len(found) {
         if i != 0 {
             string.push(mut text, ", ")
         }
@@ -642,7 +642,7 @@ fn planned_evolution[H](
     }
     let old_positions = catalog_positions(old)
     let mut new_positions: Map[u32, u64] = map.new()
-    for i in 0u64 .. list.len(new) {
+    for i in 0 .. list.len(new) {
         let origin: u32 = match option.copied(map.get(incarnations, new[i].id)) {
             Some(source) => source,
             None => new[i].id,
@@ -827,7 +827,7 @@ fn rollback_verdict(before: pages.PageTree, after: pages.PageTree) -> Result[Rol
         // A table written as a new incarnation keeps its name under a new id (I3),
         // and every number it lists is new.
         let mut earlier: Option[u32] = None
-        for i in 0u64 .. list.len(names) {
+        for i in 0 .. list.len(names) {
             if names[i].0 == name {
                 earlier = Some(names[i].1)
             }
@@ -937,7 +937,7 @@ fn catalog_numbers(catalog_tree: pages.PageTree) -> Result[Map[u32, u16], Error]
 
 fn catalog_positions(descriptions: List[DeclaredCollection]) -> Map[u32, u64] {
     let mut positions: Map[u32, u64] = map.new()
-    for i in 0u64 .. list.len(descriptions) {
+    for i in 0 .. list.len(descriptions) {
         map.insert(mut positions, descriptions[i].id, i)
     }
     take positions

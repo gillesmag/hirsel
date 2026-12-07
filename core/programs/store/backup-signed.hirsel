@@ -226,7 +226,7 @@ pub fn parse_backup_pointer(text: String) -> Option[BackupPointer] {
         return None
     }
     let mut seq = 0u64
-    for i in 0u64 .. colon {
+    for i in 0 .. colon {
         let ch = raw_text[i]
         if ch < b'0' || ch > b'9' {
             return None
@@ -362,7 +362,7 @@ pub fn decode_backup_object_rows(
         return None
     }
     let mut rows: List[BackupObjectRow] = list.with_capacity(count)
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let Some(row) = decode_backup_object_row(raw, i * BACKUP_ROW_BYTES) else {
             return None
         }
@@ -556,7 +556,7 @@ pub fn backup_hse1_header_recipients(
     if total < header_end + 10 + 48 {
         return None
     }
-    for i in 0u64 .. prefix_len {
+    for i in 0 .. prefix_len {
         if header_file[i] != prefix[i] {
             return None
         }
@@ -585,7 +585,7 @@ pub fn backup_hse1_header_recipients(
     }
     let mut recipients: List[Inline[u8, 48]] = list.with_capacity(count)
     let mut at = header_end + 10
-    for idx in 0u64 .. count {
+    for idx in 0 .. count {
         let mut kid: Inline[u8, 48] = [0u8; 48]
         for j in 0u64 .. 48 {
             kid[j] = header_file[at + j]
@@ -864,7 +864,7 @@ fn backup_bytes_less(a: Bytes, b: Bytes) -> bool noalloc {
     } else {
         lb
     }
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         if a[i] != b[i] {
             return a[i] < b[i]
         }
@@ -897,7 +897,7 @@ pub fn backup_table_validate(table: BackupTable, expected_stream_len: u64) -> bo
         return false
     }
     let mut total = 0u64
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let entry = table.files[i]
         if !backup_valid_flat_name(entry.path) {
             return false

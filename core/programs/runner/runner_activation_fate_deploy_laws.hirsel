@@ -149,7 +149,7 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
         fail("L70 (e): OLD refuses the PREPARED of the approved fates")
     }
     let mut overstated: List[TriggerScanRow] = clone(report.rows)
-    for i in 0u64 .. list.len(overstated) {
+    for i in 0 .. list.len(overstated) {
         if let Held = overstated[i].class {
             overstated[i].count += 1u64
         }
@@ -902,7 +902,7 @@ fn hosted_row_refusal_releases_pause(
         None,
         store.copy_env(h.effects),
         fn(mut tx, table) -> Result[(), store.Error] {
-            for k in 0u64 .. DEPLOY_LAW_ROWS {
+            for k in 0 .. DEPLOY_LAW_ROWS {
                 store.put(mut tx, table, k, k + 1u64)?
             }
             Ok(())

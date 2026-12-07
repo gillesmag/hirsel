@@ -147,7 +147,7 @@ fn name_valid(name: String) -> bool noalloc {
     if list.len(raw_bytes) == 0 {
         return false
     }
-    for i in 0u64 .. list.len(raw_bytes) {
+    for i in 0 .. list.len(raw_bytes) {
         let c = raw_bytes[i]
         if !int.is_ascii_alpha(c) && c != b'_' && (i == 0 || !int.is_ascii_digit(c)) {
             return false
@@ -257,7 +257,7 @@ pub fn add_tagged[S: send](
 
 /// Clears tags on routes supplied by an application before mounting generated routes.
 pub fn clear_tags[S: send](mut b: Builder[S]) noalloc {
-    for i in 0u64 .. list.len(b.entries) {
+    for i in 0 .. list.len(b.entries) {
         b.entries[i].tag = 0u64
     }
 }
@@ -305,7 +305,7 @@ pub fn set_admission[S: send](
     pattern: String,
     admission: RouteAdmission,
 ) -> bool noalloc {
-    for i in 0u64 .. list.len(b.entries) {
+    for i in 0 .. list.len(b.entries) {
         if b.entries[i].name.method == method && b.entries[i].name.registered == pattern {
             b.entries[i].admission = admission
             return true
@@ -315,7 +315,7 @@ pub fn set_admission[S: send](
 }
 
 fn capture_index_in(pieces: List[Segment], name: String) -> Option[u64] noalloc {
-    for i in 0u64 .. list.len(pieces) {
+    for i in 0 .. list.len(pieces) {
         if let Capture(s) = pieces[i] {
             if s == name {
                 return Some(i)
@@ -363,7 +363,7 @@ fn relationship(a: Pattern, b: Pattern) -> Relationship noalloc {
     }
     let mut left = amin > bmin || afixed && !bfixed
     let mut right = bmin > amin || bfixed && !afixed
-    for i in 0u64 .. order.min(an, bn) {
+    for i in 0 .. order.min(an, bn) {
         match (a.pieces[i], b.pieces[i]) {
             (Literal(x), Literal(y)) => {
                 if x != y {
@@ -417,8 +417,8 @@ fn literal_path(p: Pattern) -> Option[List[String]] {
 
 pub fn build[S: send](take b: Builder[S]) -> Result[Router[S], RouteConflict] {
     let Builder(entries: take entries) = take b
-    for i in 0u64 .. list.len(entries) {
-        for j in 0u64 .. i {
+    for i in 0 .. list.len(entries) {
+        for j in 0 .. i {
             if entries[i].name.method == entries[j].name.method
                 && relationship(entries[i].pattern, entries[j].pattern) == Conflict {
                 return Error(RouteConflict())
@@ -426,7 +426,7 @@ pub fn build[S: send](take b: Builder[S]) -> Result[Router[S], RouteConflict] {
         }
     }
     let mut index = RouteIndex(methods: map.new())
-    for i in 0u64 .. list.len(entries) {
+    for i in 0 .. list.len(entries) {
         index_route(mut index, entries[i].name.method, entries[i].pattern, i)
     }
     Ok(Router(entries: take entries, index: take index))
@@ -450,7 +450,7 @@ fn index_route(mut index: RouteIndex, method: String, pattern: Pattern, key: u64
 
 pub fn published_index(table: List[(String, String)]) -> Result[RouteIndex, AddError] {
     let mut index = RouteIndex(methods: map.new())
-    for i in 0u64 .. list.len(table) {
+    for i in 0 .. list.len(table) {
         let (method, text) = view table[i]
         let pattern = method_pattern(method, text)?
         index_route(mut index, method, pattern, i)
@@ -464,7 +464,7 @@ fn matches(p: Pattern, path: List[String]) -> bool noalloc {
     if len < minimum(p) || p.tail == None && len != n {
         return false
     }
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         match p.pieces[i] {
             Literal(s) => {
                 if s != path[i] {
@@ -510,7 +510,7 @@ fn method_key(index: RouteIndex, method: Bytes, path: List[String]) -> Option[u6
         return Some(key)
     }
     let mut best: Option[u64] = None
-    for i in 0u64 .. list.len(routes.parameters) {
+    for i in 0 .. list.len(routes.parameters) {
         let p = view routes.parameters[i].1
         if matches(p, path) {
             if let Some(other) = best {

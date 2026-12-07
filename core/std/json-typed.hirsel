@@ -683,7 +683,7 @@ pkg type RecordPart {
 }
 
 fn field_index(fields: List[Field], name: String) -> Option[u64] noalloc {
-    for i in 0u64 .. list.len(fields) {
+    for i in 0 .. list.len(fields) {
         if fields[i].name == name {
             return Some(i)
         }
@@ -774,7 +774,7 @@ fn reorder_record(
     list.append(mut d.reordered, list.slice(out, start, list.len(out)))
     list.truncate(mut out, start)
     let path = list.len(d.path)
-    for i in 0u64 .. list.len(fields) {
+    for i in 0 .. list.len(fields) {
         if bitset.get(d.seen_fields, bits + i) {
             let part = d.parts[parts + i]
             let dest = list.len(out)
@@ -812,7 +812,7 @@ fn read_fixed_array(
     skip(s, mut d.pos)
     open_typed(s, depth, b'[', mut d)?
     let path = list.len(d.path)
-    for i in 0u64 .. list.len(fields) {
+    for i in 0 .. list.len(fields) {
         if i != 0 {
             close_typed(s, b',', mut d)?
         }
@@ -841,7 +841,7 @@ fn read_sum(
     let name = typed_string(mut input, wrapped, mut d)?
     let path = list.len(d.path)
     push_path(mut d, InputMember(start))
-    for tag in 0u64 .. list.len(variants) {
+    for tag in 0 .. list.len(variants) {
         let v = variants[tag]
         if v.live && v.name == name {
             let fields = v.fields
@@ -2101,7 +2101,7 @@ fn stream_piece(
                 pass: WriteMeasured,
             )
             render_piece(plan, binary, mut pos, piece, writer, mut measured)?
-            for i in 0u64 .. n {
+            for i in 0 .. n {
                 if !stream_byte(glyphs[i], mut chunk, flush) {
                     return Ok(false)
                 }
@@ -2191,7 +2191,7 @@ fn write_atom(
     }
     let g = json.glyphs.scalar(profile, op, binary, mut pos)?
     output_count(mut length, g.len)?
-    for i in 0u64 .. g.len {
+    for i in 0 .. g.len {
         (w.byte)(g.data[i])
     }
     Ok(())

@@ -15,7 +15,7 @@ fn row(chunk: u32) -> runner.Row {
     std.codec.encode_key(std.codec.key_u32(), mut key, chunk)
     let mut value: Bytes = list.new()
     let mut payload: Bytes = list.new()
-    for i in 0u64 .. 64u64 {
+    for i in 0 .. 64u64 {
         let x: u8 = if chunk == 1953u32 && i >= 8u64 {
             0u8
         } else {
@@ -75,7 +75,7 @@ fn batch_caller() -> runner.Frame {
 
 fn batch_board() -> runner.Frame {
     let mut rows: List[runner.Row] = list.new()
-    for i in 0u32 .. 1954u32 {
+    for i in 0 .. 1954u32 {
         list.push(mut rows, row(i))
     }
     Batch(

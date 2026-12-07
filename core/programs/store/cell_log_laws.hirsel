@@ -513,7 +513,7 @@ fn append_law_batch(
         (copy_env(log_handle), start, batch_size),
         fn(mut tx: Tx, env: (Log[Bytes], u64, u64)) -> Result[(), Error] {
             let target = view env.0
-            for offset in 0u64 .. env.2 {
+            for offset in 0 .. env.2 {
                 let seq = env.1 + offset
                 let byte: u8 = int.truncate(seq)
                 let value = cell_law_value(24, byte)

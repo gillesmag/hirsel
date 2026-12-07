@@ -65,7 +65,7 @@ fn event_revoke_and_regrant(clock: Clock, random: Random) -> Result[(), String] 
         return Error("initial grant")
     }
     let base = store.main_commit_version(db)
-    for i in 0u64 .. 3u64 {
+    for i in 0 .. 3u64 {
         let letter: u8 = int.narrow(65u64 + i)
         let permission = if i == 0u64 {
             0u64

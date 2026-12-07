@@ -508,7 +508,7 @@ pub fn valid_upgrade_protocol(protocol: Bytes) -> bool noalloc {
         return false
     }
     let mut has_version = false
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let c = protocol[i]
         if c == b'/' && !has_version && i != 0 && i + 1 != n {
             has_version = true
@@ -581,7 +581,7 @@ pub fn equal_ascii(a: Bytes, b: Bytes) -> bool noalloc {
     if list.len(a) != list.len(b) {
         return false
     }
-    for i in 0u64 .. list.len(a) {
+    for i in 0 .. list.len(a) {
         if int.to_ascii_lower(a[i]) != int.to_ascii_lower(b[i]) {
             return false
         }
@@ -662,7 +662,7 @@ fn weight(parameter: Bytes) -> Option[u16] noalloc {
         return None
     }
     let mut factor: u16 = 100
-    for i in 4u64 .. n {
+    for i in 4 .. n {
         let digit = p[i]
         if !int.is_ascii_digit(digit) || whole && digit != b'0' {
             return None

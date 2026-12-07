@@ -312,20 +312,20 @@ fn directory_claim_complete_rounds(
         5000u64,
     ))
     let e = client.unrecovered_via_entry(code.describe(queue_call), queue_run())
-    for batch in 0u64 .. 3u64 {
+    for batch in 0 .. 3u64 {
         let count = match batch {
             0u64 => 5u64,
             1u64 => 8u64,
             _ => 32u64
         }
         if batch == 2u64 {
-            for i in 0u64 .. count {
+            for i in 0 .. count {
                 queue_expect(mut c, e, Load(i, 1u64), Done)
             }
         } else {
             queue_expect(mut c, e, Load(0u64, count), Done)
         }
-        for i in 0u64 .. count {
+        for i in 0 .. count {
             let (k, lease) = if batch == 2u64 {
                 (i, 1u64)
             } else {

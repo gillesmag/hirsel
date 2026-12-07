@@ -85,7 +85,7 @@ fn drive(take d: D) -> () waits {
     ))
     let bad = fixture.string_arg(4096u64, true)
     let birth = host.wall_ms(d.clock)
-    for _ in 0u64 .. d.flood {
+    for _ in 0 .. d.flood {
         let a: Bytes = clone(bad)
         wire_client.send_call(
             cn,

@@ -63,7 +63,7 @@ pub fn write_null(_w: json.Writer, mut out: String) {
 
 cold fn indent_line(mut out: String, depth: u64) {
     string.push(mut out, "\n")
-    for _ in 0u64 .. depth {
+    for _ in 0 .. depth {
         string.push(mut out, "  ")
     }
 }

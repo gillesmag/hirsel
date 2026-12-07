@@ -19,7 +19,7 @@ fn janitor_bind_orphan(
     let x_epoch = claim_of(x_a)?.epoch
     let _ = take x_a
     stream_unhold_raw_hold(s, tasks, 88, x_store, x_epoch, token)?
-    for _ in 0u64 .. 16u64 {
+    for _ in 0 .. 16u64 {
         std.clock.sleep_ns(s.time, JANITOR_IDLE_MS * 1000000)
         let asks = journal_janitor_asks(mut svc_a)?
         for take ask in take asks {
@@ -168,7 +168,7 @@ fn janitor_wrong_store_run(
     // service answers this drain between polls, so every later poll reads Y.
     let _ = journal_janitor_asks(mut svc_a)?
     stream_service_marker(s, tasks, string.from("a2-foreign-start"))?
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         std.clock.sleep_ns(s.time, JANITOR_IDLE_MS * 1000000)
         if list.len(journal_janitor_asks(mut svc_a)?) != 0 {
             fail("A4 binding: a poll raised an ask from another Store's head")

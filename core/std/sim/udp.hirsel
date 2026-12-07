@@ -482,7 +482,7 @@ fn transmit(
     }
     state.ephemeral = cursor
     map.insert(mut state.bindings, key, clone(binding))
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let at = i * 36
         let to = address(packets, at)
         let peer_ip = if !sim.control.unspecified(binding.local.ip) {

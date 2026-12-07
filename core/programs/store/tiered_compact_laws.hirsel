@@ -313,7 +313,7 @@ fn compact_branch_rows(
 ) -> Result[(), Error] waits {
     let read_handle = reader(db)?
     let s = snapshot_of(db, b)?
-    for key in 0u64 .. row_count {
+    for key in 0 .. row_count {
         let wanted = compact_value(
             key,
             if key == edited {
@@ -428,7 +428,7 @@ fn compact_blob_rows(
 ) -> Result[(), Error] waits {
     let read_handle = reader(db)?
     let s = snapshot(db)
-    for key in 0u64 .. row_count {
+    for key in 0 .. row_count {
         let wanted: Option[Bytes] = if key % 2 == 0 {
             None
         } else {
@@ -531,7 +531,7 @@ fn test_l88_compaction_relocates_blobs(
         Some(10000000),
         copy_env((edit_handle, row_count)),
         fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
-            for key in 0u64 .. env.1 {
+            for key in 0 .. env.1 {
                 if key % 2 == 0 {
                     let _ = delete(mut tx, env.0, key)?
                 }
@@ -576,7 +576,7 @@ fn test_l88_compaction_relocates_blobs(
     // The Snapshot taken before the probe still reads through B.
     {
         let read_handle = reader(db)?
-        for key in 0u64 .. row_count {
+        for key in 0 .. row_count {
             let wanted: Option[Bytes] = if key % 2 == 0 {
                 None
             } else {
@@ -1445,7 +1445,7 @@ fn test_amp1_tiered_overwrite_write_budget(
         None,
         copy_env((fixture, row_count, width)),
         fn(mut tx: Tx, env: (Table[u64, Bytes], u64, u64)) -> Result[(), Error] {
-            for key in 0u64 .. env.1 {
+            for key in 0 .. env.1 {
                 put(mut tx, env.0, key, compact_value_of(key, 0, env.2))?
             }
             Ok(())
@@ -1470,7 +1470,7 @@ fn test_amp1_tiered_overwrite_write_budget(
             Some(10000000),
             copy_env((handle, row_count, width, round)),
             fn(mut tx: Tx, env: (Table[u64, Bytes], u64, u64, u64)) -> Result[(), Error] {
-                for key in 0u64 .. env.1 {
+                for key in 0 .. env.1 {
                     put(mut tx, env.0, key, compact_value_of(key, int.truncate(env.3), env.2))?
                 }
                 Ok(())
@@ -1491,7 +1491,7 @@ fn test_amp1_tiered_overwrite_write_budget(
     }
     let read_handle = reader(db)?
     let s = snapshot(db)
-    for key in 0u64 .. row_count {
+    for key in 0 .. row_count {
         if get(read_handle, s, rows, key)? != Some(compact_value_of(key, 3, width)) {
             fail("SR-AMP1: every row reads its last overwrite")
         }

@@ -11,7 +11,7 @@ fn same_head(a: http1.Head, b: http1.Head) -> bool {
         || a.end != b.end {
         return false
     }
-    for i in 0u64 .. 64u64 {
+    for i in 0 .. 64u64 {
         if a.fields[i].name != b.fields[i].name || a.fields[i].value != b.fields[i].value {
             return false
         }
@@ -118,7 +118,7 @@ fn request_case(
     if h.count != list.len(names) {
         return false
     }
-    for i in 0u64 .. h.count {
+    for i in 0 .. h.count {
         let f = h.fields[i]
         if list.slice(raw, f.name.start, f.name.end) != names[i]
             || list.slice(raw, f.value.start, f.value.end) != values[i] {
@@ -1145,7 +1145,7 @@ fn resume_limits() -> bool {
 // expect: run resume_field_limit() = true
 fn resume_field_limit() -> bool {
     let mut raw = b"GET / HTTP/1.1\r\n"
-    for i in 0u64 .. 64u64 {
+    for i in 0 .. 64u64 {
         list.append(mut raw, b"X:\r\n")
     }
     list.append(mut raw, b"\r\n")
@@ -1199,7 +1199,7 @@ fn resume_prefixed_limit() -> bool {
         || cur.examined != 32768 {
         return false
     }
-    for i in 0u64 .. 32768u64 {
+    for i in 0 .. 32768u64 {
         raw[i] = 10
     }
     h = http1.head()
@@ -1327,7 +1327,7 @@ fn upstream_response_heads() -> bool {
             || string.slice(input, h.reason.start, h.reason.end) != reason {
             return false
         }
-        for i in 0u64 .. h.count {
+        for i in 0 .. h.count {
             let f = h.fields[i]
             let (name, value) = fields[i]
             if string.slice(input, f.name.start, f.name.end) != name
@@ -1422,7 +1422,7 @@ fn scheduled_head(
 // Changing the number of fields preserves the bytes and offsets of earlier ones.
 fn envelope_request(fields: u64) -> Bytes {
     let mut raw = b"GET / HTTP/1.1\r\n"
-    for i in 0u64 .. fields {
+    for i in 0 .. fields {
         list.append(mut raw, b"X: ")
         list.fill(mut raw, 64 * (i + 1) - 4 - list.len(raw), b'v')
         list.append(mut raw, b"\r\n")
@@ -1455,7 +1455,7 @@ fn request_resource_envelope() -> bool {
             || h.target != http1.Span(start: 4, end: 5) {
             return false
         }
-        for i in 0u64 .. fields {
+        for i in 0 .. fields {
             let start = if i == 0 {
                 16u64
             } else {

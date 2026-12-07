@@ -54,7 +54,7 @@ pub fn tiered_scan_edge(
         return Ok(Some(TieredScanLeaf(key: take key, page: arc.share(page), slot: selected)))
     }
     let start = option.unwrap(page_layout.descend(image, low))
-    for offset in 0u64 .. int.saturating_sub(stop, start) {
+    for offset in 0 .. int.saturating_sub(stop, start) {
         let selected = if reverse {
             stop - 1 - offset
         } else {
@@ -139,7 +139,7 @@ pub fn tiered_ahead_siblings(
     if let Error(_) = list.try_reserve(mut found, limit) {
         return found
     }
-    for distance in 1u64 .. limit + 1 {
+    for distance in 1 .. limit + 1 {
         let slot = if reverse {
             selected - distance
         } else {

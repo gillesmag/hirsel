@@ -773,7 +773,7 @@ fn open_copy_at(
                     selected.generation,
                     selected.next_stamp,
                 ))?
-                for slot in 0u64 .. list.len(holders) {
+                for slot in 0 .. list.len(holders) {
                     if pages.tiered_collections(holders[slot].collections.root) {
                         holders[slot].collections.paging = Some(arc.share(paging))
                     }

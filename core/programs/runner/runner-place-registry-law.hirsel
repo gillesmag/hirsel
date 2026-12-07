@@ -102,7 +102,7 @@ fn place_key_vectors_and_tag_round_trip() -> Result[(), ()] {
         fail("tag mismatch for (hub, repos)")
     }
     let mut secret: Bytes = list.with_capacity(32u64)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.push(mut secret, int.narrow(i))
     }
     let r1 = place_key_from(tag, secret, b"r-1")
@@ -403,7 +403,7 @@ fn registry_declare_refused(db: store.Db, stage: String) -> Result[(), store.Err
 
 fn registry_bytes(n: u64, fill: u8) -> Bytes {
     let mut out: Bytes = list.with_capacity(n)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         list.push(mut out, fill)
     }
     take out

@@ -25,7 +25,7 @@ pub fn coding_of(
     }
     let mut seen = false
     let mut applied: Option[http_client.ContentCoding] = None
-    for i in 0u64 .. http_client.field_count(h) {
+    for i in 0 .. http_client.field_count(h) {
         if let Some((name, value)) = http_client.field_at(h, i) {
             if !http1.equal_ascii(name, string.as_bytes("content-encoding")) {
                 continue

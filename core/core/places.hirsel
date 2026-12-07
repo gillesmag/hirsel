@@ -166,7 +166,9 @@ pub fn ensure_from(
     parent_key: Bytes,
     at: ForkAt,
 ) -> Result[Ensured, ForkRefused] waits {
-    let mut request: Bytes = list.with_capacity(34 + list.len(key) + list.len(seed) + list.len(parent_key))
+    let mut request: Bytes = list.with_capacity(
+        34 + list.len(key) + list.len(seed) + list.len(parent_key),
+    )
     list.push(mut request, 8u8)
     put_bytes(mut request, key)
     put_bytes(mut request, seed)
@@ -252,7 +254,7 @@ pub fn list(p: Places, after: Option[PlaceKey], limit: u32) -> Result[List[Child
     let mut at: u64 = 0
     let n = word(reply, mut at)
     let mut out: List[Child] = list.with_capacity(n)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         let key = read_bytes(reply, mut at)
         let reach = read_reach(reply, mut at)
         list.push(mut out, Child(key: take key, reach: take reach))
@@ -327,7 +329,7 @@ pub fn publish(p: Places, tree: Tree) -> Result[Published, PublishRefused] waits
         8 => {
             let n = word(reply, mut at)
             let mut rows: List[String] = list.with_capacity(n)
-            for _ in 0u64 .. n {
+            for _ in 0 .. n {
                 list.push(mut rows, read_text(reply, mut at))
             }
             Error(Red(take rows))

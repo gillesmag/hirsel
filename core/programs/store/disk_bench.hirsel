@@ -336,13 +336,13 @@ fn disk_bench_burst(
     result.unwrap(stdout.write(out, ready))
     disk_bench_wait(mut gate, mut byte)?
     let mut last_ack = host.mono_ns(c)
-    for trial in 0u64 .. trials {
+    for trial in 0 .. trials {
         let scheduled = last_ack + splitmix64(trial + 2177) % 2000001
         host.sleep_until(c, scheduled)
         let before = result.unwrap(host.stat_file(mut file)).size
         let start_end = file_end(db)
         list.clear(mut tickets)
-        for _ in 0u64 .. burst {
+        for _ in 0 .. burst {
             list.push(mut tickets, disk_bench_burst_commit(mut db, t, n, width))
             n += 1
         }
@@ -443,7 +443,7 @@ fn disk_bench_bl15(
     disk_bench_wait(mut gate, mut byte)?
     let committing_at = host.mono_ns(c)
     let mut latencies: List[u64] = list.with_capacity(n)
-    for k in 0u64 .. n {
+    for k in 0 .. n {
         let started = host.mono_ns(c)
         let done = result
             .unwrap(run(
@@ -471,7 +471,7 @@ fn disk_bench_bl15(
     let s = snapshot(db)
     let read = result.unwrap(reader(db))
     let mut rows = result.unwrap(scan(read, s, t, Unbounded, Unbounded))
-    for k in 0u64 .. n {
+    for k in 0 .. n {
         let row = option.unwrap(result.unwrap(next(read, mut rows)))
         if row.0 != k || row.1.balance != int.narrow(k) {
             fail("BL15 wrong row")
@@ -658,7 +658,7 @@ fn disk_bench_body(
         result.unwrap(table(mut db, "accounts", std.codec.key_u64(), dictionary))
     }
     let catalog_cost = db.accounting.resident
-    for k in 0u64 .. n {
+    for k in 0 .. n {
         disk_bench_put(mut db, t, k, k)
     }
     let first = result.unwrap(checkpoint(mut db))
@@ -756,7 +756,7 @@ fn disk_bench_body(
     let s = snapshot(holder[0])
     let read = result.unwrap(reader(holder[0]))
     let mut rows = result.unwrap(scan(read, s, sh, Unbounded, Unbounded))
-    for k in 0u64 .. n {
+    for k in 0 .. n {
         let row = option.unwrap(result.unwrap(next(read, mut rows)))
         let mut balance = if migrating {
             k + 1
@@ -850,7 +850,7 @@ fn disk_bench_sized(
     disk_bench_wait(mut gate, mut byte)?
     let started = host.mono_ns(c)
     let workload = if mode == "sized-insert" {
-        for key in 0u64 .. n {
+        for key in 0 .. n {
             disk_bench_put(mut db, t, key, key)
         }
         (n, 0u64)
@@ -866,7 +866,7 @@ fn disk_bench_sized(
         }
         (visited, digest)
     } else {
-        for key in 0u64 .. n {
+        for key in 0 .. n {
             let outcome = result
                 .unwrap(run(
                 mut db,
@@ -959,7 +959,7 @@ fn disk_bench_sized_verify(
 ) -> u64 waits {
     let mut rows = result.unwrap(scan(read, state, t, Unbounded, Unbounded))
     let mut digest = 0u64
-    for key in 0u64 .. n {
+    for key in 0 .. n {
         let row = option.unwrap(result.unwrap(next(read, mut rows)))
         if row.0 != key
             || row.1.id != key

@@ -162,7 +162,7 @@ fn test_local_write_room(clock: Clock, tasks: Tasks) -> Result[(), String] waits
     let (to, inbox) = result.unwrap(std.wsock.local_conn(cfg))
     let mut output: std.wsock.Out = Local(take to)
     let mut payload: Bytes = list.with_capacity(513u64)
-    for i in 0u64 .. 513u64 {
+    for i in 0 .. 513u64 {
         list.push(mut payload, int.truncate(i % 251u64))
     }
     let Ok(256u64) = std.wsock.put(mut output, payload, Never) else {

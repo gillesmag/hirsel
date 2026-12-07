@@ -122,7 +122,7 @@ fn reg_actions(s: RegState, mut out: List[RegAction]) {
         && list.len(s.inflight) < 3 {
         list.push(mut out, SpawnContinue(s.incumbent_node))
     }
-    for i in 0u64 .. list.len(s.inflight) {
+    for i in 0 .. list.len(s.inflight) {
         list.push(mut out, ExecCas(i))
     }
     if list.len(s.open_permits) > 0 && s.head.epoch > s.open_permits[0].expect_epoch {
@@ -239,7 +239,7 @@ fn inv_origin_epoch_matches_head(_prev: RegState, _act: RegAction, s: RegState) 
 
 fn inv_unique_holder_per_epoch(_prev: RegState, _act: RegAction, s: RegState) -> bool {
     let n = list.len(s.epoch_winners)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let (e_i, h_i) = s.epoch_winners[i]
         for j in (i + 1) .. n {
             let (e_j, h_j) = s.epoch_winners[j]

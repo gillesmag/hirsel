@@ -494,7 +494,7 @@ fn race_c_janitor_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[()
     let mut q: std.sim.message.Queue[host_stream.JanitorAsk] = std.sim.message.new()
     std.sim.message.hold_until(mut q, 1, 1, string.from("janitor"), string.from("b_won"))
     let mut got_ask = false
-    for _ in 0u64 .. 16u64 {
+    for _ in 0 .. 16u64 {
         std.clock.sleep_ns(s.time, JANITOR_IDLE_MS * 1000000)
         let asks = journal_janitor_asks(mut svc_a)?
         for take ask in take asks {

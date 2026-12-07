@@ -178,7 +178,7 @@ fn plan_steps_commit(
         Some(steps),
         copy_env((handle, stride, edits)),
         fn(mut tx: Tx, env: (Table[u64, Bytes], u64, u64)) -> Result[(), Error] {
-            for i in 0u64 .. env.2 {
+            for i in 0 .. env.2 {
                 put(mut tx, env.0, i * env.1, plan_steps_value(i + 1))?
             }
             Ok(())
@@ -220,7 +220,7 @@ fn test_tiered_plan_steps_grow_with_rows(
         None,
         copy_env((fixture, row_count)),
         fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
-            for key in 0u64 .. env.1 {
+            for key in 0 .. env.1 {
                 put(mut tx, env.0, key, plan_steps_value(key))?
             }
             Ok(())

@@ -54,7 +54,7 @@ pub fn note_held_roots(mut holders: List[HeldPage], kind: u8, owner: u64, roots:
         mut holders,
         HeldPage(source: HolderSource(kind, owner, 2), root: arc.share(roots.catalog.root)),
     )
-    for slot in 0u64 .. list.len(roots.keyed) {
+    for slot in 0 .. list.len(roots.keyed) {
         list.push(
             mut holders,
             HeldPage(
@@ -75,7 +75,7 @@ pub fn visit_cut_heads[T, E, in installed, in proposed](
         CutReplaceMain(_, _, _, _, slot, _) => slot,
         _ => None,
     }
-    for slot in 0u64 .. list.len(input.heads) {
+    for slot in 0 .. list.len(input.heads) {
         if removed == Some(slot) {
             continue
         }
@@ -100,7 +100,7 @@ pub fn visit_cut_pins[T, E, in installed, in proposed](
     visit: scoped fn(mut T, pages.Pin) -> Result[(), E],
 ) -> Result[(), E] {
     let mut inserted = false
-    for slot in 0u64 .. list.len(input.pins) {
+    for slot in 0 .. list.len(input.pins) {
         if cut_drops_pin(input.change, slot) {
             continue
         }
@@ -311,7 +311,7 @@ pub fn fill_cut_manifest[in installed, in proposed](
         },
     )?
     types.capacity(format.le(mut raw, input.streams_max, 8))?
-    for order_slot in 0u64 .. list.len(published) {
+    for order_slot in 0 .. list.len(published) {
         let keyed = view published[order_slot].keyed
         if list.len(keyed) != 0 {
             types.capacity(format.le(mut raw, order_slot, 4))?

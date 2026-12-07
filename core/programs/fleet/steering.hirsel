@@ -93,7 +93,7 @@ pub fn attach(
 }
 
 fn edge_index(s: State, node: u64) -> Option[u64] {
-    for i in 0u64 .. list.len(s.edges) {
+    for i in 0 .. list.len(s.edges) {
         if s.edges[i].node == node {
             return Some(i)
         }
@@ -279,7 +279,7 @@ fn merged(
     addresses: List[(Ip, Option[AddressStep])],
 ) -> List[AddressDrain] {
     let mut out: List[AddressDrain] = list.with_capacity(list.len(addresses))
-    for k in 0u64 .. list.len(addresses) {
+    for k in 0 .. list.len(addresses) {
         let ip = addresses[k].0
         let mut kept: Option[AddressStep] = None
         for d in recorded {
@@ -546,7 +546,7 @@ pub fn pump(mut s: State, hub: host_links.HostLinks, clock: Clock) waits {
     if count == 0u64 || now < s.next {
         return
     }
-    for _ in 0u64 .. count {
+    for _ in 0 .. count {
         let i = s.cursor
         s.cursor = (i + 1u64) % count
         let node = s.edges[i].node

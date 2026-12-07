@@ -175,13 +175,13 @@ pub fn show_script(s: Script, mut out: String) {
         None => string.push(mut out, "quiet"),
     }
     string.push(mut out, ", [")
-    for i in 0u64 .. list.len(s.streams) {
+    for i in 0 .. list.len(s.streams) {
         if i != 0 {
             string.push(mut out, ", ")
         }
         string.push(mut out, "[")
         let words = s.streams[i]
-        for j in 0u64 .. list.len(words) {
+        for j in 0 .. list.len(words) {
             if j != 0 {
                 string.push(mut out, ", ")
             }
@@ -197,7 +197,7 @@ pub fn show_script(s: Script, mut out: String) {
 // ends the prefix there.
 fn prefix_words(mut s: prop.Source, max_draws: u64) -> List[u64] {
     let mut words: List[u64] = list.with_capacity(max_draws)
-    for _ in 0u64 .. max_draws {
+    for _ in 0 .. max_draws {
         let next = prop.span(
             mut s,
             1,
@@ -226,7 +226,7 @@ pub fn script_gen(providers: u64, max_draws: u64) -> prop.Gen[Script] {
     prop.make(
         fn(mut s: prop.Source) -> Script {
             let mut streams: List[List[u64]] = list.with_capacity(providers)
-            for _ in 0u64 .. providers {
+            for _ in 0 .. providers {
                 let words = prop.span(
                     mut s,
                     2,
@@ -634,7 +634,7 @@ pub fn pause_at(mut c: Clocks, index: u64, start_ns: u64, end_ns: u64) {
 pub fn repro(c: Clocks, mut out: String) {
     string.push(mut out, "sim seed ")
     string.push_u64(mut out, c.seed)
-    for index in 0u64 .. list.len(c.hands) {
+    for index in 0 .. list.len(c.hands) {
         for p in c.hands[index].pauses {
             string.push(mut out, "; pause clock \(index) [\(p.start), \(p.end))")
         }
@@ -754,7 +754,7 @@ pub fn drive_observed(take c: Clocks, tasks: Tasks, turn: scoped fn() -> ()) wai
     let (report, reports): (Sender[Idle], Receiver[Idle]) = channel.new(n)
     let mut feeds: List[Sender[ClockHand]] = list.with_capacity(n)
     let mut idlers: List[Task[()]] = list.with_capacity(n)
-    for index in 0u64 .. n {
+    for index in 0 .. n {
         let (feed, hands): (Sender[ClockHand], Receiver[ClockHand]) = channel.new(1)
         list.push(
             mut idlers,
@@ -772,7 +772,7 @@ pub fn drive_observed(take c: Clocks, tasks: Tasks, turn: scoped fn() -> ()) wai
     let mut deadlines: List[Option[u64]] = list.with_capacity(n)
     list.fill(mut deadlines, n, None)
     loop {
-        for index in 0u64 .. n {
+        for index in 0 .. n {
             let Some(take hand) = replace(mut owned.hands[index].hand, None) else {
                 fail("sim.world: a clock hand is missing")
             }
@@ -780,7 +780,7 @@ pub fn drive_observed(take c: Clocks, tasks: Tasks, turn: scoped fn() -> ()) wai
                 fail("sim.world: a clock idler stopped")
             }
         }
-        for _ in 0u64 .. n {
+        for _ in 0 .. n {
             let Ok(take idle) = channel.receive(reports) else {
                 fail("sim.world: a clock idler stopped")
             }
@@ -789,7 +789,7 @@ pub fn drive_observed(take c: Clocks, tasks: Tasks, turn: scoped fn() -> ()) wai
             deadlines[index] = deadline
         }
         let mut next: Option[u64] = None
-        for index in 0u64 .. n {
+        for index in 0 .. n {
             if let Some(deadline) = deadlines[index] {
                 if let Some(t) = reach(owned, index, deadline) {
                     next = earlier(next, t)
@@ -812,7 +812,7 @@ pub fn drive_observed(take c: Clocks, tasks: Tasks, turn: scoped fn() -> ()) wai
         quiet = false
         turn()
         owned.base = t
-        for index in 0u64 .. n {
+        for index in 0 .. n {
             let mono = reading(owned, index, t, awake(owned.hands[index], t))
             let boot = reading(owned, index, t, t)
             if let Some(mut hand) = owned.hands[index].hand {
@@ -995,7 +995,7 @@ pub fn campaign(
     let max_draws = cfg.providers * cfg.max_draws
     let mut dropped_draws: u64 = 0
     let mut features_saturated = false
-    for index in 0u64 .. cfg.cases {
+    for index in 0 .. cfg.cases {
         let choice = next_mutation(mut pending)
         let s = match take choice {
             Some(take candidate) => take candidate,
@@ -1072,7 +1072,7 @@ pub fn script_tape(mut out: List[u64], s: Script, providers: u64, max_draws: u64
     assert(list.len(s.streams) == providers)
     let mut streams: List[List[u64]] = list.with_capacity(providers)
     let mut len = 0u64
-    for provider in 0u64 .. providers {
+    for provider in 0 .. providers {
         let mut words: List[u64] = clone(s.streams[provider])
         assert(list.len(words) <= max_draws)
         if let Some(seed) = s.tail {

@@ -631,12 +631,12 @@ fn bind_query_slots[G: send, H: shareable + inert + send](
 ) -> Result[(), RegisterError] {
     match r.slots {
         CapturedRows(mut rows) => {
-            for i in 0u64 .. list.len(rows) {
+            for i in 0 .. list.len(rows) {
                 bind_query_entry(mut rows[i].adapter, h)?
             }
         },
         TaskRows(_, mut rows) => {
-            for i in 0u64 .. list.len(rows) {
+            for i in 0 .. list.len(rows) {
                 if let Some(mut entry) = rows[i] {
                     bind_query_entry(mut entry, h)?
                 }

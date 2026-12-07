@@ -68,7 +68,7 @@ fn room_install_member(mut member: RoomMember, peer: u32, admission: u64) {
     member.state_turn = false
     member.gap = 0u32
     member.lost = 0u32
-    for i in 0u64 .. list.len(member.told) {
+    for i in 0 .. list.len(member.told) {
         member.told[i] = 0u32
         member.changed[i] = ROOM_STATE_PENDING
     }

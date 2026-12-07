@@ -38,7 +38,7 @@ fn gate_walk_all(d: Dir, db: Db, collection: u32) -> Result[CompactWalk, Error] 
         gate_walk_roots(d, db, pages.holder_pins(db.holders)[k].roots, collection, mut walk)?
     }
     let queued = l87_queue(db)?
-    for k in 0u64 .. list.len(queued) {
+    for k in 0 .. list.len(queued) {
         let (_, row) = queued[k]
         match row.target {
             TieredPage(ptr) => compact_walk_frame(d, db, ptr, mut walk)?,
@@ -153,7 +153,7 @@ fn gate_pin_reads(db: Db, events: Log[Bytes], trim: u64, appended: u64) -> Resul
         fail("L87: the pin is published")
     }
     let read_handle = reader(db)?
-    for at in 0u64 .. appended {
+    for at in 0 .. appended {
         let expected: Option[Bytes] = if at < trim {
             None
         } else {
@@ -477,7 +477,7 @@ fn gate_reads_rows(
 ) -> Result[(), Error] waits {
     let read_handle = reader(db)?
     let s = snapshot_of(db, b)?
-    for key in 0u64 .. row_total {
+    for key in 0 .. row_total {
         let wanted: Option[Bytes] = if map.contains(gone, key) {
             None
         } else {
@@ -873,7 +873,7 @@ fn gate_queue_rows(
     if list.len(after) != list.len(before) {
         fail("L87 (c): compaction keeps every queue row")
     }
-    for k in 0u64 .. list.len(after) {
+    for k in 0 .. list.len(after) {
         let (seq_before, row_before) = before[k]
         let (seq_after, row_after) = after[k]
         let same_kind = match (row_before.target, row_after.target) {
@@ -946,7 +946,7 @@ fn gate_queue_rows(
 fn gate_walk_queue(d: Dir, db: Db) -> Result[CompactWalk, Error] waits {
     let mut walk = CompactWalk(live: map.new(), places: map.new())
     let queued = l87_queue(db)?
-    for k in 0u64 .. list.len(queued) {
+    for k in 0 .. list.len(queued) {
         let (_, row) = queued[k]
         match row.target {
             TieredPage(ptr) => compact_walk_frame(d, db, ptr, mut walk)?,

@@ -148,7 +148,7 @@ fn participant_edges(
         return
     }
     map.insert(mut seen, clone(p.row), true)
-    for index in 0u64 .. 5u64 {
+    for index in 0 .. 5u64 {
         let command = command_phase(index)
         let mut next: Participant = clone(p)
         let outcome = expected_outcome(p, t, command, 1)
@@ -321,7 +321,7 @@ fn quota_edges(mut seen: Map[Option[quota.Row], bool], prior: Requester, t: rese
         return
     }
     map.insert(mut seen, clone(prior.row), true)
-    for index in 0u64 .. 6u64 {
+    for index in 0 .. 6u64 {
         let mut q: Requester = clone(prior)
         let command = quota_command(index)
         let charged = charge(mut q, t, command, 1)
@@ -434,7 +434,7 @@ fn quota_phases() -> Result[(), ()] {
 fn split() -> order.Plan {
     let mut legs: List[reservation.Terms] = list.new()
     list.push(mut legs, terms(1, 0, Debit, 2))
-    for i in 1u32 .. 3u32 {
+    for i in 1 .. 3u32 {
         let mut credit = terms(1, i, Credit, 1)
         credit.participant = if i == 1 {
             b"M2"
@@ -674,7 +674,7 @@ fn checkout_id(mut g: Graph, take writer: order.Order) -> u64 {
         mask |= 1u8 << (int.narrow(idx) : u8)
     }
     let mut remaining = 0u64
-    for i in 0u64 .. 3u64 {
+    for i in 0 .. 3u64 {
         let progress = writer.progress[i]
         let open = progress.terminal_receipt == None
         if open {
@@ -830,7 +830,7 @@ fn explore(mut g: Graph, cut: Cut) {
         let id = apply_at(mut g, cut.debit, 0, Reserve, 9, true)
         explore(mut g, moved(cut, 0, id))
     }
-    for i in 0u64 .. 3u64 {
+    for i in 0 .. 3u64 {
         let id = if i == 0 {
             cut.debit
         } else if i == 1 {
@@ -895,7 +895,7 @@ fn schedule_counts() -> (u64, u64, u64, u64, u64, u64) {
     )
     let initial = checkout_id(mut g, result.unwrap(order.admit(None, plan, routes(plan), 3, 9)))
     let mut cut = Cut(checkout: initial, debit: 0, credit_a: 0, credit_b: 0, now: 9)
-    for i in 0u64 .. 3u64 {
+    for i in 0 .. 3u64 {
         let actor = Merchant(
             account: reservation.Account(
                 available: if i == 0 {

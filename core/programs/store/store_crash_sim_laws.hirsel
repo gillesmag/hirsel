@@ -256,7 +256,7 @@ fn csim_check_views(
         csim_show_world(expected, mut text)
         return Error(csim_fail(st, take text))
     }
-    for i in 0u64 .. list.len(st.held) {
+    for i in 0 .. list.len(st.held) {
         st.stats[19] += 1
         match csim_read(db, rows, st.held[i].snap) {
             Ok(got) => if !csim_rows_equal(got, st.held[i].rows) {
@@ -305,7 +305,7 @@ fn csim_recovered(
     }
     let n = list.len(st.history)
     let mut found = n
-    for back in 0u64 .. n {
+    for back in 0 .. n {
         let i = n - 1 - back
         if csim_world_equal(seen, st.history[i]) {
             found = i
@@ -1625,7 +1625,7 @@ fn twin_turn(mut n: TwinNemesis, mut db: Db, rows: Table[u64, Bytes]) -> Result[
         }
     } else if roll < 9 {
         let mut known: Option[u64] = None
-        for k in 0u64 .. list.len(n.feeds) {
+        for k in 0 .. list.len(n.feeds) {
             if n.feeds[k].0 == id {
                 known = Some(k)
             }
@@ -1670,7 +1670,7 @@ fn twin_push_rows(mut text: String, label: String, got: Map[u64, u8]) {
     string.push(mut text, " ")
     string.push(mut text, label)
     string.push(mut text, "=[")
-    for k in 0u64 .. CSIM_KEYS {
+    for k in 0 .. CSIM_KEYS {
         if let Some(e) = map.get(got, k) {
             string.push_u64(mut text, k)
             string.push(mut text, ":")
@@ -1962,7 +1962,7 @@ fn twin_run(tasks: Tasks, seed: u64, beside: bool) -> Result[TwinTrace, String] 
             if roll < 66 {
                 let mut edits: List[(u64, Option[u8])] = list.new()
                 let many = 1 + std.rand.below(mut g, 3)
-                for _ in 0u64 .. many {
+                for _ in 0 .. many {
                     let k = std.rand.below(mut g, CSIM_KEYS)
                     // Most values keep the 8-byte width, so most edits fit
                     // the leaf they replace a row in.
@@ -2081,7 +2081,7 @@ fn twin_file_text(name: String, raw: Option[View[Bytes]], at: u64) -> String {
 
 fn twin_compare(seed: u64, alone: TwinTrace, beside: TwinTrace) -> Result[(), String] {
     let shared = order.min(list.len(alone.lines), list.len(beside.lines))
-    for i in 0u64 .. shared {
+    for i in 0 .. shared {
         if alone.lines[i] != beside.lines[i] {
             return Error(twin_differs(
                 seed,
@@ -2095,7 +2095,7 @@ fn twin_compare(seed: u64, alone: TwinTrace, beside: TwinTrace) -> Result[(), St
         || list.len(alone.disks) != list.len(beside.disks) {
         return Error(twin_differs(seed, "the number of steps run", "", ""))
     }
-    for i in 0u64 .. list.len(alone.disks) {
+    for i in 0 .. list.len(alone.disks) {
         for (name, raw) in alone.disks[i] {
             let other = map.get(beside.disks[i], name)
             let mut at = 0u64
@@ -2179,7 +2179,7 @@ fn test_store_crash_sim(tasks: Tasks, seed_grant: Env) -> Result[(), String] wai
         },
         None => {
             csim_run_corpus(tasks, seed_grant)?
-            for seed in 0u64 .. CSIM_QUICK_SEEDS {
+            for seed in 0 .. CSIM_QUICK_SEEDS {
                 if let Error(()) = csim_seed(tasks, seed_grant, seed) {
                     return Error("crash sim quick seed failed")
                 }

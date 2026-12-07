@@ -67,7 +67,7 @@ fn state_with_delta(db: Db, delta: HolderDelta) -> Result[pages.State, Capacity]
     let mut tips: List[pages.Tip] = list.with_capacity(list.len(pages.holder_heads(db.holders)))
     let mut kept: List[pages.Pin] = list.with_capacity(list.len(pages.holder_pins(db.holders)))
     let mut tables = catalog.next_table_id(db.schema)
-    for slot in 0u64 .. list.len(pages.holder_heads(db.holders)) {
+    for slot in 0 .. list.len(pages.holder_heads(db.holders)) {
         if let RemoveHead(gone) = delta {
             if slot == gone {
                 continue
@@ -103,7 +103,7 @@ fn state_with_delta(db: Db, delta: HolderDelta) -> Result[pages.State, Capacity]
         list.push(mut tips, pages.tip_of(added))
     }
     let dropped = removed_pins(delta)
-    for slot in 0u64 .. list.len(pages.holder_pins(db.holders)) {
+    for slot in 0 .. list.len(pages.holder_pins(db.holders)) {
         if list.contains(dropped, slot) {
             continue
         }
@@ -2159,7 +2159,7 @@ fn reserve_pinned_data(mut db: Db, t: Table[u64, u64], rows: u64) -> () {
     let mut raw: Bytes = list.with_capacity(10)
     result.unwrap(format.le(mut raw, 0, 2))
     result.unwrap(format.le(mut raw, 1, 8))
-    for i in 0u64 .. rows {
+    for i in 0 .. rows {
         list.push(
             mut input,
             page_layout.Row(

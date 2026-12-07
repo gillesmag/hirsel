@@ -181,7 +181,7 @@ fn corpus_wire_key(k: u64) -> Bytes {
     for x in [0u8, 0u8, 0u8, 1u8] {
         list.push(mut out, x)
     }
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         list.push(mut out, int.narrow(k >> (56u64 - 8u64 * i) & 255u64))
     }
     out
@@ -213,7 +213,7 @@ fn corpus_observe(mut t: Tape, c: Corpus) {
 }
 
 fn corpus_snapshot_at(t: Tape, version: u64) -> u64 {
-    for i in 0u64 .. list.len(t.snaps) {
+    for i in 0 .. list.len(t.snaps) {
         if store.version(t.snaps[i]) == version {
             return i
         }
@@ -252,7 +252,7 @@ fn corpus_image_cut(image: List[(Bytes, Bytes)]) -> String {
 
 // The lowest recorded Store version whose "data" holds k.
 fn corpus_written_at(t: Tape, c: Corpus, k: u64) -> u64 waits {
-    for i in 0u64 .. list.len(t.snaps) {
+    for i in 0 .. list.len(t.snaps) {
         if let Some(_) = result.unwrap(store.get(c.rows, t.snaps[i], c.data, k)) {
             return store.version(t.snaps[i])
         }
@@ -408,7 +408,7 @@ fn corpus_drop_sub(mut p: CorpusPeer, id: u32) {
 }
 
 fn corpus_sub_slot(p: CorpusPeer, id: u32) -> Option[u64] {
-    for i in 0u64 .. list.len(p.subs) {
+    for i in 0 .. list.len(p.subs) {
         if p.subs[i].id == id {
             return Some(i)
         }
@@ -455,7 +455,7 @@ fn corpus_fates(mut t: Tape, c: Corpus, outcomes: List[runner.Done], mut line: S
     let mut first = true
     for done in outcomes {
         let mut found: Option[u64] = None
-        for i in 0u64 .. list.len(t.owed) {
+        for i in 0 .. list.len(t.owed) {
             if t.owed[i].n == done.stream.n && t.owed[i].p == done.p {
                 found = Some(i)
                 break
@@ -697,9 +697,9 @@ fn case_equal_versions(mut t: Tape, c: Corpus) -> () waits {
         corpus_batch_shape(corpus_down(mut t, c, mut a), a.version, 1u64, 1u64, 0u64),
         "equal: the first image is complete",
     )
-    for round in 0u64 .. 2u64 {
+    for round in 0 .. 2u64 {
         let held = a.version
-        for i in 0u64 .. 3u64 {
+        for i in 0 .. 3u64 {
             corpus_call(
                 mut t,
                 c,
@@ -717,7 +717,7 @@ fn case_equal_versions(mut t: Tape, c: Corpus) -> () waits {
             corpus_batch_shape(first, base, 0u64, 0u64, 1u64) && base >= held,
             "equal: a session refusal is a reply-only unit",
         )
-        for _ in 0u64 .. 2u64 {
+        for _ in 0 .. 2u64 {
             want(
                 corpus_batch_shape(corpus_down(mut t, c, mut a), base, 0u64, 0u64, 1u64),
                 "equal: the next refusal repeats the version of the last",
@@ -760,7 +760,7 @@ fn case_stalled_reset(mut t: Tape, c: Corpus) -> () waits {
         corpus_batch_shape(corpus_down(mut t, c, mut a), a.version, 1u64, 1u64, 0u64),
         "stalled: the first image is complete",
     )
-    for i in 0u64 .. 300u64 {
+    for i in 0 .. 300u64 {
         corpus_call(mut t, c, b, 11u64, i, k_write(), u64_arg(100u64 + i), Wrote(100u64 + i))
         let _ = corpus_down(mut t, c, mut b)
     }
@@ -925,7 +925,7 @@ fn case_adjacent_replies(mut t: Tape, c: Corpus) -> () waits {
     corpus_observe(mut t, c)
     let base = store.version(latest.read(c.head))
     let before = corpus_snapshot_at(t, base)
-    for i in 0u64 .. 3u64 {
+    for i in 0 .. 3u64 {
         corpus_call(
             mut t,
             c,
@@ -948,7 +948,7 @@ fn case_adjacent_replies(mut t: Tape, c: Corpus) -> () waits {
     )
     let after = corpus_snapshot_at(t, base + 3u64)
     want(store.version(latest.read(c.head)) == base + 3u64, "adjacent: three commits and no other")
-    for i in 0u64 .. 3u64 {
+    for i in 0 .. 3u64 {
         if let Some(_) = result.unwrap(store.get(c.rows, t.snaps[before], c.data, 700u64 + i)) {
             fail("adjacent: the Store held a key before its write")
         }

@@ -39,7 +39,7 @@ fn agg_expected(
     for group in groups {
         let mut members = 0u64
         let mut sum = 0u64
-        for k in 0u64 .. list.len(model) {
+        for k in 0 .. list.len(model) {
             if let Some(upto_key) = upto {
                 if k > upto_key {
                     break
@@ -441,7 +441,7 @@ fn test_aggregate_declared_over_chunks(c: Clock) -> Result[(), Error] waits {
         None,
         (copy_env(t), rows),
         fn(mut tx, input) -> Result[(), Error] {
-            for k in 0u64 .. input.1 {
+            for k in 0 .. input.1 {
                 put(mut tx, input.0, k, k % 997)?
             }
             Ok(())
@@ -451,7 +451,7 @@ fn test_aggregate_declared_over_chunks(c: Clock) -> Result[(), Error] waits {
         return Error(MigrationFault)
     }
     let mut model: List[Option[u64]] = list.new()
-    for k in 0u64 .. rows {
+    for k in 0 .. rows {
         list.push(mut model, Some(k % 997))
     }
     let mut second = declare(db, Migrate)?

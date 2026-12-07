@@ -231,7 +231,7 @@ fn one_client_can_publish_a_large_code_closure(
     let data = b"code body"
     // A closure needs hundreds of HEAD/PUT exchanges on the client's one lane.
     // Keeping the engine's ledger live must not drain the connection's budget.
-    for i in 0u64 .. 256u64 {
+    for i in 0 .. 256u64 {
         let path = "objects/body/\(i)"
         if let Error(NotFound) = s3.stat(s3.opener(client), path, due) {} else {
             return Error("HEAD did not answer NotFound for new code object \(i)")
@@ -373,7 +373,7 @@ fn law_http_cas_concurrent_keepalive_and_501(
 
     // 2. Concurrent CAS race (6 writers racing If-None-Match: *).
     let mut create_tasks: List[Task[CasRaceResult]] = list.new()
-    for i in 1u64 .. 7u64 {
+    for i in 1 .. 7u64 {
         let t = task.spawn(
             tasks,
             bytes 8388608u64,
@@ -410,7 +410,7 @@ fn law_http_cas_concurrent_keepalive_and_501(
 
     // 3. Concurrent CAS race (6 writers racing If-Match: win_etag).
     let mut swap_tasks: List[Task[CasRaceResult]] = list.new()
-    for i in 10u64 .. 16u64 {
+    for i in 10 .. 16u64 {
         let t = task.spawn(
             tasks,
             bytes 8388608u64,
@@ -724,7 +724,7 @@ fn law_http_list_v2_prefix_creds_and_versioning(
         http_deadline(clock, 15000u64),
     )
     let _ = result.unwrap(take r_code)
-    for i in 0u64 .. 10u64 {
+    for i in 0 .. 10u64 {
         let mut k = string.from("place/1/p")
         string.push_u64(mut k, i)
         let (
@@ -995,7 +995,7 @@ fn law_http_persistence_restart_and_store_bucket_place(
 
     // 1. Inline small object (2048 B) + staged large blob (24576 B) + Range GET + HEAD.
     let mut small_data: Bytes = list.with_capacity(2048u64)
-    for i in 0u64 .. 2048u64 {
+    for i in 0 .. 2048u64 {
         list.push(mut small_data, int.narrow((i * 7u64 + 3u64) % 251u64))
     }
     let (
@@ -1005,7 +1005,7 @@ fn law_http_persistence_restart_and_store_bucket_place(
     let sm_meta = result.unwrap(take sm_res)
 
     let mut big_data: Bytes = list.with_capacity(24576u64)
-    for i in 0u64 .. 24576u64 {
+    for i in 0 .. 24576u64 {
         list.push(mut big_data, int.narrow((i * 13u64 + 5u64) % 253u64))
     }
     let (
@@ -1076,7 +1076,7 @@ fn law_http_persistence_restart_and_store_bucket_place(
     }
     let kv1 = result.unwrap(declare_kv_table(mut db1))
     let mut blob_val: Bytes = list.with_capacity(12288u64)
-    for i in 0u64 .. 12288u64 {
+    for i in 0 .. 12288u64 {
         list.push(mut blob_val, int.narrow((i * 17u64 + 1u64) % 251u64))
     }
     let c1_out = result

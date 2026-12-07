@@ -242,7 +242,7 @@ fn backup_seal_buffer_object(
     let mut leaves: List[Inline[u8, 48]] = list.with_capacity(chunks)
     let mut buf: Bytes = list.with_capacity(format.BACKUP_CHUNK_BYTES + format.BACKUP_TAG_BYTES)
     let mut pos = 0u64
-    for i in 0u64 .. chunks {
+    for i in 0 .. chunks {
         let Some(clen32) = format.backup_chunk_plain_len(plain_len, i) else {
             let _ = host.close(take body_file)
             return Error(BackupMismatch)
@@ -400,7 +400,7 @@ fn backup_seal_stream_object(
     }
     let mut leaves: List[Inline[u8, 48]] = list.with_capacity(chunks)
     let mut buf: Bytes = list.with_capacity(format.BACKUP_CHUNK_BYTES + format.BACKUP_TAG_BYTES)
-    for i in 0u64 .. chunks {
+    for i in 0 .. chunks {
         let Some(clen32) = format.backup_chunk_plain_len(obj_len, i) else {
             let _ = host.close(take body_file)
             return Error(BackupMismatch)
@@ -560,7 +560,7 @@ pub fn backup_seal_capture(
     list.push(mut rows, row0)
     let mut cursor = CaptureStreamCursor(files: take files, file_idx: 0, file_pos: 0, open: None)
     let mut remaining = total_stream
-    for i in 1u64 .. total_objects {
+    for i in 1 .. total_objects {
         let obj_len = if remaining < slice_bytes {
             remaining
         } else {
@@ -661,7 +661,7 @@ fn backup_verify_v1_v3(
     if rows[0u64].plaintext_len > format.BACKUP_SLICE_BYTES {
         return Error(BackupRefused(Damaged))
     }
-    for i in 1u64 .. count {
+    for i in 1 .. count {
         let l = rows[i].plaintext_len
         if l == 0 || l > format.BACKUP_SLICE_BYTES {
             return Error(BackupRefused(Damaged))
@@ -722,7 +722,7 @@ fn backup_verify_v4(
     }
     let mut leaves: List[Inline[u8, 48]] = list.with_capacity(chunks)
     let mut at = 0u64
-    for i in 0u64 .. chunks {
+    for i in 0 .. chunks {
         let Some(clen32) = format.backup_chunk_plain_len(row.plaintext_len, i) else {
             let _ = host.close(take bf)
             return Error(BackupRefused(Damaged))
@@ -924,7 +924,7 @@ fn backup_v7_open_chunk(
 
 fn backup_expected_stream_len(rows: List[format.BackupObjectRow]) -> Option[u64] noalloc {
     let mut total = 0u64
-    for i in 1u64 .. list.len(rows) {
+    for i in 1 .. list.len(rows) {
         let l = rows[i].plaintext_len
         if l > 0xffffffffffffffffu64 - total {
             return None
@@ -973,7 +973,7 @@ fn backup_open_table(
     }
     let mut plain: Bytes = list.with_capacity(row0.plaintext_len)
     let mut at = 0u64
-    for i in 0u64 .. chunks {
+    for i in 0 .. chunks {
         let Some(clen32) = format.backup_chunk_plain_len(row0.plaintext_len, i) else {
             let _ = host.close(take bf)
             backup_ledger_release(grant.ledger, charge)
@@ -1129,12 +1129,12 @@ fn backup_stage_capture_inner(
     let (take manifest, take rows) = backup_verify_v1_v3(source, grant)?
     let obj_count = list.len(rows)
     // Pass 1: V4 on every object (drops headers/leaves per object to bound memory).
-    for ord in 0u64 .. obj_count {
+    for ord in 0 .. obj_count {
         let _ = backup_verify_v4(source, manifest, int.truncate(ord), rows[ord], false)?
     }
     // Pass 2: V5 on every object (derive opener id once after all V4 pass).
     let my_id = backup_derive_opener_id(grant)?
-    for ord in 0u64 .. obj_count {
+    for ord in 0 .. obj_count {
         let h_name = format.backup_object_header_name(int.truncate(ord))
         let h_raw = backup_read_file_bounded(source, h_name, format.BACKUP_HEADER_MAX_BYTES, true)?
         let Some(
@@ -1160,7 +1160,7 @@ fn backup_stage_capture_inner(
         stage_writer_close(mut writer)
         return Error(err)
     }
-    for ord in 1u64 .. obj_count {
+    for ord in 1 .. obj_count {
         let ord32: u32 = int.truncate(ord)
         let row = rows[ord]
         let v4 = match backup_verify_v4(source, manifest, ord32, row, true) {
@@ -1214,7 +1214,7 @@ fn backup_stage_capture_inner(
             },
         }
         let mut at = 0u64
-        for i in 0u64 .. chunks {
+        for i in 0 .. chunks {
             let Some(clen32) = format.backup_chunk_plain_len(row.plaintext_len, i) else {
                 let _ = host.close(take bf)
                 backup_ledger_release(grant.ledger, charge)
@@ -1334,7 +1334,7 @@ fn backup_read_stream_span(
     let mut out: Bytes = list.with_capacity(req_len)
     let mut obj_start = 0u64
     let chunk_stride = format.BACKUP_CHUNK_BYTES + format.BACKUP_TAG_BYTES
-    for ord in 1u64 .. list.len(rows) {
+    for ord in 1 .. list.len(rows) {
         let row = rows[ord]
         let obj_end = obj_start + row.plaintext_len
         if obj_end > req_start && obj_start < req_end {

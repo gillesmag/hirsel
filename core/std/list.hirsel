@@ -691,7 +691,7 @@ pub fn try_map[T, U, E](
 pub fn retain[T](mut xs: List[T], keep: scoped fn(T) -> bool) {
     let n = list.len(xs)
     let mut write: u64 = 0
-    for read in 0u64 .. n {
+    for read in 0 .. n {
         if keep(xs[read]) {
             list.swap(mut xs, read, write)
             write += 1
@@ -710,7 +710,7 @@ pub fn find[T](xs: List[T], pred: scoped fn(T) -> bool) -> Option[View[T]] in xs
 /// The index of the first element that satisfies pred, or None.
 /// Use this index to mutate a found element. Views do not allow mutation (OWN-8).
 pub fn position[T](xs: List[T], pred: scoped fn(T) -> bool) -> Option[u64] {
-    for i in 0u64 .. list.len(xs) {
+    for i in 0 .. list.len(xs) {
         if pred(xs[i]) {
             return Some(i)
         }

@@ -238,7 +238,7 @@ fn budget_value(
                 add_charge(mut b.total, growing_seq(bytes[u8], n)?)?
             } else {
                 add_charge(mut b.total, price(charge.seq(slots[item], n))?)?
-                for _ in 0u64 .. n {
+                for _ in 0 .. n {
                     budget_value(plan, slots, item, binary, depth + 1, parts, mut b)?
                 }
             }
@@ -262,7 +262,7 @@ fn budget_value(
                 add_charge(mut b.marks, n)?
                 add_charge(mut b.tokens, price(int.checked_mul(n, path))?)?
             }
-            for _ in 0u64 .. n {
+            for _ in 0 .. n {
                 if object {
                     let width = codec.schema_word(binary, b.pos)
                     add_charge(mut b.total, price(charge.seq(bytes[u8], width))?)?

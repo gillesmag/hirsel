@@ -345,7 +345,7 @@ fn rfc_opening_and_read_ahead() -> bool {
     let mut b = response_with(b"Sec-WebSocket-Protocol: feed\r\n")
     let end = list.len(b)
     list.append(mut b, b"\x89\x00")
-    for at in 0u64 .. end {
+    for at in 0 .. end {
         let Pending = websocket.response(mut o, list.slice(b, 0, at)) else {
             return false
         }
@@ -426,7 +426,7 @@ fn refuses_unoffered_or_invalid_response() -> bool {
 fn refuses_unbounded_opening_head() -> bool {
     let mut o = opening(list.new())
     let mut b = ok_head()
-    for _ in 0u64 .. 62u64 {
+    for _ in 0 .. 62u64 {
         list.append(mut b, b"X: Y\r\n")
     }
     list.append(mut b, b"\r\n")
@@ -459,7 +459,7 @@ fn head_bounds() -> bool {
     list.append(mut over, b"a\r\n\r\n")
     let long = http1.request(over, mut h) == TooLarge
     let mut fields = b"GET / HTTP/1.1\r\n"
-    for i in 0u64 .. 64u64 {
+    for i in 0 .. 64u64 {
         list.append(mut fields, b"X: a\r\n")
     }
     list.append(mut fields, b"\r\n")
@@ -761,7 +761,7 @@ fn refill_reader(take input: wsock.Reader) -> bool waits {
 pub fn idle_reader_stacks(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     let (c, hand) = provide.clock(0, 0)
     let mut sessions: List[IdleSession] = list.with_capacity(64)
-    for _ in 0u64 .. 64u64 {
+    for _ in 0 .. 64u64 {
         let (n, served) = provide.net(bytes 256)
         let mut port = take served
         let upgrading = task.spawn(tasks, bytes 65536, ServedReader(n: n, c: c), served_upgraded)

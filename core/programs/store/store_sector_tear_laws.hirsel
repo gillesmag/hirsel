@@ -51,7 +51,7 @@ fn st_options(group_bytes: Option[u64]) -> OpenPlan {
 // `width` rows of 808 bytes each (csim_value band 2), keys from 0.
 fn st_edits(width: u64, edit: u8) -> List[(u64, Option[u8])] {
     let mut edits: List[(u64, Option[u8])] = list.new()
-    for k in 0u64 .. width {
+    for k in 0 .. width {
         list.push(mut edits, (k, Some(edit)))
     }
     take edits
@@ -264,7 +264,7 @@ fn st_cut(mode: u64, sectors: u64) -> std.sim.world.Plan {
             _ => top,
         },
     )
-    for i in 0u64 .. sectors {
+    for i in 0 .. sectors {
         list.push(
             mut words,
             if i % 2 == 0 {
@@ -314,7 +314,7 @@ fn st_check_torn(
         )
     }
     let mut want: List[u64] = list.new()
-    for i in 0u64 .. list.len(candidates) {
+    for i in 0 .. list.len(candidates) {
         if mode == ST_ALL || (mode == ST_SUBSET && i % 2 == 0) {
             list.push(mut want, candidates[i])
         }
@@ -575,7 +575,7 @@ fn nc_cut(only: Option[u64], total: u64) -> std.sim.world.Plan {
         None => list.push(mut words, 0x8000000000000000u64),
         Some(kept) => {
             list.push(mut words, top)
-            for i in 0u64 .. total {
+            for i in 0 .. total {
                 list.push(
                     mut words,
                     if i == kept {
@@ -661,9 +661,9 @@ fn test_store_name_subset_checkpoint(tasks: Tasks, c: Clock) -> Result[(), Strin
     let (d, server) = sim_disk_mount(tasks, c, take closed, std.sim.world.plan(5), CSIM_ROOM)
     let dir = host.open_dir(d, "s") ?=> |_| "name subset: setup open_dir failed"
     let mut db = open_funded(tasks, dir, c, r, clone(options)) ?=> |e| st_text("setup reopen", e)
-    for n in 0u64 .. NC_COMMITS {
+    for n in 0 .. NC_COMMITS {
         let mut edits: List[(u64, Option[u8])] = list.new()
-        for k in 0u64 .. CSIM_KEYS {
+        for k in 0 .. CSIM_KEYS {
             list.push(mut edits, (k, Some(int.truncate(3 + 4 * n))))
         }
         st_durable(mut db, "", rows, edits) ?=> |e| st_text("setup bulk commit", e)
@@ -691,7 +691,7 @@ fn test_store_name_subset_checkpoint(tasks: Tasks, c: Clock) -> Result[(), Strin
         let pending = std.sim.fs.name_changes(whole)
         let mut relabelled = false
         let mut create: Option[u64] = None
-        for i in 0u64 .. list.len(pending) {
+        for i in 0 .. list.len(pending) {
             if !pending[i].kept {
                 return Error("name subset: a cut that keeps every name change dropped one")
             }
@@ -713,7 +713,7 @@ fn test_store_name_subset_checkpoint(tasks: Tasks, c: Clock) -> Result[(), Strin
         if list.len(after) != list.len(pending) {
             return Error("name subset: the same image had other pending name changes")
         }
-        for i in 0u64 .. list.len(after) {
+        for i in 0 .. list.len(after) {
             if after[i].kept != (i == only) {
                 return Error("name subset: the cut did not keep exactly the one later create")
             }

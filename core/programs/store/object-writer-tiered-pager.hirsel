@@ -399,7 +399,7 @@ pub fn tiered_pager_point(
     types.capacity(list.try_reserve(mut found, width))?
     types.capacity(list.try_reserve(mut failed, width))?
     types.capacity(list.try_reserve(mut walking, width))?
-    for path in 0u64 .. width {
+    for path in 0 .. width {
         list.push(mut found, list.new())
         list.push(mut failed, None)
         let edge: format.TieredTarget = if path == 0 {
@@ -519,7 +519,7 @@ pub fn tiered_pager_point(
     let mut later: List[format.TieredTarget] = list.new()
     let mut room = demand.room
     let mut fitting = true
-    for path in 0u64 .. width {
+    for path in 0 .. width {
         if let Some(_) = failed[path] {
             continue
         }
@@ -628,7 +628,7 @@ pub fn tiered_pager_point(
     }
     let mut frames: List[Arc[format.TieredFrame]] = list.new()
     let mut failure: Option[(format.TieredTarget, types.Failure)] = None
-    for path in 0u64 .. width {
+    for path in 0 .. width {
         types.capacity(list.try_reserve(mut frames, list.len(found[path])))?
         for frame in found[path] {
             list.push(mut frames, arc.share(frame))

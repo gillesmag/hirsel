@@ -185,7 +185,7 @@ fn kid(k: u8) -> launcher.Child {
 }
 
 fn kid_of(c: launcher.Child) -> u8 {
-    for k in 0u8 .. 4u8 {
+    for k in 0 .. 4u8 {
         if kid(k) == c {
             return k
         }
@@ -490,10 +490,10 @@ fn exec_effects(s: Sup) -> List[Eff] {
 }
 
 fn exec_actions(s: Sup, mut out: List[Obs]) {
-    for op in 0u64 .. OPS {
+    for op in 0 .. OPS {
         let f = s.facts[op]
         if !f.registered {
-            for code in 0u8 .. 3u8 {
+            for code in 0 .. 3u8 {
                 list.push(mut out, Register(op, code, false))
                 list.push(mut out, Register(op, code, true))
             }
@@ -517,8 +517,8 @@ fn sup_actions(s: Sup, mut out: List[Obs]) {
         ExecLane => exec_actions(s, mut out),
         // One in-flight start (operation 0) ends and registers again around the bound.
         QueueLane => {
-            for k in 0u8 .. 2u8 {
-                for code in 0u8 .. 3u8 {
+            for k in 0 .. 2u8 {
+                for code in 0 .. 3u8 {
                     list.push(mut out, Sched(k, code))
                     list.push(mut out, Requeue(k, code))
                 }
@@ -531,7 +531,7 @@ fn sup_actions(s: Sup, mut out: List[Obs]) {
             }
         },
         FrontLane => {
-            for k in 0u8 .. 4u8 {
+            for k in 0 .. 4u8 {
                 list.push(mut out, Pick(k, 1u64))
                 list.push(mut out, Pick(k, 2u64))
                 list.push(mut out, Suspend(k))
@@ -540,7 +540,7 @@ fn sup_actions(s: Sup, mut out: List[Obs]) {
             list.push(mut out, Ask)
         },
         ClaimLane => {
-            for k in 0u8 .. 4u8 {
+            for k in 0 .. 4u8 {
                 list.push(mut out, Hold(k, None))
                 list.push(mut out, Hold(k, Some(1u64)))
                 list.push(mut out, Hold(k, Some(2u64)))
@@ -556,12 +556,12 @@ fn sup_actions(s: Sup, mut out: List[Obs]) {
             list.push(mut out, Coll(4u8, 0u8))
         },
         CutLane => {
-            for x in 0u8 .. 4u8 {
+            for x in 0 .. 4u8 {
                 list.push(mut out, CutIn(0u8, x, 0u8))
             }
             list.push(mut out, CutIn(1u8, 0u8, 0u8))
             list.push(mut out, CutIn(1u8, 1u8, 0u8))
-            for x in 0u8 .. 2u8 {
+            for x in 0 .. 2u8 {
                 list.push(mut out, CutIn(2u8, x, 0u8))
                 list.push(mut out, CutIn(2u8, x, 1u8))
             }
@@ -570,11 +570,11 @@ fn sup_actions(s: Sup, mut out: List[Obs]) {
             list.push(mut out, CutIn(5u8, 0u8, 0u8))
         },
         KidLane(k) => {
-            for kind in 0u8 .. 6u8 {
+            for kind in 0 .. 6u8 {
                 list.push(mut out, Rec(kind, k))
             }
             list.push(mut out, Look(k))
-            for kind in 0u8 .. 7u8 {
+            for kind in 0 .. 7u8 {
                 list.push(mut out, OpenIn(kind, k))
             }
             list.push(mut out, Snap)
@@ -632,7 +632,7 @@ fn spec_step(mut n: Sup, o: Obs) {
             start_next(mut n)
         },
         Requeue(k, code) => {
-            for i in 0u64 .. list.len(n.want) {
+            for i in 0 .. list.len(n.want) {
                 if n.want[i].0 == k && code > n.want[i].1 {
                     n.want[i].1 = code
                 }
@@ -659,7 +659,7 @@ fn spec_step(mut n: Sup, o: Obs) {
             }
         },
         Free(k) => {
-            for i in 0u64 .. list.len(n.holders) {
+            for i in 0 .. list.len(n.holders) {
                 if n.holders[i] == kid(k).role {
                     let _ = list.remove(mut n.holders, i)
                     break
@@ -1221,7 +1221,7 @@ fn children_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
                 return false
             }
             let mut listed = 0u64
-            for i in 0u64 .. 2u64 {
+            for i in 0 .. 2u64 {
                 if prev.kids[i].phase != 0u8 {
                     listed += 1u64
                 }
@@ -1399,14 +1399,14 @@ fn empty_mirror() -> Mirror {
 
 fn lane(l: Lane) -> Sup {
     let mut facts: List[Facts] = list.new()
-    for _ in 0u64 .. OPS {
+    for _ in 0 .. OPS {
         list.push(
             mut facts,
             Facts(registered: false, exit_seen: false, signal_seen: false, ended: false),
         )
     }
     let mut kids: List[Kid] = list.new()
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         list.push(
             mut kids,
             Kid(phase: 0u8, answered: false, accepted: false, expected: 0u8, proof: false),
@@ -1416,7 +1416,7 @@ fn lane(l: Lane) -> Sup {
     let mut inflight = 0u64
     // The queue lane starts at the bound: 64 starts in flight, operation 0 among them.
     if l == QueueLane {
-        for op in 0u64 .. FULL {
+        for op in 0 .. FULL {
             list.push(mut m.pending, Row(op: op, signal: 0u8, exited: false))
         }
         inflight = FULL

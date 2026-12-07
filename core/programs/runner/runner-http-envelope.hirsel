@@ -115,7 +115,7 @@ fn http_event_measure(
     if count > int.widen(EVENT_COUNT_MAX) {
         return Error(Binary(Invalid(at)))
     }
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let order: u64 = int.widen(std.codec.take_u32(payload, mut at) ?=> Binary)
         if order != i {
             return Error(Binary(Invalid(at)))
@@ -170,7 +170,7 @@ fn http_group_size(plan: HttpBatchPlan, g: OwedGroup) -> Result[u64, std.json.Ty
         http_size_add(mut length, string.byte_len(HTTP_GROUP_VALUE))?
         http_size_add(mut length, n)?
     }
-    for i in 0u64 .. rows {
+    for i in 0 .. rows {
         let row = http_envelope_row(g.payload, mut at) ?=> |_| Binary(Invalid(0u64))
         let slot_plan = view plan.slots[row.slot]
         let table_name = option.unwrap(map.get(plan.tables, row.table))
@@ -238,7 +238,7 @@ fn http_group_write(
     if !flush(string.as_bytes(HTTP_GROUP_ROWS)) {
         return false
     }
-    for i in 0u64 .. rows {
+    for i in 0 .. rows {
         let row = result.unwrap(http_envelope_row(g.payload, mut at))
         let slot_plan = view plan.slots[row.slot]
         let table_name = option.unwrap(map.get(plan.tables, row.table))
@@ -288,7 +288,7 @@ fn http_event_write(
     }
     let mut at = events_at
     let count: u64 = int.widen(result.unwrap(std.codec.take_u32(payload, mut at)))
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let order = result.unwrap(std.codec.take_u32(payload, mut at))
         let span = result.unwrap(http_counted_span(payload, mut at))
         if (i != 0u64 && !flush(string.as_bytes(",")))
@@ -348,7 +348,7 @@ fn http_batch_size(
         first
         + string.byte_len(HTTP_BATCH_GROUPS)
         + string.byte_len(HTTP_BATCH_END)
-    for i in 0u64 .. list.len(groups) {
+    for i in 0 .. list.len(groups) {
         if i != 0u64 {
             http_size_add(mut length, 1u64)?
         }
@@ -369,7 +369,7 @@ fn http_batch_write(
         || !flush(string.as_bytes(HTTP_BATCH_GROUPS)) {
         return false
     }
-    for i in 0u64 .. list.len(groups) {
+    for i in 0 .. list.len(groups) {
         if (i != 0u64 && !flush(string.as_bytes(",")))
             || !http_group_write(plan, groups[i], mut out, flush) {
             return false

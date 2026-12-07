@@ -216,7 +216,7 @@ fn abandon_register(
     token: types.StoreKey,
     deadline: u64,
 ) -> Result[(), types.Failure] waits {
-    for attempt in 0u64 .. STREAM_REG_ATTEMPTS {
+    for attempt in 0 .. STREAM_REG_ATTEMPTS {
         if s3.deadline_after_ms(client, 0) >= deadline {
             break
         }
@@ -232,7 +232,7 @@ fn abandon_register(
         }
         let mut reg = manifest.stream_register_decode_reuse(raw, sid, 0, mut rows)?
         let mut changed = false
-        for i in 0u64 .. list.len(reg.rows) {
+        for i in 0 .. list.len(reg.rows) {
             if reg.rows[i].token == token && !reg.rows[i].abandoned {
                 reg.rows[i].abandoned = true
                 changed = true

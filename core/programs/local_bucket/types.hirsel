@@ -341,7 +341,7 @@ pub fn body_len(body: ResponseBody) -> u64 noalloc {
 pub fn push_xml_text(mut xml: String, text: String) {
     let octets = string.as_bytes(text)
     let mut start = 0u64
-    for i in 0u64 .. list.len(octets) {
+    for i in 0 .. list.len(octets) {
         let escaped = match octets[i] {
             b'&' => "&amp;",
             b'<' => "&lt;",

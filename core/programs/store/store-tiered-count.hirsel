@@ -12,7 +12,7 @@ pub fn tiered_page_rank(
         return Ok(rank)
     }
     let mut skipped = 0u64
-    for slot in 0u64 .. selected {
+    for slot in 0 .. selected {
         let row = option.unwrap(page_layout.entry(image, slot))
         let Child(link) = view row.cell else {
             fail("store: a verified interior page has only branches")

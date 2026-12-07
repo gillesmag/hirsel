@@ -9,7 +9,7 @@ pub fn main(argv: Args, out: Stdout) -> Result[(), Exit] waits {
     }
     let mut state = std.check.start()
     let mut hash: u64 = 0
-    for _ in 0u64 .. loops {
+    for _ in 0 .. loops {
         std.check.add(mut state, image, 0, 4096)
         hash = std.check.finish(state)
     }

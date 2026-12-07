@@ -70,7 +70,7 @@ fn valid_op(name: String) -> bool noalloc {
     if n == 0u64 || n > 64u64 {
         return false
     }
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let x = raw[i]
         if !(
             x >= b'a' && x <= b'z'
@@ -245,7 +245,7 @@ fn check_http_binding[G: send, H: shareable + inert + send](
 }
 
 fn find_binding_entry(exports: List[Exported], key: Bytes) -> Result[u64, ()] {
-    for index in 0u64 .. list.len(exports) {
+    for index in 0 .. list.len(exports) {
         let entry = view exports[index]
         if key
             == entry_key(

@@ -189,7 +189,7 @@ fn stream_orphan_no_head_run(
     lane_c.dir = string.from(watch_c.dir)
     let mut client_c = stream_service_client(s, tasks, 89, "", "us-east-1")?
     let mut janitor_ran = false
-    for step in 0u64 .. 16u64 {
+    for step in 0 .. 16u64 {
         std.clock.sleep_ns(s.time, JANITOR_IDLE_MS * 1000000)
         let now = host.mono_ns(s.time)
         let due = s3.deadline_after_ms(client_c, JANITOR_OP_MS)
@@ -304,7 +304,7 @@ fn stream_l90c_register_full_run(
     let store_id = a.store
     let epoch = claim_of(a)?.epoch
     // Fill all 4 rows of S_A/reg.
-    for i in 1u64 .. 5u64 {
+    for i in 1 .. 5u64 {
         stream_unhold_raw_hold(s, tasks, 90 + i, store_id, epoch, StoreId(hi: 500, lo: i))?
     }
     // 5th concurrent claim through svc_b (max_rows = 4) must return Full(Register)
@@ -418,7 +418,7 @@ fn stream_l90c_dead_collecting_run(
     ))?
     no_lane.dir = string.from(no_need.dir)
     let mut no_client = stream_service_client(s, tasks, 86, "", "us-east-1")?
-    for _ in 0u64 .. 10u64 {
+    for _ in 0 .. 10u64 {
         let now = host.mono_ns(s.time)
         let due = s3.deadline_after_ms(no_client, JANITOR_OP_MS)
         if let Some(
@@ -454,7 +454,7 @@ fn stream_l90c_dead_collecting_run(
     lane_c.dir = string.from(watch_c.dir)
     let mut client_c = stream_service_client(s, tasks, 87, "", "us-east-1")?
     let mut triggered: Option[host_stream.CollectingTrigger] = None
-    for _ in 0u64 .. 20u64 {
+    for _ in 0 .. 20u64 {
         let now = host.mono_ns(s.time)
         let due = s3.deadline_after_ms(client_c, JANITOR_OP_MS)
         if let Some(
@@ -620,7 +620,7 @@ fn stream_l90c_paused_superseded_run(
     lane_c.dir = string.from(watch_c.dir)
     let mut client_c = stream_service_client(s, tasks, 86, "", "us-east-1")?
     let mut triggered: Option[host_stream.CollectingTrigger] = None
-    for _ in 0u64 .. 24u64 {
+    for _ in 0 .. 24u64 {
         let now = host.mono_ns(s.time)
         let due = s3.deadline_after_ms(client_c, JANITOR_OP_MS)
         if let Some(
@@ -834,7 +834,7 @@ fn stream_straggler_pin_run(
         _ => fail("straggler pin test: expected Full(Pins) before janitor clears pin"),
     }
     let mut cleared = false
-    for step in 0u64 .. 8u64 {
+    for step in 0 .. 8u64 {
         std.clock.sleep_ns(s.time, JANITOR_IDLE_MS * 1000000)
         let asks = journal_janitor_asks(mut svc)?
         for take ask in take asks {
@@ -888,7 +888,7 @@ fn stream_settle_owed_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Resul
     // Dropped without a close, p1 leaves a straggler pin.
     let _ = take p1
     let mut straggler: Option[JanitorAsk] = None
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         std.clock.sleep_ns(s.time, JANITOR_IDLE_MS * 1000000)
         for take ask in journal_janitor_asks(mut svc)? {
             if ask.cause == StragglerPin {
@@ -904,7 +904,7 @@ fn stream_settle_owed_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Resul
         fail("L-OW2: the janitor never asked to settle the straggler pin")
     }
     let store = janitor_ask_store(ask)
-    for attempt in 0u64 .. 3u64 {
+    for attempt in 0 .. 3u64 {
         let share = if attempt < 2 {
             65536u64
         } else {
@@ -1201,7 +1201,7 @@ fn stream_janitor_elect_resumes_run(
     lane.dir = string.from(watch.dir)
     let mut client = stream_service_client(s, tasks, 112, "", "us-east-1")?
     let mut triggered: Option[host_stream.CollectingTrigger] = None
-    for _ in 0u64 .. 24u64 {
+    for _ in 0 .. 24u64 {
         let now = host.mono_ns(s.time)
         let due = s3.deadline_after_ms(client, JANITOR_OP_MS)
         if let Some(
@@ -1238,7 +1238,7 @@ fn stream_janitor_elect_resumes_run(
         fail("janitor resume: first elect did not win inc 2")
     }
     let mut resume_steps = 0u64
-    for _ in 0u64 .. RETIRE_ORDERS {
+    for _ in 0 .. RETIRE_ORDERS {
         match take step {
             CollectingElectResumable(take prog, _) => {
                 resume_steps += 1
@@ -1269,7 +1269,7 @@ fn stream_janitor_elect_resumes_run(
     let mut extra: Map[types.StoreKey, String] = map.new()
     map.insert(mut extra, store_key_to_rep(x_store), string.from("pX/"))
     let mut drained = false
-    for _ in 0u64 .. RETIRE_ORDERS {
+    for _ in 0 .. RETIRE_ORDERS {
         match host_stream.stream_collecting_sweep(
             mut lane,
             mut gc,

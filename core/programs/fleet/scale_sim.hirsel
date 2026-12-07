@@ -338,7 +338,7 @@ fn pick_healthy_target(
 ) -> u64 {
     let n = list.len(hosts)
     let start = std.sim.world.pick(mut plan, n)
-    for offset in 0u64 .. n {
+    for offset in 0 .. n {
         let idx = (start + offset) % n
         let h = hosts[idx]
         if !h.isolated && h.node_id != exclude_a && h.node_id != exclude_b {
@@ -346,7 +346,7 @@ fn pick_healthy_target(
         }
     }
     // Fallback if all others isolated: pick any distinct node.
-    for idx in 0u64 .. n {
+    for idx in 0 .. n {
         let h = hosts[idx]
         if h.node_id != exclude_a && h.node_id != exclude_b {
             return h.node_id
@@ -393,7 +393,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     let (idx_ctrl1, clk_ctrl1) = std.sim.world.drifting(mut clocks, 0, 0, 50)
     let (_, clk_ctrl2) = std.sim.world.drifting(mut clocks, 0, 0, -50)
     let mut dir_clocks: List[Clock] = list.with_capacity(cfg.partitions)
-    for p in 0u64 .. cfg.partitions {
+    for p in 0 .. cfg.partitions {
         let ppm: i64 = if p % 2 == 0 {
             150
         } else {
@@ -411,7 +411,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     std.sim.world.pause_at(mut clocks, idx_paused_holder, 100 * NS_PER_MS, 1400 * NS_PER_MS)
     // Build N simulated hosts across NUM_ZONES zones.
     let mut hosts: List[SimHost] = list.with_capacity(cfg.hosts)
-    for i in 0u64 .. cfg.hosts {
+    for i in 0 .. cfg.hosts {
         let node_id = i + 1u64
         let zone = i % NUM_ZONES
         let draw_ppm = std.sim.world.pick(mut plan, 401u64)
@@ -437,7 +437,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     }
     // Build M durable Places managed by fleet@1's production fleet_kernel.move_kernel.
     let mut places: List[SimPlace] = list.with_capacity(cfg.places)
-    for i in 0u64 .. cfg.places {
+    for i in 0 .. cfg.places {
         let place_id = i + 1u64
         let init_node = (i % cfg.hosts) + 1u64
         let reg = make_register(place_id, init_node)
@@ -450,7 +450,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     // Build P dedicated, keyspace-partitioned Directory[u64] Places (strictly outside fleet@1).
     let span = (cfg.hosts + cfg.partitions - 1u64) / cfg.partitions
     let mut dirs: List[lease_directory.SimDirectory[u64]] = list.with_capacity(cfg.partitions)
-    for p in 0u64 .. cfg.partitions {
+    for p in 0 .. cfg.partitions {
         let lo = p * span
         let hi = lo + span - 1u64
         let dcfg = lease_directory.DirectoryConfig(
@@ -473,7 +473,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     }
     // Build ephemeral Archetype B rooms (one per host) mapped across the P Directory[u64] partitions.
     let mut rooms: List[EphemeralRoom] = list.with_capacity(cfg.hosts)
-    for k in 0u64 .. cfg.hosts {
+    for k in 0 .. cfg.hosts {
         let p_idx = k / span
         list.push(
             mut rooms,
@@ -508,7 +508,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     let mut dir_drift_refusals: u64 = 0u64
     let mut dir_pause_expirations: u64 = 0u64
     // Seeded initial claims across ALL ephemeral keys in the P Directory[u64] partitions at t = 0.
-    for k in 0u64 .. cfg.hosts {
+    for k in 0 .. cfg.hosts {
         let p_idx = rooms[k].partition_idx
         let holder = (k % cfg.hosts) + 1u64
         let dir_boot = std.clock.boot_ns(dir_clocks[p_idx])
@@ -585,7 +585,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     )
     // ---- PHASE A: Fault 1 (Message Hold + Stale-Open Races + Lost-H Read-Only Settlement) ----
     let race_count = order.min(cfg.places, 8u64)
-    for r_i in 0u64 .. race_count {
+    for r_i in 0 .. race_count {
         let p_idx = std.sim.world.pick(mut plan, cfg.places)
         if list.len(places[p_idx].state.open_permits) != 0 {
             continue
@@ -733,7 +733,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     }
     // ---- PHASE B: Fault 3 (Controller Kill Mid-Move + Scoped Takeover Barrier + Sieve Check) ----
     let mid_move_count = order.min(cfg.places, 32u64)
-    for idx in 0u64 .. mid_move_count {
+    for idx in 0 .. mid_move_count {
         if list.len(places[idx].state.open_permits) != 0 {
             continue
         }
@@ -755,7 +755,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     }
     // Kill controller 1 mid-move across ALL Places!
     controller_kills += 1u64
-    for idx in 0u64 .. cfg.places {
+    for idx in 0 .. cfg.places {
         let _ = step_place(mut places[idx], Crash, mut checks)
         let _ = step_place(mut places[idx], Restart, mut checks)
         let inc = places[idx].state.incumbent_node
@@ -772,7 +772,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         }
     }
     // Probe healthy half of Places immediately; leave odd-indexed Places unprobed behind scoped barrier.
-    for idx in 0u64 .. cfg.places {
+    for idx in 0 .. cfg.places {
         if idx % 2 == 0 {
             let inc = places[idx].state.incumbent_node
             let head = places[idx].reg.head
@@ -795,7 +795,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         }
     }
     // Expire barrier window on unprobed Places and settle any remaining in-flight mid-move attempts!
-    for idx in 0u64 .. cfg.places {
+    for idx in 0 .. cfg.places {
         if let BarrierPending(_, _) = places[idx].state.barrier {
             let _ = step_place(mut places[idx], Timeout(BarrierWindow(2u64)), mut checks)
         }
@@ -813,13 +813,13 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         }
     }
     // ---- PHASE C: Fault 4 (Zone Isolation + Correlated-Disruption Circuit Breaker + Directory[K] Independence) ----
-    for i in 0u64 .. cfg.hosts {
+    for i in 0 .. cfg.hosts {
         if hosts[i].zone == isolated_zone {
             hosts[i].isolated = true
         }
     }
     // Trip correlated-disruption circuit breaker across ALL Places!
-    for idx in 0u64 .. cfg.places {
+    for idx in 0 .. cfg.places {
         let acts_f = step_place(mut places[idx], DisruptionFreeze(true), mut checks)
         if idx == 0 {
             record_sm1(mut capture, EvZoneFreeze(true), acts_f, places[idx], mut sm1_count)
@@ -839,7 +839,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     }
     // Meanwhile, while fleet@1 is FROZEN, dedicated Directory[u64] partitions keep serving renewals uninterrupted!
     host.sleep_until(clk_world, 500 * NS_PER_MS)
-    for k in 1u64 .. cfg.hosts {
+    for k in 1 .. cfg.hosts {
         let p_idx = rooms[k].partition_idx
         let holder = rooms[k].holder_node
         if hosts[holder - 1].isolated {
@@ -868,10 +868,10 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         dir_renews += 1u64
     }
     // Heal isolated zone and thaw circuit breaker after 2 healthy windows.
-    for i in 0u64 .. cfg.hosts {
+    for i in 0 .. cfg.hosts {
         hosts[i].isolated = false
     }
-    for idx in 0u64 .. cfg.places {
+    for idx in 0 .. cfg.places {
         let acts_u = step_place(mut places[idx], DisruptionFreeze(false), mut checks)
         if idx == 0 {
             record_sm1(mut capture, EvZoneFreeze(false), acts_u, places[idx], mut sm1_count)
@@ -1018,8 +1018,8 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     result.unwrap(task.join(take driver))
     // ---- PHASE E: Steady-state multi-round move churn + K10 advisory merge across all hosts ----
     let moves_per_round = order.max(cfg.places / 10u64, 5u64)
-    for round in 0u64 .. cfg.rounds {
-        for _ in 0u64 .. moves_per_round {
+    for round in 0 .. cfg.rounds {
+        for _ in 0 .. moves_per_round {
             let p_idx = std.sim.world.pick(mut plan, cfg.places)
             if list.len(places[p_idx].state.open_permits) != 0 {
                 continue
@@ -1067,7 +1067,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     adv_a.seq = 10u64
     adv_b.issuer_epoch = 2u64
     adv_b.seq = 12u64
-    for i in 0u64 .. cfg.hosts {
+    for i in 0 .. cfg.hosts {
         let nid = hosts[i].node_id
         if i % 2 == 0 {
             fleet_kernel.advisory.set_heartbeat(mut adv_a, nid, 100u64 + i)
@@ -1091,7 +1091,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         fail("scale_sim invariant: K10 advisory lattice violation")
     }
     // ---- PHASE F: End-of-run kernel invariants + Directory[K] invariants + SM1 trace verification ----
-    for idx in 0u64 .. cfg.places {
+    for idx in 0 .. cfg.places {
         if list.len(places[idx].state.open_permits) != 0 {
             fail("scale_sim end invariant: unsettled open permit")
         }
@@ -1099,7 +1099,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
             fail("scale_sim end invariant: kernel known_head diverged from register head")
         }
     }
-    for k in 0u64 .. cfg.hosts {
+    for k in 0 .. cfg.hosts {
         let p_idx = rooms[k].partition_idx
         let row = result.unwrap(lease_directory.sim_directory_read(dirs[p_idx], k))
         if row.term == 0 {

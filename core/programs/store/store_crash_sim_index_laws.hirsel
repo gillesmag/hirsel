@@ -41,7 +41,7 @@ fn csim_index_edit(k: u64) -> u8 {
 
 fn csim_index_rows_expected() -> Map[u64, u8] {
     let mut expected: Map[u64, u8] = map.new()
-    for k in 0u64 .. CSIM_KEYS {
+    for k in 0 .. CSIM_KEYS {
         map.insert(mut expected, k, csim_index_edit(k))
     }
     take expected
@@ -49,7 +49,7 @@ fn csim_index_rows_expected() -> Map[u64, u8] {
 
 fn csim_index_write_rows(mut db: Db, rows: Table[u64, Bytes]) -> Result[(), Error] waits {
     let mut edits: List[(u64, Option[u8])] = list.new()
-    for k in 0u64 .. CSIM_KEYS {
+    for k in 0 .. CSIM_KEYS {
         list.push(mut edits, (k, Some(csim_index_edit(k))))
     }
     let head = main_branch(db)
@@ -266,7 +266,7 @@ fn csim_cut_edit_retire_scenario(tasks: Tasks) -> Result[(), String] waits {
     // Every key starts with a 408-byte row, so the rows span several leaves.
     let mut model: Map[u64, u8] = map.new()
     let mut base: List[(u64, Option[u8])] = list.new()
-    for k in 0u64 .. CSIM_KEYS {
+    for k in 0 .. CSIM_KEYS {
         list.push(mut base, (k, Some(1u8)))
         map.insert(mut model, k, 1u8)
     }

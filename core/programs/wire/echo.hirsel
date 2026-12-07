@@ -381,7 +381,7 @@ pub fn client_probe(
     let mut encoder = take encoding
     let mut timer = take time
     std.wsock.welcomed(mut timer)
-    for opcode in 2u8 .. 11u8 {
+    for opcode in 2 .. 11u8 {
         if opcode != 2 && opcode != 9 && opcode != 10 {
             continue
         }

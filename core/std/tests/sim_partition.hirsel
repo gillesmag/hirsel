@@ -45,8 +45,8 @@ fn partition_schedules_split_the_nodes() -> bool {
             if ones == 0 || ones == nodes || (mode == 3 && ones != 1) {
                 return false
             }
-            for a in 0u64 .. nodes {
-                for b in 0u64 .. nodes {
+            for a in 0 .. nodes {
+                for b in 0 .. nodes {
                     let ab = sim.partition.blocked(s, a, b, e.starts_ns)
                     let ba = sim.partition.blocked(s, b, a, e.starts_ns)
                     let crossing = e.side[a] != e.side[b]
@@ -68,8 +68,8 @@ fn partition_schedules_split_the_nodes() -> bool {
         if sim.partition.healed_ns(s) != healed {
             return false
         }
-        for a in 0u64 .. nodes {
-            for b in 0u64 .. nodes {
+        for a in 0 .. nodes {
+            for b in 0 .. nodes {
                 if sim.partition.blocked(s, a, b, last) {
                     return false
                 }

@@ -169,7 +169,7 @@ fn cancelled_local_joins_return_every_slot(
                 Join,
             ),
         ] = list.new()
-        for _ in 0u64 .. capacity {
+        for _ in 0 .. capacity {
             let handle = local_handle(handles, At(c, host.mono_ns(c))) ?=> |_| (10u64 + pass)
             let child = task.spawn(
                 tasks,
@@ -222,7 +222,7 @@ fn cancelled_local_joins_return_every_slot(
         return Error(19u64)
     }
     let mut spare: List[RoomHandle] = list.new()
-    for _ in 1u64 .. capacity {
+    for _ in 1 .. capacity {
         list.push(mut spare, local_handle(handles, until) ?=> |_| 20u64)
     }
     let discarding = task.spawn(
@@ -296,7 +296,7 @@ fn local_law_told(
 // Takes the member's events until a Part admits it, and returns its peer number.
 fn local_law_admitted(mut m: LocalMember) -> Option[u32] waits {
     let mut parts: List[Part] = list.new()
-    for _ in 0u64 .. 12u64 {
+    for _ in 0 .. 12u64 {
         let _ = local_take(mut m, mut parts)
         for part in parts {
             if let Complete(Some(you)) = part.kind {
@@ -374,7 +374,7 @@ fn local_member_publishes_without_session(
     let mut told: List[room_client.RoomIn[List[Bytes], Bytes]] = list.new()
     let mut both = one_peer(1u32)
     list.push(mut both, 2u32)
-    for _ in 0u64 .. 12u64 {
+    for _ in 0 .. 12u64 {
         let seen = room_local.member(local)
         if seen.you != None && client_peers(seen) == both {
             break
@@ -389,7 +389,7 @@ fn local_member_publishes_without_session(
     list.push(mut state, b"here")
     room_local.set(mut local, Some(clone(state))) ?=> |_| 9u64
     room_local.send(mut local, ToPeer(1u32, b"hello")) ?=> |_| 10u64
-    for _ in 0u64 .. 12u64 {
+    for _ in 0 .. 12u64 {
         if local_law_told(heard, local_law_caller(), state)
             && saw(heard, Message(2u32, true, b"hello")) {
             break
@@ -436,7 +436,7 @@ fn local_member_publishes_without_session(
     let mut message: Bytes = list.new()
     result.unwrap(std.codec.encode(std.codec.of_bytes(), mut message, b"m"))
     let blocks = session.room_policy.blocks
-    for _ in 0u64 .. blocks {
+    for _ in 0 .. blocks {
         if local_send(mut member, None, message) != Ok(true) {
             return Error(17u64)
         }
@@ -461,7 +461,7 @@ fn local_member_publishes_without_session(
     }
     let mut denied = take refused_member
     let mut parts: List[Part] = list.new()
-    for _ in 0u64 .. 12u64 {
+    for _ in 0 .. 12u64 {
         if option.is_some(local_grant(denied)) {
             break
         }
@@ -597,7 +597,7 @@ fn room_via_admits_the_bound_principal(
         return Error(5u64)
     }
     let mut refused = take refused_member
-    for _ in 0u64 .. 12u64 {
+    for _ in 0 .. 12u64 {
         if option.is_some(local_grant(refused)) {
             break
         }

@@ -76,7 +76,7 @@ pub fn ts_hirsel_differential() -> bool {
         if at - start != list.len(encoded) {
             return false
         }
-        for j in 0u64 .. list.len(encoded) {
+        for j in 0 .. list.len(encoded) {
             if supplied[start + j] != encoded[j] {
                 return false
             }
@@ -112,7 +112,7 @@ fn digest(d: Option[Inline[u8, 32]]) -> Option[Bytes] {
         return None
     }
     let mut out: Bytes = list.with_capacity(32)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.push(mut out, raw[i])
     }
     Some(take out)

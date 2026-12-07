@@ -91,7 +91,7 @@ pub fn law_digest() -> bool {
     if list.len(got) != 32u64 {
         return false
     }
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         if got[i] != expected[i] {
             return false
         }

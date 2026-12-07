@@ -678,7 +678,7 @@ fn sse_law_event(mut client: std.http_client.Connection) -> Bytes waits {
 fn sse_law_event_id(mut client: std.http_client.Connection) -> (Bytes, Option[Bytes]) waits {
     let line = sse_law_raw_event(mut client)
     let n = list.len(line)
-    for mark in 0u64 .. n {
+    for mark in 0 .. n {
         if (mark == 0u64 || line[mark - 1u64] == b'\n')
             && n >= mark + 4u64
             && list.slice(line, mark, mark + 4u64) == b"id: " {
@@ -1104,7 +1104,7 @@ fn sse_law_retire_state(c: Clock, r: Random) waits {
     let baseline = list.len(board.subs.indexed.rows)
     let (out, inbox): (PublisherPost, PublisherInbox) = publisher_channel(1u64, RowsOnly)
     let version = published_version(board.base)
-    for i in 0u64 .. 10000u64 {
+    for i in 0 .. 10000u64 {
         let id = i + 2u64
         let (take owner, take ports) = result.unwrap(http_owner(out, 5u64))
         let input = result
@@ -1334,7 +1334,7 @@ fn sse_law_stalled(random: Random, tasks: Tasks, staged: u64) waits {
     list.push(mut held, Row(slot: 1u16, key: b"\x00\x00\x00\x02\x00\x00\x00\x02", value: Some(b"")))
     sse_law_render_rows(events, 2u64, false, take held)
     host.sleep_until(c, std.clock.deadline_after_ms(host.mono_ns(c), 1u64))
-    for extra in 0u64 .. staged {
+    for extra in 0 .. staged {
         let mut queued: List[Row] = list.new()
         list.push(
             mut queued,
@@ -1397,7 +1397,7 @@ fn sse_law_retire_requests(c: Clock, r: Random, tasks: Tasks, n: Net) waits {
     ) = sse_law_start(to, n, c, r, tasks, 65536u64)
     // Complete two refused one-shot reads with one slot. The second join can
     // reach PubIn only if the first response gave its read slot back.
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         let mut read = sse_law_dial(n, c, addr, "/read", false)
         let Join(
             to: take events,
@@ -1796,7 +1796,7 @@ fn event_managed_sse(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()
     let snap = store.snapshot(db)
     let version = store.version(snap)
     let mut emissions: Option[Arc[Emission]] = None
-    for _ in 0u64 .. 11u64 {
+    for _ in 0 .. 11u64 {
         let prior = replace(mut emissions, None)
         emissions = Some(arc
             .new(Emission(prior: take prior, feed_id: 0u32, topic: list.new(), payload: b"A")))

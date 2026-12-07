@@ -385,13 +385,13 @@ pub fn index_release(
     let mut at = 0u64
     let files = count(data, mut at)
     let mut items: List[IndexedMember] = list.with_capacity(files)
-    for _ in 0u64 .. files {
+    for _ in 0 .. files {
         work_steps(0, 1)
         let file = member(data, mut at)
         let source = read_text(data, mut at)
         let n = count(data, mut at)
         let mut declarations: List[Declaration] = list.with_capacity(n)
-        for _ in 0u64 .. n {
+        for _ in 0 .. n {
             work_steps(0, 1)
             let kind = match byte(data, mut at) {
                 0u8 => "function",
@@ -419,7 +419,7 @@ fn sidebar(b: Bytes, mut at: u64) -> FileList {
     let total = count(b, mut at)
     let n = count(b, mut at)
     let mut files: List[Member] = list.with_capacity(n)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         work_steps(0, 1)
         list.push(mut files, member(b, mut at))
     }
@@ -730,7 +730,7 @@ fn optional_text(b: Bytes, mut at: u64) -> Option[String] {
 fn strings(b: Bytes, mut at: u64) -> List[String] {
     let n = count(b, mut at)
     let mut xs: List[String] = list.with_capacity(n)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         work_steps(0, 1)
         list.push(mut xs, read_text(b, mut at))
     }
@@ -763,13 +763,13 @@ fn read_interface(b: Bytes, mut at: u64) -> InterfaceV1 {
     let pkg = PackageId(name: read_text(b, mut at), version: read_text(b, mut at))
     let n = count(b, mut at)
     let mut modules: List[InterfaceModule] = list.with_capacity(n)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         work_steps(0, 1)
         let path = strings(b, mut at)
         let extends = byte(b, mut at) != 0
         let size = count(b, mut at)
         let mut items: List[InterfaceItem] = list.with_capacity(size)
-        for _ in 0u64 .. size {
+        for _ in 0 .. size {
             work_steps(0, 1)
             list.push(
                 mut items,
@@ -793,7 +793,7 @@ fn read_interface(b: Bytes, mut at: u64) -> InterfaceV1 {
 fn read_card(b: Bytes, mut at: u64) -> Card {
     let mut carried: Map[String, Carried] = map.new()
     let nc = count(b, mut at)
-    for _ in 0u64 .. nc {
+    for _ in 0 .. nc {
         work_steps(0, 1)
         let key = read_text(b, mut at)
         map.insert(
@@ -804,7 +804,7 @@ fn read_card(b: Bytes, mut at: u64) -> Card {
     }
     let mut reached: Map[String, Reached] = map.new()
     let nr = count(b, mut at)
-    for _ in 0u64 .. nr {
+    for _ in 0 .. nr {
         work_steps(0, 1)
         let key = read_text(b, mut at)
         map.insert(
@@ -842,7 +842,7 @@ fn read_library(b: Bytes, mut at: u64) -> CheckedLibrary {
     )
     let n = count(b, mut at)
     let mut bindings: List[Binding] = list.with_capacity(n)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         work_steps(0, 1)
         list.push(mut bindings, read_binding(b, mut at))
     }
@@ -1019,7 +1019,7 @@ fn read_fix(b: Bytes, mut at: u64) -> Fix {
     }
     let n = count(b, mut at)
     let mut edits: List[Edit] = list.with_capacity(n)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         work_steps(0, 1)
         list.push(mut edits, Edit(at: read_span(b, mut at), text: read_text(b, mut at)))
     }
@@ -1031,7 +1031,7 @@ fn read_report(b: Bytes) -> Report {
     let dropped = word(b, mut at)
     let n = count(b, mut at)
     let mut rows: List[Diagnostic] = list.with_capacity(n)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         work_steps(0, 1)
         let rule = read_text(b, mut at)
         let site = read_span(b, mut at)
@@ -1040,13 +1040,13 @@ fn read_report(b: Bytes) -> Report {
         let required = optional_text(b, mut at)
         let nr = count(b, mut at)
         let mut related: List[Related] = list.with_capacity(nr)
-        for _ in 0u64 .. nr {
+        for _ in 0 .. nr {
             work_steps(0, 1)
             list.push(mut related, Related(at: read_span(b, mut at), role: read_text(b, mut at)))
         }
         let nf = count(b, mut at)
         let mut fixes: List[Fix] = list.with_capacity(nf)
-        for _ in 0u64 .. nf {
+        for _ in 0 .. nf {
             work_steps(0, 1)
             list.push(mut fixes, read_fix(b, mut at))
         }

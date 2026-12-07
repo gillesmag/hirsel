@@ -5,13 +5,13 @@
 fn plain_drop_every_interval() -> bool {
     let r = bound bytes 48 {
         for cap in 1u64 .. 6 {
-            for head in 0u64 .. cap {
+            for head in 0 .. cap {
                 for count in 0u64 .. cap + 1 {
                     let mut d: Deque[u64] = deque.with_capacity(cap)
-                    for i in 0u64 .. cap {
+                    for i in 0 .. cap {
                         deque.push_back(mut d, i)
                     }
-                    for _ in 0u64 .. head {
+                    for _ in 0 .. head {
                         let x = option.unwrap(deque.pop_front(mut d))
                         deque.push_back(mut d, x)
                     }

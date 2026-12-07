@@ -104,7 +104,7 @@ pub fn fetch_code(
             }
         }
         let mut hash: Bytes = list.with_capacity(32u64)
-        for i in 1u64 .. 33u64 {
+        for i in 1 .. 33u64 {
             list.push(mut hash, request[i])
         }
         let mut at = 33u64

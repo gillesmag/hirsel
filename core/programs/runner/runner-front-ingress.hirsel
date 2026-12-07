@@ -23,7 +23,7 @@ type FrontHead: send {
 // A traceparent is usable only when the request contains exactly one such field.
 fn front_traceparent(raw: Bytes, head: std.http1.Head) -> Option[std.telemetry.Context] noalloc {
     let mut trace: Option[std.telemetry.Context] = None
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let f = head.fields[i]
         if std.http1.equal_ascii(
             list.slice(raw, f.name.start, f.name.end),
@@ -594,7 +594,7 @@ fn front_deliver_h3(
 
 fn front_drain_pending_sends(mut group: FrontGroup) -> u64 {
     let front_n = deque.len(group.pending_front_sends)
-    for _ in 0u64 .. front_n {
+    for _ in 0 .. front_n {
         let Some((take target, take ev)) = deque.pop_front(mut group.pending_front_sends) else {
             break
         }
@@ -607,7 +607,7 @@ fn front_drain_pending_sends(mut group: FrontGroup) -> u64 {
         }
     }
     let h3_n = deque.len(group.pending_h3_sends)
-    for _ in 0u64 .. h3_n {
+    for _ in 0 .. h3_n {
         let Some((take target, take ev)) = deque.pop_front(mut group.pending_h3_sends) else {
             break
         }

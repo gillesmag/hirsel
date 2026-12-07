@@ -230,7 +230,7 @@ fn protocol_exchange(
     let mut encoder = std.websocket.client_encoder(config.socket.max_frame)
     let mut hello: Bytes = list.with_capacity(28u64)
     // Hello tag, empty wants, and the zero window precede the u32 bookmark tag.
-    for _ in 0u64 .. 24u64 {
+    for _ in 0 .. 24u64 {
         list.push(mut hello, 0u8)
     }
     if let Some((store_hi, branch, version)) = bookmark {
@@ -476,7 +476,7 @@ fn test_upgrade_protocol(
         (b"Hirsel, hirsel.12", BadRequest),
     ]
     for routed in [false, true] {
-        for i in 0u64 .. 16u64 {
+        for i in 0 .. 16u64 {
             if !protocol_exchange(
                 d,
                 tasks,
@@ -630,7 +630,7 @@ fn test_unique_conflict_wire(
         return Error("reply-only release version")
     }
     let reads = result.unwrap(store.reader(head.db))
-    for row_key in 1u64 .. 3u64 {
+    for row_key in 1 .. 3u64 {
         if result.unwrap(store.get(reads, snapshot, data, row_key)) != None {
             return Error("failed transaction published a row")
         }

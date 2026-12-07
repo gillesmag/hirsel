@@ -593,14 +593,14 @@ fn directory_parity_commit(
                 env: (Table[u64, Bytes], Log[u64], u64, u64, u64, u64),
             ) -> Result[(), Error] {
                 let mut g = std.rand.new(env.2, 0x9e3779b97f4a7c15)
-                for _i in 0u64 .. env.3 {
+                for _i in 0 .. env.3 {
                     let key = std.rand.below(mut g, 2048)
                     put(mut tx, env.0, key, types.key_word(std.rand.next(mut g)))?
                 }
-                for _i in 0u64 .. env.4 {
+                for _i in 0 .. env.4 {
                     let _ = delete(mut tx, env.0, std.rand.below(mut g, 2048))?
                 }
-                for _i in 0u64 .. env.5 {
+                for _i in 0 .. env.5 {
                     let _ = append(mut tx, env.1, std.rand.next(mut g))?
                 }
                 Ok(())

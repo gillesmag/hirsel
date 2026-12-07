@@ -495,7 +495,7 @@ pub fn prepare(
         send_credit: take send_credit,
     ) = take s
     let mut block = take owned
-    for i in 0u64 .. list.len(out) {
+    for i in 0 .. list.len(out) {
         block[i] = out[i]
     }
     let beat = event_head.event_stream && length == None && !relayed(source)

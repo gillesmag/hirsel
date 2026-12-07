@@ -285,7 +285,7 @@ pub fn law_group_partition(
     if list.len(serial.rows) != 12u64 {
         return Error(300u64 + list.len(serial.rows))
     }
-    for seed in 1u64 .. 9u64 {
+    for seed in 1 .. 9u64 {
         let cut = group_arm(tasks, clock, random, calls, seed, trace_sink)
         if !cut.whole {
             return Error(1000u64 + seed)
@@ -293,7 +293,7 @@ pub fn law_group_partition(
         if list.len(cut.rows) != 12u64 {
             return Error(2000u64 + 100u64 * seed + list.len(cut.rows))
         }
-        for stream in 0u8 .. 3u8 {
+        for stream in 0 .. 3u8 {
             if !group_same_stream(cut.rows, serial.rows, stream) {
                 return Error(2000u64 + 100u64 * seed + 20u64 + int.widen(stream))
             }

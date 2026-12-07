@@ -457,7 +457,7 @@ fn front_h3_edge_cold_stream_wave(r: Random, tasks: Tasks) -> Result[(), String]
         deadline,
     )
         ?=> |_| "cold wave handshake failed"
-    for i in 0u64 .. wave {
+    for i in 0 .. wave {
         let sid = i * 4u64
         let path = drain_uri(int.narrow(sid))
         let opened = h3.request(
@@ -485,7 +485,7 @@ fn front_h3_edge_cold_stream_wave(r: Random, tasks: Tasks) -> Result[(), String]
         }
     }
     let mut plan: List[(u64, u32)] = list.with_capacity(wave)
-    for i in 0u64 .. wave {
+    for i in 0 .. wave {
         let tag: u32 = int.narrow((wave - i - 1u64) * 4u64)
         let Some(session) = map.get(place.sessions, tag) else {
             return Error("cold wave Place received duplicate or incorrect requests")
@@ -510,7 +510,7 @@ fn front_h3_edge_cold_stream_wave(r: Random, tasks: Tasks) -> Result[(), String]
             }
         },
     )
-    for i in 0u64 .. wave {
+    for i in 0 .. wave {
         let sid = i * 4u64
         let (status, _, body) = h3_law_response(mut client, clock, StreamId(sid), deadline)?
         if status != 200u16 || body != drain_body(int.narrow(sid), 8u64) {
@@ -1545,7 +1545,7 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
     let mut honest_live: Map[u64, ()] = map.new()
     let mut honest_bodies: Map[u64, Bytes] = map.new()
     let steps = 16u64 + (h2_lcg_next(mut rng) % 12u64)
-    for st in 0u64 .. steps {
+    for st in 0 .. steps {
         let action = h2_lcg_next(mut rng) % 6u64
         if action == 0u64 {
             // Honest request interleaved into the storm.
@@ -1642,7 +1642,7 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
             }
         } else {
             // Fill to cap and assert immediate extra open hits QUIC Limit while work is held.
-            for _ in 0u64 .. cap {
+            for _ in 0 .. cap {
                 match h3.request(
                     mut client.h,
                     mut client.ep,
@@ -1713,7 +1713,7 @@ fn run_h3_a4_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(bool, bool, boo
         let _ = quic.stop(mut client.ep, client.handle, id, h3.wire.H3_REQUEST_CANCELLED)
     }
     let drain_by = int.saturating_add(host.mono_ns(clock), 2000000000u64)
-    for _ in 0u64 .. 40u64 {
+    for _ in 0 .. 40u64 {
         h3_law_drive_step(mut client, clock, 5000000u64)?
         while list.len(client.events) > 0u64 {
             let ev = list.remove(mut client.events, 0u64)
@@ -1853,7 +1853,7 @@ fn front_h3_a4_credit_follows_work_under_reset_adversary(
     let mut reached_cap = false
     let mut saw_limit = false
     let mut saw_provoked = false
-    for seed in 0u64 .. 16u64 {
+    for seed in 0 .. 16u64 {
         let (cap_hit, lim_hit, prov_hit) = run_h3_a4_seed(tasks, r, seed)?
         if cap_hit {
             reached_cap = true
@@ -2034,7 +2034,7 @@ fn front_h3_priority_update_and_early_preservation(
         h3.absprio.priority(0u8, false),
     ))
     // Let the control-stream PRIORITY_UPDATE arrive ahead of HEADERS.
-    for _ in 0u64 .. 4u64 {
+    for _ in 0 .. 4u64 {
         h3_law_drive_step(mut client, clock, 2000000u64)?
     }
     let s0 = result
@@ -2239,7 +2239,7 @@ fn run_h3_drain_seed(tasks: Tasks, r: Random, seed: u64) -> Result[(), String] w
         stray: 0u64,
     )
     let mut table: List[(String, String)] = list.new()
-    for k in 0u64 .. 16u64 {
+    for k in 0 .. 16u64 {
         let mut path = string.from("/s")
         string.push_u64(mut path, 4u64 * k)
         list.push(mut table, (string.from("GET"), take path))
@@ -2650,7 +2650,7 @@ fn front_h3_edge_stop_drains_at_goaway_boundary(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), String] waits {
-    for seed in 0u64 .. 16u64 {
+    for seed in 0 .. 16u64 {
         run_h3_drain_seed(tasks, r, seed)?
     }
     Ok(())

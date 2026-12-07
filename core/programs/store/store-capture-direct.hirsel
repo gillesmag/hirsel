@@ -7,7 +7,7 @@ fn capture_directory_event(
     match take event {
         Commit(take captured) => {
             let mut commit = take captured
-            for i in 0u64 .. list.len(commit.data) {
+            for i in 0 .. list.len(commit.data) {
                 let fixed: Option[Arc[format.DirectBlob]] = clone(commit.data[i].direct)
                 if let Some(d) = fixed {
                     commit.data[i]
@@ -37,7 +37,7 @@ fn capture_fixed_stamps(
     deadline: Option[(Clock, u64)],
 ) -> Result[u64, Error] waits {
     let mut high = 0u64
-    for i in 0u64 .. list.len(segments) {
+    for i in 0 .. list.len(segments) {
         failure_result_from_rep(format.check_journal_deadline(deadline))?
         let durable_end = match segments[i].boundary {
             Some(n) => n,
@@ -99,7 +99,7 @@ fn capture_object_event(
             }
             replay.next_node = order.max(replay.next_node, high)
             let mut introductions: List[Arc[format.DirectBlob]] = list.new()
-            for i in 0u64 .. list.len(commit.data) {
+            for i in 0 .. list.len(commit.data) {
                 let fixed: Option[Arc[format.DirectBlob]] = clone(commit.data[i].direct)
                 if let Some(place) = fixed {
                     let ref = history.direct_history_ref(place)
@@ -447,7 +447,7 @@ fn seed_direct_snapshots(
     ))
     failure_result_from_rep(pager.reserve_direct_lease(mut tiered))?
     pager.hold_direct_lease(mut tiered, lease)
-    for i in 0u64 .. list.len(state.tips) {
+    for i in 0 .. list.len(state.tips) {
         if pages.needs_read_inventory(
             state.tips[i].roots.collections.root,
             scoped fn(seq: u64) -> bool {
@@ -460,7 +460,7 @@ fn seed_direct_snapshots(
             state.tips[i].roots.collections.paging = Some(arc.share(lease))
         }
     }
-    for i in 0u64 .. list.len(state.pins) {
+    for i in 0 .. list.len(state.pins) {
         if pages.needs_read_inventory(
             state.pins[i].roots.collections.root,
             scoped fn(seq: u64) -> bool {

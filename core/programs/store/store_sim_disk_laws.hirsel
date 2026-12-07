@@ -187,7 +187,7 @@ fn scrub_sim_fault(
     match kind {
         0 => {
             let mut changed = 0u64
-            for i in 0u64 .. width {
+            for i in 0 .. width {
                 let diff = first[i] ^ frame[i]
                 if diff != 0 {
                     if diff & (diff - 1u8) != 0 {
@@ -288,7 +288,7 @@ fn disk_test_seeded_rot(tasks: Tasks, c: Clock) -> Result[(), Error] waits {
     let raw = failure_result_from_rep(manifest.disk_read_paged_file(after, name, width))?
     let mut changed = 0u64
     let mut flipped = width
-    for i in 0u64 .. width {
+    for i in 0 .. width {
         let diff = raw[i] ^ frame[i]
         if diff != 0 {
             if diff & (diff - 1u8) != 0 {

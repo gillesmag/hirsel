@@ -522,7 +522,7 @@ pub fn release_claim(mut s: State, child: launcher.Child) {
         return
     }
     let mut roles = take held
-    for i in 0u64 .. list.len(roles) {
+    for i in 0 .. list.len(roles) {
         if roles[i] == child.role {
             let last = list.len(roles) - 1u64
             list.swap(mut roles, i, last)

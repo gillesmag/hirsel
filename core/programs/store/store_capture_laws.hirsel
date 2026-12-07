@@ -278,7 +278,7 @@ fn capture_test_meta_ceiling(mut m: manifest.PageManifest) -> Result[(), Error] 
     let mut remaining = manifest.manifest_limit(m.limits) - manifest.page_manifest_size(m)
     let additional: u64 = (remaining + 397) / 398
     failure_result_from_rep(types.capacity(list.try_reserve(mut m.branches, additional)))?
-    for i in 0u64 .. additional {
+    for i in 0 .. additional {
         let left = additional - i
         let width = (remaining - 143 * left) / left
         let mut label = string.with_capacity(width)
@@ -487,7 +487,7 @@ fn describe_suffix_free(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     failure_result_from_rep(manifest.disk_io(host.close(take file)))?
     let with_suffix = prepare(d, c, Describe)?
     let after = capture_need(with_suffix)
-    for i in 0u64 .. list.len(before.parts) {
+    for i in 0 .. list.len(before.parts) {
         if before.parts[i].name != "segments" && before.parts[i].amount != after.parts[i].amount {
             fail("per-verb need grew with the journal suffix")
         }
@@ -550,7 +550,7 @@ fn inspect_catalog_reads_cold_tiered_roots(
         Some(10000000),
         copy_env(rows),
         fn(mut tx: Tx, t: Table[u64, u64]) -> Result[(), Error] {
-            for key in 0u64 .. INSPECT_COLD_ROWS {
+            for key in 0 .. INSPECT_COLD_ROWS {
                 put(mut tx, t, key, key)?
             }
             Ok(())
@@ -635,7 +635,7 @@ fn read_only_capture_reads_tiered_rows(
         Some(10000000),
         copy_env(rows),
         fn(mut tx: Tx, t: Table[u64, u64]) -> Result[(), Error] {
-            for key in 0u64 .. INSPECT_COLD_ROWS {
+            for key in 0 .. INSPECT_COLD_ROWS {
                 put(mut tx, t, key, key * 3)?
             }
             Ok(())

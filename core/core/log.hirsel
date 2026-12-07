@@ -65,13 +65,13 @@ pub fn cursor_reads[E: inert](
         }
         list.set_word_le(mut b.storage, at + 1, k)
         list.set_word_le(mut b.storage, at + 9, n)
-        for i in 0u64 .. prefix {
+        for i in 0 .. prefix {
             b.storage[at + 17 + i] = leading[i]
         }
-        for i in 0u64 .. list.len(key) {
+        for i in 0 .. list.len(key) {
             b.storage[at + 17 + prefix + i] = key[i]
         }
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             b.storage[at + 17 + k + i] = edge[i]
         }
     }

@@ -204,7 +204,7 @@ fn check_walked_vs_typed[T](
 
 fn build_opt_step(depth: u64) -> OptStep {
     let mut cur = OptStep(next: None)
-    for _ in 0u64 .. depth {
+    for _ in 0 .. depth {
         let mut xs: List[OptStep] = list.new()
         list.push(mut xs, take cur)
         cur = OptStep(next: Some(Hop(take xs)))
@@ -214,7 +214,7 @@ fn build_opt_step(depth: u64) -> OptStep {
 
 fn build_leaf_chain(links: u64) -> LeafChain {
     let mut cur = Leaf
-    for _ in 0u64 .. links {
+    for _ in 0 .. links {
         let mut xs: List[LeafChain] = list.new()
         list.push(mut xs, take cur)
         cur = Link(take xs)
@@ -224,7 +224,7 @@ fn build_leaf_chain(links: u64) -> LeafChain {
 
 fn build_fork_pairs(pairs: u64, take leaf: ForkNode) -> ForkNode {
     let mut cur = take leaf
-    for _ in 0u64 .. pairs {
+    for _ in 0 .. pairs {
         let mut xs: List[ForkNode] = list.new()
         list.push(mut xs, take cur)
         cur = Pair(take xs, 1)
@@ -234,7 +234,7 @@ fn build_fork_pairs(pairs: u64, take leaf: ForkNode) -> ForkNode {
 
 fn build_fork_steps(steps: u64, take leaf: ForkNode) -> ForkNode {
     let mut cur = take leaf
-    for _ in 0u64 .. steps {
+    for _ in 0 .. steps {
         let mut xs: List[ForkNode] = list.new()
         list.push(mut xs, take cur)
         cur = Step(take xs)
@@ -244,7 +244,7 @@ fn build_fork_steps(steps: u64, take leaf: ForkNode) -> ForkNode {
 
 fn build_map_step(layers: u64) -> MapStep {
     let mut cur = Node(map.new())
-    for _ in 0u64 .. layers {
+    for _ in 0 .. layers {
         let mut m: Map[u64, MapStep] = map.new()
         map.insert(mut m, 1u64, take cur)
         cur = Node(take m)

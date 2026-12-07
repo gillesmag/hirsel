@@ -58,7 +58,7 @@ fn row(take id: Mark, take host: Option[Mark], slot: u64) -> Row {
 fn match_field_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[Row] = list.with_capacity(1u64)
-    for r in 0u64 .. 2u64 {
+    for r in 0 .. 2u64 {
         list.push(
             mut rows,
             Row(
@@ -98,7 +98,7 @@ fn match_field_once(out: Stdout) -> u64 {
 fn match_tuple_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[(Mark, Option[Mark], u64)] = list.with_capacity(1u64)
-    for r in 0u64 .. 2u64 {
+    for r in 0 .. 2u64 {
         list.push(
             mut rows,
             (
@@ -138,7 +138,7 @@ fn match_tuple_once(out: Stdout) -> u64 {
 fn match_argument_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[Row] = list.with_capacity(1u64)
-    for r in 0u64 .. 2u64 {
+    for r in 0 .. 2u64 {
         list.push(
             mut rows,
             row(
@@ -178,7 +178,7 @@ fn match_argument_once(out: Stdout) -> u64 {
 fn if_field_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[Row] = list.with_capacity(1u64)
-    for r in 0u64 .. 2u64 {
+    for r in 0 .. 2u64 {
         list.push(
             mut rows,
             Row(
@@ -220,7 +220,7 @@ fn if_field_once(out: Stdout) -> u64 {
 fn if_tuple_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[(Mark, Option[Mark], u64)] = list.with_capacity(1u64)
-    for r in 0u64 .. 2u64 {
+    for r in 0 .. 2u64 {
         list.push(
             mut rows,
             (
@@ -262,7 +262,7 @@ fn if_tuple_once(out: Stdout) -> u64 {
 fn if_argument_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[Row] = list.with_capacity(1u64)
-    for r in 0u64 .. 2u64 {
+    for r in 0 .. 2u64 {
         list.push(
             mut rows,
             row(
@@ -304,7 +304,7 @@ fn if_argument_once(out: Stdout) -> u64 {
 fn block_field_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[Row] = list.with_capacity(1u64)
-    for r in 0u64 .. 2u64 {
+    for r in 0 .. 2u64 {
         list.push(
             mut rows,
             Row(
@@ -344,7 +344,7 @@ fn block_field_once(out: Stdout) -> u64 {
 fn block_tuple_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[(Mark, Option[Mark], u64)] = list.with_capacity(1u64)
-    for r in 0u64 .. 2u64 {
+    for r in 0 .. 2u64 {
         list.push(
             mut rows,
             (
@@ -384,7 +384,7 @@ fn block_tuple_once(out: Stdout) -> u64 {
 fn block_argument_in_loop(out: Stdout) -> u64 {
     let last = 1u64
     let mut rows: List[Row] = list.with_capacity(1u64)
-    for r in 0u64 .. 2u64 {
+    for r in 0 .. 2u64 {
         list.push(
             mut rows,
             row(

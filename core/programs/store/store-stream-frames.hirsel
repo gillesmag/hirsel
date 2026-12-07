@@ -140,7 +140,7 @@ pub fn stream_attach_append(
         None => list.push(mut raw, 0u8),
     }
     list.push(mut raw, int.narrow(n))
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let frozen = a.sealed[i]
         stream_ref_put(mut raw, frozen.tail)
         list.put_word_le(mut raw, frozen.epoch)
@@ -193,7 +193,7 @@ pub fn stream_attach_decode(
         },
     )?
     let mut last_at = 0u64
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         let tail = stream_ref_read(p, cursor)
         let epoch = read_le(p, cursor + 36, 8)
         let cutoff = read_le(p, cursor + 44, 8)
@@ -311,7 +311,7 @@ pub fn stream_register_encode(
     }
     let rows_word: u32 = int.narrow(n)
     list.put_word_le(mut raw, rows_word)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let row = reg.rows[i]
         list.put_word_le(mut raw, row.store.hi)
         list.put_word_le(mut raw, row.store.lo)
@@ -390,7 +390,7 @@ pub fn stream_batch_overhead(rows: u64) -> u64 {
 
 pub fn stream_batch_size(slices: List[BatchSlice]) -> u64 {
     let mut total = stream_batch_overhead(list.len(slices))
-    for i in 0u64 .. list.len(slices) {
+    for i in 0 .. list.len(slices) {
         total += list.len(slices[i].octets)
     }
     total
@@ -421,7 +421,7 @@ pub fn stream_batch_encode(
     let count_word: u32 = int.narrow(n)
     list.put_word_le(mut raw, count_word)
     let mut offset = index_end
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let s = view slices[i]
         let len = list.len(s.octets)
         list.put_word_le(mut raw, s.store.hi)
@@ -440,7 +440,7 @@ pub fn stream_batch_encode(
         offset += len
     }
     types.capacity(history_seal(mut raw, ctx, at, 0x0101))?
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         list.append(mut raw, slices[i].octets)
     }
     stream_footer_append(mut raw, ctx)

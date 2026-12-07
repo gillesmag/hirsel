@@ -457,17 +457,17 @@ fn reader_named_needs_leg(named: NamedReaderWire) -> bool noalloc {
     if list.len(named.pending_frames) != 0u64 {
         return true
     }
-    for i in 0u64 .. list.len(named.inflight_calls) {
+    for i in 0 .. list.len(named.inflight_calls) {
         if !named.inflight_calls[i].dispatched {
             return true
         }
     }
-    for i in 0u64 .. list.len(named.inflight_locals) {
+    for i in 0 .. list.len(named.inflight_locals) {
         if !named.inflight_locals[i].dispatched {
             return true
         }
     }
-    for i in 0u64 .. list.len(named.leg_subs) {
+    for i in 0 .. list.len(named.leg_subs) {
         if !named.leg_subs[i].dispatched {
             return true
         }
@@ -477,7 +477,7 @@ fn reader_named_needs_leg(named: NamedReaderWire) -> bool noalloc {
 
 fn reader_named_earliest_held_due(named: NamedReaderWire) -> Option[u64] noalloc {
     let mut earliest: Option[u64] = None
-    for i in 0u64 .. list.len(named.held) {
+    for i in 0 .. list.len(named.held) {
         let at = named.held[i].deadline_ns
         if option.is_none(earliest) || at < option.unwrap(earliest) {
             earliest = Some(at)
@@ -523,7 +523,7 @@ fn reader_named_pump[C: send](mut row: WireRow[C]) waits {
                 }
             }
             if !send_lost {
-                for i in 0u64 .. list.len(named.leg_subs) {
+                for i in 0 .. list.len(named.leg_subs) {
                     if !named.leg_subs[i].dispatched {
                         let sub_frame: Frame = Subscribe(
                             named.leg_subs[i].sub,
@@ -542,7 +542,7 @@ fn reader_named_pump[C: send](mut row: WireRow[C]) waits {
                 }
             }
             if !send_lost {
-                for i in 0u64 .. list.len(named.inflight_calls) {
+                for i in 0 .. list.len(named.inflight_calls) {
                     if !named.inflight_calls[i].dispatched {
                         let rem = reader_remaining_ms(clock, named.inflight_calls[i].deadline_ns)
                         let arg: Bytes = clone(named.inflight_calls[i].arg)
@@ -565,7 +565,7 @@ fn reader_named_pump[C: send](mut row: WireRow[C]) waits {
                 }
             }
             if !send_lost {
-                for i in 0u64 .. list.len(named.inflight_locals) {
+                for i in 0 .. list.len(named.inflight_locals) {
                     if !named.inflight_locals[i].dispatched {
                         let rem = reader_remaining_ms(clock, named.inflight_locals[i].deadline_ns)
                         let arg: Bytes = clone(named.inflight_locals[i].arg)
@@ -604,10 +604,10 @@ fn reader_named_pump[C: send](mut row: WireRow[C]) waits {
                 named.leg_opening = true
                 named.leg_retry_at = None
                 let mut due = std.clock.deadline_after_ms(now, named.head.config.upgrade_ms)
-                for i in 0u64 .. list.len(named.inflight_calls) {
+                for i in 0 .. list.len(named.inflight_calls) {
                     due = order.min(due, named.inflight_calls[i].deadline_ns)
                 }
-                for i in 0u64 .. list.len(named.inflight_locals) {
+                for i in 0 .. list.len(named.inflight_locals) {
                     due = order.min(due, named.inflight_locals[i].deadline_ns)
                 }
                 let hello = Hello(clone(named.wants), wire_client.IDLE_WINDOW, None)
@@ -635,7 +635,7 @@ fn reader_named_pump[C: send](mut row: WireRow[C]) waits {
         if list.len(named.held) != 0u64 {
             let mut max_v = 0u64
             let mut min_due = 18446744073709551615u64
-            for i in 0u64 .. list.len(named.held) {
+            for i in 0 .. list.len(named.held) {
                 max_v = order.max(max_v, named.held[i].version)
                 min_due = order.min(min_due, named.held[i].deadline_ns)
             }
@@ -810,7 +810,7 @@ fn reader_entry_slot(handshake: Handshake, key: Bytes) -> u32 {
     let Open(entries: entries, ..) = view handshake else {
         return 0u32
     }
-    for i in 0u64 .. list.len(entries) {
+    for i in 0 .. list.len(entries) {
         if reader_bytes_same(entries[i].0, key) {
             return int.narrow(i)
         }
@@ -1155,7 +1155,7 @@ fn reader_remove_inflight_local(mut named: NamedReaderWire, id: u64) -> Option[u
 }
 
 fn reader_has_leg_sub(named: NamedReaderWire, sub: u32) -> bool noalloc {
-    for i in 0u64 .. list.len(named.leg_subs) {
+    for i in 0 .. list.len(named.leg_subs) {
         if named.leg_subs[i].sub == sub {
             return true
         }
@@ -1279,7 +1279,7 @@ fn reader_apply_leg_frame[G: send](
                     host.mono_ns(s.origin.clock),
                     named.head.config.upgrade_ms,
                 )
-                for i in 0u64 .. list.len(done) {
+                for i in 0 .. list.len(done) {
                     if let Some(
                         (call_due, generation),
                     ) = reader_remove_inflight_call(mut named, done[i].stream, done[i].p) {
@@ -1287,7 +1287,7 @@ fn reader_apply_leg_frame[G: send](
                         list.push(mut cleared, generation)
                     }
                 }
-                for i in 0u64 .. list.len(local) {
+                for i in 0 .. list.len(local) {
                     if let Some(call_due) = reader_remove_inflight_local(mut named, local[i].id) {
                         due = order.min(due, call_due)
                     }
@@ -1537,12 +1537,12 @@ fn reader_apply_leg_lost[G: send](
     if let Some(mut named) = work.state.writes.reader_named {
         named.leg = None
         named.leg_opening = false
-        for i in 0u64 .. list.len(named.inflight_locals) {
+        for i in 0 .. list.len(named.inflight_locals) {
             if named.inflight_locals[i].dispatched {
                 lost_unrecovered = true
             }
         }
-        for i in 0u64 .. list.len(named.inflight_calls) {
+        for i in 0 .. list.len(named.inflight_calls) {
             if named.inflight_calls[i].dispatched && !named.inflight_calls[i].recovered {
                 lost_unrecovered = true
             }

@@ -249,7 +249,7 @@ pub const DEFAULT_MAX_RANGES: u64 = 16
 fn merge_spans(take raw: List[(u64, u64)]) -> List[(u64, u64)] {
     let mut spans = take raw
     let n = list.len(spans)
-    for i in 1u64 .. n {
+    for i in 1 .. n {
         let key = spans[i]
         let mut j = i
         while j > 0
@@ -299,7 +299,7 @@ fn source_ranges(
     let mut spans: List[(u64, u64)] = list.new()
     let mut specs = 0u64
     let mut start = 6u64
-    for i in 6u64 .. n {
+    for i in 6 .. n {
         if value[i] == b',' {
             specs += 1
             if specs > max_ranges {
@@ -367,7 +367,7 @@ fn range_length(size: u64, spans: List[(u64, u64)], boundary: Bytes) -> Option[u
         return Some(spans[0].1 - spans[0].0)
     }
     let mut length = list.len(part_end(boundary))
-    for i in 0u64 .. list.len(spans) {
+    for i in 0 .. list.len(spans) {
         let (first, end) = spans[i]
         length = int.checked_add(length, end - first)?
         length = int.checked_add(

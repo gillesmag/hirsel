@@ -4,7 +4,7 @@ pub fn canonical_roots(mut roots: Roots) -> Result[(), types.Failure] {
     page_result(page_layout.canonicalize(mut roots.collections.root))?
     page_result(page_layout.canonicalize(mut roots.streams.root))?
     page_result(page_layout.canonicalize(mut roots.catalog.root))?
-    for slot in 0u64 .. list.len(roots.keyed) {
+    for slot in 0 .. list.len(roots.keyed) {
         page_result(page_layout.canonicalize(mut roots.keyed[slot].root))?
     }
     Ok(())

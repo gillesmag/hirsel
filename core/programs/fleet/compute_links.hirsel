@@ -808,7 +808,7 @@ fn flush(
         match host.udp_send(mut socket, out, udp, Never) {
             Ok(k) => {
                 quic.committed(mut h.ep, host.mono_ns(clock), k)
-                for i in 0u64 .. k {
+                for i in 0 .. k {
                     let UdpTx(len: len, ..) = udp[i]
                     sent += len
                 }

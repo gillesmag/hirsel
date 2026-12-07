@@ -60,7 +60,7 @@ pub fn tail_base(
     on_branch: u32,
 ) -> Option[u64] {
     let wanted = projector_pin_name(name, image_slot)
-    for k in 0u64 .. list.len(bases) {
+    for k in 0 .. list.len(bases) {
         let held = view bases[k]
         if same_name(held.name, wanted) && held.branch == on_branch && held.version == position {
             return Some(k)

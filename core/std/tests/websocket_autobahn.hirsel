@@ -141,7 +141,7 @@ fn repeats(b: Bytes, pattern: Bytes, n: u64) -> bool {
     }
     let k = list.len(pattern)
     let mut j: u64 = 0
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         if b[i] != pattern[j] {
             return false
         }
@@ -227,7 +227,7 @@ fn emit(mut r: Run, head: Bytes, pattern: Bytes, n: u64) -> Result[(), String] {
     }
     let k = list.len(pattern)
     let mut j: u64 = 0
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         push(mut r, pattern[j])?
         j += 1
         if j == k {

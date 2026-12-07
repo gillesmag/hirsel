@@ -253,7 +253,7 @@ fn seal_log_trims[Event: inert + shareable + send](
     if pages.draft_has_chunks(tx.ops.rows) {
         pages.mark_chunk_rows(mut operations)
     }
-    for slot in 0u64 .. pages.data_row_count(tx.ops.rows) {
+    for slot in 0 .. pages.data_row_count(tx.ops.rows) {
         let op = pages.data_row(tx.ops.rows, slot)
         if !masked_log_append(states, op.key) {
             pages.push_data_row(mut operations, clone(op))

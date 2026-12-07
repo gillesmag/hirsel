@@ -50,7 +50,7 @@ fn http_recode_group(
     let mut output: Bytes = list.with_capacity(list.len(group))
     list.append(mut output, list.slice(group, 0u64, at))
     let count: u64 = int.widen(rows)
-    for _ in 0u64 .. count {
+    for _ in 0 .. count {
         let slot_index = std.codec.take_u16(group, mut at) ?=> |_| Limit(Value)
         let key = http_counted_span(group, mut at)?
         let key_end = at
@@ -75,7 +75,7 @@ fn http_recode_group(
         if length > 4294967295u64 {
             return Error(Limit(Key))
         }
-        for byte in 0u64 .. 4u64 {
+        for byte in 0 .. 4u64 {
             output[length_at + byte] = int.truncate(length >> (byte * 8u64))
         }
         list.append(mut output, list.slice(group, key_end, at))
@@ -100,11 +100,11 @@ fn http_project_owes[G: send, H: shareable + inert + send](
     mut b: Board[G, H],
     mut owes: List[Owe],
 ) {
-    for index in 0u64 .. list.len(owes) {
+    for index in 0 .. list.len(owes) {
         let who = owes[index].session
         let at = owes[index].version
         if let Content(mut content) = owes[index].body {
-            for g in 0u64 .. list.len(content.groups) {
+            for g in 0 .. list.len(content.groups) {
                 let sub = content.groups[g].sub
                 let before = list.len(content.groups[g].payload)
                 let occupied = int.saturating_add(BATCH_HEADER_BYTES, content.group_bytes - before)

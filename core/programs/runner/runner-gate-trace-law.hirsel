@@ -76,7 +76,7 @@ fn gt_end(mut out: String) {
 
 fn gt_rows(mut out: String, rows: List[(u32, u64, u64)]) {
     string.push(mut out, ",\"rows\":[")
-    for i in 0u64 .. list.len(rows) {
+    for i in 0 .. list.len(rows) {
         if i != 0u64 {
             string.push(mut out, ",")
         }
@@ -381,12 +381,12 @@ fn gt_run(
     )
     gt_open_state(mut t)
     let mut c = GtClient(cur: list.new(), inbox: list.new(), sends: 0u64, answered: list.new())
-    for _ in 0u32 .. GT_STREAMS {
+    for _ in 0 .. GT_STREAMS {
         list.push(mut c.cur, 0u64)
     }
     let mut flight = false
     let mut crashes = 0u64
-    for at in 0u64 .. GT_STEPS {
+    for at in 0 .. GT_STEPS {
         let roll = std.rand.below(mut g, 100)
         let s: u32 = 1u32 + int.narrow(std.rand.below(mut g, int.widen(GT_STREAMS)))
         let si: u64 = int.widen(s)

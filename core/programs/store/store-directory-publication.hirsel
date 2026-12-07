@@ -215,7 +215,7 @@ fn install_cut_banks(mut db: Db, take prepared: CutBanks) {
     let Some(take initial) = take first_bank else {
         return ()
     }
-    for i in 0u64 ..= list.len(banks) {
+    for i in 0 ..= list.len(banks) {
         pages.retire_bank(mut db.holders, first + i)
     }
     pages.install_bank(mut db.holders, first, take initial)

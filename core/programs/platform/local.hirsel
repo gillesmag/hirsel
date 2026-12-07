@@ -354,7 +354,7 @@ fn now(a: Actor) -> platform.Now {
 }
 
 fn kid_index(a: Actor, c: launcher.Child) -> Option[u64] noalloc {
-    for i in 0u64 .. list.len(a.kids) {
+    for i in 0 .. list.len(a.kids) {
         if launcher.same_child(a.kids[i].child, c) {
             return Some(i)
         }
@@ -583,7 +583,7 @@ fn dispatch_start(mut a: Actor) waits {
 }
 
 fn job_index(a: Actor, job: u64) -> Option[u64] noalloc {
-    for i in 0u64 .. list.len(a.kids) {
+    for i in 0 .. list.len(a.kids) {
         if a.kids[i].job == job {
             return Some(i)
         }
@@ -655,7 +655,7 @@ fn retire(mut a: Actor, take g: launcher.Group, mut events: List[launcher.Event]
         list.push(mut events, Retired(take g))
         return
     }
-    for i in 0u64 .. list.len(a.kids) {
+    for i in 0 .. list.len(a.kids) {
         if a.kids[i].child.group.name == g.name {
             stop_kid(mut a.kids[i])
         }
@@ -1552,7 +1552,7 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
             Halt(take reply) => {
                 a.halting = true
                 halted = Some(take reply)
-                for i in 0u64 .. list.len(a.kids) {
+                for i in 0 .. list.len(a.kids) {
                     stop_kid(mut a.kids[i])
                 }
                 while let Some((_, take r)) = list.pop(mut a.routes) {

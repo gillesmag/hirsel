@@ -433,7 +433,7 @@ fn reader_leg_open(
     if store_id != identity.store || branch != identity.branch {
         return Error(LegWrongDomain)
     }
-    for _ in 0u64 .. slot_count {
+    for _ in 0 .. slot_count {
         let Placed(
             _,
         ) = wire_client.receive(

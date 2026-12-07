@@ -154,7 +154,7 @@ pub fn place_frame(take frame: Bytes) -> Option[PlaceFrame] noalloc {
     let param = place_word(frame, mut at)?
     let scope_count = place_word(frame, mut at)?
     let scope_start = at
-    for _ in 0u64 .. scope_count {
+    for _ in 0 .. scope_count {
         let _ = place_field(frame, mut at)?
     }
     let template = match place_word(frame, mut at)? {
@@ -245,7 +245,7 @@ pub fn decode_retire_reply(reply: Bytes) -> Option[Retired] noalloc {
 // Whether `key` starts with every prefix of the request's scope.
 fn in_scope(key: Bytes, f: PlaceFrame) -> bool noalloc {
     let mut at = f.scope_start
-    for _ in 0u64 .. f.scope_count {
+    for _ in 0 .. f.scope_count {
         let field = option.unwrap(place_field(f.raw, mut at))
         let prefix = field_bytes(f.raw, field)
         if list.len(key) < list.len(prefix) || list.slice(key, 0u64, list.len(prefix)) != prefix {
@@ -700,7 +700,7 @@ fn publish_tree(
         return Error(publish_text(9u8, invalid))
     }
     let mut grants: List[String] = list.new()
-    for _ in 0u64 .. n_grants {
+    for _ in 0 .. n_grants {
         let grant = publish_field_text(raw, mut at) ?=> |_| publish_text(9u8, invalid)
         let held = match tree_kind(string.from(grant)) {
             Some(k) => list.any(
@@ -721,7 +721,7 @@ fn publish_tree(
     }
     let mut files: List[places.TreeFile] = list.new()
     let mut content_bytes = 0u64
-    for _ in 0u64 .. n_files {
+    for _ in 0 .. n_files {
         let path = publish_field_text(raw, mut at) ?=> |_| publish_text(9u8, invalid)
         let Some(content) = place_field(raw, mut at) else {
             return Error(publish_text(9u8, invalid))
@@ -767,7 +767,7 @@ fn open_line_bytes(class: ClassId, row: ClassRow) -> Bytes {
 }
 
 fn publish_attempt(h: Host, a: launcher.Attempt) -> Option[u64] {
-    for i in 0u64 .. list.len(h.publishes) {
+    for i in 0 .. list.len(h.publishes) {
         if same_attempt(h.publishes[i].attempt, a) {
             return Some(i)
         }
@@ -776,7 +776,7 @@ fn publish_attempt(h: Host, a: launcher.Attempt) -> Option[u64] {
 }
 
 fn publish_for(h: Host, class: ClassId) -> Option[u64] {
-    for i in 0u64 .. list.len(h.publishes) {
+    for i in 0 .. list.len(h.publishes) {
         if same_class(h.publishes[i].class, class) {
             return Some(i)
         }
@@ -810,7 +810,7 @@ fn publish_expire(mut h: Host, now: u64, mut out: List[launcher.Request]) {
 }
 
 fn held_template(row: ClassRow, recipe: Bytes) -> Option[u64] {
-    for i in 0u64 .. list.len(row.published) {
+    for i in 0 .. list.len(row.published) {
         if row.published[i].recipe == recipe {
             return Some(i)
         }
@@ -893,7 +893,7 @@ fn cached_publication(
     row: ClassRow,
     tree: Bytes,
 ) -> Result[Option[Bytes], Refused] waits {
-    for i in 0u64 .. list.len(row.published) {
+    for i in 0 .. list.len(row.published) {
         let template = row.published[i]
         if template.source != tree || template.gate.toolchain != h.toolchain {
             continue
@@ -1128,7 +1128,7 @@ fn template_evictable(
         }
     }
     let mut oldest: Option[u64] = None
-    for i in 0u64 .. list.len(row.published) {
+    for i in 0 .. list.len(row.published) {
         if let None = map.get(claimed, row.published[i].recipe) {
             if let Some(prior) = oldest {
                 if row.published[prior].used <= row.published[i].used {

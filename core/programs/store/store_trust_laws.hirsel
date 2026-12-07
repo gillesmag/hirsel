@@ -239,7 +239,7 @@ fn trust_str_contains(haystack: String, needle: String) -> bool {
     }
     for i in 0u64 .. h_len - n_len + 1 {
         let mut ok = true
-        for j in 0u64 .. n_len {
+        for j in 0 .. n_len {
             if h[i + j] != n[j] {
                 ok = false
                 break

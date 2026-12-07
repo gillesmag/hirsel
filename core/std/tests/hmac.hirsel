@@ -5,7 +5,7 @@ fn decode_hex(s: String) -> Bytes {
 
 fn tag_prefix(tag: Inline[u8, 32], n: u64) -> Bytes {
     let mut out: Bytes = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         list.push(mut out, tag[i])
     }
     out
@@ -109,7 +109,7 @@ fn rfc_2202_case(key: Bytes, data: Bytes, tag_hex: String) -> bool {
     hmac.add_sha1(mut mac, data, 1, list.len(data))
     let streaming = hmac.finish_sha1(mac)
     let one_shot = hmac.sha1(key, data)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         if streaming[i] != expected[i] || one_shot[i] != expected[i] {
             return false
         }

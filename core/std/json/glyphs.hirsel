@@ -165,7 +165,7 @@ fn write_decimal(
     let point = width + exponent
     if point > 0 && point <= 21 {
         let slot: u64 = int.narrow(point)
-        for i in 0u64 .. slot {
+        for i in 0 .. slot {
             if first + i < 64 {
                 glyph(w, digits[first + i])?
             } else {
@@ -183,7 +183,7 @@ fn write_decimal(
     if point <= 0 && point > -6 {
         glyphs(w, "0.")?
         let zeros: u64 = int.narrow(-point)
-        for _ in 0u64 .. zeros {
+        for _ in 0 .. zeros {
             glyph(w, b'0')?
         }
         for i in first .. 64u64 {

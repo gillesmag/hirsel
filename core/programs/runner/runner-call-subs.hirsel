@@ -146,7 +146,7 @@ fn content(
 // Keys from, from + 10, ... (n of them).
 fn keys(from: u8, n: u8) -> List[u8] {
     let mut out: List[u8] = list.new()
-    for i in 0u8 .. n {
+    for i in 0 .. n {
         list.push(mut out, from + 10u8 * i)
     }
     out
@@ -277,7 +277,7 @@ fn exact(c: Cache, n: u64) -> bool {
     if c.at != n + 1u64 || map.len(c.rows) != n {
         return false
     }
-    for k in 0u64 .. n {
+    for k in 0 .. n {
         match map.get(c.rows, row_key(k)) {
             Some(v) => if v != row_value(k) {
                 return false

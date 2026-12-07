@@ -99,7 +99,7 @@ fn step(
     mut hits: u32,
     mut misses: u32,
 ) -> Result[(), helper.Error] {
-    for _ in 0u64 .. 1000u64 {
+    for _ in 0 .. 1000u64 {
         let mut key = string.from("item_")
         string.push_i64(mut key, int.widen(helper.next_int(mut g, values)))
         let found: Option[u64] = match map.get(c.entries, key) {

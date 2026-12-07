@@ -72,7 +72,7 @@ fn tend2_drain_case(case: Tend2Queue) -> Result[(), String] waits {
     let issued = cell.new(10000u64)
     let mut root = arc.share(manifest.empty_paged_lists().deferred)
     let mut seeded = manifest.no_cut_queue()
-    for seq in 0u64 .. case.installed {
+    for seq in 0 .. case.installed {
         list.push(
             mut seeded.added,
             manifest.DeferredFree(branch_id: 0, target: TieredBlob(tend2_blob(seq))),
@@ -81,7 +81,7 @@ fn tend2_drain_case(case: Tend2Queue) -> Result[(), String] waits {
     let mut queue_end = result.unwrap(manifest.edit_deferred_list(mut root, 0, seeded, issued))
     let mut moved: Map[u64, pager.TieredQueueMove] = map.new()
     if case.moved_every != 0 {
-        for seq in 0u64 .. rows {
+        for seq in 0 .. rows {
             if seq % case.moved_every != 0 {
                 map.insert(mut moved, seq, tend2_moved(tend2_blob(seq)))
             }
@@ -132,7 +132,7 @@ fn tend2_drain_case(case: Tend2Queue) -> Result[(), String] waits {
                 "TEND-2 \(case.name): cut \(quanta) visited \(visited) rows, past \(TEND2_UNITS) units",
             ))
         }
-        for at in 0u64 .. list.len(queue.drained) {
+        for at in 0 .. list.len(queue.drained) {
             let (seq, _) = queue.drained[at]
             if map.contains(filed, seq) {
                 return Error(string.from("TEND-2 \(case.name): row \(seq) drained twice"))
@@ -147,7 +147,7 @@ fn tend2_drain_case(case: Tend2Queue) -> Result[(), String] waits {
             "TEND-2 \(case.name): \(quanta) cuts drained \(map.len(filed)) rows, not \(case.quanta) cuts and \(rows) rows",
         ))
     }
-    for seq in 0u64 .. rows {
+    for seq in 0 .. rows {
         let Some(frame) = map.get(filed, seq) else {
             return Error(string.from("TEND-2 \(case.name): row \(seq) was never drained"))
         }
@@ -173,7 +173,7 @@ fn tend2_cold(seq: u64) -> Option[u8] {
 
 fn tend2_inventory(heavy: u8) -> manifest.PageLocations {
     let mut installed = manifest.new_page_locations()
-    for seq in 0u64 .. TEND2_PACKS {
+    for seq in 0 .. TEND2_PACKS {
         let (class, frames) = match tend2_cold(seq) {
             Some(cold) => (cold, 2u32),
             None => (heavy, 1u32),

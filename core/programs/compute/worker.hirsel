@@ -348,7 +348,7 @@ pub fn class_capacity[H: key + shareable, R: key + shareable](
     }
     let mut warm = 0u64
     let mut fresh = 0u64
-    for slot in 0u64 .. list.len(s.slots) {
+    for slot in 0 .. list.len(s.slots) {
         if s.config.slot_classes[slot] == class_id {
             if let Free = s.slots[slot].phase {
                 if s.slots[slot].generation < 18446744073709551615 {
@@ -868,7 +868,7 @@ fn handoff[H: key + shareable, R: key + shareable](
         return
     }
     let mut withdrawn: List[u64] = list.new()
-    for slot in 0u64 .. list.len(s.slots) {
+    for slot in 0 .. list.len(s.slots) {
         if s.config.classes[s.config.slot_classes[slot]].shard == shard {
             if let Offered = s.slots[slot].phase {
                 withdraw(mut s, slot, mut out)
@@ -904,7 +904,7 @@ fn reset_after_reap[H: key + shareable, R: key + shareable](
     s.escrows = take next
     s.occupied = 0
     s.last_credit = 0
-    for slot in 0u64 .. list.len(s.slots) {
+    for slot in 0 .. list.len(s.slots) {
         s.slots[
             slot
         ] = Slot(
@@ -916,10 +916,10 @@ fn reset_after_reap[H: key + shareable, R: key + shareable](
             phase: Free,
         )
     }
-    for class_id in 0u64 .. list.len(s.windows) {
+    for class_id in 0 .. list.len(s.windows) {
         s.windows[class_id] = 0
     }
-    for shard in 0u64 .. list.len(s.owners) {
+    for shard in 0 .. list.len(s.owners) {
         let desk: DeskOwner[H] = clone(s.config.owners[shard])
         list.push(mut out, AssumeOwner(clone(desk), clone(s.config.host), clone(s.run), shard, 1))
         s.owners[shard] = Owner(desk: take desk, epoch: 1, send_blocked: false)
@@ -935,7 +935,7 @@ pub fn step[H: key + shareable, R: key + shareable](
     match take ev {
         Restart(prior, next) => {
             if prior == s.run && next != s.run {
-                for slot in 0u64 .. list.len(s.slots) {
+                for slot in 0 .. list.len(s.slots) {
                     withdraw(mut s, slot, mut out)
                 }
                 s.run = take next
@@ -965,7 +965,7 @@ pub fn step[H: key + shareable, R: key + shareable](
                 if let Open = s.custody {
                     s.serving = enabled
                     if !enabled {
-                        for slot in 0u64 .. list.len(s.slots) {
+                        for slot in 0 .. list.len(s.slots) {
                             withdraw(mut s, slot, mut out)
                         }
                     }
@@ -1056,7 +1056,7 @@ pub fn step[H: key + shareable, R: key + shareable](
                 && s.owners[shard].epoch == epoch
                 && s.owners[shard].desk == desk {
                 s.owners[shard].send_blocked = true
-                for slot in 0u64 .. list.len(s.slots) {
+                for slot in 0 .. list.len(s.slots) {
                     if let Offered = s.slots[slot].phase {
                         let class_id = s.config.slot_classes[slot]
                         let profile = s.config.classes[class_id]

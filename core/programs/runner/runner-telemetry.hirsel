@@ -10,7 +10,7 @@ fn parse_traceparent(value: Bytes) -> Option[std.telemetry.Context] noalloc {
     }
     let mut raw: Inline[u8, 25] = [0; 25]
     let mut offset = 3u64
-    for i in 0u64 .. 25u64 {
+    for i in 0 .. 25u64 {
         if i == 16 || i == 24 {
             offset += 1
         }

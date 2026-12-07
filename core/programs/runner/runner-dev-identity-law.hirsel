@@ -1,6 +1,6 @@
 fn dev_vector_bytes(byte: u8) -> Bytes {
     let mut raw: Bytes = list.with_capacity(32u64)
-    for _ in 0u64 .. 32u64 {
+    for _ in 0 .. 32u64 {
         list.push(mut raw, byte)
     }
     take raw
@@ -128,7 +128,7 @@ fn describe_law_version(raw: Bytes, version: u32) -> Bytes {
     let mut replaced: Bytes = list.with_capacity(list.len(raw))
     std.codec.put_u32(mut replaced, DESCRIBE_MAGIC)
     std.codec.put_u32(mut replaced, version)
-    for i in 8u64 .. list.len(raw) {
+    for i in 8 .. list.len(raw) {
         list.push(mut replaced, raw[i])
     }
     take replaced
@@ -191,7 +191,7 @@ fn dev_identity_vectors(out: Stdout) -> Result[(), ()] waits {
     if !recovery_in_key() || !describe_version_refuses() {
         return Error(())
     }
-    for which in 0u64 .. 5u64 {
+    for which in 0 .. 5u64 {
         let description = dev_vector_description(which)
         let digest = identity_digest(description) ?=> |_| ()
         let vector_payload = encode_describe(description) ?=> |_| ()

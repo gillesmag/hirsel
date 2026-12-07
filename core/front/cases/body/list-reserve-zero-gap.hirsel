@@ -79,7 +79,7 @@ fn max_count() -> bool {
         let mut b: List[()] = new()
         push(mut a, ())
         // After iteration k, len(a)=2^(k+2)-1. No element bytes are copied.
-        for _ in 0u64 .. 63u64 {
+        for _ in 0 .. 63u64 {
             list.clear(mut b)
             list.append(mut b, a)
             list.append(mut a, b)

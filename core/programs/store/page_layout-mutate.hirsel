@@ -33,7 +33,7 @@ fn stamp_replay_edit(mut page: Page, private_from: u64, mut next: u64) -> Result
 fn owned_slots(page: Page) -> List[PageSlot] {
     let n = count(page.image)
     let mut slots_out: List[PageSlot] = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let row = option.unwrap(entry(page.image, i))
         let blob: Option[BlobSlot] = match row.cell {
             BlobValue(edge) => Some(clone(page.blobs[edge.body])),
@@ -101,7 +101,7 @@ fn leaf_edit_slots(image: Image, row: Entry, position: u64, hit: bool) -> List[P
             }
         )
     let mut entries: List[PackedSlot] = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         if i == position {
             list.push(
                 mut entries,
@@ -205,7 +205,7 @@ fn split_slots(
     section: scoped fn(u64, u64, u64) -> u64,
 ) -> Result[(u64, u64), Error] {
     let mut total = 0u64
-    for slot in 0u64 .. n {
+    for slot in 0 .. n {
         total += width_at(slot)
     }
     if legal(lvl, n, section(0, n, total)) {
@@ -400,7 +400,7 @@ fn adopt_children(
 ) -> Result[Option[List[PagePiece]], Error] {
     let _ = list.set(mut page.kids, slot, HotPage(arc.share(parts[0].root)))
     refresh_child(mut page, slot)
-    for i in 1u64 .. list.len(parts) {
+    for i in 1 .. list.len(parts) {
         let piece = view parts[i]
         let row = branch_slot(clone(piece.separator), piece.root)
         let (position, hit) = if level(page.image) != 0 && list.len(row.row.key) == 0 {
@@ -1283,7 +1283,7 @@ fn batch_children(
             i = left
         } else {
             rows[right] = branch_slot(clone(replacement[1].separator), replacement[1].root)
-            for part in 2u64 .. list.len(replacement) {
+            for part in 2 .. list.len(replacement) {
                 let held = view replacement[part]
                 list.insert(mut rows, left + part, branch_slot(clone(held.separator), held.root))
             }
@@ -1431,7 +1431,7 @@ fn edit_batch_branch(
     let child_level = level(root.image) - 1
     let size = count(root.image)
     let mut t = 0u64
-    for slot in 0u64 .. size {
+    for slot in 0 .. size {
         let selected = if t < list.len(touched) && touched[t].0 == slot {
             t += 1
             arc.share(touched[t - 1].1[0u64].root)
@@ -1561,10 +1561,10 @@ fn batch_path[T](
     }
     let mut rows: List[PageSlot] = list.new()
     let mut t = 0u64
-    for slot in 0u64 .. size {
+    for slot in 0 .. size {
         if t < list.len(touched) && touched[t].0 == slot {
             let pieces = view touched[t].1
-            for part in 0u64 .. list.len(pieces) {
+            for part in 0 .. list.len(pieces) {
                 let key: Bytes = if part == 0 {
                     slot_key(root.image, slot)
                 } else {

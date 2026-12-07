@@ -91,7 +91,7 @@ fn promote_cut_holder(
     let mut changed = false
     for (collection, edge) in collections {
         let mut against: List[pager.TieredPromotionRoot] = list.new()
-        for slot in 0u64 .. list.len(roots) {
+        for slot in 0 .. list.len(roots) {
             if slot == at {
                 continue
             }

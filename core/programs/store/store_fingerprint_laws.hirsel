@@ -105,7 +105,7 @@ fn fingerprint_forge(
     if list.len(record.revision) != 160 || list.len(part) != 32 {
         fail("L103: invalid fixture composite layout")
     }
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         record.revision[offset + i] = part[i]
     }
     let encoded = encode_catalog(record)?
@@ -189,7 +189,7 @@ fn fingerprint_default_case(c: Clock) -> Result[(), Error] waits {
         b"3f7cff681e076365c11929bda1d160ce6393e534a572a1d38064b8241c042267",
     ))
     let mut want: Inline[u8, 32] = [0; 32]
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         want[i] = digits[i]
     }
     if std.codec.fingerprint(value) != Some(want) {
@@ -271,7 +271,7 @@ fn fingerprint_key_case(c: Clock) -> Result[(), Error] waits {
         b"2b2a718bbe0a1d5603f193dd95c26cb1401ae281920cdd347a7d59b92387e55c",
     ))
     let mut want: Inline[u8, 32] = [0; 32]
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         want[i] = digits[i]
     }
     if std.codec.key_fingerprint(index_key) != Some(want) {

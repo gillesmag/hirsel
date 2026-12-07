@@ -589,7 +589,7 @@ fn journal_test_order_workspace() -> Result[(), ()] {
     let n = 10000u64
     let mut ops = pages.new_data_rows()
     list.reserve(mut ops.rest, n - 2)
-    for slot_order in 0u64 .. n {
+    for slot_order in 0 .. n {
         pages.push_data_row(
             mut ops,
             format.DataOp(
@@ -616,7 +616,7 @@ fn journal_test_order_workspace() -> Result[(), ()] {
     if list.len(slots) != n || list.capacity(slots) < n || 8 * list.capacity(slots) != room {
         return Error(())
     }
-    for slot_order in 0u64 .. n {
+    for slot_order in 0 .. n {
         if slots[slot_order] != n - slot_order - 1 {
             return Error(())
         }

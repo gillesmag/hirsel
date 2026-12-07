@@ -261,7 +261,7 @@ pub fn manifest_of(b: Bytes, source_bytes: u64, manifest_bytes: u64) -> Option[M
         }
         // An empty file's digest is SHA-256 of nothing: its bytes are never sent.
         if f.len == 0u64 {
-            for k in 0u64 .. 32u64 {
+            for k in 0 .. 32u64 {
                 if f.digest[k] != empty[k] {
                     return None
                 }
@@ -806,7 +806,7 @@ pub fn held(f: Fake) -> u64 noalloc {
 }
 
 fn find_listener(f: Fake, g: Group) -> Option[u64] noalloc {
-    for i in 0u64 .. list.len(f.listeners) {
+    for i in 0 .. list.len(f.listeners) {
         if same_group(f.listeners[i].group, g) {
             return Some(i)
         }
@@ -982,7 +982,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
             let _ = supervision.collection(mut f.supervisor, Reset)
             let states = supervision.inventory(f.supervisor)
             let mut readable: List[Group] = list.new()
-            for i in 0u64 .. list.len(f.listeners) {
+            for i in 0 .. list.len(f.listeners) {
                 let report = f.listeners[i].readable && !serving_live(f, f.listeners[i].group)
                 if report {
                     list.push(mut readable, clone(f.listeners[i].group))

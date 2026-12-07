@@ -518,12 +518,12 @@ fn test_step_bounds(c: Clock) -> Result[(), ()] waits {
 // A body that puts one row `k` times, so it reserves `k` id intervals, then
 // burns `burn` steps.
 fn latch_body(mut tx: Tx, k: u64, burn: u64) -> Result[Bytes, Bytes] {
-    for i in 0u64 .. k {
+    for i in 0 .. k {
         if let Error(_) = put_bytes(mut tx, 1, types.key_word(1), types.key_word(i)) {
             return Error(types.key_word(1))
         }
     }
-    for _ in 0u64 .. burn {}
+    for _ in 0 .. burn {}
     Ok(types.key_word(7))
 }
 
@@ -684,7 +684,7 @@ fn refused_reply(mut db: Db) -> bool waits {
         plan,
         (),
         fn(mut tx, unused_env) -> Result[Bytes, Bytes] {
-            for k in 1u64 .. 17u64 {
+            for k in 1 .. 17u64 {
                 let size = if k == 16u64 {
                     1048086u64
                 } else {
@@ -1630,7 +1630,7 @@ fn sized_put(db: Db, complete: Completion, t: Table[u64, Bytes], size: u64, n: u
         no_pins,
         scoped fn(mut tx: Tx) -> Result[Bytes, Bytes] {
             let mut value: Bytes = list.with_capacity(size)
-            for _ in 0u64 .. size {
+            for _ in 0 .. size {
                 list.push(mut value, 7u8)
             }
             match put(mut tx, t, 1u64, value) {

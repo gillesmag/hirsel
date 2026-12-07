@@ -4,7 +4,7 @@
 /// `n` bytes `00 01 02 …`, the FIPS 203 seed `d ‖ z` of the 9310 fixture's recipient at 64.
 fn counting(n: u64) -> Bytes {
     let mut out: Bytes = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let b: u8 = int.truncate(i)
         list.push(mut out, b)
     }
@@ -144,7 +144,7 @@ fn opening(start: u64) -> hse1.Opening {
 /// `i mod 251`.
 fn plaintext(chunk: Bytes, at: u64, len: u64) -> bool {
     let mut ok = list.len(chunk) == len
-    for i in 0u64 .. len {
+    for i in 0 .. len {
         let want: u8 = int.truncate((at + i) % 251)
         ok = ok && chunk[i] == want
     }
@@ -381,7 +381,7 @@ fn public_of(start: u64) -> Bytes {
 /// Plaintext chunk `at .. at + len` of the oracle's bytes `i mod 251`, with `extra` spare.
 fn plain_chunk(at: u64, len: u64, extra: u64) -> Bytes {
     let mut out: Bytes = list.with_capacity(len + extra)
-    for i in 0u64 .. len {
+    for i in 0 .. len {
         let b: u8 = int.truncate((at + i) % 251)
         list.push(mut out, b)
     }

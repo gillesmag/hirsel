@@ -478,7 +478,7 @@ resource type Base64AppendAudit {
 } drop(audit) {
     assert(list.len(audit.out) == 7)
     let prefix: Inline[u8, 7] = [b'p', b'r', b'e', b'f', b'i', b'x', b':']
-    for i in 0u64 .. 7u64 {
+    for i in 0 .. 7u64 {
         assert(audit.out[i] == prefix[i])
     }
 }

@@ -158,7 +158,7 @@ pub fn make_id(r: Random) -> StoreKey {
 }
 
 pub fn append_be(mut raw: Bytes, value: u64, width: u64) -> Result[(), Capacity] {
-    for i in 0u64 .. width {
+    for i in 0 .. width {
         list.push(mut raw, int.truncate(value >> int.truncate(8 * (width - 1 - i))))
     }
     Ok(())

@@ -13,7 +13,7 @@ pub fn prepare_tiered_install(
         return Ok(settled)
     }
     let paging = recovered_tiered_inventory(installed, locator, generation, next_stamp)?
-    for slot in 0u64 .. list.len(cut_stage.roots) {
+    for slot in 0 .. list.len(cut_stage.roots) {
         let needs_lease = pages.needs_read_inventory(
             cut_stage.roots[slot].collections.root,
             scoped fn(seq: u64) -> bool {

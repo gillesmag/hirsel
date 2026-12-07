@@ -34,7 +34,7 @@ fn rt_push_list(mut out: String, key: String, xs: List[u64]) {
     string.push(mut out, ",\"")
     string.push(mut out, key)
     string.push(mut out, "\":[")
-    for i in 0u64 .. list.len(xs) {
+    for i in 0 .. list.len(xs) {
         if i != 0 {
             string.push(mut out, ",")
         }
@@ -301,7 +301,7 @@ fn rt_plan() -> CsimPlan {
     options.free_budget = 1
     let mut steps: List[CsimStep] = list.new()
     list.push(mut steps, CsimStep(op: CS_RESIDENCY, a: 0, b: 0))
-    for k in 0u64 .. RT_ROWS {
+    for k in 0 .. RT_ROWS {
         let at = list.len(steps)
         list.push(mut steps, rt_put(at, k))
     }

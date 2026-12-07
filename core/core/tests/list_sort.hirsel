@@ -83,7 +83,7 @@ fn model_all_small_sizes() -> bool {
     for n in 0u64 .. 18 {
         let mut xs: List[u64] = list.new()
         let mut expected_mask: u64 = 0
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             list.push(mut xs, ((i * 7 + 3) % 5) * 100 + i)
             expected_mask |= 1u64 << i
         }
@@ -98,7 +98,7 @@ fn model_all_small_sizes() -> bool {
             return false
         }
         let mut mask: u64 = 0
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             let id = xs[i] % 100
             if id >= n || xs[i] / 100 != (id * 7 + 3) % 5 {
                 return false
@@ -184,7 +184,7 @@ fn zero_size_sort() -> bool {
 
 // Stable insertion sort using ordinary swaps, independent of run detection and merging.
 fn reference(mut xs: List[u64], stride: u64) {
-    for i in 1u64 .. list.len(xs) {
+    for i in 1 .. list.len(xs) {
         let mut j = i
         while j > 0 && xs[j - 1] / stride > xs[j] / stride {
             list.swap(mut xs, j - 1, j)
@@ -214,7 +214,7 @@ fn ordered_width[T: integer](_width: T, top: u64, max: u64) -> bool {
         for shape in 0u64 .. 3 {
             let mut xs: List[T] = list.with_capacity(n)
             let mut expected: List[T] = list.with_capacity(n)
-            for i in 0u64 .. n {
+            for i in 0 .. n {
                 let raw = if shape == 0 {
                     ((i * 127 + 65) & 255) << top
                 } else if i % 31 == 0 {
@@ -255,10 +255,10 @@ fn order_through_bound[T: ordered](mut xs: List[T]) {
 fn stable_generated_runs() -> bool {
     let sizes: Inline[u64, 7] = [0, 1, 5, 15, 16, 31, 65]
     for n in sizes {
-        for shape in 0u64 .. 4u64 {
+        for shape in 0 .. 4u64 {
             let mut xs: List[u64] = list.new()
             let mut expected: List[u64] = list.new()
-            for i in 0u64 .. n {
+            for i in 0 .. n {
                 let key = if shape == 0 {
                     i / 2
                 } else if shape == 1 {
@@ -297,7 +297,7 @@ fn stable_large_inputs() -> bool {
     for shape in 0u64 .. 3 {
         let mut xs: List[u64] = list.with_capacity(n)
         let mut expected: List[u64] = list.with_capacity(n)
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             rng = int.wrapping_add(int.wrapping_mul(rng, 1664525), 1013904223)
             let key = if shape == 0 {
                 (rng >> 16) % 13

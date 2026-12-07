@@ -503,7 +503,7 @@ fn retain_release(mut g: GroupRow, assembly: Bytes) {
 }
 
 fn drop_retained(mut g: GroupRow, assembly: Bytes) {
-    for i in 0u64 .. list.len(g.retained) {
+    for i in 0 .. list.len(g.retained) {
         if g.retained[i] == assembly {
             let _ = list.remove(mut g.retained, i)
             return

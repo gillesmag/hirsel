@@ -441,7 +441,7 @@ fn object_journal_loop(
                 object_journal_add(mut lane, ctx, raw)?
                 let mut group_size = list.len(raw)
                 let mut last_sequence = sequence
-                for _ in 1u64 .. input.group_commits {
+                for _ in 1 .. input.group_commits {
                     match channel.try_receive(input.receive) {
                         Ok(Frame(take follower_frame, following)) => {
                             let width = list.len(follower_frame)

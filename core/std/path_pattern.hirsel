@@ -224,7 +224,7 @@ fn component_accepts(
 }
 
 fn close_components(m: Pattern, mut live: List[bool]) noalloc {
-    for i in 0u64 .. list.len(m.parts) {
+    for i in 0 .. list.len(m.parts) {
         if live[i] {
             if let Recursive = m.parts[i] {
                 live[i + 1] = true
@@ -267,7 +267,7 @@ pub fn test(m: Pattern, p: String) -> (bool, bool) {
         close_components(m, mut live)
         at = after
     }
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         if live[i] {
             return (live[n], true)
         }

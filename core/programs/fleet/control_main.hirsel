@@ -1037,7 +1037,7 @@ fn write_node_json(w: std.json.Writer, mut out: String, depth: u64, s: live.Drai
                 mut obj_out,
                 items.depth,
                 scoped fn(w3, mut arr_out, mut place_items) {
-                    for i in 0u64 .. list.len(s.places) {
+                    for i in 0 .. list.len(s.places) {
                         std.json.element(w3, mut arr_out, mut place_items)
                         std.json.object(
                             w3,
@@ -1200,7 +1200,7 @@ fn status_text(
                             mut obj_out,
                             items.depth,
                             scoped fn(w3, mut arr_out, mut node_items) {
-                                for i in 0u64 .. list.len(all) {
+                                for i in 0 .. list.len(all) {
                                     std.json.element(w3, mut arr_out, mut node_items)
                                     write_node_json(w3, mut arr_out, node_items.depth, all[i])
                                 }
@@ -1670,7 +1670,7 @@ fn write_recipients(
                         mut root_out,
                         0u64,
                         scoped fn(w2, mut arr_out, mut items) {
-                            for i in 0u64 .. list.len(rows) {
+                            for i in 0 .. list.len(rows) {
                                 std.json.element(w2, mut arr_out, mut items)
                                 std.json.object(
                                     w2,

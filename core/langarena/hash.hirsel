@@ -4,7 +4,7 @@ fn crc32(data: Bytes) -> u32 {
     let mut crc: u32 = 0xffffffff
     for b in data {
         crc = crc ^ int.widen(b)
-        for _ in 0u32 .. 8u32 {
+        for _ in 0 .. 8u32 {
             crc = if crc & 1u32 != 0u32 {
                 (crc >> 1u32) ^ 0xedb88320u32
             } else {
@@ -37,7 +37,7 @@ fn sha256(data: Bytes) -> u32 {
         at += 1
     }
     let mut digest: Inline[u8, 32] = [0u8; 32]
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         let h = hashes[i]
         digest[i * 4] = int.truncate(h >> 24u32)
         digest[i * 4 + 1] = int.truncate(h >> 16u32)
@@ -68,7 +68,7 @@ pub fn dispatch(
     let mut data: Bytes = list.new()
     list.fill(mut data, int.narrow(n), 0)
     let mut g = helper.lcg()
-    for i in 0u64 .. list.len(data) {
+    for i in 0 .. list.len(data) {
         data[i] = int.narrow(helper.next_int(mut g, 256))
     }
     let mut total: u32 = 0

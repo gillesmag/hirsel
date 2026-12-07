@@ -20,7 +20,7 @@ pub fn settled_tiered_bytes(
     let order = types.capacity(pages.data_order(operations))?
     let mut prior_collection: Option[u32] = None
     let mut charged = total
-    for slot in 0u64 .. pages.data_row_count(operations) {
+    for slot in 0 .. pages.data_row_count(operations) {
         let op = pager.ordered_row(operations, order, slot)
         let id = list.slice(op.key, 0, 4)
         let Some(before) = page_layout.lookup(base.root, id) else {
@@ -79,7 +79,7 @@ pub fn materialize_ordered_rows(
 ) -> Result[(), types.Failure] {
     let collection_map = pages.tree_domain(tree) == CollectionMap
     let mut processed = 0u64
-    for slot_order in 0u64 .. pages.data_row_count(operations) {
+    for slot_order in 0 .. pages.data_row_count(operations) {
         if slot_order < processed {
             continue
         }
@@ -485,7 +485,7 @@ pub fn finish_stage[R, A, Info, Event, Outcome, Failure](
     let keyed_writes = option.is_some(keyed)
     let mut admits_rows = stream_edits.count_word != 0 || keyed_writes
     if !admits_rows {
-        for slot in 0u64 .. pages.data_row_count(operations) {
+        for slot in 0 .. pages.data_row_count(operations) {
             let edit = pages.data_row(operations, slot)
             if let Some(_) = edit.value {
                 if let Some(held) = view roots {

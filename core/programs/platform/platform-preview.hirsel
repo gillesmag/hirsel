@@ -146,7 +146,7 @@ fn needs_decision(h: Host, name: String, report: runner.TriggerReport) -> bool w
     let mut observed: runner.TriggerReport = clone(report)
     // Fates were selected after the approved report. All other inventory fields
     // are compared in canonical order, including rows that disappeared.
-    for index in 0u64 .. list.len(observed.rows) {
+    for index in 0 .. list.len(observed.rows) {
         if let Held = observed.rows[index].class {
             let expected = match r.fates {
                 Some(choices) => runner.fate.resolve(choices, observed.rows[index].path),

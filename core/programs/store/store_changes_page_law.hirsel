@@ -30,7 +30,7 @@ fn bounded_law_pages(
     let hi = bounded_law_key(until)
     let mut lo = bounded_law_key(first)
     let mut key = first
-    for _ in 0u64 .. pages {
+    for _ in 0 .. pages {
         let expected_rows = order.min(ideal_rows, until - key)
         let page = result
             .unwrap(changes_page(
@@ -315,7 +315,7 @@ fn desk_pin_page(
 // Whether `got` is exactly the model's rows in key order.
 fn desk_pin_expect(model: List[Option[u64]], got: List[desk_frame.Row]) -> bool {
     let mut at = 0u64
-    for k in 0u64 .. list.len(model) {
+    for k in 0 .. list.len(model) {
         let Some(wanted) = model[k] else {
             continue
         }

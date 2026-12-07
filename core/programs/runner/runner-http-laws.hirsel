@@ -1882,7 +1882,7 @@ pub fn law_bind_watched(c: Clock, r: Random, tasks: Tasks) -> Result[(), String]
     }
     let run: fn(take (Option[std.stream_watch.Guard], Clock)) -> bool waits = watch_law_probe
     let mut probing: List[Task[bool]] = list.new()
-    for _ in 0u64 .. 100u64 {
+    for _ in 0 .. 100u64 {
         list.push(
             mut probing,
             task.spawn(

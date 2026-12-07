@@ -37,7 +37,7 @@ pub fn add_byte(mut s: Sha384, x: u8) noalloc {
 pub fn finish(s: Sha384) -> Inline[u8, 48] noalloc {
     let digest = sha512.finish(s.state)
     let mut out: Inline[u8, 48] = [0; 48]
-    for i in 0u64 .. 48u64 {
+    for i in 0 .. 48u64 {
         out[i] = digest[i]
     }
     out

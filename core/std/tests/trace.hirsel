@@ -21,7 +21,7 @@ fn write_log_lines(take err: Stderr) -> bool waits {
     list.append(mut raw, b"hidden-credential")
     let token = result.unwrap(secret.seal(take raw, "mac"))
     let mut fields: List[trace.Attribute] = list.new()
-    for i in 0u64 .. 21u64 {
+    for i in 0 .. 21u64 {
         list.push(mut fields, trace.Attribute(key: "attempt", value: Int(int.narrow(i))))
     }
     let large: f64 = 1.0e308

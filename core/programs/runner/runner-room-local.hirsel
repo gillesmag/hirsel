@@ -133,7 +133,7 @@ fn grant_room_handles[G: send, H: shareable + inert + send](
         frame_limit: wire_subscription_frame_limit(c.socket.max_frame, DEFAULT_REPLY_MAX),
     ))
     let (returned, ready): (Sender[()], Receiver[()]) = channel.new(c.local_members)
-    for _ in 0u64 .. c.local_members {
+    for _ in 0 .. c.local_members {
         // try_send-drop-ok: one token per slot in this new channel.
         let _ = channel.try_send(returned, ())
     }
@@ -194,7 +194,7 @@ pub opaque type LocalMember: send {
 }
 
 fn local_room(handle: RoomHandle, key: Bytes) -> Option[u64] {
-    for i in 0u64 .. list.len(handle.config.rooms) {
+    for i in 0 .. list.len(handle.config.rooms) {
         if handle.config.rooms[i].key == key {
             return Some(i)
         }
@@ -217,7 +217,7 @@ fn local_codecs[S: codec, M: codec](
 
 fn local_session(random: Random) -> RoomSession {
     let mut drawn: Bytes = list.with_capacity(16u64)
-    for _ in 0u64 .. 16u64 {
+    for _ in 0 .. 16u64 {
         list.push(mut drawn, 0u8)
     }
     host.random(random, mut drawn)

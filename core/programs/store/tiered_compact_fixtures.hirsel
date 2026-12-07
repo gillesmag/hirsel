@@ -31,7 +31,7 @@ fn compact_cold_table_of(
         None,
         copy_env((fixture, row_count, width)),
         fn(mut tx: Tx, env: (Table[u64, Bytes], u64, u64)) -> Result[(), Error] {
-            for key in 0u64 .. env.1 {
+            for key in 0 .. env.1 {
                 put(mut tx, env.0, key, compact_value_of(key, 0, env.2))?
             }
             Ok(())
@@ -97,7 +97,7 @@ fn l88_probe_pack(
         4096,
     ))?
     let mut first = page_layout.unlocated(0)
-    for slot in 0u64 .. frame_count {
+    for slot in 0 .. frame_count {
         let mut rows: List[page_layout.Entry] = list.with_capacity(1)
         list.push(
             mut rows,

@@ -215,7 +215,7 @@ fn table_axis_size(axis: u64) -> u64 {
 fn table_cell(slot: u64) -> TableCell {
     let mut digits: List[u64] = list.with_capacity(TABLE_AXES)
     let mut rest = slot
-    for axis in 0u64 .. TABLE_AXES {
+    for axis in 0 .. TABLE_AXES {
         let size = table_axis_size(axis)
         list.push(mut digits, rest % size)
         rest = rest / size
@@ -376,7 +376,7 @@ fn table_cell_text(cell: TableCell) -> String {
     list.push(mut values, cell.previous)
     list.push(mut values, cell.predecessor)
     let mut out = string.with_capacity(256)
-    for axis in 0u64 .. TABLE_AXES {
+    for axis in 0 .. TABLE_AXES {
         if axis != 0 {
             string.push(mut out, "/")
         }

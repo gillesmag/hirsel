@@ -9,7 +9,7 @@ fn claim_upload_entry(mut tx: Tx, b: Blobs[u64], reference: Bytes) -> Result[Byt
         return Error(b"unresolved")
     }
     let mut sum = 0u64
-    for n in 0u64 .. of.chunks {
+    for n in 0 .. of.chunks {
         match blob_chunk(tx, b, of, n) {
             Ok(Some(chunk)) => {
                 for byte in chunk {
@@ -55,7 +55,7 @@ fn claim_recovery_reads_upload_by_reference(
         fail("the reference does not name the staged upload")
     }
     let mut expected = 0u64
-    for n in 0u64 .. 9u64 {
+    for n in 0 .. 9u64 {
         let width = if n == 8 {
             100u64
         } else {

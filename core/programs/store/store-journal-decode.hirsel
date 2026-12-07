@@ -12,7 +12,7 @@ fn journal_decode_commit(file: String, raw: Bytes) -> Result[format.JournalCommi
     let mut streams: List[format.JournalOp] = list.new()
     let mut keyed: List[format.KeyedEdit] = list.new()
     let mut previous_tag: Option[u64] = None
-    for _ in 0u64 .. sections {
+    for _ in 0 .. sections {
         let tag = failure_result_from_rep(format.disk_number(file, raw, mut at, 1))?
         if tag > 3u64
             || (

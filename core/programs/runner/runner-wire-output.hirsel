@@ -338,7 +338,7 @@ fn wire_current_output(active: List[(u32, u64)], take output: WireOutput) -> Opt
 // and other subs' content stay.
 fn wire_supersede(mut output: List[WireOutput], replacing: List[(u32, u64)]) {
     let mut kept = 0u64
-    for index in 0u64 .. list.len(output) {
+    for index in 0 .. list.len(output) {
         let empty = WireOutput(
             frame: Reset(0u64, Holder, 0u64, list.new(), list.new()),
             encoded: list.new(),
@@ -395,7 +395,7 @@ fn wire_prune_output[G: send](
         return
     }
     let mut kept = 0u64
-    for index in 0u64 .. list.len(output) {
+    for index in 0 .. list.len(output) {
         let empty = WireOutput(
             frame: Reset(0u64, Holder, 0u64, list.new(), list.new()),
             encoded: list.new(),

@@ -125,7 +125,7 @@ fn loans(f: Foreign[laws.Box], tasks: Tasks, out: Stdout) waits {
         },
     )
     let mut c: Bytes = list.with_capacity(12)
-    for i in 0u64 .. 12u64 {
+    for i in 0 .. 12u64 {
         let byte: u8 = int.narrow(i)
         list.push(mut c, byte)
     }
@@ -170,7 +170,7 @@ fn area(f: Foreign[laws.Box], out: Stdout) waits {
 }
 
 fn traps(f: Foreign[laws.Box], out: Stdout) waits {
-    for k in 1u32 .. 11u32 {
+    for k in 1 .. 11u32 {
         say(
             out,
             primary(isolate(
@@ -337,7 +337,7 @@ fn boxes(f: Foreign[laws.Box], out: Stdout) waits {
 
 fn faults(take parts: (Foreign[laws.Box], Stdout, Sender[()])) -> u64 waits {
     let (f, out, started) = take parts
-    for i in 0u64 .. 1000u64 {
+    for i in 0 .. 1000u64 {
         say(
             out,
             primary(isolate(

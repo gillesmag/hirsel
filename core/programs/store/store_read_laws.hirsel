@@ -195,7 +195,7 @@ fn digest_hex(d: RequestDigest, hex: String) -> bool {
 // big-endian lengths; xxh3 as the identity (xxh3_identity).
 pub fn law_request_digest() -> bool {
     let mut key: Bytes = list.with_capacity(32)
-    for i in 0u8 .. 32u8 {
+    for i in 0 .. 32u8 {
         list.push(mut key, i)
     }
     let args: Bytes = b"\x01\x02\x03"
@@ -440,7 +440,7 @@ fn observe_lookup(
         fn(tx, call_env) -> Result[List[u64], Error] {
             let mut rows = lookup(tx, call_env.0, Included(1), Included(1))?
             let mut out: List[u64] = list.new()
-            for _ in 0u64 .. call_env.1 {
+            for _ in 0 .. call_env.1 {
                 match next_indexed(mut rows)? {
                     Some((k, v)) => {
                         list.push(mut out, k)
@@ -628,7 +628,7 @@ fn cover_observe(
         _ => 8u64
     }
     let mut left_index = lookup(tx, ia, Included(j), Included(j))?
-    for _ in 0u64 .. limit {
+    for _ in 0 .. limit {
         match next_indexed(mut left_index)? {
             Some((k, v)) => {
                 cover_push(mut out, k)?;
@@ -639,7 +639,7 @@ fn cover_observe(
     }
     cover_push(mut out, 65533)?
     let mut right_index = lookup(tx, ib, Included(j), Included(j))?
-    for _ in 0u64 .. limit {
+    for _ in 0 .. limit {
         match next_indexed(mut right_index)? {
             Some((k, v)) => {
                 cover_push(mut out, k)?;
@@ -796,7 +796,7 @@ fn same_rows(got: List[Change], want: List[Change], from: u64, n: u64) -> bool {
     if list.len(got) != n {
         return false
     }
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         if got[i].tree_key != want[from + i].tree_key || got[i].value != want[from + i].value {
             return false
         }
@@ -899,7 +899,7 @@ fn prefix_observation(
             } else {
                 range(tx, call_env.1, Included(1), Excluded(10))?
             }
-            for _ in 0u64 .. call_env.2 {
+            for _ in 0 .. call_env.2 {
                 if let None = next_in(tx, mut rows)? {
                     break
                 }

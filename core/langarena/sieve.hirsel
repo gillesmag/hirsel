@@ -22,7 +22,7 @@ pub fn dispatch(
         let fn64: f64 = float.from_int(n)
         let sqrt_n = float.sqrt(fn64)
         let converted: Result[u64, FloatError] = float.to_int(sqrt_n)
-        for p in 2u64 .. result.unwrap(converted) + 1 {
+        for p in 2 .. result.unwrap(converted) + 1 {
             if primes[p] == 1 {
                 let mut multiple = p * p
                 while multiple <= n {

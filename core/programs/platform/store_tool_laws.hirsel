@@ -80,7 +80,7 @@ fn law_describe_matches_case(
             } else {
                 4u64
             }
-            for i in 0u64 .. n {
+            for i in 0 .. n {
                 // Stored Bytes has six bytes of schema and length framing.
                 let width = if env.3 {
                     1u64
@@ -125,7 +125,7 @@ fn law_describe_matches_case(
     if list.len(rows) != list.len(entries) {
         fail("Describe catalog differs from writer replay")
     }
-    for slot in 0u64 .. list.len(rows) {
+    for slot in 0 .. list.len(rows) {
         let item = entries[slot]
         if rows[slot] != (item.id, item.rows, item.charge) {
             fail("Describe collection differs from writer replay")

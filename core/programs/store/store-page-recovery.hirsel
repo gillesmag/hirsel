@@ -31,7 +31,7 @@ pub fn attach_page_graph(
                 let mut blobs: List[page_layout.BlobSlot] = list.new()
                 types.capacity(list.try_reserve(mut kids, list.len(children)))?
                 types.capacity(list.try_reserve(mut blobs, list.len(refs)))?
-                for slot in 0u64 .. list.len(children) {
+                for slot in 0 .. list.len(children) {
                     let child = children[slot]
                     let attached: page_layout.Slot = match page_layout.tiered_root_at(image, slot) {
                         Some(ptr) if ptr.stamp != 0 => ColdPage(ptr),

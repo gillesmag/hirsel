@@ -193,7 +193,7 @@ fn history_check_open(
     if current.authority_kind != authority_kind {
         return Error(Unsupported(int.widen(current.authority_kind)))
     }
-    for i in 0u64 .. list.len(selected.config.levels) {
+    for i in 0 .. list.len(selected.config.levels) {
         let recorded_name = view selected.config.levels[i]
         if i >= list.len(requested_levels) || recorded_name != requested_levels[i] {
             return Error(Declared(string.from(recorded_name)))

@@ -1391,7 +1391,7 @@ fn pool_full_claim_settle_run(
     }
     stream_unhold_raw_hold(s, tasks, 211, p2_store, p2_epoch, StoreId(hi: 95, lo: 2))?
     let mut janitor_closed = false
-    for _ in 0u64 .. 12u64 {
+    for _ in 0 .. 12u64 {
         std.clock.sleep_ns(s.time, idle_ms * 1000000)
         for take ask in journal_janitor_asks(mut service)? {
             if ask.cause == OrphanHold && janitor_ask_store(ask) == p2_store {

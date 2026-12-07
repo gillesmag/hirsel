@@ -94,7 +94,7 @@ fn l15_timers(tasks: Tasks) waits {
         let held = result.unwrap(channel.receive(head_from))
         relay_step(mut state, result.unwrap(channel.receive(from)))
         let mut last_delivery: Option[RelayOutcome] = None
-        for i in 0u64 .. 1000u64 {
+        for i in 0 .. 1000u64 {
             if list.len(state.positions) != 1u64 || state.positions[0u64].id != 1u64 {
                 fail("L15 expiry refunded the head's position")
             }
@@ -201,7 +201,7 @@ fn l15_position_caps(
     key: Bytes,
     time: Clock,
 ) waits {
-    for stream_id in 1u32 .. 6u32 {
+    for stream_id in 1 .. 6u32 {
         let (reply, dropped): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
         relay_step(mut state, RelayAsk(l15_send(reg, key, time, stream_id, 0u64, 1u64), take reply))
         let _ = take dropped
@@ -295,7 +295,7 @@ fn http_caller_cap_structured(tasks: Tasks) -> Result[(), ()] waits {
         principal_max: operator.http_policy(settings).relay_principal_max,
         key_max: relay_key_max(reg.t, list.len(reg.t.rows)),
     )
-    for id in 1u32 .. 3u32 {
+    for id in 1 .. 3u32 {
         let (reply, dropped): (Sender[RelayResult], Receiver[RelayResult]) = channel.new(1u64)
         relay_step(mut state, RelayAsk(l15_send(reg, key, time, id, 0u64, 1u64), take reply))
         let _ = take dropped
@@ -309,7 +309,7 @@ fn http_caller_cap_structured(tasks: Tasks) -> Result[(), ()] waits {
     )
     let _ = take dropped
     relay_step(mut state, result.unwrap(channel.receive(from)))
-    for _ in 0u64 .. 3u64 {
+    for _ in 0 .. 3u64 {
         if let Ok(RunRequests(_)) = channel.try_receive(forwarded) {} else {
             fail("L15 counted a position without forwarding it")
         }
@@ -444,7 +444,7 @@ fn http_retire_end_credit_survives_owner_failure(tasks: Tasks) -> Result[(), ()]
     if let Ok(RunRequests(_)) = channel.try_receive(forwarded) {} else {
         return Error(())
     }
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         let end = result.unwrap(channel.receive(incoming))
         if let RelayEnd(subject, _) = end {
             if subject != caller.subject {
@@ -566,7 +566,7 @@ fn l15_body(
     // The CONC-10 sink counts the 37 sends on this body-local channel. The
     // trace still sees a body whose effects get rolled back.
     let (to, _from): (Sender[()], Receiver[()]) = channel.new(37u64)
-    for _ in 0u64 .. 37u64 {
+    for _ in 0 .. 37u64 {
         let _ = channel.try_send(to, ())
     }
     http_op_increment(mut tx, h, caller, take input)
@@ -626,7 +626,7 @@ fn l15_native(take job: L15Drive) waits {
     )
     let server = task.spawn(tasks, bytes 4194304u64, take seed, http_op_serve)
     if reopening {
-        for stream_id in 1u32 .. 4u32 {
+        for stream_id in 1 .. 4u32 {
             let mut replay = l15_post(net, clock, address, stream_id, 0u64, true)
             result.unwrap(channel.send(head, l15_head_request(waiting)))
             l15_response(mut replay, int.widen(stream_id), true)
@@ -1031,7 +1031,7 @@ fn l15_retire_drive(take seed: L15RetireDrive) waits {
     let until = std.clock.deadline_after_ms(host.mono_ns(clock), 4000u64)
     let mut client = result.unwrap(std.http_client.open(net, address, "a", clock, until))
     let mut retired: List[store.StreamKey] = list.with_capacity(4u64)
-    for id in 1u32 .. 3u32 {
+    for id in 1 .. 3u32 {
         result.unwrap(std.http_client.start(mut client, l15_request(id, 0u64, false), until))
         result.unwrap(std.http_client.write(mut client, b"{}"))
         let forwarded = l15_head_request(waiting)

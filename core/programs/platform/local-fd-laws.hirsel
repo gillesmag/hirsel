@@ -112,7 +112,7 @@ pub fn law_local_workdir_held_once(
     )
     let full_ino = dir_inode(proc, full_dir, local.name_of(A))
     let mut refused = true
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         if let Error(Full) = local.route(full.door, A) {} else {
             refused = false
         }
@@ -134,7 +134,7 @@ pub fn law_local_workdir_held_once(
     )
     let wake_ino = dir_inode(proc, wake_dir, local.name_of(A))
     let mut woke = true
-    for i in 0u64 .. 4u64 {
+    for i in 0 .. 4u64 {
         match local.route(wake.door, A) {
             Ok(take lease) => {
                 let _ = take lease

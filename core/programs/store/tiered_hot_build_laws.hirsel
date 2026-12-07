@@ -110,7 +110,7 @@ fn l102_g_index(
         fail("L102 (g): the index is not Public")
     }
     let mut model: List[(u64, u64)] = list.new()
-    for k in 0u64 .. L102_G_ROWS {
+    for k in 0 .. L102_G_ROWS {
         if !sparse {
             list.push(mut model, (k % 97u64, k))
         } else if k % 64u64 == 0u64 {

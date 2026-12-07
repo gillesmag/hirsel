@@ -465,7 +465,7 @@ pub fn sort_bulk_rows(mut rows: List[page_layout.Row]) -> Result[(), types.Failu
     let mut order_keys: List[(u64, u64, u64)] = list.new()
     let n = list.len(rows)
     types.capacity(list.try_reserve(mut order_keys, n))?
-    for slot in 0u64 .. n {
+    for slot in 0 .. n {
         let key = view rows[slot].key
         list.push(mut order_keys, (key_word_at(key, 0), key_word_at(key, 8), slot))
     }
@@ -490,7 +490,7 @@ pub fn sort_bulk_rows(mut rows: List[page_layout.Row]) -> Result[(), types.Failu
         list.push(mut positions, slot)
     }
     order_keys = list.new()
-    for first in 0u64 .. n {
+    for first in 0 .. n {
         let mut at = first
         let mut source = positions[at]
         // Unbounded: follows a permutation cycle back to its start.
@@ -534,7 +534,7 @@ fn add_chunk_totals(
         }
     }
     let (take groups, take counts, take added_sums) = indexes.merged_groups(take parts)?
-    for at in 0u64 .. list.len(groups) {
+    for at in 0 .. list.len(groups) {
         let group = view groups[at]
         let added = counts[at]
         let total = added_sums[at]

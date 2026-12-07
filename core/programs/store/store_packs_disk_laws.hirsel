@@ -5,12 +5,12 @@ fn locate_page_cut(
     next_stamp: u64,
     account: u64,
 ) {
-    for slot in 0u64 .. list.len(page_record.branches) {
+    for slot in 0 .. list.len(page_record.branches) {
         page_record.branches[slot]
             .roots = manifest.published_page_roots(layout.locations, roots[slot])
     }
     let branch_count = list.len(page_record.branches)
-    for slot in 0u64 .. list.len(page_record.pins) {
+    for slot in 0 .. list.len(page_record.pins) {
         page_record.pins[slot]
             .roots = manifest.published_page_roots(layout.locations, roots[branch_count + slot])
     }
@@ -222,7 +222,7 @@ fn check_pack_membership_selection() -> Result[(), Error] {
             ),
             manifest.pack_edge_charge,
         )))?
-        for slot in 0u64 .. live_bytes {
+        for slot in 0 .. live_bytes {
             let stamp = law_pack_stamp(seed, seq, slot)
             let ptr = page_layout.PagePtr(
                 pack: seq,

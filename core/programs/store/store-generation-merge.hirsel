@@ -171,7 +171,7 @@ pub fn merge_generations[V](
         winners[node] = generation_winner(runs, winners[node * 2], winners[node * 2 + 1])
     }
     let mut written = 0u64
-    for at in 0u64 .. rows {
+    for at in 0 .. rows {
         let Some(newest) = winners[1u64] else {
             return Ok(None)
         }

@@ -516,7 +516,7 @@ fn lifecycle_deny_before_service(
     }
     held_admission(dialer, time, random, entry_keys, base.session.socket, gates, tasks)?
     let mut ids: List[u64] = list.new()
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         let id = accepted_session(dialer, time, random, entry_keys, base.session.socket)?
         list.push(mut ids, id)
         settle_lifecycle(ticks_clock, mut hand, tasks)
@@ -545,7 +545,7 @@ fn lifecycle_deny_before_service(
             return Error(take detail)
         }
     }
-    for key in 11u64 .. 14u64 {
+    for key in 11 .. 14u64 {
         if let Some(_) = result.unwrap(store.get(reader, snap, h.t, key)) {
             return Error("denial committed the connect marker, disconnect or pipelined call")
         }
@@ -693,10 +693,10 @@ fn lifecycle_close_causes(
     net: Net,
     trace_sink: Telemetry,
 ) -> Result[(), String] waits {
-    for mark in 1u8 .. 7u8 {
+    for mark in 1 .. 7u8 {
         close_with_admitted_work(mark, time, random, tasks, net, trace_sink)?
     }
-    for mark in 8u8 .. 11u8 {
+    for mark in 8 .. 11u8 {
         close_while_opening(mark, time, random, tasks, net, trace_sink)?
     }
     Ok(())
@@ -1527,7 +1527,7 @@ fn canary_exchange(n: Net, clock: Clock, addr: Addr, offered: Bytes) -> Bytes wa
     list.append(mut request, b"\r\n")
     let mut encoder = std.websocket.client_encoder(65536u64)
     let mut hello: Bytes = list.with_capacity(28u64)
-    for _ in 0u64 .. 28u64 {
+    for _ in 0 .. 28u64 {
         list.push(mut hello, 0u8)
     }
     result
@@ -1599,7 +1599,7 @@ fn credential_canary_stays_out(
         ),
     ]
     let (leak_to, leaks): (Sender[()], Receiver[()]) = channel.new(2u64)
-    for _run in 0u64 .. 2u64 {
+    for _run in 0 .. 2u64 {
         let (errors, capture) = provide.stderr(bytes 65536, None)
         let log = task.spawn(
             tasks,

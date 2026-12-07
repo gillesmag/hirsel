@@ -1391,7 +1391,7 @@ fn large_describe_schema(mut d: store.Declare) -> Result[store.Table[u64, u64], 
         std.codec.of_u64(),
     )?
     let first = store.finish(mut d, take first_def)?
-    for i in 1u64 .. 260u64 {
+    for i in 1 .. 260u64 {
         let name = "large_describe_table_with_long_name_for_startup_writer_sizing_\(i)"
         let next_def = store.declare_table(mut d, name, std.codec.key_u64(), std.codec.of_u64())?
         let _ = store.finish(mut d, take next_def)?
@@ -1405,7 +1405,7 @@ fn large_describe_place(mut r: Registry[(), store.Table[u64, u64]]) -> Result[()
 
 fn large_describe_bytes(n: u64, seed: u8) -> Bytes {
     let mut out: Bytes = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         list.push(mut out, int.truncate((i + int.widen(seed)) % 251u64))
     }
     take out
@@ -1413,7 +1413,7 @@ fn large_describe_bytes(n: u64, seed: u8) -> Bytes {
 
 fn large_describe_string(n: u64) -> String {
     let mut out: Bytes = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         list.push(mut out, int.truncate(97u64 + i % 26u64))
     }
     result.unwrap(string.from_utf8(take out))

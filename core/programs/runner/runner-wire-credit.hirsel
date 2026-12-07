@@ -523,7 +523,7 @@ fn credit_divide(mut book: PlaceCredit) {
     }
     let callers_calls = credit_shares(take wants_calls, book.limit.calls)
     let callers_bytes = credit_shares(take wants_bytes, book.limit.byte_count)
-    for i in 0u64 .. list.len(peers) {
+    for i in 0 .. list.len(peers) {
         let epochs: List[u64] = clone(peers[i])
         let mut calls: List[u64] = list.new()
         let mut sizes: List[u64] = list.new()
@@ -534,7 +534,7 @@ fn credit_divide(mut book: PlaceCredit) {
         }
         let calls_share = credit_shares(take calls, callers_calls[i])
         let bytes_share = credit_shares(take sizes, callers_bytes[i])
-        for j in 0u64 .. list.len(epochs) {
+        for j in 0 .. list.len(epochs) {
             let share_at = CreditAmount(calls: calls_share[j], byte_count: bytes_share[j])
             credit_set_share(mut book, epochs[j], share_at)
         }

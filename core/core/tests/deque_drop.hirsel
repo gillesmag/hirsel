@@ -27,10 +27,10 @@ resource type DropLog {
 // A ring of exactly `n` slots, so three elements wrap at a capacity that is not a power of two.
 fn drop_ring(out: Stdout, n: u64, head: u64, broken: bool) -> u64 {
     let mut d: Deque[DropLog] = deque.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         deque.push_back(mut d, result.unwrap(DropLog(out, id: i, broken, armed: true)))
     }
-    for _ in 0u64 .. head {
+    for _ in 0 .. head {
         let x = option.unwrap(deque.pop_front(mut d))
         deque.push_back(mut d, take x)
     }
@@ -160,16 +160,16 @@ fn failed_four3(out: Stdout) -> u64 {
 // Build capacity with silent resources, then test every partially live head.
 fn drop_partial(out: Stdout, cap: u64, count: u64, head: u64, broken: bool) -> u64 {
     let mut d: Deque[DropLog] = deque.new()
-    for i in 0u64 .. cap {
+    for i in 0 .. cap {
         deque.push_back(mut d, result.unwrap(DropLog(out, id: i, broken: false, armed: false)))
     }
     while deque.len(d) != 0 {
         let _ = deque.pop_back(mut d)
     }
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         deque.push_back(mut d, result.unwrap(DropLog(out, id: i, broken, armed: true)))
     }
-    for _ in 0u64 .. head {
+    for _ in 0 .. head {
         let x = option.unwrap(deque.pop_front(mut d))
         deque.push_back(mut d, take x)
     }

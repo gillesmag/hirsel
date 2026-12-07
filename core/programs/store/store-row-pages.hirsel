@@ -82,7 +82,7 @@ fn seed_values(
     }
     let Seed(written: take by_target, ..) = take output
     let mut result_rows: List[(Bytes, Bytes)] = list.new()
-    for slot in 0u64 .. list.len(by_target) {
+    for slot in 0 .. list.len(by_target) {
         for row in by_target[slot] {
             let logical = failure_result_from_rep(catalog.logical_key(
                 target + int.truncate(slot),
@@ -269,7 +269,7 @@ fn prepare_row_pages(
                 let mut rows: List[SourceWork] = list.new()
                 let codec: std.codec.Codec[SourceWork] = std.codec.of()
                 let mut working = 0u64
-                for _ in 0u64 .. 1024u64 {
+                for _ in 0 .. 1024u64 {
                     let Some(take row) = page_layout.cursor_next(mut cursor) else {
                         break
                     }
@@ -315,7 +315,7 @@ fn prepare_row_pages(
         page_number += 1
     }
     plan.ceiling -= row_link_charge(build)
-    for n in 0u64 .. page_number {
+    for n in 0 .. page_number {
         let path = string.from("\(prefix)-\(build.source)-\(build.target)-\(n)")
         let Some(take page) = read_source_page(d, path, room)? else {
             return Error(MigrationFault)
@@ -369,7 +369,7 @@ fn finish_row_indexes(
             HopRows(_) => 1u64,
             FoldRows(seed) => list.len(seed.slots)
         }
-        for slot in 0u64 .. targets {
+        for slot in 0 .. targets {
             let id = build.target + int.truncate(slot)
             let Some(
                 take records,

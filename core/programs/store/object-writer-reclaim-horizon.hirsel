@@ -81,7 +81,7 @@ fn horizon_row_at(
         }
     }
     let count = list.len(record.chunks)
-    for back in 0u64 .. count {
+    for back in 0 .. count {
         let reference = record.chunks[count - 1 - back]
         if reference.seq <= position {
             let (take rows, _) = horizon_index_chunk(mut client, id, reference, deadline)?
@@ -281,7 +281,7 @@ fn horizon_walk(
 ) -> Result[HorizonWalk, types.Failure] waits {
     let mut kept = false
     let row_count = list.len(raw) / 32
-    for i in 0u64 .. row_count {
+    for i in 0 .. row_count {
         let at = i * 32
         let item = pages.HistoryRef(
             seq: format.read_le(raw, at, 8),
@@ -806,7 +806,7 @@ pub fn horizon_reclaim_select(
     let mut sweeps = clone(scope.record.sweeps)
     if !stopped {
         let leads = ["m-", "l-", "p-", "i-"]
-        for k in 0u64 .. manifest.HORIZON_SWEEPS {
+        for k in 0 .. manifest.HORIZON_SWEEPS {
             let from = sweeps[k]
             let next = horizon_debris_page(
                 mut lane,

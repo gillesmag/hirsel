@@ -161,7 +161,7 @@ fn clear_probe_outbox(mut outbox: List[OutboxEntry], ctrl_epoch: u64) {
 }
 
 fn has_open_attempt(permits: List[PermitRow], attempt: Id16) -> Option[u64] {
-    for i in 0u64 .. list.len(permits) {
+    for i in 0 .. list.len(permits) {
         if permits[i].attempt == attempt {
             return Some(i)
         }
@@ -200,7 +200,7 @@ fn apply_head_read(policy: Policy, mut s: State, head: HeadView, mut actions: Li
     let mut won_idx: Option[u64] = None
     let mut won_epoch: u64 = 0
     let mut any_open = false
-    for i in 0u64 .. list.len(s.open_permits) {
+    for i in 0 .. list.len(s.open_permits) {
         let verdict = settle_permit(s.open_permits[i], head)
         match verdict {
             SettledWon(pe) => {
@@ -218,7 +218,7 @@ fn apply_head_read(policy: Policy, mut s: State, head: HeadView, mut actions: Li
             let winner = s.open_permits[winner_i]
             s.incumbent_node = winner.target_node
             s.incumbent_incarnation = winner.target_incarnation
-            for i in 0u64 .. list.len(s.open_permits) {
+            for i in 0 .. list.len(s.open_permits) {
                 let row = s.open_permits[i]
                 push_settled_bounded(policy, mut s.settled_attempts, row.attempt)
                 if i == winner_i {

@@ -185,7 +185,7 @@ fn fold_sum_values(
             let mut keys: List[Bytes] = list.new()
             let mut adds: List[(u64, u64)] = list.new()
             for values in rows {
-                for slot in 0u64 .. list.len(values.keys) {
+                for slot in 0 .. list.len(values.keys) {
                     let key = view values.keys[slot]
                     match option.copied(map.get(at, key)) {
                         Some(i) => {

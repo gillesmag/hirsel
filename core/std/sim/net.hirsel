@@ -717,8 +717,8 @@ fn select_alpn(
     if list.len(server) == 0 || list.len(client) == 0 {
         return Ok((None, None))
     }
-    for i in 0u64 .. list.len(server) {
-        for j in 0u64 .. list.len(client) {
+    for i in 0 .. list.len(server) {
+        for j in 0 .. list.len(client) {
             if server[i] == client[j] {
                 return Ok((Some(i), Some(j)))
             }
@@ -1103,7 +1103,7 @@ pub fn serve(
                 continue
             }
         } else {
-            for _ in 0u64 .. deque.len(pending) {
+            for _ in 0 .. deque.len(pending) {
                 let c = option.unwrap(deque.pop_front(mut pending))
                 if !same_waiter(provide.net_op(c), op) {
                     deque.push_back(mut pending, take c)
@@ -1113,7 +1113,7 @@ pub fn serve(
         }
         loop {
             let mut progressed = false
-            for _ in 0u64 .. deque.len(pending) {
+            for _ in 0 .. deque.len(pending) {
                 let c = option.unwrap(deque.pop_front(mut pending))
                 let pending_op = provide.net_op(c)
                 match attempt(net, mut state, mut plan, clock, mut port, pending_op, take c) {

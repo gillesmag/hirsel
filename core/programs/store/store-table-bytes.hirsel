@@ -141,7 +141,7 @@ fn table_fetch_many_loop(
     step: scoped fn(u64) -> Result[(), Error],
 ) -> Result[(), Error] {
     let Some(attempt) = txn.tx_attempt(tx.inner) else {
-        for i in 0u64 .. total {
+        for i in 0 .. total {
             step(i)?
         }
         return Ok(())
@@ -154,7 +154,7 @@ fn table_fetch_many_loop(
     // on every return, and the latched attempt reruns however the body ends.
     pager.tiered_gather(attempt, true)
     let mut missed = false
-    for i in 0u64 .. total {
+    for i in 0 .. total {
         match step(i) {
             Ok(()) => (),
             Error(Missed) => {
@@ -341,7 +341,7 @@ fn delete_prefix_bytes(
         let mut cursor = take cursor0
         let mut tiered = take tiered0
         let mut keys: List[Bytes] = list.new()
-        for _ in 0u64 .. limit {
+        for _ in 0 .. limit {
             match next_prefix_key(tx, mut cursor, mut tiered)? {
                 Some(take suffix) => list.push(mut keys, take suffix),
                 None => break,
@@ -790,7 +790,7 @@ fn evolve_stored_plan(
         failure_result_from_rep(indexes.decode_catalog_row(lookup_key, record))?
     }
     let mut newest = 0u64
-    for slot in 1u64 .. list.len(c.schemas) {
+    for slot in 1 .. list.len(c.schemas) {
         if c.schemas[slot].number > c.schemas[newest].number {
             newest = slot
         }
@@ -800,7 +800,7 @@ fn evolve_stored_plan(
     let value_limit = d.plan.schema.value_limit
     if !at_declared {
         let mut readable: List[(HopStep, u64)] = list.new()
-        for slot in 0u64 .. list.len(line) {
+        for slot in 0 .. list.len(line) {
             if let Some(take reads) = (line[slot].entry)(c) {
                 list.push(mut readable, (take reads, slot))
             }
@@ -814,7 +814,7 @@ fn evolve_stored_plan(
             let mut at: Bytes = clone(line[slot].output)
             // check_line proved that the line reaches the declared type.
             while at != declared limit list.len(line) {
-                for onward in 0u64 .. list.len(line) {
+                for onward in 0 .. list.len(line) {
                     if line[onward].input == at {
                         list.push(mut order, onward)
                         at = clone(line[onward].output)
@@ -1436,7 +1436,7 @@ fn register_seed_target_bytes(
 }
 
 fn find_seed_slot(out: Seed, slot: u64) -> Result[u64, Error] {
-    for at in 0u64 .. list.len(out.slots) {
+    for at in 0 .. list.len(out.slots) {
         if out.slots[at] == slot {
             return Ok(at)
         }

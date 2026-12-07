@@ -171,7 +171,7 @@ pub fn fleet_retirement_end_ms(
         return Ok(retired_at_ms)
     }
     let mut end = retired_at_ms
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let (days, _) = active[i]
         let base = if i + 1u64 < count {
             let (_, next_committed) = active[i + 1u64]

@@ -55,7 +55,7 @@ pub fn stream_follow_find_sealed(
     inc: u64,
     epoch: u64,
 ) -> Option[u64] {
-    for i in 0u64 .. list.len(attach.sealed) {
+    for i in 0 .. list.len(attach.sealed) {
         let st = attach.sealed[i]
         if format.stream_same(st.tail.sid, sid) && st.tail.inc == inc && st.epoch == epoch {
             return Some(i)

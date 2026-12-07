@@ -617,7 +617,7 @@ pub fn append_date(
     let start = list.len(out)
     date_field(mut out, wall_ms)?
     let n = list.len(out) - start
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         cache.data[i] = out[start + i]
     }
     cache.length = n

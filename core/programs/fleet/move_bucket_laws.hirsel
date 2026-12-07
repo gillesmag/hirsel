@@ -146,7 +146,7 @@ fn claim_bucket_spec(target: Option[u64]) -> s3.bucket.Spec {
 fn claim_schedule(c: Clock, tasks: Tasks, target: Option[u64]) -> u64 waits {
     let spec = claim_bucket_spec(target)
     let bucket = s3.bucket.start(tasks, c, take spec)
-    for node in 1u64 .. 3u64 {
+    for node in 1 .. 3u64 {
         result
             .unwrap(s3.sim_node.join(bucket.network, std.net.localhost(int.narrow(8080u64 + node))))
     }
@@ -271,7 +271,7 @@ fn check_applied_claim(
                     class: Continue,
                 ))
                 let permitted = live.head_auth(auth)
-                for i in 0u64 .. 16u64 {
+                for i in 0 .. 16u64 {
                     assert(
                         recorded.attempt[i] == continued.attempt[i]
                             && recorded.permit_attempt[i] == permitted.attempt[i],
@@ -302,7 +302,7 @@ fn check_applied_claim(
                         && applied.permit_epoch == actual.epoch,
                 )
                 let permit = live.head_auth(auth)
-                for i in 0u64 .. 16u64 {
+                for i in 0 .. 16u64 {
                     assert(
                         applied.attempt[i] == permit.attempt[i]
                             && applied.permit_attempt[i] == permit.attempt[i],

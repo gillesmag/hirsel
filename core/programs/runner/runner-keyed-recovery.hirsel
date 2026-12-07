@@ -462,7 +462,7 @@ fn recovery_turn[G: send, H: shareable + inert + send](
 }
 
 fn parked_claim_index(state: RecoverClaims, name: Bytes) -> Option[u64] {
-    for i in 0u64 .. list.len(state.parked) {
+    for i in 0 .. list.len(state.parked) {
         if state.parked[i].run.claim == name {
             return Some(i)
         }
@@ -603,7 +603,7 @@ fn resume_recovery[G: send, H: shareable + inert + send](
         let ready = store.poll_parked(mut hd.db)?
         let now = host.mono_ns(store.claim_clock(hd.db))
         let mut found: Option[(u64, bool)] = None
-        for i in 0u64 .. list.len(active.parked) {
+        for i in 0 .. list.len(active.parked) {
             let parked = view active.parked[i]
             let timed_out = now >= parked.run.deadline
             if timed_out || list.contains(ready, store.park_id(parked.served)) {

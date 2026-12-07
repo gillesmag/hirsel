@@ -15,7 +15,7 @@ fn wake_restart_reordered_ends(c: Clock, rnd: Random, seed_grant: Env) -> Result
     expect(gens(r, "g") == one(1u64) && is_dirty(r, "g", 1u64), "restart: first Dirty owner")
     let mut delayed: List[launcher.Event] = list.new()
     let lives = 3u64 + std.sim.world.pick(mut plan, 5u64)
-    for gen in 1u64 .. lives {
+    for gen in 1 .. lives {
         let old = last(r, "g")
         let clean = gen == 1u64 || std.sim.world.pick(mut plan, 2u64) == 0u64
         let exit_code: launcher.Status = if clean {
@@ -118,7 +118,7 @@ fn one_child_case(c: Clock, rnd: Random, crash_at: u64, wake_at: u64) waits {
     let mut slot: Option[String] = None
     let mut answers: List[(bool, String)] = list.new()
     let mut started = 0u64
-    for call in 1u64 .. 4u64 {
+    for call in 1 .. 4u64 {
         let first = result
             .unwrap(runner.place_registry_ensure(
             mut hub_db,
@@ -196,8 +196,8 @@ fn one_child_case(c: Clock, rnd: Random, crash_at: u64, wake_at: u64) waits {
 // once if it was woken and never otherwise. The oracle is a model with one slot per key.
 @test
 fn class_one_child_per_key(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    for crash_at in 0u64 .. 4u64 {
-        for wake_at in 0u64 .. 4u64 {
+    for crash_at in 0 .. 4u64 {
+        for wake_at in 0 .. 4u64 {
             one_child_case(c, rnd, crash_at, wake_at)
         }
     }

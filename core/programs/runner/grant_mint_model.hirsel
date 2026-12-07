@@ -571,7 +571,7 @@ type MintCase {
 fn mint_case(shared: bool, events: List[MintEvent]) -> MintCase {
     let mut modes: List[List[u64]] = list.new()
     let mut asks: List[List[Ask]] = list.new()
-    for _ in 0u64 .. 3u64 {
+    for _ in 0 .. 3u64 {
         list.push(mut modes, list.new())
         list.push(mut asks, list.new())
     }

@@ -264,7 +264,7 @@ fn trigger_key[G: send, H: shareable + inert + send](
     if !triggers.is_allowed(p, choices) {
         return Ok(None)
     }
-    for index in 0u64 .. list.len(r.t.exported) {
+    for index in 0 .. list.len(r.t.exported) {
         let entry = view r.t.exported[index]
         if trigger_matches(p, entry.described) {
             return Ok(Some((

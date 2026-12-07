@@ -134,7 +134,7 @@ pub fn stamp_inline_plan(mut plan: InlinePlan, mut next: u64) -> Result[(), Erro
         }
         next = after
     }
-    for i in 0u64 .. list.len(plan.children) {
+    for i in 0 .. list.len(plan.children) {
         stamp_inline_plan(mut plan.children[i], mut next)?
     }
     if plan.children_first {
@@ -188,7 +188,7 @@ fn reserve_inline_node(mut page: Page, mut plan: InlinePlan) -> Result[(), Capac
         list.try_reserve(mut reserved, plan.capacity)?
         plan.buffer = Some(take reserved)
     }
-    for i in 0u64 .. list.len(plan.children) {
+    for i in 0 .. list.len(plan.children) {
         let slot = plan.children[i].slot
         match page.kids[slot] {
             HotPage(mut kid) => reserve_inline_plan(mut kid, mut plan.children[i])?,
@@ -260,7 +260,7 @@ pub fn apply_inline_plan(mut root: Arc[Page], mut plan: InlinePlan, source: Inli
                     )
                 }
             }
-            for i in 0u64 .. list.len(plan.children) {
+            for i in 0 .. list.len(plan.children) {
                 let slot = plan.children[i].slot
                 match page.kids[slot] {
                     HotPage(mut kid) => apply_inline_plan(mut kid, mut plan.children[i], source),
@@ -367,7 +367,7 @@ fn trim_join(
         let pieces = trim_join(left, child_page, bridge, mut next, load)?
         append_piece_slots(mut kept_slots, pieces)
     }
-    for i in 1u64 .. list.len(source) {
+    for i in 1 .. list.len(source) {
         list.push(mut kept_slots, clone(source[i]))
     }
     build_pieces(kept_slots, Collection, lvl, false, mut next)

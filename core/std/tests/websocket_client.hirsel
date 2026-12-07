@@ -29,7 +29,7 @@ fn peer(take job: Peer) -> Result[(), String] waits {
         return Error("opening target changed")
     }
     let mut matched = false
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let field = head.fields[i]
         if http1.equal_ascii(
             list.slice(request, field.name.start, field.name.end),

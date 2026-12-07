@@ -378,7 +378,7 @@ fn reverse_split_matches(s: String, pat: String) -> bool {
 fn find_binary_text(n: u64, seed: u64) -> String {
     let mut out = string.with_capacity(n)
     let mut x = seed
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         x = int.wrapping_add(int.wrapping_mul(x, 6364136223846793005), 1)
         string.push(
             mut out,
@@ -423,7 +423,7 @@ fn find_binary_differential() -> bool {
         if m >= 3 {
             for shape in 0u64 .. 2 {
                 let mut needle = string.with_capacity(m)
-                for i in 0u64 .. m {
+                for i in 0 .. m {
                     let is_b = if shape == 0 {
                         i % 3 == 1 && i + 1 < m
                     } else {
@@ -1014,7 +1014,7 @@ fn pairs_accepted(lo: u64, hi: u64, pad: u64, rest: u64) -> u64 {
     for k in 0u64 .. 3 {
         // One buffer per k: only x and y change, so validation hands the bytes back.
         let mut b = a_run(pad + 2 + k + rest, b"")
-        for c in 0u64 .. k {
+        for c in 0 .. k {
             let _ = list.set(mut b, pad + 2 + c, 0x80)
         }
         for x in lo .. hi {
@@ -1109,11 +1109,11 @@ fn continuations_accepted(pad: u64, rest: u64) -> u64 {
         } else {
             0xF1
         }
-        for c in 1u64 .. w {
+        for c in 1 .. w {
             for z in 0u64 .. 256 {
                 let mut b = a_run(pad + w + rest, b"")
                 let _ = list.set(mut b, pad, lead)
-                for k in 1u64 .. w {
+                for k in 1 .. w {
                     let _ = list.set(mut b, pad + k, 0x80)
                 }
                 let bz: u8 = int.truncate(z)

@@ -6,7 +6,7 @@ fn registration_key(node: u64, key: platform.operator.RegistrationKey) -> Bytes 
     let _ = result.unwrap(std.codec.encode(co, mut raw, (node, clone(key))))
     let digest = std.sha256.hash(raw)
     let mut key_bytes: Bytes = list.with_capacity(32u64)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.push(mut key_bytes, digest[i])
     }
     take key_bytes
@@ -315,7 +315,7 @@ fn class_removal_step(
         ?=> |_| Storage
     let mut batch: List[u64] = list.new()
     let mut cursor = 0u64
-    for _ in 0u64 .. SWEEP_SCAN {
+    for _ in 0 .. SWEEP_SCAN {
         let Some((place, request)) = store.next(reader, mut pending) ?=> |_| Storage else {
             cursor = 0
             break

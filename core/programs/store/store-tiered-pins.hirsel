@@ -36,7 +36,7 @@ const TIERED_SCAN_WINDOW: u64 = 8
 // An attempt's sibling window: 8 pages, doubled per demand already served.
 pub fn tiered_window(pins: TieredPins) -> u64 {
     let mut window = TIERED_SCAN_WINDOW
-    for _ in 0u64 .. pins.demands {
+    for _ in 0 .. pins.demands {
         window = int.saturating_mul(window, 2)
     }
     window

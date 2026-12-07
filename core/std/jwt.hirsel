@@ -590,7 +590,7 @@ fn find_index[T](
         }
     }
     let mut hit: Option[u64] = None
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         if matches(keys[i], want) {
             if hit != None {
                 return Error(AmbiguousKey)

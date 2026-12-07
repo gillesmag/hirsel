@@ -100,7 +100,7 @@ fn serve(take seed: Conn) -> () waits {
 // The Hub's and every class's image digest: the harness starts no process from either.
 fn image() -> Bytes {
     let mut b: Bytes = list.with_capacity(32u64)
-    for _ in 0u64 .. 32u64 {
+    for _ in 0 .. 32u64 {
         list.push(mut b, 0u8)
     }
     b
@@ -157,7 +157,7 @@ fn harness_parse_tail(frame: Bytes, mut at: u64) -> Option[(u64, List[Bytes], Op
     let param = harness_word(frame, mut at)?
     let scope_count = harness_word(frame, mut at)?
     let mut prefixes: List[Bytes] = list.with_capacity(scope_count)
-    for _ in 0u64 .. scope_count {
+    for _ in 0 .. scope_count {
         list.push(mut prefixes, harness_field(frame, mut at)?)
     }
     let template = match harness_word(frame, mut at)? {

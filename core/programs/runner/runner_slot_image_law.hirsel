@@ -321,7 +321,7 @@ fn image_law_write(mut db: store.Db, h: ImageLawHandles, edit: ImageLawEdit) wai
 // The expected row carries an independently constructed logical key and value.
 fn image_law_key(id: u8, seq: Option[u64]) -> Bytes {
     let mut key: Bytes = list.new()
-    for _ in 0u64 .. 3u64 {
+    for _ in 0 .. 3u64 {
         list.push(mut key, 0u8)
     }
     list.push(mut key, id)
@@ -372,7 +372,7 @@ fn image_law_expect(
         || list.len(payload.rows) != list.len(rows) {
         return Error(clone(message))
     }
-    for i in 0u64 .. list.len(rows) {
+    for i in 0 .. list.len(rows) {
         let got = view payload.rows[i]
         let want = view rows[i]
         if got.slot != want.slot || got.key != want.key || got.value != want.value {
@@ -769,7 +769,7 @@ fn image_law_catalog(db: store.Db, h: ImageLawHandles) -> Result[(), String] wai
     let at = store.snapshot(db)
     for record in result.unwrap(store.catalog_entries(result.unwrap(store.reader(db)), at)) {
         let mut found: Option[SlotKind] = None
-        for i in 0u64 .. list.len(bindings) {
+        for i in 0 .. list.len(bindings) {
             if bindings[i].collection == (store.snapshot_identity(at), record.id) {
                 let kind = named.declared[i].description.kind
                 if let SeqTable() = kind {
@@ -889,7 +889,7 @@ pub fn slot_image_retention(clock: Clock, random: Random, argv: Args) -> Result[
     let (take opened, take h) = image_law_db(clock, random)
     let mut db = take opened
     image_law_write(mut db, h, Fill(0u64, 100u64))
-    for _ in 0u64 .. 1000u64 {
+    for _ in 0 .. 1000u64 {
         image_law_write(mut db, h, Fill(100u64, 0u64))
     }
     let (take initial, take key) = image_law_board(db, h)

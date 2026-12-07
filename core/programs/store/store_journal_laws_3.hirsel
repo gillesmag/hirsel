@@ -244,7 +244,7 @@ pub fn journal_law_call_vector() -> bool {
     if list.len(raw) != 201u64 {
         return false
     }
-    for i in 0u64 .. 201u64 {
+    for i in 0 .. 201u64 {
         if raw[i] != expected[i] {
             return false
         }

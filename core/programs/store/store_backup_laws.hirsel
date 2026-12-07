@@ -144,7 +144,7 @@ fn backup_law_log_edit(
         None,
         (take log_handle, first, n_items, trim),
         fn(mut tx, call_env) -> Result[(), Error] {
-            for i in 0u64 .. call_env.2 {
+            for i in 0 .. call_env.2 {
                 let _ = append(mut tx, call_env.0, call_env.1 + i)?
             }
             if let Some(before) = call_env.3 {

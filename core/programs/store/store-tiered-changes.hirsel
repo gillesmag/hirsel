@@ -68,7 +68,7 @@ pub fn tiered_diff_children(
         return Ok(())
     }
     let n = page_layout.count(image)
-    for at in 0u64 .. n {
+    for at in 0 .. n {
         let child: page_layout.Slot = clone(option.unwrap(page_layout.child_slot(page, at)))
         let lo = if at == 0 {
             types.copied(edge.lo)?

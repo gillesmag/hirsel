@@ -192,7 +192,7 @@ fn election_actions(w: World, mut out: List[Act]) {
             list.push(mut out, Answer(0u64))
         }
     }
-    for i in 0u64 .. SEATS {
+    for i in 0 .. SEATS {
         match w.seats[i].at {
             Ready(wake) => if wake <= w.t {
                 list.push(mut out, Observe(i))
@@ -364,7 +364,7 @@ fn one_actor_per_epoch(prev: World, a: Act, next: World) -> bool {
 
 // TLA DeposedWritesNothing: applied head writes never go back in epoch.
 fn deposed_writes_nothing(prev: World, a: Act, next: World) -> bool {
-    for k in 1u64 .. list.len(next.log) {
+    for k in 1 .. list.len(next.log) {
         if next.log[k - 1u64].epoch > next.log[k].epoch {
             return false
         }
@@ -504,7 +504,7 @@ fn step_law(
 
 fn election_model() -> std.model.Model[World, Act] {
     let mut seats: List[Seat] = list.new()
-    for _ in 0u64 .. SEATS {
+    for _ in 0 .. SEATS {
         list.push(
             mut seats,
             Seat(

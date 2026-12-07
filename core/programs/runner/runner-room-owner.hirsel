@@ -83,17 +83,17 @@ fn room_owner(
     let (out, inbox): (Sender[RoomOut], Receiver[RoomOut]) = channel.new(link.policy.owner_tokens)
     let grants = latest.new(arc.new(empty_room_grants()))
     let mut free: List[Box[RoomLiveBuffer]] = list.with_capacity(2u64)
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         list.push(mut free, box.new(room_live_buffer(link.live_limit)))
     }
     let mut seats: List[Option[Box[RoomSeat]]] = list.with_capacity(ROOMS_PER_SESSION)
     let mut pens: List[Option[Box[RoomPen]]] = list.with_capacity(ROOMS_PER_SESSION)
-    for _ in 0u64 .. ROOMS_PER_SESSION {
+    for _ in 0 .. ROOMS_PER_SESSION {
         list.push(mut seats, None)
         list.push(mut pens, None)
     }
     let mut messages: List[Box[RoomMsgBlock]] = list.with_capacity(link.policy.blocks)
-    for _ in 0u64 .. link.policy.blocks {
+    for _ in 0 .. link.policy.blocks {
         let data: Bytes = list.with_capacity(link.max_message)
         list.push(
             mut messages,
@@ -151,7 +151,7 @@ fn room_owner(
 }
 
 fn room_owner_slot(owner: RoomOwner, sub: u32) -> Option[u64] {
-    for i in 0u64 .. ROOMS_PER_SESSION {
+    for i in 0 .. ROOMS_PER_SESSION {
         if let Some(pen) = owner.pens[i] {
             if pen.sub == sub {
                 return Some(i)
@@ -317,7 +317,7 @@ fn room_owner_regrant(mut owner: RoomOwner) {
         return
     }
     owner.marked = Some(mark)
-    for i in 0u64 .. ROOMS_PER_SESSION {
+    for i in 0 .. ROOMS_PER_SESSION {
         let Some(take reserved) = list.set(mut owner.pens, i, None) else {
             continue
         }
@@ -333,7 +333,7 @@ fn room_owner_regrant(mut owner: RoomOwner) {
 }
 
 fn room_owner_drain(mut owner: RoomOwner) {
-    for _ in 0u64 .. owner.link.policy.owner_tokens {
+    for _ in 0 .. owner.link.policy.owner_tokens {
         let Ok(take next) = channel.try_receive(owner.lease.inbox) else {
             return
         }
@@ -712,7 +712,7 @@ fn wire_room_sync[G: send](s: WireSession[G], mut work: WireWork) {
 }
 
 fn room_owner_sync(mut rooms: RoomOwner, pending: Option[u32], subs: List[(u32, u64)]) {
-    for i in 0u64 .. ROOMS_PER_SESSION {
+    for i in 0 .. ROOMS_PER_SESSION {
         let sub = match rooms.pens[i] {
             Some(pen) => pen.sub,
             None => continue

@@ -478,7 +478,7 @@ pub fn history_upload_pack(
         },
     )?
     let mut last_upload_error: s3.Error = Retriable(Deadline)
-    for attempt in 0u64 .. HISTORY_UPLOAD_ATTEMPTS {
+    for attempt in 0 .. HISTORY_UPLOAD_ATTEMPTS {
         if s3.deadline_after_ms(client, 0) >= deadline {
             break
         }

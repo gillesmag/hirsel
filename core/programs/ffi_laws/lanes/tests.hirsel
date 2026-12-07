@@ -92,7 +92,7 @@ fn release_initial(take args: (Foreign[laws.Gate], u64, u64)) -> i32 waits {
     let (f, ready, release) = take args
     assert(gate.read(f, read_fd(ready)) == 49)
     let mut computed = 0u8
-    for i in 0u8 .. 10u8 {
+    for i in 0 .. 10u8 {
         computed = computed + i
     }
     gate.write(f, write_fd(release), computed)
@@ -139,7 +139,7 @@ fn lanes_are_outside_the_shared_pool(
         assert(initial.empty(f) == 0)
     }
     assert(initial.thread(f) == 17)
-    for _ in 0u64 .. 4u64 {
+    for _ in 0 .. 4u64 {
         assert(gate.shared_open(g) == 0)
     }
     assert(result.unwrap(task.join(take shared1)) == 29)

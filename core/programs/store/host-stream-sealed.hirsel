@@ -73,7 +73,7 @@ fn stream_sealed_step_attach(
         },
     )?
     let n = list.len(base.sealed)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let st = base.sealed[i]
         if i == 0 {
             if !drop_first {

@@ -121,7 +121,7 @@ fn reserve_room_part(
         }
     }
     let available = int.checked_sub(capacity, message_size + diff_size)?
-    for i in 0u64 .. list.len(selected) {
+    for i in 0 .. list.len(selected) {
         selected[i] = None
     }
     if let Some((roster_index, peer)) = sender {
@@ -130,7 +130,7 @@ fn reserve_room_part(
     // Only the seats the member is told are visited.
     let width = room_told_width(roster, hub)
     let mut plan = RoomPartSlots(available, next: member.cursor % width, blocked_state: false)
-    for _ in 0u64 .. width {
+    for _ in 0 .. width {
         let pos = plan.next
         plan.next = (pos + 1u64) % width
         if room_changed(roster, member, hub, pos) == 0u8 || option.is_some(selected[pos]) {
@@ -160,7 +160,7 @@ fn room_write_joins(
     let count_at = list.len(out)
     std.codec.put_u32(mut out, 0u32)
     let mut count = 0u32
-    for i in 0u64 .. list.len(peers) {
+    for i in 0 .. list.len(peers) {
         if option.is_none(selected[i]) {
             continue
         }
@@ -192,7 +192,7 @@ fn room_write_states(
     let count_at = list.len(out)
     std.codec.put_u32(mut out, 0u32)
     let mut count = 0u32
-    for i in 0u64 .. list.len(peers) {
+    for i in 0 .. list.len(peers) {
         if option.is_none(selected[i]) {
             continue
         }
@@ -225,7 +225,7 @@ fn room_write_left(
     let count_at = list.len(out)
     std.codec.put_u32(mut out, 0u32)
     let mut count = 0u32
-    for i in 0u64 .. list.len(selected) {
+    for i in 0 .. list.len(selected) {
         let Some(current) = selected[i] else {
             continue
         }
@@ -417,7 +417,7 @@ fn apply_room_part(mut room_seat: RoomSeat, part: RoomFlushResult, selected: Lis
             // A head message can leave too little space for the next roster diff.
             // Give that diff the first reservation on the following Part.
             room_seat.member.state_turn = !room_seat.member.state_turn && plan.blocked_state
-            for i in 0u64 .. list.len(room_seat.member.told) {
+            for i in 0 .. list.len(room_seat.member.told) {
                 if let Some(peer) = selected[i] {
                     room_seat.member.told[i] = peer
                     room_seat.member.changed[i] = 0u8
@@ -458,7 +458,7 @@ fn apply_room_strip(
         return
     }
     let spokes = room_spokes(roster)
-    for i in 0u64 .. spokes {
+    for i in 0 .. spokes {
         if let Some(peer) = selected[roster.public + i] {
             roster.hub_told[room_seat * spokes + i] = peer
             roster.hub_changed[room_seat * spokes + i] = 0u8
@@ -481,7 +481,7 @@ fn reconcile_room_senders(
     let room_index = found?
     // Only the senders the member is told can reach it.
     let width = room_told_width(relay.rooms[room_index], room_hub(relay.rooms[room_index], held))
-    for i in 0u64 .. width {
+    for i in 0 .. width {
         if let Some(peer) = relay.rooms[room_index].peers[i] {
             room_reconcile_seat(mut relay, rounds, peer.session, peer.seat)
         }
@@ -525,7 +525,7 @@ fn room_desk_flush(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSessio
     let mut cursor = start_pos
     let mut more = false
     let occupied = room_desk_seats(relay, id)
-    for _ in 0u64 .. ROOMS_PER_SESSION {
+    for _ in 0 .. ROOMS_PER_SESSION {
         let current = cursor
         if occupied & (1u64 << current) == 0u64 {
             cursor = (cursor + 1u64) % ROOMS_PER_SESSION

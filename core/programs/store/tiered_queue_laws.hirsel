@@ -44,7 +44,7 @@ fn l87_cold_log_padded(
         None,
         copy_env((fixture, appended, width)),
         fn(mut tx: Tx, env: (Log[Bytes], u64, u64)) -> Result[(), Error] {
-            for seq in 0u64 .. env.1 {
+            for seq in 0 .. env.1 {
                 let mut body: Bytes = list.with_capacity(env.2)
                 list.fill(mut body, env.2, int.truncate(seq))
                 let _ = append(mut tx, env.0, body)?
@@ -315,7 +315,7 @@ fn drain_bucket_place(
         None,
         copy_env((fixture, row_count)),
         fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
-            for key in 0u64 .. env.1 {
+            for key in 0 .. env.1 {
                 put(mut tx, env.0, key, residency_value(key))?
             }
             Ok(())
@@ -368,7 +368,7 @@ fn drain_bucket_place(
         Some(100000000u64),
         copy_env((doomed, row_count)),
         fn(mut tx: Tx, env: (Table[u64, Bytes], u64)) -> Result[(), Error] {
-            for key in 0u64 .. env.1 {
+            for key in 0 .. env.1 {
                 let _ = delete(mut tx, env.0, key)?
             }
             Ok(())
@@ -528,7 +528,7 @@ fn test_l87_pin_materialization_adds_no_queue_row(
             fail("L87: the pin is published")
         }
         let read_handle = reader(db)?
-        for at in 0u64 .. appended {
+        for at in 0 .. appended {
             let expected: Option[Bytes] = if at < trim {
                 None
             } else {
@@ -686,7 +686,7 @@ fn test_l87_live_trims_queue_detached_subtrees(
         || manifest.pack_lists(disk_state(reopened).packs).deferred_next != expected {
         fail("L87: the queue holds the first leaf and every dropped page")
     }
-    for at in 0u64 .. expected {
+    for at in 0 .. expected {
         let (seq, row) = queued[at]
         let TieredPage(target) = row.target else {
             fail("L87: detached subtrees are queued as Page rows")
@@ -806,7 +806,7 @@ fn test_l87_cuts_drain_queued_pages(
             {
                 let reading = reader(db)?
                 let mut cursor = log_scan(reading, at, events, Unbounded, Unbounded)?
-                for seq in 0u64 .. appended {
+                for seq in 0 .. appended {
                     let Some((key, take body)) = next(reading, mut cursor)? else {
                         fail("draining a page lost a row reachable from the pre-trim snapshot")
                     }

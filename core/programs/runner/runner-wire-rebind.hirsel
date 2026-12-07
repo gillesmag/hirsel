@@ -100,7 +100,7 @@ fn wire_rebound_entries[G: send, H: shareable + inert + send](
         return Error(1012u16)
     }
     let mut renewed: List[(Arc[Bytes], Known)] = list.with_capacity(list.len(entries))
-    for i in 0u64 .. list.len(entries) {
+    for i in 0 .. list.len(entries) {
         let key: Bytes = clone(entries[i].0)
         let was_ready = match entries[i].1 {
             Registered => true,

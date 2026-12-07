@@ -394,7 +394,7 @@ fn fold_ops(
     let pages.DataRows(first: take first, rest: take rest, ..) = take rows
     let mut head = take first
     // Moved, not copied: the frame-tail key keeps the spare room it was made with.
-    for slot in 0u64 .. order.min(staged, 2) {
+    for slot in 0 .. order.min(staged, 2) {
         let format.DataOp(
             key: take key,
             value: take value,
@@ -550,7 +550,7 @@ pub fn save_data_op(
         // growing the map while the long ascending prefix is already held.
         let bits = 64u32 - int.leading_zeros(slot_order)
         map.reserve(mut ops.slots, 1u64 << int.widen(bits))
-        for slot in 0u64 .. slot_order + 1 {
+        for slot in 0 .. slot_order + 1 {
             map.insert(mut ops.slots, clone(pages.data_row(ops.rows, slot).key), slot)
         }
     }

@@ -365,7 +365,7 @@ fn backoff_ns(policy: Policy, count: u64) -> u64 noalloc {
         return 0u64
     }
     let mut d = policy.backoff_first_ns
-    for _ in 2u64 .. count {
+    for _ in 2 .. count {
         d = int.saturating_mul(d, 2u64)
         if d >= policy.backoff_max_ns {
             return policy.backoff_max_ns

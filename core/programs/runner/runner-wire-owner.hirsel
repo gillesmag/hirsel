@@ -283,7 +283,7 @@ fn wire_row_turn[C: send](
         wire_owner_join(mut row)
         if row.transport.hooked {
             if let Some(tag) = view row.transport.session_work {
-                for i in 0u64 .. list.len(row.work.state.requests.posts) {
+                for i in 0 .. list.len(row.work.state.requests.posts) {
                     tag_wire_request(mut row.work.state.requests.posts[i], tag)
                 }
             }
@@ -916,7 +916,7 @@ fn wire_owner_job[C: send](
         Some(take after) => Some(wire_owner_stepped(mut st, take after)),
         None => {
             // The batch's frames went with the service: each frees its read credit.
-            for _ in 0u64 .. clients {
+            for _ in 0 .. clients {
                 wire_grant_read(mut st)
             }
             wire_owner_fault(mut st)
@@ -989,7 +989,7 @@ fn wire_owner_stepped[C: send](mut st: WireRow[C], take stepped: WireStepped[C])
     }
     if served != 0u64 {
         st.transport.ready = true
-        for _ in 1u64 .. served {
+        for _ in 1 .. served {
             wire_grant_read(mut st)
         }
         st.transport.ready = served_ready
@@ -1048,7 +1048,7 @@ fn wire_owner_install[C: send](mut st: WireRow[C], take work: WireWork) {
     for (generation, _) in fresh {
         list.push(mut generations, generation)
     }
-    for i in 0u64 .. list.len(generations) {
+    for i in 0 .. list.len(generations) {
         if let Some(take job) = map.remove(mut fresh, generations[i]) {
             map.insert(mut st.turn.requests.running.granted, generations[i], take job)
         }
@@ -1059,7 +1059,7 @@ fn wire_owner_install[C: send](mut st: WireRow[C], take work: WireWork) {
             list.push(mut gone, generation)
         }
     }
-    for i in 0u64 .. list.len(gone) {
+    for i in 0 .. list.len(gone) {
         let _ = map.remove(mut st.turn.requests.running.granted, gone[i])
     }
 }
@@ -1961,7 +1961,7 @@ fn wire_owner_control[C: send](
         return Again
     }
     let mut b: Bytes = list.with_capacity(125u64)
-    for i in 0u64 .. payload.len {
+    for i in 0 .. payload.len {
         let _ = list.push(mut b, payload.data[i])
     }
     let mut encoded_control: Bytes = list.new()
@@ -1987,7 +1987,7 @@ fn wire_owner_read_closed[C: send](
     }
     if !st.transport.closing {
         let mut b: Bytes = list.with_capacity(125u64)
-        for i in 0u64 .. payload.len {
+        for i in 0 .. payload.len {
             list.push(mut b, payload.data[i])
         }
         let mut close_bytes: Bytes = list.new()

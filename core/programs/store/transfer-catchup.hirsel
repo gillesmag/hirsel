@@ -190,7 +190,7 @@ fn patch_entries(
     let mut first = catalog.stamp_after(plan.next_node)?
     let mut next_stamp = first
     let mut additions: List[(u64, Bytes, Bytes, Bytes)] = list.new()
-    for i in 0u64 .. list.len(shipped) {
+    for i in 0 .. list.len(shipped) {
         let target = view shipped[i]
         let target_tiered = table_is_tiered(roots.collections, target.record.id)?
         let extractor = indexes.binding_at(bindings, target.binding)
@@ -417,7 +417,7 @@ pub fn round_ops_direct(
         },
     )
     let mut ops: List[RoundOp] = list.new()
-    for i in 0u64 .. list.len(touched) {
+    for i in 0 .. list.len(touched) {
         let note = view touched[i]
         if i != 0 && touched[i - 1].key == note.key {
             continue

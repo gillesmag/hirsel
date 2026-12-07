@@ -370,10 +370,10 @@ fn desk_law_served(
         None,
         (store.copy_env(rows), few, wrapped, classes),
         fn(mut tx, env) -> Result[(), store.Error] {
-            for k in 0u64 .. DESK_LAW_ROWS {
+            for k in 0 .. DESK_LAW_ROWS {
                 store.put(mut tx, env.0, k, k * 7 + 1)?
             }
-            for k in 0u64 .. DESK_LAW_FEW {
+            for k in 0 .. DESK_LAW_FEW {
                 store.put(mut tx, env.1, k, k * 7 + 1)?
             }
             store.put(mut tx, env.2, 0u64, desk_law_wrapped())?
@@ -517,7 +517,7 @@ fn desk_timeline_commit(
 
 fn desk_timeline_payload(tag: u8, size: u64) -> Bytes {
     let mut out: Bytes = list.with_capacity(size)
-    for _ in 0u64 .. size {
+    for _ in 0 .. size {
         list.push(mut out, tag)
     }
     take out
@@ -758,7 +758,7 @@ fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
     }
     // Drive commits past `budget` (4096 B) and assert oldest entries evict + bound holds.
     let mut last_v = v3
-    for i in 4u64 .. 12u64 {
+    for i in 4 .. 12u64 {
         clock.set_wall(mut clk, 12000u64 + i * 1000u64)
         last_v = desk_timeline_commit(
             to_head,
@@ -808,7 +808,7 @@ fn drive_prod_zero_timeline(take arg: TimelineDriveArg) -> Result[(), String] wa
     let TimelineDriveArg(to_head: take to_head, entry_key: take key, hand: take hand_raw) = take arg
     let mut clk = take hand_raw
     let mut v1 = 0u64
-    for i in 1u64 .. 6u64 {
+    for i in 1 .. 6u64 {
         clock.set_wall(mut clk, i * 1000u64)
         let v = desk_timeline_commit(
             to_head,

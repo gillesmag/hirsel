@@ -76,7 +76,7 @@ pub fn add_held_entry(mut f: places.Fates, spec: String) -> Result[(), ()] {
         return Error(())
     }
     let mut at = list.len(f.entries)
-    for i in 0u64 .. list.len(f.entries) {
+    for i in 0 .. list.len(f.entries) {
         match list.compare_bytes(f.entries[i].path, path) {
             Equal => return Error(()),
             Greater => {
@@ -146,7 +146,7 @@ pub fn settle_read(
     let mut settled = true
     while let Some(take pending) = triggers.next_scanned(read_handle, mut cursor)? {
         let path: Bytes = clone(triggers.entry_path(pending))
-        for i in 0u64 .. list.len(f.entries) {
+        for i in 0 .. list.len(f.entries) {
             if f.entries[i].path == path {
                 seen[i] = true
             }
@@ -171,7 +171,7 @@ pub fn settle_read(
         list.push(mut held, take pending)
     }
     let mut unmatched: List[Bytes] = list.new()
-    for i in 0u64 .. list.len(f.entries) {
+    for i in 0 .. list.len(f.entries) {
         if seen[i] {
             continue
         }
@@ -348,7 +348,7 @@ pub fn decode(raw: Bytes) -> Option[places.Fates] {
 
 /// `entries` is sorted by path with no path repeated.
 pub fn well_formed(f: places.Fates) -> bool {
-    for i in 1u64 .. list.len(f.entries) {
+    for i in 1 .. list.len(f.entries) {
         match list.compare_bytes(f.entries[i - 1u64].path, f.entries[i].path) {
             Less => {},
             _ => return false,

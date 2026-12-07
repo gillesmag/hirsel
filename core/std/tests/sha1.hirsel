@@ -3,7 +3,7 @@
 fn digest(b: Bytes, hex: Bytes) -> bool {
     let d = sha1.hash(b)
     let alphabet = b"0123456789abcdef"
-    for i in 0u64 .. 20u64 {
+    for i in 0 .. 20u64 {
         if alphabet[int.widen(d[i] >> 4)] != hex[i * 2]
             || alphabet[int.widen(d[i] & 15)] != hex[i * 2 + 1] {
             return false
@@ -32,7 +32,7 @@ fn rfc3174_million() -> bool {
 // expect: run rfc3174_repeat() = true
 fn rfc3174_repeat() -> bool {
     let mut b: Bytes = list.new()
-    for i in 0u64 .. 10u64 {
+    for i in 0 .. 10u64 {
         list.append(mut b, b"0123456701234567012345670123456701234567012345670123456701234567")
     }
     digest(b, b"dea356a2cddd90c7a7ecedc5ebb563934f460452")

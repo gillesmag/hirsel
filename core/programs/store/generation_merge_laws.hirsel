@@ -181,7 +181,7 @@ fn generation_merge_bound(c: Clock) -> Result[(), Error] waits {
     }
     for width in [2u64, 5u64, 8u64] {
         let mut inputs: List[u32] = list.new()
-        for g in 0u64 .. width {
+        for g in 0 .. width {
             list.push(mut inputs, int.narrow(g))
         }
         for (
@@ -249,7 +249,7 @@ fn generation_merge_bound(c: Clock) -> Result[(), Error] waits {
         }
         // All generations now contain the same keys. Each output must
         // consume one head per generation, with no extra lookahead.
-        for i in 0u64 .. width {
+        for i in 0 .. width {
             inputs[i] += 8
         }
         let Committed(

@@ -353,7 +353,7 @@ fn stream_zombie_election_run(
 @test
 fn bucket_stream_fence_probe(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let lags: Inline[u64, 6] = [0, 1, 2, 5, 100, 300]
-    for i in 0u64 .. 6u64 {
+    for i in 0 .. 6u64 {
         stream_fence_probe_lag(c, tasks, lags[i], 0, false)?
     }
     // An earlier fencer's TERM at 21 after 20 batches is the fence: no create.
@@ -426,7 +426,7 @@ fn stream_fence_probe_moved_run(
         mut client_a,
         stream_law_due(client_a),
     ))?
-    for seq in 1u64 .. 101u64 {
+    for seq in 1 .. 101u64 {
         stream_fence_probe_put(mut client_a, seq, false)?
     }
     let _ = take client_a

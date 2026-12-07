@@ -16,7 +16,7 @@ fn tx_range_delete_probe(
                 mut tx,
                 env.2,
                 scoped fn(mut work) -> Result[(), Error] {
-                    for i in 0u64 .. env.1 {
+                    for i in 0 .. env.1 {
                         let first = i % 2 == 0
                         let key = if first {
                             i / 2

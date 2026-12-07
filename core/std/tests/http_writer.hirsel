@@ -33,7 +33,7 @@ fn http_response_wire_head() -> bool {
     let next =
         "HTTP/1.0 204 No Content\r\nContent-Type: application/json\r\nConnection: keep-alive\r\nDate: Tue, 29 Feb 2000 00:00:01 GMT\r\n\r\n"
     let walls = [951782400000u64, 951782400999u64, 951782401000u64, 951782400000u64]
-    for i in 0u64 .. 4u64 {
+    for i in 0 .. 4u64 {
         result.unwrap(response_head(mut out, r, 0, false, walls[i], mut cache))
         let matches = if i == 2 {
             out == string.as_bytes(next)

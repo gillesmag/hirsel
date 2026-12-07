@@ -159,7 +159,7 @@ fn partial_reply() -> Bytes {
 /// Retry-After in seconds; a partial success is not retried).
 @test
 fn l10_retry_bounds() -> Result[(), ()] {
-    for status in 300u16 .. 600u16 {
+    for status in 300 .. 600u16 {
         let mut script: List[exporter.Answer] = list.new()
         list.push(mut script, answer(status))
         list.push(mut script, answer(200))
@@ -185,7 +185,7 @@ fn l10_retry_bounds() -> Result[(), ()] {
     }
     let (gave_up, tries, backoff) = run(busy)
     assert(gave_up == Dropped && tries == exporter.ATTEMPTS)
-    for i in 1u64 .. list.len(backoff) {
+    for i in 1 .. list.len(backoff) {
         assert(backoff[i] >= backoff[i - 1])
     }
     let mut partial: List[exporter.Answer] = list.new()

@@ -152,7 +152,7 @@ fn round_ops(
         },
     )
     let mut ops: List[RoundOp] = list.new()
-    for i in 0u64 .. list.len(touched) {
+    for i in 0 .. list.len(touched) {
         let note = view touched[i]
         if i != 0 && touched[i - 1].key == note.key {
             continue
@@ -378,7 +378,7 @@ pub fn read_round(d: Dir) -> Result[CheckedRound, DeployFailure] waits {
         return Error(ImportMalformed)
     }
     let mut ops: List[RoundOp] = list.with_capacity(order.min(meta.ops, 65536u64))
-    for i in 0u64 .. meta.ops {
+    for i in 0 .. meta.ops {
         let op = prepared_frame(mut input, 0x0087, op_codec)?
         if list.len(op.key) < 4 || (i != 0 && !(ops[i - 1u64].key < op.key)) {
             return Error(ImportMalformed)

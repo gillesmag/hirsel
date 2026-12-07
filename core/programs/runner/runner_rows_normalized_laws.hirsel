@@ -78,7 +78,7 @@ fn accounts_place(mut r: Registry[(), Ah]) -> Result[(), RegisterError] {
 }
 
 fn push_bytes(mut out: Bytes, x: u8, n: u64) {
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         list.push(mut out, x)
     }
 }
@@ -115,7 +115,7 @@ fn row_is(r: SubRow, key: Bytes, value: Bytes) -> bool {
 
 // 257 pad tables, so accounts' table id takes two bytes, then accounts at schema 0.
 fn padded_accounts(mut d: store.Declare) -> Result[store.Table[u64, Old], store.Error] {
-    for i in 0i64 .. 257i64 {
+    for i in 0 .. 257i64 {
         let mut name = string.from("pad")
         string.push_i64(mut name, i)
         let pad = store.declare_table(mut d, take name, std.codec.key_u64(), std.codec.of_u64())?

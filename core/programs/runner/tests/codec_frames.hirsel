@@ -415,7 +415,7 @@ pub fn ts_frame_differential() -> bool {
     let c: std.codec.Codec[runner.Frame] = std.codec.of()
     let mut state = 1066u64
     let mut at = 0u64
-    for i in 0u64 .. 10000u64 {
+    for i in 0 .. 10000u64 {
         state = (state * 1664525 + 1013904223) % 4294967296
         let expected = encoded(sample(i, state))
         let start = at
@@ -430,7 +430,7 @@ pub fn ts_frame_differential() -> bool {
         if at - start != list.len(expected) {
             return false
         }
-        for j in 0u64 .. list.len(expected) {
+        for j in 0 .. list.len(expected) {
             if input[start + j] != expected[j] {
                 return false
             }

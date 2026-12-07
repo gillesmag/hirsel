@@ -51,7 +51,7 @@ fn upkeep_jobs_reference(mut output: String) {
         "`\n\nRunner binds this ordered list of jobs at Place activation. The default order is ",
     )
     let jobs = default_jobs()
-    for i in 0u64 .. list.len(jobs) {
+    for i in 0 .. list.len(jobs) {
         if i != 0 {
             string.push(mut output, ", ")
         }
@@ -223,8 +223,8 @@ fn resolve_upkeep(
             None => (default_jobs(), Default),
         },
     }
-    for i in 0u64 .. list.len(jobs) {
-        for j in 0u64 .. i {
+    for i in 0 .. list.len(jobs) {
+        for j in 0 .. i {
             if jobs[i] == jobs[j] {
                 return Error(DuplicateJob(
                     document: clone(document),

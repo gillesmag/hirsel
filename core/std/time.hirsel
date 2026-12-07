@@ -719,7 +719,7 @@ fn prepend_ascii(mut text: DurationText, digit: u8) noalloc {
 
 fn duration_fraction(mut text: DurationText, value: u64, precision: u8) -> u64 noalloc {
     let mut scale: u64 = 1
-    for _ in 0u8 .. precision {
+    for _ in 0 .. precision {
         scale *= 10
     }
     let whole = value / scale

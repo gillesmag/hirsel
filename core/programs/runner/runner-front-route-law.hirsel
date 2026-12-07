@@ -951,7 +951,7 @@ fn test_reader_hold_uses_live_front_registration(
     swap_law_send(mut outside.output, ReaderHold(clone(request)))
     swap_law_send(mut holder.output, ReaderHold(clone(request)))
     let mut wide: List[store.CheckpointTuple] = list.with_capacity(167u64)
-    for i in 0u64 .. 167u64 {
+    for i in 0 .. 167u64 {
         list.push(mut wide, store.CheckpointTuple(seq: i, epoch: 5u64, digest: i))
     }
     swap_law_send(
@@ -1070,15 +1070,15 @@ fn front_route_events_serve_refuse_or_close_by_name(
     c: Clock,
     tasks: Tasks,
 ) -> Result[(), u64] waits {
-    for change in 0u64 .. 8u64 {
-        for point in 0u64 .. 4u64 {
+    for change in 0 .. 8u64 {
+        for point in 0 .. 4u64 {
             if let Error(code) = route_law_case(n, c, tasks, change, point) {
                 return Error(change * 100u64 + point * 10u64 + code)
             }
         }
     }
-    for change in 4u64 .. 6u64 {
-        for point in 0u64 .. 2u64 {
+    for change in 4 .. 6u64 {
+        for point in 0 .. 2u64 {
             if let Error(code) = route_law_challenge(n, c, tasks, change, point) {
                 return Error(change * 100u64 + point * 10u64 + code)
             }
@@ -1195,7 +1195,7 @@ fn wake_waiters_for_one_key_are_bounded(n: Net, c: Clock, tasks: Tasks) -> Resul
     }
     let mut cold = route_law_start(n, c, tasks, directory, 2u64, Some(clone(b"cold")), HolderRoute)
     let mut held: List[u64] = list.new()
-    for _ in 0u64 .. 2u64 {
+    for _ in 0 .. 2u64 {
         let Open(session, route_key: Some(2u64), ..) = swap_law_receive(mut cold.input) else {
             return Error(5u64)
         }
@@ -1227,7 +1227,7 @@ fn route_law_carry(take job: (FrontOutput, Receiver[FrontOut])) waits {
 
 fn route_law_head_end(head: Bytes) -> Option[u64] {
     let n = list.len(head)
-    for i in 3u64 .. n {
+    for i in 3 .. n {
         if list.slice(head, i - 3u64, i + 1u64) == b"\r\n\r\n" {
             return Some(i + 1u64)
         }
@@ -1400,7 +1400,7 @@ fn wire_route_reaches_a_keyed_place_through_the_front(
 
 fn front_gzip_law_json() -> Bytes {
     let mut body: Bytes = clone(b"[")
-    for i in 0u64 .. 128u64 {
+    for i in 0 .. 128u64 {
         if i != 0u64 {
             list.append(mut body, b",")
         }
@@ -1487,7 +1487,7 @@ fn front_dynamic_gzip_round_trip(
     list.append(mut head, string.as_bytes(length))
     list.append(mut head, b"\r\n\r\n")
     let names = [b"/hirsel/status", b"/place/gzip/hirsel/status", b"/hirsel/status"]
-    for i in 0u64 .. 3u64 {
+    for i in 0 .. 3u64 {
         let target = names[i]
         let socket = result.unwrap(host.connect(n, lobby.address, until))
         let (take source, take sink) = net.split(take socket)

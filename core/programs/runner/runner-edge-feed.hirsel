@@ -32,7 +32,7 @@ fn edge_refusals_equal(a: List[EdgeRowRefused], b: List[EdgeRowRefused]) -> bool
     if list.len(a) != list.len(b) {
         return false
     }
-    for i in 0u64 .. list.len(a) {
+    for i in 0 .. list.len(a) {
         let same = match (a[i].reason, b[i].reason) {
             (Expired, Expired) => true,
             (Unproven(TimedOut), Unproven(TimedOut)) => true,

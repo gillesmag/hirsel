@@ -11,7 +11,7 @@ pub fn origin_policy(
     take origins: List[String],
     require_origin: bool,
 ) -> Result[OriginPolicy, OriginError] {
-    for i in 0u64 .. list.len(origins) {
+    for i in 0 .. list.len(origins) {
         let text = origins[i]
         let Ok(parsed) = uri.parse(text) else {
             return Error(InvalidOrigin(i))
@@ -72,7 +72,7 @@ pub fn origin_allowed(policy: OriginPolicy, origin: Option[View[Bytes]]) -> bool
     let Some(allowed) = view policy.origins else {
         return false
     }
-    for i in 0u64 .. list.len(allowed) {
+    for i in 0 .. list.len(allowed) {
         if http1.equal_ascii(string.as_bytes(allowed[i]), value) {
             return true
         }
@@ -87,7 +87,7 @@ pkg fn upgrade_origin_allowed(
     head: View[http1.Head],
 ) -> bool noalloc {
     let mut origin: Option[http1.Span] = None
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let field = head.fields[i]
         if http1.equal_ascii(
             list.slice(input, field.name.start, field.name.end),

@@ -15,7 +15,7 @@ fn dispatched_events(raw: Bytes) -> u64 {
     let mut start: u64 = 0
     let mut count: u64 = 0
     let mut data = false
-    for end in 0u64 .. list.len(raw) {
+    for end in 0 .. list.len(raw) {
         if raw[end] == b'\n' {
             if end == start {
                 if data {
@@ -43,7 +43,7 @@ fn http_sse_atomic_event() -> bool {
         || sse.as_bytes(out) != expected {
         return false
     }
-    for cut in 0u64 .. list.len(expected) {
+    for cut in 0 .. list.len(expected) {
         if dispatched_events(list.slice(sse.as_bytes(out), 0, cut)) != 0 {
             return false
         }
@@ -288,7 +288,7 @@ fn same_head(a: http1.Head, b: http1.Head) -> bool {
         || a.end != b.end {
         return false
     }
-    for i in 0u64 .. 64u64 {
+    for i in 0 .. 64u64 {
         if a.fields[i].name != b.fields[i].name || a.fields[i].value != b.fields[i].value {
             return false
         }
@@ -558,7 +558,7 @@ fn chunk_truncation() -> bool {
 fn fixed_and_empty_bodies() -> bool {
     let head = b"POST / HTTP/1.1\r\nContent-Length: 3\r\n\r\n"
     let wire = b"abcNEXT"
-    for split in 0u64 .. 8u64 {
+    for split in 0 .. 8u64 {
         if !body_split(head, wire, 3, 0, b"abc", 3, split, false) {
             return false
         }
@@ -617,7 +617,7 @@ fn trailer_bound(head_max: u64) -> bool {
 // expect: run trailer_field_limit() = true
 fn trailer_field_limit() -> bool {
     let mut wire = b"0\r\n"
-    for i in 0u64 .. 63u64 {
+    for i in 0 .. 63u64 {
         list.append(mut wire, b"X:\r\n")
     }
     list.append(mut wire, b"\r\n")
@@ -827,7 +827,7 @@ fn chunk_budget(wire: Bytes, expected: Bytes, width: u64, room: u64, fits: bool)
 fn envelope_chunks() -> (Bytes, Bytes) {
     let mut wire: Bytes = list.new()
     let mut payload: Bytes = list.new()
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.append(mut wire, b"1;ext=\"v\"\r\n")
         let c: u8 = int.narrow(65u64 + i)
         list.push(mut wire, c)

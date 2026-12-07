@@ -25,7 +25,7 @@ fn stamp(c: Clock, caller: runner.Caller, take n: u32) -> Result[u64, Capacity] 
 // v2.3's L4 case: an R of k bytes, whose encoding is 8 + k bytes more.
 fn grow(take k: u64) -> Result[String, Capacity] {
     let mut b: Bytes = list.with_capacity(k)
-    for _ in 0u64 .. k {
+    for _ in 0 .. k {
         list.push(mut b, 97u8)
     }
     match string.from_utf8(take b) {
@@ -464,7 +464,7 @@ pub fn law_l4_malformed_flood() -> bool {
     let bad = fixture.string_arg(4096u64, true)
     let flood = bound bytes peak {
         let mut all = true
-        for _ in 0u64 .. 10000u64 {
+        for _ in 0 .. 10000u64 {
             match size_call(r, key, bad) {
                 Refused(Malformed(m)) => {
                     if m.kind != 4u32 {

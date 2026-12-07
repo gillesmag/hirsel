@@ -142,7 +142,7 @@ fn stack_has(revision: StackRevision, id: Bytes) -> bool {
 
 fn stack_validate_graph(roots: List[StackMember]) -> Result[(), StackError] {
     let mut index: Map[String, u64] = map.new()
-    for i in 0u64 .. list.len(roots) {
+    for i in 0 .. list.len(roots) {
         if let Some(_) = map.get(index, roots[i].name) {
             return Error(StackInvalid("duplicate stack root \(roots[i].name)"))
         }
@@ -155,7 +155,7 @@ fn stack_validate_graph(roots: List[StackMember]) -> Result[(), StackError] {
         list.push(mut dependents, list.new())
     }
     let mut edges = 0u64
-    for i in 0u64 .. list.len(roots) {
+    for i in 0 .. list.len(roots) {
         let root = view roots[i]
         let mut seen: Map[String, ()] = map.new()
         for edge in root.dependencies {
@@ -183,7 +183,7 @@ fn stack_validate_graph(roots: List[StackMember]) -> Result[(), StackError] {
         }
     }
     let mut ready: List[u64] = list.new()
-    for i in 0u64 .. list.len(roots) {
+    for i in 0 .. list.len(roots) {
         if remaining[i] == 0u64 {
             list.push(mut ready, i)
         }
@@ -482,7 +482,7 @@ fn stack_save(mut h: Host, plan: operator.StackPlan) -> Result[operator.Answer, 
             list.append(mut desired, digest_of(string.into_bytes(string.from(plan.name))))
             list.append(mut desired, plan_bytes(plan.parallel))
             let mut seen: List[Bytes] = list.new()
-            for i in 0u64 .. count {
+            for i in 0 .. count {
                 let root = view plan.roots[i]
                 let (id, subject, _, _) = stack_intent(root)?
                 for other in seen {
@@ -584,7 +584,7 @@ fn stack_save(mut h: Host, plan: operator.StackPlan) -> Result[operator.Answer, 
                 store.copy_env(roots),
             ),
             fn(mut tx, e) -> Result[(), Refused] {
-                for i in 0u64 .. list.len(e.3) {
+                for i in 0 .. list.len(e.3) {
                     st(store.put(mut tx, e.0.stack_members, e.2.requests[i], clone(e.3[i])))?
                 }
                 st(store.put(mut tx, e.0.stack_revisions, e.1, clone(e.2)))?
@@ -841,12 +841,12 @@ fn stack_decide(
         return Error(StackInvalid("invalid stack approval count"))
     }
     let mut reviewed: List[StackMember] = list.new()
-    for i in 0u64 .. count {
+    for i in 0 .. count {
         let review = view approvals[i]
         if !stack_has(revision, review.request) {
             return Error(StackConflict("an approved request is outside the revision"))
         }
-        for j in 0u64 .. i {
+        for j in 0 .. i {
             if approvals[j].request == review.request {
                 return Error(StackInvalid("duplicate stack approval"))
             }
@@ -882,7 +882,7 @@ fn stack_decide(
             None,
             (store.copy_env(t), store.copy_env(approvals), store.copy_env(reviewed)),
             fn(mut tx, e) -> Result[(), Refused] {
-                for i in 0u64 .. list.len(e.1) {
+                for i in 0 .. list.len(e.1) {
                     st(store.put(mut tx, e.0.stack_members, e.1[i].request, clone(e.2[i])))?
                 }
                 Ok(())

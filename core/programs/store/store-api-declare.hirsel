@@ -453,7 +453,7 @@ pub fn finish_export_declaration(
         std.sha256.add(mut hashed, image, 0, list.len(image))
         let mut prefix = string.from("ROWS-")
         std.hex.encode(mut prefix, export_binding_bytes(std.sha256.finish(hashed)))
-        for slot in 0u64 .. list.len(builds) {
+        for slot in 0 .. list.len(builds) {
             prepare_row_pages(
                 source.dir,
                 prefix,
@@ -990,7 +990,7 @@ fn index_payload_readers[P](
     description: Bytes,
 ) -> Result[Arc[Readers[P]], Error] {
     let mut older: List[Option[std.codec.Reader[P]]] = list.new()
-    for i in 0u64 .. list.len(payload_schemas) {
+    for i in 0 .. list.len(payload_schemas) {
         if i == int.widen(current) {
             list.push(mut older, None)
         } else {
@@ -1532,7 +1532,7 @@ fn check_line(
         let mut steps = 0u64
         while at != declared limit list.len(line) + 1 {
             let mut onward: Option[u64] = None
-            for slot in 0u64 .. list.len(line) {
+            for slot in 0 .. list.len(line) {
                 if line[slot].input == at {
                     onward = Some(slot)
                 }

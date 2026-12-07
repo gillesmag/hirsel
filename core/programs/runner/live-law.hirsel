@@ -215,7 +215,7 @@ fn script_peer(take job: ScriptPeer) waits {
             }
             let item = option.unwrap(take got_call)
             let mut big_payload: Bytes = list.with_capacity(512u64)
-            for _ in 0u64 .. 512u64 {
+            for _ in 0 .. 512u64 {
                 list.push(mut big_payload, 7u8)
             }
             let mut done: List[runner.Done] = list.new()
@@ -249,7 +249,7 @@ fn script_peer(take job: ScriptPeer) waits {
                 fail("expected Subscribe 0")
             }
             let codec: std.codec.Codec[runner.Frame] = std.codec.of()
-            for v in 1u64 .. 21u64 {
+            for v in 1 .. 21u64 {
                 let mut groups: List[runner.Group] = list.new()
                 let mut val: Bytes = list.new()
                 list.push(mut val, int.narrow(v))
@@ -795,7 +795,7 @@ pub fn live_release_credits_survive_a_full_release_inbox(
     // Thirty offline calls with deadlines 20 ms apart: each expiry publishes its own fate page.
     let calls = 30u64
     let mut ms = 0u32
-    for _ in 0u64 .. calls {
+    for _ in 0 .. calls {
         ms += 20u32
         let _ = result.unwrap(submit_call(mut s, 1u32, b"\x01", Some(ms), None))
     }

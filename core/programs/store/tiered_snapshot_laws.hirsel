@@ -241,7 +241,7 @@ fn test_l82_tiered_tail_window_resolves_entering_rows(
         None,
         copy_env(events),
         fn(mut tx: Tx, log_handle: Log[u32]) -> Result[(), Error] {
-            for value in 10u32 .. 13u32 {
+            for value in 10 .. 13u32 {
                 let _ = append(mut tx, log_handle, value)?
             }
             Ok(())

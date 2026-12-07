@@ -190,7 +190,7 @@ fn blob_row_parse(stored: Bytes) -> Result[BlobRow, Error] {
         _ => return Error(Decode(Invalid(0))),
     }
     let mut digest: Inline[u8, 32] = [0; 32]
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         digest[i] = raw[45 + i]
     }
     Ok(BlobRow(

@@ -57,7 +57,7 @@ fn law12_wire_report(
     let serving_total = int.saturating_sub(vacant_place.serve_free, sample_place.serve_free)
     let pub_total = int.saturating_sub(vacant_place.publisher_free, sample_place.publisher_free)
     let mut table_total = 0u64
-    for index in 0u64 .. 5u64 {
+    for index in 0 .. 5u64 {
         table_total += sample_place.serve_tables[index]
     }
     let front_total = int.saturating_sub(vacant_front.free, sample_front.free)
@@ -148,7 +148,7 @@ fn law12_measure_wire_transport(
     let call_entry = fixture.compute_entry(code.describe(idle_wire_length))
     let length = frame - CALL_FRAME_HEADER_BYTES - CALL_ITEM_HEADER_BYTES - 4u64
     let mut peers: List[fixture.Client] = list.with_capacity(seats)
-    for _ in 0u64 .. seats {
+    for _ in 0 .. seats {
         let peer = result
             .unwrap(fixture.client(wired, client.worker_cost(SocketWorkers), None, 5000u64))
         list.push(mut peers, take peer)
@@ -174,7 +174,7 @@ fn law12_measure_wire_transport(
         let mut peer = take p0
         let sub = result.unwrap(fixture.subscribe(mut peer, view_entry, 0u32, 5000u64))
         let _ = result.unwrap(fixture.seen_at(mut peer, sub, 0u64, 5000u64))
-        for unit in 1u64 .. 4u64 {
+        for unit in 1 .. 4u64 {
             let marker = idx * 7u64 + unit
             let mut input: Bytes = list.with_capacity(length)
             list.fill(mut input, length, int.narrow(marker))
@@ -439,7 +439,7 @@ fn law12_measure_h2_transport(
         out, "Law12 h2 single_joined_stream before_traffic: front=\(before_front_b) place_pub=\(before_pub_b) place_serve=\(before_serve_b) total=\(before_total) B (h2_conns=\(before_front.h2_conns) h2_streams=\(before_front.h2_streams) conns=\(before_front.connections))\n",
     ))
     // Drive sibling H2 streams and a live mutation patch delivered over stream 1, then drain.
-    for i in 0u64 .. 4u64 {
+    for i in 0 .. 4u64 {
         let sid: u32 = int.narrow(i * 2u64 + 3u64)
         let mut req: Bytes = list.new()
         h2_law_headers(mut req, sid, true, h2_law_block(b"/", b"a"))

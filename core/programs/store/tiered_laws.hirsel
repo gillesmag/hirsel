@@ -132,7 +132,7 @@ fn refusal_directory_unchanged(d: Dir, before: List[RefusalFile]) -> bool waits 
     if list.len(after) != list.len(before) {
         return false
     }
-    for i in 0u64 .. list.len(before) {
+    for i in 0 .. list.len(before) {
         if before[i].name != after[i].name || before[i].body != after[i].body {
             return false
         }
@@ -1428,7 +1428,7 @@ fn test_l68_lazy_bucket_inventory(c: Clock, tasks: Tasks) -> Result[(), Error] w
 // K1's pack objects: byte i of a pack is i % 251, so any window checks itself.
 fn k1_pack(mut client: s3.Client, seq: u64, len: u64) -> Result[pages.HistoryRef, Error] waits {
     let mut data: Bytes = list.with_capacity(len)
-    for at in 0u64 .. len {
+    for at in 0 .. len {
         list.push(mut data, int.truncate(at % 251))
     }
     let item = pages.HistoryRef(seq, epoch: 1, len, digest: std.check.xxh3(data, 0, len))

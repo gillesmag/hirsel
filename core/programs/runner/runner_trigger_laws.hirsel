@@ -1555,7 +1555,7 @@ fn trigger_scan_image(
     let new_binding = result.unwrap(trigger_stamp(head.r, new_n_place))
     drive.revision = clone(new_binding)
     head.trigger_drive = Some(take drive)
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         if !result.unwrap(advance_triggers(mut head)) {
             fail("L40: due trigger did not advance")
         }
@@ -1585,7 +1585,7 @@ fn trigger_scan_image(
         )) {} else {
             fail("L40: same-image Request hold changed")
         }
-        for i in 0u64 .. 2u64 {
+        for i in 0 .. 2u64 {
             let TriggerMessage(take message) = result.unwrap(channel.receive(inbox)) else {
                 fail("L40: retry did not reach its trigger call")
             }

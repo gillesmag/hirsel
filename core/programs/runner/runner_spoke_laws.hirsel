@@ -180,7 +180,7 @@ fn room_law_ring_burst(ring: Option[u64], trace_sink: Telemetry) -> Result[(u64,
     )
     let width: u64 = int.widen(message)
     let payload = room_law_bytes(width - 4u64, 0x57u8)
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         room_owner_send(mut sender, Some(0u32), None, payload) ?=> |_| 4u64
     }
     while let Ok(take received_event) = channel.try_receive(relay_in) {
@@ -188,7 +188,7 @@ fn room_law_ring_burst(ring: Option[u64], trace_sink: Telemetry) -> Result[(u64,
     }
     let mut delivered = 0u64
     let mut gap = 0u64
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         let Some(part) = room_law_part(mut relay, rounds, mut watcher, None) else {
             break
         }
@@ -377,7 +377,7 @@ fn room_relay_sized_from_admitted_sessions(
     let room_bytes = place.session.n_relay -
         room_relay_fixed_bytes(place.max_sessions, place.session.room_policy)
     let mut relay = room_relay_state(random, room_bytes, place.max_sessions)
-    for i in 0u64 .. 15u64 {
+    for i in 0 .. 15u64 {
         let mut arg: Bytes = list.with_capacity(128u64)
         list.push(mut arg, int.narrow(i))
         while list.len(arg) < 128u64 {

@@ -315,7 +315,7 @@ fn advisory_k10_lattice_laws() -> Result[(), ()] {
     full_b.seq = 2
     full_c.issuer_epoch = 4
     full_c.seq = 3
-    for i in 0u64 .. 64u64 {
+    for i in 0 .. 64u64 {
         let key_a = i
         let key_b = i + 64u64
         let key_c = i + 128u64

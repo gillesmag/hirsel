@@ -321,7 +321,7 @@ fn validate_prepared_inner(
         return Error(ImportMalformed)
     }
     let mut delta: List[transfer.CatalogChange] = list.new()
-    for i in 0u64 .. meta.changes {
+    for i in 0 .. meta.changes {
         let changed = transfer_result(transfer.prepared_frame(mut input, 0x0082, delta_codec))?
         if i != 0 && !(delta[i - 1u64].key < changed.key) {
             return Error(ImportMalformed)
@@ -338,7 +338,7 @@ fn validate_prepared_inner(
         return Error(ImportMalformed)
     }
     let mut inventory: List[transfer.Inventory] = list.new()
-    for _ in 0u64 .. meta.ranges {
+    for _ in 0 .. meta.ranges {
         list.push(
             mut inventory,
             transfer_result(transfer.prepared_frame(mut input, 0x0083, inventory_codec))?,
@@ -383,7 +383,7 @@ fn validate_prepared_inner(
     }
     let mut ranges: List[transfer.ValidatedRange] = list.new()
     let mut charge = 0u64
-    for i in 0u64 .. meta.ranges {
+    for i in 0 .. meta.ranges {
         let desc = inventory[i]
         let checked_range = transfer_result(transfer.read_valid_range(
             mut input,
@@ -475,7 +475,7 @@ pub fn reserve_import(
     ))?
     let mut has_tiered = false
     let mut memory_charge = 0u64
-    for i in 0u64 .. list.len(payload.ranges) {
+    for i in 0 .. list.len(payload.ranges) {
         payload.ranges[i].residency = residencies[i]
         if payload.ranges[i].kind != 0 {
             memory_charge = int.saturating_add(memory_charge, 126)

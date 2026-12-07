@@ -304,7 +304,7 @@ fn walk_sum_entries(
     let mut indexed = open_verify_entries(db, record.id, after, limit, direct)?
     let mut expected = std.omap.next(mut groups)
     let mut actual = failure_result_from_rep(maintenance.next_verify_entry(mut indexed))?
-    for step in 0u64 .. limit {
+    for step in 0 .. limit {
         let relation = match expected {
             Some((want, _)) => match actual {
                 Some((have, _)) => list.compare_bytes(want, have),

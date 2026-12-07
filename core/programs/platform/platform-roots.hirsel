@@ -175,10 +175,10 @@ fn push_generation(mut roots: List[Bytes], generation: Option[Bytes]) {
 // restart names the pin its first sending committed.
 fn recording_id(incarnation: u64, gen: u64) -> Bytes {
     let mut b: Bytes = list.with_capacity(16u64)
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         list.push(mut b, int.narrow((incarnation >> (8u64 * i)) & 255u64))
     }
-    for i in 0u64 .. 8u64 {
+    for i in 0 .. 8u64 {
         list.push(mut b, int.narrow((gen >> (8u64 * i)) & 255u64))
     }
     b

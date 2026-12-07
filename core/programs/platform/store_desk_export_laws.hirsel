@@ -190,7 +190,7 @@ fn export_split_lines(text: String) -> List[String] {
     let n = list.len(raw)
     let mut out: List[String] = list.new()
     let mut start = 0u64
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         if raw[i] == b'\n' {
             let line = result.unwrap(string.from_utf8(clone(list.slice(raw, start, i))))
             list.push(mut out, take line)
@@ -230,11 +230,11 @@ fn export_sum_u64_csv(text: String) -> u64 {
         fail("unexpected csv header: \(text)")
     }
     let mut total = 0u64
-    for i in 1u64 .. list.len(lines) {
+    for i in 1 .. list.len(lines) {
         let line = lines[i]
         let raw = string.as_bytes(line)
         let mut comma = 0u64
-        for j in 0u64 .. list.len(raw) {
+        for j in 0 .. list.len(raw) {
             if raw[j] == b',' {
                 comma = j
                 break
@@ -257,7 +257,7 @@ type ExportReaderJob: send {
 
 fn export_reader_worker(take job: ExportReaderJob) -> Result[(), String] waits {
     let ExportReaderJob(ro, clock) = take job
-    for round in 0u64 .. 9u64 {
+    for round in 0 .. 9u64 {
         let fmt: ExportFormat = if round % 3 == 0 {
             ExportJsonl
         } else if round % 3 == 1 {
@@ -362,7 +362,7 @@ fn export_consistency_and_formats(
             mut tx: store.Tx,
             env: (store.Table[u64, u64], store.Table[u64, u64]),
         ) -> Result[(), store.Error] {
-            for k in 0u64 .. 10u64 {
+            for k in 0 .. 10u64 {
                 store.put(mut tx, env.0, k, 1000u64)?
                 store.put(mut tx, env.1, k, 0u64)?
             }
@@ -378,7 +378,7 @@ fn export_consistency_and_formats(
         ExportReaderJob(ro, clock: c),
         export_reader_worker,
     )
-    for step in 0u64 .. 40u64 {
+    for step in 0 .. 40u64 {
         let k = step % 10u64
         let amount = (step % 7u64) + 1u64
         let a_ref: store.Table[u64, u64] = clone(acct_a)
@@ -750,7 +750,7 @@ fn export_csv_first_comma(raw: Bytes, from: u64) -> u64 {
 fn export_csv_map(text: String) -> Map[String, String] {
     let lines = export_split_lines(text)
     let mut out: Map[String, String] = map.new()
-    for i in 1u64 .. list.len(lines) {
+    for i in 1 .. list.len(lines) {
         let line = lines[i]
         if string.byte_len(line) == 0 {
             continue
@@ -774,7 +774,7 @@ fn export_apply_csv_since(base: Map[String, String], delta_text: String) -> Map[
         fail("L-D11: delta CSV missing op,key header: \(delta_text)")
     }
     let mut state: Map[String, String] = clone(base)
-    for i in 1u64 .. list.len(lines) {
+    for i in 1 .. list.len(lines) {
         let line = lines[i]
         if string.byte_len(line) == 0 {
             continue

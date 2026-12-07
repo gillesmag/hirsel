@@ -134,7 +134,7 @@ pub fn retain_publication(
         _ => return Error(publication_damaged()),
     }
     let mut held_bytes = 0u64
-    for i in 0u64 .. list.len(members) {
+    for i in 0 .. list.len(members) {
         let part = members[i]
         let width = list.len(part.canonical)
         let Some(total) = int.checked_add(held_bytes, width) else {
@@ -223,7 +223,7 @@ fn publication_contents(
     let roots = pages.holder_heads(db.holders)[0].roots
     let mut members: List[PublicationMember] = list.new()
     failure_result_from_rep(types.capacity(list.try_reserve(mut members, member_count))) ?=> Store
-    for i in 0u64 .. member_count {
+    for i in 0 .. member_count {
         let Some(
             Member(key),
         ) = publication_row(roots, t, publication_member_key(held.version, i)) ?=> Store else {
@@ -235,7 +235,7 @@ fn publication_contents(
             return Error(Store(publication_damaged()))
         }
         let mut canonical: Bytes = list.new()
-        for n in 0u64 .. chunks {
+        for n in 0 .. chunks {
             let Some(
                 Chunk(take raw),
             ) = publication_row(roots, t, publication_chunk_key(key, n)) ?=> Store else {
@@ -264,7 +264,7 @@ pub fn release_publication(
     if live_holds == 1 {
         stage_drop_table_key(mut plan, t.catalog_key, t.id) ?=> Store
     } else {
-        for i in 0u64 .. member_count {
+        for i in 0 .. member_count {
             let member = publication_member_key(held.version, i)
             let Some(Member(key)) = publication_row(plan.schema.roots, t, member) ?=> Store else {
                 return Error(Store(publication_damaged()))
@@ -275,7 +275,7 @@ pub fn release_publication(
                 return Error(Store(publication_damaged()))
             }
             if refs == 1 {
-                for n in 0u64 .. chunks {
+                for n in 0 .. chunks {
                     remove_publication_row(mut plan, t, publication_chunk_key(key, n)) ?=> Store
                 }
                 remove_publication_row(mut plan, t, publication_object_key(key)) ?=> Store

@@ -91,7 +91,7 @@ fn schema_only(a: Bytes, b: Bytes) -> bool {
     if list.len(a) != list.len(b) || list.len(a) < 2 {
         return false
     }
-    for i in 2u64 .. list.len(a) {
+    for i in 2 .. list.len(a) {
         if a[i] != b[i] {
             return false
         }

@@ -592,7 +592,7 @@ fn set_run(mut h: Host, name: String, take r: Option[Run]) {
 }
 
 fn queued_at(h: Host, name: String) -> Option[u64] noalloc {
-    for i in 0u64 .. list.len(h.queue) {
+    for i in 0 .. list.len(h.queue) {
         if h.queue[i].name == name {
             return Some(i)
         }

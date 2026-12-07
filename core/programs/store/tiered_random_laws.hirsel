@@ -96,7 +96,7 @@ fn random_in(key: u64, lo: Bound[u64], hi: Bound[u64]) -> bool {
 // The model's rows of one table inside [lo, hi].
 fn random_window(model: Map[u64, u8], n: u64, lo: Bound[u64], hi: Bound[u64]) -> u64 {
     let mut inside = 0u64
-    for key in 0u64 .. n {
+    for key in 0 .. n {
         if map.contains(model, key) && random_in(key, lo, hi) {
             inside += 1
         }
@@ -121,7 +121,7 @@ fn random_reads(
     model: Map[u64, u8],
     n: u64,
 ) -> Result[(), Error] waits {
-    for key in 0u64 .. n {
+    for key in 0 .. n {
         if get(read_handle, s, rows, key)? != random_expected(model, key) {
             fail("L69 random: every head and pin reads what its commits wrote")
         }
@@ -153,7 +153,7 @@ fn random_scan(
     } else {
         scan(read_handle, s, rows, lo, hi)?
     }
-    for at in 0u64 .. n {
+    for at in 0 .. n {
         let key = if reverse {
             n - 1 - at
         } else {
@@ -339,10 +339,10 @@ fn random_tables(
         None,
         copy_env(fixture),
         fn(mut tx: Tx, env: (Table[u64, Bytes], Table[u64, Bytes])) -> Result[(), Error] {
-            for key in 0u64 .. RANDOM_ROWS {
+            for key in 0 .. RANDOM_ROWS {
                 put(mut tx, env.0, key, compact_value_of(key, 0, RANDOM_WIDTH))?
             }
-            for key in 0u64 .. MARK_ROWS {
+            for key in 0 .. MARK_ROWS {
                 put(mut tx, env.1, key, compact_value_of(key, 0, RANDOM_WIDTH))?
             }
             Ok(())
@@ -413,7 +413,7 @@ fn random_tx_range(tx: Tx, env: RandomTxEnv, reverse: bool) -> Result[bool, Erro
     } else {
         range(tx, env.table, clone(env.lo), clone(env.hi))?
     }
-    for at in 0u64 .. env.n {
+    for at in 0 .. env.n {
         let key = if reverse {
             env.n - 1 - at
         } else {
@@ -447,7 +447,7 @@ fn random_tx_body(mut tx: Tx, env: RandomTxEnv) -> Result[bool, Error] {
         }
     }
     let many = fetch_many(tx, env.table, clone(env.probes))?
-    for at in 0u64 .. list.len(env.probes) {
+    for at in 0 .. list.len(env.probes) {
         if many[at] != random_expected(env.expected, env.probes[at]) {
             return Ok(false)
         }
@@ -510,7 +510,7 @@ fn random_expected_diff(
     n: u64,
     mut out: List[(Bytes, Option[Bytes])],
 ) -> Result[(), Error] {
-    for key in 0u64 .. n {
+    for key in 0 .. n {
         let after = random_expected(b, key)
         if random_expected(a, key) != after {
             list.push(mut out, (failure_result_from_rep(pager.log_key(t.id, key))?, take after))
@@ -528,7 +528,7 @@ fn random_check_diff(
     if list.len(seen) != list.len(wanted) {
         fail("L69 random: the diff of two heads or pins is exactly the rows their models differ in")
     }
-    for at in 0u64 .. list.len(seen) {
+    for at in 0 .. list.len(seen) {
         let owner = list.slice(seen[at].tree_key, 0, 4)
         let t: Table[u64, Bytes] = if owner == failure_result_from_rep(catalog.prefix(rows.id))? {
             clone(rows)
@@ -688,7 +688,7 @@ fn random_span(
         if list.len(seen) != list.len(wanted) {
             fail("L69 random: a span of every head and pin yields its commits' rows in key order")
         }
-        for at in 0u64 .. list.len(seen) {
+        for at in 0 .. list.len(seen) {
             let value = match view seen[at].value {
                 Some(raw) => Some(row_value(t.readers, t.id, raw)?),
                 None => None,
@@ -807,7 +807,7 @@ fn random_twin_turn(mut twin: RandomTwin, mut db: Db) -> Result[(), Error] waits
         }
     } else if roll == 5 {
         let mut known: Option[u64] = None
-        for k in 0u64 .. list.len(twin.feeds) {
+        for k in 0 .. list.len(twin.feeds) {
             if twin.feeds[k].0 == id {
                 known = Some(k)
             }
@@ -892,10 +892,10 @@ fn random_arm(
     }
     let mut g = take op_plan_in
     let mut initial: Map[u64, u8] = map.new()
-    for key in 0u64 .. RANDOM_ROWS {
+    for key in 0 .. RANDOM_ROWS {
         map.insert(mut initial, key, 0u8)
     }
-    for key in 0u64 .. MARK_ROWS {
+    for key in 0 .. MARK_ROWS {
         map.insert(mut initial, MARK_BASE + key, 0u8)
     }
     let mut model = RandomModel(heads: map.new(), pins: map.new(), forks: 0, pinned_count: 0)
@@ -904,7 +904,7 @@ fn random_arm(
     let mut history: Option[(Snapshot, Map[u64, u8])] = None
     let mut crashes = 0u64
     let mut marks_tiered = false
-    for iteration in 0u64 .. RANDOM_ARM_OPS {
+    for iteration in 0 .. RANDOM_ARM_OPS {
         if iteration % swarm.ttl_every == 0 {
             sweep_streams(
                 mut db,
@@ -1325,7 +1325,7 @@ fn test_l69_pin_after_its_pack_retires(
         fail("L69 random: the Snapshot's lease keeps the retired pack's file")
     }
     let mut initial: Map[u64, u8] = map.new()
-    for key in 0u64 .. RANDOM_ROWS {
+    for key in 0 .. RANDOM_ROWS {
         map.insert(mut initial, key, 0u8)
     }
     let mut model = RandomModel(heads: map.new(), pins: map.new(), forks: 0, pinned_count: 1)

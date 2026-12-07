@@ -203,7 +203,7 @@ fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase)
         a
     } else {
         law_set(mut db, mut model, t, 0u64, 0u64)
-        for k in 1u64 .. 70u64 {
+        for k in 1 .. 70u64 {
             law_set(mut db, mut model, t, k, 100u64 + k)
         }
         let committed = store.snapshot(db)
@@ -268,8 +268,8 @@ fn read_failure_case(c: Clock, r: Random, problem: FailedRead, phase: ReadPhase)
 fn test_global_fence_barrier_failed_reads(c: Clock, r: Random) -> Result[(), (u64, u64)] waits {
     let failures = [ReclaimedBlock, RemoteRead, DeviceRead]
     let phases = [ChangesPage, ViewRead, SubscribeRead]
-    for i in 0u64 .. 3u64 {
-        for j in 0u64 .. 3u64 {
+    for i in 0 .. 3u64 {
+        for j in 0 .. 3u64 {
             if !read_failure_case(c, r, failures[i], phases[j]) {
                 return Error((i, j))
             }

@@ -510,7 +510,7 @@ pub fn utf8_tail(
     available: u64,
     read: scoped fn(u64) -> u8 noalloc,
 ) -> Result[(), Option[u64]] noalloc {
-    for i in 1u64 .. head.width {
+    for i in 1 .. head.width {
         if i >= available {
             return Error(None)
         }
@@ -731,7 +731,7 @@ fn append_reserved_digits(mut s: String, digits: Inline[u8, 64], start: u64) noa
 }
 
 pub fn push_fill(mut out: String, fill: char, count: u64) {
-    for _ in 0u64 .. count {
+    for _ in 0 .. count {
         string.push_char(mut out, fill)
     }
 }

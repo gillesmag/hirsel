@@ -31,7 +31,7 @@ pub fn write(
     schema_shape(plan, root, mut w)
     schema_description(mut w, ",")
     let mut first = true
-    for id in 0u64 .. list.len(w.shared) {
+    for id in 0 .. list.len(w.shared) {
         if w.shared[id] == 2 && id != root {
             string.push(
                 mut w.text,
@@ -244,7 +244,7 @@ fn schema_record(plan: json.JsonPlan, id: u64, fields: List[json.Field], mut w: 
     string.push(mut w.text, "\"properties\":{")
     let path = string.byte_len(w.path)
     string.push(mut w.path, "/properties")
-    for i in 0u64 .. list.len(fields) {
+    for i in 0 .. list.len(fields) {
         let field = fields[i]
         if i != 0 {
             string.push(mut w.text, ",")
@@ -323,7 +323,7 @@ fn schema_tuple(plan: json.JsonPlan, fields: List[u64], mut w: SchemaWriter) {
     string.push(mut w.text, ",\"prefixItems\":[")
     let path = string.byte_len(w.path)
     string.push(mut w.path, "/prefixItems")
-    for i in 0u64 .. list.len(fields) {
+    for i in 0 .. list.len(fields) {
         if i != 0 {
             string.push(mut w.text, ",")
         }
@@ -391,7 +391,7 @@ fn schema_decimal_patterns(limit: String, mut pattern: String) {
     string.push(mut pattern, "[1-9][0-9]{0,")
     string.push_u64(mut pattern, n - 2)
     string.push(mut pattern, "}|")
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let low: u64 = if i == 0 {
             1
         } else {
@@ -412,7 +412,7 @@ pub fn pointer_token(mut path: String, name: String) {
     string.push(mut path, "/")
     let mut start: u64 = 0
     let b = string.as_bytes(name)
-    for i in 0u64 .. list.len(b) {
+    for i in 0 .. list.len(b) {
         if b[i] == b'~' || b[i] == b'/' {
             string.push(mut path, string.slice(name, start, i))
             string.push(
@@ -444,7 +444,7 @@ pub fn length_bound(plan: json.JsonPlan) -> Option[LengthBound] {
     let b = zero_text(plan, plan.root, mut zero)?
     let mut header = 0u64
     let mut entry = 0u64
-    for id in 0u64 .. list.len(plan.shapes) {
+    for id in 0 .. list.len(plan.shapes) {
         match plan.shapes[id] {
             Array(item) => {
                 header = order.max(header, 2u64)
@@ -529,7 +529,7 @@ pub fn prepare(
     let count = codec.schema_definitions(description)
     let mut shapes: List[json.Shape] = list.with_capacity(count)
     let mut pending: List[u64] = list.new()
-    for _ in 0u64 .. count {
+    for _ in 0 .. count {
         list.push(mut shapes, Atom(255))
     }
     let mut seen: Bytes = list.new()
@@ -581,7 +581,7 @@ fn compile_shape(
             let n = codec.schema_word(b, pos)
             pos += 4
             let mut fields: List[u64] = list.with_capacity(n)
-            for _ in 0u64 .. n {
+            for _ in 0 .. n {
                 let child = compile_shape(b, mut pos, mut shapes, mut seen, mut pending)?
                 list.push(mut fields, child)
             }
@@ -629,7 +629,7 @@ fn compile_definition(
     pos += 4
     if b[0] == 0 {
         let mut fields: List[json.Field] = list.new()
-        for _ in 0u64 .. n {
+        for _ in 0 .. n {
             let live = b[pos] == 0
             pos += 1
             let name = schema_name(b, mut pos)?
@@ -643,14 +643,14 @@ fn compile_definition(
         return Ok(Record(take fields))
     }
     let mut variants: List[json.Variant] = list.with_capacity(n)
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         let live = b[pos] == 0
         pos += 1
         let name = schema_name(b, mut pos)?
         let width = codec.schema_word(b, pos)
         pos += 4
         let mut fields: List[u64] = list.new()
-        for _ in 0u64 .. width {
+        for _ in 0 .. width {
             if live {
                 let child = compile_shape(b, mut pos, mut shapes, mut seen, mut pending)?
                 list.push(mut fields, child)
@@ -709,10 +709,10 @@ fn shape_fact(
 
 fn shape_facts(shapes: List[json.Shape]) -> Result[List[json.ShapeFact], json.TypedError] {
     let mut facts: List[json.ShapeFact] = list.with_capacity(list.len(shapes))
-    for i in 0u64 .. list.len(shapes) {
+    for i in 0 .. list.len(shapes) {
         list.push(mut facts, json.ShapeFact(form: i, empty: false, state: 0))
     }
-    for i in 0u64 .. list.len(shapes) {
+    for i in 0 .. list.len(shapes) {
         shape_fact(shapes, mut facts, i)?
     }
     for s in shapes {

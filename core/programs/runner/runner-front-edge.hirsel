@@ -166,7 +166,7 @@ fn edge_tickets_equal(a: List[EdgeTicket], b: List[EdgeTicket]) -> bool noalloc 
     if list.len(a) != list.len(b) {
         return false
     }
-    for i in 0u64 .. list.len(a) {
+    for i in 0 .. list.len(a) {
         if a[i].kek_gen != b[i].kek_gen
             || a[i].issued_at != b[i].issued_at
             || a[i].key_wrap != b[i].key_wrap {
@@ -1673,7 +1673,7 @@ fn edge_route(routes: List[EdgeRoute], name: String) -> Option[EdgeForward] {
         return None
     }
     let mut wild: Option[u64] = None
-    for i in 0u64 .. list.len(routes) {
+    for i in 0 .. list.len(routes) {
         for candidate in routes[i].names {
             if std.http1.equal_ascii(string.as_bytes(candidate), wanted) {
                 return Some(clone(routes[i].forward))
@@ -1730,7 +1730,7 @@ fn acme_reverse_ip(name: String) -> Option[String] {
         V4(raw[3u64], raw[2u64], raw[1u64], raw[0u64])
     } else {
         let mut words: List[u16] = list.with_capacity(8u64)
-        for group in 0u64 .. 8u64 {
+        for group in 0 .. 8u64 {
             let nibble = 31u64 - 4u64 * group
             let a: u16 = int.widen(raw[nibble])
             let b: u16 = int.widen(raw[nibble - 1u64])
@@ -2460,7 +2460,7 @@ fn http_edge_reply(
         return challenge_answer(resolve_challenge(routing, take token, challenge_until), head_only)
     }
     let mut host_name: Option[Bytes] = None
-    for i in 0u64 .. head.count {
+    for i in 0 .. head.count {
         let field = head.fields[i]
         if std.http1.equal_ascii(list.slice(buffer, field.name.start, field.name.end), b"host") {
             if option.is_some(host_name) {

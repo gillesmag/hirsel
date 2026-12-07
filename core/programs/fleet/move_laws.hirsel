@@ -308,7 +308,7 @@ fn fleet_host(
         random,
         store.writer_opening(Memory, 67108864u64, store.default_settings()),
     ))
-    for _ in 1u64 .. incarnation {
+    for _ in 1 .. incarnation {
         let Ok((take earlier, _)) = platform.open(take db, random, config) else {
             fail("fixture: the platform host did not open")
         }
@@ -2436,7 +2436,7 @@ fn fleet_cold_registration_is_host_scoped(
         "cqywgowna4nfawyuskx6wphjmrmjpzbpm",
     )
     let mut hub_name = string.new()
-    for _ in 0u64 .. 1200u64 {
+    for _ in 0 .. 1200u64 {
         string.push(mut hub_name, "h")
     }
     let facts: platform.operator.RegistrationFacts = RegisteredGroup(

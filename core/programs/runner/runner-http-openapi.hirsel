@@ -62,7 +62,7 @@ fn openapi_binding(
     let mut body_fields: List[std.json.Field] = list.new()
     let root = input.facts[input.root].form
     if let Record(fields) = input.shapes[root] {
-        for index_field in 0u64 .. list.len(fields) {
+        for index_field in 0 .. list.len(fields) {
             let field = view fields[index_field]
             let source = http_argument_source(
                 result.unwrap(find_http_source(binding.fields, field.name)),
@@ -212,7 +212,7 @@ fn openapi_query_schema(mut doc: String, op: HttpQueryPlan, index: u64) {
     } else {
         string.push(mut doc, ",\"items\":{\"oneOf\":[")
         let mut first = true
-        for slot_index in 0u64 .. list.len(op.projections) {
+        for slot_index in 0 .. list.len(op.projections) {
             for present in [false, true] {
                 if !first {
                     string.push(mut doc, ",")
@@ -269,7 +269,7 @@ fn http_openapi(
     policy: operator.HttpPolicy,
 ) -> Bytes {
     let mut paths: Map[String, List[u64]] = map.new()
-    for index in 0u64 .. list.len(ops) {
+    for index in 0 .. list.len(ops) {
         let op = view ops[index]
         let path = if op.alias {
             operation_path(op.binding.op)

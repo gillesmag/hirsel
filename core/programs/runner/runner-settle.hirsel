@@ -82,7 +82,7 @@ fn target_binding_of(description: Bytes) -> Result[Inline[u8, 32], store.DeployE
         return Error(ImportMalformed)
     }
     let mut out: Inline[u8, 32] = [0u8; 32]
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         out[i] = digest[i]
     }
     Ok(out)
@@ -227,7 +227,7 @@ fn verify_settlement(
             if list.len(applied.rewrites) != 0u64 || list.len(rows) != list.len(expected) {
                 return Error(Unsettled)
             }
-            for i in 0u64 .. list.len(rows) {
+            for i in 0 .. list.len(rows) {
                 if rows[i].0 != expected[i].0 || rows[i].1 != expected[i].1 {
                     return Error(Unsettled)
                 }

@@ -17,7 +17,7 @@ fn prepare_writer_pages(
             prepared.first_stamp,
             failure_result_from_rep(catalog.stamp_after(cell.get(issued)))?,
         )
-        for i in 0u64 .. pages.data_row_count(prepared.ops) {
+        for i in 0 .. pages.data_row_count(prepared.ops) {
             let write = {
                 let row = pages.data_row(prepared.ops, i)
                 let Some(PendingChunk(body)) = view row.value else {
@@ -66,7 +66,7 @@ fn prepare_writer_pages(
 
 fn direct_writes(ops: pages.DataRows) -> Result[List[Arc[format.DirectWrite]], types.Failure] {
     let mut writes: List[Arc[format.DirectWrite]] = list.new()
-    for slot in 0u64 .. pages.data_row_count(ops) {
+    for slot in 0 .. pages.data_row_count(ops) {
         let row = pages.data_row(ops, slot)
         if let Some(SealedChunk(chunk)) = view row.value {
             types.capacity(list.try_reserve(mut writes, 1))?
@@ -169,12 +169,12 @@ fn secure_direct_writes(
         }
     } else {
         let d = log_directory(db)?
-        for i in 0u64 .. list.len(writes) {
+        for i in 0 .. list.len(writes) {
             let chunk = writes[i]
             if let Error(
                 take problem,
             ) = manifest.install_direct_pack(d, chunk.place.pack, chunk.wire) {
-                for installed in 0u64 .. i {
+                for installed in 0 .. i {
                     let name = failure_result_from_rep(manifest.paged_pack_path(
                         writes[installed].place.pack,
                     ))?

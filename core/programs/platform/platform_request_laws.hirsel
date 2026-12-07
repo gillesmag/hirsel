@@ -1141,7 +1141,7 @@ fn slice3_observes_readiness_history_and_event_gaps(c: Clock, rnd: Random) -> Re
             "a lifecycle event leaked diagnostic text",
         )
     }
-    for _ in 0u64 .. 257u64 {
+    for _ in 0 .. 257u64 {
         record_event(
             mut r.h,
             group.incarnation,
@@ -1180,7 +1180,7 @@ fn slice3_observes_readiness_history_and_event_gaps(c: Clock, rnd: Random) -> Re
         fail("workload page did not leave a cursor")
     }
     expect(list.len(first) == 1 && cursor == "g", "workload page did not stop at one group")
-    for _ in 0u64 .. 4u64 {
+    for _ in 0 .. 4u64 {
         record_event(mut reopened.h, group.incarnation, None, None, None, StoppedLifecycle)
     }
     let EventsAnswer(page) = observe_answer(mut reopened, EventsAsk(clone(group), None)) else {

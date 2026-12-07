@@ -880,7 +880,7 @@ fn host_cut_request(attempt: Bytes, digest: Bytes, deadline: u64) -> Option[stor
         return None
     }
     let mut hash: Inline[u8, 32] = [0u8; 32]
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         hash[i] = digest[i]
     }
     Some(store.Cutover(attempt: clone(attempt), digest: hash, deadline: deadline))

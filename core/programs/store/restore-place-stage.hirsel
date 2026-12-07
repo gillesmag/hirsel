@@ -443,7 +443,7 @@ fn restore_stage_serving_place(
     restore_spend(mut room, 2 * restore_request_workspace())?
     restore_spend(mut room, restore_head_workspace())?
     let mut head = read_place_head(mut source.place, source.op_ms)?
-    for _ in 0u64 .. PLACE_RESTORE_RETRIES {
+    for _ in 0 .. PLACE_RESTORE_RETRIES {
         match stage_place_once(
             mut source.place,
             mut source.code,

@@ -197,7 +197,7 @@ pub fn read_rewrite_frame(
     if list.len(rewrites) == 0 {
         return Error(ImportMalformed)
     }
-    for i in 0u64 .. list.len(rewrites) {
+    for i in 0 .. list.len(rewrites) {
         let row = rewrites[i]
         if list.len(row.value) > types.VALUE_LIMIT
             || (i != 0 && compare_rewrite(rewrites[i - 1], row.id, row.key) != Less) {

@@ -23,7 +23,7 @@ type Receive {
 fn digest_of(b: Bytes) -> Bytes {
     let digest = sha256.hash(b)
     let mut out: Bytes = list.with_capacity(32u64)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.push(mut out, digest[i])
     }
     out
@@ -44,7 +44,7 @@ fn blob_key(incarnation: u64, digest: Bytes) -> Bytes {
 
 fn blob_bound(incarnation: u64, fill: u8) -> Bytes {
     let mut digest: Bytes = list.with_capacity(32u64)
-    for _ in 0u64 .. 32u64 {
+    for _ in 0 .. 32u64 {
         list.push(mut digest, fill)
     }
     blob_key(incarnation, digest)

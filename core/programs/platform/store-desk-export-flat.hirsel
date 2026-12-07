@@ -516,7 +516,7 @@ fn flat_expr(
     if op == 18 {
         let n = std.codec.schema_word(expr, next)
         let mut start = next + 4
-        for i in 0u64 .. n {
+        for i in 0 .. n {
             flat_expr(
                 s,
                 expr,
@@ -613,7 +613,7 @@ fn flat_definition(
         visit("\(path).$tag", display, "tag", Text, optional, None)?
     }
     let mut field = 5u64
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         let live = def[field] == 0
         let mut label = field + 1
         let name = std.codec.take_string(def, mut label) ?=> |_| Store("Decode")
@@ -644,7 +644,7 @@ fn flat_definition(
             }
             visit("\(path).$tag", display, "tag", Text, optional, Some(TextCell(clone(name))))?
         }
-        for j in 0u64 .. width {
+        for j in 0 .. width {
             if live && (selected == None || picked) {
                 flat_expr(
                     s,
@@ -877,7 +877,7 @@ fn flat_row(
 ) -> Result[List[Option[FlatCell]], store.desk_frame.Refusal] {
     let width = list.len(plan.columns)
     let mut cells: List[Option[FlatCell]] = list.with_capacity(width)
-    for _ in 0u64 .. width {
+    for _ in 0 .. width {
         list.push(mut cells, None)
     }
     let mut col_at = 0u64
@@ -962,7 +962,7 @@ fn csv_quoted(mut out: Bytes, text: Bytes) {
 }
 
 fn csv_header(plan: FlatPlan, mut out: Bytes) {
-    for i in 0u64 .. list.len(plan.columns) {
+    for i in 0 .. list.len(plan.columns) {
         if i != 0 {
             list.push(mut out, b',')
         }
@@ -1018,7 +1018,7 @@ fn csv_cell(mut out: Bytes, cell: FlatCell) {
 }
 
 fn csv_row(cells: List[Option[FlatCell]], mut out: Bytes) {
-    for i in 0u64 .. list.len(cells) {
+    for i in 0 .. list.len(cells) {
         if i != 0 {
             list.push(mut out, b',')
         }

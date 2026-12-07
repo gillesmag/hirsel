@@ -208,7 +208,7 @@ fn object_export_capture(
                     reference,
                 ))?
             }
-            for suffix_index in 0u64 .. list.len(suffix) {
+            for suffix_index in 0 .. list.len(suffix) {
                 let item = history.history_length(
                     suffix[suffix_index],
                     head.checkpoint.seq + 1 + suffix_index,
@@ -401,7 +401,7 @@ fn object_export_tail_capture(
         },
     ))?
     let mut journaled = 0u64
-    for suffix_index in 0u64 .. list.len(suffix) {
+    for suffix_index in 0 .. list.len(suffix) {
         let item = history.history_length(suffix[suffix_index], from_entry.seq + 1 + suffix_index)
         let key = deploy_result(failure_result_from_rep(history.history_read_key("e-", item)))?
         if item.len < 128 {

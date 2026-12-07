@@ -149,7 +149,7 @@ pub fn resident_chunks(
     installed: manifest.PackDiskState,
 ) -> Result[ResidentChunks, types.Failure] {
     let mut found = ResidentChunks(rows: list.new(), packs: map.new())
-    for slot in 0u64 .. list.len(roots) {
+    for slot in 0 .. list.len(roots) {
         let tree = roots[slot].collections
         resident_chunk_map(mut found, slot, tree.root, tree.paging, installed)?
     }

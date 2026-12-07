@@ -1962,7 +1962,7 @@ fn finite_body_requests(n: Net, c: Clock, tasks: Tasks) -> u64 waits {
             observed_exchange(n, c, addr, observed, wire, schedule, 204)
             executed += 1
         }
-        for cut in 1u64 .. list.len(head) {
+        for cut in 1 .. list.len(head) {
             observed_exchange(n, c, addr, observed, wire, Cut(cut), 204)
             executed += 1
         }

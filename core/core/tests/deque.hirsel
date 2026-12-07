@@ -254,10 +254,10 @@ const RING_CAPS: Inline[u64, 2] = [5, 8]
 
 fn ring_at(cap: u64, h: u64, n: u64) -> Deque[u64] {
     let mut d: Deque[u64] = deque.with_capacity(cap)
-    for i in 0u64 .. cap {
+    for i in 0 .. cap {
         deque.push_back(mut d, 100 + i)
     }
-    for _ in 0u64 .. h {
+    for _ in 0 .. h {
         let _ = deque.pop_front(mut d)
     }
     while deque.len(d) > 0 {
@@ -293,7 +293,7 @@ fn agrees(take q: Deque[u64], m: List[u64]) -> bool {
     if deque.len(d) != n {
         return false
     }
-    for j in 0u64 .. n {
+    for j in 0 .. n {
         if read_or_zero(deque.get(d, j)) != m[j] {
             return false
         }
@@ -306,7 +306,7 @@ fn agrees(take q: Deque[u64], m: List[u64]) -> bool {
     if !ends_ok || read_or_zero(deque.get(d, n)) != 0 {
         return false
     }
-    for j in 0u64 .. n {
+    for j in 0 .. n {
         if option.unwrap(deque.pop_front(mut d)) != m[j] {
             return false
         }
@@ -317,7 +317,7 @@ fn agrees(take q: Deque[u64], m: List[u64]) -> bool {
 // The model without element i, in order.
 fn without(m: List[u64], i: u64) -> List[u64] {
     let mut r: List[u64] = list.new()
-    for j in 0u64 .. list.len(m) {
+    for j in 0 .. list.len(m) {
         if j != i {
             list.push(mut r, m[j])
         }
@@ -329,7 +329,7 @@ fn without(m: List[u64], i: u64) -> List[u64] {
 fn model_get() -> bool {
     for cap in RING_CAPS {
         for n in 1u64 .. cap + 1 {
-            for h in 0u64 .. cap {
+            for h in 0 .. cap {
                 if !agrees(ring_at(cap, h, n), model(n)) {
                     return false
                 }
@@ -343,8 +343,8 @@ fn model_get() -> bool {
 fn model_set() -> bool {
     for cap in RING_CAPS {
         for n in 1u64 .. cap + 1 {
-            for h in 0u64 .. cap {
-                for i in 0u64 .. n {
+            for h in 0 .. cap {
+                for i in 0 .. n {
                     let mut d = ring_at(cap, h, n)
                     let mut m = model(n)
                     let old = deque.set(mut d, i, 50 + i)
@@ -362,8 +362,8 @@ fn model_set() -> bool {
 fn model_remove() -> bool {
     for cap in RING_CAPS {
         for n in 1u64 .. cap + 1 {
-            for h in 0u64 .. cap {
-                for i in 0u64 .. n {
+            for h in 0 .. cap {
+                for i in 0 .. n {
                     let mut d = ring_at(cap, h, n)
                     let m = model(n)
                     if deque.remove(mut d, i) != m[i] || !agrees(take d, without(m, i)) {
@@ -383,8 +383,8 @@ fn model_remove() -> bool {
 fn model_swap_remove() -> bool {
     for cap in RING_CAPS {
         for n in 1u64 .. cap + 1 {
-            for h in 0u64 .. cap {
-                for i in 0u64 .. n {
+            for h in 0 .. cap {
+                for i in 0 .. n {
                     let mut b = ring_at(cap, h, n)
                     let mut mb = model(n)
                     let last = mb[n - 1]
@@ -559,7 +559,7 @@ fn reserve_refused() -> (u64, u64, u64) {
 fn record_push_ends() -> bool {
     for h in 0u64 .. 5 {
         let mut d: Deque[Triple] = deque.with_capacity(5)
-        for _ in 0u64 .. h {
+        for _ in 0 .. h {
             deque.push_back(mut d, Triple(a: 0, b: 0, c: 0))
             let _ = deque.pop_front(mut d)
         }

@@ -53,7 +53,7 @@ fn admit(mut db: store.Db, h: Handles, n: u64) -> Result[(), store.Error] waits 
             None,
             args,
             fn(mut tx, env) -> Result[(), shadow_log.Error] {
-                for child in 0u64 .. env.1 {
+                for child in 0 .. env.1 {
                     store.put(mut tx, env.0.grants, child, 500) ?=> Store
                     shadow_log.fork(mut tx, env.0.feed, child, b"session", 600)?
                 }

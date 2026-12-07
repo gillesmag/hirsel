@@ -135,7 +135,7 @@ pub fn dispatch(
     connect(mut n.input, mut n.hidden, mut n.synapses, mut g)?
     connect(mut n.hidden, mut n.output, mut n.synapses, mut g)?
     for _ in 0 .. warmup + iterations {
-        for _ in 0u64 .. 1000u64 {
+        for _ in 0 .. 1000u64 {
             train(mut n, 0.0, 0.0, 0.0)
             train(mut n, 1.0, 0.0, 1.0)
             train(mut n, 0.0, 1.0, 1.0)

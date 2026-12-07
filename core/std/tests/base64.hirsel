@@ -142,9 +142,9 @@ fn reference_base64(raw: Bytes) -> Bytes {
 // expect: run vector_blocks_match_rfc4648() = true
 fn vector_blocks_match_rfc4648() -> bool {
     let mut random: u64 = 0x5281f625bd4c3315
-    for n in 0u64 .. 130u64 {
+    for n in 0 .. 130u64 {
         let mut raw: Bytes = list.with_capacity(n)
-        for _ in 0u64 .. n {
+        for _ in 0 .. n {
             random ^= random << 13
             random ^= random >> 7
             random ^= random << 17
@@ -169,7 +169,7 @@ fn vector_blocks_match_rfc4648() -> bool {
     let mut coded: Bytes = list.with_capacity(96)
     list.fill(mut coded, 96, b'A')
     // A single invalid byte anywhere in the middle packet rejects the whole input.
-    for lane in 0u64 .. 32u64 {
+    for lane in 0 .. 32u64 {
         coded[32 + lane] = b'%'
         if decoded(coded) != None {
             return false
@@ -181,7 +181,7 @@ fn vector_blocks_match_rfc4648() -> bool {
     for x in 0u64 .. 256 {
         let byte: u8 = int.narrow(x)
         let mut value: Option[u8] = None
-        for digit in 0u8 .. 64u8 {
+        for digit in 0 .. 64u8 {
             if reference_digit(digit) == byte {
                 value = Some(digit)
             }
@@ -312,9 +312,9 @@ fn micro_base64url() -> bool {
 fn sink_prefix_law() -> bool {
     let prefix = b"prefix:"
     let mut random: u64 = 0x9e3779b97f4a7c15
-    for n in 0u64 .. 130u64 {
+    for n in 0 .. 130u64 {
         let mut raw: Bytes = list.with_capacity(n)
-        for _ in 0u64 .. n {
+        for _ in 0 .. n {
             random ^= random << 13
             random ^= random >> 7
             random ^= random << 17
@@ -330,7 +330,7 @@ fn sink_prefix_law() -> bool {
         let mut padded_url = string.from("prefix:")
         base64.encode_url(mut padded_url, raw, true)
         let mut expected_url: Bytes = clone(expected)
-        for i in 0u64 .. list.len(expected_url) {
+        for i in 0 .. list.len(expected_url) {
             if expected_url[i] == b'+' {
                 expected_url[i] = b'-'
             } else if expected_url[i] == b'/' {

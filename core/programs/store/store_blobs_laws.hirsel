@@ -6,7 +6,7 @@ const BLOB_LAW_STEPS: u64 = 100000000
 
 fn blob_law_chunk(n: u64, width: u64) -> Bytes {
     let mut raw: Bytes = list.with_capacity(width)
-    for i in 0u64 .. width {
+    for i in 0 .. width {
         let byte: u8 = int.truncate(n * 131 + i * 7 + 3)
         list.push(mut raw, byte)
     }
@@ -329,7 +329,7 @@ fn test_blobs_tiered_resume_after_reopen_and_pinned_read(
     let (_, id) = blobs_identity(b)
     set_residency(mut db, id, Tiered)?
     let u = blob_law_begin(mut db, b)?
-    for n in 0u64 .. 5u64 {
+    for n in 0 .. 5u64 {
         let _ = blob_law_append(mut db, b, u, n, 1, 65536)?
     }
     let cut = checkpoint(mut db)?

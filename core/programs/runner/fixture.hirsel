@@ -1204,7 +1204,7 @@ pub fn relay_end(take r: Relay) waits {
 // whole String before it is refused Malformed.
 pub fn string_arg(n: u64, trailing: bool) -> Bytes {
     let mut s: Bytes = list.new()
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         list.push(mut s, 97u8)
     }
     let mut b: Bytes = list.new()

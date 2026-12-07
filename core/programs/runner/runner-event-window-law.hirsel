@@ -95,7 +95,7 @@ fn window_audience(db: store.Db, h: Qh) -> WindowAudience waits {
     let mut joined: List[Joiner] = list.new()
     let fast = failed_read_owner(mut joined, mut rounds, 1u64)
     let slow = failed_read_owner(mut joined, mut rounds, 3u64)
-    for i in 0u64 .. 2u64 {
+    for i in 0 .. 2u64 {
         let who = 1u64 + 2u64 * i
         let _ = event_law_at_base(mut topics, mut b, who, 1u32, 1u64, gap_law_input(key, 1u64, 7u8))
     }
@@ -378,7 +378,7 @@ fn window_trial(
     let second = store.StreamId(t: first.t, n: 12u64)
     let (to, calls_from): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
     if width != 0u64 {
-        for i in 0u64 .. width {
+        for i in 0 .. width {
             let stream = store.StreamId(t: first.t, n: 40u64 + i)
             result.unwrap(window_request(mut hd, key, stream, false, to))
             if i + 1u64 < width {
@@ -393,7 +393,7 @@ fn window_trial(
         if unreleased(hd) {
             return Error("head ran past its funded window")
         }
-        for i in 0u64 .. width {
+        for i in 0 .. width {
             let Ok(EventReleased(boxed)) = channel.try_receive(event_messages(inbox)) else {
                 return Error("window did not drain at its bound")
             }
@@ -565,7 +565,7 @@ fn window_trial(
         ),
     )
     let mut stalled: Option[(WireCheck, List[(u32, u64)], Frame)] = None
-    for n in 1u64 .. 3u64 {
+    for n in 1 .. 3u64 {
         let Ok(EventReleased(take boundary)) = channel.try_receive(event_messages(received)) else {
             return Error("event version absent from the acknowledged FIFO")
         }

@@ -573,7 +573,7 @@ fn mixed_same_reads(a: List[Read], b: List[Read]) -> bool {
     if list.len(a) != list.len(b) {
         return false
     }
-    for i in 0u64 .. list.len(a) {
+    for i in 0 .. list.len(a) {
         let same = match (a[i], b[i]) {
             (Point(x), Point(y)) => x == y,
             (Span(x0, x1), Span(y0, y1)) => x0 == y0 && x1 == y1,

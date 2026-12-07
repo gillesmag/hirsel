@@ -729,7 +729,7 @@ fn edge_h2_serves_10000_idle_connections(r: Random, tasks: Tasks) -> Result[(), 
     let mut preface: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
     list.append(mut preface, h2_law_raw_frame(4u8, 0u8, 0u32, b""))
     let mut clients: List[(ReadHalf, WriteHalf)] = list.with_capacity(EDGE_LAW_H2_CONNECTIONS)
-    for i in 0u64 .. EDGE_LAW_H2_CONNECTIONS {
+    for i in 0 .. EDGE_LAW_H2_CONNECTIONS {
         let Some(
             (take read_half, take write_half),
         ) = edge_law_dial_alpn(n, addr, roots, "h2") else {
@@ -854,7 +854,7 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
         run_edge_law_https,
     )
     let mut idle_conns: List[(ReadHalf, WriteHalf)] = list.with_capacity(10000u64)
-    for _ in 0u64 .. 10000u64 {
+    for _ in 0 .. 10000u64 {
         let Some(take pair) = edge_law_dial_tls(n, addr, roots) else {
             return Error(10u64)
         }
@@ -933,7 +933,7 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
     )
     // Establish 3 idle connections (> handshakes_max = 2) to prove established != handshake slots.
     let mut hs_idle: List[(ReadHalf, WriteHalf)] = list.with_capacity(3u64)
-    for _ in 0u64 .. 3u64 {
+    for _ in 0 .. 3u64 {
         let Some(take pair) = edge_law_dial_tls(n, hs_addr, roots) else {
             return Error(21u64)
         }
@@ -944,7 +944,7 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
     let stall2 = result.unwrap(host.connect(n, hs_addr, Never))
     // Wait a virtual tick so the acceptor spawns both stalled handshake tasks.
     let mut stalled_ok = false
-    for _ in 0u64 .. 4u64 {
+    for _ in 0 .. 4u64 {
         if let None = edge_law_dial_tls(n, hs_addr, roots) {
             stalled_ok = true
             break
@@ -991,7 +991,7 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
     let p80_idle2 = result.unwrap(host.connect(n, p80_addr, Never))
     // 3rd connection exceeds connections_max = 2 and must close without stalling.
     let mut refused_80 = false
-    for _ in 0u64 .. 4u64 {
+    for _ in 0 .. 4u64 {
         let Ok(take extra) = host.connect(n, p80_addr, Never) else {
             refused_80 = true
             break
@@ -1014,7 +1014,7 @@ fn edge_slim_idle_connections_and_cap(r: Random, tasks: Tasks) -> Result[(), u64
     let mut big_r = take r80
     let mut big_w = take w80
     let mut big_req: Bytes = clone(b"GET /big HTTP/1.1\r\nHost: web.test\r\nX-Pad: ")
-    for _ in 0u64 .. 10000u64 {
+    for _ in 0 .. 10000u64 {
         list.push(mut big_req, b'a')
     }
     list.append(mut big_req, b"\r\n\r\n")
@@ -2802,7 +2802,7 @@ fn accept_fault_check_backoff(times: List[u64], label: String) -> Result[(), Str
     if list.len(times) < 4u64 {
         return Error("\(label): expected >= 4 accepts after 3 Exhausted, got \(list.len(times))")
     }
-    for i in 1u64 .. 4u64 {
+    for i in 1 .. 4u64 {
         if int.saturating_sub(times[i], times[i - 1u64]) < 50000000u64 {
             return Error("\(label): accept retry \(i) did not back off >= 50ms")
         }
@@ -2853,7 +2853,7 @@ fn edge_and_front_accept_survive_exhausted_backoff(
         ),
         run_edge_law_http,
     )
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         let Some(next) = core.clock.idle(mut hand1) else {
             break
         }
@@ -2914,7 +2914,7 @@ fn edge_and_front_accept_survive_exhausted_backoff(
         run_edge_law_https,
     )
     let mut got_arrival: Option[EdgeArrival] = None
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         let next = core.clock.idle(mut hand2)
         if option.is_none(got_arrival) {
             if let Ok(take arr) = channel.try_receive(arrivals2) {
@@ -2941,7 +2941,7 @@ fn edge_and_front_accept_survive_exhausted_backoff(
     }
     let owner_ok = arr2.lease.binding.owner == b"web"
     let _ = take arr2
-    for _ in 0u64 .. 4u64 {
+    for _ in 0 .. 4u64 {
         let Some(at) = core.clock.idle(mut hand2) else {
             break
         }
@@ -2999,7 +2999,7 @@ fn edge_and_front_accept_survive_exhausted_backoff(
         },
     )
     let mut opened_uri: Option[Bytes] = None
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         let next = core.clock.idle(mut hand3)
         if let Ok(take u) = channel.try_receive(got_open_rx) {
             opened_uri = Some(take u)

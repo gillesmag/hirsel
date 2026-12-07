@@ -157,7 +157,7 @@ fn text_at(data: Bytes, s: http1.Span, text: Bytes) -> bool noalloc {
     if width(s) != list.len(text) {
         return false
     }
-    for i in 0u64 .. width(s) {
+    for i in 0 .. width(s) {
         if int.to_ascii_lower(data[s.start + i]) != int.to_ascii_lower(text[i]) {
             return false
         }

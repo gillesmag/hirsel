@@ -477,7 +477,7 @@ fn two_words(a: u8, b: u8) -> Bytes {
 fn with_value(c: Change, number: u8, rest: u64) -> Change {
     let mut v: Bytes = list.new()
     list.push(mut v, number)
-    for _ in 0u64 .. rest {
+    for _ in 0 .. rest {
         list.push(mut v, 0u8)
     }
     Change(
@@ -2134,7 +2134,7 @@ pub fn law_desk_decode(c: Clock) -> bool waits {
         let number = low | (high << 8)
         let raw = list.slice(stored, 2, list.len(stored))
         let mut found = list.len(record.schemas)
-        for j in 0u64 .. list.len(record.schemas) {
+        for j in 0 .. list.len(record.schemas) {
             if record.schemas[j].number == number {
                 found = j
             }
@@ -2399,7 +2399,7 @@ fn test_rehearsal_largest_fan_in(c: Clock) -> Result[(), Error] waits {
     let (orgs, rows) = bind_declaration(mut db, Migrate, rehearsal_lookup_old)?
     ev_put(mut db, orgs, 7u64, 10u64)?
     ev_put(mut db, orgs, 9u64, 20u64)?
-    for id in 1u64 .. 7u64 {
+    for id in 1 .. 7u64 {
         ev_put(mut db, rows, id, EvOne(a: id))?
     }
     let report = rehearse_evolution(db, code.describe(rehearsal_lookup_new))?

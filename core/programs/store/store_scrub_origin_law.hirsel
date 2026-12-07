@@ -51,7 +51,7 @@ fn disk_test_scrub_restart_origins(
     }
     list.push(mut starts, total)
     let mut clean: Option[u64] = None
-    for origin in 0u64 .. n {
+    for origin in 0 .. n {
         let mut now = scrub_origin_time(
             manual.generation,
             total,

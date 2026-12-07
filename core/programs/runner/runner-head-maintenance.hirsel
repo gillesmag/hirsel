@@ -65,7 +65,7 @@ fn advance_maintenance[G: send, H: shareable + inert + send](
     if upkeep_tend(mut hd)? {
         return Ok(true)
     }
-    for i in 0u64 .. list.len(hd.upkeep.policy.jobs) {
+    for i in 0 .. list.len(hd.upkeep.policy.jobs) {
         let worked = match hd.upkeep.policy.jobs[i] {
             Build => upkeep_build(mut hd)?,
             Sweep => upkeep_sweep(mut hd)?,

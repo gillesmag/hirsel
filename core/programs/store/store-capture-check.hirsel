@@ -273,7 +273,7 @@ fn check_mark(
         capture.capture_list_slots(p.state),
     ))?
     let mut base = 0u64
-    for i in 0u64 .. list.len(packs) {
+    for i in 0 .. list.len(packs) {
         if let Error(
             take problem,
         ) = failure_result_from_rep(capture.check_envelope(
@@ -343,7 +343,7 @@ fn check_prepared(
         let scratch = capture.capture_check_scratch(p.state)
         let located = bound bytes capture.capture_add(scratch, summary.repeats) {
             walk.locations = capture.check_repeat_slots(walk.visits)
-            for i in 0u64 .. list.len(walk.visits.visited) {
+            for i in 0 .. list.len(walk.visits.visited) {
                 walk.visits.visited[i] = 0u8
             }
             walk.locate = true

@@ -234,8 +234,8 @@ fn exhaustive_pair[T: integer](a: T, b: T, wide_a: i64, wide_b: i64) {
 // expect: run scalar_pairs_i8() = 65536
 fn scalar_pairs_i8() -> u64 {
     let mut pairs: u64 = 0
-    for a in -128i64 .. 128i64 {
-        for b in -128i64 .. 128i64 {
+    for a in -128 .. 128i64 {
+        for b in -128 .. 128i64 {
             let small_a: i8 = int.narrow(a)
             let small_b: i8 = int.narrow(b)
             exhaustive_pair(small_a, small_b, a, b)
@@ -248,8 +248,8 @@ fn scalar_pairs_i8() -> u64 {
 // expect: run scalar_pairs_u8() = 65536
 fn scalar_pairs_u8() -> u64 {
     let mut pairs: u64 = 0
-    for a in 0i64 .. 256i64 {
-        for b in 0i64 .. 256i64 {
+    for a in 0 .. 256i64 {
+        for b in 0 .. 256i64 {
             let small_a: u8 = int.narrow(a)
             let small_b: u8 = int.narrow(b)
             exhaustive_pair(small_a, small_b, a, b)
@@ -276,7 +276,7 @@ fn exhaustive_bits[T: integer](typed: T, wide: i64, raw: u64, signed: bool) {
     let mut remaining = raw
     let mut reversed: u64 = 0
     let mut unset: u64 = 0
-    for _ in 0u64 .. 8u64 {
+    for _ in 0 .. 8u64 {
         let bit = remaining % 2
         reversed = reversed * 2 + bit
         unset += 1 - bit
@@ -299,7 +299,7 @@ fn exhaustive_bits[T: integer](typed: T, wide: i64, raw: u64, signed: bool) {
     assert(ones_leading == leading)
     let ones_trailing: u64 = int.widen(int.trailing_ones(typed))
     assert(ones_trailing == trailing)
-    for count in 0u32 .. 8u32 {
+    for count in 0 .. 8u32 {
         let shift: u64 = int.widen(count)
         let factor: i64 = int.narrow(1u64 << shift)
         let magnitude = int.abs(wide)
@@ -322,7 +322,7 @@ fn exhaustive_bits[T: integer](typed: T, wide: i64, raw: u64, signed: bool) {
 // expect: run scalar_bits_u8_i8() = 512
 fn scalar_bits_u8_i8() -> u64 {
     let mut patterns: u64 = 0
-    for raw in 0u64 .. 256u64 {
+    for raw in 0 .. 256u64 {
         let signed: i8 = int.truncate(raw)
         let unsigned: u8 = int.narrow(raw)
         exhaustive_bits(signed, int.widen(signed), raw, true)

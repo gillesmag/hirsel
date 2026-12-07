@@ -283,7 +283,7 @@ pub fn validate_source_map(
             }
         }
     }
-    for i in 0u64 .. list.len(source_map) {
+    for i in 0 .. list.len(source_map) {
         let item = source_map[i]
         if i != 0 && !(source_map[i - 1u64].target < item.target) {
             return Error(ImportMalformed)

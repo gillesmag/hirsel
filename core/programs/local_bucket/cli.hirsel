@@ -62,7 +62,7 @@ fn parse_grant_flags(flags: String) -> Option[(bool, bool, bool, bool, bool)] no
     let d = raw[2u64] == b'1'
     let v = raw[3u64] == b'1'
     let i = raw[4u64] == b'1'
-    for idx in 0u64 .. 5u64 {
+    for idx in 0 .. 5u64 {
         if raw[idx] != b'0' && raw[idx] != b'1' {
             return None
         }

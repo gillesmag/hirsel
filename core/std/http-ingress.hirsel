@@ -969,13 +969,13 @@ resource type ServerTasks {
     refusals: List[RefusalSlot],
     acceptors: List[Task[()]]
 } drop(group) {
-    for i in 0u64 .. list.len(group.acceptors) {
+    for i in 0 .. list.len(group.acceptors) {
         task.cancel(mut group.acceptors[i])
     }
-    for i in 0u64 .. list.len(group.refusals) {
+    for i in 0 .. list.len(group.refusals) {
         task.cancel(mut group.refusals[i].child)
     }
-    for i in 0u64 .. list.len(group.connections) {
+    for i in 0 .. list.len(group.connections) {
         let slot = replace(mut group.connections[i], None)
         if let Some(take held) = take slot {
             let mut active = take held
@@ -983,7 +983,7 @@ resource type ServerTasks {
             group.connections[i] = Some(take active)
         }
     }
-    for i in 0u64 .. list.len(group.promoted) {
+    for i in 0 .. list.len(group.promoted) {
         let slot = replace(mut group.promoted[i], None)
         if let Some(take held) = take slot {
             let mut active = take held
@@ -994,7 +994,7 @@ resource type ServerTasks {
 }
 
 fn refuse(mut slots: List[RefusalSlot], take socket: Socket, at: u64) noalloc {
-    for i in 0u64 .. list.len(slots) {
+    for i in 0 .. list.len(slots) {
         if !slots[i].busy {
             let job = RefusalJob(socket: take socket, at)
             if let Ok(()) = channel.try_send(slots[i].tx, take job) {
@@ -1060,7 +1060,7 @@ fn route_upgrades(
     end: u64,
 ) -> u64 noalloc {
     let mut count = 0u64
-    for i in 0u64 .. end {
+    for i in 0 .. end {
         if let Some(slot) = slots[i] {
             if !slot.retiring && router.same_route(slot.route, route) {
                 count += 1
@@ -1098,7 +1098,7 @@ fn watch_stop(take job: StopJob) waits {
 }
 
 fn close_admission(mut group: ServerTasks) waits {
-    for i in 0u64 .. list.len(group.acceptors) {
+    for i in 0 .. list.len(group.acceptors) {
         task.cancel(mut group.acceptors[i])
     }
     while let Some(take child) = list.pop(mut group.acceptors) {
@@ -1111,7 +1111,7 @@ fn close_admission(mut group: ServerTasks) waits {
             }
         }
     }
-    for i in 0u64 .. list.len(group.connections) {
+    for i in 0 .. list.len(group.connections) {
         let current = replace(mut group.connections[i], None)
         if let Some(take held) = take current {
             let mut current_job = take held
@@ -1121,7 +1121,7 @@ fn close_admission(mut group: ServerTasks) waits {
             group.connections[i] = Some(take current_job)
         }
     }
-    for i in 0u64 .. list.len(group.refusals) {
+    for i in 0 .. list.len(group.refusals) {
         task.cancel(mut group.refusals[i].child)
     }
     while let Some(take ended) = list.pop(mut group.refusals) {
@@ -1417,7 +1417,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
         list.new()
     }
     if has_context {
-        for _ in 0u64 .. http_slots {
+        for _ in 0 .. http_slots {
             list.push(mut retiring, None)
         }
     }
@@ -1431,7 +1431,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
         list.new()
     }
     if planned {
-        for _ in 0u64 .. promoted_slots {
+        for _ in 0 .. promoted_slots {
             list.push(mut follow, None)
         }
     }
@@ -1442,10 +1442,10 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
         1u64,
     )
     let (done_tx, done_rx): (Sender[ChildSlot], Receiver[ChildSlot]) = channel.new(done_cap)
-    for _ in 0u64 .. http_slots {
+    for _ in 0 .. http_slots {
         let _ = list.push(mut slots, None)
     }
-    for _ in 0u64 .. promoted_slots {
+    for _ in 0 .. promoted_slots {
         let _ = list.push(mut promoted, None)
     }
     let refusals: List[RefusalSlot] = list.with_capacity(settings.refuse_max)
@@ -1460,7 +1460,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
         Ok(take g) => take g,
         Error((e, _)) => return Error(Capacity(e)),
     }
-    for i in 0u64 .. settings.refuse_max {
+    for i in 0 .. settings.refuse_max {
         let (job_tx, jobs): (Sender[RefusalJob], Receiver[RefusalJob]) = channel.new(1)
         let job = RefusalWorker(
             inbox: channel.sender(tx),
@@ -1529,7 +1529,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
                 let mut from_source: u64 = 0
                 let mut admitted: u64 = 0
                 let mut vacant = http_slots
-                for i in 0u64 .. http_slots {
+                for i in 0 .. http_slots {
                     match group.connections[i] {
                         Some(s) => {
                             if !s.promoted {
@@ -1701,7 +1701,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
                 // Transport work stops at the deadline. The supervisor still
                 // joins these owners and hands any outstanding fence to its
                 // retirement task before releasing the connection slot.
-                for i in 0u64 .. http_slots {
+                for i in 0 .. http_slots {
                     if let Some(take active) = replace(mut group.connections[i], None) {
                         let mut live_job = take active
                         if !live_job.retiring {
@@ -1712,7 +1712,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
                 }
                 // A promoted owner holding a connection's context is cancelled and joined
                 // like an HTTP child, so its retirement still runs.
-                for i in 0u64 .. promoted_slots {
+                for i in 0 .. promoted_slots {
                     if let Some(take active) = replace(mut group.promoted[i], None) {
                         let mut live_owner = take active
                         let pending = follow_pending(follow, i, needs_retirement)
@@ -1741,7 +1741,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
             Source(slot, next_ip, take reply) => {
                 let ip = net.unmap_v4(next_ip)
                 let mut from_ip: u64 = 0
-                for i in 0u64 .. http_slots {
+                for i in 0 .. http_slots {
                     if let Some(s) = group.connections[i] {
                         if i != slot && !s.promoted && s.ip == Some(ip) {
                             from_ip += 1

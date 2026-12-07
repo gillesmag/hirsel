@@ -482,7 +482,7 @@ fn dechunk(wire: Bytes, from: u64, mut body: Bytes) -> bool {
 
 fn field_values(wire: Bytes, h: http1.Head, name: Bytes) -> List[Bytes] {
     let mut values: List[Bytes] = list.new()
-    for i in 0u64 .. h.count {
+    for i in 0 .. h.count {
         let f = h.fields[i]
         if http1.equal_ascii(list.slice(wire, f.name.start, f.name.end), name) {
             list.push(mut values, http.copy_bytes(list.slice(wire, f.value.start, f.value.end)))

@@ -339,7 +339,7 @@ fn disk_test_read_file_bounds(d: Dir, tasks: Tasks) -> Result[(), Error] waits {
     // Multi-MiB file: exact-limit and generous-limit return identical bytes; limit - 1 is Malformed.
     let total = 1048576u64 + 137u64
     let mut big: Bytes = list.with_capacity(total)
-    for i in 0u64 .. total {
+    for i in 0 .. total {
         list.push(mut big, int.truncate((i * 131u64 + 17u64) % 251u64))
     }
     failure_result_from_rep(manifest.disk_write_synced(directory, "big", big))?

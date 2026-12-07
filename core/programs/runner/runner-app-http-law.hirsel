@@ -396,7 +396,7 @@ fn app_http_refuses_sse_handoff_over_budget(
     let dir = result.unwrap(host.mkdtemp(parent, mut name))
     let root = runtime.root_limit()
     let mut need: Option[u64] = None
-    for source in 0u64 .. 3u64 {
+    for source in 0 .. 3u64 {
         let mut unfunded = app_http_law_app(app_http_law_http())
         unfunded.server_bytes = if source == 0u64 {
             Some(root)
@@ -1694,7 +1694,7 @@ fn cap_law_connect(seed: CapLawApp) -> CapLawApp {
 fn cap_law_hmac_hex(key: Secret, data: Bytes) -> String {
     let tag = result.unwrap(secret.hmac_sha256(key, data))
     let mut raw: Bytes = list.with_capacity(32u64)
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         list.push(mut raw, tag[i])
     }
     let mut hex_out = string.new()

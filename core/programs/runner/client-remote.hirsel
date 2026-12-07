@@ -695,7 +695,7 @@ fn key_take_codec_fixed[T: codec](
     }
     let mut raw: Bytes = clone(list.slice(b, at, at + width))
     if inv {
-        for i in 0u64 .. width {
+        for i in 0 .. width {
             let byte = raw[i] ^ 255u8
             let _ = list.set(mut raw, i, byte)
         }

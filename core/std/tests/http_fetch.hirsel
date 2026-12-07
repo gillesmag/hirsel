@@ -36,7 +36,7 @@ fn send_all(mut out: WriteHalf, data: Bytes, until: Until) -> Result[(), NetErro
 }
 
 fn expect_field(raw: Bytes, h: http1.Head, expected: Bytes) -> bool {
-    for i in 0u64 .. h.count {
+    for i in 0 .. h.count {
         let name = h.fields[i].name
         if http1.equal_ascii(list.slice(raw, name.start, name.end), expected) {
             return true
@@ -60,7 +60,7 @@ fn request_matches(mut input: ReadHalf, row: Exchange, until: Until) -> bool wai
         }
     }
     let mut length: u64 = 0
-    for i in 0u64 .. h.count {
+    for i in 0 .. h.count {
         let field = h.fields[i]
         if http1.equal_ascii(
             list.slice(wire, field.name.start, field.name.end),
@@ -1004,7 +1004,7 @@ fn upload_peer(take job: UploadPeer) -> (u64, u64) waits {
                 return (0, 0)
             }
             let mut length: u64 = 0
-            for i in 0u64 .. h.count {
+            for i in 0 .. h.count {
                 let field = h.fields[i]
                 if http1.equal_ascii(
                     list.slice(wire, field.name.start, field.name.end),
@@ -1227,7 +1227,7 @@ fn request_head(mut input: ReadHalf, mut wire: Bytes, until: Until) -> Option[ht
 }
 
 fn expects_continue(wire: Bytes, h: http1.Head) -> bool {
-    for i in 0u64 .. h.count {
+    for i in 0 .. h.count {
         let f = h.fields[i]
         if http1.equal_ascii(list.slice(wire, f.name.start, f.name.end), b"expect") {
             return http1.equal_ascii(list.slice(wire, f.value.start, f.value.end), b"100-continue")
@@ -2184,7 +2184,7 @@ fn idle_expiry_peer(take job: IdlePeerJob) -> (bool, u64) waits {
     let (rx, tx) = net.split(take sock)
     let mut input = take rx
     let mut output = take tx
-    for _i in 0u64 .. exchanges {
+    for _i in 0 .. exchanges {
         let row = wire_exchange("GET", "/idle", b"", false, false, reply(200, "", b"ok"))
         if !request_matches(mut input, row, until) {
             return (false, 0)

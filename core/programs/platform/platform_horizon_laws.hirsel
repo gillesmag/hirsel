@@ -250,7 +250,7 @@ fn host_coalesces_concurrent_time_asks_into_two_requests(
     requests_sent += 1u64
 
     // K = 10 asks arrive inside one round trip while request 1 is in flight.
-    for i in 0u64 .. 5u64 {
+    for i in 0 .. 5u64 {
         let _ = apply(mut r, Got(Placed(clone(ca), PlaceHorizonTimeAsk(10u64 + i))))
         let _ = apply(mut r, Got(Placed(clone(cb), PlaceHorizonTimeAsk(20u64 + i))))
         expect(
@@ -334,7 +334,7 @@ fn operator_socket_cannot_carry_horizon_time(c: Clock, rnd: Random) -> Result[()
                 .encode_horizon_time_answer(law_signed_time(clone(scope_a), 1700000005000u64)),
         ),
     )
-    for id in 0u64 .. 3u64 {
+    for id in 0 .. 3u64 {
         r.conns += 1u64
         let deliver_conn = r.conns
         send(

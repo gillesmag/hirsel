@@ -441,7 +441,7 @@ fn stage_seed_targets(
     let mut ids = plan.schema.next_node
     let mut live_bytes = plan.schema.live
     let mut next_id = plan.schema.next_table
-    for at in 0u64 .. list.len(seeded.slots) {
+    for at in 0 .. list.len(seeded.slots) {
         let held = targets[seeded.slots[at]]
         let k = failure_result_from_rep(catalog.table_key(held.name))?
         if let Some(_) = pages.get_page_row(roots.catalog, k) {

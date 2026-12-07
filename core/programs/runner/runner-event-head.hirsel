@@ -99,7 +99,7 @@ fn event_reservation(max_emission: u64, maximum: u64) -> u64 {
     let ledger = option.unwrap(charge.seq(bytes[GroupReply], 4u64))
         + option.unwrap(charge.seq(bytes[Held], 4u64))
         + option.unwrap(charge.map(bytes[Bytes], bytes[Worker], 4u64))
-    return 2u64 * snapshot
+    return 2 * snapshot
         + bytes[store.Snapshot]
         + transfer
         + retained
@@ -488,7 +488,7 @@ fn prepare_event_writers[G: send, H: shareable + inert + send](
         return Error(Capacity(requested: int.saturating_add(entry, reserved), available))
     }
     let declared = event_directory(reg)
-    for i in 0u64 .. list.len(reg.writers) {
+    for i in 0 .. list.len(reg.writers) {
         if let Emitting(_, _, mut writer) = reg.writers[i] {
             bind_writer_directory(mut writer, declared)
         }

@@ -1,5 +1,5 @@
 fn expect_size_part(parts: List[(String, u64)], name: String, amount: u64) -> () {
-    for i in 0u64 .. list.len(parts) {
+    for i in 0 .. list.len(parts) {
         let item = view parts[i]
         if item.0 == name && item.1 == amount {
             return ()
@@ -162,7 +162,7 @@ fn plan_parts(kind: store.Kind, o: store.Settings) -> List[(String, u64)] {
 
 fn part_of(parts: List[(String, u64)], name: String) -> u64 {
     let mut n = 0u64
-    for i in 0u64 .. list.len(parts) {
+    for i in 0 .. list.len(parts) {
         let item = view parts[i]
         if item.0 == name {
             n = n + item.1

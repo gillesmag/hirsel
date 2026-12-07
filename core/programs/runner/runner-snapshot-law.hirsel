@@ -78,7 +78,7 @@ fn runner_live_snapshot_matches_quiescent_catalog(
     let (half, total) = (5u64, 12u64)
     let (reply_to, _replies): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(total)
     let mut requests: List[Requests] = list.new()
-    for key in 0u64 .. total {
+    for key in 0 .. total {
         let author = store.Caller(issuer: 1u8, subject: list.new())
         let mut arg: Bytes = list.new()
         std.codec.put_u64(mut arg, key)

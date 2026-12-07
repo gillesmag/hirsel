@@ -77,7 +77,7 @@ fn selected_room_grant(register: RoomGrantSet, committed: u64, sub: u32) -> Opti
     } else {
         register.prior
     }
-    for i in 0u64 .. ROOMS_PER_SESSION {
+    for i in 0 .. ROOMS_PER_SESSION {
         if let Some(entry) = side[i] {
             if entry.sub == sub {
                 return Some(entry)
@@ -144,7 +144,7 @@ type RoomGrantPublisher: send {
 fn reserve_room_grants(take grants: RoomGrants) -> Result[Box[RoomGrantPublisher], Capacity] {
     let RoomGrants(root: take root, hooks: hooks) = take grants
     let mut spares: List[Arc[RoomGrantSet]] = list.with_capacity(4u64)
-    for _ in 0u64 .. 4u64 {
+    for _ in 0 .. 4u64 {
         list.push(mut spares, arc.new(empty_room_grants()))
     }
     let current = latest.read(root)
@@ -171,7 +171,7 @@ fn publish_room_grants(
         return false
     }
     let seq = grants.current.seq + 1u64
-    for i in 0u64 .. list.len(grants.spares) {
+    for i in 0 .. list.len(grants.spares) {
         let written = arc.with_unique(
             mut grants.spares[i],
             scoped fn(mut value: RoomGrantSet) {
@@ -244,7 +244,7 @@ fn current_room_grant(subs: Subscriptions, who: u64, sub: u32) -> Option[(u64, G
 }
 
 fn stage_room_grants(subs: Subscriptions, mut joined: List[Joiner], at: u64) {
-    for i in 0u64 .. list.len(joined) {
+    for i in 0 .. list.len(joined) {
         let make = match joined[i].grants {
             Some(grants) => grants.hooks,
             None => continue
@@ -285,7 +285,7 @@ fn stage_joiner_room_grants(subs: Subscriptions, mut owner: Joiner, at: u64) {
 }
 
 fn wake_room_grants(mut joined: List[Joiner]) {
-    for i in 0u64 .. list.len(joined) {
+    for i in 0 .. list.len(joined) {
         let Some(take value) = replace(mut joined[i].grants, None) else {
             continue
         }

@@ -3,7 +3,7 @@ fn fannkuch(n: u64) -> (i32, i32) {
     let mut perm1: Inline[u32, 32] = [0u32; 32]
     let mut perm: Inline[u32, 32] = [0u32; 32]
     let mut count: Inline[i32, 32] = [0i32; 32]
-    for i in 0u64 .. 32u64 {
+    for i in 0 .. 32u64 {
         perm1[i] = int.narrow(i)
     }
     let mut max_flips: i32 = 0
@@ -138,7 +138,7 @@ fn planet(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, mass: f64) -> Plane
 
 fn energy(b: Inline[Planet, 5]) -> f64 {
     let mut e: f64 = 0.0
-    for i in 0u64 .. 5u64 {
+    for i in 0 .. 5u64 {
         e += 0.5 * b[i].mass * (b[i].vx * b[i].vx + b[i].vy * b[i].vy + b[i].vz * b[i].vz)
         for j in i + 1 .. 5u64 {
             let dx = b[i].x - b[j].x
@@ -207,8 +207,8 @@ fn nbody(warmup: u64, iterations: u64) -> Result[u32, helper.Error] {
     b[0].vz = -pz / SOLAR
     let v1 = energy(b)
     for _ in 0 .. warmup + iterations {
-        for _ in 0u64 .. 1000u64 {
-            for i in 0u64 .. 5u64 {
+        for _ in 0 .. 1000u64 {
+            for i in 0 .. 5u64 {
                 for j in i + 1 .. 5u64 {
                     let dx = b[i].x - b[j].x
                     let dy = b[i].y - b[j].y

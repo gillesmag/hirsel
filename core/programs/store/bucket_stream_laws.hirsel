@@ -33,7 +33,7 @@ fn stream_law_authority() -> Result[Bytes, Error] {
 fn stream_law_bytes(first: u8, n: u64, step: u8) -> Bytes {
     let mut out: Bytes = list.with_capacity(n)
     let mut b = first
-    for _ in 0u64 .. n {
+    for _ in 0 .. n {
         list.push(mut out, b)
         b += step
     }
@@ -741,7 +741,7 @@ fn bucket_stream_zero_cost(c: Clock, r: Random, tasks: Tasks) -> Result[(), Erro
     if list.len(report.requests) != list.len(expected) {
         fail("the default path sent other than §12.3's requests")
     }
-    for i in 0u64 .. list.len(expected) {
+    for i in 0 .. list.len(expected) {
         let want = expected[i]
         let got = report.requests[i]
         if got.method != want.method

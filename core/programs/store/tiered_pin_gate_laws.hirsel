@@ -35,7 +35,7 @@ fn gate_l88_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[GateFix
     if list.len(leaves) < 3 {
         fail("L88: the fixture table has at least three leaves")
     }
-    for k in 0u64 .. list.len(leaves) {
+    for k in 0 .. list.len(leaves) {
         if leaves[k].at.pack != pack
             || (k != 0 && leaves[k].at.offset <= leaves[0u64].at.offset)
             || root.offset <= leaves[0u64].at.offset {
@@ -846,7 +846,7 @@ fn idle_walk_holders(d: Dir, db: Db, collection: u32) -> Result[CompactWalk, Err
         gate_walk_roots(d, db, pages.holder_pins(db.holders)[k].roots, collection, mut walk)?
     }
     let queued = l87_queue(db)?
-    for k in 0u64 .. list.len(queued) {
+    for k in 0 .. list.len(queued) {
         let (_, row) = queued[k]
         match row.target {
             TieredPage(ptr) => compact_walk_frame(d, db, ptr, mut walk)?,
@@ -960,7 +960,7 @@ fn idle_l100_five_leaf_fixture(
     if list.len(leaves) < 5 {
         fail("L100 (d1)/(d2): fixture table must span at least five leaves")
     }
-    for k in 0u64 .. list.len(leaves) {
+    for k in 0 .. list.len(leaves) {
         if leaves[k].at.pack != pack {
             fail("L100 (d1)/(d2): all five leaves live in class-3 pack P")
         }
@@ -985,7 +985,7 @@ fn idle_l100_check_pin_rows(
         fail("L100 (d1)/(d2): pin s is present")
     }
     let read_handle = reader(db)?
-    for key in 0u64 .. row_count {
+    for key in 0 .. row_count {
         if get(read_handle, held, rows, key)? != Some(compact_value_of(key, 0u8, 48)) {
             fail("L100 (d1)/(d2): pin reads every row of all five leaves")
         }

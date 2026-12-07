@@ -127,7 +127,7 @@ type HttpQueryPlan: shareable + send {
 }
 
 fn http_query_index(queries: List[HttpQueryPlan], key: Bytes) -> Option[u64] {
-    for index in 0u64 .. list.len(queries) {
+    for index in 0 .. list.len(queries) {
         if queries[index].key == key {
             return Some(index)
         }

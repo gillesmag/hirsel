@@ -74,7 +74,7 @@ fn object_drop_writes(report: s3.sim.Report) -> Result[List[(String, String, u64
             continue
         }
         let mut nth = 0u64
-        for i in 0u64 .. at {
+        for i in 0 .. at {
             let earlier = view report.requests[i]
             if earlier.method == request.method && earlier.key == request.key {
                 nth += 1

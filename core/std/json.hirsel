@@ -460,7 +460,7 @@ pub fn index[in a](ms: IndexedSpan[Member] in a) -> ObjectIndex[in a] {
 
 /// Reports whether any decoded key occurs more than once in the indexed object.
 pub fn has_duplicates[in a](x: ObjectIndex[in a]) -> bool noalloc {
-    for i in 1u64 .. list.len(x.ordinals) {
+    for i in 1 .. list.len(x.ordinals) {
         let previous = member(x.members, x.ordinals[i - 1])
         let current = member(x.members, x.ordinals[i])
         if previous.key == current.key {

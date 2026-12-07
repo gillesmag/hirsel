@@ -1,6 +1,6 @@
 pub fn main(out: Stdout) -> Result[(), Exit] waits {
     let mut writer = std.io.out(out, 4096)
-    for _ in 0u64 .. 65536u64 {
+    for _ in 0 .. 65536u64 {
         result
             .unwrap(std.io.write(
             mut writer,

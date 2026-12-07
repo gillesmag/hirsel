@@ -1,7 +1,7 @@
 // test-vectors
 // test-env: HIRSEL_SHA512=portable
 fn matches512(digest: Inline[u8, 64], expected: Bytes, at: u64) -> bool {
-    for word in 0u64 .. 8u64 {
+    for word in 0 .. 8u64 {
         let actual: u64 = inline.word_be(digest, word * 8)
         let wanted: u64 = list.word_be(expected, at + word * 8)
         if actual != wanted {
@@ -12,7 +12,7 @@ fn matches512(digest: Inline[u8, 64], expected: Bytes, at: u64) -> bool {
 }
 
 fn matches384(digest: Inline[u8, 48], expected: Bytes, at: u64) -> bool {
-    for word in 0u64 .. 6u64 {
+    for word in 0 .. 6u64 {
         let actual: u64 = inline.word_be(digest, word * 8)
         let wanted: u64 = list.word_be(expected, at + word * 8)
         if actual != wanted {
@@ -89,7 +89,7 @@ fn nist_examples() -> bool {
 
 fn sample(n: u64) -> Bytes {
     let mut input: Bytes = list.with_capacity(n)
-    for i in 0u64 .. n {
+    for i in 0 .. n {
         list.push(mut input, int.narrow(i % 251))
     }
     input
@@ -149,7 +149,7 @@ fn million_a() -> bool {
     list.fill(mut input, 1000, b'a')
     let mut s = sha512.start()
     let mut t = sha384.start()
-    for _ in 0u64 .. 1000u64 {
+    for _ in 0 .. 1000u64 {
         sha512.add(mut s, input, 0, 1000)
         sha384.add(mut t, input, 0, 1000)
     }
@@ -167,7 +167,7 @@ fn finish_preserves_state() -> bool {
     let input = sample(300)
     let mut s = sha512.start()
     let mut t = sha384.start()
-    for i in 0u64 .. 100u64 {
+    for i in 0 .. 100u64 {
         sha512.add_byte(mut s, input[i])
         sha384.add_byte(mut t, input[i])
     }
@@ -175,7 +175,7 @@ fn finish_preserves_state() -> bool {
         || !matches384(sha384.finish(t), table, 100 * 112 + 64) {
         return false
     }
-    for i in 100u64 .. 300u64 {
+    for i in 100 .. 300u64 {
         sha512.add_byte(mut s, input[i])
         sha384.add_byte(mut t, input[i])
     }

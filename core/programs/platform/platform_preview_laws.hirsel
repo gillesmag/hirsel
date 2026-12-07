@@ -175,7 +175,7 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
         "L54: the held decision does not carry the trigger report, or OLD stopped serving",
     )
     let mut decision = take shown
-    for round in 0u64 .. 2u64 {
+    for round in 0 .. 2u64 {
         let mut release_all = runner.fate.none()
         release_all.all = Some(Release)
         let _ = decide_with(mut u, held_d, clone(decision), Approve(take release_all))
@@ -317,7 +317,7 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
     list.push(mut now, entry_of(2u8, 2u8))
     list.push(mut now, entry_of(1u8, 1u8))
     let mut answers: List[runner.Entry] = list.new()
-    for _ in 0u64 .. 3u64 {
+    for _ in 0 .. 3u64 {
         list.push(mut answers, Gone)
     }
     let preview_bytes = result
@@ -395,7 +395,7 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
     list.push(mut want, (4u8, 1u64))
     let mut entries_ok = list.len(shown.entries) == 4u64
     if entries_ok {
-        for i in 0u64 .. 4u64 {
+        for i in 0 .. 4u64 {
             let (id, change) = want[i]
             let line = shown.entries[i]
             entries_ok = entries_ok
@@ -574,7 +574,7 @@ fn slice2_recheck_at_commit(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let id: Bytes = clone(migration.req)
     let mut inventory: List[Bytes] = list.new()
     list.push(mut inventory, image())
-    for round in 0u64 .. 2u64 {
+    for round in 0 .. 2u64 {
         if round != 0u64 {
             let _ = decide_on(mut migration, id, launcher.no_grants(), Approve(runner.fate.none()))
             source_admitted(mut migration, launcher.no_grants())

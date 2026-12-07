@@ -177,7 +177,7 @@ fn add_location_holder(
     add_page_source(mut known, roots.collections.stamp, HolderSource(kind, holder, 0))?
     add_page_source(mut known, roots.streams.stamp, HolderSource(kind, holder, 1))?
     add_page_source(mut known, roots.catalog.stamp, HolderSource(kind, holder, 2))?
-    for slot in 0u64 .. list.len(roots.keyed) {
+    for slot in 0 .. list.len(roots.keyed) {
         add_page_source(
             mut known,
             roots.keyed[slot].stamp,
@@ -239,7 +239,7 @@ pub fn rebuild_page_locations(
     for item in validated.manifest.branches {
         add_location_holder(mut known, 0, int.widen(item.id), item.roots)?
     }
-    for slot in 0u64 .. list.len(validated.manifest.pins) {
+    for slot in 0 .. list.len(validated.manifest.pins) {
         add_location_holder(mut known, 1, slot, validated.manifest.pins[slot].roots)?
     }
     add_page_source(mut known, validated.manifest.pack_root.stamp, ListSource(0))?
@@ -264,7 +264,7 @@ pub fn remove_page_source(
         stamp,
         frame_edge_charge,
         fn(mut location: FrameLocation) -> bool {
-            for slot in 0u64 .. list.len(location.incoming) {
+            for slot in 0 .. list.len(location.incoming) {
                 if location.incoming[slot] == source {
                     let _ = list.swap_remove(mut location.incoming, slot)
                     return list.len(location.incoming) == 0
@@ -359,7 +359,7 @@ pub fn record_fresh_tree(
     } else {
         0
     }
-    for slot in 0u64 .. scanned {
+    for slot in 0 .. scanned {
         match page_layout.owning_edge(image, slot) {
             Some(PageEdge(child)) => {
                 if child.stamp != 0 && page_layout.tiered_root_at(image, slot) == None {
@@ -495,7 +495,7 @@ pub fn plan_tree_frames(
     } else {
         0
     }
-    for slot in 0u64 .. scanned {
+    for slot in 0 .. scanned {
         match page_layout.owning_edge(image, slot) {
             Some(PageEdge(child)) => {
                 if child.stamp != 0 && page_layout.tiered_root_at(image, slot) == None {
