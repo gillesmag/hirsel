@@ -453,6 +453,10 @@ commands! {
         [DevWait] DevControl(DevControlOption), One: HELP, Json;
     "dev trace", "dev trace [DIR] [--follow] [--json]", "Read recent traces from this package's dev session.";
         [DevTraceStream] DevControl(DevControlOption), One: HELP, Follow as Once, Json as Once;
+    "dev calls", "dev calls [DIR] [--json]", "List recent wire calls recorded by this package's dev session.";
+        [DevControl] DevControl(DevControlOption), One: HELP, Json as Once;
+    "dev replay", "dev replay <SEQ|last> [DIR] [--watch] [--json]", "Speculatively replay a recorded dev call at its pre-call Store snapshot on a copy-on-write overlay.";
+        [DevControl] DevControl(DevControlOption), OneOrPair: HELP, DevWatch as Once, Json as Once;
     "dev stop", "dev stop [DIR] [--json]", "Stop this package's running dev session.";
         [DevStop] DevControl(DevControlOption), One: HELP, Json;
     "store rehearse", "store rehearse DIR|--snapshot FILE --release EXE [-- arguments...]", "Preview a candidate’s migration against a store or a catalog snapshot.";

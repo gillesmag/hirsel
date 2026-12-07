@@ -29,6 +29,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+#[path = "dev_control_calls.rs"]
+mod calls_control;
 #[path = "dev_control_desk.rs"]
 mod desk;
 #[path = "dev_control_eval.rs"]
@@ -68,6 +70,7 @@ pub(super) struct State {
     jobs: checkpoint::Jobs,
     compiler: Arc<Mutex<Option<super::compiler::Compiler>>>,
     timing: crate::launch_settings::DevTiming,
+    pub(super) calls: Option<super::calls::SharedCallRing>,
 }
 
 struct Session {
@@ -202,11 +205,16 @@ impl State {
             compiler: Arc::new(Mutex::new(None)),
             timing: crate::launch_settings::DevTiming::resolve(&mut Default::default(), None)
                 .expect("default dev timing"),
+            calls: None,
         }
     }
 
     pub(super) fn set_timing(&mut self, timing: crate::launch_settings::DevTiming) {
         self.timing = timing;
+    }
+
+    pub(super) fn set_calls(&mut self, calls: super::calls::SharedCallRing) {
+        self.calls = Some(calls);
     }
 
     pub(super) fn compiler_handle(&self) -> Arc<Mutex<Option<super::compiler::Compiler>>> {
@@ -413,6 +421,12 @@ fn serve(mut peer: UnixStream, state: &State) -> io::Result<()> {
     if let Some(body) = request.strip_prefix(eval_control::EVAL_PREFIX) {
         return eval_control::spawn_serve(peer, state.clone(), body.to_vec());
     }
+    if request == calls_control::CALLS_CMD {
+        return calls_control::serve_calls(peer, state);
+    }
+    if let Some(body) = request.strip_prefix(calls_control::REPLAY_PREFIX) {
+        return calls_control::spawn_serve_replay(peer, state.clone(), body.to_vec());
+    }
     if request == served::REQUEST {
         let current = state.served.lock().unwrap().clone();
         return served::answer(peer, current);
@@ -577,6 +591,20 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
     let machine = req
         .options
         .contains(&hirsel_cli_args::DevControlOption::Json);
+    if req.command.name == "dev calls" {
+        return calls_control::run_calls(req.positional.as_deref(), machine);
+    }
+    if req.command.name == "dev replay" {
+        let watch = req
+            .options
+            .contains(&hirsel_cli_args::DevControlOption::DevWatch);
+        return calls_control::run_replay(
+            req.positional.as_deref(),
+            req.arguments.first().map(String::as_str),
+            watch,
+            machine,
+        );
+    }
     if req.command.name == "dev trace" {
         let follow = req
             .options

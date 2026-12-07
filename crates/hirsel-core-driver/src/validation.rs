@@ -153,6 +153,20 @@ impl CheckProduct {
         target: Target,
         allowed: &[&str],
     ) -> Result<(Module, FuncId), EvaluateRefused> {
+        self.eval_code_with_scopes(entry, target, allowed, false)
+    }
+
+    /// Like [`eval_code`], optionally admitting local `isolate` and sub-budget
+    /// (`bound bytes`/`bound steps`/`byte_grant`) scopes for `hirsel dev replay`
+    /// executing package `store` schemas/transactions against `DeskHost`.
+    /// `Stop::Run(PureStop::*)` (all root/host caps) remains uncatchable (Law E-L2).
+    pub fn eval_code_with_scopes(
+        &self,
+        entry: &DefPath,
+        target: Target,
+        allowed: &[&str],
+        allow_scopes: bool,
+    ) -> Result<(Module, FuncId), EvaluateRefused> {
         let (_, mut module, func) =
             self.joined(entry, target)
                 .map_err(|refused| match refused {
@@ -161,7 +175,7 @@ impl CheckProduct {
                         EvaluateRefused::Unbuilt(format!("{entry} is not built: {why}"))
                     }
                 })?;
-        admit_allowing(&module, func, allowed).map_err(EvaluateRefused::Code)?;
+        admit_with_scopes(&module, func, allowed, allow_scopes).map_err(EvaluateRefused::Code)?;
         module
             .bind_constants(|p| self.computed(p, target).value.ok().map(|v| v.value.clone()))
             .map_err(|constant| {
@@ -411,6 +425,15 @@ pub(crate) fn admit(m: &Module, entry: FuncId) -> Result<(), String> {
 /// appears in `allowed` (never closed-list functions). `compiler.evaluate`,
 /// `@validate` hooks and pure `hirsel eval` always pass `&[]`.
 pub fn admit_allowing(m: &Module, entry: FuncId, allowed: &[&str]) -> Result<(), String> {
+    admit_with_scopes(m, entry, allowed, false)
+}
+
+fn admit_with_scopes(
+    m: &Module,
+    entry: FuncId,
+    allowed: &[&str],
+    allow_scopes: bool,
+) -> Result<(), String> {
     let name = |f: FuncId| {
         m.instances[m.functions[f.index()].instance.index()]
             .definition
@@ -463,7 +486,7 @@ pub fn admit_allowing(m: &Module, entry: FuncId, allowed: &[&str]) -> Result<(),
                 Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } => {
                     members.push(function);
                 }
-                Inst::LimitEnter { .. } => {
+                Inst::LimitEnter { .. } if !allow_scopes => {
                     return Err(refuse(&parent, "it opens a byte limit scope".into()));
                 }
                 _ => {}
@@ -494,7 +517,7 @@ pub fn admit_allowing(m: &Module, entry: FuncId, allowed: &[&str]) -> Result<(),
                     ));
                 }
                 Callee::Runtime(op) => {
-                    if let Some(what) = refused_operation(op) {
+                    if let Some(what) = refused_operation(op, allow_scopes) {
                         return Err(refuse(&parent, format!("it reaches {what} ({op:?})")));
                     }
                 }
@@ -511,7 +534,7 @@ pub fn admit_allowing(m: &Module, entry: FuncId, allowed: &[&str]) -> Result<(),
 }
 
 /// Why a hook may not reach runtime operation `op`, if it may not.
-fn refused_operation(op: RtOp) -> Option<&'static str> {
+fn refused_operation(op: RtOp, allow_scopes: bool) -> Option<&'static str> {
     Some(match op {
         RtOp::Host(_) => "a host operation",
         RtOp::ArgsLen
@@ -554,7 +577,11 @@ fn refused_operation(op: RtOp) -> Option<&'static str> {
         | RtOp::StepLeave
         | RtOp::StepCatch
         | RtOp::ByteGrant { .. }
-        | RtOp::GiveBack => "a scope that catches a failure or rebinds a budget",
+            if !allow_scopes =>
+        {
+            "a scope that catches a failure or rebinds a budget"
+        }
+        RtOp::GiveBack => "a scope that catches a failure or rebinds a budget",
         RtOp::LaunchWord
         | RtOp::LaunchTarget { .. }
         | RtOp::InstalledBindings { .. }

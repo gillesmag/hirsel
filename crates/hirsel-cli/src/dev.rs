@@ -23,6 +23,11 @@ use std::{
     time::Duration,
 };
 
+#[path = "dev_calls.rs"]
+pub(crate) mod calls;
+#[cfg(test)]
+#[path = "dev_calls_tests.rs"]
+mod calls_tests;
 #[path = "dev_channel.rs"]
 mod channel;
 #[cfg(test)]
@@ -915,6 +920,9 @@ fn serve_place(
     let mut control =
         control::State::new(relay.as_ref().map(link::Relay::control), addresses.clone());
     control.set_timing(options.timing);
+    let call_ring = calls::open_shared(&directory.root);
+    current.lock().unwrap().set_calls(Arc::clone(&call_ring));
+    control.set_calls(call_ring);
     let compiler_handle = control.compiler_handle();
     let telemetry = telemetry::Session::start(
         &directory.root,

@@ -23,6 +23,8 @@ pub(crate) struct EvalWireRequest {
     pub(crate) trace: bool,
     #[serde(default)]
     pub(crate) what_if: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) replay: Option<super::replay::EvalReplaySpec>,
     pub(crate) libraries: Option<String>,
 }
 
@@ -40,6 +42,7 @@ impl Default for EvalWireRequest {
             read_limit: DEFAULT_READ_BYTES,
             trace: false,
             what_if: false,
+            replay: None,
             libraries: None,
         }
     }

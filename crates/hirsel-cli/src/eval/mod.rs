@@ -5,8 +5,10 @@ pub(crate) mod desk_frame;
 pub(crate) mod desk_host;
 pub(crate) mod desk_package;
 pub(crate) mod render;
+pub(crate) mod replay;
 pub(crate) mod wire;
 
+pub(crate) use replay::EvalReplaySpec;
 pub(crate) use wire::{
     EvalDiagnostic, EvalReceipt, EvalWireReply, EvalWireRequest, OverlayDiffEntry,
     reply_to_lsp_json,
@@ -378,7 +380,12 @@ pub(crate) fn execute_with_driver(
         allowed.push(DESK_WRITE_DEF);
     }
     let host_target = hirsel_core_driver::host::HOST_TARGET.into();
-    let (module, entry_func) = match product.eval_code(&entry_def, host_target, &allowed) {
+    let (module, entry_func) = match product.eval_code_with_scopes(
+        &entry_def,
+        host_target,
+        &allowed,
+        req.replay.is_some(),
+    ) {
         Ok(pair) => pair,
         Err(EvaluateRefused::Code(cause)) => {
             return EvalWireReply::error_reply(1, format!("eval refused: {cause}"), "EVAL-ADMIT");
@@ -719,30 +726,59 @@ fn build_check_request(
         }
     }
 
-    let wrapper = build_wrapper_source(&req.source, req.is_module, has_desk);
-    if let Some(head) = check_req.inputs.packages.last_mut() {
+    let target_module = if let Some(spec) = &req.replay {
+        if has_desk && spec.entry_kind != "Compute" {
+            let desk_id = PackageId::v1("desk");
+            replay::inject_store_replay_helper(&mut check_req.inputs.packages, &desk_id);
+        }
+        let head = check_req
+            .inputs
+            .packages
+            .last_mut()
+            .ok_or_else(|| "missing head package for replay".to_owned())?;
+        let target = replay::discover_replay_target(head, spec)?;
+        let wrapper = replay::build_replay_wrapper(spec, &target, EVAL_ENTRY, EVAL_SINK)?;
         head.sources.push(ModuleSource {
-            file: PathBuf::from(format!("{EVAL_MODULE}.hirsel")),
+            file: PathBuf::from("__hirsel_replay.hirsel"),
             package_path: None,
-            modules: vec![EVAL_MODULE.into()],
+            modules: vec![target.module.clone()],
             signatures: true,
             foreign: None,
             captured: Some(CapturedSource {
                 on_disk: false,
                 bytes: wrapper.into_bytes().into(),
-                name: Some("<expr>".into()),
+                name: Some("<replay>".into()),
                 test: false,
             }),
         });
-    }
+        target.module
+    } else {
+        let wrapper = build_wrapper_source(&req.source, req.is_module, has_desk);
+        if let Some(head) = check_req.inputs.packages.last_mut() {
+            head.sources.push(ModuleSource {
+                file: PathBuf::from(format!("{EVAL_MODULE}.hirsel")),
+                package_path: None,
+                modules: vec![EVAL_MODULE.into()],
+                signatures: true,
+                foreign: None,
+                captured: Some(CapturedSource {
+                    on_disk: false,
+                    bytes: wrapper.into_bytes().into(),
+                    name: Some("<expr>".into()),
+                    test: false,
+                }),
+            });
+        }
+        EVAL_MODULE.to_owned()
+    };
 
     let entry_def = DefPath::from_full(&format!(
-        "{}@{}/{EVAL_MODULE}/{EVAL_ENTRY}",
+        "{}@{}/{target_module}/{EVAL_ENTRY}",
         head_pkg.name, head_pkg.version
     ))
     .ok_or_else(|| "failed to build eval entry path".to_owned())?;
     let sink_def = DefPath::from_full(&format!(
-        "{}@{}/{EVAL_MODULE}/{EVAL_SINK}",
+        "{}@{}/{target_module}/{EVAL_SINK}",
         head_pkg.name, head_pkg.version
     ))
     .ok_or_else(|| "failed to build eval sink path".to_owned())?;

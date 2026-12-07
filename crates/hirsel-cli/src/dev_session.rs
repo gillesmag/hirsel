@@ -15,6 +15,9 @@ use super::{
     transport::{Bell, DevChannelRoute, Incoming, Rejoin, Request, Socket, Upgrade},
 };
 
+#[path = "dev_session_calls.rs"]
+mod session_calls;
+
 pub(super) enum Release {
     Place(Arc<Describe>),
     Plain,
@@ -53,9 +56,17 @@ pub(super) struct Releases {
     switching: bool,
     sessions: Vec<Weak<Bell>>,
     key: Option<String>,
+    calls: Option<super::calls::SharedCallRing>,
 }
 
 impl Releases {
+    pub(super) fn set_calls(&mut self, calls: super::calls::SharedCallRing) {
+        self.calls = Some(calls);
+    }
+
+    pub(super) fn calls(&self) -> Option<super::calls::SharedCallRing> {
+        self.calls.clone()
+    }
     pub(super) fn for_member(name: &str) -> Current {
         Arc::new(Mutex::new(Self {
             key: crate::launcher::place_key(name).map(str::to_owned),
@@ -147,6 +158,16 @@ struct Session {
     /// The unanswered Ping and Latest, which a restarted Place must answer.
     ping: Option<Vec<u8>>,
     latest: Option<Vec<u8>>,
+    tracker: session_calls::CallTracker,
+}
+
+impl Session {
+    fn new(calls: Option<super::calls::SharedCallRing>) -> Self {
+        Self {
+            tracker: session_calls::CallTracker::new(calls),
+            ..Self::default()
+        }
+    }
 }
 
 fn recovery_matches(entry: Option<hirsel_sdk::Recovery>, want: &Value) -> bool {
@@ -196,16 +217,22 @@ impl Session {
         raw: &[u8],
         upstream: Option<&Socket>,
         client: &Socket,
+        describe: Option<&Describe>,
     ) -> Result<(), Error> {
         let frame = decode(codec, raw)?;
         let values = &frame["values"];
         match frame["tag"].as_str() {
-            Some("Hello") if self.hello.is_none() => self.hello = Some(frame),
+            Some("Hello") if self.hello.is_none() => {
+                self.tracker.on_hello(&frame, describe);
+                self.hello = Some(frame);
+            }
             _ if self.hello.is_none() => {
                 return Err("a development client sent a frame before Hello".into());
             }
             Some("Subscribe") => {
-                self.subs.insert(number(&values[0])?, frame);
+                let sub = number(&values[0])?;
+                self.tracker.on_subscribe(sub, &frame);
+                self.subs.insert(sub, frame);
             }
             Some("Unsubscribe") => {
                 let sub = number(&frame["value"])?;
@@ -240,12 +267,14 @@ impl Session {
                     return self.outcomes(codec, client, stored, local);
                 }
                 for call in calls {
-                    self.pending
-                        .insert(stored_key(call).ok_or("missing stored call position")?);
+                    let key = stored_key(call).ok_or("missing stored call position")?;
+                    self.tracker.on_stored_call(key, call);
+                    self.pending.insert(key);
                 }
                 for call in local {
-                    self.local
-                        .insert(call["id"].as_u64().ok_or("missing local call id")?);
+                    let id = call["id"].as_u64().ok_or("missing local call id")?;
+                    self.tracker.on_local_call(id, call);
+                    self.local.insert(id);
                 }
             }
             Some("Ping") => self.ping = Some(raw.to_vec()),
@@ -289,6 +318,7 @@ impl Session {
         match frame["tag"].as_str() {
             Some("Batch" | "Reset") => {
                 // Both frames prefix their payload with version, server, and age.
+                self.tracker.on_batch_or_reset(frame, stored_key);
                 self.delivery = Some(std::array::from_fn(|i| values[i].clone()));
                 let index = if frame["tag"] == "Batch" { 4 } else { 3 };
                 for done in values[index].as_array().into_iter().flatten() {
@@ -309,11 +339,16 @@ impl Session {
             }
             Some("Ended") => {
                 let sub = number(&values[0])?;
+                self.tracker.on_ended(sub, &values[1]);
                 self.subs.remove(&sub);
                 self.room_states.remove(&sub);
                 self.owed_room_states.remove(&sub);
             }
-            Some("Welcome" | "Placed") => {
+            Some("Welcome") => {
+                self.tracker.on_welcome(frame);
+                self.welcomes += 1;
+            }
+            Some("Placed") => {
                 self.welcomes += 1;
             }
             Some("Pong") => self.ping = None,
@@ -414,6 +449,7 @@ impl Session {
             }
         }
         let replies = 1 + wants.len();
+        self.tracker.on_hello(&hello, Some(describe));
         upstream.send_rejoin(&encode(codec, &hello)?, rejoin)?;
         let mut gone_slots = BTreeSet::new();
         for i in 0..replies {
@@ -543,8 +579,12 @@ fn serve_request(
     else {
         return Ok(());
     };
-    current.lock().unwrap().watch(&bell);
-    let mut session = Session::default();
+    let calls = {
+        let mut releases = current.lock().unwrap();
+        releases.watch(&bell);
+        releases.calls()
+    };
+    let mut session = Session::new(calls);
     let mut upstream = Some(upstream);
     loop {
         let (release, switching) = {
@@ -603,7 +643,13 @@ fn serve_request(
         match client.incoming.try_recv() {
             Ok(Incoming::Binary(raw)) => {
                 idle = false;
-                session.from_client(&codec, &raw, upstream.as_ref(), &client)?;
+                session.from_client(
+                    &codec,
+                    &raw,
+                    upstream.as_ref(),
+                    &client,
+                    joined.as_deref().and_then(Release::describe),
+                )?;
             }
             Ok(Incoming::Close(_)) | Err(TryRecvError::Disconnected) => return Ok(()),
             Err(TryRecvError::Empty) => {}

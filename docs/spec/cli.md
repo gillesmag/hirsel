@@ -1487,6 +1487,8 @@ sessions. A failed compile leaves the last activated edit serving.
 | `hirsel dev checkpoint NAME [DIR] [--json]` | Stops the serving Place so its Store closes at a clean cut, copies the Store into `.hirsel-dev/checkpoints/NAME` (a reflink where the file system has one, else a byte copy), and reopens the same release. An earlier checkpoint of that name is replaced only once the copy is whole. |
 | `hirsel dev restore NAME [DIR] [--json]` | Stops the serving Place, replaces the Store's files with checkpoint `NAME`'s, and reopens the release, which then serves the checkpoint's rows. An unknown `NAME` is refused with `unknown_checkpoint` and leaves the Place serving. |
 | `hirsel dev trace [DIR] [--follow] [--json]` | Prints the recent spans and events for a dev Place. Follow continues until the session ends or the reader detaches. |
+| `hirsel dev calls [DIR] [--json]` | Lists recent wire calls captured in the dev session's owner-only bounded call ring (`.hirsel-dev/calls.ring`). |
+| `hirsel dev replay <SEQ\|last> [DIR] [--watch] [--json]` | Speculatively replays a captured Query, Transact or Compute call at its pre-call Store snapshot on an in-memory copy-on-write overlay without mutating the live Store; with `--watch`, pins the resolved sequence number and re-evaluates automatically on source edits. Refuses Granted entries in favor of tape replay. |
 | `hirsel dev wait [DIR] [--json]` | Waits for the edit selected at invocation. Exits 0 when it activates, 1 on a failed edit and 75 if the outcome cannot be observed. |
 | `hirsel status [DIR] --context dev [--ready] [--json]` | Reads the live session's current serving state. |
 | `hirsel dev stop [DIR] [--json]` | Stops the session for the selected package. |

@@ -498,3 +498,118 @@ fn sse_survives_a_swap_the_place_keeps_and_ends_with_retry_50_once_a_generation_
     backend_task.join().unwrap();
     server.join().unwrap();
 }
+
+#[test]
+fn call_ring_captures_wire_call_and_batch_outcome() {
+    use super::calls::CallRing;
+    use hirsel_client::protocol::{CallItem, Done, Server, StreamId};
+    use std::sync::Mutex;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (relay, _) = listener.accept().unwrap();
+    let backend = TcpListener::bind("127.0.0.1:0").unwrap();
+    let backend_addr = backend.local_addr().unwrap();
+
+    let v1 = describe_with(vec![exported(
+        EntryKind::Transact,
+        "pkg/main/put_row(v1)",
+        50,
+        60,
+        Some(hirsel_sdk::Recovery::Unrecovered),
+    )]);
+    let ring = Arc::new(Mutex::new(CallRing::in_memory()));
+    let current = Releases::for_member("app");
+    {
+        let mut rel = current.lock().unwrap();
+        rel.set_calls(Arc::clone(&ring));
+        rel.publish(Some(Release::Place(Arc::clone(&v1))));
+    }
+    let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA).unwrap());
+    let serving = thread::spawn({
+        let current = Arc::clone(&current);
+        move || session::serve(relay, backend_addr, current, None, codec).map_err(|e| e.to_string())
+    });
+
+    let (request, switching) = upgrade_heads();
+    client.write_all(request.as_bytes()).unwrap();
+    let (mut place, _) = backend.accept().unwrap();
+    for s in [&client, &place] {
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    }
+    place.read_exact(&mut vec![0; request.len()]).unwrap();
+    place.write_all(switching.as_bytes()).unwrap();
+    client.read_exact(&mut vec![0; switching.len()]).unwrap();
+
+    let hello = Frame::Hello(
+        vec![Want {
+            identity: entry_id("pkg/main/put_row(v1)"),
+            args_fp: 50,
+            result_fp: 60,
+            recovery: Some(Recovery::Unrecovered),
+        }],
+        WindowWant {
+            calls: 4,
+            byte_count: 1024,
+            head_bytes: 256,
+        },
+        None,
+    );
+    write_ws_frame(&mut client, true, 2, &encode(&hello).unwrap());
+    let _ = read_ws_frame(&mut place);
+    write_ws_frame(&mut place, false, 2, &encode(&welcome_frame()).unwrap());
+    write_ws_frame(
+        &mut place,
+        false,
+        2,
+        &encode(&Frame::Placed(Entry::Ready(0))).unwrap(),
+    );
+    for _ in 0..2 {
+        let _ = read_ws_frame(&mut client);
+    }
+
+    let call_frame = Frame::Call(
+        vec![CallItem {
+            stream: StreamId { t: 1, n: 2 },
+            p: 0,
+            slot: 0,
+            deadline_ms: 1000,
+            arg: vec![0xaa, 0xbb],
+            trace: None,
+        }],
+        vec![],
+    );
+    write_ws_frame(&mut client, true, 2, &encode(&call_frame).unwrap());
+    let _ = read_ws_frame(&mut place);
+
+    let batch = Frame::Batch(
+        5,
+        Server::Holder,
+        0,
+        vec![],
+        vec![Done {
+            stream: StreamId { t: 1, n: 2 },
+            p: 0,
+            outcome: Outcome::Returned(vec![0x01, 0x02]),
+        }],
+        vec![],
+    );
+    write_ws_frame(&mut place, false, 2, &encode(&batch).unwrap());
+    let _ = read_ws_frame(&mut client);
+
+    write_ws_frame(&mut client, true, 8, &1000u16.to_be_bytes());
+    serving.join().unwrap().unwrap();
+
+    let recorded = ring.lock().unwrap().list();
+    assert_eq!(recorded.len(), 1, "{recorded:?}");
+    let rec = &recorded[0];
+    assert_eq!(rec.seq, 1);
+    assert_eq!(rec.entry_path, "pkg/main/put_row");
+    assert_eq!(rec.entry_kind, "Transact");
+    assert_eq!(rec.args_hex, "aabb");
+    assert_eq!(rec.pre_call_version, Some(4));
+    assert_eq!(rec.post_call_version, Some(5));
+    assert_eq!(rec.caller_issuer, 1);
+    assert_eq!(rec.outcome_tag, "Returned");
+    assert_eq!(rec.outcome_hex.as_deref(), Some("0102"));
+}

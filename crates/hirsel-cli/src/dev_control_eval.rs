@@ -45,7 +45,7 @@ fn eval_error(message: String) -> EvalWireReply {
     EvalWireReply::error_reply(1, message, "EVAL")
 }
 
-fn eval_on_worker(state: &State, req: EvalWireRequest) -> EvalWireReply {
+pub(super) fn eval_on_worker(state: &State, req: EvalWireRequest) -> EvalWireReply {
     let mut slot = state.compiler.lock().unwrap();
     if slot.is_none() {
         match super::super::compiler::Compiler::start(state.timing) {
