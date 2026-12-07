@@ -497,7 +497,7 @@ fn local_launch_dirty(
             c.idle_ms,
             None,
             None,
-            (None, false),
+            no_launch_seat(),
         ),
     )
     let mut v = vol_read(h, name)
@@ -552,7 +552,7 @@ fn local_activate(
             c.idle_ms,
             None,
             None,
-            (None, false),
+            no_launch_seat(),
         ),
     )
     set_run(
