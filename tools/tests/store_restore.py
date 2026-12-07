@@ -70,7 +70,7 @@ def host_restore(hirsel, work, env, run, source):
             published = run(*decide, stdin=approval)
             assert published["result"]["boundary"] == point["boundary"]
             assert published["result"]["child"] != point["parent"]
-            assert published["outcome"] == {"kind": "Completed", "effect": "published"}
+            assert published["outcome"] == {"kind": "Completed", "effect": "committed"}
             assert run(*decide, stdin=approval)["result"] == published["result"]
         finally:
             if child.poll() is None:

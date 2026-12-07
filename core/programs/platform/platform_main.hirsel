@@ -553,18 +553,11 @@ pub fn main(
     } else {
         None
     }
-    let accepting = task.spawn(
-        tasks,
-        bytes 1048576u64,
-        Accepter(listener: take listener, clock: c, link: false, to: channel.sender(to)),
-        accept_operators,
-    )
-    let link_accepting = task.spawn(
-        tasks,
-        bytes 1048576u64,
-        Accepter(listener: take link_listener, clock: c, link: true, to: channel.sender(to)),
-        accept_operators,
-    )
+    // Defer accepting operator and link connections until the first Inventory reconciles.
+    let mut operator_listener: Option[UnixListener] = Some(take listener)
+    let mut link_unix: Option[UnixListener] = Some(take link_listener)
+    let mut accepting: Option[Task[()]] = None
+    let mut link_accepting: Option[Task[()]] = None
     let collecting = task.spawn(
         tasks,
         bytes 4096u64,
@@ -760,6 +753,10 @@ pub fn main(
             },
             _ => (),
         }
+        let reconciled = match next {
+            Got(Inventory(_, _, _)) => true,
+            _ => false,
+        }
         let journal_event: Option[Option[u64]] = match next {
             Got(JournalConnected(session)) => Some(Some(session)),
             Got(JournalEnded(_, _)) => Some(None),
@@ -802,6 +799,34 @@ pub fn main(
         for req in reqs {
             sent = sent && send_request(mut w, req)
         }
+        if reconciled {
+            if let Some(take op_listener) = replace(mut operator_listener, None) {
+                accepting = Some(task.spawn(
+                    tasks,
+                    bytes 1048576u64,
+                    Accepter(
+                        listener: take op_listener,
+                        clock: c,
+                        link: false,
+                        to: channel.sender(operators),
+                    ),
+                    accept_operators,
+                ))
+            }
+            if let Some(take l_listener) = replace(mut link_unix, None) {
+                link_accepting = Some(task.spawn(
+                    tasks,
+                    bytes 1048576u64,
+                    Accepter(
+                        listener: take l_listener,
+                        clock: c,
+                        link: true,
+                        to: channel.sender(operators),
+                    ),
+                    accept_operators,
+                ))
+            }
+        }
         for req in answer(mut h, mut conns, host.mono_ns(c), platform.reply_limit_of(policy)) {
             sent = sent && send_request(mut w, req)
         }
@@ -818,8 +843,12 @@ pub fn main(
     let _ = task.cancel_join(take placing)
     platform.stop(take driving)
     let _ = task.cancel_join(take collecting)
-    let _ = task.cancel_join(take accepting)
-    let _ = task.cancel_join(take link_accepting)
+    if let Some(take op_acc) = take accepting {
+        let _ = task.cancel_join(take op_acc)
+    }
+    if let Some(take l_acc) = take link_accepting {
+        let _ = task.cancel_join(take l_acc)
+    }
     for take (_, take live) in take conns {
         let mut ending = take live
         stop_reading(mut ending)

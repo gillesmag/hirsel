@@ -338,12 +338,6 @@ first_red = "5b6fd2304da3"
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
 owner = "S&R"
 first_red = "5b6fd2304da3"
-# store_restore.py:53 host restore --plan is refused 75 BusyClass "the host is reconciling with the launcher" (platform-operator.hirsel binds_sent guard).
-[reds."//:store-restore-directory"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#runtime-restore-plan-reconciling"
-owner = "Runtime"
-first_red = "74e741257001"
-
 # place_starter.rs:481 reads activation 1's image after keyed_place_wire starts a second dev session that prunes generation 1 (05869357).
 [reds."//:cli-native-openat2.native.tests.dev_laws.package_dev_takes_grants_from_program"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-keyed-place-wire-pruned"
