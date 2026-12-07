@@ -747,16 +747,23 @@ pub(super) fn runner(
     })
 }
 
-pub(super) fn package_launch(
+pub(super) fn package_launch<'a>(
     command: &str,
     check_sizing: bool,
-    app: Option<&hirsel_pkg::package_dir::PackageDir>,
+    app: Option<&'a hirsel_pkg::package_dir::PackageDir>,
     (root_limit, n_place, recording): (&mut Option<u64>, &mut Option<u64>, &mut Option<bool>),
-) -> Result<Option<hirsel_core_ids::DefPath>, String> {
+) -> Result<
+    (
+        Option<hirsel_core_ids::DefPath>,
+        Option<&'a std::path::Path>,
+    ),
+    String,
+> {
     use crate::launch_settings as settings;
     let Some(app) = app else {
-        return Ok(None);
+        return Ok((None, None));
     };
+    let root_manifest = root_limit_manifest(*root_limit, app);
     let build = matches!(command, "build" | "run");
     let sizing_check = command == "check" && check_sizing && app.launch.sizing.is_some();
     if build || sizing_check {
@@ -767,9 +774,21 @@ pub(super) fn package_launch(
         *n_place = settings::merge(settings::PLACE_BYTES.key, *n_place, app.launch.n_place)?;
         *recording = settings::merge(settings::RECORDING, *recording, app.launch.recording)?;
     }
-    Ok((build || sizing_check)
+    let sizing = (build || sizing_check)
         .then(|| app.launch.sizing.clone())
-        .flatten())
+        .flatten();
+    Ok((sizing, root_manifest))
+}
+
+fn root_limit_manifest(
+    explicit: Option<u64>,
+    package: &hirsel_pkg::package_dir::PackageDir,
+) -> Option<&std::path::Path> {
+    if explicit.is_none() && package.launch.root_limit.is_some() {
+        package.manifest.as_deref()
+    } else {
+        None
+    }
 }
 
 pub(super) fn place_root(
@@ -777,28 +796,172 @@ pub(super) fn place_root(
     release: bool,
     root_limit: Option<u64>,
     n_place: Option<u64>,
-) -> Result<Option<u64>, String> {
+    root_manifest: Option<&std::path::Path>,
+) -> Result<Option<u64>, hirsel_cli_output::Failure> {
     use crate::launch_settings as settings;
     let default_place_root =
         (!release && root_limit.is_none() && matches!(command, "run" | "build"))
             .then_some(settings::DEV_PLACE_ROOT);
     if let Some(bytes) = n_place {
+        let limit = root_limit
+            .or(default_place_root)
+            .unwrap_or(settings::DEVELOPMENT_ROOT);
         settings::check_bounds(&[
             (settings::PLACE_BYTES, bytes),
-            (
-                settings::BUILD_ROOT,
-                root_limit
-                    .or(default_place_root)
-                    .unwrap_or(settings::DEVELOPMENT_ROOT),
-            ),
-        ])?;
+            (settings::BUILD_ROOT, limit),
+        ])
+        .map_err(|message| root_budget_failure(message, bytes, limit, root_manifest))?;
     }
     Ok(default_place_root)
+}
+
+fn root_budget_failure(
+    message: String,
+    amount: u64,
+    limit: u64,
+    manifest: Option<&std::path::Path>,
+) -> hirsel_cli_output::Failure {
+    use crate::launch_settings::BUILD_ROOT;
+    use hirsel_cli_output::Failure;
+
+    let knob = BUILD_ROOT.key;
+    let message = if let Some(directory) = manifest {
+        let path = directory.join(hirsel_pkg::package_dir::MANIFEST);
+        format!(
+            "{message}. Set {knob} to at least {amount} in {}",
+            path.display()
+        )
+    } else {
+        format!("{message}. Pass --set {knob}={amount}")
+    };
+    let mut failure = Failure::budget(knob, message, Some(knob), amount.into(), limit, "bytes");
+    if let Some((site, edit)) =
+        manifest.and_then(|directory| root_budget_edit(directory, amount, limit))
+    {
+        let diagnostic = &mut failure.diagnostics[0];
+        diagnostic.primary = Some(site);
+        diagnostic.fixes.push(edit.clone());
+        failure.next.push(hirsel_cli_output::NextAction::Edit {
+            fix: edit,
+            summary: Some(format!("Raise {knob} to {amount}")),
+        });
+    }
+    failure
+}
+
+fn root_budget_edit(
+    directory: &std::path::Path,
+    amount: u64,
+    limit: u64,
+) -> Option<(hirsel_envelope::SourceSite, hirsel_envelope::Fix)> {
+    use hirsel_config_schema::{Config, Limits, pkg_v1};
+    use hirsel_data::PathPart::{Field, Index};
+    use hirsel_envelope::{Applicability, Edit, Fix};
+    let path = directory.join(hirsel_pkg::package_dir::MANIFEST);
+    let bytes = hirsel_config_schema::read_bounded(std::fs::File::open(&path).ok()?).ok()?;
+    let limits = Limits::default();
+    let document = hirsel_data::decode(&bytes, &[pkg_v1::Package::schema()], limits).ok()?;
+    let field = [
+        Field("build".into()),
+        Index(0),
+        Field("root_limit".into()),
+        Index(0),
+    ];
+    let old = document.literal(&field)?;
+    if document.at(&field)?.as_str()?.parse::<u64>().ok()? != limit {
+        return None;
+    }
+    let edit = document
+        .replace(&field, &amount.to_string(), limits)
+        .ok()??;
+    let site =
+        hirsel_core_driver::new_source_site(path.display().to_string(), edit.span, Some(&bytes));
+    let fix = Fix {
+        applicability: Applicability::Maybe,
+        signature: None,
+        edits: vec![Edit {
+            module: site.module.clone(),
+            span: site.span,
+            line: site.line,
+            column: site.column,
+            end_line: site.end_line,
+            end_column: site.end_column,
+            old: old.into(),
+            text: edit.replacement,
+        }],
+    };
+    Some((site, fix))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_root_budget_refusal_has_a_checked_manifest_edit() {
+        use hirsel_envelope::{Applicability, BudgetAmount, RepairFact};
+        hirsel_core_eval::validate::install();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(hirsel_pkg::package_dir::MANIFEST);
+        let source = r#"pkg_v1.Package(
+    name: "local/test",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [],
+    build: Some(Build(root_limit: Some(33554432))),
+    place: Some(Place(n_place: Some(67108864))),
+)
+"#;
+        std::fs::write(&path, source).unwrap();
+        let failure = place_root(
+            "build",
+            true,
+            Some(33554432),
+            Some(67108864),
+            Some(directory.path()),
+        )
+        .unwrap_err();
+        let diagnostic = &failure.diagnostics[0];
+        assert_eq!(
+            diagnostic.repair,
+            Some(RepairFact::BudgetExceeded {
+                knob: Some("build.root_limit".into()),
+                amount: Some(BudgetAmount::Number(67108864)),
+                limit: 33554432,
+                unit: "bytes".into(),
+            })
+        );
+        let [fix] = diagnostic.fixes.as_slice() else {
+            panic!("{diagnostic:?}")
+        };
+        assert_eq!(fix.applicability, Applicability::Maybe);
+        let [edit] = fix.edits.as_slice() else {
+            panic!("{fix:?}")
+        };
+        assert_eq!(edit.module, path.display().to_string());
+        assert_eq!(edit.old, "33554432");
+        assert_eq!(edit.text, "67108864");
+        assert_eq!((edit.line, edit.column), (Some(8), Some(40)));
+        let resolved =
+            hirsel_core_driver::diagnostics::apply::resolve(fix, |_| Ok(((), source.as_bytes())))
+                .unwrap();
+        let repaired =
+            hirsel_core_driver::diagnostics::apply::splice(source.as_bytes(), &resolved[&()]);
+        use hirsel_config_schema::{Config, Limits, pkg_v1};
+        let package = pkg_v1::Package::read(&repaired, Limits::default()).unwrap();
+        assert!(
+            place_root(
+                "build",
+                true,
+                package.build.unwrap().root_limit,
+                package.place.unwrap().n_place,
+                Some(directory.path())
+            )
+            .is_ok()
+        );
+    }
 
     #[test]
     fn test_timeout_is_accepted_with_eval_and_mixed_backends() {

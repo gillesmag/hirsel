@@ -31,6 +31,45 @@ pub struct Incomplete {
 pub struct ResourceRefusal {
     pub primary: Site,
     pub message: String,
+    pub budget: hirsel_core_front::ResourceBudget,
+}
+
+impl ResourceRefusal {
+    pub(crate) fn parser(
+        module: &ModuleInput,
+        refusal: &hirsel_core_syntax::ResourceRefusal,
+    ) -> Self {
+        use hirsel_core_syntax::ResourceRefusal as ParseResource;
+        let budget = match *refusal {
+            ParseResource::SourceTooLarge { bytes } => {
+                hirsel_core_front::ResourceBudget::new(bytes.into(), u64::from(u32::MAX), "bytes")
+            }
+            ParseResource::ParserStack { limit, .. } => hirsel_core_front::ResourceBudget::new(
+                limit as u128 + 1,
+                limit as u64,
+                "parser productions",
+            ),
+        };
+        Self {
+            primary: Site {
+                module: module.id,
+                source: Some(module.source),
+                item: u32::MAX,
+                span: refusal.site(),
+            },
+            message: format!("parser resource refusal: {refusal}"),
+            budget,
+        }
+    }
+}
+
+pub(crate) fn resource_fact(budget: &hirsel_core_front::ResourceBudget) -> RepairFact {
+    RepairFact::BudgetExceeded {
+        knob: None,
+        amount: Some(hirsel_envelope::BudgetAmount::from(budget.amount)),
+        limit: budget.limit,
+        unit: budget.unit.clone(),
+    }
 }
 
 pub(crate) fn env_span(span: Span) -> hirsel_envelope::Span {
@@ -334,6 +373,7 @@ impl CheckProduct {
                     r.message.clone(),
                 );
                 diag.primary = Some(primary);
+                diag.repair = Some(resource_fact(&r.budget));
                 diag.rendered = Some(rendered);
                 Ok(diag)
             })

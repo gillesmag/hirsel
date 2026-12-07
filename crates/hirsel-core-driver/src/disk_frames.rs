@@ -632,6 +632,8 @@ fn body_resource_refusal_round_trips_and_follows_its_item() {
         panic!("expected one resource refusal, got {:?}", cold.resources);
     };
     assert!(before.message.contains("131071 type nodes"));
+    assert_eq!(before.budget.amount, 131071);
+    assert_eq!(before.budget.limit, hirsel_core_front::TYPE_NODES as u64);
     assert_eq!(before.primary.item, 0);
 
     let moved = format!("fn first() -> u64 {{ 1 }}\n{source}");
@@ -639,12 +641,10 @@ fn body_resource_refusal_round_trips_and_follows_its_item() {
     assert!(!warm.accepted());
     assert_eq!(names(&warm), ["first"]);
     let [after] = &warm.resources[..] else {
-        panic!(
-            "expected one cached resource refusal, got {:?}",
-            warm.resources
-        );
+        panic!("expected one cached refusal, got {:?}", warm.resources);
     };
     assert_eq!(after.message, before.message);
+    assert_eq!(after.budget, before.budget);
     assert_eq!(after.primary.span, before.primary.span);
     assert_eq!(after.primary.item, 1);
 }

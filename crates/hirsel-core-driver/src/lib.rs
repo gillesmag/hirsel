@@ -323,7 +323,7 @@ impl Driver {
             }
             syntax_diagnostics.extend(output.diagnostics.into_iter().map(|d| (file, d)));
             if let Some(r) = output.resource_refusal {
-                syntax_resources.push((file, r.site(), format!("parser resource refusal: {r}")));
+                syntax_resources.push((file, r));
             }
             modules.push(output.syntax);
         }
@@ -421,16 +421,10 @@ impl Driver {
             let m = &modules[file];
             result.diagnostics.push(Refusal::syntax(m.id, m.source, &d));
         }
-        for (file, span, message) in syntax_resources {
-            result.resources.push(ResourceRefusal {
-                primary: Site {
-                    module: modules[file].id,
-                    source: Some(modules[file].source),
-                    item: u32::MAX,
-                    span,
-                },
-                message,
-            });
+        for (file, refusal) in syntax_resources {
+            result
+                .resources
+                .push(ResourceRefusal::parser(&modules[file], &refusal));
         }
         meter.finish("index");
         // The gate (OPTION-L L2): the shape reads the environment and every
@@ -473,6 +467,7 @@ impl Driver {
                 if let Some((site, depth)) = &row.resource_refusal {
                     result.resources.push(ResourceRefusal {
                         primary: *site,
+                        budget: hirsel_core_front::ResourceBudget::new(*depth as u128 + 1, *depth as u64, "expression levels"),
                         message: format!(
                             "resolver resource refusal: expression nesting reaches depth {} past the limit of {depth}",
                             depth + 1
@@ -607,6 +602,7 @@ impl Driver {
                 .extend(p.resource_refusals.iter().map(|r| ResourceRefusal {
                     primary: r.site,
                     message: r.message.clone(),
+                    budget: r.budget.clone(),
                 }));
             meter.finish("declarations/layout");
             let declarations_accepted = result.accepted();
@@ -751,6 +747,7 @@ impl Driver {
                     result.resources.push(ResourceRefusal {
                         primary,
                         message: r.message.clone(),
+                        budget: r.budget.clone(),
                     });
                 }
                 for g in &product.incomplete {

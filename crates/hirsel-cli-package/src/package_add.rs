@@ -156,15 +156,18 @@ pub(crate) fn acquire_any(
                 .and_then(|relative| archive_path(Path::new(""), relative));
             let (bytes, locator) = match inside {
                 Some(normalized) => {
-                    let (bytes, _) = walk(&workspace.root, Path::new(&normalized))
-                        .and_then(|file| file.read_vec(ARCHIVE_LIMIT))
+                    let (file, _) = walk(&workspace.root, Path::new(&normalized))
+                        .and_then(|file| file.reader())
                         .map_err(|error| {
                             format!(
                                 "archive {path:?} {}",
                                 error.explain("workspace", "a regular file")
                             )
                         })?;
-                    (bytes, Some(SourceLocation::Archive(normalized)))
+                    (
+                        read_archive(file, path)?,
+                        Some(SourceLocation::Archive(normalized)),
+                    )
                 }
                 None => (read_outside(&absolute, path)?, None),
             };
@@ -182,16 +185,37 @@ pub(crate) fn acquire_any(
 
 /// The bytes of an archive outside the workspace: a regular file of at most the archive limit.
 fn read_outside(absolute: &Path, path: &str) -> Result<Vec<u8>, Failure> {
-    use std::io::Read;
     let file = File::open(absolute).map_err(|error| format!("archive {path:?}: {error}"))?;
     if !file.metadata()?.is_file() {
         return Err(format!("archive {path:?} is not a regular file").into());
+    }
+    read_archive(file, path)
+}
+
+fn read_archive(file: File, path: &str) -> Result<Vec<u8>, Failure> {
+    use std::io::Read;
+    let limit = ARCHIVE_LIMIT as u64;
+    let reported = file.metadata()?.len();
+    let refusal = |amount| {
+        EditFailure::budget(
+            "archive",
+            format!(
+                "archive {path:?} exceeds the limit of {limit} bytes (observed {amount} bytes). Pack fewer files or smaller files"
+            ),
+            None,
+            u128::from(amount),
+            limit,
+            "bytes",
+        )
+    };
+    if reported > limit {
+        return Err(refusal(reported).into());
     }
     let mut bytes = Vec::new();
     file.take(ARCHIVE_LIMIT as u64 + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() > ARCHIVE_LIMIT {
-        return Err(format!("archive {path:?} is over the archive byte limit").into());
+        return Err(refusal(bytes.len() as u64).into());
     }
     Ok(bytes)
 }

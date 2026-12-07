@@ -162,9 +162,15 @@ fn walk_dir(
             walk_dir(&entry.path(), &rel, files, blobs, total_bytes)?;
         } else if kind.is_file() {
             if files.len() >= MAX_ASSET_FILES {
-                return Err(Failure::input(
+                return Err(Failure::budget(
                     "assets",
-                    format!("asset bundle exceeds maximum file count ({MAX_ASSET_FILES})"),
+                    format!(
+                        "asset bundle exceeds maximum file count ({MAX_ASSET_FILES}). Stage fewer files"
+                    ),
+                    None,
+                    files.len() as u128 + 1,
+                    MAX_ASSET_FILES as u64,
+                    "files",
                 ));
             }
             let path = entry.path();
@@ -178,15 +184,20 @@ fn walk_dir(
                     break;
                 }
                 len += n as u64;
-                *total_bytes = total_bytes
-                    .checked_add(n as u64)
-                    .filter(|&t| t <= MAX_ASSET_BYTES)
-                    .ok_or_else(|| {
-                        Failure::input(
-                            "assets",
-                            format!("asset bundle exceeds maximum size ({MAX_ASSET_BYTES} bytes)"),
-                        )
-                    })?;
+                let amount = u128::from(*total_bytes) + n as u128;
+                if amount > u128::from(MAX_ASSET_BYTES) {
+                    return Err(Failure::budget(
+                        "assets",
+                        format!(
+                            "asset bundle exceeds maximum size ({MAX_ASSET_BYTES} bytes). Stage fewer files or smaller files"
+                        ),
+                        None,
+                        amount,
+                        MAX_ASSET_BYTES,
+                        "bytes",
+                    ));
+                }
+                *total_bytes = amount as u64;
                 hasher.update(&buf[..n]);
             }
             let digest: [u8; 32] = hasher.finalize().into();

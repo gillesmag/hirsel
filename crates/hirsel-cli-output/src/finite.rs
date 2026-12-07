@@ -45,6 +45,30 @@ impl Display for Failure {
 impl std::error::Error for Failure {}
 
 impl Failure {
+    pub fn budget(
+        field: &str,
+        message: impl Display,
+        knob: Option<&str>,
+        amount: u128,
+        limit: u64,
+        unit: &str,
+    ) -> Self {
+        let mut failure = Self::new(
+            RefusalCode::Full,
+            ExitClass::Invalid,
+            message,
+            RetryPolicy::None,
+            Some(field.to_owned()),
+        );
+        failure.diagnostics[0].repair = Some(RepairFact::BudgetExceeded {
+            knob: knob.map(str::to_owned),
+            amount: Some(amount.into()),
+            limit,
+            unit: unit.to_owned(),
+        });
+        failure
+    }
+
     pub fn new(
         code: RefusalCode,
         exit_class: ExitClass,

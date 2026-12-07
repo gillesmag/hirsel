@@ -46,32 +46,35 @@ fn report_budget(err: Stderr, cfg: http.Config, reason: HandlerBudget) waits {
         OutputBytes(n) => ("out_cap", cfg.out_cap, Some(n), None),
         StreamBytes(l, n) => ("stream_bytes", l, Some(n), None),
         UpgradeBytes(l, n) => ("upgrade_bytes", l, Some(n), None),
-        UpgradeSlots => ("upgrades_max", cfg.upgrades_max, None, None),
+        UpgradeSlots => ("upgrades_max", cfg.upgrades_max, Some(1u64), None),
         StateBytes(l, n) => ("state_max", l, Some(n), None),
         ProducerBytes(l, n) => ("producer_bytes", l, Some(n), None),
     }
     let mut word = string.with_capacity(112)
-    string.push(mut word, " ")
-    string.push(mut word, name)
+    budget_fields(mut word, name, limit, requested, available)
+    string.push(mut word, "\n")
+    let _ = stderr.write(err, word)
+}
+
+fn budget_fields(
+    mut word: String,
+    knob: String,
+    limit: u64,
+    amount: Option[u64],
+    available: Option[u64],
+) {
+    string.push(mut word, " knob=")
+    string.push(mut word, knob)
     string.push(mut word, " limit=")
     string.push_u64(mut word, limit)
-    if let Some(n) = requested {
-        string.push(
-            mut word,
-            if name == "handler_ms" {
-                " elapsed="
-            } else {
-                " requested="
-            },
-        )
+    if let Some(n) = amount {
+        string.push(mut word, " amount=")
         string.push_u64(mut word, n)
     }
     if let Some(n) = available {
         string.push(mut word, " available=")
         string.push_u64(mut word, n)
     }
-    string.push(mut word, "\n")
-    let _ = stderr.write(err, word)
 }
 
 pub fn diagnostics(take job: (Stderr, Arc[http.Config], Receiver[Note])) waits {
@@ -114,19 +117,24 @@ fn report_failure(err: Stderr, cfg: http.Config, take report: Note) waits {
                 string.push_u64(mut word, site_word(cause.site))
                 if let OutOfTime = cause.kind {
                     if let Some(Some(n)) = steps {
-                        string.push(mut word, " limit=")
-                        string.push_u64(mut word, n)
+                        budget_fields(mut word, "handler_steps", n, None, None)
                     }
                 }
                 if let Capacity(cap) = cause.kind {
                     if steps != None {
-                        string.push(mut word, " limit=")
-                        string.push_u64(mut word, cfg.handler_bytes)
+                        budget_fields(
+                            mut word,
+                            "handler_bytes",
+                            cfg.handler_bytes,
+                            Some(cap.requested),
+                            Some(cap.available),
+                        )
+                    } else {
+                        string.push(mut word, " amount=")
+                        string.push_u64(mut word, cap.requested)
+                        string.push(mut word, " available=")
+                        string.push_u64(mut word, cap.available)
                     }
-                    string.push(mut word, " requested=")
-                    string.push_u64(mut word, cap.requested)
-                    string.push(mut word, " available=")
-                    string.push_u64(mut word, cap.available)
                 }
                 let _ = stderr.write(err, word)
             }

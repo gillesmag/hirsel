@@ -167,6 +167,20 @@ pub enum CauseLinkKind {
     ValidatorFault,
 }
 
+/// A budget amount. Values wider than a JSON u64 keep their exact decimal bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum BudgetAmount {
+    Number(u64),
+    Decimal(String),
+}
+
+impl From<u128> for BudgetAmount {
+    fn from(amount: u128) -> Self {
+        u64::try_from(amount).map_or_else(|_| Self::Decimal(amount.to_string()), Self::Number)
+    }
+}
+
 /// Structured repair facts attached directly by emitters.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -244,9 +258,9 @@ pub enum RepairFact {
         allow_values: Vec<String>,
     },
     BudgetExceeded {
-        knob: String,
+        knob: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        requested: Option<u64>,
+        amount: Option<BudgetAmount>,
         limit: u64,
         unit: String,
     },

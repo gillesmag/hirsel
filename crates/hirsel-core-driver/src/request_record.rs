@@ -101,7 +101,7 @@ impl Request {
         self.remote.as_deref()
     }
     pub(crate) fn key(&self, snapshot: ContentHash) -> ContentHash {
-        ContentHash::of_parts("hirsel.request-record.v8", [&snapshot.0[..], &self.tuple])
+        ContentHash::of_parts("hirsel.request-record.v9", [&snapshot.0[..], &self.tuple])
     }
 }
 /// Every native option, by name: those that change the executable enter the
@@ -287,6 +287,7 @@ struct IncompleteRow {
 struct ResourceRow {
     primary: StoredSite,
     message: String,
+    budget: Option<hirsel_core_front::ResourceBudget>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Stop {
@@ -546,6 +547,7 @@ impl Value {
                 .resources
                 .iter()
                 .map(|r| ResourceRow {
+                    budget: r.repair.as_ref().and_then(resource_budget),
                     primary: r.primary.as_ref().map(site).unwrap_or_else(fallback_site),
                     message: r.message.clone(),
                 })
@@ -714,6 +716,7 @@ impl Hit {
                         r.message.clone(),
                     );
                     diag.primary = Some(self.site(&r.primary));
+                    diag.repair = r.budget.as_ref().map(crate::diagnostics::resource_fact);
                     diag
                 })
                 .collect(),
@@ -762,6 +765,28 @@ impl Hit {
             coverage: None,
         })
     }
+}
+
+fn resource_budget(fact: &RepairFact) -> Option<hirsel_core_front::ResourceBudget> {
+    use hirsel_envelope::BudgetAmount;
+    let RepairFact::BudgetExceeded {
+        amount: Some(amount),
+        limit,
+        unit,
+        ..
+    } = fact
+    else {
+        return None;
+    };
+    let amount = match amount {
+        BudgetAmount::Number(value) => (*value).into(),
+        BudgetAmount::Decimal(value) => value.parse().ok()?,
+    };
+    Some(hirsel_core_front::ResourceBudget::new(
+        amount,
+        *limit,
+        unit.clone(),
+    ))
 }
 
 #[cfg(test)]

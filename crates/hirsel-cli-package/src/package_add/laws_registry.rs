@@ -16,6 +16,30 @@ const WAIT: u64 = 259_200;
 const APP: &str = "pub fn main() -> Result[(), Exit] { Ok(()) }\n";
 const LIB: &str = "pub fn value() -> u64 { 7u64 }\n";
 
+#[test]
+fn outside_archive_refusal_names_observed_bytes_and_limit() {
+    use super::{ARCHIVE_LIMIT, EditFailure, read_outside};
+
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let amount = ARCHIVE_LIMIT as u64 + 9;
+    file.as_file().set_len(amount).unwrap();
+    let error = read_outside(file.path(), "big.hpack").unwrap_err();
+    let failure = error
+        .downcast_ref::<EditFailure>()
+        .expect("a typed archive budget refusal");
+    let diagnostic = &failure.diagnostics[0];
+    assert!(diagnostic.message.contains("big.hpack"), "{diagnostic:?}");
+    assert_eq!(
+        diagnostic.repair,
+        Some(hirsel_envelope::RepairFact::BudgetExceeded {
+            knob: None,
+            amount: Some(hirsel_envelope::BudgetAmount::Number(amount)),
+            limit: ARCHIVE_LIMIT as u64,
+            unit: "bytes".into(),
+        })
+    );
+}
+
 struct Catalog<'a> {
     server: &'a Server,
     rows: Vec<Vec<u8>>,

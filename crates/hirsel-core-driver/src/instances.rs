@@ -112,8 +112,17 @@ impl InstanceStop {
         }
     }
     pub fn resource_instance(&self) -> Option<&Identity> {
+        self.resource_bound().map(|(next, _, _)| next)
+    }
+
+    pub(crate) fn resource_bound(&self) -> Option<(&Identity, usize, &'static str)> {
         match self {
-            Self::Resource { next, .. } | Self::RecursiveInstantiation { next } => Some(next),
+            Self::Resource { next, limit } => Some((next, *limit, "instances")),
+            Self::RecursiveInstantiation { next } => Some((
+                next,
+                crate::instance_walk::RECURSIVE_INSTANTIATIONS,
+                "type argument changes",
+            )),
             _ => None,
         }
     }

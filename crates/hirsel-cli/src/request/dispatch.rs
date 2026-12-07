@@ -964,37 +964,5 @@ pub(in crate::request) fn run_compiler(
             None,
         )
     };
-    if json
-        && let Err(error) = &result
-        && let Some(refusal) =
-            error.downcast_ref::<hirsel_pkg::package_workspace::WorkspaceRootRefusal>()
-    {
-        use hirsel_cli_output::{Envelope, Failure};
-        let mut env = Envelope::read(name);
-        env.set_result(serde_json::to_value(refusal)?);
-        env.fail(Failure::input("package", refusal.to_string()));
-        return conclude(Outcome::Exit(env.render(true)));
-    }
-    // A check, fix or build request that could not be made still answers
-    // `--json` with its document. Let a recoverable damaged-body error bubble
-    // out on the first pass so the caller can heal and retry cleanly.
-    if json
-        && matches!(name, "check" | "fix" | "build")
-        && let Err(error) = &result
-        && (launch::repairing_damaged_body()
-            || !hirsel_core_driver::is_recoverable_damaged_body(error.as_ref()))
-    {
-        launch::check_memory_limit(error.as_ref());
-        use hirsel_cli_output::{ContractMode, Envelope, Failure};
-        let mut env = Envelope::read(name);
-        if name != "check" {
-            env.contract = ContractMode::Execute;
-        }
-        env.fail(Failure::input(
-            "request",
-            crate::toolchain::diagnostic(error.as_ref()),
-        ));
-        return conclude(Outcome::Exit(env.render(true)));
-    }
-    result
+    envelope::compiler_result(name, json, result)
 }

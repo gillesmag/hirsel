@@ -274,7 +274,7 @@ fn run_compiler_request(
         }
     }
     use crate::launch_settings as settings;
-    let sizing_entry = flags::package_launch(
+    let (sizing_entry, hcfg) = flags::package_launch(
         command,
         fix.is_none(),
         workspace_app.as_ref(),
@@ -283,7 +283,7 @@ fn run_compiler_request(
     let sizing_check = sizing_entry.as_ref().filter(|_| command == "check");
     flags::refuse_for_recipes(emit_recipe, output_kind, recording_build, stack_reserve)?;
     workers = flags::workers(command, &workspace_app, workers, emit_recipe, output_kind)?;
-    let default_place_root = flags::place_root(command, release, root_limit, n_place)?;
+    let default_place_root = flags::place_root(command, release, root_limit, n_place, hcfg)?;
     let replay_plan = replay_command
         .then(|| flags::replay_plan(replay_tape, diagnose, &grants, &run_args))
         .transpose()?;

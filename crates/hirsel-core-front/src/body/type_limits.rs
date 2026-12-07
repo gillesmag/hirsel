@@ -95,12 +95,18 @@ impl Cx<'_, '_, '_> {
         rep
     }
 
-    pub(super) fn refuse_type_resource(&mut self, n: NodeId, message: String) {
+    pub(super) fn refuse_type_resource(
+        &mut self,
+        n: NodeId,
+        message: String,
+        budget: crate::ResourceBudget,
+    ) {
         self.out
             .resource_refusal
             .get_or_insert_with(|| crate::ResourceRefusal {
                 site: self.p.site(self.at, n),
                 message,
+                budget,
             });
         self.halt();
     }
@@ -222,20 +228,33 @@ impl Cx<'_, '_, '_> {
                 depth: shape.depth.max(inline.depth),
             })
         });
-        let message = match extent {
-            Ok(e) if e.nodes > TYPE_NODES => format!(
-                "the body type expands to at least {} type nodes, past the checker's limit of \
+        let (message, budget) = match extent {
+            Ok(e) if e.nodes > TYPE_NODES => (
+                format!(
+                    "the body type expands to at least {} type nodes, past the checker's limit of \
                  {TYPE_NODES} nodes in one type",
-                e.nodes
+                    e.nodes
+                ),
+                crate::ResourceBudget::new(e.nodes as u128, TYPE_NODES as u64, "type nodes"),
             ),
-            Ok(e) if e.depth > TYPE_DEPTH => format!(
-                "the body type nests types {} deep, past the checker's limit of \
+            Ok(e) if e.depth > TYPE_DEPTH => (
+                format!(
+                    "the body type nests types {} deep, past the checker's limit of \
                  {TYPE_DEPTH} levels in one type",
-                e.depth
+                    e.depth
+                ),
+                crate::ResourceBudget::new(e.depth as u128, TYPE_DEPTH as u64, "type levels"),
             ),
-            Err(TooDeep) => format!(
-                "the body type nests types more than {TYPE_DEPTH} deep, \
+            Err(TooDeep) => (
+                format!(
+                    "the body type nests types more than {TYPE_DEPTH} deep, \
                  the checker's limit of levels in one type"
+                ),
+                crate::ResourceBudget::new(
+                    TYPE_DEPTH as u128 + 1,
+                    TYPE_DEPTH as u64,
+                    "type levels",
+                ),
             ),
             Ok(_) => {
                 if let Err(message) = self.type_limits.columns.check(
@@ -258,7 +277,7 @@ impl Cx<'_, '_, '_> {
                 return true;
             }
         };
-        self.refuse_type_resource(n, message);
+        self.refuse_type_resource(n, message, budget);
         false
     }
 
@@ -280,6 +299,7 @@ impl Cx<'_, '_, '_> {
                 "the body type is {size} bytes, past the checker's limit of \
                  {LAYOUT_BYTES} bytes for one type (FAIL-17)"
             ),
+            crate::ResourceBudget::new(size, LAYOUT_BYTES, "bytes"),
         );
     }
 

@@ -321,22 +321,35 @@ impl Program<'_> {
                 continue;
             }
             let ty = declared(types, decl, d);
-            let message = match expansion.extent(types, ty) {
+            let (message, budget) = match expansion.extent(types, ty) {
                 Ok(e) if e.within() => continue,
-                Ok(e) if e.nodes > TYPE_NODES => format!(
-                    "the type `{}` expands to {} type nodes, past the checker's limit of \
+                Ok(e) if e.nodes > TYPE_NODES => (
+                    format!(
+                        "the type `{}` expands to {} type nodes, past the checker's limit of \
                      {TYPE_NODES} nodes in one declaration",
-                    decl.path, e.nodes
+                        decl.path, e.nodes
+                    ),
+                    crate::ResourceBudget::new(e.nodes as u128, TYPE_NODES as u64, "type nodes"),
                 ),
-                Ok(e) => format!(
-                    "the type `{}` nests types {} deep, past the checker's limit of \
+                Ok(e) => (
+                    format!(
+                        "the type `{}` nests types {} deep, past the checker's limit of \
                      {TYPE_DEPTH} levels in one declaration",
-                    decl.path, e.depth
+                        decl.path, e.depth
+                    ),
+                    crate::ResourceBudget::new(e.depth as u128, TYPE_DEPTH as u64, "type levels"),
                 ),
-                Err(TooDeep) => format!(
-                    "the type `{}` nests types more than {TYPE_DEPTH} deep, the checker's \
+                Err(TooDeep) => (
+                    format!(
+                        "the type `{}` nests types more than {TYPE_DEPTH} deep, the checker's \
                      limit of levels in one declaration",
-                    decl.path
+                        decl.path
+                    ),
+                    crate::ResourceBudget::new(
+                        TYPE_DEPTH as u128 + 1,
+                        TYPE_DEPTH as u64,
+                        "type levels",
+                    ),
                 ),
             };
             let parts = expansion.parts(types, ty);
@@ -344,6 +357,7 @@ impl Program<'_> {
                 resource_refusals.push(crate::ResourceRefusal {
                     site: decl.site,
                     message,
+                    budget,
                 });
             }
         }
@@ -384,6 +398,7 @@ impl Program<'_> {
             }
             self.resource_refusals.push(crate::ResourceRefusal {
                 site: decl.site,
+                budget: crate::ResourceBudget::new(size.into(), LAYOUT_BYTES, "bytes"),
                 message: format!(
                     "the type `{}` is {size} bytes, past the checker's limit of \
                      {LAYOUT_BYTES} bytes for one declared type (no function's frame can \

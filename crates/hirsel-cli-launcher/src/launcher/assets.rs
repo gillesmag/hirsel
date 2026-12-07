@@ -133,7 +133,8 @@ impl AssetStager {
         validate_roots(&roots)?;
         if files.len() > MAX_ASSET_FILES {
             return Err(format!(
-                "asset manifest exceeds maximum file count ({MAX_ASSET_FILES})"
+                "asset manifest exceeds maximum file count ({MAX_ASSET_FILES}), requested {} files",
+                files.len()
             ));
         }
         let mut parsed_files = Vec::with_capacity(files.len());
@@ -168,12 +169,13 @@ impl AssetStager {
             if f.len == 0 && digest != EMPTY_SHA256 {
                 return Err(format!("empty asset file `{}` has invalid digest", f.path));
             }
-            total_bytes = total_bytes
-                .checked_add(f.len)
-                .filter(|&n| n <= MAX_ASSET_BYTES)
-                .ok_or_else(|| {
-                    format!("asset bundle exceeds maximum size ({MAX_ASSET_BYTES} bytes)")
-                })?;
+            let amount = u128::from(total_bytes) + u128::from(f.len);
+            if amount > u128::from(MAX_ASSET_BYTES) {
+                return Err(format!(
+                    "asset bundle exceeds maximum size ({MAX_ASSET_BYTES} bytes), requested {amount} bytes"
+                ));
+            }
+            total_bytes = amount as u64;
             seen_paths.insert(f.path.as_str());
             if f.len > 0
                 && missing_digests.insert(digest)
@@ -471,6 +473,39 @@ mod tests {
     use super::generation::FAIL_AT;
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn oversized_asset_manifest_reports_requested_bytes_and_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut stager = AssetStager::new(directory.path());
+        let attempt = Attempt { hi: 0, lo: 1 };
+        let group = Group {
+            name: "test".into(),
+            incarnation: 1,
+        };
+        let amount = MAX_ASSET_BYTES + 9;
+        let events = stager.start(
+            group,
+            attempt,
+            vec!["web".into()],
+            vec![ManifestFile {
+                path: "web/big.bin".into(),
+                digest: vec![1; 32],
+                len: amount,
+            }],
+            10_000,
+        );
+        assert_eq!(
+            events,
+            vec![Event::AssetsFailed(
+                attempt,
+                format!(
+                    "asset bundle exceeds maximum size ({MAX_ASSET_BYTES} bytes), requested {amount} bytes"
+                )
+            )]
+        );
+        assert!(stager.pending.is_empty());
+    }
 
     /// The tree of the generation `digest` names, once [`open_tree`] accepts it.
     fn tree_of(state: &Path, digest: &[u8]) -> PathBuf {

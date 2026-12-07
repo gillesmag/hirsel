@@ -1,6 +1,36 @@
 use crate::{Driver, Meter, tests::request};
 
 #[test]
+fn parser_budget_refusal_carries_the_attempted_depth_and_fixed_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let limit = hirsel_core_syntax::PARSER_NESTING_LIMIT;
+    let source = format!(
+        "fn nested() {{ {}(){} }}",
+        "(".repeat(limit + 1),
+        ")".repeat(limit + 1)
+    );
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request(&source, dir.path()), &mut Meter::new(false))
+        .unwrap();
+    let rows = product.machine_resources().unwrap();
+    let diagnostic = rows
+        .iter()
+        .find(|r| r.message.contains("parser nesting"))
+        .unwrap();
+    assert_eq!(
+        diagnostic.repair,
+        Some(super::RepairFact::BudgetExceeded {
+            knob: None,
+            amount: Some(hirsel_envelope::BudgetAmount::Number(limit as u64 + 1)),
+            limit: limit as u64,
+            unit: "parser productions".into(),
+        })
+    );
+    assert_eq!(diagnostic.primary.as_ref().unwrap().module, "app@1/main");
+    assert!(diagnostic.fixes.is_empty(), "{diagnostic:?}");
+}
+
+#[test]
 fn prog7_terminal_sites_count_scalar_columns_and_crlf_lines() {
     // Bugs: a column that counts bytes, and a CR before LF counted as a column.
     // Oracle: positions counted by hand below (docs/spec/diagnostics.md,

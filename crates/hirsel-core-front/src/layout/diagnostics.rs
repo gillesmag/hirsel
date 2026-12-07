@@ -134,6 +134,7 @@ pub(super) fn report_recipe_error(
                 };
             p.resource_refusals.push(crate::ResourceRefusal {
                 site,
+                budget: crate::ResourceBudget::new(bytes, u64::MAX, "bytes"),
                 message: format!(
                     "the native layout of `{owner}` needs {bytes} bytes at field `{at_field}`, \
                      past the engine's size range of {} bytes",

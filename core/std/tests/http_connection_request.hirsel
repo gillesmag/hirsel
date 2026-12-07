@@ -717,7 +717,7 @@ fn http_file_reply_over_handler_budget(dir: Dir, tasks: Tasks) -> bool waits {
             received == string.as_bytes(EMPTY_500)
                 && diagnostic_matches(
                     logged,
-                    "GET /file Capacity@# limit=262144 requested=4194304 available=#\n",
+                    "GET /file Capacity@# knob=handler_bytes limit=262144 amount=4194304 available=#\n",
                 )
         },
     )
@@ -1026,7 +1026,7 @@ fn default_websocket_refusal_names_upgrades_max(tasks: Tasks) -> bool waits {
             )
             let mut log: Bytes = list.new()
             sim.io.collect(take capture, mut log)
-            assert(log == b"HTTP admission upgrades_max limit=0\n")
+            assert(log == b"HTTP admission knob=upgrades_max limit=0 amount=1\n")
             assert(wire == string.as_bytes(EMPTY_503))
             true
         },
@@ -1091,7 +1091,7 @@ fn http_handler_budget_refusals(tasks: Tasks) -> bool waits {
                 if status == 503 {
                     string.push(
                         mut expected,
-                        "HTTP admission handler_bytes limit=4096 requested=# available=#",
+                        "HTTP admission knob=handler_bytes limit=4096 amount=# available=#",
                     )
                 } else {
                     string.push(mut expected, "GET ")
@@ -1099,13 +1099,13 @@ fn http_handler_budget_refusals(tasks: Tasks) -> bool waits {
                     if path == "/returned" {
                         string.push(mut expected, " Capacity 8000/100")
                     } else if path == "/steps" {
-                        string.push(mut expected, " OutOfTime@# limit=16")
+                        string.push(mut expected, " OutOfTime@# knob=handler_steps limit=16")
                     } else {
-                        string.push(mut expected, " ")
+                        string.push(mut expected, " knob=")
                         string.push(mut expected, name)
                         string.push(mut expected, " limit=")
                         string.push_u64(mut expected, limit)
-                        string.push(mut expected, " requested=#")
+                        string.push(mut expected, " amount=#")
                     }
                 }
                 string.push(mut expected, "\n")
@@ -1132,7 +1132,10 @@ fn http_handler_budget_refusals(tasks: Tasks) -> bool waits {
             assert(h.status == 200)
             assert(list.slice(late, h.end, list.len(late)) == b"prefix")
             assert(http.response_framing(late, view h, false, 128) == Ok(ContentLength(7)))
-            string.push(mut expected, "GET /late Capacity@# limit=4096 requested=# available=#\n")
+            string.push(
+                mut expected,
+                "GET /late Capacity@# knob=handler_bytes limit=4096 amount=# available=#\n",
+            )
             let mut logged = result.unwrap(task.join(take log))
             let _ = task.cancel_join(take server)
             let (timed_errors, timed_capture) = sim.io.capture_stderr(bytes 4096, None)
@@ -1154,7 +1157,7 @@ fn http_handler_budget_refusals(tasks: Tasks) -> bool waits {
             sim.io.collect(take timed_capture, mut timed_log)
             string.push(mut logged, result.unwrap(string.from_utf8(take timed_log)))
             let _ = task.cancel_join(take timer)
-            string.push(mut expected, "GET /ok handler_ms limit=0 elapsed=#\n")
+            string.push(mut expected, "GET /ok knob=handler_ms limit=0 amount=#\n")
             if !diagnostic_matches(logged, expected) {
                 fail(take logged)
             }
@@ -1478,9 +1481,9 @@ fn http_waiting_handler_trap(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     expect_cause(mut expected, "Fail@", first_site(take fail_chain))
     string.push(mut expected, "POST /upload/{name} Capacity@")
     string.push_u64(mut expected, first_site(take capacity_chain))
-    string.push(mut expected, " limit=")
+    string.push(mut expected, " knob=handler_bytes limit=")
     string.push_u64(mut expected, request_config().handler_bytes)
-    string.push(mut expected, " requested=65536 available=")
+    string.push(mut expected, " amount=65536 available=")
     if !list.starts_with(log, string.as_bytes(expected)) {
         return false
     }
@@ -1614,7 +1617,7 @@ fn http_preselection_refusal(tasks: Tasks) -> bool waits {
             wire == string.as_bytes(EMPTY_503)
                 && diagnostic_matches(
                     logged,
-                    "HTTP admission handler_bytes limit=4096 requested=# available=#\n",
+                    "HTTP admission knob=handler_bytes limit=4096 amount=# available=#\n",
                 )
         },
     )

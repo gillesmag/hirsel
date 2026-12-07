@@ -818,12 +818,17 @@ impl CheckProduct {
             }
         }
         if let Err(stop) = &instances
-            && let Some(next) = stop.resource_instance()
+            && let Some((next, limit, unit)) = stop.resource_bound()
             && let Some(h) = self.headers.get(&next.definition)
         {
             resources.push(ResourceRefusal {
                 primary: h.site,
                 message: format!("instance collection resource refusal: {stop}"),
+                budget: hirsel_core_front::ResourceBudget::new(
+                    limit as u128 + 1,
+                    limit as u64,
+                    unit,
+                ),
             });
         }
         if let Err(stop) = &instances

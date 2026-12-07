@@ -97,6 +97,25 @@ impl Gap {
 pub struct ResourceRefusal {
     pub site: Site,
     pub message: String,
+    pub budget: ResourceBudget,
+}
+
+/// The amount observed at a compiler limit and the unit that limit counts.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ResourceBudget {
+    pub amount: u128,
+    pub limit: u64,
+    pub unit: String,
+}
+
+impl ResourceBudget {
+    pub fn new(amount: u128, limit: u64, unit: impl Into<String>) -> Self {
+        Self {
+            amount,
+            limit,
+            unit: unit.into(),
+        }
+    }
 }
 
 pub(crate) fn refusal(rule: &str, primary: Site, message: impl Into<String>) -> Refusal {
