@@ -898,9 +898,9 @@ fn stream_binding(take plan: Option[store.StreamPlan]) -> local.JournalBinding {
 }
 
 // Law 8a, `release_is_recorded_only_over_a_complete_closure`, the write order (9431 SPEC §8,
-// fleet.md FLT-6). A fixture closure: six members and the recipe. Names are SHA-256 of the
-// bytes, so the walk can check every object it finds against its name without the
-// publisher's code.
+// fleet.md FLT-6). A fixture closure: six members and the recipe. Each is named by its kind's
+// content hash, worked here from the domains `crates/hirsel-core-ir` hashes them under, so the
+// walk can check every object it finds against its name without the publisher's code.
 type CodeFixture {
     job: platform.CodeJob,
     // The full bucket key and bytes of every member, then the recipe's, built here by hand.
@@ -910,6 +910,30 @@ type CodeFixture {
 
 fn code_digest(b: Bytes) -> Bytes {
     let d = std.sha256.hash(b)
+    let mut out: Bytes = list.with_capacity(32u64)
+    for i in 0u64 .. 32u64 {
+        list.push(mut out, d[i])
+    }
+    out
+}
+
+// The launcher's name for `b` as a code object of `kind`: `ContentHash::of_parts(domain, [b])`,
+// or a plain SHA-256 for an archive.
+fn code_law_hash(kind: String, b: Bytes) -> Bytes {
+    let domain = if kind == "group" {
+        "hirsel.code-group.v2"
+    } else if kind == "body" {
+        "hirsel.code-body.v7"
+    } else if kind == "annex" {
+        "hirsel.code-annex.v9"
+    } else if kind == "value" {
+        "hirsel.code-value-object.v1"
+    } else if kind == "recipe" {
+        "hirsel.release-recipe.v12"
+    } else {
+        return code_digest(b)
+    }
+    let d = store.code_content_hash(domain, b)
     let mut out: Bytes = list.with_capacity(32u64)
     for i in 0u64 .. 32u64 {
         list.push(mut out, d[i])
@@ -953,7 +977,7 @@ fn code_fixture(code: Dir, prior: List[Bytes], covered: List[List[u64]]) -> Code
     let mut i = 0u64
     for row in rows {
         let (kind, dir, data) = clone(row)
-        let hash = code_digest(data)
+        let hash = code_law_hash(kind, data)
         let mut path = string.from(dir)
         string.push(mut path, "/")
         std.hex.encode(mut path, hash)
@@ -982,7 +1006,7 @@ fn code_fixture(code: Dir, prior: List[Bytes], covered: List[List[u64]]) -> Code
         i += 1u64
     }
     let recipe_bytes = code_law_bytes("recipe", 200u64)
-    let recipe = code_digest(recipe_bytes)
+    let recipe = code_law_hash("recipe", recipe_bytes)
     let mut path = string.from("recipes/")
     std.hex.encode(mut path, recipe)
     result.unwrap(std.file.write(code, path, recipe_bytes))
@@ -1126,6 +1150,12 @@ fn listed_bytes(objects: List[(String, Bytes)], key: String) -> Option[Bytes] {
     None
 }
 
+// The kind of `code/objects/<kind>/<hex>`.
+fn key_kind(key: String) -> String {
+    let n = list.len(string.as_bytes(key))
+    string.from(string.slice(key, 13u64, n - 65u64))
+}
+
 fn hex_tail(key: String) -> String {
     let raw = string.as_bytes(key)
     let n = list.len(raw)
@@ -1138,7 +1168,7 @@ fn closure_violation(f: CodeFixture, found: List[(String, Bytes)]) -> Option[Str
     for item in found {
         let (k, b) = clone(item)
         let mut named = string.new()
-        std.hex.encode(mut named, code_digest(b))
+        std.hex.encode(mut named, code_law_hash(key_kind(k), b))
         if hex_tail(k) != named {
             return Some("an object's bytes do not hash to its name: \(k)")
         }
@@ -1264,8 +1294,8 @@ fn release_is_recorded_only_over_a_complete_closure(
     // A present prior covers its members; an absent one covers nothing. Members 0, 3 and 4
     // are listed by the present prior P, members 2 and 5 by the absent prior Q.
     let prior_code = fresh_code_dir(parent, mut name)
-    let p_recipe = code_digest(b"prior-p")
-    let q_recipe = code_digest(b"prior-q")
+    let p_recipe = code_law_hash("recipe", b"prior-p")
+    let q_recipe = code_law_hash("recipe", b"prior-q")
     let pf = code_fixture(
         prior_code,
         [clone(p_recipe), clone(q_recipe)],
@@ -1333,6 +1363,195 @@ fn release_is_recorded_only_over_a_complete_closure(
         return Error(
             "8a: over a present prior the requests are not the ten of a publish and one HEAD",
         )
+    }
+    Ok(())
+}
+
+// Overwrite the code store file of fixture object `i` (the recipe when `i` is the last) with
+// bytes of the same length that do not hash to its name.
+fn code_law_corrupt(code: Dir, f: CodeFixture, i: u64) waits {
+    let (k, b) = clone(f.objects[i])
+    let kind = key_kind(k)
+    let dir = if kind == "group" {
+        "groups"
+    } else if kind == "body" {
+        "bodies"
+    } else if kind == "annex" {
+        "annexes"
+    } else if kind == "value" {
+        "values"
+    } else if kind == "archive" {
+        "archives"
+    } else {
+        "recipes"
+    }
+    let mut path = string.from(dir)
+    string.push(mut path, "/")
+    string.push(mut path, hex_tail(k))
+    let mut wrong = clone(b)
+    wrong[0u64] = wrong[0u64] ^ 1u8
+    result.unwrap(std.file.write(code, path, wrong))
+}
+
+/// bug: The publisher checks only a code object's length before its create-only PUT, so bytes
+/// in the host's code store that do not hash to the object's name (a torn or tampered file)
+/// become the only version of `objects/<kind>/<hash>`, and every host that fetches it fails.
+/// oracle: fleet.md FLT-6 and 9431 SPEC §8 CP: a name is the content hash of its kind. Body
+/// member 2's file holds 64 bytes of the right length with one bit flipped: the publish fails,
+/// and the bucket holds neither that member's key nor the recipe. A recipe file with one bit
+/// flipped likewise fails with no recipe key. With the member's bytes restored, the same
+/// publish writes exactly the closure.
+@test
+fn publish_puts_no_object_whose_bytes_miss_its_name(
+    parent: Dir,
+    clock: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let code = fresh_code_dir(parent, mut name)
+    let f = code_fixture(code, list.new(), list.new())
+    code_law_corrupt(code, f, 2u64)
+    let b = code_law_bucket(tasks, clock, 0xffffffffffffffffu64, false)
+    if code_law_publish(b, tasks, code, "s3.test", f.job, 61u64) {
+        let _ = s3.bucket.finish(take b)
+        return Error("a publish with a member whose bytes miss its name succeeded")
+    }
+    let found = code_law_listing(b, tasks)
+    let (bad_key, _) = clone(f.objects[2u64])
+    if listed_bytes(found, bad_key) != None {
+        let _ = s3.bucket.finish(take b)
+        return Error("bytes that miss their name were put under it")
+    }
+    if listed_bytes(found, f.recipe_key) != None {
+        let _ = s3.bucket.finish(take b)
+        return Error("the recipe was put over a member that was not")
+    }
+    let _ = std.dir.remove_all(parent, name)
+    let fixed = fresh_code_dir(parent, mut name)
+    let g = code_fixture(fixed, list.new(), list.new())
+    if g.job.recipe != f.job.recipe {
+        let _ = s3.bucket.finish(take b)
+        return Error("the fixture is not deterministic")
+    }
+    code_law_corrupt(fixed, g, list.len(g.objects) - 1u64)
+    if code_law_publish(b, tasks, fixed, "s3.test", g.job, 62u64) {
+        let _ = s3.bucket.finish(take b)
+        return Error("a publish with a recipe whose bytes miss its name succeeded")
+    }
+    if listed_bytes(code_law_listing(b, tasks), g.recipe_key) != None {
+        let _ = s3.bucket.finish(take b)
+        return Error("recipe bytes that miss its name were put under it")
+    }
+    let _ = std.dir.remove_all(parent, name)
+    let whole = fresh_code_dir(parent, mut name)
+    let h = code_fixture(whole, list.new(), list.new())
+    let ok = code_law_publish(b, tasks, whole, "s3.test", h.job, 63u64)
+    let done = code_law_listing(b, tasks)
+    let _ = s3.bucket.finish(take b)
+    let _ = std.dir.remove_all(parent, name)
+    if !ok || !same_keys(h, done) || closure_violation(h, done) != None {
+        return Error("the restored closure was not published whole")
+    }
+    Ok(())
+}
+
+/// bug: The publisher takes a 403 on HEAD as a failure, so on an S3 credential without
+/// ListBucket (which answers an absent key's HEAD 403) no release can be published.
+/// oracle: fleet.md FLT-6 and 9431 SPEC §8 CP: a HEAD answered 403 proves neither presence nor
+/// absence. Every HEAD under `code/` is answered 403. A present prior recipe P covers nothing,
+/// so each of the six members gets a create-only PUT: members 0, 3 and 4, already present,
+/// are answered `Exists` and keep their bytes (no noncurrent version); then the recipe's PUT.
+/// The publish succeeds and the bucket holds exactly the closure and P.
+@test
+fn publish_through_head_denied_puts_create_only(
+    parent: Dir,
+    clock: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let code = fresh_code_dir(parent, mut name)
+    let p_recipe = code_law_hash("recipe", b"prior-p")
+    let pf = code_fixture(
+        code,
+        [clone(p_recipe)],
+        [[0u64], list.new(), list.new(), [0u64], [0u64], list.new()],
+    )
+    let p_key = code_law_key("recipe", p_recipe)
+    let mut spec = s3.bucket.spec(83u64)
+    spec
+        .cut = Some(s3.sim.Cut(
+        after: 0xffffffffffffffffu64,
+        apply: false,
+        spare: Addr(ip: V4(127, 0, 0, 2), port: 8080),
+    ))
+    spec.max_body = 1048576u64
+    spec.server_bytes = 16777216u64
+    let mut denied: List[String] = list.new()
+    list.push(mut denied, clone(p_key))
+    for item in pf.objects {
+        list.push(mut denied, clone(item.0))
+    }
+    for k in denied {
+        list.push(
+            mut spec.holds,
+            s3.sim.Hold(
+                method: "HEAD",
+                key: clone(k),
+                from: 1,
+                count: 1000,
+                until: At(0),
+                then: DenyAccess,
+            ),
+        )
+    }
+    let b = s3.bucket.start(tasks, clock, take spec)
+    let lanes = platform.code_publish_lanes(pf.job)
+    let mut seed_client = code_law_client(b, tasks, "spare.test", "", lanes, 95u64)
+    let mut seeded: List[(String, Bytes)] = list.new()
+    list.push(mut seeded, (clone(p_key), b"prior-p"))
+    for i in [0u64, 3u64, 4u64] {
+        list.push(mut seeded, clone(pf.objects[i]))
+    }
+    for item in seeded {
+        let (k, body) = clone(item)
+        let (
+            put,
+            _,
+        ) = s3.store_no_clobber(
+            mut seed_client,
+            k,
+            take body,
+            s3.deadline_after_ms(seed_client, 5000u64),
+        )
+        let _ = result.unwrap(take put)
+    }
+    let _ = take seed_client
+    let ok = code_law_publish(b, tasks, code, "s3.test", pf.job, 96u64)
+    let found = code_law_listing(b, tasks)
+    let report = s3.bucket.finish(take b)
+    let _ = std.dir.remove_all(parent, name)
+    if !ok {
+        return Error("a publish whose HEADs were answered 403 failed")
+    }
+    if let Some(why) = closure_violation(pf, found) {
+        return Error("through 403 HEADs: \(why)")
+    }
+    if list.len(found) != list.len(pf.objects) + 1u64 || listed_bytes(found, p_key) == None {
+        return Error("the bucket does not hold exactly the closure and the prior recipe")
+    }
+    if map.len(report.noncurrent) != 0u64 {
+        return Error("a present object was overwritten")
+    }
+    for item in pf.objects {
+        let mut put = false
+        for r in report.requests {
+            if r.method == "PUT" && r.key == item.0 && !on_spare(report, r) {
+                put = true
+            }
+        }
+        if !put {
+            return Error("\(item.0) had no create-only PUT although its HEAD proved nothing")
+        }
     }
     Ok(())
 }

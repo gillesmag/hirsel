@@ -118,10 +118,12 @@ pub type CodeJob: codec + send {
 
 // Why a closure was not published. `Unpublishable` is a member with no code object kind or a
 // hash that is not 32 bytes; `Unreadable` is a member the host's code store does not hold at
-// its length; `Bucket` is the request's error for the object.
+// its length; `Mismatched` is a member whose bytes in the host's code store do not hash to its
+// name; `Bucket` is the request's error for the object.
 pub type PublishFailed: send =
     Unpublishable(launcher.Wanted)
     | Unreadable(launcher.Wanted)
+    | Mismatched(launcher.Wanted)
     | Bucket(launcher.Wanted, s3.Error)
 
 // The directory of the host's code store (`STATE/code`) that holds a loose object.
@@ -163,7 +165,10 @@ fn object_hash(w: launcher.Wanted) -> Bytes {
     }
 }
 
-// A HEAD: true when the object is present, false on NotFound.
+// A HEAD: true when the object is present, false on NotFound. A 403 is inconclusive: a
+// credential without ListBucket is answered 403 for an absent object, so it proves neither,
+// and the caller treats the object as absent: a prior recipe covers nothing and a member gets
+// its create-only PUT, where `Exists` is the proof of presence.
 fn present(
     c: s3.Client,
     w: launcher.Wanted,
@@ -173,12 +178,24 @@ fn present(
     match s3.stat(s3.opener(c), key, deadline_ns) {
         Ok(_) => Ok(true),
         Error(NotFound) => Ok(false),
+        Error(Fatal(Status(403u16, _))) => Ok(false),
         Error(e) => Error(Bucket(clone(w), clone(e))),
     }
 }
 
-// A create-only PUT of the object's bytes from the host's code store. `Exists` is success:
-// the name is the content hash.
+// The bucket kind name of an object: its frame kind, or `recipe`.
+fn bucket_kind(w: launcher.Wanted) -> Option[String] {
+    if let RecipeKey(_) = w {
+        return Some("recipe")
+    }
+    let Some((_, kind, _)) = frame_tag(w) else {
+        return None
+    }
+    Some(kind)
+}
+
+// A create-only PUT of the object's bytes from the host's code store, once they hash to the
+// object's name. `Exists` is success: the name is the content hash.
 fn put_object(
     mut c: s3.Client,
     code: Dir,
@@ -199,6 +216,23 @@ fn put_object(
     }
     if list.len(body) != len {
         return Error(Unreadable(clone(w)))
+    }
+    // The name is the content hash, so bytes that do not hash to it must never be put under
+    // it: a create-only PUT would make them the object's only version.
+    let Some(kind) = bucket_kind(w) else {
+        return Error(Unpublishable(clone(w)))
+    }
+    let Some(hash) = store.code_object_hash(kind, body) else {
+        return Error(Unpublishable(clone(w)))
+    }
+    let named = object_hash(w)
+    if list.len(named) != 32u64 {
+        return Error(Unpublishable(clone(w)))
+    }
+    for i in 0u64 .. 32u64 {
+        if named[i] != hash[i] {
+            return Error(Mismatched(clone(w)))
+        }
     }
     let (put, _) = s3.store_no_clobber(mut c, key, take body, deadline_ns)
     match put {

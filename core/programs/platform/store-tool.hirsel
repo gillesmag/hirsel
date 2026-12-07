@@ -391,6 +391,9 @@ fn publish_refusal(e: platform.PublishFailed) -> String {
     match e {
         Unpublishable(_) => string.from("a member has no code object name\n"),
         Unreadable(_) => string.from("a member is not in the host's code store at its length\n"),
+        Mismatched(
+            _,
+        ) => string.from("a member's bytes in the host's code store do not hash to its name\n"),
         Bucket(_, NotFound) => string.from("the bucket answered NotFound\n"),
         Bucket(_, Precondition) => string.from("the bucket refused a precondition\n"),
         Bucket(_, TooLarge) => string.from("the bucket refused an object as too large\n"),

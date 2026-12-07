@@ -72,6 +72,26 @@ pub fn code_recipe_hash(body: Bytes) -> Inline[u8, 32] noalloc {
     code_content_hash("hirsel.release-recipe.v12", body)
 }
 
+// The hash a code object of bucket kind `kind` (`objects/<kind>/<hash>`) is named by: the
+// launcher's `ObjectKind::hash` (crates/hirsel-core-driver/src/code_store.rs), the kind's
+// domain over the bytes, or a plain SHA-256 for an archive. None for any other kind.
+pub fn code_object_hash(kind: String, body: Bytes) -> Option[Inline[u8, 32]] {
+    if kind == "recipe" {
+        return Some(code_recipe_hash(body))
+    }
+    for k in [CodeGroup, CodeBody, CodeAnnex, CodeValue, CodeArchive] {
+        if code_kind_name(k) == kind {
+            return Some(
+                match code_kind_domain(k) {
+                    Some(domain) => code_content_hash(domain, body),
+                    None => std.sha256.hash(body),
+                },
+            )
+        }
+    }
+    None
+}
+
 fn code_hash_hex(hash: Inline[u8, 32]) -> String {
     let mut raw: Bytes = list.with_capacity(32)
     for i in 0u64 .. 32 {

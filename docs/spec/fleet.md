@@ -934,7 +934,12 @@ post-send stall.
   `PREFIX/code/objects/<kind>/<hash>` and then the recipe to
   `PREFIX/code/objects/recipe/<recipe>`, each with `If-None-Match: *`, where an existing
   object is success. A present recipe object therefore means that its whole closure is
-  present, and a host that finds it present writes nothing. The launcher answers an assembly
+  present, and a host that finds it present writes nothing. Before each PUT the helper hashes
+  the bytes it read from the host's code store under the kind's content hash and fails the
+  publish when they do not match the name. A HEAD answered 403 (a credential without
+  `s3:ListBucket`) proves neither presence nor absence: the helper treats the object as
+  absent, so a prior recipe answered 403 covers nothing and a member answered 403 gets its
+  create-only PUT. The launcher answers an assembly
   only after the recipe object is present. A publish that fails refuses the deploy
   `CodeMissing`, and no release is recorded. Hosts fetch missing objects by digest from the
   bucket and pass them through the launcher's `Admit`, `Need`, `AdmitData`, `AdmitEnd`
