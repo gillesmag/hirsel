@@ -640,6 +640,7 @@ impl<I: Images> Launcher<I> {
                 let opened = credential.is_ok();
                 if let Ok(credential) = credential {
                     self.supervisor.bucket = Some(credential);
+                    self.restart_journal();
                 }
                 self.emit(Event::WorkerBucketInstalled(conn, opened));
             }

@@ -113,6 +113,8 @@ pub(super) fn publish(state: &Path, root: &Coordinates) -> Result<(), Error> {
         .stdout(Stdio::piped());
     hirsel_launch::services(&program)?.direct(&mut cmd)?;
     let writer = bootstrap.configure(&mut cmd, state)?;
+    cmd.arg(&root.prefix)
+        .arg(crate::operator_cli::fleet_bucket::recover_days()?.to_string());
     scoped(&Vault::at(state).resolve(FLEET_WORKER)?, &writer.material)?;
     let bytes = secret_rights::encode(&[writer])?;
     let (reader, mut write) = io::pipe()?;

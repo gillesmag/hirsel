@@ -301,6 +301,28 @@ pkg_v1.Package(
                 ),
             ),
             (
+                "hirsel.ai/fleet@1/fleet_control/standby_takeover_refuses_when_versioning_suspended",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "hirsel.ai/fleet@1/fleet_control/publish_control_refuses_versioning_off",
+                TestRun(
+                    root_limit: Some(536870912),
+                    grant_change: Some(ReplaceAll([Dir("."), Clock, Random, Tasks])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/fleet_control/local_control_with_bucket_refuses_and_rechecks",
+                TestRun(
+                    root_limit: Some(536870912),
+                    grant_change: Some(ReplaceAll([Dir("."), Clock, Random, Tasks, Stderr])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/fleet_control/standalone_seat_probe_refuses_purge_credential",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
                 "hirsel.ai/fleet@1/laws/head_stamp_provenance",
                 TestRun(
                     root_limit: Some(268435456),

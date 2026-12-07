@@ -136,8 +136,8 @@ pub(super) struct Controller {
 /// The controller `helper`'s command and the secret rights it carries (docs/spec/fleet.md
 /// "Controller settings"): a helper's environment, which holds no setting. The arguments,
 /// each in its place and empty when unset, are LISTEN, the DNS steering, the Fleet worker
-/// recovery recipient and, for the restricted controller (`shared`), whether it serves the
-/// founder, its control Store bootstrap and `fleet.bucket.recover_days`. The Fleet bucket and every credential are rights.
+/// recovery recipient, for the restricted controller (`shared`) whether it serves the
+/// founder and its control Store bootstrap, and `fleet.bucket.recover_days`. The Fleet bucket and every credential are rights.
 pub(super) fn command(
     helper: &Path,
     state: &Path,
@@ -157,8 +157,8 @@ pub(super) fn command(
     if let Some((shared, serves_founder)) = shared {
         cmd.arg(if serves_founder { "1" } else { "0" });
         rights.push(shared.configure(&mut cmd, state)?);
-        cmd.arg(crate::operator_cli::fleet_bucket::recover_days()?.to_string());
     }
+    cmd.arg(crate::operator_cli::fleet_bucket::recover_days()?.to_string());
     rights.extend(super::seat::controller_rights(state, resolver)?);
     Ok((cmd, rights))
 }

@@ -735,7 +735,15 @@ fn control_publication_carries_directory_state(
     let parent = store.identity(db)
     let Ok(
         child,
-    ) = publish_control(mut db, mut dst, work, tasks, bucket.time, provide.random(43)) else {
+    ) = publish_control(
+        mut db,
+        mut dst,
+        bv_guard(7),
+        work,
+        tasks,
+        bucket.time,
+        provide.random(43),
+    ) else {
         fail("the Directory controller Store did not publish")
     }
     assert(child != parent)

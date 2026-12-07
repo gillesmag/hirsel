@@ -9,8 +9,9 @@ type SharedControl {
     jitter_ms: u64
 }
 
-// A Bucket controller also carries `fleet.bucket.recover_days`.
-type ControlStore = LocalControl(Dir) | BucketControl(SharedControl, u64)
+// Both controller modes carry `fleet.bucket.recover_days`, used whenever the controller
+// runs with a Fleet bucket.
+type ControlStore = LocalControl(Dir, u64) | BucketControl(SharedControl, u64)
 
 // The restricted controller's election timing.
 const BEAT_MS: u64 = 1000u64
@@ -141,13 +142,14 @@ pub type BucketGuard: send {
     recover_days: u64
 }
 
-// The §12.2 row a bucket fails. `Uninspectable` is row 4: an inspection did not answer.
+// The §12.2 row a bucket fails. `Uninspectable(denied: true)` is a 401/403 denial;
+// `Uninspectable(denied: false)` is an unanswered inspection (transient, exit 75).
 pub type BucketWhy: send =
     KeepsNoVersions
     | NeverFrees
     | KeepsFor(u32)
     | ExpiresCurrent(Option[String])
-    | Uninspectable
+    | Uninspectable(denied: bool)
 
 pub type ControlOpen = Unsafe(BucketWhy) | Unopened(store.Error)
 
@@ -163,12 +165,17 @@ pub fn check_bucket(
     match s3.inspect_versioning(mut client, s3.deadline_after_ms(client, op_ms)) {
         Enabled => (),
         Suspended | Off => return Error(KeepsNoVersions),
-        _ => return Error(Uninspectable),
+        Denied => return Error(Uninspectable(denied: true)),
+        Unknown(_) => return Error(Uninspectable(denied: false)),
     }
-    let Answered(
-        rules,
-    ) = s3.inspect_retention(mut client, g.prefix, s3.deadline_after_ms(client, op_ms)) else {
-        return Error(Uninspectable)
+    let rules = match s3.inspect_retention(
+        mut client,
+        g.prefix,
+        s3.deadline_after_ms(client, op_ms),
+    ) {
+        Answered(take found) => take found,
+        Denied => return Error(Uninspectable(denied: true)),
+        Unknown(_) => return Error(Uninspectable(denied: false)),
     }
     let Some(days) = rules.noncurrent_days else {
         return Error(NeverFrees)
@@ -187,6 +194,15 @@ pub fn check_bucket(
         return Error(ExpiresCurrent(clone(rules.current_expiry[0])))
     }
     Ok(())
+}
+
+/// Exit code for a bucket refusal at start, founding or takeover: 75 (retry) when an
+/// inspection did not answer, and 78 for every definite refusal (§12.2).
+pub fn bucket_exit(why: BucketWhy) -> u8 noalloc {
+    match why {
+        Uninspectable(denied: false) => 75u8,
+        _ => 78u8,
+    }
 }
 
 /// The refusal text of §12.2 for `why`.
@@ -216,7 +232,9 @@ pub fn bucket_text(g: BucketGuard, why: BucketWhy) -> String {
             }
             string.push(mut out, " would delete live Fleet data")
         },
-        Uninspectable => string.push(
+        Uninspectable(
+            ..,
+        ) => string.push(
             mut out,
             " cannot be inspected: grant the controller s3:GetBucketVersioning and s3:GetLifecycleConfiguration",
         ),
@@ -237,7 +255,8 @@ fn recover_days_arg(argv: Args, at: u64) -> Option[u64] {
 }
 
 // The controller's start on its bucket: §12.2's check runs before the election reads the
-// head, claims it or writes anything under the prefix.
+// head, again before an Adopt claim writes under the prefix, and again after a win
+// before the controller writes or admits Placements.
 fn open_checked[L](
     link: L,
     connect: fn(L, Net, Tasks, Clock, Random) -> Result[s3.Client, store.Error] waits,
@@ -251,7 +270,68 @@ fn open_checked[L](
     let mut inspector = connect(link, n, tasks, c, r) ?=> |reason| Unopened(take reason)
     check_bucket(mut inspector, g, 5000) ?=> |why| Unsafe(take why)
     let _ = take inspector
-    Ok(elect_controller(link, connect, e, n, tasks, c, r) ?=> |reason| Unopened(take reason))
+    elect_controller_checked(link, connect, e, Some(clone(g)), n, tasks, c, r)
+}
+
+fn local_bucket_client(
+    fleet: live.FleetBucket,
+    n: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[s3.Client, store.Error] waits {
+    let _ = n
+    let until = std.clock.deadline_after_ms(host.mono_ns(c), 5000)
+    Ok(
+        s3.start(
+            fleet.net,
+            tasks,
+            clone(fleet.bucket),
+            std.cred.from_secret(
+                clone(fleet.access),
+                secret.share(fleet.key),
+                clone(fleet.session_token),
+            ),
+            None,
+            System,
+            c,
+            r,
+            election_lanes(),
+            until,
+        )
+            ?=> |problem| Remote(take problem),
+    )
+}
+
+// A Directory controller with a Fleet bucket checks §12.2 before opening its local Store
+// and keeps the inspector client for the hourly re-check.
+fn open_local_checked[L](
+    d: Dir,
+    link: Option[L],
+    connect: fn(L, Net, Tasks, Clock, Random) -> Result[s3.Client, store.Error] waits,
+    guard: Option[BucketGuard],
+    n: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(store.Db, Option[s3.Client]), ControlOpen] waits {
+    let mut inspector: Option[s3.Client] = None
+    if let Some(target) = link {
+        if let Some(g) = guard {
+            let mut client = connect(target, n, tasks, c, r) ?=> |reason| Unopened(take reason)
+            check_bucket(mut client, g, 5000) ?=> |why| Unsafe(take why)
+            inspector = Some(take client)
+        }
+    }
+    let owner = store.open(
+        tasks,
+        d,
+        c,
+        r,
+        store.writer_opening(Directory, 2147483648u64, store.default_settings()),
+    )
+        ?=> |reason| Unopened(take reason)
+    Ok((take owner, take inspector))
 }
 
 // A standby's watch over the control head, as a pure reducer. The shell feeds each
@@ -363,8 +443,25 @@ fn elect_controller[L](
     c: Clock,
     r: Random,
 ) -> Result[(store.Db, s3.Client), store.Error] waits {
+    match elect_controller_checked(link, connect, e, None, n, tasks, c, r) {
+        Ok(take opened) => Ok(take opened),
+        Error(Unopened(take reason)) => Error(take reason),
+        Error(Unsafe(_)) => fail("election: bucket refusal without a bucket guard"),
+    }
+}
+
+fn elect_controller_checked[L](
+    link: L,
+    connect: fn(L, Net, Tasks, Clock, Random) -> Result[s3.Client, store.Error] waits,
+    e: Election,
+    guard: Option[BucketGuard],
+    n: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(store.Db, s3.Client), ControlOpen] waits {
     let lanes = election_lanes()
-    let mut observer = connect(link, n, tasks, c, r)?
+    let mut observer = connect(link, n, tasks, c, r) ?=> |reason| Unopened(take reason)
     let mut w = watch_idle()
     let mut effects: List[WatchEffect] = list.new()
     list.push(mut effects, Look)
@@ -399,6 +496,12 @@ fn elect_controller[L](
                     answer = Some(Claimed(
                         match connect(link, n, tasks, c, r) {
                             Ok(take client) => {
+                                let mut claimant = take client
+                                if let Some(g) = guard {
+                                    if let Error(take why) = check_bucket(mut claimant, g, 5000) {
+                                        return Error(Unsafe(take why))
+                                    }
+                                }
                                 let mut attempt: Bytes = list.with_capacity(16)
                                 host.random(r, mut attempt)
                                 let mut opening = store.writer_opening(
@@ -417,7 +520,7 @@ fn elect_controller[L](
                                 ))
                                 match store.open_authority(
                                     tasks,
-                                    store.object_authority(take client, "bucket", 5000),
+                                    store.object_authority(take claimant, "bucket", 5000),
                                     c,
                                     r,
                                     opening,
@@ -444,13 +547,19 @@ fn elect_controller[L](
                     let Some(take db) = take owner else {
                         fail("election: Serve without a won Store")
                     }
+                    if let Some(g) = guard {
+                        if let Error(take why) = check_bucket(mut observer, g, 5000) {
+                            let _ = store.close(take db)
+                            return Error(Unsafe(take why))
+                        }
+                    }
                     return Ok((take db, take observer))
                 },
                 Quit => {
                     let Some(take reason) = take failure else {
                         fail("election: Quit without a failure")
                     }
-                    return Error(take reason)
+                    return Error(Unopened(take reason))
                 },
             }
         }
@@ -506,6 +615,8 @@ pub fn shared_main(
     )
 }
 
+pub type PublishError: send = PublishUnsafe(BucketWhy) | PublishRefused(String) | PublishIo
+
 // Hold the same Directory writer that stamped the backup until the launcher
 // has durably replaced its bootstrap. A failed publication releases only this lock.
 pub fn publish_main(
@@ -521,12 +632,33 @@ pub fn publish_main(
     out: Stdout,
     err: Stderr,
 ) -> Result[(), Exit] waits {
-    if args.len(argv) != 6u64 {
-        return Error(refuse(err, "bucket", "expected six control Store coordinates", 64))
+    if args.len(argv) != 8u64 {
+        return Error(refuse(
+            err,
+            "bucket",
+            "expected control Store coordinates, Fleet prefix and fleet.bucket.recover_days",
+            64,
+        ))
     }
     let Some(take cfg) = shared_control(argv, 0u64, credential) else {
         return Error(refuse(err, "bucket", "invalid control Store coordinates", 64))
     }
+    let Some(fleet_prefix) = args.get(argv, 6u64) else {
+        return Error(refuse(err, "bucket", "invalid Fleet prefix", 64))
+    }
+    let Some(days) = recover_days_arg(argv, 7u64) else {
+        return Error(refuse(
+            err,
+            "bucket",
+            "fleet.bucket.recover_days accepts 1 through 3650 days",
+            64,
+        ))
+    }
+    let g = BucketGuard(
+        bucket: clone(cfg.root.bucket),
+        prefix: string.from(fleet_prefix),
+        recover_days: days,
+    )
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let mut dst = control_client(cfg, n, tasks, c, r, lanes)
         ?=> |_| refuse(err, "bucket", "cannot open the restricted control prefix", 74)
@@ -534,10 +666,13 @@ pub fn publish_main(
     op.settings.create = Some(false)
     let mut parent = store.open(tasks, source, c, r, op)
         ?=> |_| refuse(err, "bucket", "cannot lock the local controller Store", 75)
-    let child = match publish_control(mut parent, mut dst, work, tasks, c, r) {
+    let child = match publish_control(mut parent, mut dst, g, work, tasks, c, r) {
         Ok(id) => id,
-        Error(Some(why)) => return Error(refuse(err, "bucket", why, 74)),
-        Error(None) => return Error(Exit(status: 74)),
+        Error(
+            PublishUnsafe(why),
+        ) => return Error(refuse(err, "bucket", bucket_text(g, why), bucket_exit(why))),
+        Error(PublishRefused(why)) => return Error(refuse(err, "bucket", why, 74)),
+        Error(PublishIo) => return Error(Exit(status: 74)),
     }
     let mut line = string.new()
     string.push_u64(mut line, child.hi)
@@ -553,25 +688,27 @@ pub fn publish_main(
 
 // Back up the Directory controller Store under `work`, restore the backup into
 // `dst` as a fresh child Store and verify it: the child's StoreId, for the
-// launcher's bootstrap. A refusal with a reason names it; `None` is an I/O failure.
+// launcher's bootstrap. Checks §12.2 before backing up or writing to the bucket.
 fn publish_control(
     mut parent: store.Db,
     mut dst: s3.Client,
+    g: BucketGuard,
     work: Dir,
     tasks: Tasks,
     c: Clock,
     r: Random,
-) -> Result[store.StoreId, Option[String]] waits {
+) -> Result[store.StoreId, PublishError] waits {
+    check_bucket(mut dst, g, 5000) ?=> |why| PublishUnsafe(take why)
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
-    let scratch = host.mkdtemp(work, mut name) ?=> |_| None
+    let scratch = host.mkdtemp(work, mut name) ?=> |_| PublishIo
     let mut leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
-    let capture = host.mkdtemp(scratch, mut leaf) ?=> |_| None
+    let capture = host.mkdtemp(scratch, mut leaf) ?=> |_| PublishIo
     let mut attempt: Bytes = list.with_capacity(16)
     host.random(r, mut attempt)
-    let job = store.begin_backup(mut parent, capture, clone(attempt)) ?=> |_| None
+    let job = store.begin_backup(mut parent, capture, clone(attempt)) ?=> |_| PublishIo
     let copied = store.export_copy(take job)
     store.release_export(mut parent, attempt)
-    let stamp = copied ?=> |_| None
+    let stamp = copied ?=> |_| PublishIo
     let mut id: Inline[u8, 16] = [0; 16]
     for i in 0u64 .. 16 {
         id[i] = attempt[i]
@@ -592,12 +729,12 @@ fn publish_control(
         30000,
         store.plain_restore_release,
     )
-        ?=> |_| Some("control backup publication failed")
-    let _ = store.verify_restored_bucket(mut dst, receipt, 30000) ?=> |_| None
+        ?=> |_| PublishRefused("control backup publication failed")
+    let _ = store.verify_restored_bucket(mut dst, receipt, 30000) ?=> |_| PublishIo
     if receipt.child == store.identity(parent)
         || receipt.point.token.parent != store.identity(parent)
         || receipt.point.main_version != stamp.stamp.head {
-        return Error(Some("control backup boundary mismatch"))
+        return Error(PublishRefused("control backup boundary mismatch"))
     }
     let _ = host.remove_tree(work, name)
     Ok(receipt.child)
@@ -641,27 +778,23 @@ pub fn expire_archive_lineage(
     store.managed_archive_expire(mut sink, parent, Some(take proposed.plan), scratch, op_ms)
 }
 
-// §12.2 "In flight", on the controller's observer client: a definite failure sets the
-// Fleet Unprotected with its rule's text, a check that passes clears it, and an
+// §12.2 "In flight", on the controller's bucket inspector client: a definite failure sets
+// the Fleet Unprotected with its rule's text, a check that passes clears it, and an
 // inspection that does not answer changes nothing and is logged once for the period.
 // Existing Places keep serving either way.
 fn recheck_bucket(
     mut control: live.Control,
-    mut observer: Option[s3.Client],
+    mut inspector: s3.Client,
     g: BucketGuard,
     err: Stderr,
 ) waits {
-    let verdict = match observer {
-        Some(mut client) => check_bucket(mut client, g, 1000),
-        None => return,
-    }
-    match verdict {
+    match check_bucket(mut inspector, g, 1000) {
         Ok(()) => {
             control.unprotected = None
         },
-        Error(Uninspectable) => {
+        Error(Uninspectable(..)) => {
             let mut line = string.from("hirsel fleet control: ")
-            string.push(mut line, bucket_text(g, Uninspectable))
+            string.push(mut line, bucket_text(g, Uninspectable(denied: false)))
             string.push(mut line, "\n")
             let _ = stderr.write(err, line)
         },

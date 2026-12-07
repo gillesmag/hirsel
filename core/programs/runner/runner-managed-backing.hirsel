@@ -58,14 +58,114 @@ fn open_remote(
     )
 }
 
-fn bucket_authority(
+pub const PURGE_REFUSAL: String =
+    "the bucket credential may delete versions: deny s3:DeleteObjectVersion to it"
+
+/// What the seat credential's purge probe found short of the required denial.
+pub type ProbeWhy: send =
+// The bucket deleted a version by its ID: the credential may purge.
+    Purges
+    // The probe got no version ID or no answer it can read; the caller retries.
+    | Unanswered
+
+/// SPEC 9424 §12.3: with the credential runners are handed, write `key` twice, delete the
+/// first version by its version ID, and require 403 `AccessDenied`; then delete the probe
+/// plainly under its own deadline. `key` lies under `place/0/`, which is never a Place, so
+/// a purge that succeeds destroys only the probe's own old version. The probe never touches
+/// the bucket's configuration.
+pub fn probe_purge(mut c: s3.Client, key: String, op_ms: u64) -> Result[(), ProbeWhy] waits {
+    let deadline = s3.deadline_after_ms(c, op_ms)
+    let (first, _) = s3.store(mut c, key, string.into_bytes(string.from("probe")), deadline)
+    let (second, _) = s3.store(mut c, key, string.into_bytes(string.from("probe")), deadline)
+    let answer = match (first, second) {
+        (Ok(meta), Ok(_)) => match meta.version {
+            Some(version) => match s3.erase_version(mut c, key, version, deadline) {
+                Error(Fatal(Status(403, code))) if code == b"AccessDenied" => Ok(()),
+                Ok(()) => Error(Purges),
+                Error(_) => Error(Unanswered),
+            },
+            None => Error(Unanswered),
+        },
+        _ => Error(Unanswered),
+    }
+    let _ = s3.erase(mut c, key, s3.deadline_after_ms(c, op_ms))
+    answer
+}
+
+// Extract the Fleet prefix from a Place prefix of the form `<fleet_prefix>place/<P>/`.
+fn fleet_probe_prefix(place_prefix: String) -> Option[String] {
+    let body = string.strip_suffix(place_prefix, "/")?
+    let raw = string.as_bytes(body)
+    let n = list.len(raw)
+    if n == 0u64 {
+        return None
+    }
+    let mut slash: Option[u64] = None
+    let mut i = n
+    while i > 0u64 {
+        i -= 1u64
+        if raw[i] == 47u8 {
+            slash = Some(i)
+            break
+        }
+    }
+    let pos = slash?
+    if pos + 1u64 >= n {
+        return None
+    }
+    for j in pos + 1u64 .. n {
+        if raw[j] < 48u8 || raw[j] > 57u8 {
+            return None
+        }
+    }
+    let before = result.unwrap(string.from_utf8(clone(list.slice(raw, 0u64, pos))))
+    if before == "place" {
+        return Some(string.new())
+    }
+    let head = string.strip_suffix(before, "/place")?
+    let mut fleet = string.from(head)
+    string.push_char(mut fleet, '/')
+    Some(take fleet)
+}
+
+/// Probe the seat credential for a standalone bucket seat (a host with `host.bucket.cred`
+/// and no `host.journal`, so no janitor ran). Runs under `<fleet_prefix>place/0/` when
+/// `place_prefix` has the Fleet shape, and restores the client's prefix before returning.
+pub fn probe_standalone_seat(
+    mut client: s3.Client,
+    place_prefix: String,
+    random: Random,
+    op_ms: u64,
+) -> Result[(), ProbeWhy] waits {
+    let mut raw: Bytes = list.with_capacity(8)
+    host.random(random, mut raw)
+    let mut suffix = string.new()
+    std.hex.encode(mut suffix, raw)
+    match fleet_probe_prefix(place_prefix) {
+        Some(take fleet_prefix) => {
+            let mut key = string.from("place/0/probe-")
+            string.push(mut key, suffix)
+            let saved = s3.set_prefix(mut client, take fleet_prefix)
+            let probed = probe_purge(mut client, take key, op_ms)
+            let _ = s3.set_prefix(mut client, take saved)
+            probed
+        },
+        None => {
+            let mut key = string.from("probe-")
+            string.push(mut key, suffix)
+            probe_purge(mut client, take key, op_ms)
+        },
+    }
+}
+
+fn bucket_client(
     take bucket: BucketBacking,
     options: store.Opening,
     tasks: Tasks,
     clock: Clock,
     random: Random,
     managed_auth: bool,
-) -> Result[(store.Authority, store.Opening), BackingOpenError] waits {
+) -> Result[(s3.Client, store.Opening, String, Option[(Dir, u64, u64)]), BackingOpenError] waits {
     let BucketBacking(
         net,
         place: take place,
@@ -91,7 +191,25 @@ fn bucket_authority(
         deadline,
     )
         ?=> |problem| Start(Open(Store(Remote(take problem))))
-    Ok((seat_authority(take client, level, op_ms, cache), take opening))
+    Ok((take client, take opening, take level, cache))
+}
+
+fn bucket_authority(
+    take bucket: BucketBacking,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    managed_auth: bool,
+) -> Result[(store.Authority, store.Opening), BackingOpenError] waits {
+    let op_ms = bucket.op_ms
+    let (
+        take client,
+        take opening,
+        take level,
+        cache,
+    ) = bucket_client(take bucket, options, tasks, clock, random, managed_auth)?
+    Ok((seat_authority(take client, take level, op_ms, cache), take opening))
 }
 
 fn seat_authority(
@@ -166,13 +284,30 @@ fn open_seat(
             )?
             Ok((take db, Some(JournalGuard(take relay))))
         },
-        (
-            None,
-            None,
-        ) => Ok((
-            open_bucket(take bucket, options, tasks, clock, random, true, take archive)?,
-            None,
-        )),
+        (None, None) => {
+            let place_prefix = clone(bucket.place.prefix)
+            let (
+                take client,
+                take opening,
+                take seat_level,
+                seat_cache,
+            ) = bucket_client(take bucket, options, tasks, clock, random, true)?
+            let mut seat_client = take client
+            match probe_standalone_seat(mut seat_client, take place_prefix, random, op_ms) {
+                Ok(()) => (),
+                Error(Purges) => return Error(Start(Missing(PURGE_REFUSAL))),
+                Error(
+                    Unanswered,
+                ) => return Error(Start(Open(Store(Missing(
+                    "the bucket credential purge probe did not answer",
+                ))))),
+            }
+            let authority = seat_authority(take seat_client, take seat_level, op_ms, seat_cache)
+            Ok((
+                open_remote(take authority, opening, tasks, clock, random, op_ms, take archive)?,
+                None,
+            ))
+        },
         _ => Error(Start(NoSeat)),
     }
 }

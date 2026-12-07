@@ -52,3 +52,29 @@ fn first_boot_publishes_and_preserves_a_matching_fleet_identity() {
     start();
     assert_eq!(snapshot(), first);
 }
+
+#[test]
+fn controller_command_passes_recover_days_for_directory_and_shared() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    fs::create_dir_all(state.join("identity")).unwrap();
+    let helper = state.join("helper");
+    fs::write(&helper, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let (local_cmd, _) = super::command(
+        &helper,
+        state,
+        "127.0.0.1:7443",
+        None,
+        &mut Default::default(),
+    )
+    .unwrap();
+    let local_args: Vec<&str> = local_cmd
+        .get_args()
+        .map(|arg| arg.to_str().unwrap())
+        .collect();
+    assert_eq!(local_args.len(), 4, "LocalControl args: {local_args:?}");
+    assert_eq!(local_args[0], "127.0.0.1:7443");
+    assert_eq!(local_args[3], "7");
+}

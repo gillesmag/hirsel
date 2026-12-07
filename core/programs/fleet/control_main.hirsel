@@ -317,16 +317,25 @@ pub fn main(
     if args.get(argv, 0) == Some("--hold-worker-roster") {
         return hold_worker_roster(tasks, d, c, r, 1, input, sealer_out, err)
     }
-    // LISTEN, the DNS steering and the recovery recipient, each present and empty when unset.
-    if args.len(argv) != 3u64 {
+    // LISTEN, the DNS steering, the recovery recipient (each present and empty when unset),
+    // and `fleet.bucket.recover_days`.
+    if args.len(argv) != 4u64 {
         return Error(refuse(
             err,
             "control",
-            "expected LISTEN, DNS steering and recovery recipient",
+            "expected LISTEN, DNS steering, recovery recipient and fleet.bucket.recover_days",
             64u8,
         ))
     }
-    run_controller(LocalControl(d), keys, c, r, tasks, n, argv, err, input, sealer_out)
+    let Some(days) = recover_days_arg(argv, 3u64) else {
+        return Error(refuse(
+            err,
+            "control",
+            "fleet.bucket.recover_days accepts 1 through 3650 days",
+            64u8,
+        ))
+    }
+    run_controller(LocalControl(d, days), keys, c, r, tasks, n, argv, err, input, sealer_out)
 }
 
 fn run_controller(
@@ -389,22 +398,28 @@ fn run_controller(
         ))
     }
     let beat_ms = match authority {
-        LocalControl(_) => None,
+        LocalControl(..) => None,
         BucketControl(cfg, _) => Some(cfg.beat_ms),
     }
-    // A Bucket controller checks that its bucket keeps versions over the Fleet prefix
-    // (G-82, SPEC 9424 §12.2) before it elects or writes anything.
-    let guard: Option[BucketGuard] = match authority {
-        LocalControl(_) => None,
-        BucketControl(cfg, recover_days) => match places {
-            Some(
-                fleet,
-            ) => Some(BucketGuard(
-                bucket: clone(cfg.root.bucket),
-                prefix: clone(fleet.bucket.prefix),
-                recover_days,
-            )),
-            None => return Error(refuse(
+    let recover_days = match authority {
+        LocalControl(_, days) => days,
+        BucketControl(_, days) => days,
+    }
+    // Every controller with a Fleet bucket checks that it keeps versions over the Fleet
+    // prefix (G-82, SPEC 9424 §12.2) before opening or electing, and hourly after.
+    let guard: Option[BucketGuard] = match places {
+        Some(
+            fleet,
+        ) => Some(BucketGuard(
+            bucket: clone(fleet.bucket.bucket),
+            prefix: clone(fleet.bucket.prefix),
+            recover_days,
+        )),
+        None => match authority {
+            LocalControl(..) => None,
+            BucketControl(
+                ..,
+            ) => return Error(refuse(
                 err,
                 "control",
                 "a restricted controller needs the Fleet bucket (fleet.bucket.*)",
@@ -412,21 +427,22 @@ fn run_controller(
             )),
         },
     }
-    let opened = match take authority {
+    let opened: Result[
+        (store.Db, Option[s3.Client], Option[s3.Client]),
+        ControlOpen,
+    ] = match take authority {
         LocalControl(
             d,
-        ) => match store.open(
-            tasks,
-            d,
-            c,
-            r,
-            store.writer_opening(Directory, 2147483648u64, store.default_settings()),
-        ) {
-            Ok(take owner) => Ok((take owner, None)),
-            Error(take reason) => Error(Unopened(take reason)),
+            _,
+        ) => match open_local_checked(d, places, local_bucket_client, guard, n, tasks, c, r) {
+            Ok((take owner, take inspector)) => Ok((take owner, None, take inspector)),
+            Error(take problem) => Error(take problem),
         },
         BucketControl(take cfg, _) => match guard {
-            Some(g) => open_shared_control(cfg, g, n, tasks, c, r),
+            Some(g) => match open_shared_control(cfg, g, n, tasks, c, r) {
+                Ok((take owner, take obs)) => Ok((take owner, take obs, None)),
+                Error(take problem) => Error(take problem),
+            },
             None => fail("a Bucket controller without its bucket guard"),
         },
     }
@@ -434,12 +450,13 @@ fn run_controller(
         let Some(g) = guard else {
             fail("a bucket refusal without its bucket guard")
         }
-        return Error(refuse(err, "control", bucket_text(g, why), 78u8))
+        return Error(refuse(err, "control", bucket_text(g, why), bucket_exit(why)))
     }
-    let Ok((take owner, take observed)) = take opened else {
+    let Ok((take owner, take observed, take inspected)) = take opened else {
         return Error(refuse(err, "control", "cannot open the controller Store", 74u8))
     }
     let mut observer = take observed
+    let mut local_inspector = take inspected
     let mut db = take owner
     let Ok(
         (cell, take table, take sent, intents, epoch, beat),
@@ -636,7 +653,11 @@ fn run_controller(
     loop {
         if let Some(g) = guard {
             if host.mono_ns(c) >= bucket_due {
-                recheck_bucket(mut control, mut observer, g, err)
+                if let Some(mut client) = local_inspector {
+                    recheck_bucket(mut control, mut client, g, err)
+                } else if let Some(mut client) = observer {
+                    recheck_bucket(mut control, mut client, g, err)
+                }
                 bucket_due = std.clock.deadline_after_ms(host.mono_ns(c), BUCKET_CHECK_NS / 1000000)
             }
         }

@@ -67,6 +67,7 @@ fn refused_with(
     take p: s3.sim.Protection,
     recover_days: u64,
     text: String,
+    expected_exit: u8,
     tasks: Tasks,
     c: Clock,
 ) waits {
@@ -78,6 +79,9 @@ fn refused_with(
     if said != text {
         fail("refused with \(said), expected \(text)")
     }
+    if bucket_exit(why) != expected_exit {
+        fail("refused with exit \(bucket_exit(why)), expected \(expected_exit) for \(text)")
+    }
     for r in started.report.requests {
         if from_spare(started.report, r.request) {
             assert(r.method == "GET" && r.key == "")
@@ -88,14 +92,16 @@ fn refused_with(
 /// oracle: SPEC 9424 §12.2's table and law 26. A standby on a bucket whose versioning is
 /// `Suspended` or off; with no covering noncurrent expiry (none at all, only a
 /// newer-versions count, delete markers kept, or a tag-filtered rule); whose noncurrent
-/// expiry is below `fleet.bucket.recover_days` (3 days against 7, and the default 7
-/// against 8); with a rule that expires current objects; or whose inspections are denied
-/// or unanswered, is refused with its §12.2 text and sends only the two inspections. A
-/// protected bucket at 7 days opens, and after a seat erase of the Store the bucket was
-/// sent no delete by version ID (which a protected bucket answers 403) and no request on
-/// the bucket itself but the reads of its settings and listings. A host's purge probe
-/// (§12.3) passes a seat credential the bucket denies a version delete, refuses one that may
-/// purge, and leaves no probe object current either way.
+/// expiry is below `fleet.bucket.recover_days` (3 days against 7, the default 7 against 8,
+/// or a covering 7-day rule undercut by a deeper 1-day rule); with a rule that expires
+/// current objects; or whose inspections are denied or unanswered, is refused with its
+/// §12.2 text (exit 78 for definite refusals, 75 for unanswered inspection) and sends only
+/// the two inspections. A protected bucket at 7 days opens, and after a seat erase of the
+/// Store the bucket was sent no delete by version ID (which a protected bucket answers 403)
+/// and no request on the bucket itself but the reads of its settings and listings. A host's
+/// purge probe (§12.3) passes a seat credential denied 403 `AccessDenied`, refuses one that
+/// may purge, rejects a non-`AccessDenied` 403 as `Unanswered`, and runs its cleanup delete
+/// under a fresh deadline so no probe object remains current even after an expired probe.
 @test
 fn fleet_refuses_a_bucket_that_keeps_no_versions(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let versions = "the Fleet bucket bucket does not keep versions: enable bucket versioning"
@@ -103,16 +109,17 @@ fn fleet_refuses_a_bucket_that_keeps_no_versions(c: Clock, tasks: Tasks) -> Resu
         "the Fleet bucket bucket never frees deleted data: add a lifecycle rule that expires noncurrent versions"
     let blind =
         "the Fleet bucket bucket cannot be inspected: grant the controller s3:GetBucketVersioning and s3:GetLifecycleConfiguration"
-    refused_with(VersioningSuspended, 7, versions, tasks, c)
-    refused_with(VersioningOff, 7, versions, tasks, c)
-    refused_with(NoNoncurrentRule, 7, frees, tasks, c)
-    refused_with(NewerNoncurrentVersions(3), 7, frees, tasks, c)
-    refused_with(KeepsDeleteMarkers, 7, frees, tasks, c)
-    refused_with(TaggedRule, 7, frees, tasks, c)
+    refused_with(VersioningSuspended, 7, versions, 78u8, tasks, c)
+    refused_with(VersioningOff, 7, versions, 78u8, tasks, c)
+    refused_with(NoNoncurrentRule, 7, frees, 78u8, tasks, c)
+    refused_with(NewerNoncurrentVersions(3), 7, frees, 78u8, tasks, c)
+    refused_with(KeepsDeleteMarkers, 7, frees, 78u8, tasks, c)
+    refused_with(TaggedRule, 7, frees, 78u8, tasks, c)
     refused_with(
         NoncurrentDays(3),
         7,
         "the Fleet bucket bucket keeps deleted data for 3 days; fleet.bucket.recover_days is 7",
+        78u8,
         tasks,
         c,
     )
@@ -120,6 +127,7 @@ fn fleet_refuses_a_bucket_that_keeps_no_versions(c: Clock, tasks: Tasks) -> Resu
         Protected,
         8,
         "the Fleet bucket bucket keeps deleted data for 7 days; fleet.bucket.recover_days is 8",
+        78u8,
         tasks,
         c,
     )
@@ -127,11 +135,32 @@ fn fleet_refuses_a_bucket_that_keeps_no_versions(c: Clock, tasks: Tasks) -> Resu
         ExpiresCurrent,
         7,
         "lifecycle rule expire-current would delete live Fleet data",
+        78u8,
         tasks,
         c,
     )
-    refused_with(InspectionDenied, 7, blind, tasks, c)
-    refused_with(InspectionUnknown, 7, blind, tasks, c)
+    // Covering 7-day rule plus a deeper 1-day rule under the Fleet prefix:
+    // `shortest_noncurrent_days` (1) overrides the covering 7-day rule.
+    let deeper_short = s3.sim.Answers(
+        versioning: s3.sim.Answer(
+            status: 200,
+            body: "<?xml version=\"1.0\" encoding=\"UTF-8\"?><VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Status>Enabled</Status></VersioningConfiguration>",
+        ),
+        lifecycle: s3.sim.Answer(
+            status: 200,
+            body: "<?xml version=\"1.0\" encoding=\"UTF-8\"?><LifecycleConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Rule><ID>cover</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status><Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration><NoncurrentVersionExpiration><NoncurrentDays>7</NoncurrentDays></NoncurrentVersionExpiration></Rule><Rule><ID>deeper</ID><Filter><Prefix>fleet/place/1/</Prefix></Filter><Status>Enabled</Status><NoncurrentVersionExpiration><NoncurrentDays>1</NoncurrentDays></NoncurrentVersionExpiration></Rule></LifecycleConfiguration>",
+        ),
+    )
+    refused_with(
+        take deeper_short,
+        7,
+        "the Fleet bucket bucket keeps deleted data for 1 days; fleet.bucket.recover_days is 7",
+        78u8,
+        tasks,
+        c,
+    )
+    refused_with(InspectionDenied, 7, blind, 78u8, tasks, c)
+    refused_with(InspectionUnknown, 7, blind, 75u8, tasks, c)
     let opened = start_on(Protected, 7, tasks, c)
     if let Some(why) = view opened.refused {
         fail("a protected bucket was refused: \(bucket_text(bv_guard(7), why))")
@@ -156,6 +185,51 @@ fn fleet_refuses_a_bucket_that_keeps_no_versions(c: Clock, tasks: Tasks) -> Resu
     let Error(Purges) = probe_on(MayPurge, tasks, c) else {
         fail("the probe passed a credential that may delete versions")
     }
+    let Error(
+        Unanswered,
+    ) = probe_rewritten(
+        HttpRewrite(
+            needle: "versionId=",
+            from: "<Code>AccessDenied</Code>",
+            to: "<Code>SignatureDoesNotMatch</Code>",
+        ),
+        tasks,
+        c,
+    ) else {
+        fail("the probe accepted a 403 whose S3 code was not AccessDenied")
+    }
+    // Even if `erase_version` exhausts the probe's deadline, the cleanup plain delete gets
+    // its own fresh deadline and still removes the probe object.
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "DELETE",
+            key: "\(ELECT_PREFIX)place/0/probe-3-4",
+            from: 1,
+            count: 1,
+            until: Never,
+            then: Drop,
+        ),
+    )
+    let stalled_bucket = s3.bucket.start(tasks, c, elect_spec(take holds))
+    let stalled_link = SimLink(endpoint: stalled_bucket.endpoint, host: "s3.test", seed: 74)
+    let mut stalled_seat = result
+        .unwrap(sim_client(
+        stalled_link,
+        stalled_bucket.network,
+        tasks,
+        stalled_bucket.time,
+        provide.random(74),
+    ))
+    let Error(
+        Unanswered,
+    ) = fleet_janitor.probe_purge(mut stalled_seat, fleet_janitor.probe_key(3, 4), 50) else {
+        fail("a stalled erase_version did not answer Unanswered")
+    }
+    let _ = take stalled_seat
+    let stalled_report = s3.bucket.finish(take stalled_bucket)
+    assert(map.len(stalled_report.objects) == 0)
     Ok(())
 }
 
@@ -173,10 +247,638 @@ fn probe_on(
     let link = SimLink(endpoint: bucket.endpoint, host: "s3.test", seed: 71)
     let mut seat = result
         .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(71)))
-    let deadline = s3.deadline_after_ms(seat, 5000)
-    let probed = fleet_janitor.probe_purge(mut seat, fleet_janitor.probe_key(3, 4), deadline)
+    let probed = fleet_janitor.probe_purge(mut seat, fleet_janitor.probe_key(3, 4), 5000)
     let _ = take seat
     let report = s3.bucket.finish(take bucket)
     assert(map.len(report.objects) == 0)
     probed
+}
+
+type HttpRewrite: shareable + send {
+    needle: String,
+    from: String,
+    to: String
+}
+
+type HttpRewriteState: shareable + send {
+    rule: Option[HttpRewrite]
+}
+
+type ProxySocket {
+    input: ReadHalf,
+    output: WriteHalf,
+    match_next: bool,
+    buffered: Bytes,
+    offset: u64
+}
+
+type BucketProxy: send {
+    port: Served[NetOp],
+    upstream: Net,
+    clock: Clock,
+    rewrite: Latest[HttpRewriteState]
+}
+
+fn rewrite_http_response(take raw: Bytes, from: String, to: String) -> Bytes {
+    let Ok(text) = string.from_utf8(clone(raw)) else {
+        return take raw
+    }
+    let Some((head, body)) = string.split_once(text, "\r\n\r\n") else {
+        return take raw
+    }
+    let Some((before, after)) = string.split_once(body, from) else {
+        return take raw
+    }
+    let mut new_body = string.from(before)
+    string.push(mut new_body, to)
+    string.push(mut new_body, after)
+    let Some((h_before, h_after)) = string.split_once(head, "Content-Length: ") else {
+        return take raw
+    }
+    let rest = match string.split_once(h_after, "\r\n") {
+        Some((_, tail)) => tail,
+        None => "",
+    }
+    let mut out = string.from(h_before)
+    string.push(mut out, "Content-Length: ")
+    string.push_u64(mut out, string.byte_len(new_body))
+    if string.byte_len(rest) > 0u64 {
+        string.push(mut out, "\r\n")
+        string.push(mut out, rest)
+    }
+    string.push(mut out, "\r\n\r\n")
+    string.push(mut out, new_body)
+    string.into_bytes(take out)
+}
+
+fn proxy_v4_bytes(a: Addr) -> Bytes {
+    let mut out: Bytes = list.with_capacity(17)
+    list.fill(mut out, 13, 0u8)
+    let bits = option.unwrap(std.net.v4_bits(a.ip))
+    list.put_word_be(mut out, bits)
+    take out
+}
+
+fn serve_bucket_proxy(take job: BucketProxy) waits {
+    let BucketProxy(port: take incoming, upstream, clock, rewrite) = take job
+    let mut port = take incoming
+    let mut sockets: Map[u64, ProxySocket] = map.new()
+    let mut next_id = 1u64
+    while let Some(take call) = provide.next(mut port) {
+        let mut c = take call
+        match provide.net_op(c) {
+            Resolve(name, ..) => {
+                let mut raw: Bytes = list.with_capacity(name)
+                provide.payload(c, 1, mut raw)
+                let host_name = result.unwrap(string.from_utf8(take raw))
+                let addr = if string.contains(host_name, "spare") {
+                    spare_address()
+                } else {
+                    Addr(ip: V4(127, 0, 0, 1), port: 8080)
+                }
+                let count = provide.fill(mut port, mut c, proxy_v4_bytes(addr)) / 17
+                let _ = provide.reply(mut port, take c, provide.net_reply(Count(count)))
+            },
+            Connect(addr, ..) => {
+                match host.connect(upstream, addr, Never) {
+                    Ok(take sock) => {
+                        let (take input, take output) = net.split(take sock)
+                        let id = next_id
+                        next_id += 1
+                        map.insert(
+                            mut sockets,
+                            id,
+                            ProxySocket(
+                                input: take input,
+                                output: take output,
+                                match_next: false,
+                                buffered: list.new(),
+                                offset: 0,
+                            ),
+                        )
+                        let _ = provide.reply(mut port, take c, provide.net_reply(Socket(id, addr)))
+                    },
+                    Error(e) => {
+                        let _ = provide.reply(mut port, take c, provide.net_reply(Failed(e)))
+                    },
+                }
+            },
+            Send(socket, prefix, tail) => {
+                let mut data: Bytes = list.with_capacity(prefix + tail)
+                provide.payload(c, 1, mut data)
+                provide.payload(c, 2, mut data)
+                let Some(take held) = map.remove(mut sockets, socket) else {
+                    let _ = provide.reply(mut port, take c, provide.net_reply(Failed(Reset)))
+                    continue
+                }
+                let mut ps = take held
+                let active = latest.read(rewrite)
+                if let Some(rule) = view active.rule {
+                    if let Ok(text) = string.from_utf8(clone(data)) {
+                        if string.contains(text, rule.needle) {
+                            ps.match_next = true
+                        }
+                    }
+                }
+                let sent = host.send_pair(mut ps.output, data, b"", Never)
+                map.insert(mut sockets, socket, take ps)
+                let r: NetReply = match sent {
+                    Ok(n) => Count(n),
+                    Error(e) => Failed(e),
+                }
+                let _ = provide.reply(mut port, take c, provide.net_reply(r))
+            },
+            Recv(socket, room, max) => {
+                let want = std.order.min(room, max)
+                let Some(take held) = map.remove(mut sockets, socket) else {
+                    let _ = provide.reply(mut port, take c, provide.net_reply(Failed(Reset)))
+                    continue
+                }
+                let mut ps = take held
+                if ps.offset < list.len(ps.buffered) {
+                    let avail = list.len(ps.buffered) - ps.offset
+                    let n = std.order.min(want, avail)
+                    let _ = provide.fill(
+                        mut port,
+                        mut c,
+                        list.slice(ps.buffered, ps.offset, ps.offset + n),
+                    )
+                    ps.offset += n
+                    if ps.offset == list.len(ps.buffered) {
+                        ps.buffered = list.new()
+                        ps.offset = 0
+                    }
+                    map.insert(mut sockets, socket, take ps)
+                    let _ = provide.reply(mut port, take c, provide.net_reply(Count(n)))
+                    continue
+                }
+                let mut chunk: Bytes = list.with_capacity(8192)
+                match host.recv_bounded(mut ps.input, mut chunk, 4096, Never) {
+                    Ok(got) => {
+                        if ps.match_next && got > 0 {
+                            ps.match_next = false
+                            let active = latest.read(rewrite)
+                            if let Some(rule) = view active.rule {
+                                while list.len(chunk) < 8192 {
+                                    match host.recv_bounded(
+                                        mut ps.input,
+                                        mut chunk,
+                                        8192 - list.len(chunk),
+                                        Never,
+                                    ) {
+                                        Ok(more) if more > 0 => (),
+                                        _ => break,
+                                    }
+                                }
+                                let updated = rewrite_http_response(take chunk, rule.from, rule.to)
+                                chunk = take updated
+                            }
+                        }
+                        let n = std.order.min(want, list.len(chunk))
+                        let _ = provide.fill(mut port, mut c, list.slice(chunk, 0, n))
+                        if n < list.len(chunk) {
+                            ps.buffered = take chunk
+                            ps.offset = n
+                        }
+                        map.insert(mut sockets, socket, take ps)
+                        let _ = provide.reply(mut port, take c, provide.net_reply(Count(n)))
+                    },
+                    Error(e) => {
+                        map.insert(mut sockets, socket, take ps)
+                        let _ = provide.reply(mut port, take c, provide.net_reply(Failed(e)))
+                    },
+                }
+            },
+            Ready(socket) => {
+                let Some(take held) = map.remove(mut sockets, socket) else {
+                    let _ = provide.reply(mut port, take c, provide.net_reply(Failed(Reset)))
+                    continue
+                }
+                let mut ps = take held
+                let r: NetReply = if ps.offset < list.len(ps.buffered) {
+                    Done
+                } else {
+                    match host.recv_ready(mut ps.input, At(clock, host.mono_ns(clock) + 1)) {
+                        Ok(()) => Done,
+                        Error(e) => Failed(e),
+                    }
+                }
+                map.insert(mut sockets, socket, take ps)
+                let _ = provide.reply(mut port, take c, provide.net_reply(r))
+            },
+            Handshake(..) => {
+                let _ = provide.reply(
+                    mut port,
+                    take c,
+                    provide.net_reply(Secured(Handshake(protocol: Some(0), peer: (0, 0, 0, 0)))),
+                )
+            },
+            Released(id, ..) => {
+                let _ = map.remove(mut sockets, id)
+                let _ = take c
+            },
+            _ => {
+                let _ = provide.reply(mut port, take c, provide.net_reply(Failed(Denied)))
+            },
+        }
+    }
+}
+
+fn proxy_client(
+    host_name: String,
+    n: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[s3.Client, store.Error] waits {
+    let secret_key = result.unwrap(secret.seal(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "kdf"))
+    let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take secret_key, "")
+    let root = s3.Bucket(
+        endpoint: "https://\(host_name):8080",
+        aws_region: "us-east-1",
+        bucket: "bucket",
+        prefix: ELECT_PREFIX,
+        style: Virtual,
+    )
+    Ok(
+        s3.start(
+            n,
+            tasks,
+            take root,
+            take credentials,
+            None,
+            System,
+            c,
+            r,
+            election_lanes(),
+            std.clock.deadline_after_ms(host.mono_ns(c), 5000),
+        )
+            ?=> |problem| Remote(take problem),
+    )
+}
+
+fn probe_rewritten(
+    take rule: HttpRewrite,
+    tasks: Tasks,
+    c: Clock,
+) -> Result[(), fleet_janitor.ProbeWhy] waits {
+    let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
+    let rewrite = latest.new(arc.new(HttpRewriteState(rule: Some(take rule))))
+    let (proxy_net, take port) = provide.net(bytes 262144)
+    let proxy = task.spawn(
+        tasks,
+        bytes 2097152,
+        BucketProxy(
+            port: take port,
+            upstream: s3.sim.endpoint_network(bucket.endpoint),
+            clock: bucket.time,
+            rewrite: latest.handle(rewrite),
+        ),
+        serve_bucket_proxy,
+    )
+    let mut seat = result
+        .unwrap(proxy_client("s3.test", proxy_net, tasks, bucket.time, provide.random(73)))
+    let probed = fleet_janitor.probe_purge(mut seat, fleet_janitor.probe_key(3, 4), 5000)
+    let _ = take seat
+    let _ = task.cancel_join(take proxy)
+    let report = s3.bucket.finish(take bucket)
+    assert(map.len(report.objects) == 0)
+    probed
+}
+
+type TakeoverStandby: send {
+    net: Net,
+    time: Clock,
+    tasks: Tasks,
+    expected: store.StoreId
+}
+
+fn takeover_standby(take s: TakeoverStandby) -> Option[BucketWhy] waits {
+    let e = Election(
+        expected: s.expected,
+        beat_ms: ELECT_BEAT_MS,
+        window_ms: ELECT_WINDOW_MS,
+        jitter_ms: ELECT_JITTER_MS,
+    )
+    match open_checked(
+        "spare.test",
+        proxy_client,
+        e,
+        bv_guard(7),
+        s.net,
+        s.tasks,
+        s.time,
+        provide.random(65),
+    ) {
+        Ok((take owner, take watcher)) => {
+            result.unwrap(store.close(take owner))
+            let _ = take watcher
+            None
+        },
+        Error(Unsafe(take why)) => Some(take why),
+        Error(
+            Unopened(_),
+        ) => fail("the standby neither opened nor was refused by the bucket check"),
+    }
+}
+
+/// oracle: SPEC 9424 §12.2 and law 26 (must-fix 1). A standby that starts on a
+/// protected bucket, observes the founder, and sees versioning suspended before the
+/// founder stops refuses at takeover with the §12.2 text and writes nothing under the
+/// prefix.
+@test
+fn standby_takeover_refuses_when_versioning_suspended(
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
+    let mut founder = found_incumbent(bucket, tasks)
+    let rewrite = latest.new(arc.new(HttpRewriteState(rule: None)))
+    let (proxy_net, take port) = provide.net(bytes 262144)
+    let proxy = task.spawn(
+        tasks,
+        bytes 2097152,
+        BucketProxy(
+            port: take port,
+            upstream: s3.sim.endpoint_network(bucket.endpoint),
+            clock: bucket.time,
+            rewrite: latest.handle(rewrite),
+        ),
+        serve_bucket_proxy,
+    )
+    let standby = task.spawn(
+        tasks,
+        bytes 67108864,
+        TakeoverStandby(net: proxy_net, time: bucket.time, tasks, expected: founder.pinned.control),
+        takeover_standby,
+    )
+    beat_for(mut founder, ELECT_BEATS)
+    latest.publish(
+        rewrite,
+        arc
+            .new(HttpRewriteState(
+            rule: Some(HttpRewrite(
+                needle: "?versioning=",
+                from: "<Status>Enabled</Status>",
+                to: "<Status>Suspended</Status>",
+            )),
+        )),
+    )
+    let Incumbent(db: take db, observer: take obs, ..) = take founder
+    result.unwrap(store.close(take db))
+    let _ = take obs
+    let refused = result.unwrap(task.join(take standby))
+    let _ = task.cancel_join(take proxy)
+    let report = s3.bucket.finish(take bucket)
+    let Some(why) = refused else {
+        fail("the standby took over a bucket whose versioning was suspended")
+    }
+    let expected = "the Fleet bucket bucket does not keep versions: enable bucket versioning"
+    let said = bucket_text(bv_guard(7), why)
+    if said != expected {
+        fail("standby refused with \(said), expected \(expected)")
+    }
+    for r in report.requests {
+        if from_spare(report, r.request) {
+            assert(r.method == "GET")
+        }
+    }
+    Ok(())
+}
+
+/// oracle: SPEC 9424 §12.2 and law 26 (must-fix 2, founding path). `publish_control`
+/// against a bucket with versioning off refuses with §12.2's text (exit 78) and writes
+/// nothing to the bucket.
+@test
+fn publish_control_refuses_versioning_off(d: Dir, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let mut source_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let source = result.unwrap(host.mkdtemp(d, mut source_name))
+    let mut work_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let work = result.unwrap(host.mkdtemp(d, mut work_name))
+    let mut spec = elect_spec(list.new())
+    spec.protection = VersioningOff
+    let bucket = s3.bucket.start(tasks, c, take spec)
+    let mut opening = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+    opening.settings.create = Some(true)
+    let mut db = result.unwrap(store.open(tasks, source, bucket.time, provide.random(45), opening))
+    let Ok(
+        (roster, take tables, take sent, _, epoch, beat),
+    ) = controller_schema(mut db, Migrate) else {
+        fail("the Directory controller could not declare the controller schema")
+    }
+    let _ = (take tables, take sent)
+    enroll_rows(mut db, roster)
+    assert(next_incarnation(mut db, epoch) == Some(1))
+    assert(next_incarnation(mut db, beat) == Some(1))
+    let link = SimLink(endpoint: bucket.endpoint, host: "s3.test", seed: 45)
+    let mut dst = result
+        .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(46)))
+    let published = publish_control(
+        mut db,
+        mut dst,
+        bv_guard(7),
+        work,
+        tasks,
+        bucket.time,
+        provide.random(47),
+    )
+    let Error(PublishUnsafe(why)) = published else {
+        fail("publish_control succeeded or failed without a bucket refusal on VersioningOff")
+    }
+    let expected = "the Fleet bucket bucket does not keep versions: enable bucket versioning"
+    let said = bucket_text(bv_guard(7), why)
+    if said != expected {
+        fail("publish_control refused with \(said), expected \(expected)")
+    }
+    assert(bucket_exit(why) == 78u8)
+    result.unwrap(store.close(take db))
+    let _ = take dst
+    let report = s3.bucket.finish(take bucket)
+    assert(map.len(report.objects) == 0)
+    for r in report.requests {
+        assert(r.method == "GET" && r.key == "")
+    }
+    let _ = host.remove_tree(d, source_name)
+    let _ = host.remove_tree(d, work_name)
+    Ok(())
+}
+
+/// oracle: SPEC 9424 §12.2 and law 26 (must-fix 2, Directory controller with a bucket).
+/// A `LocalControl` controller with a bucket refuses to open when versioning is suspended
+/// (writing neither to its local Store nor to the bucket), and once open on a protected
+/// bucket its hourly re-check marks the Fleet `Unprotected` when versioning is suspended
+/// and clears it when versioning is re-enabled.
+@test
+fn local_control_with_bucket_refuses_and_rechecks(
+    d: Dir,
+    c: Clock,
+    tasks: Tasks,
+    err: Stderr,
+) -> Result[(), ()] waits {
+    let expected = "the Fleet bucket bucket does not keep versions: enable bucket versioning"
+    let mut bad_dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let bad_dir = result.unwrap(host.mkdtemp(d, mut bad_dir_name))
+    let mut bad_spec = elect_spec(list.new())
+    bad_spec.protection = VersioningSuspended
+    let bad_bucket = s3.bucket.start(tasks, c, take bad_spec)
+    let bad_link = SimLink(endpoint: bad_bucket.endpoint, host: "s3.test", seed: 81)
+    let refused = open_local_checked(
+        bad_dir,
+        Some(bad_link),
+        sim_client,
+        Some(bv_guard(7)),
+        bad_bucket.network,
+        tasks,
+        bad_bucket.time,
+        provide.random(81),
+    )
+    let Error(Unsafe(why)) = refused else {
+        fail("LocalControl with a VersioningSuspended bucket opened")
+    }
+    assert(bucket_text(bv_guard(7), why) == expected)
+    assert(bucket_exit(why) == 78u8)
+    let bad_report = s3.bucket.finish(take bad_bucket)
+    assert(map.len(bad_report.objects) == 0)
+    for r in bad_report.requests {
+        assert(r.method == "GET" && r.key == "")
+    }
+    let mut entries: List[std.dir.Entry] = list.new()
+    result.unwrap(std.dir.list(bad_dir, mut entries, None))
+    assert(list.len(entries) == 0u64)
+
+    // Protected start succeeds and keeps an inspector whose hourly re-check flips `unprotected`.
+    let mut good_dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let good_dir = result.unwrap(host.mkdtemp(d, mut good_dir_name))
+    let good_bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
+    let rewrite = latest.new(arc.new(HttpRewriteState(rule: None)))
+    let (proxy_net, take port) = provide.net(bytes 262144)
+    let proxy = task.spawn(
+        tasks,
+        bytes 2097152,
+        BucketProxy(
+            port: take port,
+            upstream: s3.sim.endpoint_network(good_bucket.endpoint),
+            clock: good_bucket.time,
+            rewrite: latest.handle(rewrite),
+        ),
+        serve_bucket_proxy,
+    )
+    let Ok(
+        (take owner, Some(take inspector)),
+    ) = open_local_checked(
+        good_dir,
+        Some("s3.test"),
+        proxy_client,
+        Some(bv_guard(7)),
+        proxy_net,
+        tasks,
+        good_bucket.time,
+        provide.random(82),
+    ) else {
+        fail("LocalControl with a protected bucket did not open with an inspector")
+    }
+    let mut db = take owner
+    let mut client = take inspector
+    let Ok((_, take table, take sent, _, _, _)) = controller_schema(mut db, Migrate) else {
+        fail("LocalControl could not declare its schema")
+    }
+    let _ = take sent
+    let mut control = result
+        .unwrap(live.control_open(
+        db,
+        1u64,
+        take table,
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+    ))
+    assert(control.unprotected == None)
+    latest.publish(
+        rewrite,
+        arc
+            .new(HttpRewriteState(
+            rule: Some(HttpRewrite(
+                needle: "?versioning=",
+                from: "<Status>Enabled</Status>",
+                to: "<Status>Suspended</Status>",
+            )),
+        )),
+    )
+    recheck_bucket(mut control, mut client, bv_guard(7), err)
+    assert(control.unprotected == Some(clone(expected)))
+    latest.publish(rewrite, arc.new(HttpRewriteState(rule: None)))
+    recheck_bucket(mut control, mut client, bv_guard(7), err)
+    assert(control.unprotected == None)
+    let _ = take client
+    result.unwrap(store.close(take db))
+    let _ = task.cancel_join(take proxy)
+    let _ = s3.bucket.finish(take good_bucket)
+    let _ = host.remove_tree(d, bad_dir_name)
+    let _ = host.remove_tree(d, good_dir_name)
+    Ok(())
+}
+
+/// oracle: SPEC 9424 §12.3 and law 26 (standalone bucket seat without `host.journal`).
+/// A host with `host.bucket.cred` and no `host.journal` probes under `<fleet>/place/0/`
+/// before opening a standalone seat, restores the Place's prefix, refuses a purging or
+/// unversioned bucket, and never writes under the Place's own prefix or leaves a probe
+/// object behind.
+@test
+fn standalone_seat_probe_refuses_purge_credential(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let place_prefix = "fleet/place/7/"
+    let cases: List[
+        (s3.sim.Protection, u64),
+    ] = [(Protected, 0u64), (MayPurge, 1u64), (VersioningOff, 2u64)]
+    for take item in take cases {
+        let (take protection, expected_kind) = take item
+        let mut spec = elect_spec(list.new())
+        spec.protection = take protection
+        let bucket = s3.bucket.start(tasks, c, take spec)
+        let secret_key = result
+            .unwrap(secret.seal(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "kdf"))
+        let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take secret_key, "")
+        let seat_bucket = s3.Bucket(
+            endpoint: "http://s3.test:8080",
+            aws_region: "us-east-1",
+            bucket: "bucket",
+            prefix: string.from(place_prefix),
+            style: Virtual,
+        )
+        let mut client = result
+            .unwrap(s3.start_simulated(
+            bucket.endpoint,
+            tasks,
+            take seat_bucket,
+            take credentials,
+            bucket.time,
+            provide.random(91),
+            election_lanes(),
+            std.clock.deadline_after_ms(host.mono_ns(bucket.time), 5000),
+        ))
+        let probed = runner.probe_standalone_seat(
+            mut client,
+            string.from(place_prefix),
+            provide.random(92),
+            5000,
+        )
+        assert(s3.bucket_config(client).prefix == place_prefix)
+        let _ = take client
+        let report = s3.bucket.finish(take bucket)
+        assert(map.len(report.objects) == 0)
+        for r in report.requests {
+            assert(!string.starts_with(r.key, place_prefix))
+            if r.method == "PUT" || r.method == "DELETE" {
+                assert(string.starts_with(r.key, "fleet/place/0/probe-"))
+            }
+        }
+        match (expected_kind, probed) {
+            (0u64, Ok(())) => (),
+            (1u64, Error(Purges)) => (),
+            (2u64, Error(Unanswered)) => (),
+            _ => fail("unexpected standalone seat probe outcome"),
+        }
+    }
+    Ok(())
 }
