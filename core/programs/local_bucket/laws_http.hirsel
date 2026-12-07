@@ -431,6 +431,63 @@ fn law_http_cas_concurrent_keepalive_and_501(
     if acl_st != 501u16 || !string.contains(acl_body, "NotImplemented") {
         return Error("?acl= did not return 501 NotImplemented over HTTP")
     }
+    let mut copy_authority = string.from("127.0.0.1:")
+    string.push_u64(mut copy_authority, int.widen(addr.port))
+    let mut copy_extra: List[(String, String)] = list.new()
+    list.push(mut copy_extra, (string.from("host"), clone(copy_authority)))
+    list.push(
+        mut copy_extra,
+        (string.from("x-amz-copy-source"), string.from("/cas-bucket/seq/item")),
+    )
+    let copy_wire = signed_wire(
+        "AKIACAS",
+        key,
+        "us-east-1",
+        "PUT",
+        "/cas-bucket/copied-obj",
+        take copy_extra,
+        list.new(),
+    )
+    let mut copy_headers: List[std.http_client.Header] = list.new()
+    for (k, v) in copy_wire.headers {
+        if k == "host" {
+            continue
+        }
+        list.push(
+            mut copy_headers,
+            std.http_client.Header(
+                name: string.from(k),
+                value: Public(string.into_bytes(string.from(v))),
+            ),
+        )
+    }
+    let (
+        copy_st,
+        copy_body,
+    ) = raw_http_call(
+        net,
+        clock,
+        addr,
+        "PUT",
+        "/cas-bucket/copied-obj",
+        take copy_headers,
+        list.new(),
+    )
+    if copy_st != 501u16 || !string.contains(copy_body, "NotImplemented") {
+        return Error("PUT with x-amz-copy-source did not return 501 NotImplemented over HTTP")
+    }
+    let (
+        copy_check,
+        _,
+    ) = s3.fetch(
+        mut client,
+        "copied-obj",
+        list.with_capacity(65536u64),
+        http_deadline(clock, 15000u64),
+    )
+    if let Error(NotFound) = copy_check {} else {
+        return Error("PUT with x-amz-copy-source mutated state")
+    }
 
     // 5. Exact Content-Length enforcement over raw TCP (truncated body must not commit).
     let raw_tcp = result.unwrap(host.connect(net, addr, At(clock, http_deadline(clock, 5000u64))))
@@ -1200,6 +1257,461 @@ fn law_http_persistence_restart_and_store_bucket_place(
     }
 
     let _ = take client2
+    result.unwrap(local_bucket.stop_server(take server2))
+    let _ = std.dir.remove_all(parent, dir_name)
+    Ok(())
+}
+
+// 9426 Law: 2-node local Fleet dev topology over one shared persistent loopback `local_bucket`
+// with distinct two-table prefix credentials per Fleet role (control, worker, restore),
+// `objects-cache=0`, Place state created on Node 1 -> adopted & extended on Node 2 -> A6
+// whole-Fleet snapshot/rewind -> clean stop & restart preserving Place state across nodes.
+@test
+fn law_fleet_dev_two_node_roles_and_restart(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), String] waits {
+    let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let root = result.unwrap(host.mkdtemp(parent, mut dir_name))
+    let ctrl_secret = http_seal("fleet-dev-ctrl-secret-0000000000")
+    let work_secret = http_seal("fleet-dev-work-secret-0000000000")
+    let rest_secret = http_seal("fleet-dev-rest-secret-0000000000")
+
+    let make_dev_cfg = fn(ck: Secret, wk: Secret, rk: Secret) -> local_bucket.Config {
+        let mut ctrl_grants: List[local_bucket.PrefixGrant] = list.new()
+        list.push(mut ctrl_grants, local_bucket.control_grant("fleet-dev", "control/"))
+        list.push(
+            mut ctrl_grants,
+            local_bucket.PrefixGrant(
+                bucket: string.from("fleet-dev"),
+                prefix: string.new(),
+                read: true,
+                write: false,
+                delete: false,
+                delete_version: false,
+                inspect: true,
+            ),
+        )
+        let mut work_grants: List[local_bucket.PrefixGrant] = list.new()
+        list.push(mut work_grants, local_bucket.seat_grant("fleet-dev", "place/"))
+        list.push(mut work_grants, local_bucket.read_only_grant("fleet-dev", "code/"))
+        let mut rest_grants: List[local_bucket.PrefixGrant] = list.new()
+        list.push(mut rest_grants, local_bucket.read_only_grant("fleet-dev", "place/"))
+        list.push(mut rest_grants, local_bucket.read_only_grant("fleet-dev", "code/"))
+        let mut principals: List[local_bucket.Principal] = list.new()
+        list.push(
+            mut principals,
+            local_bucket.Principal(
+                access_key_id: string.from("AKIAFLEETCTRL001"),
+                secret: secret.share(ck),
+                grants: take ctrl_grants,
+            ),
+        )
+        list.push(
+            mut principals,
+            local_bucket.Principal(
+                access_key_id: string.from("AKIAFLEETWORK001"),
+                secret: secret.share(wk),
+                grants: take work_grants,
+            ),
+        )
+        list.push(
+            mut principals,
+            local_bucket.Principal(
+                access_key_id: string.from("AKIAFLEETREST001"),
+                secret: secret.share(rk),
+                grants: take rest_grants,
+            ),
+        )
+        let mut buckets: List[String] = list.new()
+        list.push(mut buckets, string.from("fleet-dev"))
+        local_bucket.Config(
+            aws_region: string.from("us-east-1"),
+            buckets: take buckets,
+            principals: take principals,
+            protection: Protected(7u32),
+            exists_status: 412u16,
+            max_body: 2097152u64,
+            fsync: true,
+            store_share: local_bucket.DEFAULT_STORE_SHARE,
+        )
+    }
+
+    // Boot 1: shared loopback local_bucket serving Control, Node 1, Node 2, and Restore.
+    let server1 = result
+        .unwrap(local_bucket.start_server(
+        tasks,
+        net,
+        root,
+        clock,
+        random,
+        http_server_cfg(make_dev_cfg(ctrl_secret, work_secret, rest_secret), 12u64),
+        std.net.localhost(0u16),
+    ))
+    let ep1 = local_bucket.server_endpoint(server1)
+
+    // Verify role boundaries: Control can inspect & write control/, cannot write place/;
+    // Worker can write place/, cannot write control/, cannot inspect, cannot delete_version;
+    // Restore can read place/, cannot write place/.
+    let mut ctrl = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        ep1,
+        "fleet-dev",
+        "",
+        "AKIAFLEETCTRL001",
+        secret.share(ctrl_secret),
+        1u64,
+    )
+    if let Enabled = s3.inspect_versioning(mut ctrl, http_deadline(clock, 15000u64)) {} else {
+        return Error("control role must inspect versioning Enabled")
+    }
+    let (
+        ctrl_ok,
+        _,
+    ) = s3.store(
+        mut ctrl,
+        "control/roster",
+        string.into_bytes(string.from("nodes=1,2")),
+        http_deadline(clock, 15000u64),
+    )
+    let _ = result.unwrap(take ctrl_ok)
+    let (
+        ctrl_denied_place,
+        _,
+    ) = s3.store(
+        mut ctrl,
+        "place/99/intrude",
+        string.into_bytes(string.from("nope")),
+        http_deadline(clock, 15000u64),
+    )
+    if let Error(Fatal(Status(403u16, _))) = ctrl_denied_place {} else {
+        return Error("control role must be denied writes under place/")
+    }
+
+    let mut worker_probe = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        ep1,
+        "fleet-dev",
+        "",
+        "AKIAFLEETWORK001",
+        secret.share(work_secret),
+        1u64,
+    )
+    let (
+        work_denied_ctrl,
+        _,
+    ) = s3.store(
+        mut worker_probe,
+        "control/roster",
+        string.into_bytes(string.from("hijack")),
+        http_deadline(clock, 15000u64),
+    )
+    if let Error(Fatal(Status(403u16, _))) = work_denied_ctrl {} else {
+        return Error("worker role must be denied writes under control/")
+    }
+    if let Denied = s3.inspect_versioning(
+        mut worker_probe,
+        http_deadline(clock, 15000u64),
+    ) {} else {
+        return Error("worker role must be denied inspect_versioning")
+    }
+    let (
+        probe_put,
+        _,
+    ) = s3.store(
+        mut worker_probe,
+        "place/0/probe-1",
+        string.into_bytes(string.from("p")),
+        http_deadline(clock, 15000u64),
+    )
+    let probe_ver = option.unwrap(result.unwrap(take probe_put).version)
+    if let Error(
+        Fatal(Status(403u16, _)),
+    ) = s3.erase_version(
+        mut worker_probe,
+        "place/0/probe-1",
+        probe_ver,
+        http_deadline(clock, 15000u64),
+    ) {} else {
+        return Error("worker role must be denied DeleteObjectVersion (§12.3)")
+    }
+    let _ = s3.erase(mut worker_probe, "place/0/probe-1", http_deadline(clock, 15000u64))
+    let _ = take worker_probe
+
+    let mut restore_c = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        ep1,
+        "fleet-dev",
+        "",
+        "AKIAFLEETREST001",
+        secret.share(rest_secret),
+        1u64,
+    )
+    let (
+        rest_denied,
+        _,
+    ) = s3.store(
+        mut restore_c,
+        "place/1/forged",
+        string.into_bytes(string.from("ro")),
+        http_deadline(clock, 15000u64),
+    )
+    if let Error(Fatal(Status(403u16, _))) = rest_denied {} else {
+        return Error("restore role must be denied writes under place/")
+    }
+
+    // Node 1 opens Place 1 (`objects-cache=0`) using worker credential, writes row "node1", closes.
+    let lanes = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
+    let n1_s3 = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        ep1,
+        "fleet-dev",
+        "place/1/",
+        "AKIAFLEETWORK001",
+        secret.share(work_secret),
+        1u64,
+    )
+    let mut n1_db = match store.open_authority(
+        tasks,
+        store.object_authority(take n1_s3, "bucket", 15000u64),
+        clock,
+        random,
+        store_bucket_opening(lanes),
+    ) {
+        Ok(take d) => take d,
+        Error(store.Refusal(error: take e, ..)) => result.unwrap(Error(take e)),
+    }
+    let n1_kv = result.unwrap(declare_kv_table(mut n1_db))
+    let Committed(
+        n1_done,
+    ) = result
+        .unwrap(store.run(
+        mut n1_db,
+        None,
+        clone(n1_kv),
+        fn(mut tx: store.Tx, t: store.Table[String, KvRow]) -> Result[(), store.Error] {
+            store.put(
+                mut tx,
+                t,
+                string.from("origin"),
+                KvRow(
+                    label: string.from("node-1"),
+                    payload: string.into_bytes(string.from("hello-from-node-1")),
+                ),
+            )
+        },
+    )) else {
+        return Error("node 1 commit failed")
+    }
+    result.unwrap(store.durable(mut n1_db, n1_done.ticket))
+    result.unwrap(store.close(take n1_db))
+
+    // Restore role can list and read Place 1 objects written by Node 1 (read-only).
+    let mut rest_entries: List[s3.Entry] = list.with_capacity(16u64)
+    let _ = result
+        .unwrap(s3.list(
+        mut restore_c,
+        mut rest_entries,
+        "place/1/",
+        "",
+        16u32,
+        http_deadline(clock, 15000u64),
+    ))
+    if list.len(rest_entries) == 0u64 {
+        return Error("restore role saw no objects under place/1/ after Node 1 commit")
+    }
+    let mut first_key = string.new()
+    s3.push_key(mut first_key, rest_entries[0u64].key)
+    let (
+        rest_head,
+        _,
+    ) = s3.fetch(
+        mut restore_c,
+        first_key,
+        list.with_capacity(65536u64),
+        http_deadline(clock, 15000u64),
+    )
+    let _ = result.unwrap(take rest_head)
+
+    // Node 2 adopts Place 1 (`objects-cache=0`), verifies Node 1's row, writes "node-2", closes.
+    let n2_s3 = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        ep1,
+        "fleet-dev",
+        "place/1/",
+        "AKIAFLEETWORK001",
+        secret.share(work_secret),
+        1u64,
+    )
+    let mut n2_open = store_bucket_opening(lanes)
+    n2_open
+        .claim_auth = Some(store.ClaimAuth(
+        expect: None,
+        expect_progress: None,
+        attempt: string.into_bytes(string.from("node-2-adopt-001")),
+        class: Adopt,
+    ))
+    let mut n2_db = match store.open_authority(
+        tasks,
+        store.object_authority(take n2_s3, "bucket", 15000u64),
+        clock,
+        random,
+        take n2_open,
+    ) {
+        Ok(take d) => take d,
+        Error(store.Refusal(error: take e, ..)) => result.unwrap(Error(take e)),
+    }
+    let n2_kv = result.unwrap(declare_kv_table(mut n2_db))
+    let Committed(
+        n2_done,
+    ) = result
+        .unwrap(store.run(
+        mut n2_db,
+        None,
+        clone(n2_kv),
+        fn(mut tx: store.Tx, t: store.Table[String, KvRow]) -> Result[bool, store.Error] {
+            let saw_n1 = match store.fetch(tx, t, string.from("origin"))? {
+                Some(
+                    row,
+                ) => row.label == "node-1" && row.payload == string.as_bytes("hello-from-node-1"),
+                None => false,
+            }
+            store.put(
+                mut tx,
+                t,
+                string.from("moved"),
+                KvRow(
+                    label: string.from("node-2"),
+                    payload: string.into_bytes(string.from("hello-from-node-2")),
+                ),
+            )?;
+            Ok(saw_n1)
+        },
+    )) else {
+        return Error("node 2 commit failed")
+    }
+    if !n2_done.value {
+        return Error("node 2 did not observe node 1's committed row")
+    }
+    result.unwrap(store.durable(mut n2_db, n2_done.ticket))
+    result.unwrap(store.close(take n2_db))
+
+    // Whole-Fleet A6 snapshot before a transient write, then rewind.
+    result.unwrap(local_bucket.server_snapshot(server1, "two-node-clean"))
+    let (
+        ctrl_ephem,
+        _,
+    ) = s3.store(
+        mut ctrl,
+        "control/transient",
+        string.into_bytes(string.from("erase-on-rewind")),
+        http_deadline(clock, 15000u64),
+    )
+    let _ = result.unwrap(take ctrl_ephem)
+    result.unwrap(local_bucket.server_rewind(server1, "two-node-clean"))
+    let (
+        rewound_check,
+        _,
+    ) = s3.fetch(
+        mut ctrl,
+        "control/transient",
+        list.with_capacity(65536u64),
+        http_deadline(clock, 15000u64),
+    )
+    if let Error(NotFound) = rewound_check {} else {
+        return Error("A6 rewind did not undo post-snapshot control write")
+    }
+
+    let _ = take ctrl
+    let _ = take restore_c
+    result.unwrap(local_bucket.stop_server(take server1))
+
+    // Boot 2: restart local_bucket on the same Dir; Node 1 reopens Place 1 and sees both rows.
+    let server2 = result
+        .unwrap(local_bucket.start_server(
+        tasks,
+        net,
+        root,
+        clock,
+        random,
+        http_server_cfg(make_dev_cfg(ctrl_secret, work_secret, rest_secret), 12u64),
+        std.net.localhost(0u16),
+    ))
+    let ep2 = local_bucket.server_endpoint(server2)
+    let n1_re_s3 = http_make_client(
+        net,
+        tasks,
+        clock,
+        random,
+        ep2,
+        "fleet-dev",
+        "place/1/",
+        "AKIAFLEETWORK001",
+        secret.share(work_secret),
+        1u64,
+    )
+    let mut n1_re_open = store_bucket_opening(lanes)
+    n1_re_open
+        .claim_auth = Some(store.ClaimAuth(
+        expect: None,
+        expect_progress: None,
+        attempt: string.into_bytes(string.from("node-1-boot2-001")),
+        class: Adopt,
+    ))
+    let mut n1_re_db = match store.open_authority(
+        tasks,
+        store.object_authority(take n1_re_s3, "bucket", 15000u64),
+        clock,
+        random,
+        take n1_re_open,
+    ) {
+        Ok(take d) => take d,
+        Error(store.Refusal(error: take e, ..)) => result.unwrap(Error(take e)),
+    }
+    let n1_re_kv = result.unwrap(declare_kv_table(mut n1_re_db))
+    let Committed(
+        re_done,
+    ) = result
+        .unwrap(store.run(
+        mut n1_re_db,
+        None,
+        clone(n1_re_kv),
+        fn(mut tx: store.Tx, t: store.Table[String, KvRow]) -> Result[bool, store.Error] {
+            let ok1 = match store.fetch(tx, t, string.from("origin"))? {
+                Some(r) => r.label == "node-1",
+                None => false,
+            }
+            let ok2 = match store.fetch(tx, t, string.from("moved"))? {
+                Some(r) => r.label == "node-2",
+                None => false,
+            }
+            Ok(ok1 && ok2)
+        },
+    )) else {
+        return Error("boot 2 read failed")
+    }
+    if !re_done.value {
+        return Error("Place 1 state across Node 1 & Node 2 did not survive local_bucket restart")
+    }
+    result.unwrap(store.close(take n1_re_db))
     result.unwrap(local_bucket.stop_server(take server2))
     let _ = std.dir.remove_all(parent, dir_name)
     Ok(())

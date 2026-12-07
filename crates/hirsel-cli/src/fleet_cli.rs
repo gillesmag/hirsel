@@ -105,6 +105,10 @@ pub(crate) fn controller(
     if hirsel_core_driver::working_sets::serving() {
         return Err("a resident compiler serves check, build, run and test requests only".into());
     }
+    if invocation.command.name == "fleet dev" {
+        crate::fleet_dev::run(invocation)?;
+        return Ok(Outcome::Exit(0));
+    }
     let name = invocation.command.name;
     let (mut state, mut listen, mut wait, mut json) = (None, None, None, false);
     let mut founder = false;
@@ -121,6 +125,9 @@ pub(crate) fn controller(
             FleetOption::Wait(limit) => wait = Some(limit),
             FleetOption::ExpectedBucketOwner(owner) => expected_owner = Some(owner),
             FleetOption::Json => json = true,
+            FleetOption::FleetNodes(_) | FleetOption::FleetPort(_) | FleetOption::FleetNoFsync => {
+                return Err(format!("{name} does not accept fleet dev options").into());
+            }
         }
     }
     if name == "fleet bucket" {

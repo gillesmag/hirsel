@@ -12,6 +12,7 @@ pkg_v1.Package(
         ("multipart.hirsel", "local_bucket"),
         ("admin.hirsel", "local_bucket"),
         ("server.hirsel", "local_bucket"),
+        ("cli.hirsel", "local_bucket_main"),
     ],
     dependencies: [
         (

@@ -1,0 +1,395 @@
+// Standalone loopback HTTP S3 daemon entrypoint for `local_bucket` (9425 / 9426).
+// Reads startup configuration and role credentials over stdin (never argv/env), starts
+// the concurrent keep-alive `local_bucket` server on `127.0.0.1:<port>`, emits
+// `READY <port> <endpoint>`, and serves line-oriented admin commands (`PING`, `SNAPSHOT`,
+// `FORK`, `USE`, `REWIND`, `DELETE_SNAPSHOT`, `LEDGER_COUNT`, `SHUTDOWN`) until
+// `SHUTDOWN` or stdin EOF, cleanly closing the `store@1` Directory before exit.
+
+fn write_stdout_line(out: Stdout, text: String) -> Result[(), Exit] waits {
+    let mut line = string.from(text)
+    string.push(mut line, "\n")
+    stdout.write_bytes(out, string.into_bytes(take line)) ?=> |_| Exit(status: 74)
+    Ok(())
+}
+
+fn write_stderr_line(err: Stderr, text: String) waits {
+    let mut line = string.from(text)
+    string.push(mut line, "\n")
+    let _ = stderr.write_bytes(err, string.into_bytes(take line))
+}
+
+fn read_line(input: Stdin, mut pending: Bytes) -> Result[Option[String], Exit] waits {
+    loop {
+        if let Some(nl) = list.find_byte(pending, 0u64, list.len(pending), b'\n') {
+            let line_end = if nl > 0u64 && pending[nl - 1u64] == b'\r' {
+                nl - 1u64
+            } else {
+                nl
+            }
+            let mut line_bytes: Bytes = list.with_capacity(line_end)
+            list.append(mut line_bytes, list.slice(pending, 0u64, line_end))
+            let mut rest: Bytes = list.with_capacity(list.len(pending) - (nl + 1u64))
+            list.append(mut rest, list.slice(pending, nl + 1u64, list.len(pending)))
+            pending = take rest
+            let Ok(take line) = string.from_utf8(take line_bytes) else {
+                return Error(Exit(status: 65))
+            }
+            return Ok(Some(take line))
+        }
+        let mut chunk: Bytes = list.with_capacity(4096u64)
+        let n = stdin.read(input, mut chunk, Never) ?=> |_| Exit(status: 74)
+        if n == 0u64 {
+            if list.len(pending) == 0u64 {
+                return Ok(None)
+            }
+            let raw = replace(mut pending, list.new())
+            let Ok(take line) = string.from_utf8(take raw) else {
+                return Error(Exit(status: 65))
+            }
+            return Ok(Some(take line))
+        }
+        list.append(mut pending, list.slice(chunk, 0u64, n))
+    }
+}
+
+fn parse_grant_flags(flags: String) -> Option[(bool, bool, bool, bool, bool)] noalloc {
+    let raw = string.as_bytes(flags)
+    if list.len(raw) != 5u64 {
+        return None
+    }
+    let r = raw[0u64] == b'1'
+    let w = raw[1u64] == b'1'
+    let d = raw[2u64] == b'1'
+    let v = raw[3u64] == b'1'
+    let i = raw[4u64] == b'1'
+    for idx in 0u64 .. 5u64 {
+        if raw[idx] != b'0' && raw[idx] != b'1' {
+            return None
+        }
+    }
+    Some((r, w, d, v, i))
+}
+
+fn engine_error_text(err: local_bucket.EngineError) -> String {
+    match err {
+        Store(_) => string.from("store error"),
+        Io(_) => string.from("io error"),
+        InvalidConfig(msg) => string.from(msg),
+        SnapshotNotFound(name) => {
+            let mut out = string.from("snapshot not found: ")
+            string.push(mut out, name)
+            take out
+        },
+        SnapshotExists(name) => {
+            let mut out = string.from("snapshot exists: ")
+            string.push(mut out, name)
+            take out
+        },
+        BlobMissing(id) => {
+            let mut out = string.from("blob missing: ")
+            string.push(mut out, id)
+            take out
+        },
+    }
+}
+
+type StartupSpec: send {
+    bucket: String,
+    aws_region: String,
+    port: u16,
+    fsync: bool,
+    recover_days: u32,
+    max_body: u64,
+    principals: List[local_bucket.Principal],
+}
+
+fn parse_startup(input: Stdin, mut pending: Bytes) -> Result[StartupSpec, String] waits {
+    let mut bucket = string.from("fleet-dev")
+    let mut aws_region = string.from("us-east-1")
+    let mut port = 0u16
+    let mut fsync = true
+    let mut recover_days = local_bucket.DEFAULT_NONCURRENT_DAYS
+    let mut max_body = local_bucket.DEFAULT_MAX_BODY
+    let mut principals: List[local_bucket.Principal] = list.new()
+    let mut saw_start = false
+
+    loop {
+        let line_opt = match read_line(input, mut pending) {
+            Ok(opt) => opt,
+            Error(_) => return Error(string.from("failed to read startup config")),
+        }
+        let Some(take line) = take line_opt else {
+            break
+        }
+        if line == "" {
+            continue
+        }
+        if line == "START" {
+            saw_start = true
+            break
+        }
+        let Some((cmd, rest)) = string.split_once(line, " ") else {
+            return Error(string.from("malformed startup directive"))
+        }
+        if cmd == "bucket" {
+            bucket = string.from(rest)
+        } else if cmd == "region" {
+            aws_region = string.from(rest)
+        } else if cmd == "port" {
+            let Some(p) = s3.sim_wire.u64_field(rest) else {
+                return Error(string.from("invalid port"))
+            }
+            if p > 65535u64 {
+                return Error(string.from("port out of range"))
+            }
+            port = int.narrow(p)
+        } else if cmd == "fsync" {
+            if rest == "1" {
+                fsync = true
+            } else if rest == "0" {
+                fsync = false
+            } else {
+                return Error(string.from("fsync expects 0 or 1"))
+            }
+        } else if cmd == "recover_days" {
+            let Some(days) = s3.sim_wire.u64_field(rest) else {
+                return Error(string.from("invalid recover_days"))
+            }
+            if days == 0u64 || days > 3650u64 {
+                return Error(string.from("recover_days must be 1..=3650 (no waiver)"))
+            }
+            recover_days = int.narrow(days)
+        } else if cmd == "max_body" {
+            let Some(mb) = s3.sim_wire.u64_field(rest) else {
+                return Error(string.from("invalid max_body"))
+            }
+            if mb == 0u64 {
+                return Error(string.from("max_body must be nonzero"))
+            }
+            max_body = mb
+        } else if cmd == "principal" {
+            let Some((ak, sk)) = string.split_once(rest, " ") else {
+                return Error(string.from("principal expects ACCESS_KEY SECRET_KEY"))
+            }
+            let Ok(take sealed) = secret.seal(string.into_bytes(string.from(sk)), "kdf") else {
+                return Error(string.from("failed to seal principal secret"))
+            }
+            list.push(
+                mut principals,
+                local_bucket.Principal(
+                    access_key_id: string.from(ak),
+                    secret: take sealed,
+                    grants: list.new(),
+                ),
+            )
+        } else if cmd == "grant" {
+            let count = list.len(principals)
+            if count == 0u64 {
+                return Error(string.from("grant without preceding principal"))
+            }
+            let Some((g_bucket, after_bucket)) = string.split_once(rest, " ") else {
+                return Error(string.from("grant expects BUCKET PREFIX FLAGS"))
+            }
+            let Some((g_prefix, g_flags)) = string.split_once(after_bucket, " ") else {
+                return Error(string.from("grant expects BUCKET PREFIX FLAGS"))
+            }
+            let Some((r, w, d, v, i)) = parse_grant_flags(g_flags) else {
+                return Error(string.from("grant flags must be 5 bits (rwdvi)"))
+            }
+            let grant = local_bucket.PrefixGrant(
+                bucket: string.from(g_bucket),
+                prefix: if g_prefix == "*" {
+                    string.new()
+                } else {
+                    string.from(g_prefix)
+                },
+                read: r,
+                write: w,
+                delete: d,
+                delete_version: v,
+                inspect: i,
+            )
+            let last_idx = count - 1u64
+            let mut last = list.remove(mut principals, last_idx)
+            list.push(mut last.grants, take grant)
+            list.push(mut principals, take last)
+        } else {
+            return Error(string.from("unknown startup directive"))
+        }
+    }
+    if !saw_start {
+        return Error(string.from("EOF before START directive"))
+    }
+    if list.len(principals) == 0u64 {
+        return Error(string.from("at least one principal is required"))
+    }
+    Ok(StartupSpec(
+        bucket: take bucket,
+        aws_region: take aws_region,
+        port: port,
+        fsync: fsync,
+        recover_days: recover_days,
+        max_body: max_body,
+        principals: take principals,
+    ))
+}
+
+pub fn main(
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+    root: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), Exit] waits {
+    let mut pending: Bytes = list.new()
+    let StartupSpec(
+        bucket: take spec_bucket,
+        aws_region: take spec_region,
+        port: spec_port,
+        fsync: spec_fsync,
+        recover_days: spec_recover_days,
+        max_body: spec_max_body,
+        principals: take spec_principals,
+    ) = match parse_startup(input, mut pending) {
+        Ok(take s) => take s,
+        Error(msg) => {
+            let mut line = string.from("ERROR ")
+            string.push(mut line, msg)
+            let _ = write_stdout_line(out, take line)
+            return Error(Exit(status: 64))
+        },
+    }
+    if !spec_fsync {
+        write_stderr_line(
+            err,
+            string.from("local_bucket: WARNING fsync=false (dev-only opt-out; durability relaxed)"),
+        )
+    }
+    let mut buckets: List[String] = list.new()
+    if string.byte_len(spec_bucket) > 0u64 {
+        list.push(mut buckets, take spec_bucket)
+    }
+    let engine_cfg = local_bucket.Config(
+        aws_region: take spec_region,
+        buckets: take buckets,
+        principals: take spec_principals,
+        protection: Protected(spec_recover_days),
+        exists_status: 412u16,
+        max_body: spec_max_body,
+        fsync: spec_fsync,
+        store_share: local_bucket.DEFAULT_STORE_SHARE,
+    )
+    let mut srv_cfg = local_bucket.default_server_config(take engine_cfg)
+    srv_cfg.max_connections = 16u64
+    srv_cfg.handler_bytes = order.min(spec_max_body, 4194304u64) + 1048576u64
+    let server = match local_bucket.start_server(
+        tasks,
+        net,
+        root,
+        clock,
+        random,
+        take srv_cfg,
+        std.net.localhost(spec_port),
+    ) {
+        Ok(take h) => take h,
+        Error(take e) => {
+            let mut line = string.from("ERROR ")
+            string.push(mut line, engine_error_text(e))
+            let _ = write_stdout_line(out, take line)
+            return Error(Exit(status: 70))
+        },
+    }
+    let addr = local_bucket.server_addr(server)
+    let ep = local_bucket.server_endpoint(server)
+    let mut ready_line = string.from("READY ")
+    string.push_u64(mut ready_line, int.widen(addr.port))
+    string.push(mut ready_line, " ")
+    string.push(mut ready_line, ep)
+    write_stdout_line(out, take ready_line)?
+
+    loop {
+        let Some(take line) = read_line(input, mut pending)? else {
+            break
+        }
+        if line == "" {
+            continue
+        }
+        if line == "SHUTDOWN" {
+            let _ = local_bucket.stop_server(take server)
+            let _ = write_stdout_line(out, string.from("OK STOPPED"))
+            return Ok(())
+        }
+        if line == "PING" {
+            write_stdout_line(out, string.from("OK PONG"))?
+            continue
+        }
+        if line == "LEDGER_COUNT" {
+            let entries = local_bucket.server_ledger(server)
+            let mut reply = string.from("OK ")
+            string.push_u64(mut reply, list.len(entries))
+            write_stdout_line(out, take reply)?
+            continue
+        }
+        let Some((cmd, arg)) = string.split_once(line, " ") else {
+            write_stdout_line(out, string.from("ERR unknown command"))?
+            continue
+        }
+        if cmd == "SNAPSHOT" {
+            match local_bucket.server_snapshot(server, arg) {
+                Ok(()) => write_stdout_line(out, string.from("OK"))?,
+                Error(e) => {
+                    let mut reply = string.from("ERR ")
+                    string.push(mut reply, engine_error_text(e))
+                    write_stdout_line(out, take reply)?
+                },
+            }
+        } else if cmd == "FORK" {
+            let Some((from_name, new_name)) = string.split_once(arg, " ") else {
+                write_stdout_line(out, string.from("ERR FORK expects FROM TO"))?
+                continue
+            }
+            match local_bucket.server_fork_branch(server, from_name, new_name) {
+                Ok(()) => write_stdout_line(out, string.from("OK"))?,
+                Error(e) => {
+                    let mut reply = string.from("ERR ")
+                    string.push(mut reply, engine_error_text(e))
+                    write_stdout_line(out, take reply)?
+                },
+            }
+        } else if cmd == "USE" {
+            match local_bucket.server_use_branch(server, arg) {
+                Ok(()) => write_stdout_line(out, string.from("OK"))?,
+                Error(e) => {
+                    let mut reply = string.from("ERR ")
+                    string.push(mut reply, engine_error_text(e))
+                    write_stdout_line(out, take reply)?
+                },
+            }
+        } else if cmd == "REWIND" {
+            match local_bucket.server_rewind(server, arg) {
+                Ok(()) => write_stdout_line(out, string.from("OK"))?,
+                Error(e) => {
+                    let mut reply = string.from("ERR ")
+                    string.push(mut reply, engine_error_text(e))
+                    write_stdout_line(out, take reply)?
+                },
+            }
+        } else if cmd == "DELETE_SNAPSHOT" {
+            match local_bucket.server_delete_snapshot(server, arg) {
+                Ok(()) => write_stdout_line(out, string.from("OK"))?,
+                Error(e) => {
+                    let mut reply = string.from("ERR ")
+                    string.push(mut reply, engine_error_text(e))
+                    write_stdout_line(out, take reply)?
+                },
+            }
+        } else {
+            write_stdout_line(out, string.from("ERR unknown command"))?
+        }
+    }
+    let _ = local_bucket.stop_server(take server)
+    Ok(())
+}

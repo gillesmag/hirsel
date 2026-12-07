@@ -476,8 +476,11 @@ commands! {
         exits Finite [] forwards;
     "store restore", "store restore --from SOURCE --target SELECTOR --to DEST [--plan] [--context NAME|/FILE] [--json]", "Select an exact boundary for a fresh child. Approve publication with op decide.";
         [Restore] Store(StoreOption), None: RestoreFrom as Once, RestoreTarget as Once, RestoreTo as Once, Plan as Once, Context as Once, Json, HELP;
-    "fleet", "fleet <control|status|drain|remove|invite|bucket|sim>", "Run a Fleet controller, ask it, or simulate a Fleet.";
+    "fleet", "fleet <control|status|drain|remove|invite|bucket|dev|sim>", "Run a Fleet controller, local multi-node dev cluster, ask it, or simulate a Fleet.";
         Simple(NoOption), Namespace: HELP;
+    "fleet dev", "fleet dev [start|status|stop|reset|snapshot NAME|fork FROM TO|rewind NAME] [--state DIR] [--nodes N] [--port PORT] [--no-fsync] [--json]", "Run or control an unprivileged multi-node local Fleet dev cluster over a shared loopback local_bucket with objects-cache=0 and distinct role credentials.";
+        Fleet(FleetOption), Many: HELP, FleetState as Once, FleetNodes as Once, FleetPort as Once, FleetNoFsync as Once, Json as Once;
+        exits Finite [] forwards;
     "fleet control", "fleet control --state DIR --listen IP:PORT [--founder]", "Run the Fleet controller in the foreground. It keeps the roster and the control table in STATE/store, reads its identity from STATE/identity, and answers operators on STATE/fleet.sock.";
         Fleet(FleetOption), None: HELP, FleetState as Once, FleetListen as Once, FleetFounder as Once;
         exits Finite [] forwards;

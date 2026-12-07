@@ -12,9 +12,11 @@ use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 pub(crate) const STAMP_FILE: &str = "runtime.json";
 const MAX_STAMP_BYTES: u64 = 16 * 1024;
+const DRAIN_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,8 +30,15 @@ pub(crate) struct RuntimeStamp {
 
 /// Removes `STATE/runtime.json` on clean launcher exit (held before `_lock` so removal
 /// happens while the launcher lock is still held).
-pub(super) struct RuntimeStampGuard {
+pub(crate) struct RuntimeStampGuard {
     path: Option<PathBuf>,
+}
+
+/// Outcome of [`start_or_reuse`]: either an already-live, responding daemon was reused,
+/// or this process claimed ownership and wrote a fresh `STATE/runtime.json`.
+pub(crate) enum StartOrReuse {
+    Reused(RuntimeStamp),
+    Started(RuntimeStampGuard),
 }
 
 impl Drop for RuntimeStampGuard {
@@ -95,26 +104,126 @@ fn is_live(stamp: &RuntimeStamp, boot_id: &str) -> io::Result<bool> {
 
 /// Resolve `state`, read `STATE/runtime.json`, and return it when its recorded owner is
 /// still alive. Returns `Ok(None)` when absent or dead; refuses an old or corrupt stamp.
-#[cfg(test)]
 pub(crate) fn live_owner(state: &Path) -> io::Result<Option<RuntimeStamp>> {
     let Some(boot_id) = current_boot_id()? else {
         return Ok(None);
     };
-    let canonical = state.canonicalize()?;
+    let canonical = match state.canonicalize() {
+        Ok(c) => c,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
     let Some(stamp) = read_stamp(&canonical.join(STAMP_FILE))? else {
         return Ok(None);
     };
     Ok(is_live(&stamp, &boot_id)?.then_some(stamp))
 }
 
-pub(super) fn acquire(state: &Path, endpoint: &Path) -> io::Result<RuntimeStampGuard> {
+/// Wait up to `timeout` for the process recorded in `stamp` to exit (PID-reuse-safe via
+/// `boot_id` and `start_time_ticks`). Returns `Ok(true)` once the owner is no longer live,
+/// `Ok(false)` if it is still live after `timeout`.
+pub(crate) fn wait_for_owner_exit(stamp: &RuntimeStamp, timeout: Duration) -> io::Result<bool> {
+    let Some(boot_id) = current_boot_id()? else {
+        return Ok(true);
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        if !is_live(stamp, &boot_id)? {
+            return Ok(true);
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(DRAIN_POLL_INTERVAL.min(deadline.saturating_duration_since(now)));
+    }
+}
+
+fn write_self_stamp(
+    canonical: &Path,
+    stamp_path: &Path,
+    boot_id: String,
+    endpoint_str: &str,
+) -> io::Result<RuntimeStampGuard> {
+    let canonical_str = canonical.to_str().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "STATE path is not valid UTF-8")
+    })?;
+    let pid = std::process::id();
+    let start_time_ticks = process_start_ticks(pid)?
+        .ok_or_else(|| io::Error::other("cannot read own start_time_ticks"))?;
+    let stamp = RuntimeStamp {
+        pid,
+        boot_id,
+        start_time_ticks,
+        endpoint: endpoint_str.to_owned(),
+        canonical_root: canonical_str.to_owned(),
+    };
+    let mut staged = tempfile::NamedTempFile::new_in(canonical)?;
+    serde_json::to_writer(&mut staged, &stamp)?;
+    let (_, staged_path) = staged.into_parts();
+    hirsel_host_tools::durable_publish(&staged_path, stamp_path)?;
+    staged_path.keep()?;
+    Ok(RuntimeStampGuard {
+        path: Some(stamp_path.to_path_buf()),
+    })
+}
+
+/// Rivet-style `start_or_reuse` (9424 §11.8, 9426):
+/// - If `STATE/runtime.json` names a live owner (matching `boot_id` and `start_time_ticks`)
+///   and `probe(&stamp.endpoint)` succeeds, reuse that owner (`StartOrReuse::Reused`).
+/// - If a live owner is present but not accepting requests (draining), wait boundedly up to
+///   `drain_wait` for it to exit; if it exits in time, replace the stamp and start.
+/// - If the stamp is absent or names a dead/recycled/prior-boot PID, replace it and start.
+/// - An unknown-field or corrupt stamp is always refused (`InvalidData`).
+pub(crate) fn start_or_reuse(
+    state: &Path,
+    endpoint: &Path,
+    drain_wait: Duration,
+    probe: impl Fn(&str) -> bool,
+) -> io::Result<StartOrReuse> {
+    let Some(boot_id) = current_boot_id()? else {
+        return Ok(StartOrReuse::Started(RuntimeStampGuard { path: None }));
+    };
+    let canonical = state.canonicalize()?;
+    let endpoint = std::path::absolute(endpoint)?;
+    let endpoint_str = endpoint.to_str().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "operator endpoint path is not valid UTF-8",
+        )
+    })?;
+    let stamp_path = canonical.join(STAMP_FILE);
+    if let Some(existing) = read_stamp(&stamp_path)?
+        && is_live(&existing, &boot_id)?
+    {
+        if probe(&existing.endpoint) {
+            return Ok(StartOrReuse::Reused(existing));
+        }
+        // Owner is live but not responding on its control endpoint: wait boundedly for drain.
+        if !wait_for_owner_exit(&existing, drain_wait)? {
+            if probe(&existing.endpoint) {
+                return Ok(StartOrReuse::Reused(existing));
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                format!(
+                    "{} is owned by draining pid {} (did not exit within {}ms)",
+                    canonical.display(),
+                    existing.pid,
+                    drain_wait.as_millis()
+                ),
+            ));
+        }
+    }
+    let guard = write_self_stamp(&canonical, &stamp_path, boot_id, endpoint_str)?;
+    Ok(StartOrReuse::Started(guard))
+}
+
+pub(crate) fn acquire(state: &Path, endpoint: &Path) -> io::Result<RuntimeStampGuard> {
     let Some(boot_id) = current_boot_id()? else {
         return Ok(RuntimeStampGuard { path: None });
     };
     let canonical = state.canonicalize()?;
-    let canonical_str = canonical.to_str().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "STATE path is not valid UTF-8")
-    })?;
     let endpoint = std::path::absolute(endpoint)?;
     let endpoint_str = endpoint.to_str().ok_or_else(|| {
         io::Error::new(
@@ -131,24 +240,7 @@ pub(super) fn acquire(state: &Path, endpoint: &Path) -> io::Result<RuntimeStampG
             format!("{} is owned by pid {}", canonical.display(), existing.pid),
         ));
     }
-    let pid = std::process::id();
-    let start_time_ticks = process_start_ticks(pid)?
-        .ok_or_else(|| io::Error::other("cannot read own start_time_ticks"))?;
-    let stamp = RuntimeStamp {
-        pid,
-        boot_id,
-        start_time_ticks,
-        endpoint: endpoint_str.to_owned(),
-        canonical_root: canonical_str.to_owned(),
-    };
-    let mut staged = tempfile::NamedTempFile::new_in(&canonical)?;
-    serde_json::to_writer(&mut staged, &stamp)?;
-    let (_, staged_path) = staged.into_parts();
-    hirsel_host_tools::durable_publish(&staged_path, &stamp_path)?;
-    staged_path.keep()?;
-    Ok(RuntimeStampGuard {
-        path: Some(stamp_path),
-    })
+    write_self_stamp(&canonical, &stamp_path, boot_id, endpoint_str)
 }
 
 #[cfg(test)]

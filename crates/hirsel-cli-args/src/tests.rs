@@ -409,6 +409,50 @@ fn bare_box_host_entrypoints() {
         ]
     );
     assert!(parse(&["fleet", "status", "--state", "/a", "--founder"]).is_err());
+
+    let Action::Invoke(Invocation::Fleet(fleet_dev)) = parse(&[
+        "fleet",
+        "dev",
+        "start",
+        "--nodes",
+        "3",
+        "--port",
+        "19000",
+        "--no-fsync",
+        "--json",
+    ])
+    .unwrap() else {
+        panic!("expected fleet dev invocation");
+    };
+    assert_eq!(fleet_dev.command.name, "fleet dev");
+    assert_eq!(fleet_dev.positional.as_deref(), Some("start"));
+    assert_eq!(
+        fleet_dev.options,
+        vec![
+            FleetOption::FleetNodes("3".into()),
+            FleetOption::FleetPort("19000".into()),
+            FleetOption::FleetNoFsync,
+            FleetOption::Json,
+        ]
+    );
+
+    let Action::Invoke(Invocation::Fleet(fleet_snap)) = parse(&[
+        "fleet",
+        "dev",
+        "snapshot",
+        "before-upgrade",
+        "--state",
+        "/tmp/fd",
+    ])
+    .unwrap() else {
+        panic!("expected fleet dev snapshot invocation");
+    };
+    assert_eq!(fleet_snap.positional.as_deref(), Some("snapshot"));
+    assert_eq!(fleet_snap.arguments, vec!["before-upgrade".to_owned()]);
+    assert_eq!(
+        fleet_snap.options,
+        vec![FleetOption::FleetState("/tmp/fd".into())]
+    );
 }
 
 #[test]

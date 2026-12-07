@@ -158,6 +158,22 @@ pub fn principal_authorized(
     false
 }
 
+/// Checks whether `principal` holds any read, write, or inspect grant on `bucket` (at any prefix).
+/// Bucket-level existence/location checks (`HeadBucket`, `GetBucketLocation`) require bucket
+/// membership rather than a root `""` prefix grant so prefix-scoped Fleet worker/seat/restore
+/// credentials can pass `store@1` §12.2 loopback endpoint proof.
+pub fn principal_has_bucket_access(principal: Principal, bucket: String) -> bool {
+    for grant in principal.grants {
+        if !grant_matches_bucket(grant, bucket) {
+            continue
+        }
+        if grant.read || grant.write || grant.inspect {
+            return true
+        }
+    }
+    false
+}
+
 /// Parses a path-style S3 request target `/<bucket>[/<key>][?<query>]` into
 /// `(bucket_name, virtual_target_for_sim_wire)`.
 /// Returns `None` if malformed or missing bucket segment.

@@ -226,6 +226,9 @@ pub enum FleetOption {
     FleetExpiry(String),
     ExpectedBucketOwner(String),
     FleetPlace(String),
+    FleetNodes(String),
+    FleetPort(String),
+    FleetNoFsync,
     Wait(Option<std::time::Duration>),
     Json,
 }

@@ -240,6 +240,8 @@ pub fn dispatch(
         }
     } else if has_unknown_object_query(target.query) {
         (string.from("Unimplemented"), PermInspect, clone(target.key), OtherOp, true)
+    } else if req_method == "PUT" && map.contains(req_headers, "x-amz-copy-source") {
+        (string.from("Unimplemented"), PermWrite, clone(target.key), OtherOp, true)
     } else if map.contains(target.query, "uploadId") {
         if req_method == "PUT" {
             (string.from("UploadPart"), PermWrite, clone(target.key), ClassA, false)
@@ -286,13 +288,7 @@ pub fn dispatch(
     }
 
     let allowed = if op_name == "HeadBucket" || op_name == "GetBucketLocation" {
-        principal_authorized(engine.config.principals[principal_idx], bucket, "", PermRead)
-            || principal_authorized(
-                engine.config.principals[principal_idx],
-                bucket,
-                "",
-                PermInspect,
-            )
+        principal_has_bucket_access(engine.config.principals[principal_idx], bucket)
     } else {
         principal_authorized(engine.config.principals[principal_idx], bucket, scope_key, perm)
     }
