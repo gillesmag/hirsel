@@ -677,3 +677,139 @@ fn horizon_preview_and_purge_choose_the_pass_selection(
     let _ = horizon_reclaim_finish(take law)?
     Ok(())
 }
+
+// The `p-` names listed now that `before` lacks, each added to `before`.
+fn horizon_reclaim_new_packs(
+    mut observer: s3.Client,
+    mut before: Map[String, ()],
+) -> List[String] waits {
+    let mut out: List[String] = list.new()
+    for (key, _) in horizon_reclaim_listing(mut observer, "p-") {
+        if !map.contains(before, key) {
+            map.insert(mut before, clone(key), ())
+            list.push(mut out, clone(key))
+        }
+    }
+    take out
+}
+
+// Blob `key` attached by its own commits, whose chunks a Bucket writer uploads
+// as direct packs before it answers, and the cut after them.
+fn horizon_reclaim_blob(
+    mut law: HorizonLaw,
+    files: Blobs[u64],
+    key: u64,
+    tag: u8,
+    mut before: Map[String, ()],
+) -> Result[(ReaderHoldLawMark, List[String]), Error] waits {
+    let upload = blob_law_begin(mut law.writer, files)?
+    let _ = blob_law_append(mut law.writer, files, upload, key * 4, 2, 1024)?
+    let _ = blob_law_attach(mut law.writer, files, key, upload)?
+    let direct = horizon_reclaim_new_packs(mut law.observer, mut before)
+    if list.len(direct) == 0 {
+        fail("L58h (j): blob \(key)'s commits uploaded no direct pack")
+    }
+    let base = horizon_reclaim_cut(mut law, 7, tag)?
+    let _ = horizon_reclaim_new_packs(mut law.observer, mut before)
+    Ok((base, take direct))
+}
+
+// L58h (s) (2), (j): §12.6 "Entries". Blob X is attached and cut at BX, blob
+// Y attached and cut at BY, then Y is erased, its rows swept and cut at BE.
+// The law places `reclaimed` and `from` at BE, so the next pass's sweep erases
+// the entries below BE; h (BE) reaches X's direct packs and not Y's. Seeded
+// bugs: (s) (2) a sweep that erases an entry before its direct packs (the
+// pack is then left to a debris page); (j) a sweep that deletes every direct
+// pack its entry names, reached or not. Expected: each of Y's direct packs is
+// deleted before the entry that names it, the first entry the writer stored
+// after them; each of X's direct packs is present.
+@test
+fn horizon_entries_sweep_deletes_unreached_direct_packs_first(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut law = horizon_law_start(c, r, tasks, 30468)?
+    let mut schema = declare(law.writer, Migrate)?
+    let declared = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let _ = finish(mut schema, take declared)?
+    let files = declare_blobs(
+        mut schema,
+        "files",
+        std.codec.key_u64(),
+        BlobLimits(chunk: 1024, max: 65536),
+    )?
+    let _ = seal(mut law.writer, take schema)?
+    let mut before: Map[String, ()] = map.new()
+    for (key, _) in horizon_reclaim_listing(mut law.observer, "p-") {
+        map.insert(mut before, clone(key), ())
+    }
+    let (_, direct_x) = horizon_reclaim_blob(mut law, files, 1, 80, mut before)?
+    let (_, direct_y) = horizon_reclaim_blob(mut law, files, 2, 81, mut before)?
+    if !blob_law_erase(mut law.writer, files, 2)? {
+        fail("L58h (s): blob Y was not attached")
+    }
+    if blob_law_sweep(mut law.writer, files, 0, 100)? == 0 {
+        fail("L58h (s): the blob sweep removed none of Y's rows")
+    }
+    let be = horizon_reclaim_cut(mut law, 7, 82)?
+    reclaim_barrier(law.writer)?
+    for key in direct_y {
+        if !horizon_debris_left(mut law.observer, key) {
+            fail("L58h (s): Y's direct pack \(key) went before the law placed the record")
+        }
+    }
+    let (_, found) = horizon_law_record(mut law.observer)?
+    let mut record = take found
+    record.reclaimed = be.head.checkpoint.seq
+    record.from = be.head.checkpoint.seq
+    horizon_law_rebase(law.writer, take record)?
+    horizon_law_mark(mut law.observer, "law-pass")
+    let _ = horizon_reclaim_cut(mut law, 7, 83)?
+    reclaim_barrier(law.writer)?
+    horizon_law_mark(mut law.observer, "law-passed")
+    for key in direct_x {
+        if !horizon_debris_left(mut law.observer, key) {
+            fail("L58h (j): X's direct pack \(key), which h reaches, was deleted")
+        }
+    }
+    for key in direct_y {
+        if horizon_debris_left(mut law.observer, key) {
+            fail("L58h (s) (2): Y's direct pack \(key), which h does not reach, survived")
+        }
+    }
+    let report = horizon_reclaim_finish(take law)?
+    let mut uploaded = false
+    let mut naming = string.new()
+    let mut phase = 0u64
+    let mut entry_gone = false
+    let mut packs_gone = 0u64
+    for request in report.requests {
+        if request.key == "law-pass" {
+            phase = 1
+        } else if request.key == "law-passed" {
+            phase = 2
+        } else if phase == 0 && request.method == "PUT" && request.applied {
+            if list.contains(direct_y, request.key) {
+                uploaded = true
+            } else if uploaded && naming == "" && string.starts_with(request.key, "e-") {
+                naming = clone(request.key)
+            }
+        } else if phase == 1 && request.method == "DELETE" {
+            if naming != "" && request.key == naming {
+                entry_gone = true
+            } else if list.contains(direct_y, request.key) {
+                if entry_gone {
+                    fail(
+                        "L58h (s) (2): Y's direct pack \(request.key) was deleted after the entry that names it",
+                    )
+                }
+                packs_gone += 1
+            }
+        }
+    }
+    if !entry_gone || packs_gone == 0 {
+        fail("L58h (s): the pass did not erase the entry that names Y's direct packs")
+    }
+    Ok(())
+}

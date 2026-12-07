@@ -679,6 +679,10 @@ pkg_v1.Package(
                 "store@1/store/horizon_preview_and_purge_choose_the_pass_selection",
                 TestRun(root_limit: Some(536870912)),
             ),
+            (
+                "store@1/store/horizon_entries_sweep_deletes_unreached_direct_packs_first",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/test_memory_no_frame_limit", TestRun(root_limit: Some(134217728))),
             (
                 "store@1/store/directory_grant_covers_journal_worker",
