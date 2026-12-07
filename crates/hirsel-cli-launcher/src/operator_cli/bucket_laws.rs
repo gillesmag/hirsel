@@ -2,6 +2,64 @@ use super::{BUCKET_READER, answer, store_process};
 use hirsel_core_net::secret_rights::{self, BUCKET_TOOL_CRED, SECRET_RIGHTS_ENV};
 use std::io::Read;
 
+pub(crate) enum Canary {
+    PlainArgument,
+    HexEnvironment,
+}
+
+pub(crate) fn launch_bucket_probe(
+    reader: bool,
+    mode: &str,
+    test: &str,
+    canary: Option<Canary>,
+) -> Result<Vec<u8>, super::Failure> {
+    let probe = hirsel_test_platform::process::command();
+    let scratch = tempfile::tempdir().unwrap();
+    let work = std::fs::File::open(scratch.path()).unwrap();
+    let helper = std::path::Path::new(probe.get_program());
+    let mut command = store_process::command_for(helper, &work, &work).unwrap();
+    command.args(probe.get_args());
+    command.env(mode, if reader { "read" } else { "write" });
+    match canary {
+        Some(Canary::PlainArgument) => {
+            command.args(["--skip", "synthetic-reader-key"]);
+        }
+        Some(Canary::HexEnvironment) => {
+            command.env(
+                "HIRSEL_TEST_CREDENTIAL_CANARY",
+                hirsel_core_ids::hex::encode(b"synthetic-writer-key"),
+            );
+        }
+        None => {}
+    }
+    let location = |prefix: &str| super::Coordinates {
+        endpoint: "https://objects.example".to_owned(),
+        region: "test".to_owned(),
+        bucket: "bucket-test".to_owned(),
+        prefix: prefix.to_owned(),
+    };
+    let args = [test.to_owned(), "--nocapture".to_owned()];
+    if reader {
+        super::PlaceSourceProfile {
+            place: location("place/"),
+            code: location("code/"),
+            checkpoint_signer: "00".repeat(32),
+            checkpoint_deployment: "test-deployment".to_owned(),
+            checkpoint_tenant: "test-tenant".to_owned(),
+            retired: None,
+        }
+        .answer_directory(command, "--exact", &args)
+    } else {
+        super::Destination {
+            location: location("backup/"),
+            level: "bucket".to_owned(),
+            source_place: None,
+            host_stream: None,
+        }
+        .answer_with(command, None, "--exact", &args)
+    }
+}
+
 const MODE: &str = "HIRSEL_TEST_BUCKET_RIGHTS_MODE";
 
 #[test]

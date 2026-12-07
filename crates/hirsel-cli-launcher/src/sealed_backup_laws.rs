@@ -68,17 +68,28 @@ fn assert_material_not_in_env_or_argv(material: &[u8]) {
     let hex_mat = hirsel_core_ids::hex::encode(material);
     for arg in std::env::args_os() {
         let bytes = arg.as_encoded_bytes();
-        assert!(!bytes.windows(material.len()).any(|w| w == material));
+        assert!(
+            !bytes.windows(material.len()).any(|w| w == material),
+            "secret material in argv"
+        );
         assert!(
             !bytes
                 .windows(hex_mat.len())
-                .any(|w| w == hex_mat.as_bytes())
+                .any(|w| w.eq_ignore_ascii_case(hex_mat.as_bytes())),
+            "hex secret material in argv"
         );
     }
     for (k, v) in std::env::vars_os() {
         for raw in [k.as_encoded_bytes(), v.as_encoded_bytes()] {
-            assert!(!raw.windows(material.len()).any(|w| w == material));
-            assert!(!raw.windows(hex_mat.len()).any(|w| w == hex_mat.as_bytes()));
+            assert!(
+                !raw.windows(material.len()).any(|w| w == material),
+                "secret material in environment"
+            );
+            assert!(
+                !raw.windows(hex_mat.len())
+                    .any(|w| w.eq_ignore_ascii_case(hex_mat.as_bytes())),
+                "hex secret material in environment"
+            );
         }
     }
 }
@@ -239,118 +250,130 @@ fn store_backup_right_delivery_pipe_and_recording_refusal() {
 
 const BUCKET_MODE_ENV: &str = "HIRSEL_TEST_BUCKET_RIGHTS_CHILD";
 
-/// The credential documents of the law's reader and writer: the reader's static, the
-/// writer's with a session token that lapses in 2099.
-fn bucket_documents() -> [zeroize::Zeroizing<Vec<u8>>; 2] {
-    use hirsel_core_net::secret_rights::credential_document;
-    let mut token = b"synthetic-session".to_vec();
-    token.resize(48 * 1024, b'T');
-    [
-        credential_document(b"AKIAREADER", b"synthetic-reader-key", b"", b"never").unwrap(),
-        credential_document(
-            b"AKIAWRITER",
-            b"synthetic-writer-key",
-            &token,
-            b"2099-01-01T00:00:00Z",
-        )
-        .unwrap(),
-    ]
-}
+const BUCKET_TEST: &str = "sealed_laws::backup_delivery::bucket_helper_key_pairs_ride_the_rights_pipe_never_the_environment";
 
-/// VS-03: a bucket helper's object store key pairs reach it as set `BUCKET_TOOL_CRED`
-/// credential rights on its secret-rights pipe, never in its environment or arguments, and
-/// a member a credential document cannot hold verbatim is refused before any launch.
+/// Exercise the ordinary Place reader and Bucket writer as the operator starts them.
 #[test]
 fn bucket_helper_key_pairs_ride_the_rights_pipe_never_the_environment() {
-    use crate::operator_cli::store_process::{BUCKET_TOOL_RIGHTS, attach_rights, bucket_right};
+    use crate::operator_cli::bucket::laws::{Canary, launch_bucket_probe};
+    use crate::operator_cli::store_process::BUCKET_TOOL_RIGHTS;
     use hirsel_core_net::secret_rights::{
         BUCKET_READER, BUCKET_TOOL_CRED, BUCKET_WRITER, credential_document, decode,
     };
     use std::io::Read;
-    let [reader, writer] = bucket_documents();
-    if std::env::var_os(BUCKET_MODE_ENV).is_some() {
-        // SAFETY: getppid has no precondition.
-        let ppid = unsafe { libc::getppid() };
-        assert_eq!(
-            std::env::var(SECRET_RIGHTS_ENV).unwrap(),
-            designation(ppid, BUCKET_TOOL_RIGHTS)
-        );
-        let mut bytes = Vec::new();
-        std::fs::File::from(take_inherited(BUCKET_TOOL_RIGHTS).unwrap())
-            .read_to_end(&mut bytes)
-            .unwrap();
-        let rights = decode(&bytes).unwrap();
-        let got: Vec<_> = rights
-            .iter()
-            .map(|r| (r.label, r.policy.as_str(), r.material.as_slice()))
-            .collect();
-        assert_eq!(
-            got,
-            [
-                (
-                    label(BUCKET_TOOL_CRED, BUCKET_READER),
-                    "kdf",
-                    reader.as_slice()
-                ),
-                (
-                    label(BUCKET_TOOL_CRED, BUCKET_WRITER),
-                    "kdf",
-                    writer.as_slice()
-                ),
-            ]
-        );
-        for key in [
-            &b"AKIAREADER"[..],
-            b"AKIAWRITER",
-            b"synthetic-reader-key",
-            b"synthetic-writer-key",
-            b"synthetic-session",
-        ] {
-            assert_material_not_in_env_or_argv(key);
+
+    let mut token = String::from("synthetic-session-canary");
+    token.extend(std::iter::repeat_n('T', 48 * 1024 - token.len()));
+    let modes = [
+        (
+            BUCKET_READER,
+            "AKIAREADER",
+            "synthetic-reader-key",
+            "",
+            "never",
+        ),
+        (
+            BUCKET_WRITER,
+            "AKIAWRITER",
+            "synthetic-writer-key",
+            token.as_str(),
+            "2099-01-01T00:00:00Z",
+        ),
+    ];
+    let [reader, writer] = modes;
+
+    match std::env::var(BUCKET_MODE_ENV).as_deref() {
+        Ok("read" | "write") => {
+            let (number, id, key, token, expiry) =
+                if std::env::var(BUCKET_MODE_ENV).unwrap() == "read" {
+                    assert!(std::env::var_os("BUCKET_TOOL_PLACE_ENDPOINT").is_some());
+                    reader
+                } else {
+                    assert!(std::env::var_os("BUCKET_TOOL_CHILD_ENDPOINT").is_some());
+                    writer
+                };
+            // SAFETY: getppid has no precondition.
+            let ppid = unsafe { libc::getppid() };
+            assert_eq!(
+                std::env::var(SECRET_RIGHTS_ENV).unwrap(),
+                designation(ppid, BUCKET_TOOL_RIGHTS)
+            );
+            let mut record = zeroize::Zeroizing::new(Vec::new());
+            std::fs::File::from(take_inherited(BUCKET_TOOL_RIGHTS).unwrap())
+                .read_to_end(&mut record)
+                .unwrap();
+            let rights = decode(&record).unwrap();
+            assert_eq!(rights.len(), 1);
+            assert_eq!(rights[0].label, label(BUCKET_TOOL_CRED, number));
+            assert_eq!(rights[0].policy, "kdf");
+            assert!(
+                rights[0].material
+                    == credential_document(
+                        id.as_bytes(),
+                        key.as_bytes(),
+                        token.as_bytes(),
+                        expiry.as_bytes()
+                    )
+                    .unwrap()
+            );
+            for marker in [
+                reader.1,
+                reader.2,
+                writer.1,
+                writer.2,
+                "synthetic-session-canary",
+            ] {
+                assert_material_not_in_env_or_argv(marker.as_bytes());
+            }
         }
-        return;
+        Ok("driver") => {
+            for reader in [true, false] {
+                let stdout =
+                    launch_bucket_probe(reader, BUCKET_MODE_ENV, BUCKET_TEST, None).unwrap();
+                assert!(String::from_utf8_lossy(&stdout).contains("test result: ok. 1 passed;"));
+                for (canary, reason) in [
+                    (Canary::PlainArgument, "secret material in argv"),
+                    (Canary::HexEnvironment, "hex secret material in environment"),
+                ] {
+                    let error =
+                        launch_bucket_probe(reader, BUCKET_MODE_ENV, BUCKET_TEST, Some(canary))
+                            .expect_err("the probe must detect a misplaced synthetic canary");
+                    assert!(error.to_string().contains(reason), "{error}");
+                }
+            }
+        }
+        _ => {
+            for member in [
+                &b"quo\"te"[..],
+                b"back\\slash",
+                b"line\nfeed",
+                "caf\u{e9}".as_bytes(),
+            ] {
+                assert!(
+                    credential_document(b"AKIA", member, b"", b"never").is_none()
+                        && credential_document(member, b"key", b"", b"never").is_none()
+                );
+            }
+            let mut driver = hirsel_test_platform::process::command();
+            driver
+                .env(BUCKET_MODE_ENV, "driver")
+                .env_remove("HIRSEL_RECORD")
+                .env_remove("HIRSEL_RECORD_ID")
+                .env_remove("HIRSEL_REPLAY");
+            for (role, (_, id, key, token, expiry)) in [
+                ("HIRSEL_RESTORE_PLACE", reader),
+                ("HIRSEL_RESTORE_BUCKET", writer),
+            ] {
+                for (field, value) in [
+                    ("ACCESS_KEY_ID", id),
+                    ("SECRET_ACCESS_KEY", key),
+                    ("SESSION_TOKEN", token),
+                    ("SESSION_EXPIRATION", expiry),
+                ] {
+                    driver.env(format!("{role}_{field}"), value);
+                }
+            }
+            hirsel_test_platform::process::run_exactly(driver, BUCKET_TEST);
+        }
     }
-
-    for (member, why) in [
-        (&b"quo\"te"[..], "quote"),
-        (b"back\\slash", "backslash"),
-        (b"line\nfeed", "control byte"),
-        ("caf\u{e9}".as_bytes(), "non-ASCII"),
-    ] {
-        assert!(
-            credential_document(b"AKIA", member, b"", b"never").is_none()
-                && credential_document(member, b"key", b"", b"never").is_none(),
-            "a member with a {why} entered a credential document"
-        );
-    }
-
-    let mut cmd = Command::new(std::env::current_exe().unwrap());
-    cmd.args([
-        "--exact",
-        "sealed_laws::backup_delivery::bucket_helper_key_pairs_ride_the_rights_pipe_never_the_environment",
-        "--nocapture",
-    ])
-    .env(BUCKET_MODE_ENV, "1")
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
-    let pipe = attach_rights(
-        &mut cmd,
-        BUCKET_TOOL_RIGHTS,
-        vec![
-            bucket_right(BUCKET_READER, reader),
-            bucket_right(BUCKET_WRITER, writer),
-        ],
-    )
-    .unwrap();
-    let output = spawn_with_rights(cmd, Some(pipe))
-        .unwrap()
-        .wait_with_output()
-        .unwrap();
-    assert!(
-        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed;"),
-        "bucket rights child failed:\n{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
 }

@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 
 #[cfg(test)]
 #[path = "bucket_laws.rs"]
-mod laws;
+pub(crate) mod laws;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -353,9 +353,18 @@ impl PlaceSourceProfile {
     ) -> Result<Vec<u8>, Failure> {
         let tmp = tempfile::tempdir().map_err(Failure::io)?;
         let scratch = File::open(tmp.path()).map_err(Failure::io)?;
-        let mut cmd = store_process::command("bucket_tool", to, &scratch).map_err(|e| {
+        let cmd = store_process::command("bucket_tool", to, &scratch).map_err(|e| {
             Failure::blocked(super::finite::RefusalCode::Unavailable, &e.to_string())
         })?;
+        self.answer_directory(cmd, verb, args)
+    }
+
+    fn answer_directory(
+        &self,
+        mut cmd: std::process::Command,
+        verb: &str,
+        args: &[String],
+    ) -> Result<Vec<u8>, Failure> {
         let reader = self.configure(&mut cmd)?;
         cmd.arg(verb).args(args);
         answer(cmd, vec![reader])
@@ -485,9 +494,19 @@ impl Destination {
         let tmp = tempfile::tempdir().map_err(Failure::io)?;
         let scratch = File::open(tmp.path()).map_err(Failure::io)?;
         let backup = source.unwrap_or(&scratch);
-        let mut cmd = store_process::command("bucket_tool", backup, &scratch).map_err(|e| {
+        let cmd = store_process::command("bucket_tool", backup, &scratch).map_err(|e| {
             Failure::blocked(super::finite::RefusalCode::Unavailable, &e.to_string())
         })?;
+        self.answer_with(cmd, place, verb, args)
+    }
+
+    fn answer_with(
+        &self,
+        mut cmd: std::process::Command,
+        place: Option<&PlaceSourceProfile>,
+        verb: &str,
+        args: &[String],
+    ) -> Result<Vec<u8>, Failure> {
         let mut rights = vec![self.configure_child_env(&mut cmd)?];
         if let Some(place) = place {
             rights.push(place.configure(&mut cmd)?);
