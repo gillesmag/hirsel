@@ -10,6 +10,7 @@ use std::borrow::Cow;
 
 mod code;
 mod diagnostic;
+pub mod payload;
 pub mod schema;
 
 pub use code::RefusalCode;
@@ -540,23 +541,6 @@ impl StreamRecord {
             subject,
             serde_json::to_value(envelope).expect("Envelope serializes"),
         )
-    }
-}
-
-/// D7 seam: typed command result payloads describe their JSON Schema directly.
-pub trait ResultSchema {
-    fn result_schema() -> Value;
-}
-
-impl ResultSchema for () {
-    fn result_schema() -> Value {
-        serde_json::json!({ "type": "null" })
-    }
-}
-
-impl ResultSchema for Value {
-    fn result_schema() -> Value {
-        serde_json::json!({})
     }
 }
 

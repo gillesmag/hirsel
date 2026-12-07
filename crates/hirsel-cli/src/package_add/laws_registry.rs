@@ -885,4 +885,21 @@ fn add_writes_a_reach_only_under_a_covering_allow() {
     let pure = add(&["add", "fixture.test/pure@1.0.0"], 0);
     assert_eq!(pure["result"]["consent"]["card"]["reach"], json!([]));
     assert_eq!(ceiling("pure"), Some(0));
+    // 5399: the applied registry add's result is exactly the published payload, consent included.
+    let described = hirsel_cli_args::describe(hirsel_cli_args::named("add").unwrap());
+    let payload = &described["result"]["payload"];
+    let mut published: Vec<&str> = ["fields", "optional_fields"]
+        .iter()
+        .flat_map(|key| payload[key].as_array().unwrap())
+        .map(|field| field.as_str().unwrap())
+        .collect();
+    published.sort_unstable();
+    let mut written: Vec<&str> = pure["result"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    written.sort_unstable();
+    assert_eq!(written, published, "{pure}");
 }

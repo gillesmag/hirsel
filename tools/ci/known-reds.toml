@@ -302,9 +302,3 @@ first_red = "04042ddb9211"
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-native-laws-cranelift"
 owner = "Compiler"
 first_red = "010e3a5ed394"
-
-# Entry deleted early in 6e08b8a0 while hirsel add --json still emits result.consent outside published help contract (D7).
-[reds."//:pkg-e2e-local"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-pkg-e2e-consent-contract"
-owner = "Compiler"
-first_red = "6e08b8a0c13f"

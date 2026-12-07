@@ -115,6 +115,14 @@ CONTRACTS = {}
 # Breaks of a published result contract. They are collected, not raised, so one break leaves the
 # rest of the flow running; the run fails on them after the registry stops.
 BREAKS = []
+# The JSON kinds a published payload's `types` names, as predicates on a parsed value.
+KINDS = {
+    "string": lambda value: isinstance(value, str),
+    "boolean": lambda value: isinstance(value, bool),
+    "integer": lambda value: isinstance(value, int) and not isinstance(value, bool),
+    "array": lambda value: isinstance(value, list),
+    "any": lambda value: True,
+}
 
 
 def command_words(argv):
@@ -164,6 +172,10 @@ def conforms(step, argv, status, stdout, published):
             extra = set(document["result"]) - allowed
             if extra:
                 breaks.append(f"result fields {sorted(extra)} are not in the published {sorted(allowed)}")
+            for name, value in document["result"].items():
+                kind = payload["types"].get(name)
+                if kind is not None and not KINDS[kind](value):
+                    breaks.append(f"result field {name} is {type(value).__name__}, published {kind}")
     for message in breaks:
         print(f"contract break {step}: {message}", flush=True)
         BREAKS.append(f"{step} (`hirsel {' '.join(map(str, argv))}`): {message}")

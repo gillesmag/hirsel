@@ -352,9 +352,19 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
         }
         if matches!(contract, ReadContract::PackageEdit) {
             spec["result"]["--plan"] = json!({"contract":"plan","completion":"exact manifest and lock changes resolved","effect":"none"});
-            spec["result"]["payload"] = json!({"variants":["Planned", "Applied", "Unchanged", "AwaitDecision", "Declined", "Refused", "Invalid", "Blocked", "NeedsFlag"],
-                "fields":["change", "plan", "plan_digest", "action", "intent", "committed", "pending", "evidence"],
-                "optional_fields":["consent"]});
+            let mut payload = hirsel_envelope::payload::describe::<super::results::PackageEdit>();
+            payload["variants"] = json!([
+                "Planned",
+                "Applied",
+                "Unchanged",
+                "AwaitDecision",
+                "Declined",
+                "Refused",
+                "Invalid",
+                "Blocked",
+                "NeedsFlag"
+            ]);
+            spec["result"]["payload"] = payload;
         }
         if matches!(contract, ReadContract::RegistrySubmit) {
             spec["result"]["--dry-run"] = json!({"contract":"plan","effect":"none"});

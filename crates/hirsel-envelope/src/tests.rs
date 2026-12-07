@@ -177,3 +177,62 @@ fn stream_records_validate_refusal_and_end_payloads() {
     let end_val = serde_json::to_value(&end_rec).unwrap();
     schema::validate_stream_record(&end_val).expect("StreamRecord::end must validate");
 }
+
+crate::payload! {
+    #[derive(Serialize)]
+    struct Probe {
+        name: String,
+        paths: Vec<std::path::PathBuf>,
+        count: u64,
+        body: Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    }
+}
+
+crate::payload! {
+    #[derive(Serialize)]
+    struct NoteOnly {
+        note: String,
+    }
+}
+
+crate::payload! {
+    #[derive(Serialize)]
+    struct WrongKind {
+        note: u64,
+    }
+}
+
+#[test]
+fn payload_table_is_the_declared_fields_and_kinds() {
+    use payload::Payload;
+    assert_eq!(
+        payload::describe::<Probe>(),
+        json!({"fields":["name","paths","count","body"], "optional_fields":["note"],
+            "types":{"name":"string","paths":"array","count":"integer","body":"any","note":"string"}})
+    );
+    // The table names exactly the keys a fully populated payload serializes.
+    let full = Probe {
+        name: String::new(),
+        paths: Vec::new(),
+        count: 0,
+        body: Value::Null,
+        note: Some(String::new()),
+    };
+    let mut keys: Vec<String> = serde_json::to_value(&full)
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    let mut names: Vec<String> = Probe::FIELDS.iter().map(|f| f.name.to_owned()).collect();
+    names.sort();
+    keys.sort();
+    assert_eq!(keys, names);
+    // Partial payloads stay inside the whole only with the same name and kind.
+    assert!(payload::covers(Probe::FIELDS, NoteOnly::FIELDS));
+    assert!(!payload::covers(NoteOnly::FIELDS, Probe::FIELDS));
+    assert!(!payload::covers(Probe::FIELDS, WrongKind::FIELDS));
+}

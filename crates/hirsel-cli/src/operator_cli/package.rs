@@ -1,5 +1,6 @@
 use super::finite::{Envelope, Failure};
 use crate::package_update::plan::{Plan, digest};
+use hirsel_cli_args::results::{PackageEdit, PackageEditRefused};
 use hirsel_cli_args::{
     Action, AddOption, DecideOption, Invocation, RemoveOption, Request, UpdateOption,
 };
@@ -17,6 +18,7 @@ pub(crate) struct EditReceipt {
     decision: Option<h::Decision>,
     action: Option<&'static str>,
     summary: Option<String>,
+    result: Option<PackageEdit>,
     consent: Option<(Value, String)>,
 }
 
@@ -39,6 +41,7 @@ impl EditReceipt {
             decision: None,
             action: None,
             summary: None,
+            result: None,
             consent: None,
         }
     }
@@ -71,25 +74,26 @@ impl EditReceipt {
         let intent = serde_json::to_value(&self.intent).map_err(|e| Failure::input("intent", e))?;
         let action = self.action.unwrap_or(self.envelope.command.as_ref());
         let hash = plan_digest(action, &intent, &plan);
-        self.envelope.set_result(json!({
-            "change": change,
-            "plan": plan,
-            "plan_digest": hash,
-            "intent": intent,
-            "action": action,
-            "committed": [],
-            "pending": [],
-            "evidence": evidence,
-        }));
+        self.result = Some(PackageEdit {
+            change: change.to_owned(),
+            plan,
+            plan_digest: hash,
+            action: action.to_owned(),
+            intent,
+            committed: Vec::new(),
+            pending: Vec::new(),
+            evidence,
+            consent: None,
+        });
         self.envelope
             .set_outcome("Planned", super::finite::Effect::None);
         Ok(())
     }
 
     pub(crate) fn authorize(&mut self, expansion: bool) -> Result<bool, Failure> {
-        let current = self.envelope.result_ref()["plan_digest"].clone();
         if let Some(decision) = &self.decision {
-            if current != decision.plan_digest {
+            let current = self.result.as_ref().map(|edit| edit.plan_digest.as_str());
+            if current != Some(decision.plan_digest.as_str()) {
                 return Err(Failure::input(
                     "plan_digest",
                     "the package plan changed; review the current plan",
@@ -111,9 +115,7 @@ impl EditReceipt {
 
     pub(crate) fn review(&mut self, expansion: bool) {
         if expansion {
-            let plan_digest = self.envelope.result_ref()["plan_digest"]
-                .as_str()
-                .map(str::to_owned);
+            let plan_digest = self.result.as_ref().map(|edit| edit.plan_digest.clone());
             self.envelope
                 .next
                 .push(super::finite::next_op_decide("@RECEIPT.json", plan_digest));
@@ -158,8 +160,10 @@ impl EditReceipt {
     }
 
     pub(crate) fn apply(&mut self, committed: &[PathBuf], pending: &[PathBuf]) {
-        self.envelope.result_mut()["committed"] = json!(committed);
-        self.envelope.result_mut()["pending"] = json!(pending);
+        if let Some(edit) = &mut self.result {
+            edit.committed = committed.to_vec();
+            edit.pending = pending.to_vec();
+        }
         self.envelope.set_outcome(
             if committed.is_empty() {
                 "Unchanged"
@@ -232,12 +236,19 @@ impl EditReceipt {
                 self.envelope.outcome.kind = "AwaitDecision".into();
             }
         }
-        match self.consent.take() {
-            Some((consent, _)) if self.json => {
-                self.envelope.result_mut()["consent"] = consent;
-            }
-            Some((_, text)) => print!("{text}"),
-            None => {}
+        let (consent, text) = self.consent.take().unzip();
+        let consent = consent.filter(|_| self.json);
+        let result = match (self.result.take(), consent) {
+            (Some(edit), consent) => Some(serde_json::to_value(PackageEdit { consent, ..edit })),
+            (None, Some(consent)) => Some(serde_json::to_value(PackageEditRefused { consent })),
+            (None, None) => None,
+        };
+        if let Some(result) = result {
+            self.envelope
+                .set_result(result.expect("a package edit result serializes"));
+        }
+        if let Some(text) = text.filter(|_| !self.json) {
+            print!("{text}");
         }
         if !self.json
             && self.envelope.exit != 0

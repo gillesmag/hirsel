@@ -672,6 +672,8 @@ pub use types::ParseError;
 mod parsing;
 pub use parsing::{Action, parse};
 
+pub mod results;
+
 mod values;
 pub use values::{catalog_id, operation_id, store_request_id, wait_duration};
 
