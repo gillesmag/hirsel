@@ -12,10 +12,6 @@
       "reason": "uses HostFile/Socket/Task providers and host operations (not pure)",
       "owner": "Compiler"
     },
-    "log.core": {
-      "reason": "uses Task/Channel/Sender/Receiver concurrency operations (not pure)",
-      "owner": "Compiler"
-    },
     "kernel.core": {
       "reason": "uses Task/Spawn/Channel/Send/Receive kernel scheduler operations (not pure)",
       "owner": "Compiler"
@@ -48,10 +44,6 @@
     },
     "body/callable-capability.hirsel:checked": {
       "reason": "captured and checked pass a Dir capability across the boundary (not pure)",
-      "owner": "Compiler"
-    },
-    "body/codec-bound-accepted.hirsel:generic_instances": {
-      "reason": "instantiates a generic at HostFile, a host handle compute does not provide (not pure)",
       "owner": "Compiler"
     },
     "body/construction-in-place.hirsel:transfer": {
@@ -129,11 +121,11 @@
       "owner": "Compiler"
     },
     "x509_build:acme_tls_alpn_der_matches_reference": {
-      "reason": "carries a Secret handle, which compute does not provide (not pure)",
+      "reason": "uses runtime operation provide.random_tape, which compute does not provide (not pure)",
       "owner": "Compiler"
     },
     "x509_build:csr_der_matches_reference": {
-      "reason": "carries a Secret handle, which compute does not provide (not pure)",
+      "reason": "uses runtime operation provide.random_tape, which compute does not provide (not pure)",
       "owner": "Compiler"
     },
     "x509_build:self_signed_der_matches_reference": {
@@ -161,11 +153,11 @@
       "owner": "Compiler"
     },
     "jwt:jwt_private_jwk_law": {
-      "reason": "carries a Secret handle, which compute does not provide (not pure)",
+      "reason": "uses runtime operation secret.seal, which compute does not provide (not pure)",
       "owner": "Compiler"
     },
     "jwt:jwt_set_allowlist_law": {
-      "reason": "carries a Secret handle, which compute does not provide (not pure)",
+      "reason": "uses runtime operation secret.seal, which compute does not provide (not pure)",
       "owner": "Compiler"
     },
     "jwt:jwt_sign_size_law": {
@@ -173,11 +165,11 @@
       "owner": "Compiler"
     },
     "jwt:reviewed_jwt": {
-      "reason": "carries a Secret handle, which compute does not provide (not pure)",
+      "reason": "uses runtime operation Host(SecretJwsHmacVerify), which compute does not provide (not pure)",
       "owner": "Compiler"
     },
     "http_connection:http_router_conflict": {
-      "reason": "carries a Capability handle, which compute does not provide (not pure)",
+      "reason": "reaches runtime operation TrySend via std.http.ReadPermit finalizer, which compute does not provide (not pure)",
       "owner": "Compiler"
     },
     "tls_psk:tls_psk_quic_aes128": {
@@ -277,7 +269,7 @@
       "owner": "Compiler"
     },
     "websocket:blocked_pong_drains": {
-      "reason": "carries a Capability handle, which compute does not provide (not pure)",
+      "reason": "uses runtime operation Host(Random) in wsock.encode/websocket.fresh_mask, which compute does not provide (not pure)",
       "owner": "Compiler"
     },
     "websocket:encode_sink_prefix": {
@@ -325,23 +317,23 @@
       "owner": "Compiler"
     },
     "http_writer:http_cached_date_capacity": {
-      "reason": "holds a shared task-owned std.stream.Slice, which compute refuses (not pure)",
+      "reason": "reaches runtime operation TrySend via std.http.ReadPermit finalizer, which compute does not provide (not pure)",
       "owner": "Compiler"
     },
     "http_writer:http_query_param_contract": {
-      "reason": "carries a Latest handle, which compute does not provide (not pure)",
+      "reason": "reaches runtime operation TrySend via std.http.ReadPermit finalizer, which compute does not provide (not pure)",
       "owner": "Compiler"
     },
     "http_writer:http_response_fields": {
-      "reason": "holds a shared task-owned std.stream.Slice, which compute refuses (not pure)",
+      "reason": "reaches runtime operation TrySend via std.http.ReadPermit finalizer, which compute does not provide (not pure)",
       "owner": "Compiler"
     },
     "http_writer:http_response_wire_head": {
-      "reason": "holds a shared task-owned std.stream.Slice, which compute refuses (not pure)",
+      "reason": "reaches runtime operation TrySend via std.http.ReadPermit finalizer, which compute does not provide (not pure)",
       "owner": "Compiler"
     },
     "tally:refused_new": {
-      "reason": "carries a Sender handle, which compute does not provide (not pure)",
+      "reason": "uses runtime operation channel.new, which compute does not provide (not pure)",
       "owner": "Compiler"
     },
     "work_steps:aead_seal_steps": {
@@ -358,10 +350,6 @@
     },
     "work_steps:wrap_unwrap_steps": {
       "reason": "uses runtime operation secret.seal, which compute does not provide (not pure)",
-      "owner": "Compiler"
-    },
-    "http_client_reader:http_client_rewritten_head_budget": {
-      "reason": "carries a Secret handle, which compute does not provide (not pure)",
       "owner": "Compiler"
     },
     "source_signatures:check_try_receive": {
@@ -397,7 +385,7 @@
       "owner": "Compiler"
     },
     "http:http_router_literal_precedence": {
-      "reason": "carries a Latest handle, which compute does not provide (not pure)",
+      "reason": "reaches runtime operation TrySend via std.http.ReadPermit finalizer, which compute does not provide (not pure)",
       "owner": "Compiler"
     }
   },

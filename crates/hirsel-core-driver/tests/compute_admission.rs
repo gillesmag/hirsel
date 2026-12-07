@@ -198,6 +198,128 @@ pub fn timed_open() -> Timed {
 }
 pub type ServerConfig: send { match_id: u64, zone: String, tick_hz: u32 }
 pub fn configured(take c: ServerConfig) -> u64 { c.match_id }
+type PlainDoc { n: u64 }
+pub fn data_decode_op() -> u64 {
+    let w: std.data.Witness[PlainDoc] = std.data.witness("p")
+    let lim = std.data.Limits(
+        input_bytes: 64, depth: 4, nodes: 16, collection: 16,
+        decoded_bytes: 64, comparison_bytes: 64, diagnostics: 1,
+        validation_steps: 64, validation_bytes: 64,
+    )
+    match std.data.decode(w, b"", lim) { Ok(d) => d.n, Error(_) => 0 }
+}
+pub fn secret_seal_op() -> u64 {
+    let k: Bytes = list.new()
+    let _ = secret.seal(take k, "mac")
+    0
+}
+pub fn random_tape_op() -> u64 {
+    let t: Bytes = list.new()
+    let _ = provide.random_tape(take t)
+    0
+}
+pub fn random_op() -> u64 { let _ = provide.random(0); 0 }
+pub fn dir_provider_op() -> u64 { let _ = provide.dir(bytes 0); 0 }
+pub fn quic_initial_op() -> u64 { let _ = schedule.quic_initial(Client, b"12345678"); 0 }
+pub fn channel_new_op() -> u64 {
+    let (_tx, _rx): (Sender[u64], Receiver[u64]) = channel.new(1)
+    0
+}
+pub fn latest_new_op() -> u64 { let _ = latest.new(arc.new(1u64)); 0 }
+pub fn shared_new_op() -> u64 {
+    let b: Bytes = list.new()
+    let _ = shared.new(take b)
+    0
+}
+fn reach_sframe_sealer(take s: Option[schedule.Schedule]) -> u64 {
+    match take s {
+        Some(take s0) => {
+            let mut sched = take s0
+            let _ = schedule.sframe_sealer(mut sched, 1, 1, 0)
+            1
+        },
+        None => 0,
+    }
+}
+pub fn host_sframe_sealer() -> u64 { reach_sframe_sealer(None) }
+fn reach_schedule_opener(s: Option[schedule.Schedule]) -> u64 {
+    match s {
+        Some(sched) => {
+            let _ = schedule.opener(sched, Application)
+            1
+        },
+        None => 0,
+    }
+}
+pub fn host_schedule_opener() -> u64 { reach_schedule_opener(None) }
+fn reach_secret_hmac(s: Option[Secret]) -> u64 {
+    match s {
+        Some(sec) => {
+            let _ = secret.derive_hmac_sha256(sec, b"p", b"d", "mac")
+            1
+        },
+        None => 0,
+    }
+}
+pub fn host_secret_hmac() -> u64 { reach_secret_hmac(None) }
+fn reach_secret_argon2(s: Option[Secret]) -> u64 {
+    let cost = Argon2Cost(memory_kib: 8, passes: 1, lanes: 1)
+    match s {
+        Some(sec) => {
+            let _ = secret.derive_argon2id(sec, b"saltsalt", cost, 32, "mac")
+            1
+        },
+        None => 0,
+    }
+}
+pub fn host_secret_argon2() -> u64 { reach_secret_argon2(None) }
+fn reach_import_sframe(take s: Option[Secret]) -> u64 {
+    match take s {
+        Some(take sec) => {
+            let _ = schedule.import_sframe(Aes128GcmSha256_128(), take sec)
+            1
+        },
+        None => 0,
+    }
+}
+pub fn host_import_sframe() -> u64 { reach_import_sframe(None) }
+fn reach_try_send(tx: Option[Sender[u64]]) -> u64 {
+    match tx {
+        Some(s) => {
+            let _ = channel.try_send(s, 1u64)
+            1
+        },
+        None => 0,
+    }
+}
+pub fn try_send_op() -> u64 { reach_try_send(None) }
+pub fn carries_dir(d: Dir) -> u64 { 0 }
+pub fn carries_file(take f: HostFile) -> u64 { 0 }
+pub fn carries_secret(s: Secret) -> u64 { 0 }
+pub fn carries_latest(l: Latest[u64]) -> u64 { 0 }
+pub fn carries_sender(s: Sender[u64]) -> u64 { 0 }
+pub fn carries_slice(s: std.stream.Slice) -> u64 { 0 }
+type HoldHandles {
+    s: Option[Secret],
+    d: Option[Dir],
+    f: Option[HostFile],
+    l: Option[Latest[u64]],
+    tx: Option[Sender[u64]],
+    sl: Option[std.stream.Slice],
+}
+pub fn hold_handles_none() -> u64 {
+    let h = HoldHandles(s: None, d: None, f: None, l: None, tx: None, sl: None)
+    match h.sl { Some(_) => 1, None => 0 }
+}
+@test
+pub fn test_entry() -> Result[(), ()] { Ok(()) }
+pub fn unsupported_op() -> u64 {
+    if target.os == (Freestanding : target.Os) {
+        target.unsupported("needs host")
+    } else {
+        0
+    }
+}
 "#;
 
 fn check_stateless(
@@ -277,6 +399,7 @@ fn only_selected_closed_compute_roots_are_admitted() {
         // handle compute lacks (cli.md "Compute admission").
         "core_run",
         "untimed_tick",
+        "hold_handles_none",
     ];
     let good = check(&request, &names, None).unwrap();
     assert_eq!(good.exports.len(), names.len());
@@ -367,6 +490,65 @@ fn only_selected_closed_compute_roots_are_admitted() {
         ("timed_tick", "unavailable runtime operation Host(MonoNs)"),
         // A nominal type crosses only by its declared codec.
         ("configured", "ServerConfig is not declared codec"),
+        // Non-pure runtime ops, host ops, boundary handles, @test and PROG-6
+        // refuse at check time (docs/spec/cli.md "Compute admission", core.md,
+        // language.md closed list, programs.md PROG-6).
+        ("data_decode_op", "unavailable runtime operation DataDecode"),
+        (
+            "secret_seal_op",
+            "unavailable runtime operation secret.seal",
+        ),
+        (
+            "random_tape_op",
+            "unavailable runtime operation provide.random_tape",
+        ),
+        ("random_op", "unavailable runtime operation provide.random"),
+        (
+            "dir_provider_op",
+            "unavailable runtime operation provide.dir",
+        ),
+        (
+            "quic_initial_op",
+            "unavailable runtime operation schedule.quic_initial",
+        ),
+        (
+            "channel_new_op",
+            "unavailable runtime operation channel.new",
+        ),
+        ("latest_new_op", "unavailable runtime operation latest.new"),
+        ("shared_new_op", "unavailable runtime operation SharedNew"),
+        (
+            "host_sframe_sealer",
+            "unavailable runtime operation Host(ScheduleSframeSealer)",
+        ),
+        (
+            "host_schedule_opener",
+            "unavailable runtime operation Host(ScheduleOpener)",
+        ),
+        (
+            "host_secret_hmac",
+            "unavailable runtime operation Host(SecretDeriveHmac)",
+        ),
+        (
+            "host_secret_argon2",
+            "unavailable runtime operation Host(SecretDeriveArgon2id)",
+        ),
+        (
+            "host_import_sframe",
+            "unavailable runtime operation Host(ScheduleImportSframe)",
+        ),
+        ("try_send_op", "unavailable runtime operation TrySend"),
+        ("carries_dir", "boundary carries a capability"),
+        ("carries_file", "boundary carries a capability"),
+        ("carries_secret", "boundary carries a capability"),
+        ("carries_latest", "resource or borrowed boundary type"),
+        ("carries_sender", "resource or borrowed boundary type"),
+        ("carries_slice", "is not declared codec"),
+        (
+            "test_entry",
+            "compute requires a closed synchronous function",
+        ),
+        ("unsupported_op", "target.unsupported: needs host"),
     ] {
         let err = check(&request, &[name], None).unwrap_err().to_string();
         assert!(
