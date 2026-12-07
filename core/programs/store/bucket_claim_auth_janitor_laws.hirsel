@@ -105,12 +105,9 @@ fn janitor_cleanup_done_run(
     ))?
     std.clock.sleep_ns(s.time, 4 * JANITOR_IDLE_MS * 1000000)
     stream_service_marker(s, tasks, string.from("a2-cleaned-start"))?
-    let jclient = stream_service_client(s, tasks, 91, "pX/", "us-east-1")?
-    let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
     match stream_janitor_close_place(
         tasks,
         mut svc_a,
-        take jauth,
         s.time,
         r,
         stream_janitor_options(false),
@@ -182,12 +179,9 @@ fn janitor_wrong_store_run(
         != token {
         fail("A4 binding: B's row changed under another Store's head")
     }
-    let jclient = stream_service_client(s, tasks, 94, "pX/", "us-east-1")?
-    let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
     match stream_janitor_close_place(
         tasks,
         mut svc_a,
-        take jauth,
         s.time,
         r,
         stream_janitor_options(false),
@@ -253,11 +247,9 @@ fn fleet_missing_pin_run(
         fail("the still-attached predecessor produced clearance")
     }
     stream_service_marker(sim, tasks, "stale-ask")?
-    let client = stream_service_client(sim, tasks, 94, "pX/", "us-east-1")?
     let answer = stream_janitor_close_place(
         tasks,
         mut service,
-        object_authority(take client, "bucket", JANITOR_OP_MS),
         sim.time,
         r,
         stream_janitor_options(false),

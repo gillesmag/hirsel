@@ -546,12 +546,9 @@ fn race_c_janitor_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[()
         fail("race (c): unexpected janitor ask variant")
     }
     stream_service_marker(s, tasks, string.from("race-c-before-janitor"))?
-    let jclient = stream_service_client(s, tasks, 37, janitor_ask_prefix(ask), "us-east-1")?
-    let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
     match stream_janitor_close_place(
         tasks,
         mut svc_a,
-        take jauth,
         s.time,
         r,
         stream_janitor_options(false),

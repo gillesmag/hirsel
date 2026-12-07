@@ -1696,20 +1696,9 @@ fn pk7_janitor(
     for step in 0u64 .. 24u64 {
         std.clock.sleep_ns(s.time, DF_IDLE_MS * 1000000)
         for take ask in journal_janitor_asks(mut svc)? {
-            let jclient = df_client_host(
-                s.endpoint,
-                s.time,
-                tasks,
-                "s3.test",
-                950 + step,
-                janitor_ask_prefix(ask),
-                2,
-            )?
-            let jauth = object_authority(take jclient, "bucket", DF_OP_MS)
             let done = stream_janitor_close_place(
                 tasks,
                 mut svc,
-                take jauth,
                 s.time,
                 r,
                 exit_open_opts(false, 4),

@@ -57,7 +57,11 @@ type ServiceSlot {
     // The Place its holder named, the root of its link's first grant, and
     // the link the pool serves it (§12.11.12).
     link_place: String,
-    link: Option[s3.LinkId]
+    link: Option[s3.LinkId],
+    urgent: bool,
+    urgent_synced: bool,
+    ending: bool,
+    end_sent: bool
 }
 
 // A stalled Place's outstanding tickets (§12.11.4): its slot, its (store,
@@ -134,6 +138,12 @@ type StreamService {
     // The lane pool that serves the slots' object links, and the stream root
     // from the bucket's top, the root of each link's second grant.
     pool: s3.LanePool,
+    pool_control: s3.PoolControl,
+    // The janitor's standalone Local urgent link (one at a time, §12.11.12).
+    janitor_link: Option[s3.LinkId],
+    janitor_urgent_synced: bool,
+    janitor_ending: bool,
+    janitor_end_sent: bool,
     link_root: String,
     clock: Clock,
     plan: ServicePlan,
@@ -186,7 +196,7 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
     let pool = match s3.lane_pool(
         s3.attach(take pool_requests, None),
         tasks,
-        slot_count,
+        slot_count + 1,
         plan.limits.pool_reserve,
     ) {
         Ok(take made) => take made,
@@ -197,6 +207,7 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
             return StreamServiceEnd(requests: take returned, result: Error(take problem))
         },
     }
+    let pool_control = s3.pool_control(pool)
     let rows = 2 * slot_count
     let built = stream_lane(plan.sid, authority_kind, rows, holder)
     let mut lane = match take built {
@@ -243,6 +254,11 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
         lane: take lane,
         client: take client,
         pool: take pool,
+        pool_control: take pool_control,
+        janitor_link: None,
+        janitor_urgent_synced: true,
+        janitor_ending: false,
+        janitor_end_sent: false,
         link_root: take link_root,
         clock,
         plan: take plan,
@@ -298,6 +314,7 @@ fn stream_service_loop(mut s: StreamService) -> Result[(), types.Failure] waits 
 // One wake: control, reports, polls, then batches until no slot has a frame.
 // False once the service is stopped.
 fn stream_service_wake(mut s: StreamService) -> Result[bool, types.Failure] waits {
+    stream_sync_links(mut s)
     stream_flush_acks(mut s)
     stream_drain_rings(s)
     if !stream_service_control(mut s)? {
@@ -363,6 +380,35 @@ fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] w
                 stream_service_reports(mut s)?
                 let granted = stream_new_slot(mut s, true, take place)
                 let _ = channel.send(answers, take granted)
+            },
+            Ok(NewJanitorLink(take place, take replies, take answers)) => {
+                stream_sync_janitor_link(mut s)
+                let outcome: Result[
+                    Client[s3.LinkCall],
+                    types.Failure,
+                ] = if option.is_some(s.janitor_link) {
+                    Error(Full(Slots(Capacity(requested: 1, available: 0))))
+                } else {
+                    let terms = stream_link_terms(place, s.link_root, s.plan.limits.hold_ms)
+                    match s3.serve_link(mut s.pool, take terms, take replies) {
+                        Ok((link, take calls)) => {
+                            s.janitor_link = Some(link)
+                            s.janitor_ending = false
+                            s.janitor_end_sent = false
+                            s.janitor_urgent_synced = s3.link_urgent(s.pool_control, link, true)
+                            Ok(take calls)
+                        },
+                        Error(take e) => Error(Remote(take e)),
+                    }
+                }
+                let _ = channel.send(answers, take outcome)
+            },
+            Ok(EndJanitorLink(take answers)) => {
+                if option.is_some(s.janitor_link) {
+                    s.janitor_ending = true
+                }
+                stream_sync_janitor_link(mut s)
+                let _ = channel.send(answers, ())
             },
             Ok(JanitorPoll(take answers)) => {
                 let drained = replace(mut s.janitor_asks, list.new())
@@ -440,6 +486,7 @@ fn stream_new_slot(
             return Error(Full(Pins(Capacity(requested: 1, available: 0))))
         }
     }
+    stream_sync_links(mut s)
     let mut free: Option[u64] = None
     for i in 0u64 .. list.len(s.slots) {
         if stream_slot_unused(s.slots[i]) {
@@ -457,6 +504,7 @@ fn stream_new_slot(
         for i in 0u64 .. list.len(s.slots) {
             if stream_slot_closed(mut s.slots[i]) {
                 stream_reap_slot(mut s, i)
+                stream_sync_slot_link(mut s, i)
                 if stream_slot_unused(s.slots[i]) {
                     free = Some(i)
                     break
@@ -497,6 +545,10 @@ fn stream_new_slot(
         janitor: reserved,
         link_place: take place,
         link: None,
+        urgent: reserved,
+        urgent_synced: !reserved,
+        ending: false,
+        end_sent: false,
     )
     if let Some(i) = free {
         stream_retire_slot_settles(mut s, i)
@@ -529,6 +581,9 @@ fn stream_slot_unused(slot: ServiceSlot) -> bool {
         return false
     }
     if let Some(_) = slot.held {
+        return false
+    }
+    if option.is_some(slot.link) {
         return false
     }
     true
@@ -565,9 +620,11 @@ fn stream_retire_slot_settles(mut s: StreamService, slot: u64) {
 
 fn stream_reap_slot(mut s: StreamService, slot: u64) {
     stream_retire_slot_settles(mut s, slot)
+    s.slots[slot].asked = 0
     s.slots[slot].inbox = None
     s.slots[slot].place = None
     s.slots[slot].unsent = None
+    stream_end_slot_link(mut s, slot)
 }
 
 // A settle ask that never reached its Place frees the slot's ask.
@@ -576,6 +633,7 @@ fn stream_discard_answer(mut s: StreamService, slot: u64, answer: journal.SlotAc
         let _ = stream_take_active_settle(mut s, id)
         if s.slots[slot].asked == id {
             s.slots[slot].asked = 0
+            stream_set_link_urgent(mut s, slot, false)
         }
     }
 }
@@ -1086,11 +1144,15 @@ fn stream_serve_object(
     let link = s3.serve_link_stream(mut s.pool, take terms, take input, take output)
         ?=> |problem| Remote(problem)
     s.slots[slot].link = Some(link)
+    s.slots[slot].ending = false
+    s.slots[slot].end_sent = false
+    s.slots[slot].urgent = false
+    s.slots[slot].urgent_synced = true
     Ok(())
 }
 
 // Serves an in-process Place's local link from the pool. A slot holds one
-// link.
+// link. A janitor slot's link is marked urgent for life (§12.11.12).
 fn stream_serve_local(
     mut s: StreamService,
     slot: u64,
@@ -1106,6 +1168,11 @@ fn stream_serve_local(
     match s3.serve_link(mut s.pool, take terms, take replies) {
         Ok((link, take calls)) => {
             s.slots[slot].link = Some(link)
+            s.slots[slot].ending = false
+            s.slots[slot].end_sent = false
+            s.slots[slot].urgent = s.slots[slot].janitor
+            s.slots[slot].urgent_synced = !s.slots[slot].janitor
+            stream_sync_slot_link(mut s, slot)
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = conn.try_send(answer, LinkServed(take calls))
         },
@@ -1113,5 +1180,92 @@ fn stream_serve_local(
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = conn.try_send(answer, LinkRefused(Remote(take e)))
         },
+    }
+}
+
+fn stream_sync_slot_link(mut s: StreamService, slot: u64) {
+    let Some(link) = s.slots[slot].link else {
+        return
+    }
+    if s.slots[slot].ending {
+        if !s.slots[slot].end_sent {
+            if s3.end_link(s.pool_control, link) {
+                s.slots[slot].end_sent = true
+            }
+        }
+        if s.slots[slot].end_sent && !s3.link_open(mut s.pool, link) {
+            s.slots[slot].link = None
+            s.slots[slot].ending = false
+            s.slots[slot].end_sent = false
+            s.slots[slot].urgent = false
+            s.slots[slot].urgent_synced = true
+        }
+        return
+    }
+    if !s3.link_open(mut s.pool, link) {
+        s.slots[slot].link = None
+        s.slots[slot].urgent = false
+        s.slots[slot].urgent_synced = true
+        return
+    }
+    if !s.slots[slot].urgent_synced {
+        if s3.link_urgent(s.pool_control, link, s.slots[slot].urgent) {
+            s.slots[slot].urgent_synced = true
+        }
+    }
+}
+
+fn stream_sync_janitor_link(mut s: StreamService) {
+    let Some(link) = s.janitor_link else {
+        return
+    }
+    if s.janitor_ending {
+        if !s.janitor_end_sent {
+            if s3.end_link(s.pool_control, link) {
+                s.janitor_end_sent = true
+            }
+        }
+        if s.janitor_end_sent && !s3.link_open(mut s.pool, link) {
+            s.janitor_link = None
+            s.janitor_ending = false
+            s.janitor_end_sent = false
+            s.janitor_urgent_synced = true
+        }
+        return
+    }
+    if !s3.link_open(mut s.pool, link) {
+        s.janitor_link = None
+        s.janitor_urgent_synced = true
+        return
+    }
+    if !s.janitor_urgent_synced {
+        if s3.link_urgent(s.pool_control, link, true) {
+            s.janitor_urgent_synced = true
+        }
+    }
+}
+
+fn stream_sync_links(mut s: StreamService) {
+    stream_sync_janitor_link(mut s)
+    for i in 0u64 .. list.len(s.slots) {
+        stream_sync_slot_link(mut s, i)
+    }
+}
+
+fn stream_set_link_urgent(mut s: StreamService, slot: u64, urgent: bool) {
+    if s.slots[slot].janitor {
+        return
+    }
+    if s.slots[slot].urgent != urgent {
+        s.slots[slot].urgent = urgent
+        s.slots[slot].urgent_synced = false
+    }
+    stream_sync_slot_link(mut s, slot)
+}
+
+fn stream_end_slot_link(mut s: StreamService, slot: u64) {
+    if option.is_some(s.slots[slot].link) {
+        s.slots[slot].ending = true
+        stream_sync_slot_link(mut s, slot)
     }
 }

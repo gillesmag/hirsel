@@ -101,11 +101,13 @@ pub fn journal_resolve_prefix(
     ))
 }
 
-// The ask's Store, its claim under `attempt`, and `authority` attached to the reserved
-// slot; `None` when the ask's cause is already gone.
+// The ask's Store, its claim under `attempt`, and its Authority over the
+// reserved slot's urgent local link; `None` when the ask's cause is already gone.
 fn janitor_claim(
+    tasks: Tasks,
     mut service: JournalService,
-    take authority: Authority,
+    c: Clock,
+    r: Random,
     take attempt: Bytes,
     ask: host_stream.JanitorAsk,
     predecessor: Option[host_stream.StreamPredecessor],
@@ -124,38 +126,26 @@ fn janitor_claim(
     if let Some(approved) = predecessor {
         restrict_journal_slot(mut slot, janitor_ask_store(ask), approved)?
     }
-    // The janitor keeps its own lanes until it takes a link of its own (S2b).
-    let attached = streamed_direct(take authority, take slot)?
+    let attached = streamed_janitor(tasks, c, r, take slot, janitor_ask_level(ask))?
     Ok(Some((take attached, janitor_ask_store(ask), take auth)))
 }
 
 fn stream_janitor_close_place(
     tasks: Tasks,
     mut service: JournalService,
-    take authority: Authority,
     c: Clock,
     r: Random,
     options: OpenPlan,
     take attempt: Bytes,
     ask: host_stream.JanitorAsk,
 ) -> Result[JanitorClose, Error] waits {
-    let closed = stream_janitor_close_funded(
-        tasks,
-        mut service,
-        take authority,
-        c,
-        r,
-        options,
-        take attempt,
-        ask,
-    )
+    let closed = stream_janitor_close_funded(tasks, mut service, c, r, options, take attempt, ask)
     janitor_settle_owed(mut service, ask, take closed)
 }
 
 fn stream_janitor_close_funded(
     tasks: Tasks,
     mut service: JournalService,
-    take authority: Authority,
     c: Clock,
     r: Random,
     options: OpenPlan,
@@ -164,7 +154,7 @@ fn stream_janitor_close_funded(
 ) -> Result[JanitorClose, Error] waits {
     let Some(
         (take attached, expect, take auth),
-    ) = janitor_claim(mut service, take authority, take attempt, ask, None)? else {
+    ) = janitor_claim(tasks, mut service, c, r, take attempt, ask, None)? else {
         return Ok(JanitorCleaned)
     }
     let mut opts: OpenPlan = clone(options)
@@ -176,27 +166,25 @@ fn stream_janitor_close_funded(
     Ok(JanitorClosed)
 }
 
-// A host carries out one ask (§12.11.6 A4): `authority` is the Place's own, at the ask's
-// prefix; `input` is the opening the host starts that Place with; `attempt` is the attempt
-// of the claim on the host's row for the Place's group over the ask's pair. The open is an
-// ordinary Place open on the reserved slot, charged to the caller (§12.11.8).
+// A host carries out one ask (§12.11.6 A4): `input` is the opening the host
+// starts that Place with; `attempt` is the attempt of the claim on the host's
+// row for the Place's group over the ask's pair. The open is an ordinary Place
+// open on the reserved slot's urgent local link, charged to the caller (§12.11.8).
 pub fn janitor_close(
     tasks: Tasks,
     mut service: JournalService,
-    take authority: Authority,
     c: Clock,
     r: Random,
     input: Opening,
     take attempt: Bytes,
     ask: JanitorAsk,
 ) -> Result[JanitorClose, Error] waits {
-    close_janitor_opening(tasks, mut service, take authority, c, r, input, take attempt, ask, None)
+    close_janitor_opening(tasks, mut service, c, r, input, take attempt, ask, None)
 }
 
 pub fn janitor_close_fleet(
     tasks: Tasks,
     mut service: JournalService,
-    take authority: Authority,
     c: Clock,
     r: Random,
     input: Opening,
@@ -207,7 +195,6 @@ pub fn janitor_close_fleet(
     close_janitor_opening(
         tasks,
         mut service,
-        take authority,
         c,
         r,
         input,
@@ -220,7 +207,6 @@ pub fn janitor_close_fleet(
 fn close_janitor_opening(
     tasks: Tasks,
     mut service: JournalService,
-    take authority: Authority,
     c: Clock,
     r: Random,
     input: Opening,
@@ -231,7 +217,6 @@ fn close_janitor_opening(
     let closed = close_janitor_attempt(
         tasks,
         mut service,
-        take authority,
         c,
         r,
         input,
@@ -266,7 +251,6 @@ fn janitor_settle_owed(
 fn close_janitor_attempt(
     tasks: Tasks,
     mut service: JournalService,
-    take authority: Authority,
     c: Clock,
     r: Random,
     input: Opening,
@@ -276,7 +260,7 @@ fn close_janitor_attempt(
 ) -> Result[JanitorClose, Error] waits {
     let Some(
         (take attached, expect, take auth),
-    ) = janitor_claim(mut service, take authority, take attempt, ask, predecessor)? else {
+    ) = janitor_claim(tasks, mut service, c, r, take attempt, ask, predecessor)? else {
         return Ok(JanitorCleaned)
     }
     let mut opening: Opening = clone(input)

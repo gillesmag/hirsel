@@ -557,6 +557,13 @@ fn stream_open_attached[T](
         )
         let refresh = match take prepared {
             Ok(ClaimReady(take request)) => {
+                if !host_stream.slot_is_janitor(link) {
+                    if let Error(
+                        take problem,
+                    ) = stream_pin_claim_lane(mut read_source.client, deadline) {
+                        return (take read_source, Error(take problem))
+                    }
+                }
                 let (
                     take restored,
                     take reusable,

@@ -73,7 +73,6 @@ fn stream_janitor_options(create: bool) -> OpenPlan {
 fn stream_janitor_close_unless_stale(
     tasks: Tasks,
     mut service: JournalService,
-    take authority: Authority,
     c: Clock,
     r: Random,
     ask: host_stream.JanitorAsk,
@@ -81,7 +80,6 @@ fn stream_janitor_close_unless_stale(
     match stream_janitor_close_place(
         tasks,
         mut service,
-        take authority,
         c,
         r,
         stream_janitor_options(false),
@@ -211,15 +209,7 @@ fn stream_orphan_no_head_run(
         }
         let asks = journal_janitor_asks(mut svc_a)?
         for take ask in take asks {
-            let jclient = stream_service_client(
-                s,
-                tasks,
-                200 + step,
-                janitor_ask_prefix(ask),
-                "us-east-1",
-            )?
-            let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
-            stream_janitor_close_unless_stale(tasks, mut svc_a, take jauth, s.time, r, ask)?
+            stream_janitor_close_unless_stale(tasks, mut svc_a, s.time, r, ask)?
             if ask.cause == OrphanHold {
                 janitor_ran = true
             }
@@ -847,15 +837,7 @@ fn stream_straggler_pin_run(
         let asks = journal_janitor_asks(mut svc)?
         for take ask in take asks {
             if ask.cause == StragglerPin {
-                let jclient = stream_service_client(
-                    s,
-                    tasks,
-                    260 + step,
-                    janitor_ask_prefix(ask),
-                    "us-east-1",
-                )?
-                let jauth = object_authority(take jclient, "bucket", JANITOR_OP_MS)
-                stream_janitor_close_unless_stale(tasks, mut svc, take jauth, s.time, r, ask)?
+                stream_janitor_close_unless_stale(tasks, mut svc, s.time, r, ask)?
                 cleared = true
             }
         }
@@ -893,7 +875,7 @@ fn stream_settle_opening(share: u64) -> Opening {
     supplied.head_poll_ms = Some(500)
     supplied.claim_ms = Some(3500)
     supplied.create = Some(false)
-    writer_opening(Bucket(Lanes(bucket_law_lanes(0))), share, supplied)
+    writer_opening(Bucket(Relayed(false)), share, supplied)
 }
 
 fn stream_settle_owed_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
@@ -926,17 +908,9 @@ fn stream_settle_owed_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Resul
         } else {
             2147483648u64
         }
-        let client = stream_service_client(
-            s,
-            tasks,
-            270 + attempt,
-            janitor_ask_prefix(ask),
-            "us-east-1",
-        )?
         let closed = janitor_close(
             tasks,
             mut svc,
-            object_authority(take client, "bucket", JANITOR_OP_MS),
             s.time,
             r,
             stream_settle_opening(share),

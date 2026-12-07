@@ -169,6 +169,13 @@ pub fn journal_service(
     if link_weak {
         return Error(Refusal(error: Stream(WeakLevels), authority: take a))
     }
+    let link_hold_ok = match int.checked_mul(link_op_ms, 4) {
+        Some(min_hold) => option.unwrap(plan.stream.hold_ms) >= min_hold,
+        None => false,
+    }
+    if !link_hold_ok {
+        return Error(Refusal(error: Stream(Bound(HoldMs)), authority: take a))
+    }
     let pool_config = match take pool {
         ObjectAuthority(take config) => take config,
         SimAuthority(take config) => take config,
@@ -179,7 +186,12 @@ pub fn journal_service(
         level_name: take link_level,
         ..,
     ) = take pool_config
-    let mut pool_client = take pool_owned
+    let (take pool_req, take pool_workers) = s3.split(take pool_owned)
+    let pool_actual_lanes = s3.request_lanes(pool_req).requested_lanes
+    let mut pool_client = s3.attach(take pool_req, take pool_workers)
+    if pool_actual_lanes != option.unwrap(plan.pool.lanes) {
+        return Error(Refusal(error: Stream(Bound(PoolLanes)), authority: take a))
+    }
     let home = match a {
         ObjectAuthority(config) => s3.bucket_config(config.client),
         SimAuthority(config) => s3.bucket_config(config.client),
@@ -384,7 +396,14 @@ pub fn streamed(
 ) -> Result[Authority, Error] waits {
     let JournalSlot(inner: take handle) = take slot
     let (take calls, take replies) = failure_result_from_rep(host_stream.slot_local_link(handle))?
-    slot_authority(tasks, clock, random, take handle, s3.Local(take calls, take replies))
+    slot_authority_level(
+        tasks,
+        clock,
+        random,
+        take handle,
+        s3.Local(take calls, take replies),
+        string.new(),
+    )
 }
 
 // A streamed seat's writer Authority (§12.11.1): `streamed` over the seat's
@@ -399,24 +418,59 @@ pub fn streamed_seat(
 ) -> Result[Authority, Error] {
     let JournalSlot(inner: take handle) = take slot
     let (take input, take output) = net.split(take object)
-    slot_authority(tasks, clock, random, take handle, s3.Remote(take input, take output))
+    slot_authority_level(
+        tasks,
+        clock,
+        random,
+        take handle,
+        s3.Remote(take input, take output),
+        string.new(),
+    )
 }
 
-fn slot_authority(
+// The janitor's writer Authority over the reserved slot's urgent local link
+// (§12.11.8, §12.11.12). Uses `level` when non-empty so the open checks the
+// Place's recorded level name against the pool's bucket.
+pkg fn streamed_janitor(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    take slot: JournalSlot,
+    level_override: String,
+) -> Result[Authority, Error] waits {
+    let JournalSlot(inner: take handle) = take slot
+    let (take calls, take replies) = failure_result_from_rep(host_stream.slot_local_link(handle))?
+    slot_authority_level(
+        tasks,
+        clock,
+        random,
+        take handle,
+        s3.Local(take calls, take replies),
+        level_override,
+    )
+}
+
+fn slot_authority_level(
     tasks: Tasks,
     clock: Clock,
     random: Random,
     take handle: host_stream.ServiceSlotHandle,
     take end: s3.LinkEnd,
+    level_override: String,
 ) -> Result[Authority, Error] {
     let link = host_stream.slot_link_authority(handle)
     let client = match s3.relayed(tasks, clock, random, take end, host_stream.slot_facts(handle)) {
         Ok(take made) => take made,
         Error(take e) => return Error(Remote(take e)),
     }
+    let level_name = if string.byte_len(level_override) != 0 {
+        string.from(level_override)
+    } else {
+        string.from(link.level_name)
+    }
     let config = ObjectAuthorityConfig(
         client: take client,
-        level_name: string.from(link.level_name),
+        level_name: take level_name,
         op_ms: link.op_ms,
         sim: None,
         stream: Some(JournalSlot(inner: take handle)),
@@ -428,22 +482,39 @@ fn slot_authority(
     Ok(wrap_object_authority(take config, link.kind))
 }
 
-// The janitor's attach over its own direct client (§12.11.8), until it
-// serves itself a link: the client must name the slot's bucket and Place.
-pkg fn streamed_direct(take a: Authority, take slot: JournalSlot) -> Result[Authority, Error] {
-    let (kind, _, weak) = stream_authority_parts(a)?
-    if weak {
-        return Error(Stream(WeakLevels))
+// Observes a Place's head over the janitor's standalone Local urgent link
+// (§12.11.12), releasing the link before returning.
+pub fn journal_observe_head(
+    tasks: Tasks,
+    mut service: JournalService,
+    clock: Clock,
+    random: Random,
+    place: String,
+    expect: Option[StoreId],
+) -> Result[Option[StreamHeadObservation], Error] waits {
+    let (
+        take calls,
+        take replies,
+        take facts,
+        link,
+    ) = failure_result_from_rep(host_stream.janitor_local_link(mut service.inner, place))?
+    let mut client = match s3.relayed(
+        tasks,
+        clock,
+        random,
+        s3.Local(take calls, take replies),
+        take facts,
+    ) {
+        Ok(take made) => take made,
+        Error(take e) => {
+            host_stream.end_janitor_link(mut service.inner)
+            return Error(Remote(take e))
+        },
     }
-    let mut config = match take a {
-        ObjectAuthority(take config) => take config,
-        SimAuthority(take config) => take config,
-        LogAuthority(_, _) => return Error(Unsupported(0)),
-    }
-    failure_result_from_rep(host_stream.validate_direct_slot(slot.inner, config.client))?
-    config.stream = Some(take slot)
-    config.stream_root = None
-    Ok(wrap_object_authority(take config, kind))
+    let observed = observe_stream_head(mut client, expect, link.op_ms)
+    let _ = take client
+    host_stream.end_janitor_link(mut service.inner)
+    take observed
 }
 
 // A read-only Authority for followers, `open_read_only`, scrub or verify on

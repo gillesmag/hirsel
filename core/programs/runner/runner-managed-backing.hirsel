@@ -46,7 +46,7 @@ fn open_remote(
 ) -> OpenStore waits {
     Ok(
         store.open_authority(tasks, take authority, clock, random, options)
-            ?=> |refusal| BucketOpen(take refusal, op_ms),
+            ?=> |refusal| BucketOpen(take refusal, op_ms, None),
     )
 }
 
@@ -275,7 +275,13 @@ fn open_seat(
                 None => take authority,
             }
             let opening = backing_open_options(options, None, true)
-            let db = open_remote(take attached, opening, tasks, clock, random, op_ms)?
+            let db = match open_remote(take attached, opening, tasks, clock, random, op_ms) {
+                Ok(take opened) => take opened,
+                Error(
+                    BucketOpen(take refusal, ms, _),
+                ) => return Error(BucketOpen(take refusal, ms, Some(JournalGuard(take relay)))),
+                Error(take other) => return Error(take other),
+            }
             Ok((take db, Some(JournalGuard(take relay))))
         },
         (None, None, None) => {

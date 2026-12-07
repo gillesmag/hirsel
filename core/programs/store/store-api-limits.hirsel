@@ -45,6 +45,7 @@ pub fn full_refusal(cause: StoreCapacity) -> String {
         Register(c) => push_capacity_case(mut line, "Register", c),
         OpeningShare(c) => push_capacity_case(mut line, "OpeningShare", c),
         Workspace(c) => push_capacity_case(mut line, "Workspace", c),
+        Lanes(c) => push_capacity_case(mut line, "Lanes", c),
     }
     string.push(mut line, ")")
     take line
@@ -66,3 +67,5 @@ pub type StoreCapacity: shareable + cross =
     | OpeningShare(Capacity)
     // §12.9: a streamed Place's phase could not widen its limit.
     | Workspace(Capacity)
+    // §12.11.5: a streamed claim could not pin a lane inside claim_ms.
+    | Lanes(Capacity)

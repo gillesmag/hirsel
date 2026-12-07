@@ -101,7 +101,9 @@ fn sim_release_round(
     let started = open_selected(take selected, options, tasks, time, rnd)
     let (take opened, _) = match take started {
         Ok(take value) => take value,
-        Error(BucketOpen(store.Refusal(error: take problem, ..), _)) => return Error(take problem),
+        Error(
+            BucketOpen(store.Refusal(error: take problem, ..), _, _),
+        ) => return Error(take problem),
         Error(_) => fail("L56: the backing did not open"),
     }
     let mut db = take opened

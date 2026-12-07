@@ -63,9 +63,11 @@ fn stream_fence_removed(mut s: StreamService, store: types.StoreKey) -> Result[(
             _ => continue,
         }
         stream_clear_place_tracking(mut s, store, epoch)
+        s.slots[i].asked = 0
         stream_answer(mut s, i, SlotLatched(Superseded))
         s.slots[i].held = None
         s.slots[i].inbox = None
+        stream_end_slot_link(mut s, i)
     }
     let mut i = 0u64
     while i < list.len(s.tickets) limit list.len(s.tickets) {

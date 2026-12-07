@@ -211,6 +211,7 @@ pkg fn import_slot(grant: SlotGrant) -> Result[(ServiceSlotHandle, SlotRelay), t
         max_rows: grant.max_rows,
         genesis: grant.genesis,
         restriction: Some(clone(grant.restriction)),
+        janitor: false,
     )
     Ok((
         take slot,
@@ -242,6 +243,7 @@ pub fn share_slot(slot: ServiceSlotHandle) -> ServiceSlotHandle {
         max_rows: slot.max_rows,
         genesis: slot.genesis,
         restriction: clone(slot.restriction),
+        janitor: slot.janitor,
     )
 }
 

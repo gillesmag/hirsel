@@ -103,6 +103,12 @@ type SlotLanes: send {
 type ServiceControl: send =
     NewSlot(String, Option[Socket], Sender[Result[SlotLanes, types.Failure]])
     | NewReservedSlot(String, Sender[Result[SlotLanes, types.Failure]])
+    | NewJanitorLink(
+        String,
+        Client[s3.LinkReply],
+        Sender[Result[Client[s3.LinkCall], types.Failure]],
+    )
+    | EndJanitorLink(Sender[()])
     | JanitorPoll(Sender[List[JanitorAsk]])
     | JanitorStill(JanitorAsk, Sender[bool])
     | MissingPrefixes(Sender[Result[List[types.StoreKey], types.Failure]])
@@ -206,6 +212,8 @@ pub opaque type SlotLink: send {
     max_rows: u64,
     genesis: Option[types.StoreKey],
     restriction: Option[FleetSlotRestriction],
+    // Whether this slot is the janitor's reserved urgent slot (§12.11.8 A5).
+    janitor: bool,
     // The journal worker's hand to its slot pump, once started.
     pump: Option[Sender[List[(Bytes, u64)]]]
 }
@@ -549,12 +557,12 @@ pub fn slot_write(link: SlotLink, raw: Bytes, sequence: u64) -> Result[(), types
 }
 
 // The slot pump's own bytes beside the one piece it builds at a time.
-const SLOT_PUMP_BYTES: u64 = 4096
+const SLOT_PUMP_BYTES: u64 = 512
 
 // The pump writes pieces of at most this many bytes whatever the slot's room,
 // so its grant is the same on every host and its Place's plan prices it
 // (§12.11.12). A reader appends pieces until it holds the frame's width.
-const SLOT_PUMP_PIECE: u64 = 4096
+const SLOT_PUMP_PIECE: u64 = 2048
 
 /// §12.11.12: the limit a journal worker's slot pump runs on.
 pub fn slot_pump_limit() -> u64 {
@@ -712,7 +720,8 @@ pub opaque type ServiceSlotHandle: cross {
     max_batch_bytes: u64,
     max_rows: u64,
     genesis: Option[types.StoreKey],
-    restriction: Option[FleetSlotRestriction]
+    restriction: Option[FleetSlotRestriction],
+    janitor: bool
 }
 
 pub opaque type ServiceHandle {
@@ -792,23 +801,6 @@ pub fn service_plan(
     )
 }
 
-// The janitor's direct client against its reserved slot (§12.11.8): the
-// slot's bucket and Place. A relayed client is built from the slot, so it
-// is never compared.
-pub fn validate_direct_slot(
-    slot: ServiceSlotHandle,
-    client: s3.Client,
-) -> Result[(), types.Failure] {
-    let place = s3.bucket_config(client)
-    if place.endpoint != slot.endpoint
-        || place.aws_region != slot.aws_region
-        || place.bucket != slot.bucket
-        || place.prefix != slot.place {
-        return Error(Foreign)
-    }
-    Ok(())
-}
-
 fn stream_service_size(
     max_batch_bytes: u64,
     max_slots: u32,
@@ -841,6 +833,7 @@ fn stream_service_size(
         + format.STREAM_INDEX_PROBE
         + 64
         + STREAM_SERVICE_FIXED
+    // Plus one local link for the janitor's standalone close/bind link (§12.11.12).
     let fixed = STREAM_CONNECTION_BASE
         + (slots + 1) * bytes[u32]
         + STREAM_SERVICE_FIXED
@@ -848,9 +841,11 @@ fn stream_service_size(
         + STREAM_TIMER_BYTES
         + int.widen(max_parked) * bytes[ParkEntry]
         + retiring
+        + link
     let buffers = 3 * order.max(batch, reg)
-    // The lane pool's admission task, inbox and server list, one link a slot.
-    let pool = s3.pool_reservation(slots)?
+    // The lane pool's admission task, inbox and server list: one link per slot
+    // plus one for the janitor's standalone link (§12.11.12).
+    let pool = s3.pool_reservation(slots + 1)?
     int.checked_add(int.checked_add(buffers + fixed, pool)?, int.checked_mul(slots, per_slot)?)
 }
 
@@ -1007,6 +1002,7 @@ fn journal_slot_kind(
         max_rows: s.max_rows,
         genesis: None,
         restriction: None,
+        janitor: reserved,
     ))
 }
 
@@ -1170,8 +1166,74 @@ pub fn slot_link(slot: ServiceSlotHandle) -> Result[SlotLink, types.Failure] {
         max_rows: slot.max_rows,
         genesis: slot.genesis,
         restriction: clone(slot.restriction),
+        janitor: slot.janitor,
         pump: None,
     ))
+}
+
+pub fn slot_is_janitor(link: SlotLink) -> bool {
+    link.janitor
+}
+
+// Opens the janitor's standalone Local urgent link for `place` (§12.11.12).
+// One such link is open at a time; callers pair it with `end_janitor_link`.
+pub fn janitor_local_link(
+    mut s: ServiceHandle,
+    place: String,
+) -> Result[
+    (Client[s3.LinkCall], Inbox[s3.LinkReply], s3.LinkFacts, LinkAuthority),
+    types.Failure,
+] waits {
+    if stream_overlaps(place, s.root) {
+        return Error(Stream(Overlap))
+    }
+    if !string.ends_with(place, "/") {
+        return Error(Foreign)
+    }
+    let (take replies, take inbox) = match s3.link_replies() {
+        Ok(take pair) => take pair,
+        Error(take e) => return Error(Remote(take e)),
+    }
+    let (
+        reply_send,
+        reply_receive,
+    ): (
+        Sender[Result[Client[s3.LinkCall], types.Failure]],
+        Receiver[Result[Client[s3.LinkCall], types.Failure]],
+    ) = channel.new(1)
+    if let Error(
+        _,
+    ) = channel.send(s.control, NewJanitorLink(string.from(place), take replies, take reply_send)) {
+        return Error(Io(Closed))
+    }
+    if let Error(_) = conn.send(s.bell, STREAM_CONTROL_RING) {
+        return Error(Io(Closed))
+    }
+    let calls = match channel.receive(reply_receive) {
+        Ok(Ok(take granted)) => take granted,
+        Ok(Error(take e)) => return Error(take e),
+        Error(_) => return Error(Io(Closed)),
+    }
+    let facts = s3.LinkFacts(
+        endpoint: string.from(s.endpoint),
+        aws_region: string.from(s.aws_region),
+        bucket: string.from(s.bucket),
+        prefix: string.from(place),
+        simulated: s.link.simulated,
+    )
+    Ok((take calls, take inbox, take facts, clone(s.link)))
+}
+
+// Ends the janitor's standalone Local urgent link once its client is dropped.
+pub fn end_janitor_link(mut s: ServiceHandle) waits {
+    let (reply_send, reply_receive): (Sender[()], Receiver[()]) = channel.new(1)
+    if let Error(_) = channel.send(s.control, EndJanitorLink(take reply_send)) {
+        return
+    }
+    if let Error(_) = conn.send(s.bell, STREAM_CONTROL_RING) {
+        return
+    }
+    let _ = channel.receive(reply_receive)
 }
 
 pub fn journal_slot(

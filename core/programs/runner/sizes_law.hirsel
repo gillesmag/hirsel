@@ -171,21 +171,19 @@ fn part_of(parts: List[(String, u64)], name: String) -> u64 {
     n
 }
 
-// G-81 A1, 30434 DESIGN §4: a streamed seat's idle need, its relayed client
-// over the object link included, less the terms the gate excludes, fits the
-// 64 KiB gate. Settings are 30424's: one 1 MiB lane, `group_bytes` 64 KiB,
-// `group_commits` 1, `small_place_limits()`, the 1 MiB resident floor.
-// Excluded: `resident_limit`, the head directory, preparation and walk; the
-// two `group_bytes` entry buffers in `history_workspace` (2 × 65,720 at
-// 64 KiB, 30424 §1); the write room; and the phase grants. Oracle, §4's hand-summed idle table:
-// head buffers and key 10,272, the worker's idle grant, the slot relay
-// 4,384, channels, writer state and follower ≤ 6,999. A streamed
-// worker holds no group buffers and no idle timer channel: it is priced
-// 4 × 65,536 below the standalone worker, and the relay keeps the timer's
-// 4,384-byte grant. The worker's slot pump writes pieces of at most 4,096
-// bytes whatever the slot's room, so the plan prices it within the gate:
-// 256 + 72 + 32 + 8,192 = 8,552. S4's slot pumps are runner grants outside
-// the plan.
+// G-81 A1, 30434 DESIGN §4, Lead G-85 (9424 §6): a streamed seat's idle need,
+// its relayed client over the object link (`relayed_reservation(true)`) included,
+// less the terms the gate excludes, fits the ruled ceiling:
+// ≤ 53,248 B (52 KiB) planner-only, and ≤ 73,728 B (72 KiB) all-in with S4's
+// 21,300 B runner slot-pump budget. Settings are 30424's: one 1 MiB lane,
+// `group_bytes` 64 KiB, `group_commits` 1, `small_place_limits()`, the 1 MiB
+// resident floor. Excluded: `resident_limit`, the head directory, preparation
+// and walk; the two `group_bytes` entry buffers in `history_workspace`
+// (2 × 65,720 at 64 KiB, 30424 §1); the write room; and the phase grants.
+// Oracle, §4's hand-summed idle table: head buffers and key 10,336, the
+// worker's idle grant ≤ 16,736 (12,648 measured), the slot relay 4,384, the
+// worker's slot pump 2,920, `client_lanes == s3.relayed_reservation(true)`
+// (11,830), and channels, writer state and follower ≤ 8,002.
 @test
 fn streamed_seat_idle_need() -> Result[(), String] {
     let mib = 1048576u64
@@ -208,13 +206,25 @@ fn streamed_seat_idle_need() -> Result[(), String] {
         + part_of(parts, "frames_in_flight")
         + part_of(parts, "phase_workspace")
         + 2 * 65720u64
-    if idle - excluded > 65536u64 {
-        fail("L60: a streamed seat's idle need passes the 64 KiB gate")
+    let planner_idle = idle - excluded
+    // 30434 DESIGN §4 S4 runner slot-pump budget outside the Store plan.
+    let runner_pumps = 21300u64
+    if planner_idle > 53248u64 {
+        fail("L60: a streamed seat's planner-only idle need passes the 53,248 B ceiling")
+    }
+    if planner_idle + runner_pumps > 73728u64 {
+        fail("L60: a streamed seat's all-in idle need passes the 73,728 B ceiling")
+    }
+    if part_of(parts, "client_lanes") != option.unwrap(s3.relayed_reservation(true)) {
+        fail("L60: a streamed seat's client_lanes does not match s3.relayed_reservation(true)")
+    }
+    if part_of(parts, "journal_worker") > 16736u64 {
+        fail("L60: a streamed worker's idle grant exceeds 16,736 B")
     }
     if part_of(parts, "slot_relay") != 4384u64 {
         fail("L60: a streamed worker passes its idle budget or drops the relay")
     }
-    if part_of(parts, "slot_pump") != 8552u64 {
+    if part_of(parts, "slot_pump") != 2920u64 {
         fail("L60: a streamed worker's slot pump is unpriced or scales with the slot")
     }
     let standalone = plan_parts(Bucket(Lanes(lanes)), o)

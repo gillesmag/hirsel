@@ -645,7 +645,11 @@ pub fn open_group_store(
     match open_selected_for(take target, opening, tasks, clock, random, true) {
         Ok((take db, _)) => Ok(take db),
         Error(
-            BucketOpen(store.Refusal(error: NotCurrent(version), authority: take authority), op_ms),
+            BucketOpen(
+                store.Refusal(error: NotCurrent(version), authority: take authority),
+                op_ms,
+                take slot_guard,
+            ),
         ) => {
             let mut returned = take authority
             let read = match store.selected_follower_plan(mut returned, opening) {
@@ -666,9 +670,10 @@ pub fn open_group_store(
                 },
                 Error(_) => list.new(),
             }
+            let _ = take slot_guard
             Error((PlaceCurrent(version, take read), NotCurrent(version)))
         },
-        Error(BucketOpen(store.Refusal(error: take problem, ..), _)) => {
+        Error(BucketOpen(store.Refusal(error: take problem, ..), _, _)) => {
             Error((refused_open_reply(problem), take problem))
         },
         Error(Start(Open(Store(take problem)))) => {

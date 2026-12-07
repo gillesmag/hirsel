@@ -96,6 +96,7 @@ fn stream_slot_report(
             }
             if s.slots[slot].asked == settle_id {
                 s.slots[slot].asked = 0
+                stream_set_link_urgent(mut s, slot, false)
             }
             if !stream_report_matches(s, slot, store, epoch) {
                 return Ok(true)
@@ -182,6 +183,7 @@ fn stream_slot_report(
                 None => has_unsettled,
             }
             stream_answer(mut s, slot, SlotFenced(old_epoch, ok_through, missing))
+            stream_end_slot_link(mut s, slot)
             if !stream_is_latched(s.lane) {
                 match stream_reg_write(
                     mut s.lane,
@@ -256,6 +258,8 @@ fn stream_slot_report(
 
 fn stream_detach_place(mut s: StreamService, slot: u64, store: types.StoreKey, epoch: u64) {
     stream_retire_slot_settles(mut s, slot)
+    s.slots[slot].asked = 0
+    stream_set_link_urgent(mut s, slot, false)
     s.slots[slot].place = None
     s.slots[slot].unsent = None
     stream_clear_place_tracking(mut s, store, epoch)
@@ -426,6 +430,7 @@ fn stream_process_reg(mut s: StreamService, deadline: u64) -> Result[(), types.F
     if stream_is_latched(s.lane) {
         return Ok(())
     }
+    stream_sync_links(mut s)
     stream_reap_closed_slots(mut s)
     if s.lane.reg.inc != s.lane.inc
         || !types.same(
@@ -539,6 +544,7 @@ fn stream_process_reg(mut s: StreamService, deadline: u64) -> Result[(), types.F
                     mut s.active_settles,
                     ActiveSettle(id: sid_num, slot: slot_i, store, epoch, tokens: take tokens),
                 )
+                stream_set_link_urgent(mut s, slot_i, true)
                 let through_seq = if s.lane.seq > 1 {
                     s.lane.seq - 1
                 } else {
@@ -715,6 +721,7 @@ fn stream_service_poll(mut s: StreamService) -> Result[(), types.Failure] waits 
     if stream_is_latched(s.lane) {
         return Ok(())
     }
+    stream_sync_links(mut s)
     stream_reap_closed_slots(mut s)
     let now = host.mono_ns(s.clock)
     if let Some(_) = s.timer {
@@ -824,6 +831,8 @@ fn stream_service_latched(mut s: StreamService, cause: status.StreamLatch) waits
     // §12.11.16 "Entry": a latched incarnation serves no wake.
     list.clear(mut s.parked)
     for i in 0u64 .. list.len(s.slots) {
+        s.slots[i].asked = 0
+        stream_set_link_urgent(mut s, i, false)
         stream_answer(mut s, i, SlotLatched(cause))
     }
 }

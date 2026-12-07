@@ -696,13 +696,11 @@ fn fleet_closing_attempts(
     supplied.head_poll_ms = Some(500)
     supplied.claim_ms = Some(3500)
     supplied.create = Some(false)
-    let opening = writer_opening(Bucket(Lanes(bucket_law_lanes(0))), 2147483648, supplied)
+    let opening = writer_opening(Bucket(Relayed(false)), 2147483648, supplied)
     stream_service_marker(sim, tasks, "before-refusal")?
-    let denied = stream_service_client(sim, tasks, 234, "pX/", "us-east-1")?
     match janitor_close_fleet(
         tasks,
         mut service,
-        object_authority(take denied, "bucket", JANITOR_OP_MS),
         sim.time,
         r,
         opening,
@@ -714,11 +712,9 @@ fn fleet_closing_attempts(
         _ => fail("NoLivePredecessor authorized the live orphan's Closing"),
     }
     stream_service_marker(sim, tasks, "after-refusal")?
-    let admitted = stream_service_client(sim, tasks, 235, "pX/", "us-east-1")?
     let closed = janitor_close_fleet(
         tasks,
         mut service,
-        object_authority(take admitted, "bucket", JANITOR_OP_MS),
         sim.time,
         r,
         opening,

@@ -38,6 +38,7 @@ pub type CapacityRep: shareable + cross =
     | Register(Capacity)
     | OpeningShare(Capacity)
     | Workspace(Capacity)
+    | Lanes(Capacity)
 
 pub type Failure: shareable + cross =
     Held

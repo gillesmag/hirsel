@@ -385,14 +385,14 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send, A: send](
     take ended
 }
 
-type BackingOpenError = Start(StartError) | BucketOpen(store.Refusal, u64)
+type BackingOpenError = Start(StartError) | BucketOpen(store.Refusal, u64, Option[BackingGuard])
 
 fn backing_start_error(take failure: BackingOpenError) -> StartError {
     match take failure {
         Start(Open(Store(Full(Allocation(cap))))) => hosting_shortage(cap),
-        BucketOpen(store.Refusal(error: Full(Allocation(cap)), ..), _) => hosting_shortage(cap),
+        BucketOpen(store.Refusal(error: Full(Allocation(cap)), ..), _, _) => hosting_shortage(cap),
         Start(take problem) => take problem,
-        BucketOpen(store.Refusal(error: take problem, ..), _) => Open(Store(take problem)),
+        BucketOpen(store.Refusal(error: take problem, ..), _, _) => Open(Store(take problem)),
     }
 }
 
@@ -598,7 +598,11 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
     ) = match open_selected_for(take selected_backing, opening, tasks, clock, random, fields.wake) {
         Ok(take opened) => take opened,
         Error(
-            BucketOpen(store.Refusal(error: NotCurrent(version), authority: take authority), op_ms),
+            BucketOpen(
+                store.Refusal(error: NotCurrent(version), authority: take authority),
+                op_ms,
+                take slot_guard,
+            ),
         ) => {
             let _ = take registration
             let mut returned = take authority
@@ -606,12 +610,13 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
                 Some(take fixed) => take fixed,
                 None => match store.selected_follower_plan(mut returned, opening) {
                     Ok(take selected) => take selected,
-                    Error(
-                        _,
-                    ) => return Error(Open(NotCurrent(Active(version, list.new(), list.new())))),
+                    Error(_) => {
+                        let _ = take slot_guard
+                        return Error(Open(NotCurrent(Active(version, list.new(), list.new()))))
+                    },
                 },
             }
-            return Error(Open(bucket_not_current(
+            let reported = bucket_not_current(
                 take returned,
                 plan,
                 tasks,
@@ -620,10 +625,12 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
                 version,
                 fields.witness,
                 op_ms,
-            )))
+            )
+            let _ = take slot_guard
+            return Error(Open(take reported))
         },
         Error(
-            BucketOpen(store.Refusal(error: NotFound, ..), _),
+            BucketOpen(store.Refusal(error: NotFound, ..), _, _),
         ) if opening.activation != None => return Error(Open(NotCurrent(Empty))),
         Error(take problem) => return Error(backing_start_error(take problem)),
     }

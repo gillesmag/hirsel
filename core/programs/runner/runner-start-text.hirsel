@@ -77,6 +77,10 @@ fn push_store_error(mut line: String, problem: store.Error) {
             string.push(mut line, "the Place's host could not lend a phase its workspace: ");
             push_capacity(mut line, cap)
         },
+        Full(Lanes(cap)) => {
+            string.push(mut line, "the host stream's lane pool is full: ");
+            push_capacity(mut line, cap)
+        },
         Full(Cache(cap)) => {
             string.push(mut line, "the store's cache partition is full: ");
             push_capacity(mut line, cap)
@@ -505,6 +509,7 @@ fn store_capacity(cause: store.StoreCapacity) -> Capacity {
         Register(c) => c,
         OpeningShare(c) => c,
         Workspace(c) => c,
+        Lanes(c) => c,
     }
 }
 

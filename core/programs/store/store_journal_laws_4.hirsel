@@ -796,9 +796,10 @@ fn stage_refusal_kind(problem: Error) -> u64 {
             Register(_) => 13,
             OpeningShare(_) => 14,
             Workspace(_) => 15,
+            Lanes(_) => 16,
         },
-        Corrupt(_) => 16,
-        _ => 17,
+        Corrupt(_) => 17,
+        _ => 18,
     }
 }
 
@@ -806,7 +807,7 @@ fn refuse_stream_drafts(mut db: Db, d: Dir) -> Result[(), Error] waits {
     let cap = Capacity(requested: 1, available: 0)
     let errors: Inline[
         Error,
-        17,
+        18,
     ] = [
         Limit(Key),
         Limit(Value),
@@ -824,9 +825,10 @@ fn refuse_stream_drafts(mut db: Db, d: Dir) -> Result[(), Error] waits {
         Full(Register(cap)),
         Full(OpeningShare(cap)),
         Full(Workspace(cap)),
+        Full(Lanes(cap)),
         Corrupt(Fault(file: "streams", offset: 0, why: Malformed)),
     ]
-    for i in 0u64 .. 17 {
+    for i in 0u64 .. 18 {
         let mut name = law_stream_name(b"staged refusal", keyed_time(db))
         name.id.n = i
         let request = digest_for("discard or publish atomically")

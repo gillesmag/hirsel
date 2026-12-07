@@ -588,10 +588,16 @@ fn history_open_register(
     let authority = failure_result_from_rep(history.history_config_bytes(config))?
     let mut unattached: Option[host_stream.SlotLink] = None
     let choice = funded_bucket_choice(options)
+    let claim_ms = if choice.claim_ms == 0 {
+        op_ms
+    } else {
+        choice.claim_ms
+    }
+    let deadline = s3.deadline_after_ms(read_source.client, claim_ms)
     let (
         holder,
         take selected,
-    ) = history_open_select(mut read_source, r, choice, 1, mut workspace, op_ms, false)?
+    ) = history_open_select(mut read_source, r, choice, 1, mut workspace, deadline, false)?
     let capture = match take selected {
         Some((take current, _, _)) => Some(take current),
         None => None,
@@ -629,24 +635,30 @@ fn history_open_register(
     Ok((take register, take replay))
 }
 
+fn stream_pin_claim_lane(mut client: s3.Client, deadline: u64) -> Result[bool, Error] waits {
+    if !s3.linked(client) {
+        return Ok(false)
+    }
+    match s3.pin_lane(mut client, deadline) {
+        Ok(()) => Ok(true),
+        Error(Retriable(Lanes)) => Error(Full(Lanes(Capacity(requested: 1, available: 0)))),
+        Error(take problem) => Error(Remote(take problem)),
+    }
+}
+
 fn history_open_select(
     mut read_source: history.ObjectPackRead,
     r: Random,
     options: BucketChoice,
     authority_kind: u8,
     mut workspace: history.HistoryBuffers,
-    op_ms: u64,
+    deadline: u64,
     has_slot: bool,
 ) -> Result[
     (types.StoreKey, Option[(history.HistoryCapture, Option[format.Attach], s3.ETag)]),
     Error,
 ] waits {
-    let claim_ms = if options.claim_ms == 0 {
-        op_ms
-    } else {
-        options.claim_ms
-    }
-    read_source.deadline = s3.deadline_after_ms(read_source.client, claim_ms)
+    read_source.deadline = deadline
     let observed = failure_result_from_rep(history.history_fetch_serving_head(
         mut read_source.client,
         mut workspace.witness,
@@ -780,12 +792,79 @@ fn history_open_with[T](
         pager.JournalReplay,
     ) -> Result[T, Error],
 ) -> Result[(history.HistoryRegister, pager.JournalReplay, T, Bytes), Error] waits {
+    let mut lane_pinned = false
+    let outcome = history_open_body(
+        mut opening,
+        c,
+        r,
+        options,
+        requested_levels,
+        authority_kind,
+        take genesis_authority,
+        mut workspace,
+        op_ms,
+        mut link,
+        mut lane_pinned,
+        fund,
+        prepare_writer,
+    )
+    if lane_pinned {
+        if let Some(mut read_source) = opening {
+            s3.unpin_lane(mut read_source.client)
+        }
+    }
+    take outcome
+}
+
+fn history_open_body[T](
+    mut opening: Option[history.ObjectPackRead],
+    c: Clock,
+    r: Random,
+    options: BucketChoice,
+    requested_levels: List[String],
+    authority_kind: u8,
+    take genesis_authority: Bytes,
+    mut workspace: history.HistoryBuffers,
+    op_ms: u64,
+    mut link: Option[host_stream.SlotLink],
+    mut lane_pinned: bool,
+    fund: scoped fn(types.LimitsRep) -> Result[OpenPlan, Error],
+    prepare_writer: scoped fn(
+        StoreId,
+        u64,
+        bool,
+        s3.Client,
+        pager.JournalReplay,
+    ) -> Result[T, Error],
+) -> Result[(history.HistoryRegister, pager.JournalReplay, T, Bytes), Error] waits {
     let has_slot = option.is_some(link)
+    let is_janitor = match link {
+        Some(attaching) => host_stream.slot_is_janitor(attaching),
+        None => false,
+    }
     // §12.11.16 step 1: a park wake's lease precedes the open's one head GET.
     let mut leased: Option[s3.ETag] = None
     if let Some(mut attaching) = link {
         if let Some(read_source) = opening {
             leased = park_wake_lease(read_source.client, mut attaching, options)?
+        }
+    }
+    let claim_ms = if options.claim_ms == 0 {
+        op_ms
+    } else {
+        options.claim_ms
+    }
+    let deadline = match opening {
+        Some(read_source) => s3.deadline_after_ms(read_source.client, claim_ms),
+        None => fail("object open requires a reader"),
+    }
+    // §12.11.5: an ordinary relayed claim pins one lane inside `o.claim_ms`
+    // before any write (and before its first read, so a full pool refuses
+    // `Full(Lanes)` instead of waiting past `o.claim_ms`). The janitor's link
+    // is marked urgent and uses the pool's reserve lanes without pinning.
+    if has_slot && !is_janitor && option.is_none(leased) {
+        if let Some(mut read_source) = opening {
+            lane_pinned = stream_pin_claim_lane(mut read_source.client, deadline)?
         }
     }
     let (holder, take selected) = match opening {
@@ -797,7 +876,7 @@ fn history_open_with[T](
             options,
             authority_kind,
             mut workspace,
-            op_ms,
+            deadline,
             has_slot,
         )?,
         None => fail("object open requires a reader"),
@@ -820,6 +899,13 @@ fn history_open_with[T](
                         )?
                         if let Some(take done) = take woken {
                             return Ok(take done)
+                        }
+                        // Park wake fell back to a claim: pin before proceeding.
+                        if !is_janitor && !lane_pinned {
+                            lane_pinned = stream_pin_claim_lane(
+                                mut read_source.client,
+                                read_source.deadline,
+                            )?
                         }
                     }
                 }

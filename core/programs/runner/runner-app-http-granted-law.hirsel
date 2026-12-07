@@ -1503,3 +1503,293 @@ fn app_http_place_idle_stop_with_full_head_inbox(c: Clock, tasks: Tasks) -> Resu
     }
     Ok(())
 }
+
+// S5 owed law (Lead G-85): the workspace relay runs on its 4,096 B grant,
+// parks cleanly at `channel.send` when the place's lifecycle inbox is full,
+// delivers `Widen` and `Released` once room clears, and on a closed lifecycle
+// inbox drops the parked `Widen` reply sender instead of hanging the head.
+@test
+fn workspace_relay_send_point(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let bound = std.clock.deadline_after_ms(host.mono_ns(c), 10000u64)
+    let (
+        ask_to,
+        asks,
+    ): (Sender[store.WorkspaceAsk], Receiver[store.WorkspaceAsk]) = channel.new(1u64)
+    let (to, inbox): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(1u64)
+    // Fill `to` so the relay parks at its send point.
+    result.unwrap(channel.send(to, HeadIdle(false)))
+    let relay = WorkspaceRelay(asks: take asks, to: take to)
+    let running = result
+        .unwrap(task.try_spawn(tasks, bytes WORKSPACE_RELAY_BYTES, take relay, relay_workspace))
+    let (
+        ans_to,
+        ans_rx,
+    ): (Sender[Result[(), Capacity]], Receiver[Result[(), Capacity]]) = channel.new(1u64)
+    result.unwrap(channel.send(ask_to, Widen(4096u64, take ans_to)))
+    // Release the filler so the parked send completes.
+    let Ok(HeadIdle(false)) = channel.receive_until(inbox, At(c, bound)) else {
+        fail("workspace relay: filler event missing")
+    }
+    let Ok(
+        WorkspaceAsked(Widen(4096u64, take reply_to)),
+    ) = channel.receive_until(inbox, At(c, bound)) else {
+        fail("workspace relay: parked Widen did not arrive")
+    }
+    result.unwrap(channel.send(reply_to, Ok(())))
+    let Ok(Ok(())) = channel.receive_until(ans_rx, At(c, bound)) else {
+        fail("workspace relay: Widen answer did not reach caller")
+    }
+    result.unwrap(channel.send(ask_to, Released(4096u64)))
+    let Ok(WorkspaceAsked(Released(4096u64))) = channel.receive_until(inbox, At(c, bound)) else {
+        fail("workspace relay: Released did not arrive")
+    }
+    let _ = take ask_to
+    let Ok(()) = task.join(take running) else {
+        fail("workspace relay: task failed on 4,096 B grant")
+    }
+    // Second phase: `to` closes while the relay is parked at its send point.
+    let (
+        ask_to2,
+        asks2,
+    ): (Sender[store.WorkspaceAsk], Receiver[store.WorkspaceAsk]) = channel.new(1u64)
+    let (to2, inbox2): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(1u64)
+    result.unwrap(channel.send(to2, HeadIdle(false)))
+    let relay2 = WorkspaceRelay(asks: take asks2, to: take to2)
+    let running2 = result
+        .unwrap(task.try_spawn(tasks, bytes WORKSPACE_RELAY_BYTES, take relay2, relay_workspace))
+    let (
+        ans_to2,
+        ans_rx2,
+    ): (Sender[Result[(), Capacity]], Receiver[Result[(), Capacity]]) = channel.new(1u64)
+    result.unwrap(channel.send(ask_to2, Widen(4096u64, take ans_to2)))
+    // Send a second ask so we know the relay has dequeued the first and parked on `to2`.
+    result.unwrap(channel.send(ask_to2, Released(4096u64)))
+    let _ = take inbox2
+    let Error(Closed) = channel.receive_until(ans_rx2, At(c, bound)) else {
+        fail("workspace relay: closing lifecycle inbox did not wake parked Widen caller")
+    }
+    let _ = take ask_to2
+    let Ok(()) = task.join(take running2) else {
+        fail("workspace relay: task did not exit cleanly when lifecycle inbox closed")
+    }
+    Ok(())
+}
+
+// S5 owed law (Lead G-85): `serve_place_loop`'s `WorkspaceAsked` arm widens its
+// head task when the place holds spare room, refuses `Capacity` without ending
+// when the ask exceeds its room, and refunds on `task.give_back` so a second
+// widen of the same size succeeds.
+type WidenHeadRun: send {
+    to: Sender[LifeEvent],
+    clock: Clock,
+    done: Sender[Result[(), String]]
+}
+
+fn widen_head_try_alloc(n: u64) -> Result[(), Capacity] {
+    let mut buf: Bytes = list.new()
+    list.try_reserve(mut buf, n)
+}
+
+fn widen_head_task(take job: WidenHeadRun) -> () waits {
+    let WidenHeadRun(to: take to, clock: c, done: take done) = take job
+    let bound = std.clock.deadline_after_ms(host.mono_ns(c), 10000u64)
+    let phase = 65536u64
+    let probe = 49152u64
+    // Before widening, the 16,384 B head task cannot reserve 49,152 B.
+    if let Ok(()) = widen_head_try_alloc(probe) {
+        let _ = channel.try_send(done, Error("widen law: head allocated before widen"))
+        let _ = channel.try_send(to, HeadEnded(Ok(None)))
+        return ()
+    }
+    // 1. Ask for `phase` (65,536 B): fits the place loop's spare room.
+    let (
+        a1_to,
+        a1_rx,
+    ): (Sender[Result[(), Capacity]], Receiver[Result[(), Capacity]]) = channel.new(1u64)
+    if let Error(_) = channel.send(to, WorkspaceAsked(Widen(phase, take a1_to))) {
+        let _ = channel.try_send(done, Error("widen law: could not send first Widen"))
+        return ()
+    }
+    let Ok(Ok(())) = channel.receive_until(a1_rx, At(c, bound)) else {
+        let _ = channel.try_send(done, Error("widen law: first Widen refused"))
+        let _ = channel.try_send(to, HeadEnded(Ok(None)))
+        return ()
+    }
+    if let Error(_) = widen_head_try_alloc(probe) {
+        let _ = channel.try_send(done, Error("widen law: head could not use widened room"))
+        let _ = channel.try_send(to, HeadEnded(Ok(None)))
+        return ()
+    }
+    if let Error(_) = task.give_back(bytes phase) {
+        let _ = channel.try_send(done, Error("widen law: give_back failed after drop"))
+        let _ = channel.try_send(to, HeadEnded(Ok(None)))
+        return ()
+    }
+    let _ = channel.send(to, WorkspaceAsked(Released(phase)))
+    // 2. Ask for more than the place loop owns: refused `Capacity`, loop stays live.
+    let (
+        a2_to,
+        a2_rx,
+    ): (Sender[Result[(), Capacity]], Receiver[Result[(), Capacity]]) = channel.new(1u64)
+    if let Error(_) = channel.send(to, WorkspaceAsked(Widen(1048576u64, take a2_to))) {
+        let _ = channel.try_send(done, Error("widen law: could not send oversized Widen"))
+        return ()
+    }
+    let Ok(Error(Capacity(..))) = channel.receive_until(a2_rx, At(c, bound)) else {
+        let _ = channel.try_send(done, Error("widen law: oversized Widen was not refused Capacity"))
+        let _ = channel.try_send(to, HeadEnded(Ok(None)))
+        return ()
+    }
+    // 3. Ask for `phase` again after give_back: succeeds and is usable.
+    let (
+        a3_to,
+        a3_rx,
+    ): (Sender[Result[(), Capacity]], Receiver[Result[(), Capacity]]) = channel.new(1u64)
+    if let Error(_) = channel.send(to, WorkspaceAsked(Widen(phase, take a3_to))) {
+        let _ = channel.try_send(done, Error("widen law: could not send second Widen"))
+        return ()
+    }
+    let Ok(Ok(())) = channel.receive_until(a3_rx, At(c, bound)) else {
+        let _ = channel.try_send(done, Error("widen law: second Widen after give_back refused"))
+        let _ = channel.try_send(to, HeadEnded(Ok(None)))
+        return ()
+    }
+    if let Error(_) = widen_head_try_alloc(probe) {
+        let _ = channel.try_send(done, Error("widen law: head could not use second widened room"))
+        let _ = channel.try_send(to, HeadEnded(Ok(None)))
+        return ()
+    }
+    let _ = task.give_back(bytes phase)
+    let _ = channel.try_send(done, Ok(()))
+    let _ = channel.send(to, HeadEnded(Ok(None)))
+}
+
+type PlaceWidenRun: send {
+    clock: Clock,
+    tasks: Tasks,
+    head_done: Sender[Result[(), String]],
+    place_done: Sender[bool]
+}
+
+fn place_widen_run(take run: PlaceWidenRun) -> () waits {
+    let PlaceWidenRun(
+        clock: c,
+        tasks: tasks,
+        head_done: take head_done,
+        place_done: take place_done,
+    ) = take run
+    let (to, inbox): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(8u64)
+    let (head_to, _head_held): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
+    let (serve_to, _serve_held): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(4u64)
+    let status = result.unwrap(status_root())
+    let current = copy_status(latest.read(status))
+    let initial: Option[DrainWindow] = None
+    let CutActivity(root: take cut, ..) = result.unwrap(cut_activity())
+    let head_job = WidenHeadRun(to: channel.sender(to), clock: c, done: take head_done)
+    let heading = task.spawn(tasks, bytes 16384u64, take head_job, widen_head_task)
+    let (
+        hint_to,
+        hint_held,
+    ): (
+        Sender[(Sender[Bytes], u64, bool)],
+        Receiver[(Sender[Bytes], u64, bool)],
+    ) = channel.new(1u64)
+    let (
+        front_to,
+        front_held,
+    ): (Sender[Box[PlaceFront]], Receiver[Box[PlaceFront]]) = channel.new(1u64)
+    let seed = PlaceLoopSeed(
+        report_wake: false,
+        front_generation: 1u64,
+        wire_config: wire_defaults(65536u64, std.http_origin.native_origin()),
+        limit: 1u64,
+        listen: Attached,
+        net: None,
+        tasks: tasks,
+        clock: c,
+        telemetry: None,
+        stop_config: Stop(lag_ms: 0u64, grace_ms: 200u64),
+        idle: None,
+        status: take status,
+        watch: None,
+        observer: None,
+        current: take current,
+        to: take to,
+        inbox: take inbox,
+        head_to: take head_to,
+        connected: None,
+        routes_to_readers: false,
+        hosting: None,
+        orders: place_order(),
+        hint_to: take hint_to,
+        front_to: take front_to,
+        serve_to: take serve_to,
+        drain: latest.new(arc.new(initial)),
+        app_sockets: 0u64,
+        app_drain_ms: 0u64,
+        sockets_max: 1u64,
+        app_stop: None,
+        shared_routes: None,
+        cut: take cut,
+        heading: Some(take heading),
+        probe: None,
+    )
+    let on_ready = scoped fn(_frame: u64) {}
+    let start_serving = scoped fn(
+        take _listener: PlaceFront,
+        take _pub_to: PublisherPost,
+        take _app_front: Option[http_front.Front],
+        take _target: String,
+        take _digest: Bytes,
+        _replace_front: bool,
+        _measure_charge: bool,
+    ) -> Task[()] {
+        fail("place widen law never publishes a front")
+    }
+    let start_staging = scoped fn(take _asked: Box[StageRequest]) -> Option[Task[()]] {
+        None
+    }
+    let ended = serve_place_loop(take seed, on_ready, start_serving, start_staging)
+    let _ = (take hint_held, take front_held)
+    let _ = channel.try_send(
+        place_done,
+        match ended {
+            Ok(Unstarted) => true,
+            _ => false
+        },
+    )
+}
+
+@test
+fn place_loop_workspace_widen(c: Clock, tasks: Tasks) -> Result[(), String] waits {
+    let bound = std.clock.deadline_after_ms(host.mono_ns(c), 10000u64)
+    let (
+        head_to,
+        head_rx,
+    ): (Sender[Result[(), String]], Receiver[Result[(), String]]) = channel.new(1u64)
+    let (place_to, place_rx): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+    let run = PlaceWidenRun(
+        clock: c,
+        tasks: tasks,
+        head_done: take head_to,
+        place_done: take place_to,
+    )
+    // Tight 262,144 B grant: fits the place loop + one 65,536 B widen,
+    // rejects a 1,048,576 B widen, and admits a second 65,536 B widen only
+    // after `task.give_back` refunds the first.
+    let place = task.spawn(tasks, bytes 262144u64, take run, place_widen_run)
+    let head_result = match channel.receive_until(head_rx, At(c, bound)) {
+        Ok(take outcome) => take outcome,
+        _ => Error("widen law: head timed out"),
+    }
+    let place_ok = match channel.receive_until(place_rx, At(c, bound)) {
+        Ok(ok) => ok,
+        _ => false,
+    }
+    let _ = task.cancel_join(take place)
+    head_result?
+    if !place_ok {
+        fail("widen law: place loop did not end cleanly")
+    }
+    Ok(())
+}

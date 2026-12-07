@@ -15,11 +15,6 @@ type Host {
     tasks: Tasks,
     clock: Clock,
     random: Random,
-    net: Net,
-    home: s3.Bucket,
-    credential: Credential,
-    lanes: s3.LaneConfig,
-    op_ms: u64,
     share: u64,
     slot_budget: u64,
     input: ReadHalf,
@@ -80,10 +75,6 @@ fn client(
         s3.start(n, tasks, take bucket, take keys, renewal, System, c, r, lanes, deadline)
             ?=> |problem| Remote(take problem),
     )
-}
-
-fn place_client(h: Host, prefix: String) -> Result[s3.Client, store.Error] waits {
-    client(h.tasks, h.clock, h.random, h.net, h.home, prefix, h.credential, h.lanes, h.op_ms)
 }
 
 fn ask(
@@ -161,43 +152,22 @@ fn cleanup(mut h: Host) -> Result[(), ()] waits {
             return Error(())
         }
         if let Some((take group, number, take attempt, take predecessor)) = take authorization {
-            match place_client(h, prefix) {
-                Error(e) => {
-                    cli_support.bucket_failed(mut h.failures, cli_support.bucket_class(e), number)
-                },
-                Ok(take object) => {
-                    let authority = store.object_authority(
-                        take object,
-                        store.janitor_ask_level(observed),
-                        h.op_ms,
-                    )
-                    let mut settings = store.default_settings()
-                    settings.create = Some(false)
-                    let opening = store.writer_opening(
-                        StreamedBucket(Lanes(h.lanes)),
-                        h.share,
-                        settings,
-                    )
-                    if let Error(
-                        e,
-                    ) = store.janitor_close_fleet(
-                        h.tasks,
-                        mut h.service,
-                        take authority,
-                        h.clock,
-                        h.random,
-                        opening,
-                        take attempt,
-                        observed,
-                        take predecessor,
-                    ) {
-                        cli_support.bucket_failed(
-                            mut h.failures,
-                            cli_support.bucket_class(e),
-                            number,
-                        )
-                    }
-                },
+            let mut settings = store.default_settings()
+            settings.create = Some(false)
+            let opening = store.writer_opening(StreamedBucket(Relayed(false)), h.share, settings)
+            if let Error(
+                e,
+            ) = store.janitor_close_fleet(
+                h.tasks,
+                mut h.service,
+                h.clock,
+                h.random,
+                opening,
+                take attempt,
+                observed,
+                take predecessor,
+            ) {
+                cli_support.bucket_failed(mut h.failures, cli_support.bucket_class(e), number)
             }
             let Done = ask(mut h, Closed(take group, number))? else {
                 return Error(())
@@ -217,14 +187,14 @@ fn give(
     let Some(take streams) = (h.transfer)(transfer) else {
         return Error("missing journal descriptors")
     }
-    let mut object = match place_client(h, prefix) {
-        Ok(take object) => take object,
-        Error(e) => {
-            cli_support.bucket_failed(mut h.failures, cli_support.bucket_class(e), number)
-            return Error("cannot open assigned prefix")
-        },
-    }
-    let observed = match store.observe_stream_head(mut object, None, h.op_ms) {
+    let observed = match store.journal_observe_head(
+        h.tasks,
+        mut h.service,
+        h.clock,
+        h.random,
+        string.from(prefix),
+        None,
+    ) {
         Ok(take seen) => take seen,
         Error(e) => {
             cli_support.bucket_failed(mut h.failures, cli_support.bucket_class(e), number)
@@ -437,11 +407,6 @@ pub fn serve(
         tasks,
         clock: c,
         random: r,
-        net: endpoint_net,
-        home: take home,
-        credential: take credential,
-        lanes,
-        op_ms,
         share,
         slot_budget,
         input: take input,

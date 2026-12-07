@@ -55,7 +55,8 @@ pub fn object_writer_entry_room(group: u64) -> u64 {
 // over its non-phase paths (frames queued behind an in-flight or stalled
 // batch, settle, direct service, fence, stall poll). It holds no group
 // buffers (§12.11.12); the head lends it the LIST page for each reclaim pass.
-pub const ATTACHED_WORKER_GRANT: u64 = 16384
+// `charge.task(bytes[Result[(), types.Failure]], 12288)` = 288 + 72 + 12288 = 12,648 B.
+pub const ATTACHED_WORKER_GRANT: u64 = 12288
 
 // §12.11.12: the charge of the slot pump an attached worker starts from its
 // own grant, beside the grant itself.

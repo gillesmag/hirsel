@@ -1059,7 +1059,7 @@ fn stream_workspace_head(take job: WorkspaceHead) -> Result[(), Error] waits {
         durable(mut db, more)?
     }
     // Each cut lent the worker a LIST page for its reclaim pass; an idle
-    // worker runs the pass within its 16,384-byte idle grant and the page.
+    // worker runs the pass within its 16,376-byte idle grant (16,736 B charged) and the page.
     std.clock.sleep_ns(clock, 4 * UNHOLD_OP_MS * 1000000)
     for owed in attention(db)?.owed {
         if let Reclaim = owed.duty {
@@ -1164,4 +1164,807 @@ fn stream_workspace_run(
         fail("L28: no cut asked its host for room")
     }
     closed
+}
+
+// ---- 30434 §7 S2b lane-pool laws (oracle: s3.sim request history) ----
+
+fn stream_pool_service(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    max_slots: u32,
+    pool_lanes: u64,
+    pool_reserve: u64,
+    op_ms: u64,
+    hold_ms: u64,
+    idle_poll_ms: u64,
+) -> Result[JournalService, Error] waits {
+    let mut limits = stream_limits()
+    limits.max_slots = Some(max_slots)
+    limits.hold_ms = Some(hold_ms)
+    limits.idle_poll_ms = Some(idle_poll_ms)
+    let plan = StreamPlan(
+        sid: stream_law_sid(),
+        prefix: string.from(STREAM_SERVICE_ROOT),
+        batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)),
+        stream: take limits,
+        pool: StreamPool(lanes: Some(pool_lanes), reserve: Some(pool_reserve)),
+    )
+    let client = stream_service_client(s, tasks, 81, "", "us-east-1")?
+    let authority = object_authority(take client, "bucket", op_ms)
+    let pool_client = df_client_host(s.endpoint, s.time, tasks, "s3.test", 82, "", pool_lanes)?
+    let pool_auth = object_authority(take pool_client, "bucket", op_ms)
+    Ok(
+        journal_service(
+            tasks,
+            take authority,
+            take pool_auth,
+            plan,
+            stream_service_bytes(plan, op_ms)?,
+            s.time,
+            r,
+        )
+            ?=> |Refusal(error: take problem, ..)| take problem,
+    )
+}
+
+fn stream_pool_make_place(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    seed: u64,
+    prefix: String,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    let client = stream_service_client(s, tasks, seed, prefix, "us-east-1")?
+    let mut made = open_authority_funded(
+        tasks,
+        object_authority(take client, "bucket", op_ms),
+        s.time,
+        r,
+        stream_unhold_options(true),
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
+    let _ = bucket_law_rows_table(mut made)?
+    close(take made)
+}
+
+fn stream_pool_relayed_slot(
+    tasks: Tasks,
+    clock: Clock,
+    r: Random,
+    mut service: JournalService,
+    place: String,
+) -> Result[(JournalSlot, s3.Client), Error] waits {
+    let slot = journal_slot(mut service, place)?
+    let (
+        take calls,
+        take replies,
+    ) = failure_result_from_rep(host_stream.slot_local_link(slot.inner))?
+    let facts = host_stream.slot_facts(slot.inner)
+    let client = match s3.relayed(tasks, clock, r, s3.Local(take calls, take replies), take facts) {
+        Ok(take made) => take made,
+        Error(take e) => return Error(Remote(take e)),
+    }
+    Ok((take slot, take client))
+}
+
+fn stream_pool_pin_slot(
+    tasks: Tasks,
+    clock: Clock,
+    r: Random,
+    mut service: JournalService,
+    place: String,
+    wait_ms: u64,
+) -> Result[(JournalSlot, s3.Client), Error] waits {
+    let (take slot, take client0) = stream_pool_relayed_slot(tasks, clock, r, mut service, place)?
+    let mut client = take client0
+    let due = s3.deadline_after_ms(client, wait_ms)
+    match s3.pin_lane(mut client, due) {
+        Ok(()) => Ok((take slot, take client)),
+        Error(take e) => Error(Remote(take e)),
+    }
+}
+
+// 30434 §7 DST case 1 (S2b): with every ordinary lane pinned (K = 3, R = 1,
+// both ordinary lanes pinned), a claim returns `Full(Lanes)` within `claim_ms`
+// and leaves `reg` and `head` untouched; a commit on an attached Place is
+// acked; a service-asked settle on that Place completes on the reserve lane
+// via `link_urgent`; and the janitor's head observation and close both
+// complete on the reserve lane. Red on main (no pin, no `Full(Lanes)`, no
+// `link_urgent` on settle).
+@test
+fn bucket_stream_pool_full_claim_and_urgent_settle(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let reg = stream_service_key(string.from("reg"))
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(304831))
+    let outcome = pool_full_claim_settle_run(s, tasks, r)
+    let report = s3.bucket.finish(take s)
+    outcome?
+    let mut in_claim = false
+    for q in report.requests {
+        if q.key == "pool-full-claim-start" {
+            in_claim = true
+        } else if q.key == "pool-full-claim-end" {
+            in_claim = false
+        } else if in_claim && q.method == "PUT" && (q.key == reg || q.key == "p2/head") {
+            fail("S2b §7(1): refused Full(Lanes) claim wrote to reg or head")
+        }
+    }
+    if list.len(stream_unhold_reg_rows(report, reg)?) != 0 {
+        fail("S2b §7(1): register still had rows after urgent settle and janitor close")
+    }
+    Ok(())
+}
+
+fn pool_full_claim_settle_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), Error] waits {
+    let op_ms = 500u64
+    let hold_ms = 2000u64
+    let idle_ms = 400u64
+    // K = 3, R = 1 -> 2 ordinary lanes, 1 reserve lane.
+    let mut service = stream_pool_service(s, tasks, r, 6, 3, 1, op_ms, hold_ms, idle_ms)?
+    stream_pool_make_place(s, tasks, r, 84, string.from("p1/"), op_ms)?
+    stream_pool_make_place(s, tasks, r, 85, string.from("p2/"), op_ms)?
+    let slot_a = journal_slot(mut service, "p1/")?
+    let mut a_db = open_authority_funded(
+        tasks,
+        streamed(tasks, s.time, r, take slot_a)?,
+        s.time,
+        r,
+        stream_unhold_options(false),
+    )
+        ?=> |Refusal(error: take p, ..)| take p
+    bucket_law_commit(mut a_db, 1)?
+    let a_store = a_db.store
+    let a_epoch = claim_of(a_db)?.epoch
+    // Open p2/, commit a row, and drop without closing to leave an orphan head.
+    let slot_p2 = journal_slot(mut service, "p2/")?
+    let mut p2_db = open_authority_funded(
+        tasks,
+        streamed(tasks, s.time, r, take slot_p2)?,
+        s.time,
+        r,
+        stream_unhold_options(false),
+    )
+        ?=> |Refusal(error: take p, ..)| take p
+    bucket_law_commit(mut p2_db, 1)?
+    let p2_store = p2_db.store
+    let p2_epoch = claim_of(p2_db)?.epoch
+    let _ = take p2_db
+    // Pin both ordinary lanes (K - R = 2).
+    let (
+        take pin1_slot,
+        take pin1_raw,
+    ) = stream_pool_pin_slot(tasks, s.time, r, mut service, "p3/", 2000)?
+    let mut pin1_client = take pin1_raw
+    let (
+        take pin2_slot,
+        take pin2_raw,
+    ) = stream_pool_pin_slot(tasks, s.time, r, mut service, "p4/", 2000)?
+    let mut pin2_client = take pin2_raw
+    // 1. Ordinary claim while all ordinary lanes are pinned -> Full(Lanes) with zero writes.
+    stream_service_marker(s, tasks, string.from("pool-full-claim-start"))?
+    let claim_slot = journal_slot(mut service, "p2/")?
+    let mut claim_opts = stream_unhold_options(false)
+    claim_opts.claim_ms = 400
+    match open_authority_funded(
+        tasks,
+        streamed(tasks, s.time, r, take claim_slot)?,
+        s.time,
+        r,
+        claim_opts,
+    ) {
+        Error(Refusal(error: Full(Lanes(_)), ..)) => (),
+        Ok(take opened) => {
+            let _ = close(take opened)
+            fail("S2b §7(1): claim succeeded with every ordinary lane pinned")
+        },
+        Error(Refusal(error: take other, ..)) => return Error(take other),
+    }
+    stream_service_marker(s, tasks, string.from("pool-full-claim-end"))?
+    // 2. Commit on attached Place A still rides its slot and is acked.
+    bucket_law_commit(mut a_db, 2)?
+    // 3. Service-asked settle on stalled Place A completes on the reserve lane.
+    stream_unhold_raw_hold(s, tasks, 210, a_store, a_epoch, StoreId(hi: 95, lo: 1))?
+    // Re-pin both ordinary lanes across the hold_ms window (pins last hold_ms).
+    let _ = s3.pin_lane(mut pin1_client, s3.deadline_after_ms(pin1_client, 500))
+    let _ = s3.pin_lane(mut pin2_client, s3.deadline_after_ms(pin2_client, 500))
+    bucket_law_commit(mut a_db, 3)?
+    // 4. Janitor head observe & orphan close both complete on the reserve lane
+    // while both ordinary lanes are pinned!
+    let _ = s3.pin_lane(mut pin1_client, s3.deadline_after_ms(pin1_client, 500))
+    let _ = s3.pin_lane(mut pin2_client, s3.deadline_after_ms(pin2_client, 500))
+    let Some(obs) = journal_observe_head(tasks, mut service, s.time, r, "p2/", None)? else {
+        fail("S2b §7(1): janitor journal_observe_head missed p2/")
+    }
+    if obs.store != p2_store {
+        fail("S2b §7(1): janitor journal_observe_head returned wrong store")
+    }
+    stream_unhold_raw_hold(s, tasks, 211, p2_store, p2_epoch, StoreId(hi: 95, lo: 2))?
+    let mut janitor_closed = false
+    for _ in 0u64 .. 12u64 {
+        std.clock.sleep_ns(s.time, idle_ms * 1000000)
+        for take ask in journal_janitor_asks(mut service)? {
+            if ask.cause == OrphanHold && janitor_ask_store(ask) == p2_store {
+                let res = stream_janitor_close_place(
+                    tasks,
+                    mut service,
+                    s.time,
+                    r,
+                    stream_unhold_options(false),
+                    claim_law_attempt(0x74),
+                    ask,
+                )?
+                if let JanitorClosed = res {
+                    janitor_closed = true
+                }
+            }
+        }
+        if janitor_closed {
+            break
+        }
+    }
+    if !janitor_closed {
+        fail("S2b §7(1): janitor close did not complete on reserve lane")
+    }
+    s3.unpin_lane(mut pin1_client)
+    s3.unpin_lane(mut pin2_client)
+    let _ = (take pin1_client, take pin1_slot, take pin2_client, take pin2_slot)
+    close(take a_db)?
+    close_journal_service(take service)
+}
+
+type HeldFetchJob: send {
+    tasks: Tasks,
+    clock: Clock,
+    r: Random,
+    slot: JournalSlot,
+    key: String,
+    wait_ms: u64,
+    ready: Option[Sender[()]]
+}
+
+fn stream_pool_held_fetch(take job: HeldFetchJob) -> Result[(), Error] waits {
+    let HeldFetchJob(
+        tasks,
+        clock,
+        r,
+        slot: take slot,
+        key: take key,
+        wait_ms,
+        ready: take ready,
+    ) = take job
+    let (
+        take calls,
+        take replies,
+    ) = failure_result_from_rep(host_stream.slot_local_link(slot.inner))?
+    let facts = host_stream.slot_facts(slot.inner)
+    let mut client = match s3.relayed(
+        tasks,
+        clock,
+        r,
+        s3.Local(take calls, take replies),
+        take facts,
+    ) {
+        Ok(take made) => take made,
+        Error(take e) => return Error(Remote(take e)),
+    }
+    if let Some(tx) = ready {
+        let _ = channel.try_send(tx, ())
+    }
+    let due = s3.deadline_after_ms(client, wait_ms)
+    let (take res, _) = s3.fetch(mut client, key, list.with_capacity(64), due)
+    let _ = take slot
+    match take res {
+        Ok(_) => Ok(()),
+        Error(take e) => Error(Remote(take e)),
+    }
+}
+
+type PoolDeleteJob: send {
+    tasks: Tasks,
+    clock: Clock,
+    r: Random,
+    slot: JournalSlot,
+    start_ms: u64,
+    op_ms: u64,
+    key: String,
+    tag_a: s3.ETag,
+    head_bytes: Bytes,
+    go_head: Receiver[()]
+}
+
+fn stream_pool_delayed_delete(take job: PoolDeleteJob) -> Result[(), Error] waits {
+    let PoolDeleteJob(
+        tasks,
+        clock: c,
+        r,
+        slot: take slot,
+        start_ms,
+        op_ms,
+        key: take key,
+        tag_a,
+        head_bytes: take head_bytes,
+        go_head: take go_head,
+    ) = take job
+    let (
+        take calls,
+        take replies,
+    ) = failure_result_from_rep(host_stream.slot_local_link(slot.inner))?
+    let facts = host_stream.slot_facts(slot.inner)
+    let mut client = match s3.relayed(tasks, c, r, s3.Local(take calls, take replies), take facts) {
+        Ok(take made) => take made,
+        Error(take e) => return Error(Remote(take e)),
+    }
+    std.clock.sleep_ns(c, start_ms * 1000000)
+    let due = s3.deadline_after_ms(client, op_ms)
+    match s3.erase(mut client, key, due) {
+        Error(Retriable(Lanes)) => (),
+        Ok(
+            (),
+        ) => return Error(Missing(
+            "S2b §7(2): A's unconditional DELETE applied instead of timing out",
+        )),
+        Error(take other) => return Error(Remote(take other)),
+    }
+    // Wait until the held lane is released and B finished its claim.
+    let _ = channel.receive(go_head)
+    let late_due = s3.deadline_after_ms(client, op_ms)
+    let (
+        late_put,
+        _,
+    ) = s3.store_if_retry(mut client, "head", Match(tag_a), take head_bytes, late_due)
+    let _ = take slot
+    match late_put {
+        Ok(Mismatch) => Ok(()),
+        Ok(Applied(_)) => Error(Missing("S2b §7(2): A's stale head write applied after H")),
+        Error(Precondition) => Ok(()),
+        Error(take other) => Error(Remote(take other)),
+    }
+}
+
+type PoolClaimJob: send {
+    tasks: Tasks,
+    clock: Clock,
+    r: Random,
+    slot: JournalSlot,
+    claimed: Sender[()],
+    done_rx: Receiver[()]
+}
+
+fn stream_pool_claim_b(take job: PoolClaimJob) -> Result[(), Error] waits {
+    let PoolClaimJob(
+        tasks,
+        clock,
+        r,
+        slot: take slot,
+        claimed: take claimed,
+        done_rx: take done_rx,
+    ) = take job
+    let attached = streamed(tasks, clock, r, take slot)?
+    let mut opts = stream_unhold_options(false)
+    opts.claim_ms = 10000
+    let mut db = open_authority_funded(tasks, take attached, clock, r, opts)
+        ?=> |Refusal(error: take p, ..)| take p
+    let _ = channel.try_send(claimed, ())
+    let _ = channel.receive(done_rx)
+    close(take db)
+}
+
+// 30434 §7 DST case 2 (S2b): with K - R = 2 (K = 3, R = 1), B's claim pins
+// one ordinary lane and a held request occupies the other. A submits an
+// unconditional DELETE, which waits; H applies; A's DELETE times out unsent
+// before the held lane releases and before B unpins; after the held lane
+// releases, A attempts a conditional head write (412 Precondition). Oracle:
+// s3.sim request history records zero writes or deletes by A after H.
+@test
+fn bucket_stream_pool_k_minus_r_delete_vs_h(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut batch_name = string.with_capacity(48)
+    format.stream_batch_key(mut batch_name, 1, 3)
+    let claim_batch = stream_service_key(take batch_name)
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(3)
+    // Hold 1: occupy ordinary lane 0 until t = 5000 ms (past A's DELETE deadline).
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "GET",
+            key: string.from("p2/block"),
+            from: 1,
+            count: 1,
+            until: At(5000 * 1000000),
+            then: Apply,
+        ),
+    )
+    // Hold 2: let B's H (5th PUT to p1/head: 3 in make_place + A's open + B's H)
+    // apply at t = 1200 ms (after A submits DELETE at t = 500 ms).
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: string.from("p1/head"),
+            from: 5,
+            count: 1,
+            until: At(1200 * 1000000),
+            then: Apply,
+        ),
+    )
+    // Hold 3: hold B's CLAIM batch until t = 3000 ms so B keeps its pinned lane
+    // past A's DELETE deadline (2000 ms) after H applies at 1200 ms.
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: string.from(claim_batch),
+            from: 1,
+            count: 1,
+            until: At(3000 * 1000000),
+            then: Apply,
+        ),
+    )
+    let mut spec = s3.bucket.spec(304832)
+    spec.holds = take holds
+    let s = s3.bucket.start(tasks, c, take spec)
+    let outcome = pool_k_minus_r_run(s, tasks, r)
+    let report = s3.bucket.finish(take s)
+    outcome?
+    if !map.contains(report.objects, "p1/stale-entry") {
+        fail("S2b §7(2): A's DELETE removed p1/stale-entry")
+    }
+    let mut h_puts = 0u64
+    let mut after_h = false
+    let mut done_a = false
+    for q in report.requests {
+        if q.key == "a-write-done" {
+            done_a = true
+        }
+        if q.method == "DELETE" && q.key == "p1/stale-entry" && q.applied {
+            fail("S2b §7(2): s3.sim history recorded an applied DELETE by A")
+        }
+        if q.method == "PUT" && q.key == "p1/head" && q.applied {
+            h_puts += 1
+            if h_puts == 5 {
+                after_h = true
+            } else if after_h && !done_a {
+                fail("S2b §7(2): a head PUT by A applied after B's H")
+            }
+        }
+    }
+    if !after_h {
+        fail("S2b §7(2): B's H never applied in s3.sim history")
+    }
+    Ok(())
+}
+
+fn pool_k_minus_r_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let op_ms = 2000u64
+    let hold_ms = 8000u64
+    let idle_ms = 1000u64
+    // K = 3, R = 1 -> K - R = 2 ordinary lanes.
+    let mut service = stream_pool_service(s, tasks, r, 6, 3, 1, op_ms, hold_ms, idle_ms)?
+    stream_pool_make_place(s, tasks, r, 84, string.from("p1/"), op_ms)?
+    // Seed objects for A's DELETE target and the held lane blocker.
+    let mut seeder = stream_service_client(s, tasks, 86, "", "us-east-1")?
+    let seed_due = s3.deadline_after_ms(seeder, op_ms)
+    let (r1, _) = s3.store(mut seeder, "p1/stale-entry", clone(b"stale"), seed_due)
+    let _ = r1 ?=> Remote
+    let (r2, _) = s3.store(mut seeder, "p2/block", clone(b"block"), seed_due)
+    let _ = r2 ?=> Remote
+    // Open p1/ on A and commit row 1 (batch 1 = CLAIM, batch 2 = row 1).
+    let slot_a = journal_slot(mut service, "p1/")?
+    let mut a_db = open_authority_funded(
+        tasks,
+        streamed(tasks, s.time, r, take slot_a)?,
+        s.time,
+        r,
+        stream_unhold_options(false),
+    )
+        ?=> |Refusal(error: take p, ..)| take p
+    bucket_law_commit(mut a_db, 1)?
+    // Capture A's current head bytes and ETag so A can attempt a stale head write later.
+    let mut head_bytes: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
+    let (head_res, head_buf) = s3.fetch(mut seeder, "p1/head", take head_bytes, seed_due)
+    let tag_a = (head_res ?=> Remote).etag
+    head_bytes = take head_buf
+    let _ = take seeder
+    // Reserve slots for A's relayed link, the blocker's relayed link, and B's claim.
+    let a_link_slot = journal_slot(mut service, "p1/")?
+    let hold_slot = journal_slot(mut service, "p2/")?
+    let slot_b = journal_slot(mut service, "p1/")?
+    // Start the held GET occupying ordinary lane 0 until t = 5000 ms.
+    let holder = task.spawn(
+        tasks,
+        bytes 4194304,
+        HeldFetchJob(
+            tasks,
+            clock: s.time,
+            r,
+            slot: take hold_slot,
+            key: string.from("block"),
+            wait_ms: 10000,
+            ready: None,
+        ),
+        stream_pool_held_fetch,
+    )
+    std.clock.sleep_ns(s.time, 100 * 1000000)
+    // Start B's claim: pins ordinary lane 1, H applies at 1200 ms, CLAIM batch at 3000 ms.
+    let (claimed_tx, claimed_rx): (Sender[()], Receiver[()]) = channel.new(1)
+    let (finish_tx, finish_rx): (Sender[()], Receiver[()]) = channel.new(1)
+    let claimant = task.spawn(
+        tasks,
+        bytes 33554432,
+        PoolClaimJob(
+            tasks,
+            clock: s.time,
+            r,
+            slot: take slot_b,
+            claimed: take claimed_tx,
+            done_rx: take finish_rx,
+        ),
+        stream_pool_claim_b,
+    )
+    // A submits an unconditional DELETE at t = 500 ms with deadline 1500 ms -> t = 2000 ms.
+    let (go_head_tx, go_head_rx): (Sender[()], Receiver[()]) = channel.new(1)
+    let deleter = task.spawn(
+        tasks,
+        bytes 4194304,
+        PoolDeleteJob(
+            tasks,
+            clock: s.time,
+            r,
+            slot: take a_link_slot,
+            start_ms: 400,
+            op_ms: 1500,
+            key: string.from("stale-entry"),
+            tag_a,
+            head_bytes: take head_bytes,
+            go_head: take go_head_rx,
+        ),
+        stream_pool_delayed_delete,
+    )
+    // Wait for B's claim and for the held lane to release at t = 5000 ms.
+    let _ = channel.receive(claimed_rx)
+    result.unwrap(task.join(take holder))?
+    // Held lane is now released; let A try its stale head write (412 Precondition).
+    let _ = channel.try_send(go_head_tx, ())
+    result.unwrap(task.join(take deleter))?
+    stream_service_marker(s, tasks, string.from("a-write-done"))?
+    let _ = channel.try_send(finish_tx, ())
+    result.unwrap(task.join(take claimant))?
+    let _ = close(take a_db)
+    close_journal_service(take service)
+}
+
+type EndLinkFetchJob: send {
+    tasks: Tasks,
+    clock: Clock,
+    r: Random,
+    calls: core.Client[s3.LinkCall],
+    replies: Inbox[s3.LinkReply],
+    facts: s3.LinkFacts,
+    key: String,
+    wait_ms: u64,
+    ready: Sender[()]
+}
+
+fn stream_pool_end_link_fetch(take job: EndLinkFetchJob) -> Result[(), Error] waits {
+    let EndLinkFetchJob(
+        tasks,
+        clock,
+        r,
+        calls: take calls,
+        replies: take replies,
+        facts: take facts,
+        key: take key,
+        wait_ms,
+        ready: take ready,
+    ) = take job
+    let mut client = match s3.relayed(
+        tasks,
+        clock,
+        r,
+        s3.Local(take calls, take replies),
+        take facts,
+    ) {
+        Ok(take made) => take made,
+        Error(take e) => return Error(Remote(take e)),
+    }
+    let _ = channel.try_send(ready, ())
+    let due = s3.deadline_after_ms(client, wait_ms)
+    let (take res, _) = s3.fetch(mut client, key, list.with_capacity(64), due)
+    match take res {
+        Ok(_) => Ok(()),
+        Error(take e) => Error(Remote(take e)),
+    }
+}
+
+// S2b item 3: on slot loss/reap the service calls `end_link`, and keeps the
+// slot unavailable (`Full(Slots)`) while `link_open` is still true (an
+// in-flight request is still draining on its lane), freeing it only once
+// `link_open` turns false.
+@test
+fn bucket_stream_end_link_waits_for_link_open(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "GET",
+            key: string.from("p1/inflight"),
+            from: 1,
+            count: 1,
+            until: At(3000 * 1000000),
+            then: Apply,
+        ),
+    )
+    let mut spec = s3.bucket.spec(304833)
+    spec.holds = take holds
+    let s = s3.bucket.start(tasks, c, take spec)
+    let outcome = end_link_waits_run(s, tasks, r)
+    let _ = s3.bucket.finish(take s)
+    outcome
+}
+
+fn end_link_waits_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let op_ms = 5000u64
+    // max_slots = 2 -> 1 ordinary slot + 1 reserved janitor slot.
+    let mut service = stream_pool_service(s, tasks, r, 2, 3, 1, op_ms, 20000, 1000)?
+    let mut seeder = stream_service_client(s, tasks, 86, "", "us-east-1")?
+    let (
+        stored,
+        _,
+    ) = s3.store(mut seeder, "p1/inflight", clone(b"payload"), s3.deadline_after_ms(seeder, op_ms))
+    let _ = stored ?=> Remote
+    let _ = take seeder
+    let slot0 = journal_slot(mut service, "p1/")?
+    // Start a held GET on slot 0's relayed link; drop `slot0` inside a helper
+    // once the link is served so slot loss triggers `reap` + `end_link` while
+    // the held GET is still in flight.
+    let (ready_tx, ready_rx): (Sender[()], Receiver[()]) = channel.new(1)
+    let (
+        take calls,
+        take replies,
+    ) = failure_result_from_rep(host_stream.slot_local_link(slot0.inner))?
+    let facts = host_stream.slot_facts(slot0.inner)
+    let inflight = task.spawn(
+        tasks,
+        bytes 4194304,
+        EndLinkFetchJob(
+            tasks,
+            clock: s.time,
+            r,
+            calls: take calls,
+            replies: take replies,
+            facts: take facts,
+            key: string.from("inflight"),
+            wait_ms: 10000,
+            ready: take ready_tx,
+        ),
+        stream_pool_end_link_fetch,
+    )
+    let _ = channel.receive(ready_rx)
+    std.clock.sleep_ns(s.time, 200 * 1000000)
+    // Drop slot 0 -> service reaps it and calls `end_link`, but the held lane
+    // attempt keeps `link_open == true` until t = 3000 ms.
+    let _ = take slot0
+    std.clock.sleep_ns(s.time, 200 * 1000000)
+    match journal_slot(mut service, "p2/") {
+        Error(Full(Slots(_))) => (),
+        Ok(_) => fail("S2b item 3: slot was freed while link_open was still true"),
+        Error(take other) => return Error(take other),
+    }
+    // Wait past t = 3000 ms so the held lane attempt finishes and `link_open` turns false.
+    let _ = task.join(take inflight)
+    std.clock.sleep_ns(s.time, 200 * 1000000)
+    let _reused = journal_slot(mut service, "p2/")?
+    close_journal_service(take service)
+}
+
+// 30434 §7 L28 sweep with the lane pool as refusal source: when every ordinary
+// lane is pinned past `op_ms`, a cut is refused by the pool (`Retriable(Lanes)`)
+// and a competing claim is refused `Full(Lanes)`, leaving `version` and
+// `frame_seq` unchanged; commits still ride the slot and are acked; once lanes
+// free, a cut and further commits succeed cleanly.
+@test
+fn stream_l28_pool_refusal_preserves_place(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(304834))
+    let outcome = l28_pool_refusal_run(s, tasks, r)
+    let report = s3.bucket.finish(take s)
+    outcome?
+    bucket_law_head_history(report)
+}
+
+fn l28_pool_refusal_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let op_ms = 500u64
+    let hold_ms = 8000u64
+    let idle_ms = 1000u64
+    // K = 3, R = 1 -> 2 ordinary lanes.
+    let mut service = stream_pool_service(s, tasks, r, 6, 3, 1, op_ms, hold_ms, idle_ms)?
+    stream_pool_make_place(s, tasks, r, 84, string.from("p1/"), op_ms)?
+    let slot_a = journal_slot(mut service, "p1/")?
+    let mut db = open_authority_funded(
+        tasks,
+        streamed(tasks, s.time, r, take slot_a)?,
+        s.time,
+        r,
+        stream_unhold_options(false),
+    )
+        ?=> |Refusal(error: take p, ..)| take p
+    let t1 = stream_unhold_commit_ticket(mut db, 1)?
+    durable(mut db, t1)?
+    let version_before = version(snapshot(db))
+    let seq_before = db.frame_seq
+    // Pin both ordinary lanes so the pool refuses ordinary work.
+    let (
+        take pin1_slot,
+        take pin1_raw,
+    ) = stream_pool_pin_slot(tasks, s.time, r, mut service, "p2/", 2000)?
+    let mut pin1_client = take pin1_raw
+    let (
+        take pin2_slot,
+        take pin2_raw,
+    ) = stream_pool_pin_slot(tasks, s.time, r, mut service, "p3/", 2000)?
+    let mut pin2_client = take pin2_raw
+    // Pool refuses a competing claim with Full(Lanes), leaving Place unchanged.
+    let claim_slot = journal_slot(mut service, "p1/")?
+    let mut claim_opts = stream_unhold_options(false)
+    claim_opts.claim_ms = 300
+    match open_authority_funded(
+        tasks,
+        streamed(tasks, s.time, r, take claim_slot)?,
+        s.time,
+        r,
+        claim_opts,
+    ) {
+        Error(Refusal(error: Full(Lanes(_)), ..)) => (),
+        Ok(take opened) => {
+            let _ = close(take opened)
+            fail("L28 pool: claim succeeded with every ordinary lane pinned")
+        },
+        Error(Refusal(error: take other, ..)) => return Error(take other),
+    }
+    if version(snapshot(db)) != version_before || db.frame_seq != seq_before {
+        fail("L28 pool: a pool-refused claim changed the Place")
+    }
+    // Pool refuses a cut while every ordinary lane is pinned past `op_ms`
+    // (either directly as `Retriable(Lanes)` or by deadline exhaustion once the
+    // self-fencing PUT waits past `op_ms`).
+    match checkpoint(mut db) {
+        Error(Remote(Retriable(Lanes))) => (),
+        Error(Remote(Retriable(Deadline))) => (),
+        Ok(_) => fail("L28 pool: checkpoint succeeded with every ordinary lane pinned"),
+        Error(take other) => return Error(take other),
+    }
+    if version(snapshot(db)) != version_before || db.frame_seq != seq_before {
+        fail("L28 pool: a pool-refused cut changed the Place")
+    }
+    // A later commit still rides the slot and is acked while lanes are pinned.
+    let t2 = stream_unhold_commit_ticket(mut db, 2)?
+    durable(mut db, t2)?
+    // Unpin the lanes -> cut and further commit succeed cleanly.
+    s3.unpin_lane(mut pin1_client)
+    s3.unpin_lane(mut pin2_client)
+    let _ = (take pin1_client, take pin1_slot, take pin2_client, take pin2_slot)
+    checkpoint(mut db)?
+    let t3 = stream_unhold_commit_ticket(mut db, 3)?
+    durable(mut db, t3)?
+    close(take db)?
+    close_journal_service(take service)
 }

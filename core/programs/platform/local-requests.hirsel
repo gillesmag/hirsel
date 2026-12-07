@@ -131,7 +131,7 @@ fn run_janitor(mut a: Actor) waits {
         let Ok(Some(take attempt)) = platform.janitor_attempt(a.h, name, pair) else {
             continue
         }
-        janitor_close(mut a, name, take attempt, asked)
+        janitor_close(mut a, take attempt, asked)
     }
 }
 
@@ -160,21 +160,14 @@ fn janitor_group(a: Actor, asked: store.JanitorAsk) -> Option[String] {
 
 // One ask carried out. A refusal leaves the Place as it was: `Superseded` says another
 // holder owns it now, and anything else is asked again at a later tick.
-fn janitor_close(mut a: Actor, name: String, take attempt: Bytes, asked: store.JanitorAsk) waits {
-    let session = match a.backing {
-        BucketBacking(b) => share_bucket_with_prefix(b, bucket_session_prefix(b.prefix, name)),
-        DiskBacking => return,
-    }
-    let Ok(take authority) = session_authority(a, session) else {
-        return
-    }
+fn janitor_close(mut a: Actor, take attempt: Bytes, asked: store.JanitorAsk) waits {
     let mut opening: store.Opening = clone(a.options)
+    opening.kind = Bucket(Relayed(false))
     opening.settings.limits = a.sizing.sizes.limits
     if let Some(mut svc) = a.journal {
         let _ = store.janitor_close(
             a.tasks,
             mut svc,
-            take authority,
             a.clock,
             a.random,
             opening,

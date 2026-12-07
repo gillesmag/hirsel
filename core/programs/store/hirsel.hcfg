@@ -748,6 +748,22 @@ pkg_v1.Package(
             ("store@1/store/bucket_stream_orphan_hold_close", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_crash_steps", TestRun(root_limit: Some(402653184))),
             ("store@1/store/stream_workspace_refused_cut", TestRun(root_limit: Some(402653184))),
+            (
+                "store@1/store/bucket_stream_pool_full_claim_and_urgent_settle",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/bucket_stream_pool_k_minus_r_delete_vs_h",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/bucket_stream_end_link_waits_for_link_open",
+                TestRun(root_limit: Some(402653184)),
+            ),
+            (
+                "store@1/store/stream_l28_pool_refusal_preserves_place",
+                TestRun(root_limit: Some(402653184)),
+            ),
             ("store@1/store/bucket_stream_terminal_fence", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_fence_probe", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_zombie_election", TestRun(root_limit: Some(402653184))),

@@ -71,6 +71,7 @@ fn capacity_to_rep(take value: StoreCapacity) -> types.CapacityRep {
         Register(item) => Register(item),
         OpeningShare(item) => OpeningShare(item),
         Workspace(item) => Workspace(item),
+        Lanes(item) => Lanes(item),
     }
 }
 
@@ -85,6 +86,7 @@ fn capacity_from_rep(take value: types.CapacityRep) -> StoreCapacity {
         Register(item) => Register(item),
         OpeningShare(item) => OpeningShare(item),
         Workspace(item) => Workspace(item),
+        Lanes(item) => Lanes(item),
     }
 }
 
