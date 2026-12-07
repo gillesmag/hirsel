@@ -1,164 +1,168 @@
-//! The controller starts from STATE/store. An atomic exchange replaces its
-//! Directory with the verified Bucket descriptor while its local writer is held.
-use super::{bucket::Coordinates, installed};
+//! The pinned coordinates and StoreId of an external Fleet's control Store.
+use super::{
+    bucket::{Coordinates, bucket_access_key},
+    fleet_settings::CONTROLLER_SETTINGS,
+};
 use crate::sealed_store::{FLEET_CONTROL, FLEET_WORKER, Vault};
-use hirsel_core_net::secret_rights::{self, ENTRY_CRED, SecretRight};
+use hirsel_core_net::{
+    host_envelope::PrivateBytes,
+    secret_rights::{self, ENTRY_CRED, SecretRight},
+};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use std::{
+    env,
     fs::{self, File},
-    io::{self, BufRead, BufReader, Write},
-    os::{fd::AsRawFd, unix::process::CommandExt},
+    io,
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
 };
 
 type Error = Box<dyn std::error::Error>;
-pub(super) const CONTROL_CREDENTIAL: &str = FLEET_CONTROL;
+
+pub(crate) fn configured() -> Result<Option<Coordinates>, Error> {
+    let settings =
+        CONTROLLER_SETTINGS.map(|(_, name, _)| env::var(name).ok().filter(|v| !v.is_empty()));
+    if settings.iter().all(Option::is_none) {
+        return Ok(None);
+    }
+    let missing = |index: usize| format!("Missing(\"{}\")", CONTROLLER_SETTINGS[index].0);
+    let [endpoint, region, bucket, prefix] = settings;
+    let endpoint = endpoint.ok_or_else(|| missing(0))?;
+    let region = region.ok_or_else(|| missing(1))?;
+    let bucket = bucket.ok_or_else(|| missing(2))?;
+    let prefix = prefix.unwrap_or_default();
+    let coordinates = Coordinates::fleet(&endpoint, &region, &bucket, &prefix)?;
+    if super::aws_endpoint::endpoint_class(&coordinates.endpoint, &coordinates.region)
+        == super::aws_endpoint::EndpointClass::Refused
+    {
+        return Err("unsupported AWS S3 endpoint for the configured Fleet region".into());
+    }
+    Ok(Some(coordinates))
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Bootstrap {
-    coordinates: Coordinates,
-    store: [u64; 2],
+pub(crate) struct Bootstrap {
+    pub(super) fleet: Coordinates,
+    control_prefix: String,
+    store: Option<[u64; 2]>,
 }
 
 impl Bootstrap {
-    pub fn read(state: &Path) -> Result<Option<Self>, Error> {
+    pub(crate) fn read(state: &Path) -> Result<Option<Self>, Error> {
         let path = state.join("store");
         match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_dir() => Ok(None),
             Ok(meta) if meta.is_file() => {
                 let found: Self = serde_json::from_reader(File::open(path)?)?;
-                found.coordinates.validate()?;
+                found.fleet.validate()?;
+                let prefix = format!("{}control/", found.fleet.prefix);
+                let id = found
+                    .control_prefix
+                    .strip_prefix(&prefix)
+                    .and_then(|id| id.strip_suffix('/'));
+                if !id.is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+                {
+                    return Err("invalid control Store prefix".into());
+                }
                 Ok(Some(found))
             }
-            Ok(_) => Err("invalid control Store bootstrap".into()),
-            Err(e)
-                if e.kind() == io::ErrorKind::NotFound
-                    && !state.join("retired-control").try_exists()? =>
-            {
-                Ok(None)
-            }
+            Ok(_) => Err("unsupported control Store at STATE/store".into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.into()),
         }
     }
 
-    /// Appends the control Store bootstrap to `cmd`'s arguments: the control prefix's
-    /// endpoint, region, bucket and prefix, and the expected StoreId's high and low words.
-    /// The writer credential is the returned right, never an argument.
-    pub fn configure(&self, cmd: &mut Command, state: &Path) -> Result<SecretRight, Error> {
-        cmd.args(self.coordinates.arguments())
-            .arg(self.store[0].to_string())
-            .arg(self.store[1].to_string());
-        Ok(SecretRight {
-            label: secret_rights::label(ENTRY_CRED, 0),
-            policy: "kdf".into(),
-            material: Vault::at(state).resolve(CONTROL_CREDENTIAL)?,
-        })
-    }
-}
-
-pub(super) fn requested(state: &Path) -> Result<bool, Error> {
-    Ok(state
-        .join("sealed/values")
-        .join(CONTROL_CREDENTIAL)
-        .try_exists()?
-        && Bootstrap::read(state)?.is_none())
-}
-
-#[derive(Deserialize)]
-struct Identity<'a> {
-    #[serde(rename = "AccessKeyId")]
-    access: &'a str,
-}
-
-// The control writer must not be the Place writer: a shared key would let every
-// worker write the control prefix (fleet.md "Bare-Box").
-fn scoped(worker: &[u8], writer: &[u8]) -> Result<(), Error> {
-    if serde_json::from_slice::<Identity>(worker)?.access
-        == serde_json::from_slice::<Identity>(writer)?.access
-    {
-        return Err("give fleet_control_write its own restricted control-prefix credential".into());
-    }
-    Ok(())
-}
-
-pub(super) fn publish(state: &Path, root: &Coordinates) -> Result<(), Error> {
-    let _launcher = crate::launcher::lock(state)?;
-    let _bootstrap = crate::launcher::found::controller_lock(state)?;
-    if !requested(state)? {
-        return Ok(());
-    }
-    let dir = File::open(state)?;
-    crate::launcher::private_dir(state.join("control-work"))?;
-    let mut coordinates = root.clone();
-    let mut attempt = [0; 16];
-    use ring::rand::{SecureRandom, SystemRandom};
-    SystemRandom::new()
-        .fill(&mut attempt)
-        .map_err(|_| "control publication ID unavailable")?;
-    coordinates.prefix = format!(
-        "{}control/{}/",
-        root.prefix,
-        hirsel_core_ids::hex::encode(&attempt)
-    );
-    let mut bootstrap = Bootstrap {
-        coordinates,
-        store: [0; 2],
-    };
-    let program = installed("fleet_control_publish")?;
-    let mut cmd = crate::child_env::command(&program, crate::child_env::Kind::Helper);
-    cmd.current_dir(state)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped());
-    hirsel_launch::services(&program)?.direct(&mut cmd)?;
-    let writer = bootstrap.configure(&mut cmd, state)?;
-    cmd.arg(&root.prefix)
-        .arg(crate::operator_cli::fleet_bucket::recover_days()?.to_string());
-    scoped(&Vault::at(state).resolve(FLEET_WORKER)?, &writer.material)?;
-    let bytes = secret_rights::encode(&[writer])?;
-    let (reader, mut write) = io::pipe()?;
-    let read = crate::launcher::above_launch_slots(reader.as_raw_fd())?;
-    drop(reader);
-    let slot = hirsel_core_ids::launch::FIRST_INHERITED_FD;
-    cmd.env(
-        secret_rights::SECRET_RIGHTS_ENV,
-        secret_rights::designation(std::process::id() as i32, slot),
-    );
-    // The child receives only the read end of this one credential pipe.
-    unsafe {
-        cmd.pre_exec(move || {
-            if libc::dup2(read.as_raw_fd(), slot) < 0 {
-                return Err(io::Error::last_os_error());
+    pub(crate) fn start(state: &Path, founder: bool) -> Result<Self, Error> {
+        let configured = configured()?;
+        if let Some(found) = Self::read(state)? {
+            if configured.is_some_and(|coords| coords != found.fleet) {
+                return Err("the Fleet bucket coordinates are pinned at founding".into());
             }
-            Ok(())
-        });
+            if found.store.is_none() && !founder {
+                return Err("the founder has not opened the control Store".into());
+            }
+            return Ok(found);
+        }
+        if !founder {
+            return Err("a standby needs the founder's STATE/store descriptor".into());
+        }
+        let fleet = configured.ok_or("founding an external Fleet requires fleet.bucket.endpoint, fleet.bucket.aws_region and fleet.bucket.name")?;
+        let mut attempt = [0; 16];
+        SystemRandom::new()
+            .fill(&mut attempt)
+            .map_err(|_| "control Store prefix unavailable")?;
+        let control_prefix = format!(
+            "{}control/{}/",
+            fleet.prefix,
+            hirsel_core_ids::hex::encode(&attempt)
+        );
+        let bootstrap = Self {
+            fleet,
+            control_prefix,
+            store: None,
+        };
+        bootstrap.save(state)?;
+        Ok(bootstrap)
     }
-    let mut child = cmd.spawn()?;
-    drop(cmd);
-    let response = (|| -> Result<(), Error> {
-        write.write_all(&bytes)?;
-        drop(write);
-        let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap()).read_line(&mut line)?;
-        let (hi, lo) = line
-            .trim_end()
-            .split_once(' ')
-            .ok_or("controller backup was not verified")?;
-        bootstrap.store = [hi.parse()?, lo.parse()?];
-        let mut tmp = tempfile::NamedTempFile::new_in(state)?;
-        serde_json::to_writer(&mut tmp, &bootstrap)?;
-        let (_, staged) = tmp.into_parts();
-        hirsel_host_tools::durable_publish(&staged, &state.join("retired-control"))?;
-        staged.keep()?;
-        crate::host::exchange_control_store(&dir)?;
+
+    fn save(&self, state: &Path) -> Result<(), Error> {
+        let mut temp = tempfile::NamedTempFile::new_in(state)?;
+        serde_json::to_writer(&mut temp, self)?;
+        hirsel_host_tools::durable_publish(temp.path(), &state.join("store"))?;
         Ok(())
-    })();
-    drop(child.stdin.take());
-    let finished = child.wait()?;
-    response?;
-    if !finished.success() {
-        return Err("failed to release the retired control writer".into());
+    }
+
+    pub(crate) fn pin_store(&mut self, state: &Path, id: [u64; 2]) -> Result<(), Error> {
+        if let Some(saved) = self.store {
+            if saved != id {
+                return Err("controller opened a different StoreId".into());
+            }
+            return Ok(());
+        }
+        self.store = Some(id);
+        if let Err(error) = self.save(state) {
+            self.store = None;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn configure(
+        &self,
+        cmd: &mut Command,
+        state: &Path,
+        founder: bool,
+    ) -> Result<([String; 4], PrivateBytes, SecretRight), Error> {
+        let fleet = self.fleet.arguments();
+        cmd.arg(if founder { "1" } else { "0" })
+            .arg(&self.control_prefix);
+        if let Some([hi, lo]) = self.store {
+            cmd.args([hi.to_string(), lo.to_string()]);
+        } else {
+            cmd.args(["", ""]);
+        }
+        let vault = Vault::at(state);
+        let worker = vault.resolve(FLEET_WORKER)?;
+        let writer = vault.resolve(FLEET_CONTROL)?;
+        scoped(&worker, &writer)?;
+        Ok((
+            fleet,
+            worker,
+            SecretRight {
+                label: secret_rights::label(ENTRY_CRED, 0),
+                policy: "kdf".into(),
+                material: writer,
+            },
+        ))
+    }
+}
+
+fn scoped(worker: &[u8], writer: &[u8]) -> io::Result<()> {
+    if bucket_access_key(worker)? == bucket_access_key(writer)? {
+        return Err(io::Error::other(
+            "give fleet_control_write its own restricted control-prefix credential",
+        ));
     }
     Ok(())
 }
@@ -166,8 +170,33 @@ pub(super) fn publish(state: &Path, root: &Coordinates) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     fn credential(access: &str) -> Vec<u8> {
-        format!(r#"{{"AccessKeyId":"{access}","SecretAccessKey":"s","Token":"","Expiration":""}}"#)
-            .into_bytes()
+        format!(
+            r#"{{"AccessKeyId":"{access}","SecretAccessKey":"s","Token":"","Expiration":"never"}}"#
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn founder_pins_the_control_store_before_standbys_can_open_it() {
+        let state = tempfile::tempdir().unwrap();
+        let state = state.path();
+        let fleet =
+            super::Coordinates::fleet("https://s3.example", "auto", "places", "fleet").unwrap();
+        let mut bootstrap = super::Bootstrap {
+            fleet,
+            control_prefix: "fleet/control/0123456789abcdef0123456789abcdef/".into(),
+            store: None,
+        };
+        bootstrap.save(state).unwrap();
+        assert!(super::Bootstrap::start(state, false).is_err());
+        bootstrap.pin_store(state, [17, 29]).unwrap();
+        let mut standby = super::Bootstrap::start(state, false).unwrap();
+        assert_eq!(standby.store, Some([17, 29]));
+        assert!(standby.pin_store(state, [17, 30]).is_err());
+        assert_eq!(
+            super::Bootstrap::start(state, true).unwrap().store,
+            Some([17, 29])
+        );
     }
 
     #[test]

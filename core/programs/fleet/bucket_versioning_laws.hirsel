@@ -697,94 +697,30 @@ fn standby_takeover_refuses_when_versioning_suspended(
     Ok(())
 }
 
-/// oracle: SPEC 9424 §12.2 and law 26 (must-fix 2, founding path). `publish_control`
-/// against a bucket with versioning off refuses with §12.2's text (exit 78) and writes
-/// nothing to the bucket.
+/// oracle: SPEC 9424 §12.2. Founding refuses before writing when bucket versioning is
+/// suspended, and the hourly re-check of a founded bucket can set and clear Unprotected.
 @test
-fn publish_control_refuses_versioning_off(d: Dir, c: Clock, tasks: Tasks) -> Result[(), ()] waits {
-    let mut source_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
-    let source = result.unwrap(host.mkdtemp(d, mut source_name))
-    let mut work_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
-    let work = result.unwrap(host.mkdtemp(d, mut work_name))
-    let mut spec = elect_spec(list.new())
-    spec.protection = VersioningOff
-    let bucket = s3.bucket.start(tasks, c, take spec)
-    let mut opening = store.writer_opening(Directory, 2147483648u64, store.default_settings())
-    opening.settings.create = Some(true)
-    let mut db = result.unwrap(store.open(tasks, source, bucket.time, provide.random(45), opening))
-    let Ok(
-        (roster, take tables, take sent, _, epoch, beat),
-    ) = controller_schema(mut db, Migrate) else {
-        fail("the Directory controller could not declare the controller schema")
-    }
-    let _ = (take tables, take sent)
-    enroll_rows(mut db, roster)
-    assert(next_incarnation(mut db, epoch) == Some(1))
-    assert(next_incarnation(mut db, beat) == Some(1))
-    let link = SimLink(endpoint: bucket.endpoint, host: "s3.test", seed: 45)
-    let mut dst = result
-        .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(46)))
-    let published = publish_control(
-        mut db,
-        mut dst,
-        bv_guard(7),
-        work,
-        tasks,
-        bucket.time,
-        provide.random(47),
-    )
-    let Error(PublishUnsafe(why)) = published else {
-        fail("publish_control succeeded or failed without a bucket refusal on VersioningOff")
-    }
-    let expected = "the Fleet bucket bucket does not keep versions: enable bucket versioning"
-    let said = bucket_text(bv_guard(7), why)
-    if said != expected {
-        fail("publish_control refused with \(said), expected \(expected)")
-    }
-    assert(bucket_exit(why) == 78u8)
-    result.unwrap(store.close(take db))
-    let _ = take dst
-    let report = s3.bucket.finish(take bucket)
-    assert(map.len(report.objects) == 0)
-    for r in report.requests {
-        assert(r.method == "GET" && r.key == "")
-    }
-    let _ = host.remove_tree(d, source_name)
-    let _ = host.remove_tree(d, work_name)
-    Ok(())
-}
-
-/// oracle: SPEC 9424 §12.2 and law 26 (must-fix 2, Directory controller with a bucket).
-/// A `LocalControl` controller with a bucket refuses to open when versioning is suspended
-/// (writing neither to its local Store nor to the bucket), and once open on a protected
-/// bucket its hourly re-check marks the Fleet `Unprotected` when versioning is suspended
-/// and clears it when versioning is re-enabled.
-@test
-fn local_control_with_bucket_refuses_and_rechecks(
-    d: Dir,
+fn direct_control_refuses_unsafe_bucket_and_rechecks(
     c: Clock,
     tasks: Tasks,
     err: Stderr,
 ) -> Result[(), ()] waits {
     let expected = "the Fleet bucket bucket does not keep versions: enable bucket versioning"
-    let mut bad_dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
-    let bad_dir = result.unwrap(host.mkdtemp(d, mut bad_dir_name))
     let mut bad_spec = elect_spec(list.new())
     bad_spec.protection = VersioningSuspended
     let bad_bucket = s3.bucket.start(tasks, c, take bad_spec)
     let bad_link = SimLink(endpoint: bad_bucket.endpoint, host: "s3.test", seed: 81)
-    let refused = open_local_checked(
-        bad_dir,
-        Some(bad_link),
+    let refused = found_control(
+        bad_link,
         sim_client,
-        Some(bv_guard(7)),
+        bv_guard(7),
         bad_bucket.network,
         tasks,
         bad_bucket.time,
         provide.random(81),
     )
     let Error(Unsafe(why)) = refused else {
-        fail("LocalControl with a VersioningSuspended bucket opened")
+        fail("direct founding with a VersioningSuspended bucket opened")
     }
     assert(bucket_text(bv_guard(7), why) == expected)
     assert(bucket_exit(why) == 78u8)
@@ -793,13 +729,6 @@ fn local_control_with_bucket_refuses_and_rechecks(
     for r in bad_report.requests {
         assert(r.method == "GET" && r.key == "")
     }
-    let mut entries: List[std.dir.Entry] = list.new()
-    result.unwrap(std.dir.list(bad_dir, mut entries, None))
-    assert(list.len(entries) == 0u64)
-
-    // Protected start succeeds and keeps an inspector whose hourly re-check flips `unprotected`.
-    let mut good_dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
-    let good_dir = result.unwrap(host.mkdtemp(d, mut good_dir_name))
     let good_bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
     let rewrite = latest.new(arc.new(HttpRewriteState(rule: None)))
     let (proxy_net, take port) = provide.net(bytes 262144)
@@ -815,23 +744,22 @@ fn local_control_with_bucket_refuses_and_rechecks(
         serve_bucket_proxy,
     )
     let Ok(
-        (take owner, Some(take inspector)),
-    ) = open_local_checked(
-        good_dir,
-        Some("s3.test"),
+        (take owner, take inspector),
+    ) = found_control(
+        "s3.test",
         proxy_client,
-        Some(bv_guard(7)),
+        bv_guard(7),
         proxy_net,
         tasks,
         good_bucket.time,
         provide.random(82),
     ) else {
-        fail("LocalControl with a protected bucket did not open with an inspector")
+        fail("direct founding with a protected bucket did not open with an inspector")
     }
     let mut db = take owner
     let mut client = take inspector
     let Ok((_, take table, take sent, _, _, _)) = controller_schema(mut db, Migrate) else {
-        fail("LocalControl could not declare its schema")
+        fail("direct founding could not declare its schema")
     }
     let _ = take sent
     let mut control = result
@@ -844,6 +772,7 @@ fn local_control_with_bucket_refuses_and_rechecks(
             max_history: None,
             barrier_window_ms: None,
         ),
+        live.test_coordinates(),
     ))
     assert(control.unprotected == None)
     latest.publish(
@@ -866,8 +795,6 @@ fn local_control_with_bucket_refuses_and_rechecks(
     result.unwrap(store.close(take db))
     let _ = task.cancel_join(take proxy)
     let _ = s3.bucket.finish(take good_bucket)
-    let _ = host.remove_tree(d, bad_dir_name)
-    let _ = host.remove_tree(d, good_dir_name)
     Ok(())
 }
 

@@ -680,15 +680,15 @@ fn session_vectors() -> Result[(), ()] {
         && ok
     ok = vector_event(Fenced, "0a000000") && ok
     ok = vector_event(Collected(3u64), "0b0000000300000000000000") && ok
-    ok = vector_event(CollectFailed, "28000000") && ok
-    ok = vector_request(DropPlace(173u64, 2u64), "25000000ad000000000000000200000000000000") && ok
-    ok = vector_event(PlaceDropped(173u64, 2u64), "29000000ad000000000000000200000000000000") && ok
+    ok = vector_event(CollectFailed, "27000000") && ok
+    ok = vector_request(DropPlace(173u64, 2u64), "24000000ad000000000000000200000000000000") && ok
+    ok = vector_event(PlaceDropped(173u64, 2u64), "28000000ad000000000000000200000000000000") && ok
     ok = vector_event(
         AssetsStaged(
             attempt(),
             hex_bytes(b"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"),
         ),
-        "2200000008070605040302011817161514131211200000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+        "2100000008070605040302011817161514131211200000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
     )
         && ok
     ok = vector_request(
@@ -999,7 +999,7 @@ fn session_vectors() -> Result[(), ()] {
     ok = vector_event(PlaceSought("g"), "150000000100000067") && ok
     ok = vector_event(
         EdgeRowsRefused([EdgeRefused(name: "a", version: 9u64, reason: "expired")]),
-        "2700000001000000010000006109000000000000000700000065787069726564",
+        "2600000001000000010000006109000000000000000700000065787069726564",
     )
         && ok
     ok = vector_event(

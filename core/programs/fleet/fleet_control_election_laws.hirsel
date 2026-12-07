@@ -730,55 +730,39 @@ fn control_election_deposed_receipts(c: Clock, tasks: Tasks) -> Result[(), ()] w
     Ok(())
 }
 
-/// FLT-3 publication (docs/spec/fleet.md): the launcher publishes the Directory
-/// controller's acknowledged state to a fresh control prefix as a Store other than
-/// the Directory's, and every controller open names that StoreId with creation
-/// disabled. A controller adopting the published child loads the Directory's
-/// incarnation, beat and roster.
+/// oracle: FLT-3. Direct founding writes its control schema and roster to the bucket.
+/// A successor opening the pinned StoreId recovers the founder's durable state.
 @test
-fn control_publication_carries_directory_state(
-    d: Dir,
-    c: Clock,
-    tasks: Tasks,
-) -> Result[(), ()] waits {
-    let mut source_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
-    let source = result.unwrap(host.mkdtemp(d, mut source_name))
-    let mut work_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
-    let work = result.unwrap(host.mkdtemp(d, mut work_name))
+fn direct_control_founding_preserves_roster(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
-    let mut opening = store.writer_opening(Directory, 2147483648u64, store.default_settings())
-    opening.settings.create = Some(true)
-    let mut db = result.unwrap(store.open(tasks, source, bucket.time, provide.random(41), opening))
+    let link = SimLink(endpoint: bucket.endpoint, host: "s3.test", seed: 41)
+    let Ok(
+        (take owner, take inspector),
+    ) = found_control(
+        link,
+        sim_client,
+        bv_guard(7),
+        bucket.network,
+        tasks,
+        bucket.time,
+        provide.random(41),
+    ) else {
+        fail("direct founding failed")
+    }
+    let mut db = take owner
+    let _ = take inspector
+    let id = store.identity(db)
     let Ok(
         (roster, take tables, take sent, _, epoch, beat),
     ) = controller_schema(mut db, Migrate) else {
-        fail("the Directory controller could not declare the controller schema")
+        fail("the founder could not declare the controller schema")
     }
     let _ = (take tables, take sent)
     enroll_rows(mut db, roster)
     assert(next_incarnation(mut db, epoch) == Some(1))
     assert(next_incarnation(mut db, beat) == Some(1))
-    let link = SimLink(endpoint: bucket.endpoint, host: "s3.test", seed: 41)
-    let mut dst = result
-        .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(42)))
-    let parent = store.identity(db)
-    let Ok(
-        child,
-    ) = publish_control(
-        mut db,
-        mut dst,
-        bv_guard(7),
-        work,
-        tasks,
-        bucket.time,
-        provide.random(43),
-    ) else {
-        fail("the Directory controller Store did not publish")
-    }
-    assert(child != parent)
     result.unwrap(store.close(take db))
-    let _ = take dst
-    let (beats, incarnation, loaded) = adopt_and_read(bucket, tasks, child)
+    let (beats, incarnation, loaded) = adopt_and_read(bucket, tasks, id)
     assert(beats == Some(1) && incarnation == Some(1))
     check_roster(loaded)
     let _ = s3.bucket.finish(take bucket)
@@ -845,6 +829,7 @@ fn fleet_time_never_decreases_across_takeover(c: Clock, tasks: Tasks) -> Result[
             max_history: None,
             barrier_window_ms: None,
         ),
+        live.test_coordinates(),
     ))
     inc_ctrl.horizon_time_reserve_ms = 5000u64
     let inc_del = result
@@ -941,6 +926,7 @@ fn fleet_time_never_decreases_across_takeover(c: Clock, tasks: Tasks) -> Result[
             max_history: None,
             barrier_window_ms: None,
         ),
+        live.test_coordinates(),
     ))
     succ_ctrl.horizon_time_reserve_ms = 5000u64
     let succ_del = result
@@ -1058,6 +1044,7 @@ fn fleet_policy_commit_time_bounds_the_revision_below(
             max_history: None,
             barrier_window_ms: None,
         ),
+        live.test_coordinates(),
     ))
     inc_ctrl.horizon_time_reserve_ms = 5000u64
     let inc_del = result
@@ -1191,6 +1178,7 @@ fn fleet_policy_commit_time_bounds_the_revision_below(
             max_history: None,
             barrier_window_ms: None,
         ),
+        live.test_coordinates(),
     ))
     succ_ctrl.horizon_time_reserve_ms = 5000u64
     let succ_del = result

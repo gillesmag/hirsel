@@ -120,7 +120,6 @@ pub(crate) fn controller(
     let (mut state, mut listen, mut wait, mut json) = (None, None, None, false);
     let mut founder = false;
     let mut expiry = None;
-    let mut expected_owner = None;
     let mut place = None;
     for option in invocation.options {
         match option {
@@ -131,24 +130,11 @@ pub(crate) fn controller(
             FleetOption::FleetExpiry(ms) => expiry = Some(ms),
             FleetOption::Wait(limit) => wait = Some(Some(limit)),
             FleetOption::WaitErased => wait = Some(None),
-            FleetOption::ExpectedBucketOwner(owner) => expected_owner = Some(owner),
             FleetOption::Json => json = true,
             FleetOption::FleetNodes(_) | FleetOption::FleetPort(_) | FleetOption::FleetNoFsync => {
                 return Err(format!("{name} does not accept fleet dev options").into());
             }
         }
-    }
-    if name == "fleet bucket" {
-        let uri = invocation
-            .positional
-            .as_deref()
-            .ok_or("fleet bucket requires s3://BUCKET[/PREFIX]")?;
-        hirsel_cli_launcher::operator_cli::fleet_bucket::run(
-            std::path::Path::new(crate::launcher::up::STATE),
-            uri,
-            expected_owner.as_deref(),
-        )?;
-        return Ok(Outcome::Exit(0));
     }
     let state = state.ok_or_else(|| format!("{name} requires --state DIR"))?;
     let (helper, input, arguments) = match name {

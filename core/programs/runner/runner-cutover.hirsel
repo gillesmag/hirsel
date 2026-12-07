@@ -619,11 +619,10 @@ pub fn group_store_target(d: Dir) -> Backing {
     if seat_text_len(0u64) == 0u64 {
         return disk_backing(d)
     }
-    let tuning = managed_seat_defaults()
     seat(SeatTuning(
-        lanes: tuning.lanes,
+        lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
         level: FLEET_BUCKET_LEVEL,
-        op_ms: tuning.op_ms,
+        op_ms: 30000u64,
         cache: None,
     ))
 }

@@ -543,26 +543,22 @@ window:
   in `store.ClaimAuth` (STORE-SPEC §12.3). Whole-Place move envelopes leave
   `expect_progress` unset.
 
-On Bare-Box, provision the founder's `sealed:fleet_control_write` with its own S3
-principal for `PREFIX/control/*`. Limit the worker writer to `PREFIX/place/*`, and under
-`PREFIX/code/*` to reading and creating objects, with no delete (FLT-6).
-Running `hirsel fleet bucket s3://BUCKET/PREFIX` with that control credential installed
-enables takeover after the founder has opened its Place seats. Repeating the command on
-an attached Fleet also enables takeover. A Fleet with just the Place credential keeps
-its controller on the founder's Directory.
-
-The launcher holds the Directory writer, backs up the acknowledged control state, publishes
-it to a fresh control prefix, and verifies its boundary and child StoreId. Linux atomically
-exchanges `STATE/store` with the verified descriptor and syncs the state directory before
-releasing the old writer. A failed publication leaves the Directory selected. After an
-exchange the Directory is at `STATE/retired-control`. Every controller open uses the
-StoreId and coordinates in `STATE/store` with creation disabled.
+An external Fleet starts on its bucket. Before starting the founder, set
+[`fleet.bucket.*`](../operator-settings.md#fleet-bucket-endpoint) and install the
+`fleet_control_write` and `fleet_bucket` credentials in the host's sealed vault.
+Give the controller its own S3 principal for `PREFIX/control/*`. Limit the worker writer
+to `PREFIX/place/*` and to reading and creating objects under `PREFIX/code/*` (FLT-6).
+The launcher persists a fresh control prefix in `STATE/store` before the first open
+and pins the StoreId before opening operator sockets. Every later controller open uses
+that StoreId and disables creation.
+For `hirsel up --fleet-listen`, set the four public `HIRSEL_FLEET_BUCKET_*` coordinate
+variables in the system manager's environment with `systemctl set-environment` before
+starting the units. The generated controller and host units pass those variables through.
+After the StoreId is pinned, the units can start with the saved coordinates alone.
 
 Provision a restricted standby outside the Catalog with the same controller TLS identity,
-Fleet signing key, routable listen address and public `STATE/store` descriptor. Copy the
-founder's `fleet-bucket/plan` and staged `identity/bucket-workers/` envelopes. On the
-standby's own BB-6 host, initialize the operator's recovery recipient and install the
-Place writer as `fleet_bucket` and its own control-prefix writer as `fleet_control_write`.
+Fleet signing key, routable listen address and public `STATE/store` descriptor. Initialize
+its vault and install the worker and control-prefix credentials under the same sealed names.
 Run `hirsel fleet control --state DIR --listen IP:PORT` there. It observes before binding
 the endpoint or opening an operator socket. The recovered controller uses the persisted
 roster and commits its new incarnation before serving. Only the founding host service
@@ -722,29 +718,20 @@ can request local founder placement, which also verifies its Catalog attestation
   signs and verifies. The assignment key is not rotated, and a design that rotates it must
   keep each key that a live HORIZON record or an undesignated removal pins able to sign for
   that scope until the designation (STORE-SPEC §12.6, obligation 4). The [`fleet.bucket.*`](../operator-settings.md#fleet-bucket-endpoint)
-  settings name the bucket the Fleet's Places live in. The launcher reads the coordinates and
-  access key ID from its own environment and the secret key from `DIR/identity/bucket.key`,
-  which the operator supplies as it does the other keys; an attached Fleet Bucket replaces
-  them with its coordinates and sealed worker credential. The controller receives its bucket
-  only as bucket rights, the same coordinates, Net and `Cred` a seat holds, and reads no
-  setting from its environment. Its other settings are arguments, each in its place and
-  empty when unset: `--listen`, the encoded `DIR/identity/dns.hcfg` steering, and the Fleet
-  worker recovery recipient; a restricted controller (`fleet_control_ha`) adds whether it
-  serves the founder and its control Store bootstrap (the control prefix's endpoint, region,
-  bucket and prefix, and the expected StoreId), and receives its control-prefix writer as
-  its `Cred` grant. Place P's Store is the prefix
-  `<prefix>place/<P>/` of that bucket, and the controller reads heads through a bounded pool
-  of retargeted clients started on first need (FLT-2). It refuses to start when a
-  bucket is named and a coordinate or the key is missing. With no bucket named it reads
-  no head, so a deployed Place's row never binds to a Store and every move is refused
-  `NoHead`. `DIR/fleet.sock` is the operator socket, open to the
+  settings name the external bucket. The launcher passes the coordinates and the sealed
+  worker credential as bucket rights, and the control writer as its `Cred` grant. The
+  remaining settings are arguments. They include the listen address, DNS steering, worker
+  recovery recipient and, on external controllers, the control prefix and its StoreId.
+  Place P's Store is the prefix `<prefix>place/<P>/`. The controller reads its head
+  through a bounded pool of retargeted clients started on first need (FLT-2).
+  `DIR/fleet.sock` is the operator socket, open to the
   owner's UID. Each start commits the next controller incarnation before it opens a link,
   so a receipt from an earlier process is stale. A first start enrolls controller node 1 under the
   identity's pin and `--listen`. A later start with another key refuses. The process
   admits invited nodes, drives the links, runs the moves a drain needs, and answers one
   operator request per connection, as one length-prefixed request frame and one answer
   frame. `hirsel fleet status --state DIR [--json]` prints the bucket coordinates the
-  controller runs with (`bucket`, null with no bucket) and the record of every roster
+  controller runs with (`bucket`) and the record of every roster
   member, with, per reason, the member's Places that stayed awake past their idle
   deadline (`awake`), and the total owed duties (`owed_count`) across every serving
   child generation, including cutover candidates, and the host stream. The link helper
@@ -947,13 +934,7 @@ post-send stall.
   publish when they do not match the name. A HEAD answered 403 (a credential without
   `s3:ListBucket`) proves neither presence nor absence: the helper treats the object as
   absent, so a prior recipe answered 403 covers nothing and a member answered 403 gets its
-  create-only PUT. A host attaches a worker Bucket only while no release asked of the
-  launcher without the code prefix is in flight (an admission assembling or describing, a
-  capture, a class publish, or a deploy not yet installed or failed); it answers the grant
-  Busy, and the relay sends it again. `hirsel fleet bucket` publishes, before
-  `fleet-commit`, each group's current and retained assemblies and each class template the
-  group hubs (a fixed class's image and an open class's published templates), and
-  `fleet-commit` refuses an inventory that changed since. The launcher answers an assembly
+  create-only PUT. The launcher answers an assembly
   only after the recipe object is present. A publish that fails refuses the deploy
   `CodeMissing`, and no release is recorded. Hosts fetch missing objects by digest from the
   bucket and pass them through the launcher's `Admit`, `Need`, `AdmitData`, `AdmitEnd`
@@ -1136,18 +1117,7 @@ the same Place on its own Store.
   ingress grant.
 
 A Bare-Box host joining with `hirsel up --join` needs a Bucket in its invitation.
-On a Fleet of one, run `hirsel fleet bucket s3://…` before inviting the second
-box. The installer checks the invitation before redeeming it or publishing host
-state. Low-level enrollment can omit a Bucket. When a host supplies its BB-6
-recipient, the controller commits the signed recipient with the node and Catalog
-attestation before acknowledging the enrollment.
-
-Bucket attachment checks each serving worker's enrolled recipient before
-retiring a Directory. A missing recipient identifies the node that needs
-authenticated re-attestation. A previously enrolled worker receives its sealed
-credential and coordinates over the pinned link. Its Catalog verifies the Fleet
-signature binding the node, Catalog attestation, coordinates and ciphertext.
-The launcher must open that envelope before the Catalog pins the Bucket.
+A Fleet that will span hosts must start on an external bucket reachable by every host.
 
 **What enrollment carries.** The token carries the controller’s pinned link address
 and identity, the assignment public key, public bucket coordinates, an absolute expiry
@@ -1333,8 +1303,7 @@ The bucket's coordinates are public and have one source, the Fleet.
 
 - **The join seed** holds the controller's roster row, the Fleet's assignment public key
   and the bucket coordinates the controller runs with (`fleet.bucket.endpoint`,
-  `fleet.bucket.aws_region`, `fleet.bucket.name`, `fleet.bucket.prefix`). A controller
-  with no bucket named writes an empty coordinate set.
+  `fleet.bucket.aws_region`, `fleet.bucket.name`, `fleet.bucket.prefix`).
 - **The host catalog** records the controller-allocated node and the public seed in
   `platform.node` for the life of the catalog. The same node and seed is idempotent.
   A conflicting enrollment is denied.
@@ -1348,71 +1317,14 @@ Rejected: `host.bucket.endpoint`, `.name` and `.prefix` as host settings mirrori
 the controller never reads, and every move would end `NoHead` with nothing naming the
 cause.
 
-### Attaching the founder's Places
-
-Archive lifecycle is inspected with the enrolled credentials on any S3
-endpoint. The expected bucket owner is an AWS binding, the signed
-`x-amz-expected-bucket-owner` header, so the endpoint decides whether one is
-enrolled. The rule is the s3 package's, in its SPEC.md "Lifecycle inspection ›
-AWS endpoints", and `hirsel fleet bucket` applies the same table to the
-endpoint it stores:
-
-- On an AWS endpoint, one of that table's service hosts for the signing region,
-  the founder must pass `--expected-bucket-owner ACCOUNT`, the AWS account that
-  owns the bucket, exactly twelve ASCII digits.
-- On any other endpoint (Scaleway, Tigris) it must pass none: the header has
-  no meaning there, so an owner is refused, not dropped. Inspection needs
-  HTTPS, so a loopback HTTP drill enrolls with no owner and its lifecycle is
-  unknown.
-- A host under any AWS partition's DNS suffix or dual-stack DNS suffix in no
-  form of the table for the region's partition is refused, as are the
-  virtual-only acceleration hosts, since inspection uses path style.
-
-The founder stores the owner selection with the resolved endpoint, signing
-region, bucket and prefix. Resuming the same operation requires the same owner
-selection. A different owner, an owner selection the endpoint refuses, or a
-worker enrollment refuses the command before it stops a service or writes to
-S3. Such an enrollment predates this rule, and no retry of the command repairs it:
-`fleet bucket` refuses it, naming the remedy, a redeploy of the host with fresh
-state and a new enrollment.
-
-On the installed founder, `sudo hirsel fleet bucket s3://BUCKET[/PREFIX]`
-moves the Fleet's managed Directory groups together. The command uses the host's
-sealed `fleet_bucket` credential. To initialize one, supply `AWS_ACCESS_KEY_ID`
-and `AWS_SECRET_ACCESS_KEY` in the command environment. A session token requires
-`AWS_SESSION_TOKEN` and `AWS_CREDENTIAL_EXPIRATION`. An uninitialized host also
-requires its public `HIRSEL_FLEET_RECOVERY_RECIPIENT`. `AWS_REGION` and
-`AWS_ENDPOINT_URL_S3` select the region and endpoint; with no endpoint the
-region's own, `s3.<region>.<dnsSuffix>` under its partition's suffix in that
-table (`amazonaws.com.cn` for a `cn-*` region, `amazonaws.eu` for `eusc-de-*`).
-
-The founder checks every group's admitted backing capability before stopping
-service. During maintenance it holds the Directory writers, captures their
-acknowledged heads, and verifies a fresh StoreId in a fresh Place prefix for
-each group. The Catalog checks the same inventory and switches ownership for
-all groups in one durable transaction. A refused write or verification leaves
-the Directory groups authoritative. Retrying captures their current heads.
-
-The founder enrolls its Catalog and signs the first assignment for each verified
-child. The Catalog permits Bucket routing after the assigned Place reports its
-matching open. Group names, incarnations and releases survive the change.
-Repeating the command with the selected coordinates resumes delivery of any
-pending first seats. The Catalog's durable attachment identifies the receipts
-to resume after interruption.
-On success the command prints the attachment ID, the bucket coordinates, the
-enrolled expected owner, and how lifecycle is inspected: bound to the expected
-owner on AWS, or with the enrolled credentials on any other endpoint.
-
 ### The seat
 
 A **seat** is what the host gives a group's serving launch in place of a Store of the
 host's own: the `s3.Bucket` of the group's Place, which is the enrolled
 coordinates with prefix `<prefix>place/<P>/`, the rights to use it, and the group's claim.
 
-- **Who has one.** A group whose `platform.assignments` row names a Place, on a host
-  whose enrolled seed names a bucket. A group with no accepted order has none and runs as
-  RUNNER-SPEC §14 describes. On a host whose seed names no bucket an order seats nothing,
-  the group runs on the host's own Store, and the controller binds no head for the Place.
+- **Who has one.** An enrolled host gives a seat to every group whose
+  `platform.assignments` row names a Place.
   On an enrolled bucket host, registration records the group and its image without opening
   its Store, and the first accepted Fleet order starts its first serving launch. A class
   child's first order is the answer to its own request (see "A class child asks for its
@@ -1452,15 +1364,6 @@ coordinates with prefix `<prefix>place/<P>/`, the rights to use it, and the grou
   one, the group's `Continue` afterwards, and own-claim recovery as FLT-2 gives it. A
   seated launch with an empty envelope is a group's first deploy, and it creates the
   Store at the prefix by the head's `If-None-Match: *` write.
-- A release that can move from Directory to Bucket declares
-  `runner.allow_bucket_cutover` during registration and configures
-  `runner.managed_backing(directory, tuning)`. Runner opens the supplied Directory
-  until the launcher provides a seat. In a seated launch Runner uses the seat's
-  scoped Bucket authority. Cutover publishes and Runner opens the same history level,
-  `runner.FLEET_BUCKET_LEVEL` (`primary-copy`). The release can tune request lanes,
-  the request deadline and local caching. The release identity binds the
-  declaration. A cutover must check every retained release before copying data or
-  retiring any parent.
 - **Refusals.** In a seated launch, a `configure` that returns any other backing ends the
   child `Seated` before any Store is opened. In a launch with no seat, `runner.seat` ends
   it `NoSeat`. A host that holds no credential source refuses the order `NoCredentials`
@@ -2028,7 +1931,7 @@ use one removal generation for P. The class's name generation survives, the Hub
 and siblings can keep serving, and a direct group retirement remains denied.
 Within the same class `ensure` of the removed key returns `Gone`. If a new class
 incarnation creates a child under the same application key, it must receive a
-fresh P and prefix. `Keep` and unseated Directory disposal follow the class's
+fresh P and prefix. `Keep` follows the class's
 approved disposition as in [Place classes](launch.md#place-classes).
 
 ### The link endpoint is a helper the host starts

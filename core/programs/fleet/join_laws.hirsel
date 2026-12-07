@@ -17,10 +17,6 @@ fn fleet_join_token_admits_once(
     let key = cluster_key(random)
     let pin = result.unwrap(host_links.identity_pin(key))
     let listen = fleet_kernel.roster.listen_addr(at)
-    match operator_ask(mut cl, BucketRecipients) {
-        MissingRecipient(node) if node == 1 || node == 2 => (),
-        _ => fail("a serving worker without a BB-6 recipient passed Bucket preflight"),
-    }
     let before = roster_image(cl)
     let expiry = host.wall_ms(clock) + 60000
     let Invitation(first) = operator_ask(mut cl, MintInvite(Some(expiry))) else {
@@ -41,47 +37,37 @@ fn fleet_join_token_admits_once(
         || token.seed.fleet_key != unhex(FLEET_PUBLIC) {
         fail("invitation names the wrong controller, Fleet or expiry")
     }
-    let (take bootstrap_socket, _) = bind_host(network, V4(127, 0, 0, 5))
-    let mut peer = test_host(
-        clock,
-        random,
-        0xffffffffffffffff,
-        1,
-        copy_key(key),
-        take bootstrap_socket,
-        clone(cl.initial),
-    )
     let mut catalog: Bytes = list.with_capacity(32)
     host.random(random, mut catalog)
-    let mut invalid = option
-        .unwrap(live.join_request(first, key, listen, catalog, list.new(), random))
+    let mut invalid = option.unwrap(live.join_request(first, key, listen, catalog, catalog, random))
     invalid.listen.port = 0u16
-    let JoinDenied(Invalid) = redeem_request(mut cl, mut peer, clock, random, invalid) else {
+    let JoinDenied(Invalid) = redeem_request(mut cl, clock, random, invalid) else {
         fail("a proof admitted a different listen address")
     }
     if before != roster_image(cl) {
         fail("an invalid proof changed the roster")
     }
     let mut substituted = option
-        .unwrap(live.join_request(first, key, listen, catalog, list.new(), random))
+        .unwrap(live.join_request(first, key, listen, catalog, catalog, random))
     host.random(random, mut substituted.catalog)
-    let JoinDenied(Invalid) = redeem_request(mut cl, mut peer, clock, random, substituted) else {
+    let JoinDenied(Invalid) = redeem_request(mut cl, clock, random, substituted) else {
         fail("join accepted a substituted catalog key")
     }
     let mut redirected = option
         .unwrap(live.join_request(first, key, listen, catalog, catalog, random))
     host.random(random, mut redirected.recipient)
-    let JoinDenied(Invalid) = redeem_request(mut cl, mut peer, clock, random, redirected) else {
+    let JoinDenied(Invalid) = redeem_request(mut cl, clock, random, redirected) else {
         fail("join accepted a substituted credential recipient")
     }
     let mut recipient: Bytes = list.with_capacity(32)
     host.random(random, mut recipient)
     let request = option.unwrap(live.join_request(first, key, listen, catalog, recipient, random))
-    let admitted = redeem_request(mut cl, mut peer, clock, random, request)
+    let admitted = redeem_request(mut cl, clock, random, request)
     let receipt = verdict_bytes(admitted)
-    let Joined(node, attestation, _, _) = take admitted else {
+    let Joined(node, attestation, recovery, envelope) = take admitted else {
         fail("the controller refused a new host")
     }
+    assert(recovery == b"test recovery" && envelope == recipient)
     let pin_bytes = fleet_kernel.roster.pin_digest(pin)
     let enrollment = platform.operator.enrollment_message(
         node,
@@ -113,33 +99,32 @@ fn fleet_join_token_admits_once(
     }
     let installed = roster_image(cl)
     let retry = option.unwrap(live.join_request(first, key, listen, catalog, recipient, random))
-    if verdict_bytes(redeem_request(mut cl, mut peer, clock, random, retry)) != receipt
+    if verdict_bytes(redeem_request(mut cl, clock, random, retry)) != receipt
         || roster_image(cl) != installed {
         fail("a retry with the spent binding did not read back its receipt")
     }
     let mut elsewhere: Bytes = list.with_capacity(32)
     host.random(random, mut elsewhere)
     let rebound = option.unwrap(live.join_request(first, key, listen, catalog, elsewhere, random))
-    let JoinDenied(Spent) = redeem_request(mut cl, mut peer, clock, random, rebound) else {
+    let JoinDenied(Spent) = redeem_request(mut cl, clock, random, rebound) else {
         fail("a spent invitation admitted a second binding of the same key")
     }
     let mut moved = clone(listen)
     moved.port = moved.port ^ 1u16
     let relocated = option.unwrap(live.join_request(first, key, moved, catalog, recipient, random))
-    let JoinDenied(Spent) = redeem_request(mut cl, mut peer, clock, random, relocated) else {
+    let JoinDenied(Spent) = redeem_request(mut cl, clock, random, relocated) else {
         fail("a spent invitation admitted a second listen address of the same key")
     }
     let mut recatalogued: Bytes = list.with_capacity(32)
     host.random(random, mut recatalogued)
     let rekeyed = option
         .unwrap(live.join_request(first, key, listen, recatalogued, recipient, random))
-    let JoinDenied(Spent) = redeem_request(mut cl, mut peer, clock, random, rekeyed) else {
+    let JoinDenied(Spent) = redeem_request(mut cl, clock, random, rekeyed) else {
         fail("a spent invitation admitted a second catalog key of the same key")
     }
     let stranger = cluster_key(random)
-    let replay = option
-        .unwrap(live.join_request(first, stranger, listen, catalog, list.new(), random))
-    let JoinDenied(Spent) = redeem_request(mut cl, mut peer, clock, random, replay) else {
+    let replay = option.unwrap(live.join_request(first, stranger, listen, catalog, catalog, random))
+    let JoinDenied(Spent) = redeem_request(mut cl, clock, random, replay) else {
         fail("consumed token authorized a second key")
     }
     if roster_image(cl) != installed {
@@ -149,7 +134,7 @@ fn fleet_join_token_admits_once(
         fail("mint refused an expiring token")
     }
     let stale_request = option
-        .unwrap(live.join_request(stale, stranger, listen, catalog, list.new(), random))
+        .unwrap(live.join_request(stale, stranger, listen, catalog, catalog, random))
     let mut joiner = test_host(clock, random, node, 8, copy_key(key), take sock, clone(cl.initial))
     let started = host.mono_ns(clock)
     loop {
@@ -167,7 +152,7 @@ fn fleet_join_token_admits_once(
     }
     let after = roster_image(cl)
     let late = option.unwrap(live.join_request(first, key, listen, catalog, recipient, random))
-    if verdict_bytes(redeem_request(mut cl, mut peer, clock, random, late)) != receipt
+    if verdict_bytes(redeem_request(mut cl, clock, random, late)) != receipt
         || roster_image(cl) != after {
         fail("a retry after the host served changed its receipt or the roster")
     }
@@ -175,15 +160,15 @@ fn fleet_join_token_admits_once(
     while host.wall_ms(clock) < stale_token.expiry_ms {
         move_step(mut cl, clock, random)
     }
-    let JoinDenied(Expired) = redeem_request(mut cl, mut peer, clock, random, stale_request) else {
+    let JoinDenied(Expired) = redeem_request(mut cl, clock, random, stale_request) else {
         fail("expired token authorized a new host")
     }
     if after != roster_image(cl) {
         fail("expiry changed the durable roster")
     }
     let distinct = option
-        .unwrap(live.join_request(second, stranger, listen, catalog, list.new(), random))
-    let Joined(4, _, _, _) = redeem_request(mut cl, mut peer, clock, random, distinct) else {
+        .unwrap(live.join_request(second, stranger, listen, catalog, catalog, random))
+    let Joined(4, _, _, _) = redeem_request(mut cl, clock, random, distinct) else {
         fail("independent invitation did not allocate the next node")
     }
     move_done(take cl)
@@ -212,20 +197,10 @@ fn fleet_revoke_invited_seat(
     ) = operator_ask(mut cl, MintInvite(Some(host.wall_ms(clock) + 60000))) else {
         fail("controller refused the invitation")
     }
-    let (take bootstrap_socket, _) = bind_host(network, V4(127, 0, 0, 5))
-    let mut peer = test_host(
-        clock,
-        random,
-        0xffffffffffffffff,
-        1,
-        copy_key(key),
-        take bootstrap_socket,
-        clone(cl.initial),
-    )
     let mut catalog: Bytes = list.with_capacity(32)
     host.random(random, mut catalog)
-    let request = option.unwrap(live.join_request(token, key, listen, catalog, list.new(), random))
-    let Joined(node, _, _, _) = redeem_request(mut cl, mut peer, clock, random, request) else {
+    let request = option.unwrap(live.join_request(token, key, listen, catalog, catalog, random))
+    let Joined(node, _, _, _) = redeem_request(mut cl, clock, random, request) else {
         fail("the controller refused a new host")
     }
     let Some(seat) = host_links.member(cl.root.hub, node) else {
@@ -249,8 +224,8 @@ fn fleet_revoke_invited_seat(
     if again != node || roster_image(cl) != committed {
         fail("a repeated revocation changed the roster")
     }
-    let replay = option.unwrap(live.join_request(token, key, listen, catalog, list.new(), random))
-    let JoinDenied(Roster(Removed)) = redeem_request(mut cl, mut peer, clock, random, replay) else {
+    let replay = option.unwrap(live.join_request(token, key, listen, catalog, catalog, random))
+    let JoinDenied(Roster(Removed)) = redeem_request(mut cl, clock, random, replay) else {
         fail("a revoked seat's token read back its enrollment")
     }
     if roster_image(cl) != committed {
@@ -283,34 +258,74 @@ fn verdict_bytes(verdict: live.JoinVerdict) -> Bytes {
     encoded
 }
 
+// The simulated launcher echoes the recipient as the envelope so the join law can
+// verify that the bound recipient reached the sealer; the Bare-Box law opens a real envelope.
+fn seal_fixture_recipient(
+    _seal: Option[live.WorkerSeal],
+    recipient: Bytes,
+    _clock: Clock,
+) -> Option[(Bytes, Bytes)] {
+    Some((b"test recovery", clone(recipient)))
+}
+
+type ClientJoin: send {
+    socket: UdpSocket,
+    clock: Clock,
+    random: Random,
+    controller: fleet_kernel.roster.Member,
+    proof: Bytes,
+    due: u64,
+}
+
+fn exchange_join(take call: ClientJoin) -> Option[Bytes] waits {
+    let ClientJoin(
+        socket: take opened,
+        clock,
+        random,
+        controller,
+        proof: take proof,
+        due,
+    ) = take call
+    let mut socket = take opened
+    host_links.exchange_join(clock, random, mut socket, controller, take proof, due)
+}
+
 fn redeem_request(
     mut cl: MoveCluster,
-    mut peer: TestHost,
     clock: Clock,
     random: Random,
     proof: live.JoinProof,
 ) -> live.JoinVerdict waits {
     let own = option.unwrap(host_links.member(cl.root.hub, 0))
-    let conn = result.unwrap(host_links.connect_join(mut peer.hub, own))
+    let (take socket, _) = bind_host(cl.network, V4(127, 0, 0, 5))
     let co: std.codec.Codec[live.JoinProof] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(co, mut raw, proof))
     let start = host.mono_ns(clock)
+    let mut client = task.spawn(
+        cl.tasks,
+        bytes 4194304u64,
+        ClientJoin(
+            socket: take socket,
+            clock,
+            random,
+            controller: own,
+            proof: take raw,
+            due: std.clock.deadline_after_ms(start, 3000),
+        ),
+        exchange_join,
+    )
     loop {
         move_step(mut cl, clock, random)
-        tick(mut peer, clock)
-        for event in peer.incoming {
-            match event {
-                JoinConnected(
-                    c,
-                ) if c
-                    == conn => result.unwrap(host_links.join_datagram(mut peer.hub, c, clone(raw))),
-                JoinDatagram(c, reply) if c == conn => {
-                    let answers: std.codec.Codec[live.JoinVerdict] = std.codec.of()
-                    return result.unwrap(std.codec.decode(answers, reply))
-                },
-                _ => (),
-            }
+        match task.try_join(take client) {
+            Error(take running) => {
+                client = take running
+            },
+            Ok(Ok(Some(reply))) => {
+                let answers: std.codec.Codec[live.JoinVerdict] = std.codec.of()
+                return result.unwrap(std.codec.decode(answers, reply))
+            },
+            _ => fail("the pinned join endpoint did not reply"),
         }
         check_time(clock, start, "the pinned join endpoint did not reply")
     }

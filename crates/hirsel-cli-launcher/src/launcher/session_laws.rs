@@ -461,7 +461,7 @@ fn session_vectors() {
         ),
         (
             Request::DropPlace(173, 2),
-            "25000000ad000000000000000200000000000000".into(),
+            "24000000ad000000000000000200000000000000".into(),
         ),
     ];
     let events = [
@@ -664,14 +664,14 @@ fn session_vectors() {
         ),
         (Event::Fenced, "0a000000"),
         (Event::Collected(3), "0b0000000300000000000000"),
-        (Event::CollectFailed, "28000000"),
+        (Event::CollectFailed, "27000000"),
         (
             Event::PlaceDropped(173, 2),
-            "29000000ad000000000000000200000000000000",
+            "28000000ad000000000000000200000000000000",
         ),
         (
             Event::AssetsStaged(attempt(), vec![0x5a; 32]),
-            "2200000008070605040302011817161514131211200000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+            "2100000008070605040302011817161514131211200000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
         ),
         (
             Event::Need(
@@ -802,7 +802,7 @@ fn session_vectors() {
                 version: 9,
                 reason: "expired".into(),
             }]),
-            "2700000001000000010000006109000000000000000700000065787069726564",
+            "2600000001000000010000006109000000000000000700000065787069726564",
         ),
         (
             Event::LinkEnded(

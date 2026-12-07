@@ -210,22 +210,6 @@ fn relay_move(n: Net, c: Clock, order: live.Order, claim: Bytes, signature: Byte
 }
 
 // Hands one restored-seat order to the host. None when the host gave no answer that settles it.
-fn relay_restored(
-    n: Net,
-    c: Clock,
-    order: platform.operator.RestoredAssignment,
-    signature: Bytes,
-) -> Option[live.Outcome] waits {
-    match ask_host(n, c, AssignRestoredAsk(clone(order), clone(signature)))? {
-        NodeAnswer(_) => Some(Taken),
-        ErrorAnswer(class, why) => if platform.operator.order_refusal_final(class) {
-            Some(Refusal(string.from(why)))
-        } else {
-            None
-        },
-        _ => None,
-    }
-}
 
 pub fn main(
     keys: Dir,
@@ -309,9 +293,6 @@ pub fn main(
     // The controller places only on a host whose slots it heard lately (FLT-4 capacity).
     let mut slots = 0u64
     let mut gauge = live.no_gauge()
-    let mut needs_bucket = false
-    let mut incoming_grant: Bytes = list.new()
-    let mut grant_id: Option[Inline[u8, 32]] = None
     let mut checked = 0u64
     let mut reported = 0u64
     let mut frames = live.stream_frames()
@@ -331,10 +312,6 @@ pub fn main(
                     capacity_bytes: status.capacity_bytes,
                     owed_count: status.owed_count,
                 )
-                needs_bucket = match status.seed {
-                    Some(seed) => seed.bucket == None,
-                    None => false,
-                }
             }
         }
         if let Error(
@@ -396,39 +373,6 @@ pub fn main(
                 _ => clone(received),
             }
             if from == controller {
-                if let Some(WorkerBucketPart(at, size, digest, part)) = live.decode(data) {
-                    if !needs_bucket
-                        || size > live.REGISTRATION_FRAME
-                        || at >= size
-                        || list.len(part) == 0
-                        || list.len(part) > size - at {
-                        continue
-                    }
-                    if grant_id != Some(digest) {
-                        grant_id = Some(digest)
-                        list.clear(mut incoming_grant)
-                    }
-                    if list.len(incoming_grant) == at {
-                        list.append(mut incoming_grant, part)
-                    }
-                    if list.len(incoming_grant) == size {
-                        if std.sha256.hash(incoming_grant) == digest {
-                            if let Some(
-                                WorkerBucketAsk(take grant, take sig),
-                            ) = platform.operator.decode_ask(incoming_grant) {
-                                if let Some(
-                                    NodeAnswer(accepted),
-                                ) = ask_host(n, c, WorkerBucketAsk(take grant, take sig)) {
-                                    if let Some(seed) = accepted.seed {
-                                        needs_bucket = seed.bucket == None
-                                    }
-                                }
-                            }
-                        }
-                        list.clear(mut incoming_grant)
-                    }
-                    continue
-                }
                 if let Some(FenceGenesis(who, generation, take sig)) = live.decode(data) {
                     if who.node == node && who.incarnation <= incarnation {
                         let query: platform.operator.Ask = FenceGenesisAsk(
@@ -513,22 +457,6 @@ pub fn main(
                                 mut hub,
                                 controller,
                                 HorizonTimes(next_id, take next_scopes),
-                            )
-                        }
-                    }
-                    continue
-                }
-                if let Some(RestoredOrder(order, sig)) = live.decode(data) {
-                    if from == controller
-                        && order.node == node
-                        && order.incarnation == incarnation {
-                        if let Some(take outcome) = relay_restored(n, c, order, sig) {
-                            live.assign_answer(
-                                mut hub,
-                                controller,
-                                order.place,
-                                order.generation,
-                                take outcome,
                             )
                         }
                     }
@@ -622,9 +550,6 @@ pub fn main(
         }
         if host.mono_ns(c) - reported >= REPORT_NS {
             reported = host.mono_ns(c)
-            if needs_bucket {
-                live.send(mut hub, controller, 0, WorkerBucketRead(list.len(incoming_grant)))
-            }
             let report: live.Wire = MoveReport(slots, 0u64, clone(gauge))
             live.send(mut hub, controller, 0u64, report)
             // The due queue drains before the inventory pass: wants, then due registration rows.
@@ -697,13 +622,6 @@ pub fn redeem(
     let codec: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
     let controller = std.codec.decode(codec, token.seed.controller) ?=> |_| Exit(status: 64)
     if args.get(argv, 0) == Some("up-controller-ip") {
-        if token.seed.bucket == None {
-            return Error(refuse(
-                err,
-                "run hirsel fleet bucket s3://… before joining another host",
-                64,
-            ))
-        }
         let address = fleet_kernel.roster.socket_addr(controller.listen)
         let mut ip = string.new()
         std.net.push_ip(mut ip, address.ip)

@@ -308,7 +308,6 @@ pub enum Request {
     SuspendServing(Child),
     RestoreOperation(u64, Vec<u8>),
     EraseSeat(u64, u64, Seat, Vec<u8>),
-    InstallWorkerBucket(u64, Vec<u8>),
     StageAssets(Group, Attempt, Vec<String>, Vec<ManifestFile>, u64),
     StageAssetsData(Attempt, Vec<u8>),
     StageAssetsEnd(Attempt),
@@ -397,7 +396,6 @@ pub enum Event {
     OperatorOffer(u64, Vec<u8>, bool),
     RestoreResult(u64, Vec<u8>),
     SeatStoreDeleted(u64, u64, Vec<u8>),
-    WorkerBucketInstalled(u64, bool),
     AssetsNeed(Attempt, Vec<Vec<u8>>, bool),
     /// The staged asset generation's digest: `Launch.assets` names it.
     AssetsStaged(Attempt, Vec<u8>),
@@ -827,8 +825,7 @@ session_wire!(Request, "request tag", w, r;
     26 => SuspendServing(child) { child.put(w); } => Self::SuspendServing(Child::get(r)?),
     27 => RestoreOperation(conn, ask) { w.u64(*conn); w.bytes(ask); } => Self::RestoreOperation(r.u64()?, r.bytes()?),
     28 => EraseSeat(place, generation, seat, claim) { w.u64(*place); w.u64(*generation); seat.put(w); w.bytes(claim); } => Self::EraseSeat(r.u64()?, r.u64()?, Seat::get(r)?, r.bytes()?),
-    29 => InstallWorkerBucket(conn, envelope) { w.u64(*conn); w.bytes(envelope); } => Self::InstallWorkerBucket(r.u64()?, r.bytes()?),
-    30 => StageAssets(g, a, roots, files, deadline_ms) {
+    29 => StageAssets(g, a, roots, files, deadline_ms) {
         g.put(w);
         a.put(w);
         w.strings(roots);
@@ -845,15 +842,15 @@ session_wire!(Request, "request tag", w, r;
         let files = (0..n).map(|_| ManifestFile::get(r)).collect::<io::Result<_>>()?;
         Self::StageAssets(g, a, roots, files, r.u64()?)
     },
-    31 => StageAssetsData(a, bytes) {
+    30 => StageAssetsData(a, bytes) {
         a.put(w);
         w.bytes(bytes);
     } => Self::StageAssetsData(Attempt::get(r)?, r.bytes()?),
-    32 => StageAssetsEnd(a) { a.put(w); } => Self::StageAssetsEnd(Attempt::get(r)?),
-    33 => StartCapture(l, a, ordinary) { l.put(w); a.put(w); w.bytes(ordinary); }
+    31 => StageAssetsEnd(a) { a.put(w); } => Self::StageAssetsEnd(Attempt::get(r)?),
+    32 => StartCapture(l, a, ordinary) { l.put(w); a.put(w); w.bytes(ordinary); }
         => Self::StartCapture(Launch::get(r)?, Attempt::get(r)?, r.bytes()?),
-    34 => ReadCapture(a, offset, room) { a.put(w); w.u64(*offset); w.u64(*room); } => Self::ReadCapture(Attempt::get(r)?, r.u64()?, r.u64()?),
-    36 => SampleResidents(conn, children) {
+    33 => ReadCapture(a, offset, room) { a.put(w); w.u64(*offset); w.u64(*room); } => Self::ReadCapture(Attempt::get(r)?, r.u64()?, r.u64()?),
+    35 => SampleResidents(conn, children) {
         w.u64(*conn);
         w.len(children.len());
         for child in children { child.put(w); }
@@ -862,8 +859,8 @@ session_wire!(Request, "request tag", w, r;
         let n = r.count(16)?;
         Self::SampleResidents(conn, (0..n).map(|_| Child::get(r)).collect::<io::Result<_>>()?)
     },
-    35 => DropCapture(a) { a.put(w); } => Self::DropCapture(Attempt::get(r)?),
-    37 => DropPlace(place, incarnation) { w.u64(*place); w.u64(*incarnation); }
+    34 => DropCapture(a) { a.put(w); } => Self::DropCapture(Attempt::get(r)?),
+    36 => DropPlace(place, incarnation) { w.u64(*place); w.u64(*incarnation); }
         => Self::DropPlace(r.u64()?, r.u64()?),
 );
 

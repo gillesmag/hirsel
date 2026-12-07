@@ -1,7 +1,5 @@
-// Three Fleet hosts on distinct loopback addresses run the live move over their
-// pinned QUIC links. Node 0 is the controller and the client. Nodes 1 and 2 hold
-// Places, each Place a Store of its own in one loopback bucket. Every step asserts
-// that no two hosts serve one Place at the same head epoch.
+// The controller and two workers use pinned loopback QUIC links and one bucket.
+// Every step asserts that no two hosts serve one Place at the same head epoch.
 type Reply {
     node: u64,
     incarnation: u64,
@@ -69,7 +67,6 @@ type MoveCluster {
     initial: fleet_kernel.roster.Roster
 }
 
-// The laws' Places: numbers 1 and 2, each a Store of its own in the loopback bucket.
 const PLACES: u64 = 2
 
 // RFC 8032 §7.1 TEST 1 as the Fleet's assignment key, in PKCS#8.
@@ -205,6 +202,7 @@ fn move_cluster_on(
             max_history: None,
             barrier_window_ms: None,
         ),
+        live.test_coordinates(),
     ))
     let head_monitors = law_attach_heads_monitored(
         mut control,
@@ -301,7 +299,8 @@ fn fleet_host(
     incarnation: u64,
     group: String,
 ) -> platform.Host waits {
-    let config = platform.settings(Some(4u64), Some(1000u64))
+    let mut config = platform.settings(Some(4u64), Some(1000u64))
+    config.fleet = Some(live.test_fleet_settings())
     let mut db = result
         .unwrap(store.memory(
         clock,
@@ -340,7 +339,7 @@ fn fleet_host(
         platform.operator.Seed(
             controller: list.new(),
             fleet_key: unhex(FLEET_PUBLIC),
-            bucket: None,
+            bucket: live.test_coordinates(),
         ),
     ) else {
         fail("fixture: the platform host did not enroll")
@@ -444,7 +443,7 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
             },
             JoinDatagram(conn, raw) => {
                 result
-                    .unwrap(live.serve_join(
+                    .unwrap(live.serve_join_with(
                     mut cl.db,
                     mut cl.root.hub,
                     cl.cell,
@@ -452,6 +451,7 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
                     conn,
                     raw,
                     clock,
+                    seal_fixture_recipient,
                 ))
             },
             JoinConnected(_) => (),
@@ -874,13 +874,13 @@ fn fleet_move_under_started_controller(
             max_history: None,
             barrier_window_ms: None,
         ),
-        Some(live.FleetBucket(
+        live.FleetBucket(
             net: network,
             bucket: fleet_root(take endpoint),
             access: "AKIAFLEETMOVE",
             key: secret.share(cl.key),
             session_token: "",
-        )),
+        ),
         tasks,
         clock,
         random,

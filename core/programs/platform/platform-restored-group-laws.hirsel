@@ -452,163 +452,6 @@ fn test_la11_host_adopts_restored_child(
     Ok(())
 }
 
-fn report_cutover_backing(mut fixture: Rig, name: String, lo: u64, capable: bool) waits {
-    add(mut fixture, name, "t")
-    op_wake(mut fixture, name)
-    let child = last(fixture, name)
-    let mut description = describe_of(image())
-    description.bucket_cutover = capable
-    let report = runner.PlaceReady(
-        version: 1u64,
-        store_hi: 2u64,
-        store_lo: lo,
-        release: result.unwrap(runner.described_release(description)),
-        ready_ns: 0u64,
-        ingress_sockets: 0u64,
-        read: opened_read(2u64, lo),
-        describe: result.unwrap(runner.encode_describe(description)),
-    )
-    let replies = apply(mut fixture, Got(Placed(take child, PlaceOpened(take report))))
-    pump(mut fixture, take replies)
-}
-
-@test
-fn fleet_bucket_requires_each_admitted_release(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut fixture = rig(c, rnd, 3u64)
-    report_cutover_backing(mut fixture, "app", 1u64, true)
-    let _ = store.run(
-        mut fixture.h.db,
-        None,
-        (store.copy_env(fixture.h.t.groups), image_two()),
-        fn(mut tx, e) -> Result[(), Refused] {
-            let Some(g0) = st(store.fetch(tx, e.0, "app"))? else {
-                return Error(Unknown)
-            }
-            let mut g = g0
-            list.push(mut g.retained, clone(e.1))
-            st(store.put(mut tx, e.0, "app", take g))
-        },
-    )
-    let BucketSourcesAnswer(sources) = observe_answer(mut fixture, BucketSourcesAsk) else {
-        fail("admitted managed release could not switch to a Bucket")
-    }
-    expect(
-        list.len(sources) == 1u64
-            && sources[0].group.name == "app"
-            && sources[0].parent.hi == 2u64
-            && sources[0].parent.lo == 1u64
-            && sources[0].activation == 1u64
-            && sources[0].assembly == image()
-            && list.len(sources[0].retained) == 1u64
-            && sources[0].retained[0] == image_two(),
-        "cutover preflight selected the wrong Directory release",
-    )
-    report_cutover_backing(mut fixture, "disk", 2u64, false)
-    let mut reopened = restart(take fixture, 3u64)
-    let ErrorAnswer(DeniedClass, why) = observe_answer(mut reopened, BucketSourcesAsk) else {
-        fail("cutover admitted a Directory-only release after Catalog restart")
-    }
-    expect(why == "release cannot open a Fleet Bucket seat: disk", "preflight refusal")
-    for name in ["app", "disk"] {
-        let subject = must(subject_of(reopened.h, name), "preflight retained group")
-        expect(
-            option.is_some(subject.store_id) && option.is_some(subject.predecessor),
-            "preflight retired a Directory owner",
-        )
-    }
-    Ok(())
-}
-
-/// bug: The cutover inventory named only each group's own and retained assemblies, so a class
-/// template no child runs yet was never put at the code prefix, and a child launched under the
-/// Bucket could not fetch it.
-/// oracle: fleet.md FLT-6: every release a host may launch after cutover is published before
-/// `fleet-commit`. Hub `hub` holds fixed class `repos` with image NINE and open class `apps`
-/// with one published template T: its source names T then NINE (class order `apps`, `repos`),
-/// and its own assembly and retained list are unchanged.
-@test
-fn fleet_bucket_sources_name_every_class_template(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut fixture = rig(c, rnd, 3u64)
-    report_cutover_backing(mut fixture, "hub", 1u64, true)
-    let template = digest_of(b"open class template")
-    let made = {
-        let t = view fixture.h.t
-        store.run(
-            mut fixture.h.db,
-            None,
-            (store.copy_env(t), image_two(), clone(template)),
-            fn(mut tx: store.Tx, e: (Tables, Bytes, Bytes)) -> Result[(), Refused] {
-                let fixed = ClassLine(
-                    template: fixed_line(clone(e.1), list.new()),
-                    children: 4u32,
-                    memory: None,
-                    retire: Keep,
-                )
-                class_put(
-                    mut tx,
-                    e.0,
-                    ClassId(hub: "hub", param: "repos"),
-                    fixed,
-                    Some(harness_class_image(clone(e.1))),
-                )?
-                let apps = ClassId(hub: "hub", param: "apps")
-                let line = ClassLine(
-                    template: OpenTemplate(operator.OpenLine(
-                        package_roots: list.new(),
-                        templates: 1u32,
-                        kinds: list.new(),
-                    )),
-                    children: 4u32,
-                    memory: None,
-                    retire: Keep,
-                )
-                class_put(mut tx, e.0, clone(apps), line, None)?
-                let Some(row) = st(store.fetch(tx, e.0.classes, apps))? else {
-                    return Error(Unknown)
-                }
-                let mut held = row
-                list.push(
-                    mut held.published,
-                    HeldTemplate(
-                        recipe: clone(e.2),
-                        assembly: clone(e.2),
-                        source: list.new(),
-                        grants: list.new(),
-                        bindings: list.new(),
-                        roots: list.new(),
-                        gate: launcher.Green(
-                            tree: list.new(),
-                            root: list.new(),
-                            toolchain: list.new(),
-                        ),
-                        image_bytes: 0u64,
-                        recipe_bytes: 0u64,
-                        root_limit: 0u64,
-                        describe: list.new(),
-                        used: 0u64,
-                    ),
-                )
-                st(store.put(mut tx, e.0.classes, apps, take held))
-            },
-        )
-    }
-    let _ = must(decided(mut fixture.h, take made), "classes")
-    let _ = must(synced(mut fixture.h), "class sync")
-    let BucketSourcesAnswer(sources) = observe_answer(mut fixture, BucketSourcesAsk) else {
-        fail("a Hub with classes could not switch to a Bucket")
-    }
-    expect(
-        list.len(sources) == 1u64
-            && sources[0].group.name == "hub"
-            && sources[0].assembly == image()
-            && list.len(sources[0].retained) == 0u64
-            && sources[0].templates == [clone(template), image_two()],
-        "the cutover inventory did not name every class template",
-    )
-    Ok(())
-}
-
-// The `Option[CodePrefix]` carried by the `Assemble` request for attempt `a`, if sent.
 fn assemble_prefix_of(r: Rig, a: launcher.Attempt) -> Option[Option[launcher.CodePrefix]] {
     let mut found: Option[Option[launcher.CodePrefix]] = None
     for q in r.asked {
@@ -750,10 +593,17 @@ fn assemble_carries_code_prefix_and_refuses_code_missing(
 
     // 4. `publish_admitted` (open class template) passes `seat`; `CodeMissing` answers
     // Unavailable (`5u8`).
-    let mut r4 = rig(c, rnd, 4u64)
-    r4.h.journal.enabled = true
-    let open_hub = open_publish_hub(mut r4, 2u32)
+    let mut r4 = bucket_rig(c, rnd)
+    stream_host(mut r4)
     must(enroll(mut r4.h, 7u64, join_seed()), "enroll open hub")
+    add(mut r4, "hub", "t")
+    let _ = must(
+        class_approve(mut r4.h, repos(), approved_line(open_class(2u32))),
+        "approve open class",
+    )
+    let conn4 = order_place(mut r4, rnd, "hub", 41u64)
+    expect(option.is_none(error_on(r4, conn4)), "the open Hub was not seated")
+    let open_hub = last(r4, "hub")
     open_place_ask(mut r4, open_hub, 1u64, open_publish_request("first"))
     let a4 = open_publish_admitted(mut r4, 80u8, launcher.no_grants(), list.new(), list.new())
     expect(
@@ -766,40 +616,17 @@ fn assemble_carries_code_prefix_and_refuses_code_missing(
         "open publish CodeMissing did not answer Unavailable",
     )
 
-    // 5. `capture_admitted` passes `seat` + `[current, retained]`.
-    let mut r5 = rig(c, rnd, 4u64)
-    add(mut r5, "g", "t")
-    let _ = store.run(
-        mut r5.h.db,
-        None,
-        (store.copy_env(r5.h.t.groups), image_three()),
-        fn(mut tx, e) -> Result[(), Refused] {
-            let Some(g0) = st(store.fetch(tx, e.0, "g"))? else {
-                return Error(Unknown)
-            }
-            let mut g = g0
-            list.push(mut g.retained, clone(e.1))
-            st(store.put(mut tx, e.0, "g", take g))
-        },
-    )
-    op_wake(mut r5, "g")
-    answer_opened(mut r5, "g", 1u64)
+    // A seated host refuses to capture its running Bucket Place.
+    let mut r5 = bucket_rig(c, rnd)
     must(enroll(mut r5.h, 7u64, join_seed()), "enroll capture host")
+    add(mut r5, "g", "t")
+    let conn5 = order_place(mut r5, rnd, "g", 42u64)
+    expect(option.is_none(error_on(r5, conn5)), "the capture target was not seated")
+    answer_opened(mut r5, "g", 1u64)
     let old = last(r5, "g")
     let catalog = store.identity(r5.h.db)
     let capture = operator.ask_bytes(TapeCaptureAsk("g", Some(old.group.incarnation), 100u64))
     send(mut r5, 100u64, PinnedAsk(catalog.hi, catalog.lo, take capture))
-    let Some((a5, RecordingOf(_))) = last_admit(r5) else {
-        fail("capture: missing RecordingOf Admit")
-    }
-    feed(mut r5, [Admitted(a5, image(), summary_of(10u64, 10u64, launcher.no_grants()), "")])
-    expect(
-        assemble_matches(
-            r5,
-            a5,
-            Some(launcher.CodePrefix(seat: clone(seat), prior: clone(expected_prior))),
-        ),
-        "capture_admitted did not pass CodePrefix with current and retained prior",
-    )
+    expect(errored(r5, 100u64, DeniedClass), "the host admitted a capture of a Bucket Place")
     Ok(())
 }

@@ -365,6 +365,7 @@ fn restart_controller(mut cl: MoveCluster, to: Sender[certs.DnsExchange], clock:
             max_history: None,
             barrier_window_ms: None,
         ),
+        live.test_coordinates(),
     ))
     law_attach_heads(mut cl.control, cl.network, cl.port, cl.key, cl.tasks, clock, cl.random)
     result.unwrap(live.places_open(mut cl.control, mut cl.deliveries, cl.db))

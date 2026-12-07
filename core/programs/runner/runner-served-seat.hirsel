@@ -62,7 +62,7 @@ pub fn serve_simulated_seat[G: send, H: shareable + inert + send, S: send, A: se
         fields: take fields,
     )
     let mut p = local_place_run(take cfg)
-    if let Seat(_, mut open, _) = p.backing.source {
+    if let Seat(_, mut open) = p.backing.source {
         open = SimulatedSeat(box.new(take source), open_served_seat)
     } else {
         return Error(NoSeat)

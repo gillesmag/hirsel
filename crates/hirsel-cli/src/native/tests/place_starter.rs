@@ -639,12 +639,12 @@ fn old_sdk_places_entries_after_contract_update() {
     let command = starter(&law);
     let source = law.path("app/main.hirsel");
     let starter = fs::read_to_string(&source).unwrap();
-    let registration = "    runner.allow_bucket_cutover(mut entries)";
+    let registration = "    runner.site_assets(mut entries, asset)";
     assert_eq!(starter.matches(registration).count(), 1);
     let common = starter.replace(
         registration,
         concat!(
-            "    runner.allow_bucket_cutover(mut entries)\n",
+            "    runner.site_assets(mut entries, asset)\n",
             "    runner.compute(mut entries, code.describe(compat_argument), 65536u64, runner.DEFAULT_STEPS)?\n",
             "    runner.compute(mut entries, code.describe(compat_result), 65536u64, runner.DEFAULT_STEPS)?\n",
             "    runner.compute(mut entries, code.describe(compat_sibling), 65536u64, runner.DEFAULT_STEPS)?"

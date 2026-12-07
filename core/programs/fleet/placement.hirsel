@@ -258,9 +258,7 @@ fn placement_commit(
             want: None,
         ))
     }
-    if c.bucket != None
-        && store.get(reader, store.snapshot(db), d.tables.catalog_keys, c.me) ?=> |_| Storage
-            != None {
+    if store.get(reader, store.snapshot(db), d.tables.catalog_keys, c.me) ?=> |_| Storage != None {
         let _ = founder_enroll(mut c, d, mut db, hub)
     }
     let prepared = plan_placement(mut c, mut d, mut db, hub, command)

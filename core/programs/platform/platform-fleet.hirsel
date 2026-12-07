@@ -40,7 +40,6 @@ type AssignmentRow: codec + send {
     class_seat: Option[(operator.ClassSeatBinding, Bytes)],
     class_removal_owed: bool,
     journal_store: Option[store.StoreId],
-    restored: Option[operator.RestoredSeat],
     // The generation of the Order under which this host began its current tenancy of the
     // Place: the seat incarnation of `STATE/places/<P>/<I>/` (launch.md "Group directories").
     seated_at: u64,
@@ -154,13 +153,7 @@ pub fn enrolled(h: Host) -> Option[u64] noalloc {
 // The join seed this host pinned at enrollment, or None before enrollment.
 pub fn pinned_seed(h: Host) -> Option[operator.Seed] {
     match h.node.enrolled {
-        Some(e) => {
-            let mut effective: operator.Seed = clone(e.seed)
-            if let Some(coords) = view h.attached_bucket {
-                effective.bucket = Some(clone(coords))
-            }
-            Some(take effective)
-        },
+        Some(e) => Some(clone(e.seed)),
         None => None,
     }
 }
@@ -191,7 +184,7 @@ fn enroll_turn(mut h: Host, node: u64, seed: operator.Seed) -> Result[(), Refuse
         return Ok(())
     }
     // A bucket host's classes are streamed seats (fleet.md FLT-10 "The seat's journal slot").
-    if (option.is_some(seed.bucket) || option.is_some(h.attached_bucket)) && !h.journal.enabled {
+    if !h.journal.enabled {
         let reader = st(store.reader(h.db))?
         let first: store.Bound[ClassId] = Unbounded
         let mut names = st(store.scan(
@@ -205,6 +198,19 @@ fn enroll_turn(mut h: Host, node: u64, seed: operator.Seed) -> Result[(), Refuse
             return Error(Denied(
                 "a Place class on a Fleet host needs the host stream: set host.journal to Streamed",
             ))
+        }
+    }
+    let reader = st(store.reader(h.db))?
+    let snap = store.snapshot(h.db)
+    let mut groups = st(store.scan(reader, snap, h.t.groups, Unbounded, Unbounded))?
+    while let Some((name, group)) = st(store.next(reader, mut groups))? {
+        if name != CERTS_GROUP {
+            let observed = st(store.get(reader, snap, h.t.wake, name))? ?=> |_| Unknown
+            if observed.gen != 0u64 || option.is_some(group.store_id) {
+                return Error(Denied(
+                    "Fleet enrollment requires a Catalog with no opened user Stores",
+                ))
+            }
         }
     }
     let row = NodeRow(
@@ -228,128 +234,6 @@ fn enroll_turn(mut h: Host, node: u64, seed: operator.Seed) -> Result[(), Refuse
         h.node = take row
     }
     done
-}
-
-// The signed grant can attach a previously unseated worker once. Its coordinates
-// become authoritative only after its launcher has opened the BB-6 envelope.
-fn receive_worker_bucket(
-    mut h: Host,
-    conn: u64,
-    grant: operator.WorkerBucket,
-    sig: Bytes,
-    mut out: List[launcher.Request],
-) waits {
-    let Ok(key) = catalog_public_key(h) else {
-        refuse(mut h, conn, StoreClass, "cannot read Catalog attestation")
-        return
-    }
-    if enrolled(h) != Some(grant.node)
-        || key != grant.catalog
-        || !fleet_signed(h, operator.worker_bucket_message(grant), sig) {
-        refuse(mut h, conn, DeniedClass, "wrong Fleet worker grant")
-        return
-    }
-    if let Some(already) = fleet_bucket(h) {
-        if already != grant.coordinates {
-            refuse(mut h, conn, DeniedClass, "another Bucket is pinned")
-        } else {
-            let observed = node_view(h)
-            answer_observation(mut h, conn, take observed)
-        }
-        return
-    }
-    if h.pending_bucket != None {
-        refuse(mut h, conn, BusyClass, "installing worker credential")
-        return
-    }
-    if release_in_flight(h) {
-        refuse(mut h, conn, BusyClass, RELEASE_IN_FLIGHT)
-        return
-    }
-    h.pending_bucket = Some((conn, clone(grant.coordinates)))
-    list.push(mut out, InstallWorkerBucket(conn, clone(grant.envelope)))
-}
-
-const RELEASE_IN_FLIGHT: String = "a release assembled without the Fleet code prefix is in flight"
-
-// A release asked of the launcher without the Fleet code prefix may still be recorded: an
-// admission assembling or describing its release, a capture, a class publish, or a deploy
-// not yet Installed or Failed. The worker Bucket attaches only while none is, so every
-// release the host records once attached was assembled under the prefix and published
-// before it was recorded (fleet.md FLT-6).
-fn release_in_flight(h: Host) -> bool waits {
-    if map.len(h.captures) != 0u64 || list.len(h.publishes) != 0u64 {
-        return true
-    }
-    for (_, v) in h.vol {
-        if let Some(d) = view v.admit {
-            match d.stage {
-                Assembling | Describing(_) => return true,
-                _ => (),
-            }
-        }
-    }
-    let read_handle = result.unwrap(store.reader(h.db))
-    let Ok(
-        take scanned,
-    ) = store.scan(read_handle, store.snapshot(h.db), h.t.deploys, Unbounded, Unbounded) else {
-        return true
-    }
-    let mut rows = take scanned
-    loop {
-        match store.next(read_handle, mut rows) {
-            Ok(Some((_, d))) => match d.outcome {
-                Installed | Failed(_) => (),
-                _ => return true,
-            },
-            Ok(None) => return false,
-            Error(_) => return true,
-        }
-    }
-}
-
-fn worker_bucket_installed(mut h: Host, conn: u64, opened: bool) waits {
-    let waiting_conn = match h.pending_bucket {
-        Some((id, _)) => Some(id),
-        None => None,
-    }
-    if waiting_conn != Some(conn) {
-        return
-    }
-    let Some((_, take coordinates)) = replace(mut h.pending_bucket, None) else {
-        return
-    }
-    if !opened {
-        bucket_failed(mut h.bucket_log, "worker_envelope", 0u64, h.observed_mono_ns)
-        refuse(mut h, conn, DeniedClass, "launcher refused the worker envelope")
-        return
-    }
-    // An assembly asked while the launcher installed the credential went without the code
-    // prefix: the Bucket stays unattached and the grant is sent again once it settles.
-    if release_in_flight(h) {
-        refuse(mut h, conn, BusyClass, RELEASE_IN_FLIGHT)
-        return
-    }
-    let r = store.run(
-        mut h.db,
-        None,
-        (store.copy_env(h.t.worker_bucket), store.copy_env(coordinates)),
-        fn(mut tx, e) -> Result[(), Refused] {
-            st(store.cell_set(mut tx, e.0, clone(e.1)))
-        },
-    )
-    let observed = match decided(mut h, take r) {
-        Ok(()) => {
-            h.attached_bucket = Some(take coordinates)
-            h.policy.bucket_credential = Some("Fleet seat Cred sealed:fleet_bucket kdf")
-            match synced(mut h) {
-                Ok(()) => node_view(h),
-                Error(e) => Error(clone(e)),
-            }
-        },
-        Error(e) => Error(clone(e)),
-    }
-    answer_observation(mut h, conn, take observed)
 }
 
 // Asks the launcher to run the `fleet_link` helper for this incarnation, when the host is
@@ -550,7 +434,7 @@ fn assign_turn(
         return Error(Denied("assignment signature"))
     }
     genesis_horizon(mut h, a)?
-    match accept(mut h, a, list.new(), None, Some(clone(sig)), Some(now)) {
+    match accept(mut h, a, list.new(), Some(clone(sig)), Some(now)) {
         Ok(take out) => Ok(take out),
         Error(take e) => {
             if operator.order_refusal_final(class_of(e)) {
@@ -821,7 +705,7 @@ fn move_turn(
     if permit_epoch(claim) == None {
         return Error(Missing("claim_auth"))
     }
-    accept(mut h, a, clone(claim), None, None, None)
+    accept(mut h, a, clone(claim), None, None)
 }
 
 // The Place another group of this host's catalog holds as `place`, which `group` then cannot
@@ -846,10 +730,7 @@ pub fn group_place(h: Host, group: String) -> Result[Option[u64], Refused] waits
 
 fn fleet_bucket(h: Host) -> Option[operator.BucketCoordinates] {
     match h.node.enrolled {
-        Some(e) => match h.attached_bucket {
-            Some(coords) => Some(clone(coords)),
-            None => clone(e.seed.bucket),
-        },
+        Some(e) => Some(clone(e.seed.bucket)),
         None => None,
     }
 }
@@ -1420,30 +1301,6 @@ fn stream_nonuse(
     Ok(StreamNonUseAnswer(take receipt))
 }
 
-// A verified assignment. `claim` is the move's claim, or empty when the group was not
-// moved: the launch this assignment starts opens under exactly that.
-fn accept_restored(
-    mut h: Host,
-    order: operator.RestoredAssignment,
-    signature: Bytes,
-) -> Result[List[launcher.Request], Refused] waits {
-    if !fleet_signed(h, operator.restored_assignment_message(order), signature) {
-        return Error(Denied("restored assignment signature"))
-    }
-    if option.is_none(fleet_bucket(h)) {
-        return Error(Denied("a restored assignment needs a pinned Bucket"))
-    }
-    let a = Assignment(
-        group: clone(order.group),
-        place: order.place,
-        node: order.node,
-        incarnation: order.incarnation,
-        generation: order.generation,
-        scope: clone(order.scope),
-    )
-    accept(mut h, a, list.new(), Some(clone(order.seat)), None, None)
-}
-
 // Whether `scope` is a whole encoded scope whose subject is group `name`: a root group's own
 // `HorizonGroupScope` of its name, or a class child's `HorizonClassScope` of its Hub and
 // class. The incarnations are the controller's signed word, fixed at Placement.
@@ -1462,7 +1319,6 @@ fn accept(
     mut h: Host,
     a: Assignment,
     claim: Bytes,
-    restored: Option[operator.RestoredSeat],
     genesis_signature: Option[Bytes],
     now: Option[Now],
 ) -> Result[List[launcher.Request], Refused] waits {
@@ -1477,7 +1333,6 @@ fn accept(
     }
     let mut out: List[launcher.Request] = list.new()
     let now_s = h.clock_s
-    let bucket_host = option.is_some(fleet_bucket(h))
     let credentials = h.policy.bucket_credential != None
     let row = AssignmentRow(
         place: a.place,
@@ -1487,7 +1342,6 @@ fn accept(
         class_seat: None,
         class_removal_owed: false,
         journal_store: None,
-        restored: clone(restored),
         seated_at: a.generation,
         scope: clone(a.scope),
     )
@@ -1504,7 +1358,6 @@ fn accept(
                 store.copy_env(now_s),
                 store.copy_env(t),
                 store.copy_env(claim),
-                bucket_host,
                 credentials,
                 a.node,
                 store.copy_env(genesis_signature),
@@ -1530,7 +1383,7 @@ fn accept(
                 ) = st(store.fetch(tx, call_env.3.standalone_buckets, found.incarnation))? {
                     return Error(Denied("a standalone Bucket cannot become a Fleet seat"))
                 }
-                if call_env.5 && !call_env.6 {
+                if !call_env.5 {
                     return Error(NoCredentials)
                 }
                 // One Place per group, one group per Place: checked before the generation floor,
@@ -1556,9 +1409,6 @@ fn accept(
                         return Error(Stale(prior.generation))
                     }
                     if prior.generation == call_env.1.generation {
-                        if prior.restored != call_env.1.restored {
-                            return Error(Denied("conflicting restored assignment"))
-                        }
                         return Ok(AcceptedOnly)
                     }
                 }
@@ -1567,19 +1417,7 @@ fn accept(
                 // relay's retry after the row is `Clean` takes it whole. A plain assignment to a
                 // running group only records its generation.
                 let w = st(store.fetch(tx, call_env.3.wake, call_env.0))? ?=> |_| Unknown
-                if let Some(seat) = view call_env.1.restored {
-                    let expected = st(store.fetch(tx, call_env.3.bucket_places, found.incarnation))?
-                    if expected != Some(call_env.1.place)
-                        || found.store_id != Some((seat.hi, seat.lo))
-                        || found.store_claim != Some((w.gen, (seat.epoch, clone(seat.holder))))
-                        || option.is_none(
-                            st(store.fetch(tx, call_env.3.restored_groups, found.incarnation))?,
-                        ) {
-                        return Error(Denied(
-                            "restored assignment does not match the verified Bucket child",
-                        ))
-                    }
-                } else if call_env.5 && option.is_none(recorded) {
+                if option.is_none(recorded) {
                     if option.is_some(found.class) {
                         // Match (fleet.md FLT-10 "A class child asks for its Place"): only the
                         // Order for the number the child's own request derived seats it.
@@ -1601,11 +1439,6 @@ fn accept(
                             return Error(Denied("no Placement was requested for this Place"))
                         }
                     }
-                    if w.gen != 0u64 || option.is_some(found.store_id) {
-                        return Error(Denied(
-                            "a Fleet seat requires a group registered without a Store",
-                        ))
-                    }
                 }
                 let clean = match w.wake {
                     Clean(_) => true,
@@ -1616,9 +1449,7 @@ fn accept(
                 }
                 let mut assignment: AssignmentRow = clone(call_env.1)
                 assignment.group_incarnation = found.incarnation
-                if let Some(seat) = view assignment.restored {
-                    assignment.journal_store = Some(store.StoreId(hi: seat.hi, lo: seat.lo))
-                } else if let Some(prior) = recorded {
+                if let Some(prior) = recorded {
                     assignment.journal_store = prior.journal_store
                     if prior.group_incarnation == found.incarnation {
                         assignment.class_seat = clone(prior.class_seat)
@@ -1638,8 +1469,8 @@ fn accept(
                         ))?
                     }
                 }
-                if call_env.5 && option.is_none(assignment.class_seat) {
-                    if let (Some(class), Some(sig)) = (view found.class, view call_env.8) {
+                if option.is_none(assignment.class_seat) {
+                    if let (Some(class), Some(sig)) = (view found.class, view call_env.7) {
                         let approved = st(store.fetch(tx, call_env.3.classes, class))?
                             ?=> |_| Unknown
                         if option.is_some(approved.ending) {
@@ -1658,7 +1489,7 @@ fn accept(
                         }
                         let captured = operator.ClassSeatBinding(
                             place: assignment.place,
-                            catalog: call_env.7,
+                            catalog: call_env.6,
                             incarnation: assignment.incarnation,
                             generation: assignment.generation,
                             hub: string.from(class.hub),
@@ -1675,10 +1506,7 @@ fn accept(
                         ))
                     }
                 }
-                let seat = call_env.5
-                    && option.is_none(recorded)
-                    && option.is_none(call_env.1.restored)
-                    && option.is_some(found.class)
+                let seat = option.is_none(recorded) && option.is_some(found.class)
                 st(store.put(
                     mut tx,
                     call_env.3.assignment_places,
@@ -1726,9 +1554,9 @@ fn accept(
                 let queued_stream = note_start_stream_need(
                     mut tx,
                     call_env.3,
-                    call_env.9.0,
+                    call_env.8.0,
                     call_env.0,
-                    call_env.9.1,
+                    call_env.8.1,
                 )?
                 Ok(AcceptedStart(g, gen, queued_stream))
             },

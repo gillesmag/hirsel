@@ -80,38 +80,6 @@ pub(crate) fn workload_delegation(_: &std::path::Path) -> Option<&std::path::Pat
 pub(crate) mod fleet_clock;
 pub(crate) mod secret_prompt;
 
-#[cfg(target_os = "linux")]
-pub(crate) fn exchange_control_store(dir: &std::fs::File) -> std::io::Result<()> {
-    // Both names are in the pinned state directory. Linux atomically exchanges
-    // a nonempty directory with a regular file, without a missing-name interval.
-    let fd = std::os::fd::AsRawFd::as_raw_fd(dir);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "durable exchange by hand: retired-control was durably published, dir synced below"
-    )]
-    let result = unsafe {
-        libc::renameat2(
-            fd,
-            c"retired-control".as_ptr(),
-            fd,
-            c"store".as_ptr(),
-            libc::RENAME_EXCHANGE,
-        )
-    };
-    if result != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    dir.sync_all()
-}
-
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn exchange_control_store(_: &std::fs::File) -> std::io::Result<()> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "Bare-Box activation requires Linux",
-    ))
-}
-
 /// The current kernel boot id (`Some` on Linux, `None` on hosts whose runtime stamp is not
 /// built yet; 9424 §11.8).
 #[cfg(target_os = "linux")]

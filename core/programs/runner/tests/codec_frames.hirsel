@@ -239,7 +239,6 @@ pub fn ts_frame_describe(out: Stdout) -> Result[(), Exit] waits {
         tables: list.new(),
         bindings: take bindings,
         hooks: list.new(),
-        bucket_cutover: false,
         sizing: None,
     )
     match stdout.write_bytes(out, result.unwrap(runner.encode_describe(description))) {

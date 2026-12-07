@@ -1,7 +1,6 @@
 pub type Binding: codec + send {
     identity: Bytes,
     n_place: u64,
-    bucket_cutover: bool
 }
 
 pub type Recovery: codec + send =
@@ -269,13 +268,7 @@ fn start_failed(mut h: Host, name: String, why: String) waits {
 
 fn binding_of(description: runner.Describe) -> Option[Binding] {
     match runner.identity_digest(description) {
-        Ok(
-            take identity,
-        ) => Some(Binding(
-            identity: take identity,
-            n_place: description.n_place,
-            bucket_cutover: description.bucket_cutover,
-        )),
+        Ok(take identity) => Some(Binding(identity: take identity, n_place: description.n_place)),
         Error(_) => None,
     }
 }

@@ -431,8 +431,6 @@ pub opaque type Host {
     // This open's node row: its incarnation is fixed for the life of the process.
     node: NodeRow,
     attestation_seed: Bytes,
-    attached_bucket: Option[operator.BucketCoordinates],
-    pending_bucket: Option[(u64, operator.BucketCoordinates)],
     link: LinkState,
     placement: Option[Sender[PlacementCall]],
     store_retries: StoreRetries,
@@ -1040,13 +1038,6 @@ fn wake_cause(
     mut out: List[launcher.Request],
 ) -> Result[(), Refused] waits {
     let g = group_row(h, name)? ?=> |_| Unknown
-    let reader = st(store.reader(h.db))?
-    if option.is_some(
-        st(store.get(reader, store.snapshot(h.db), h.t.bucket_places, g.incarnation))?,
-    )
-        && option.is_none(group_place(h, name)?) {
-        return Ok(())
-    }
     if !open_child_runnable(h, g)? {
         return Error(Denied("the class no longer holds the child's template"))
     }
@@ -1718,7 +1709,6 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
             note_journal_stream_need(mut h, group_name)
         },
         JournalEnded(incarnation, _) => journal_ended(mut h, incarnation, now.mono_ns),
-        WorkerBucketInstalled(conn, opened) => worker_bucket_installed(mut h, conn, opened),
         AssetsNeed(a, digests, done) => assets_needed(mut h, a, digests, done),
         AssetsStaged(a, digest) => assets_staged(mut h, a, digest, now, mut out),
         AssetsFailed(a, why) => assets_failed(mut h, a, why),

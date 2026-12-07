@@ -312,7 +312,7 @@ fn node(context: Option<&str>, env: &mut Envelope) -> Result<(), Failure> {
     env.set_result(json!({
         "node":node.enrolled.map(|id| id.to_string()),
         "fleet_key":node.seed.as_ref().map(|seed| hex::encode(&seed.fleet_key)),
-        "bucket":node.seed.as_ref().and_then(|seed| seed.bucket.as_ref()).map(|b| json!({
+        "bucket":node.seed.as_ref().map(|seed| &seed.bucket).map(|b| json!({
             "endpoint":b.endpoint,
             "aws_region":b.aws_region,
             "name":b.name,

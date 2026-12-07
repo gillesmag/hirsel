@@ -200,14 +200,14 @@ fn zeroable_count_arg(argv: Args, index: u64, max: u64) -> Option[u64] {
 }
 
 // The Fleet bucket the launcher gave this controller as bucket rights
-// (docs/operator-settings.md `fleet.bucket.*`), or None for a Fleet with no bucket.
-fn controller_places(c: Clock) -> Result[Option[live.FleetBucket], String] waits {
+// (docs/operator-settings.md `fleet.bucket.*`).
+fn controller_places(c: Clock) -> Result[live.FleetBucket, String] waits {
     let Some((net, take bucket, cred)) = runner.fleet_bucket_rights() else {
-        return Ok(None)
+        return Error("fleet.bucket.endpoint")
     }
     let until = std.clock.deadline_after_ms(host.mono_ns(c), 5000u64)
     let Ok(take keys) = std.cred.credentials(cred, At(c, until)) else {
-        return Error("fleet.bucket.key")
+        return Error("sealed:fleet_bucket")
     }
     let std.cred.Credentials(
         access_key_id: take access,
@@ -215,13 +215,13 @@ fn controller_places(c: Clock) -> Result[Option[live.FleetBucket], String] waits
         session_token: take session_token,
         expires_ns: _,
     ) = take keys
-    Ok(Some(live.FleetBucket(
+    Ok(live.FleetBucket(
         net: net,
         bucket: take bucket,
         access: take access,
         key: take key,
         session_token: take session_token,
-    )))
+    ))
 }
 
 type DnsLane: send {
@@ -348,47 +348,8 @@ fn controller_schema(
 }
 
 pub fn main(
-    d: Dir,
     keys: Dir,
-    c: Clock,
-    r: Random,
-    tasks: Tasks,
-    n: Net,
-    argv: Args,
-    err: Stderr,
-    input: Stdin,
-    sealer_out: Stdout,
-) -> Result[(), Exit] waits {
-    if args.get(argv, 0) == Some("--hold-worker-roster") {
-        return hold_worker_roster(tasks, d, c, r, 1, input, sealer_out, err)
-    }
-    // LISTEN, the DNS steering and the recovery recipient (each present and empty when
-    // unset), `fleet.place.host_max`, `fleet.place.batch`, `fleet.control.head_clients`,
-    // `fleet.control.background`, `fleet.control.cold_heads_per_s`,
-    // `fleet.horizon.time_reserve_ms`, `fleet.place.host_retained_max` and
-    // `fleet.bucket.recover_days`.
-    if args.len(argv) != 11u64 {
-        return Error(refuse(
-            err,
-            "control",
-            "expected LISTEN, DNS steering, recovery recipient, fleet.place.host_max, fleet.place.batch, fleet.control.head_clients, fleet.control.background, fleet.control.cold_heads_per_s, fleet.horizon.time_reserve_ms, fleet.place.host_retained_max and fleet.bucket.recover_days",
-            64u8,
-        ))
-    }
-    let Some(days) = recover_days_arg(argv, 10u64) else {
-        return Error(refuse(
-            err,
-            "control",
-            "fleet.bucket.recover_days accepts 1 through 3650 days",
-            64u8,
-        ))
-    }
-    run_controller(LocalControl(d, days), keys, c, r, tasks, n, argv, err, input, sealer_out)
-}
-
-fn run_controller(
-    take authority: ControlStore,
-    keys: Dir,
+    credential: Cred,
     c: Clock,
     r: Random,
     tasks: Tasks,
@@ -488,78 +449,59 @@ fn run_controller(
             66u8,
         ))
     }
-    let beat_ms = match authority {
-        LocalControl(..) | SingleControl(..) => None,
-        BucketControl(cfg, _) => Some(cfg.beat_ms),
+    let founder = args.get(argv, 10u64)
+    let single = founder == Some("single") && args.len(argv) == 12u64
+    let shared = (founder == Some("0") || founder == Some("1")) && args.len(argv) == 15u64
+    if !single && !shared {
+        return Error(refuse(err, "control", "invalid controller bootstrap", 64u8))
     }
-    let recover_days = match authority {
-        LocalControl(_, days) | BucketControl(_, days) | SingleControl(_, days) => days,
+    let Some(recover_days) = recover_days_arg(
+        argv,
+        if single {
+            11u64
+        } else {
+            14u64
+        },
+    ) else {
+        return Error(refuse(err, "control", "invalid fleet.bucket.recover_days", 64u8))
     }
-    // Every controller with a Fleet bucket checks that it keeps versions over the Fleet
-    // prefix (G-82, SPEC 9424 §12.2) before opening or electing, and hourly after.
-    let guard: Option[BucketGuard] = match places {
-        Some(
-            fleet,
-        ) => Some(BucketGuard(
-            bucket: clone(fleet.bucket.bucket),
-            prefix: clone(fleet.bucket.prefix),
-            recover_days,
-        )),
-        None => match authority {
-            LocalControl(..) => None,
-            BucketControl(..)
-                | SingleControl(
-                    ..,
-                ) => return Error(refuse(
-                err,
-                "control",
-                "a restricted controller needs the Fleet bucket (fleet.bucket.*)",
-                64u8,
-            )),
-        },
-    }
-    let opened: Result[
-        (store.Db, Option[s3.Client], Option[s3.Client]),
-        ControlOpen,
-    ] = match take authority {
-        LocalControl(
-            d,
-            _,
-        ) => match open_local_checked(d, places, local_bucket_client, guard, n, tasks, c, r) {
-            Ok((take owner, take inspector)) => Ok((take owner, None, take inspector)),
-            Error(take problem) => Error(take problem),
-        },
-        SingleControl(credential, _) => {
-            let Some(fleet) = view places else {
-                fail("a single Bucket controller without its bucket")
-            }
-            let Some(g) = view guard else {
-                fail("a single Bucket controller without its bucket guard")
-            }
-            match open_single_control(fleet, credential, g, tasks, c, r) {
-                Ok((take owner, take inspector)) => Ok((take owner, None, Some(take inspector))),
-                Error(take problem) => Error(take problem),
-            }
-        },
-        BucketControl(take cfg, _) => match guard {
-            Some(g) => match open_shared_control(cfg, g, n, tasks, c, r) {
-                Ok((take owner, take obs)) => Ok((take owner, take obs, None)),
-                Error(take problem) => Error(take problem),
-            },
-            None => fail("a Bucket controller without its bucket guard"),
-        },
-    }
-    if let Error(Unsafe(why)) = opened {
-        let Some(g) = guard else {
-            fail("a bucket refusal without its bucket guard")
+    let guard = BucketGuard(
+        bucket: clone(places.bucket.bucket),
+        prefix: clone(places.bucket.prefix),
+        recover_days,
+    )
+    let opened = if single {
+        open_single_control(places, credential, guard, tasks, c, r)
+    } else {
+        let Some(cfg) = shared_control(argv, places, credential) else {
+            return Error(refuse(err, "control", "invalid external controller bootstrap", 64u8))
         }
-        return Error(refuse(err, "control", bucket_text(g, why), bucket_exit(why)))
+        open_shared_control(cfg, guard, n, tasks, c, r)
     }
-    let Ok((take owner, take observed, take inspected)) = take opened else {
-        return Error(refuse(err, "control", "cannot open the controller Store", 74u8))
+    let (take owner, take observed) = match take opened {
+        Ok(take found) => take found,
+        Error(
+            Unsafe(why),
+        ) => return Error(refuse(err, "control", bucket_text(guard, why), bucket_exit(why))),
+        Error(
+            Unopened(_),
+        ) => return Error(refuse(err, "control", "cannot open the controller Store", 74u8)),
     }
     let mut observer = take observed
-    let mut local_inspector = take inspected
+    if shared {
+        let store.StoreId(hi, lo) = store.identity(owner)
+        let mut frame: Bytes = clone(b"STOR")
+        std.codec.put_u64(mut frame, hi)
+        std.codec.put_u64(mut frame, lo)
+        if live.launcher_reply(input, sealer_out, frame, c) != Some(b"OK") {
+            return Error(refuse(err, "control", "cannot pin the control StoreId", 74u8))
+        }
+    }
+    let beat_ms = if shared {
+        Some(BEAT_MS)
+    } else {
+        None
+    }
     let mut db = take owner
     let Ok(
         (cell, take table, take sent, intents, epoch, beat),
@@ -700,7 +642,7 @@ fn run_controller(
     if let Error(_) = live.places_open(mut control, mut deliveries, db) {
         return Error(refuse(err, "control", "cannot read the control table", 74u8))
     }
-    if beat_ms == None || args.get(argv, 8u64) == Some("1") {
+    if single || founder == Some("1") {
         deliveries.local_catalog_net = Some(n)
     }
     deliveries.time_source = ClockFromLauncher(input, sealer_out)
@@ -746,15 +688,9 @@ fn run_controller(
     let mut bucket_due = std.clock.deadline_after_ms(host.mono_ns(c), BUCKET_CHECK_NS / 1000000)
     let mut incoming: List[host_links.Incoming] = list.new()
     loop {
-        if let Some(g) = guard {
-            if host.mono_ns(c) >= bucket_due {
-                if let Some(mut client) = local_inspector {
-                    recheck_bucket(mut control, mut client, g, err)
-                } else if let Some(mut client) = observer {
-                    recheck_bucket(mut control, mut client, g, err)
-                }
-                bucket_due = std.clock.deadline_after_ms(host.mono_ns(c), BUCKET_CHECK_NS / 1000000)
-            }
+        if host.mono_ns(c) >= bucket_due {
+            recheck_bucket(mut control, mut observer, guard, err)
+            bucket_due = std.clock.deadline_after_ms(host.mono_ns(c), BUCKET_CHECK_NS / 1000000)
         }
         if let Error(
             _,
@@ -785,23 +721,6 @@ fn run_controller(
                     let _ = host_links.admit(mut hub, mut db, cell, req)
                 },
                 Message(node: from_node, incarnation: inc, data: data, ..) => {
-                    if let Some(WorkerBucketRead(at)) = live.decode(data) {
-                        if let Error(
-                            _,
-                        ) = live.serve_worker_bucket(
-                            control,
-                            deliveries,
-                            db,
-                            mut hub,
-                            keys,
-                            from_node,
-                            inc,
-                            at,
-                        ) {
-                            return Error(refuse(err, "control", "cannot read worker grant", 74u8))
-                        }
-                        continue
-                    }
                     if let Error(
                         Storage,
                     ) = live.control_message(
@@ -1125,13 +1044,9 @@ fn write_bucket_json(
     w: std.json.Writer,
     mut out: String,
     mut items: std.json.Items,
-    bucket: Option[platform.operator.BucketCoordinates],
+    b: platform.operator.BucketCoordinates,
 ) {
     std.json.write_member(w, mut out, mut items, "bucket")
-    let Some(b) = bucket else {
-        std.json.write_null(w, mut out)
-        return
-    }
     std.json.object(
         w,
         mut out,
@@ -1145,11 +1060,7 @@ fn write_bucket_json(
     )
 }
 
-fn push_bucket_text(mut out: String, bucket: Option[platform.operator.BucketCoordinates]) {
-    let Some(b) = bucket else {
-        string.push(mut out, "bucket none\n")
-        return
-    }
+fn push_bucket_text(mut out: String, b: platform.operator.BucketCoordinates) {
     string.push(mut out, "bucket s3://")
     string.push(mut out, b.name)
     string.push(mut out, "/")
@@ -1163,7 +1074,7 @@ fn push_bucket_text(mut out: String, bucket: Option[platform.operator.BucketCoor
 
 // An Unprotected Fleet (G-82) leads with its bucket rule's text.
 fn status_text(
-    bucket: Option[platform.operator.BucketCoordinates],
+    bucket: platform.operator.BucketCoordinates,
     unprotected: Option[String],
     all: List[live.DrainStatus],
     json: bool,
@@ -1653,102 +1564,6 @@ fn ask_revoke(
     }
 }
 
-fn write_recipients(
-    take received: Option[live.OperatorAnswer],
-    out: Stdout,
-    err: Stderr,
-) -> Result[(), Exit] waits {
-    match received {
-        Some(RecipientList(rows)) => {
-            let mut line = string.new()
-            std.json.write(
-                mut line,
-                false,
-                scoped fn(w: std.json.Writer, mut root_out: String) {
-                    std.json.array(
-                        w,
-                        mut root_out,
-                        0u64,
-                        scoped fn(w2, mut arr_out, mut items) {
-                            for i in 0 .. list.len(rows) {
-                                std.json.element(w2, mut arr_out, mut items)
-                                std.json.object(
-                                    w2,
-                                    mut arr_out,
-                                    items.depth,
-                                    scoped fn(w3, mut obj_out, mut fields) {
-                                        std.json.field_u64(
-                                            w3,
-                                            mut obj_out,
-                                            mut fields,
-                                            "node",
-                                            rows[i].0,
-                                        )
-                                        let mut hex = string.new()
-                                        std.hex.encode(mut hex, rows[i].1)
-                                        std.json.field_string(
-                                            w3,
-                                            mut obj_out,
-                                            mut fields,
-                                            "recipient",
-                                            hex,
-                                        )
-                                    },
-                                )
-                            }
-                        },
-                    )
-                },
-            )
-            string.push(mut line, "\n")
-            let _ = stdout.write(out, line)
-            Ok(())
-        },
-        Some(MissingRecipient(node)) => {
-            let mut why = string.from("authenticate a BB-6 recipient for serving node ")
-            string.push_u64(mut why, node)
-            Error(refuse(err, "bucket", why, 65u8))
-        },
-        _ => Error(refuse(err, "bucket", "cannot read the controller's worker recipients", 75u8)),
-    }
-}
-
-// The maintenance process keeps its pipe open from preflight through Catalog
-// retirement. Holding this Db also excludes a separately started controller.
-fn hold_worker_roster(
-    tasks: Tasks,
-    d: Dir,
-    clock: Clock,
-    random: Random,
-    me: u64,
-    input: Stdin,
-    out: Stdout,
-    err: Stderr,
-) -> Result[(), Exit] waits {
-    let mut op = store.writer_opening(Directory, 2147483648u64, store.default_settings())
-    op.settings.create = Some(false)
-    let mut db = store.open(tasks, d, clock, random, op)
-        ?=> |_| refuse(err, "bucket", "cannot lock the controller Store", 75)
-    let (
-        roster,
-        _,
-        take delivery,
-        _,
-        _,
-        _,
-    ) = controller_schema(mut db, Open) ?=> |_| Exit(status: 74)
-    let rows = host_links.load(db, roster) ?=> |_| Exit(status: 74)
-    write_recipients(
-        Some(live.worker_recipients(db, rows, me, delivery.worker_recipients)),
-        out,
-        err,
-    )?
-    let mut byte: Bytes = list.with_capacity(1)
-    let _ = stdin.read(input, mut byte, Never)
-    store.close(take db) ?=> |_| Exit(status: 74)
-    Ok(())
-}
-
 // `status FORMAT`, `drain FORMAT NODE MODE LIMIT_MS`, `restore-source FORMAT PLACE`,
 // `revoke FORMAT NODE` or `invite ...`, as
 // `hirsel fleet` passes them: FORMAT
@@ -1756,27 +1571,11 @@ fn hold_worker_roster(
 // prints its acceptance at once. A wait then rereads the record by its receipt, one
 // connection per read, until the record is completed, so a lost connection costs one poll
 // and a restarted controller refuses the old receipt instead of answering for it.
-pub fn ask(
-    n: Net,
-    c: Clock,
-    argv: Args,
-    out: Stdout,
-    err: Stderr,
-    input: Stdin,
-) -> Result[(), Exit] waits {
+pub fn ask(n: Net, c: Clock, argv: Args, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
     let (Some(verb), Some(format)) = (args.get(argv, 0u64), args.get(argv, 1u64)) else {
         return Error(refuse(err, "status", "expected a Fleet operator command and a format", 64u8))
     }
     let json = format == "json"
-    if verb == "bucket-founder" {
-        return match exchange(n, c, EnrollFounder) {
-            Some(FounderEnrolled(1u64, _)) => Ok(()),
-            _ => Error(refuse(err, verb, "controller refused founder enrollment", 75)),
-        }
-    }
-    if verb == "bucket-open" {
-        return open_bucket_child(n, c, input, err)
-    }
     if verb == "status" {
         return match exchange(n, c, FleetStatus) {
             Some(FleetRecord(bucket, unprotected, all)) => {
@@ -1786,9 +1585,6 @@ pub fn ask(
             Some(other) => Error(refuse(err, verb, refusal(other), 1u8)),
             None => Error(refuse(err, verb, "no controller answers on STATE/fleet.sock", 75u8)),
         }
-    }
-    if verb == "bucket-recipients" {
-        return write_recipients(exchange(n, c, BucketRecipients), out, err)
     }
     if verb == "invite" {
         return ask_invite(n, c, argv, json, out, err)

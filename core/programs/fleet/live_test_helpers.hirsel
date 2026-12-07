@@ -1,0 +1,27 @@
+pub fn test_coordinates() -> platform.operator.BucketCoordinates {
+    platform.operator.BucketCoordinates(
+        endpoint: "https://s3.test",
+        aws_region: "us-east-1",
+        name: "fleet-move",
+        prefix: "",
+    )
+}
+
+pub fn test_fleet_settings() -> platform.FleetSettings {
+    platform.FleetSettings(
+        listen: None,
+        bucket_credential: Some("fixture"),
+        background: None,
+        score_window_s: None,
+        capacity_bytes: None,
+    )
+}
+
+pub fn test_founder_enroll(
+    mut control: Control,
+    deliveries: Deliveries,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+) -> Result[(u64, u64), MoveError] waits {
+    founder_enroll(mut control, deliveries, mut db, hub)
+}

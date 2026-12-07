@@ -329,15 +329,9 @@ fn deploy_wakes(h: Host, name: String, g: GroupRow) -> Result[bool, Refused] wai
         || option.is_some(g.class) {
         return Ok(false)
     }
-    let reader = st(store.reader(h.db))?
-    let here = option.is_some(group_place(h, name)?)
-    if !here
-        && (
-            option.is_some(
-                st(store.get(reader, store.snapshot(h.db), h.t.bucket_places, g.incarnation))?,
-            )
-                || option.is_some(fleet_bucket(h)) && option.is_none(g.store_id)
-        ) {
+    if option.is_some(fleet_bucket(h))
+        && option.is_none(g.store_id)
+        && option.is_none(group_place(h, name)?) {
         return Ok(false)
     }
     open_child_runnable(h, g)

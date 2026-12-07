@@ -121,3 +121,19 @@ fn ordinary_bucket_launch_refuses_credentials_in_recording_and_replay() {
         }
     }
 }
+
+#[test]
+fn malformed_fleet_credential_diagnostic_is_fixed() {
+    for document in [
+        br#"{"AccessKeyId":"test-id","SecretAccessKey":"key-marker\u0021","Token":"token-marker","Expiration":"never"}"#.as_slice(),
+        br#"{"AccessKeyId":"test-id","SecretAccessKey":"key-marker","Token":"token-marker\u0021","Expiration":"never"}"#,
+    ] {
+        let error = super::Credential::parse(document)
+            .err()
+            .expect("an escaped credential must be refused");
+        let diagnostic = error.to_string();
+        assert!(!diagnostic.contains("key-marker"), "diagnostic contains key material");
+        assert!(!diagnostic.contains("token-marker"), "diagnostic contains token material");
+        assert_eq!(diagnostic, "invalid sealed Fleet credential document");
+    }
+}

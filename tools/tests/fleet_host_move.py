@@ -139,7 +139,6 @@ def move(hirsel, work, receipt):
     identity = control / "identity"
     link_identity(identity, "controller")
     assignment_key(identity)
-    key_file(identity / "bucket.key", "reader")
     seal_writer(hirsel, control, env)
     with ExitStack() as stack:
         bucket = stack.enter_context(ObjectServer(fixture))
@@ -151,10 +150,10 @@ def move(hirsel, work, receipt):
         bucket.claimed, bucket.release = Event(), Event()
         control_env = dict(env, HIRSEL_FLEET_BUCKET_ENDPOINT=f"http://127.0.0.1:{bucket.server_port}",
                            HIRSEL_FLEET_BUCKET_REGION="us-east-1", HIRSEL_FLEET_BUCKET_NAME="drill",
-                           HIRSEL_FLEET_BUCKET_PREFIX="fleet/", HIRSEL_FLEET_BUCKET_ACCESS="reader")
+                           HIRSEL_FLEET_BUCKET_PREFIX="fleet/")
         catalog = stack.enter_context(controlling_host(hirsel, control, env))
         stack.enter_context(process([hirsel, "fleet", "control", "--state", control,
-                                     "--listen", address()], control_env, control / "fleet.sock"))
+                                     "--listen", address(), "--founder"], control_env, control / "fleet.sock"))
         hosts = []
         for node in (2, 3):
             state = work / str(node)
@@ -162,7 +161,7 @@ def move(hirsel, work, receipt):
             link_identity(state / "fleet", f"host-{node}")
             endpoint = address()
             host_settings = ("--set", "host.max_places=4", "--set", "host.idle_ms=300000")
-            redeemed = redeem_host(hirsel, state, control, endpoint, env, bucket=True,
+            redeemed = redeem_host(hirsel, state, control, endpoint, env,
                                    settings=host_settings)
             command = [hirsel, "dev", "launcher", "--control", state / "launcher.sock",
                        "--state", state, "--operator-listen", state / "operator.sock",

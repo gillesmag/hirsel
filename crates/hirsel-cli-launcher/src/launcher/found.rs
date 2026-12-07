@@ -1,6 +1,6 @@
 //! First start publishes a complete identity before opening the controller Store.
 use crate::launcher::spawn::layout::Controller as ControllerSlot;
-use crate::operator_cli::installed;
+use crate::operator_cli::{control_bucket::Bootstrap, installed};
 use hirsel_core_net::p256_key::{self, HostSigner};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use std::fs::{self, File, OpenOptions};
@@ -131,6 +131,7 @@ pub(super) struct Controller {
     seal: super::control_session::Conn,
     vault: crate::sealed_store::Vault,
     clock: crate::host::fleet_clock::ClockBound,
+    bucket: Option<Bootstrap>,
 }
 /// The controller `helper`'s command and the secret rights it carries (docs/spec/fleet.md
 /// "Controller settings"): a helper's environment, which holds no setting. The arguments,
@@ -145,7 +146,7 @@ pub(super) fn command(
     helper: &Path,
     state: &Path,
     listen: &str,
-    shared: Option<(&crate::operator_cli::control_bucket::Bootstrap, bool)>,
+    shared: Option<(&Bootstrap, bool)>,
     local: Option<&super::loopback::Bucket>,
     resolver: &mut hirsel_launch::resolver::Ceiling,
 ) -> Result<(Command, Vec<SecretRight>), Error> {
@@ -158,24 +159,28 @@ pub(super) fn command(
     } else {
         String::new()
     });
-    cmd.arg(crate::operator_cli::fleet_bucket::place_host_max()?.to_string());
-    cmd.arg(crate::operator_cli::fleet_bucket::place_batch()?.to_string());
-    cmd.arg(crate::operator_cli::fleet_bucket::control_head_clients()?.to_string());
-    cmd.arg(crate::operator_cli::fleet_bucket::control_background()?.to_string());
-    cmd.arg(crate::operator_cli::fleet_bucket::control_cold_heads_per_s()?.to_string());
-    cmd.arg(crate::operator_cli::fleet_bucket::horizon_time_reserve_ms()?.to_string());
-    cmd.arg(crate::operator_cli::fleet_bucket::place_host_retained_max()?.to_string());
+    cmd.arg(crate::operator_cli::fleet_settings::place_host_max()?.to_string());
+    cmd.arg(crate::operator_cli::fleet_settings::place_batch()?.to_string());
+    cmd.arg(crate::operator_cli::fleet_settings::control_head_clients()?.to_string());
+    cmd.arg(crate::operator_cli::fleet_settings::control_background()?.to_string());
+    cmd.arg(crate::operator_cli::fleet_settings::control_cold_heads_per_s()?.to_string());
+    cmd.arg(crate::operator_cli::fleet_settings::horizon_time_reserve_ms()?.to_string());
+    cmd.arg(crate::operator_cli::fleet_settings::place_host_retained_max()?.to_string());
     if let Some(local) = local {
         cmd.arg("single");
         rights.extend(local.control_rights(resolver)?);
     } else {
-        if let Some((shared, serves_founder)) = shared {
-            cmd.arg(if serves_founder { "1" } else { "0" });
-            rights.push(shared.configure(&mut cmd, state)?);
-        }
-        rights.extend(super::seat::controller_rights(state, resolver)?);
+        let (shared, serves_founder) = shared.ok_or("missing external Fleet bucket")?;
+        let (fields, worker, writer) = shared.configure(&mut cmd, state, serves_founder)?;
+        rights.extend(super::seat::seat_records(
+            fields.each_ref().map(String::as_str),
+            crate::sealed_store::FLEET_WORKER,
+            worker,
+            resolver,
+        )?);
+        rights.push(writer);
     }
-    cmd.arg(crate::operator_cli::fleet_bucket::recover_days()?.to_string());
+    cmd.arg(crate::operator_cli::fleet_settings::recover_days()?.to_string());
     Ok((cmd, rights))
 }
 
@@ -189,16 +194,13 @@ impl Controller {
     ) -> Result<Self, Error> {
         let bootstrap = controller_lock(state)?;
         identity(state)?;
-        let shared = crate::operator_cli::control_bucket::Bootstrap::read(state)?;
-        if shared.is_none() && local.is_none() {
-            super::private_dir(state.join("store"))?;
-        }
         prepare_sockets(state)?;
-        let helper = installed(if shared.is_some() || local.is_some() {
-            "fleet_control_ha"
+        let shared = if local.is_none() {
+            Some(Bootstrap::start(state, serves_founder)?)
         } else {
-            "fleet_control"
-        })?;
+            None
+        };
+        let helper = installed("fleet_control")?;
         let mut services = hirsel_launch::services(&helper)?;
         let (mut cmd, rights) = command(
             &helper,
@@ -263,10 +265,11 @@ impl Controller {
             seal,
             vault,
             clock: crate::host::fleet_clock::ClockBound::new(),
+            bucket: shared,
         })
     }
 
-    pub(super) fn turn(&mut self, poll: &Readiness, events: &[ReadyEvent]) -> io::Result<()> {
+    pub(super) fn turn(&mut self, _poll: &Readiness, events: &[ReadyEvent]) -> io::Result<()> {
         if self.watch.fired(events) {
             return Err(io::Error::other(
                 "Fleet controller exited; inspect its service log",
@@ -291,6 +294,19 @@ impl Controller {
                             reply
                         })
                         .unwrap_or_default()
+                } else if let Some(raw) = frame.strip_prefix(b"STOR")
+                    && raw.len() == 16
+                {
+                    let hi = u64::from_le_bytes(raw[..8].try_into().unwrap());
+                    let lo = u64::from_le_bytes(raw[8..].try_into().unwrap());
+                    let bucket = self
+                        .bucket
+                        .as_mut()
+                        .ok_or_else(|| io::Error::other("unexpected external control Store"))?;
+                    bucket
+                        .pin_store(&self.state, [hi, lo])
+                        .map_err(|e| io::Error::other(e.to_string()))?;
+                    b"OK".to_vec()
                 } else {
                     frame
                         .as_slice()

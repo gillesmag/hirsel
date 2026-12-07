@@ -67,7 +67,6 @@ pub type Describe: send {
     tables: List[store.DeclaredCollection],
     bindings: List[HttpDescribe],
     hooks: List[HookContract],
-    bucket_cutover: bool,
     sizing: Option[SizingDeclaration],
 }
 
@@ -254,7 +253,6 @@ pub fn encode_describe(description: Describe) -> Result[Bytes, std.codec.EncodeE
         mut out,
         description.hooks,
     )?
-    std.codec.put_bool(mut out, description.bucket_cutover)
     put_sizing_declaration(mut out, description.sizing)?
     Ok(take out)
 }
@@ -277,7 +275,6 @@ fn describe_registered[G: send, H: shareable + inert + send](
         tables: take tables,
         bindings: clone(r.t.bindings),
         hooks: take hooks,
-        bucket_cutover: r.bucket_cutover,
         sizing: clone(r.sizing),
     )
     if let Some(take answers) = take preview {

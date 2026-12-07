@@ -54,12 +54,6 @@
     "libexec/hirsel/fleet_control": {
       "contents": "the Hirsel Fleet controller, linked with the shipped runtime archive"
     },
-    "libexec/hirsel/fleet_control_ha": {
-      "contents": "the Hirsel HA Fleet controller for Bucket-backed control Stores, linked with the shipped runtime archive"
-    },
-    "libexec/hirsel/fleet_control_publish": {
-      "contents": "the Hirsel Fleet controller Bucket publication helper, linked with the shipped runtime archive"
-    },
     "libexec/hirsel/fleet_ask": {
       "contents": "the Hirsel Fleet operator client, linked with the shipped runtime archive"
     },

@@ -69,7 +69,6 @@ fn read_tag(
 }}
 
 fn place(mut reg: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {{
-    runner.allow_bucket_cutover(mut reg)
     runner.query(mut reg, code.describe(read_tag), runner.slots(), 65536u64, runner.DEFAULT_STEPS)
 }}
 
@@ -83,7 +82,7 @@ fn configuration(
     telemetry: Telemetry,
 ) -> Result[runner.PlaceSetup[(), (), ()], runner.MainError] {{
     let selection = runner.launch_selection(a) ?=> Usage
-    let backing = runner.managed_backing(dir, runner.managed_seat_defaults())
+    let backing = runner.group_store_target(dir)
     Ok(runner.PlaceSetup(
         startup: None,
         backing: take backing,
@@ -426,8 +425,6 @@ def law_8c_code_prefix_record(hirsel, work):
     link_identity(control / "identity", "controller")
     assignment_key(control / "identity")
     link_identity(state / "fleet", "host")
-    (control / "identity" / "bucket.key").write_bytes(KEYS["reader"])
-    (control / "identity" / "bucket.key").chmod(0o600)
     seal_writer(hirsel, control, env)
 
     fixture = work / "objects.json"
@@ -448,12 +445,11 @@ def law_8c_code_prefix_record(hirsel, work):
                            HIRSEL_FLEET_BUCKET_ENDPOINT=f"http://127.0.0.1:{objects.server_port}",
                            HIRSEL_FLEET_BUCKET_REGION="us-east-1",
                            HIRSEL_FLEET_BUCKET_NAME="drill",
-                           HIRSEL_FLEET_BUCKET_PREFIX="fleet/",
-                           HIRSEL_FLEET_BUCKET_ACCESS="reader")
+                           HIRSEL_FLEET_BUCKET_PREFIX="fleet/")
         catalog = stack.enter_context(controlling_host(hirsel, control, env))
         stack.enter_context(process([hirsel, "fleet", "control", "--state", control,
-                                     "--listen", control_addr], control_env, control / "fleet.sock"))
-        receipt = redeem_host(hirsel, state, control, host_addr, env, bucket=True,
+                                     "--listen", control_addr, "--founder"], control_env, control / "fleet.sock"))
+        receipt = redeem_host(hirsel, state, control, host_addr, env,
                               settings=("--set", "host.max_places=4", "--set", "host.idle_ms=2000"))
         launcher = [
             hirsel, "dev", "launcher", "--control", state / "launcher.sock",

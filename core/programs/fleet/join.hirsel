@@ -12,7 +12,6 @@ pub type JoinToken: codec + send {
 pub type InviteRow: codec + send {
     expiry_ms: u64,
     seed_digest: Bytes,
-    bucket: bool,
     state: InviteState
 }
 
@@ -136,7 +135,6 @@ fn mint_invite(
             take public,
             expiry_ms,
             platform.operator.seed_digest(token.seed),
-            token.seed.bucket != None,
         ),
         fn(mut tx, e) -> Result[bool, store.Error] {
             if let Some(_) = store.fetch(tx, e.0, e.1)? {
@@ -146,7 +144,7 @@ fn mint_invite(
                 mut tx,
                 e.0,
                 e.1,
-                InviteRow(expiry_ms: e.2, seed_digest: clone(e.3), bucket: e.4, state: Open),
+                InviteRow(expiry_ms: e.2, seed_digest: clone(e.3), state: Open),
             )?
             Ok(true)
         },
@@ -257,6 +255,7 @@ pub fn redeem(
     d: Deliveries,
     proof: JoinProof,
     clock: Clock,
+    seal: fn(Option[WorkerSeal], Bytes, Clock) -> Option[(Bytes, Bytes)] waits,
 ) -> Option[JoinVerdict] waits {
     let P256(point) = std.x509_key.read(proof.certificate) else {
         return Some(JoinDenied(Invalid))
@@ -302,23 +301,11 @@ pub fn redeem(
     if host.wall_ms(clock) >= invitation_row.expiry_ms {
         return Some(JoinDenied(Expired))
     }
-    let mut envelope: Bytes = list.new()
-    let mut recovery: Bytes = list.new()
-    if list.len(proof.recipient) != 0 && list.len(proof.recipient) != 32 {
+    if list.len(proof.recipient) != 32 {
         return Some(JoinDenied(Invalid))
     }
-    if invitation_row.bucket {
-        if list.len(proof.recipient) != 32 {
-            return Some(JoinDenied(Invalid))
-        }
-        let Some(sealer) = view d.worker_seal else {
-            return Some(JoinDenied(Invalid))
-        }
-        let Some(take ciphertext) = worker_envelope(sealer, proof.recipient, clock) else {
-            return Some(JoinDenied(Invalid))
-        }
-        envelope = take ciphertext
-        recovery = clone(sealer.recovery)
+    let Some((take recovery, take envelope)) = seal(d.worker_seal, proof.recipient, clock) else {
+        return Some(JoinDenied(Invalid))
     }
     let layout = (
         store.copy_env(cell),
@@ -400,7 +387,6 @@ pub fn redeem(
                 InviteRow(
                     expiry_ms: grant.expiry_ms,
                     seed_digest: clone(grant.seed_digest),
-                    bucket: grant.bucket,
                     state: Spent(clone(bound), clone(receipt)),
                 ),
             )?
@@ -459,8 +445,16 @@ fn joined(
 
 // Only the trusted controller owns this pipe. The launcher accepts one public
 // recipient and returns the worker credential as a BB-6 ciphertext envelope.
-fn worker_envelope(sealer: WorkerSeal, recipient: Bytes, clock: Clock) -> Option[Bytes] waits {
-    launcher_reply(sealer.input, sealer.output, recipient, clock)
+fn worker_envelope(
+    sealer: Option[WorkerSeal],
+    recipient: Bytes,
+    clock: Clock,
+) -> Option[(Bytes, Bytes)] waits {
+    let Some(found) = view sealer else {
+        return None
+    }
+    let envelope = launcher_reply(found.input, found.output, recipient, clock)?
+    Some((clone(found.recovery), take envelope))
 }
 
 /// The controller's synchronized UTC lower bound in ms (9431 SPEC §4.2), or None when the
@@ -491,7 +485,12 @@ pub fn trust_wall_clock(mut d: Deliveries) {
     d.time_source = ClockFromWall
 }
 
-fn launcher_reply(input: Stdin, output: Stdout, body: Bytes, clock: Clock) -> Option[Bytes] waits {
+pub fn launcher_reply(
+    input: Stdin,
+    output: Stdout,
+    body: Bytes,
+    clock: Clock,
+) -> Option[Bytes] waits {
     let mut request: Bytes = list.new()
     let size: u32 = int.narrow(list.len(body))
     std.codec.put_u32(mut request, size)
@@ -532,9 +531,22 @@ pub fn serve_join(
     raw: Bytes,
     clock: Clock,
 ) -> Result[(), JoinError] waits {
+    serve_join_with(mut db, mut hub, cell, d, conn, raw, clock, worker_envelope)
+}
+
+pub fn serve_join_with(
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    cell: store.Cell[fleet_kernel.roster.Roster],
+    d: Deliveries,
+    conn: quic.ConnectionHandle,
+    raw: Bytes,
+    clock: Clock,
+    seal: fn(Option[WorkerSeal], Bytes, Clock) -> Option[(Bytes, Bytes)] waits,
+) -> Result[(), JoinError] waits {
     let requests: std.codec.Codec[JoinProof] = std.codec.of()
     let answered = match std.codec.decode(requests, raw) {
-        Ok(take proof) => redeem(mut db, mut hub, cell, d, proof, clock),
+        Ok(take proof) => redeem(mut db, mut hub, cell, d, proof, clock, seal),
         Error(_) => Some(JoinDenied(Invalid)),
     }
     let Some(take verdict) = take answered else {
@@ -544,104 +556,12 @@ pub fn serve_join(
     let mut encoded: Bytes = list.new()
     result.unwrap(std.codec.encode(replies, mut encoded, verdict))
     match verdict {
-        Joined(_, _, _, blob) if list.len(blob) > 0 => {
+        Joined(..) => {
             let _ = host_links.join_reply_stream(mut hub, conn, take encoded)
         },
         _ => {
             let _ = host_links.join_datagram(mut hub, conn, take encoded)
         },
-    }
-    Ok(())
-}
-
-// Read every serving peer from the controller's current roster. A membership
-// created without a signed recipient cannot receive the Fleet writer grant.
-pub fn worker_recipients(
-    db: store.Db,
-    roster: fleet_kernel.roster.Roster,
-    me: u64,
-    table: store.Table[u64, Bytes],
-) -> OperatorAnswer waits {
-    let Ok(reader) = store.reader(db) else {
-        return DeployRefused(Storage)
-    }
-    let snap = store.snapshot(db)
-    let mut recipients: List[(u64, Bytes)] = list.new()
-    for (_, member) in roster.rows {
-        if member.node == me || member.status != Serving {
-            continue
-        }
-        match store.get(reader, snap, table, member.node) {
-            Ok(
-                Some(take key),
-            ) if list.len(key) == 32 => list.push(mut recipients, (member.node, take key)),
-            Ok(_) => return MissingRecipient(member.node),
-            Error(_) => return DeployRefused(Storage),
-        }
-    }
-    RecipientList(take recipients)
-}
-
-// Each request arrives over the authenticated roster connection. The final
-// signed record covers all parts including the BB-6 envelope and coordinates.
-pub fn serve_worker_bucket(
-    c: Control,
-    d: Deliveries,
-    db: store.Db,
-    mut hub: host_links.HostLinks,
-    keys: Dir,
-    node: u64,
-    incarnation: u64,
-    at: u64,
-) -> Result[(), MoveError] waits {
-    let Some(member) = host_links.member(hub, node) else {
-        return Ok(())
-    }
-    let Some(coords) = view c.bucket else {
-        return Ok(())
-    }
-    if member.status != Serving || member.incarnation != incarnation {
-        return Ok(())
-    }
-    let reader = store.reader(db) ?=> |_| Storage
-    let snap = store.snapshot(db)
-    let Some(
-        take key,
-    ) = store.get(reader, snap, d.tables.worker_recipients, node) ?=> |_| Storage else {
-        return Ok(())
-    }
-    let Some(
-        take catalog,
-    ) = store.get(reader, snap, d.tables.catalog_keys, node) ?=> |_| Storage else {
-        return Ok(())
-    }
-    let mut path = string.from("bucket-workers/")
-    string.push_u64(mut path, node)
-    string.push(mut path, "-")
-    std.hex.encode(mut path, key)
-    let mut envelope: Bytes = list.new()
-    if let Error(_) = std.file.read_bounded(keys, mut envelope, path, host_links.JOIN_REPLY_MAX) {
-        return Ok(())
-    }
-    let grant = platform.operator.WorkerBucket(
-        node,
-        catalog: take catalog,
-        coordinates: clone(coords),
-        envelope: take envelope,
-    )
-    let Some(take sig) = sign_bytes(d.signer, platform.operator.worker_bucket_message(grant)) else {
-        return Error(Storage)
-    }
-    let raw = platform.operator.ask_bytes(WorkerBucketAsk(take grant, take sig))
-    let size = list.len(raw)
-    if at < size {
-        let end = order.min(at + REGISTRATION_PART, size)
-        send(
-            mut hub,
-            node,
-            0,
-            WorkerBucketPart(at, size, std.sha256.hash(raw), clone(list.slice(raw, at, end))),
-        )
     }
     Ok(())
 }

@@ -52,7 +52,6 @@ impl std::error::Error for Denied {}
 pub(super) struct Enrollment {
     invitation: [u8; 32],
     pub(super) listen: SocketAddr,
-    pub(super) bucket: bool,
     request: Vec<u8>,
 }
 
@@ -75,7 +74,7 @@ impl Enrollment {
                     && node.seed.as_ref().is_some_and(|pinned| {
                         pinned.controller == seed.controller
                             && pinned.fleet_key == seed.fleet_key
-                            && (pinned.bucket == seed.bucket || seed.bucket.is_none())
+                            && pinned.bucket == seed.bucket
                     }) =>
             {
                 Ok(())
@@ -316,12 +315,9 @@ fn resume(config: &Path, state: &Path, token: &str, invitation: [u8; 32]) -> Res
     let (request, delivery) = payload
         .split_at_checked(size)
         .ok_or("truncated enrollment")?;
-    let Ask::Enroll(_, seed, _, _) = Ask::decode(request)? else {
+    let Ask::Enroll(..) = Ask::decode(request)? else {
         return Err("invalid Fleet enrollment response".into());
     };
-    if seed.bucket.is_none() {
-        return Err("joined Fleet has no Bucket".into());
-    }
     let (recovery, envelope) = delivery
         .split_at_checked(32)
         .ok_or("missing Fleet worker credential")?;
@@ -334,7 +330,6 @@ fn resume(config: &Path, state: &Path, token: &str, invitation: [u8; 32]) -> Res
     let receipt = Enrollment {
         invitation,
         listen: join.listen,
-        bucket: true,
         request: request.to_vec(),
     };
     let staged = pending.join("fleet/enrollment.staged");

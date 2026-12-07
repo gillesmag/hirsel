@@ -123,8 +123,6 @@ def run_case(hirsel, work, interrupt_close):
     link_identity(identity, "controller")
     assignment_key(identity)
     link_identity(state / "fleet", "host")
-    (identity / "bucket.key").write_bytes(KEYS["reader"])
-    (identity / "bucket.key").chmod(0o600)
     env = dict(os.environ, **scratch_xdg(work / "operator-cache", work / "operator"),
                XDG_CONFIG_HOME=str(work / "config"), TMPDIR=str(work))
     seal_writer(hirsel, control, env)
@@ -153,11 +151,11 @@ def run_case(hirsel, work, interrupt_close):
             command.extend(["--set", setting])
         control_env = dict(env, HIRSEL_FLEET_BUCKET_ENDPOINT=f"http://127.0.0.1:{bucket.server_port}",
                            HIRSEL_FLEET_BUCKET_REGION="us-east-1", HIRSEL_FLEET_BUCKET_NAME="drill",
-                           HIRSEL_FLEET_BUCKET_PREFIX="fleet/", HIRSEL_FLEET_BUCKET_ACCESS="reader")
+                           HIRSEL_FLEET_BUCKET_PREFIX="fleet/")
         catalog = stack.enter_context(controlling_host(hirsel, control, env))
         stack.enter_context(process([hirsel, "fleet", "control", "--state", control,
-                                     "--listen", controller_addr], control_env, control / "fleet.sock"))
-        receipt = redeem_host(hirsel, state, control, host_addr, env, bucket=True,
+                                     "--listen", controller_addr, "--founder"], control_env, control / "fleet.sock"))
+        receipt = redeem_host(hirsel, state, control, host_addr, env,
                               settings=("--set", "host.max_places=4", "--set", "host.idle_ms=8000"))
         with log.open("wb") as err:
             try:

@@ -29,18 +29,6 @@ const HELPER: [&str; 2] = ["HIRSEL_NETWORK_SETTINGS", "TMPDIR"];
 const PACK_HOST_LIMIT: u64 = 6 << 30;
 /// Describe and preview, which bind no live grant, run nothing on the host.
 const INSPECTION: [&str; 1] = ["HIRSEL_NETWORK_SETTINGS"];
-/// The Fleet Bucket maintenance phase also reads the operator's S3 names.
-const FLEET_PHASE: [&str; 9] = [
-    "AWS_REGION",
-    "AWS_DEFAULT_REGION",
-    "AWS_ENDPOINT_URL_S3",
-    "AWS_ENDPOINT_URL",
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "AWS_SESSION_TOKEN",
-    "AWS_CREDENTIAL_EXPIRATION",
-    "HIRSEL_FLEET_RECOVERY_RECIPIENT",
-];
 const COMPILER: [&str; 11] = [
     "HOME",
     "XDG_CACHE_HOME",
@@ -54,17 +42,6 @@ const COMPILER: [&str; 11] = [
     "PATH",
     "TMPDIR",
 ];
-
-/// The launcher's `fleet.bucket.*` names and values; `fleet.bucket.key` is [`BUCKET_KEY`] in
-/// `STATE/identity/bucket.key`.
-const BUCKET: [(&str, &str); 5] = [
-    ("HIRSEL_FLEET_BUCKET_ENDPOINT", "http://127.0.0.1:1"),
-    ("HIRSEL_FLEET_BUCKET_REGION", "us-east-1"),
-    ("HIRSEL_FLEET_BUCKET_NAME", "drill"),
-    ("HIRSEL_FLEET_BUCKET_PREFIX", "fleet/"),
-    ("HIRSEL_FLEET_BUCKET_ACCESS", "LAWBUCKETACCESS"),
-];
-const BUCKET_KEY: &str = "LAWBUCKETSECRETKEY";
 
 /// Prefixes no `Env` grant reads, even `*` (launch.md "Child environments").
 const RESERVED: [&str; 4] = ["HIRSEL_", "LISTEN_", "LD_", "DYLD_"];
@@ -197,11 +174,6 @@ fn children_inherit_only_their_allowlist() {
             .env("TMPDIR", std::env::temp_dir())
             .env("AWS_ACCESS_KEY_ID", "secret")
             .env("AWS_REGION", "eu-west-1");
-        // The launcher's own `fleet.bucket.*` settings, which reach the Fleet controller
-        // only as bucket rights.
-        for (name, value) in BUCKET {
-            law.env(name, value);
-        }
         for secret in SECRETS {
             law.env(secret, "secret");
         }
@@ -215,6 +187,8 @@ fn children_inherit_only_their_allowlist() {
         for name in XDG {
             law.env(name, "/nonexistent/launcher");
         }
+        let host_config = tempfile::tempdir().unwrap();
+        law.env("XDG_CONFIG_HOME", host_config.path());
         let status = law.status().unwrap();
         assert!(status.success(), "the launcher process failed: {status}");
         return;
@@ -435,7 +409,6 @@ fn children_inherit_only_their_allowlist() {
     const STEER_SECRET: &str = "steering-route53-secret";
     let state = work.join("controller-state");
     fs::create_dir_all(state.join("identity")).unwrap();
-    fs::write(state.join("identity/bucket.key"), format!("{BUCKET_KEY}\n")).unwrap();
     fs::write(
         state.join("identity/steer.key"),
         format!("{STEER_SECRET}\n"),
@@ -457,11 +430,32 @@ fn children_inherit_only_their_allowlist() {
         ),
     )
     .unwrap();
+    const WORKER: &str = "LAWBUCKETACCESS";
+    const KEY: &str = "LAWBUCKETSECRETKEY";
+    let vault = crate::sealed_store::Vault::at(&state);
+    let recovery = hirsel_core_net::host_envelope::public(&[7; 32]).unwrap();
+    vault.init(recovery).unwrap();
+    for (name, access) in [
+        (crate::sealed_store::FLEET_WORKER, WORKER),
+        (crate::sealed_store::FLEET_CONTROL, "LAWCONTROLACCESS"),
+    ] {
+        let bytes = format!(
+            r#"{{"AccessKeyId":"{access}","SecretAccessKey":"{KEY}","Token":"","Expiration":"never"}}"#
+        );
+        let sealed =
+            crate::sealed_store::encrypt(name, 1, &vault.recipient().unwrap(), bytes.as_bytes())
+                .unwrap();
+        vault.install(name, &sealed, false).unwrap();
+    }
+    fs::write(state.join("store"), br#"{"fleet":{"endpoint":"https://s3.example","region":"auto","bucket":"places","prefix":"f/"},"control_prefix":"f/control/0123456789abcdef0123456789abcdef/","store":null}"#).unwrap();
+    let bootstrap = crate::operator_cli::control_bucket::Bootstrap::read(&state)
+        .unwrap()
+        .unwrap();
     let (mut controller, rights) = super::super::found::command(
         &script(work, "controller", NAMES),
         &state,
         "127.0.0.1:0",
-        None,
+        Some((&bootstrap, true)),
         None,
         &mut Default::default(),
     )
@@ -469,7 +463,7 @@ fn children_inherit_only_their_allowlist() {
     for argument in controller.get_args() {
         let argument = argument.to_str().unwrap();
         assert!(
-            !argument.contains(BUCKET[4].1) && !argument.contains(BUCKET_KEY),
+            !argument.contains(WORKER) && !argument.contains(KEY),
             "fleet controller argument {argument:?} holds a bucket credential"
         );
         for word in [STEER_KEY_ID, STEER_SECRET] {
@@ -490,7 +484,7 @@ fn children_inherit_only_their_allowlist() {
         .expect("the controller's bucket credential is a bucket right")
         .material;
     let material = std::str::from_utf8(material).unwrap();
-    assert!(material.contains(BUCKET[4].1) && material.contains(BUCKET_KEY));
+    assert!(material.contains(WORKER) && material.contains(KEY));
     let steering = rights
         .iter()
         .find(|right| right.label == label(EDGE_DNS_CRED, 0))
@@ -502,22 +496,6 @@ fn children_inherit_only_their_allowlist() {
             r#"{{"AccessKeyId":"{STEER_KEY_ID}","SecretAccessKey":"{STEER_SECRET}","Token":"","Expiration":"never"}}"#
         )
     );
-
-    // The Fleet Bucket maintenance phase: the operator's S3 names, and its own phase and
-    // sealing directory.
-    let phase = crate::operator_cli::fleet_bucket::phase_command(
-        &script(work, "phase", NAMES),
-        "s3://bucket/",
-        None,
-        "preflight",
-    )
-    .output()
-    .unwrap();
-    assert!(phase.status.success());
-    let mut phase_names = inherited(&HELPER);
-    phase_names.extend(inherited(&FLEET_PHASE));
-    phase_names.extend(["XDG_CONFIG_HOME", "HIRSEL_FLEET_BUCKET_PHASE"].map(str::to_owned));
-    check("fleet phase", names(&phase.stdout), phase_names);
 
     // The compiler building submitted source.
     let built = (crate::launcher::admit::compiler_at(script(work, "compiler", NAMES)))(&[])

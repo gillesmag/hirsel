@@ -312,10 +312,10 @@ fn dev_leaf_edit_and_signature_change_zero_drop_laws() {
     let starter_src = fs::read_to_string(&main_path).unwrap();
 
     // Add a live Query (`greeting`) and a presence Room (`lobby`) to the starter Place.
-    let register_anchor = "    runner.allow_bucket_cutover(mut entries)";
+    let register_anchor = "    runner.site_assets(mut entries, asset)";
     assert_eq!(starter_src.matches(register_anchor).count(), 1);
     let extra_reg = concat!(
-        "    runner.allow_bucket_cutover(mut entries)\n",
+        "    runner.site_assets(mut entries, asset)\n",
         "    runner.query(mut entries, code.describe(greeting), runner.slots(), 65536u64, runner.DEFAULT_STEPS)?\n",
         "    let cursor: std.codec.Codec[Cursor] = std.codec.of()\n",
         "    let ping: std.codec.Codec[Bytes] = std.codec.of_bytes()\n",

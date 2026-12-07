@@ -19,7 +19,7 @@ use std::sync::Arc;
 const NAME_MAX: usize = 255;
 
 /// Group `name`'s existing directory beneath `state/groups`, for an offline reader (a cold
-/// group's backup, a Fleet Bucket copy): the directory the launcher hands the group's children,
+/// group's backup): the directory the launcher hands the group's children,
 /// opened the same way, never one a catalog string names. A link at the leaf is refused.
 pub fn open_existing(state: &Path, name: &str) -> io::Result<std::fs::File> {
     let leaf = leaf(name)?;

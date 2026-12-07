@@ -36,23 +36,20 @@ pub struct Coordinates {
 }
 
 impl Coordinates {
-    /// The Fleet attachment identity. Only the explicit CLI supplies environment
-    /// settings; a founder declaration uses these defaults on every host.
+    /// Canonical coordinates supplied by an external Fleet founder.
     pub(super) fn fleet(
-        uri: &str,
-        endpoint: Option<&str>,
-        region: Option<&str>,
+        endpoint: &str,
+        region: &str,
+        bucket: &str,
+        path: &str,
     ) -> Result<Self, Failure> {
-        let key = uri
-            .strip_prefix("s3://")
-            .ok_or_else(|| Failure::input("bucket", "expected s3://BUCKET[/PREFIX]"))?;
-        let (bucket, path) = key.split_once('/').unwrap_or((key, ""));
         let prefix = path.strip_suffix('/').unwrap_or(path);
         if bucket.is_empty()
             || !bucket
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'))
-            || key.contains("//")
+            || path.starts_with('/')
+            || path.contains("//")
             || path.contains(['?', '#', '%', '\\'])
             || path.chars().any(char::is_control)
             || prefix.split('/').any(|p| matches!(p, "." | ".."))
@@ -62,7 +59,6 @@ impl Coordinates {
                 "invalid Fleet Bucket name or prefix",
             ));
         }
-        let region = region.unwrap_or("us-east-1");
         if region.is_empty()
             || !region
                 .bytes()
@@ -72,14 +68,7 @@ impl Coordinates {
         {
             return Err(Failure::input("bucket", "invalid S3 signing region"));
         }
-        let endpoint = endpoint.map_or_else(
-            || {
-                let suffix = super::aws_endpoint::partition_of(region).dns_suffix;
-                format!("https://s3.{region}.{suffix}")
-            },
-            str::to_owned,
-        );
-        let endpoint = canonical_endpoint(&endpoint).ok_or_else(|| {
+        let endpoint = canonical_endpoint(endpoint).ok_or_else(|| {
             Failure::input("bucket", "expected an HTTPS or loopback HTTP endpoint")
         })?;
         Ok(Self {
@@ -679,4 +668,42 @@ impl BucketPlan {
         }
         self.receipt(&child)
     }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Credential<'a> {
+    #[serde(rename = "AccessKeyId")]
+    access: &'a str,
+    #[serde(rename = "SecretAccessKey")]
+    key: &'a str,
+    #[serde(rename = "Token")]
+    token: &'a str,
+    #[serde(rename = "Expiration")]
+    expiration: &'a str,
+}
+
+impl<'a> Credential<'a> {
+    fn parse(raw: &'a [u8]) -> Result<Self, Box<dyn std::error::Error>> {
+        let cred: Self =
+            serde_json::from_slice(raw).map_err(|_| "invalid sealed Fleet credential document")?;
+        if cred.access.is_empty() || cred.key.is_empty() {
+            return Err("the sealed Fleet credential needs an access key and secret".into());
+        }
+        if cred.expiration == "never" && cred.token.is_empty() {
+            return Ok(cred);
+        }
+        let expiry = hirsel_core_net::credential_expiration_ns(cred.expiration.as_bytes())
+            .ok_or("invalid expiration in the sealed Fleet credential")?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+        if u128::from(expiry) <= now.as_nanos() {
+            return Err("the sealed Fleet credential has expired".into());
+        }
+        Ok(cred)
+    }
+}
+
+pub(crate) fn bucket_access_key(material: &[u8]) -> io::Result<&str> {
+    Credential::parse(material)
+        .map(|credential| credential.access)
+        .map_err(|_| io::Error::other("invalid or expired sealed Fleet credential"))
 }

@@ -81,7 +81,6 @@ fn dev_vector_description(which: u64) -> Describe {
         tables: list.new(),
         bindings: take bindings,
         hooks: list.new(),
-        bucket_cutover: false,
         sizing: None,
     )
 }
@@ -137,25 +136,17 @@ fn describe_law_version(raw: Bytes, version: u32) -> Bytes {
 fn describe_version_refuses() -> bool {
     let description = dev_vector_description(0u64)
     let empty_payload = result.unwrap(encode_describe(description))
-    let supported = 9u32
+    let supported = 10u32
     let mut at = 4u64
     let wire_version = result.unwrap(std.codec.take_u32(empty_payload, mut at))
     if wire_version != supported {
-        fail("Describe did not write layout 9")
+        fail("Describe did not write layout 10")
     }
     let Ok(empty) = decode_description(empty_payload) else {
         return false
     }
     if list.len(empty.hooks) != 0u64 {
         return false
-    }
-    let mut configurable: Describe = clone(description)
-    configurable.bucket_cutover = true
-    let restored = result.unwrap(decode_description(result.unwrap(encode_describe(configurable))))
-    if !restored.bucket_cutover
-        || empty.bucket_cutover
-        || result.unwrap(identity_digest(restored)) == result.unwrap(identity_digest(empty)) {
-        fail("cutover capability absent from release identity")
     }
     let hook = HookContract(
         role: Connect,
@@ -175,7 +166,7 @@ fn describe_version_refuses() -> bool {
         || result.unwrap(identity_digest(decoded)) == result.unwrap(identity_digest(empty)) {
         return false
     }
-    for found in [3u32, 4u32, 5u32, 6u32, 7u32, 8u32, supported + 1u32] {
+    for found in [3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, supported + 1u32] {
         match decode_description(describe_law_version(hooked_payload, found)) {
             Error(
                 UnsupportedDescribeVersion(actual, expected),

@@ -200,6 +200,7 @@ fn reopen_controller(mut cl: MoveCluster, random: Random) waits {
             max_history: None,
             barrier_window_ms: None,
         ),
+        live.test_coordinates(),
     ))
     law_attach_heads(mut cl.control, cl.network, cl.port, cl.key, cl.tasks, cl.clock, random)
     cl

@@ -1698,12 +1698,19 @@ fn child_registration(mut r: Rig, child: String) -> operator.RegistrationRow wai
 // assigned child and owe only its local directory, with a permanent tombstone in the Hub Store.
 @test
 fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut r = delete_class_rig(c, rnd)
+    let mut r = bucket_rig(c, rnd)
+    stream_host(mut r)
+    add(mut r, "hub", "ci")
+    let line = ClassLine(
+        template: fixed_line(image(), list.new()),
+        children: 1u32,
+        memory: None,
+        retire: Delete,
+    )
+    must(class_approve(mut r.h, repos(), line), "approve Delete class")
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
     let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
     let tag = repos_tag()
-    let mut seed = join_seed()
-    seed.bucket = None
-    must(enroll(mut r.h, 7u64, take seed), "enroll Disk host")
     let RegistryCreated(
         take child,
     ) = result
@@ -1719,24 +1726,8 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
         fail("could not create the class child")
     }
     let _ = fill_fixed_child(mut r, child, "key", "seed")
-    let seating = Assignment(
-        group: clone(child),
-        place: 41u64,
-        node: 7u64,
-        incarnation: 1u64,
-        generation: 1u64,
-        scope: scope_for(r.h, child),
-    )
-    let signature = fleet_signed_by_key(rnd, assignment_message(seating))
-    link_send(
-        mut r,
-        31u64,
-        AssignAsk(clone(child), 41u64, 7u64, 1u64, 1u64, clone(seating.scope), signature),
-    )
-    expect(
-        must(group_place(r.h, child), "read assignment") == Some(41u64),
-        "Fleet did not assign the child",
-    )
+    let place = seat_child(mut r, rnd, child)
+    let scope = scope_for(r.h, child)
     let serving = last(r, child)
     let subject = must(subject_of(r.h, child), "child subject")
     send(mut r, 32u64, RetireAsk(request_id(62u64), take subject, KeepDisposal))
@@ -1746,11 +1737,11 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
     }
     let removing = Assignment(
         group: clone(child),
-        place: 41u64,
+        place,
         node: 7u64,
         incarnation: 1u64,
         generation: 2u64,
-        scope: scope_for(r.h, child),
+        scope: clone(scope),
     )
     let claim = EraseClaim(
         designation: 1u64,
@@ -1773,11 +1764,11 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
     link_send(
         mut r,
         34u64,
-        RemoveAsk(clone(child), 41u64, 7u64, 1u64, 2u64, take raw, take erase_sig),
+        RemoveAsk(clone(child), place, 7u64, 1u64, 2u64, take raw, take erase_sig),
     )
     expect(
-        errored(r, 34u64, StoreClass),
-        "a host without a pinned Fleet Bucket accepted an erase designation",
+        option.is_none(error_on(r, 34u64)) && has_group(r, child),
+        "the bucket erase job failed or retired a class child",
     )
     expect(
         match result
@@ -1831,23 +1822,23 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
     )
     finish(mut r, serving, Code(0i32), None)
     expect(deleting(r) == child, "class retirement did not owe just the child's local directory")
-    let mut again = restart(take r, 4u64)
+    let mut again = restart_with(take r, bucket_settings())
     let mut done: List[launcher.Event] = list.new()
     list.push(mut done, StoreDeleted(clone(child)))
     feed(mut again, take done)
     let replay = Assignment(
         group: clone(child),
-        place: 41u64,
+        place,
         node: 7u64,
         incarnation: 2u64,
         generation: 2u64,
-        scope: clone(seating.scope),
+        scope: clone(scope),
     )
     let replay_sig = fleet_signed_by_key(rnd, assignment_message(replay))
     link_send(
         mut again,
         33u64,
-        AssignAsk(clone(child), 41u64, 7u64, 2u64, 2u64, clone(replay.scope), replay_sig),
+        AssignAsk(clone(child), place, 7u64, 2u64, 2u64, clone(replay.scope), replay_sig),
     )
     expect(
         errored(again, 33u64, UnknownGroupClass)
@@ -1894,55 +1885,31 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
     Ok(())
 }
 
-// A rig over the `487b1740^` Catalog Directory Store `which` (platform_prea4_fixture.hirsel),
-// written into a fresh directory below `d`. `class-free` holds the group `plain`; `mixed`
-// also holds the Hub `hub`, its approved class `repos` and its node-local child `r-1`.
-fn prea4_rig(d: Dir, c: Clock, rnd: Random, tasks: Tasks, which: String) -> Rig waits {
-    let mut name = string.with_capacity(64u64)
-    string.push(mut name, "prea4-")
-    let at = result.unwrap(host.mkdtemp(d, mut name))
-    for (path, text) in prea4_catalog_files(which) {
-        result.unwrap(std.file.write(at, path, prea4_fixture_bytes(text)))
-    }
-    let opts = store.writer_opening(Directory, 2147483648u64, store.default_settings())
-    let db = result.unwrap(store.open(tasks, at, c, rnd, opts))
-    rig_on(
-        take db,
-        rnd,
-        launcher.fake(),
-        settings(Some(4u64), Some(1000u64)),
-        Now(wall_ms: T0, mono_ns: SECOND_NS),
-    )
-}
-
-// G-96 #7 (9424 §11.3, STORE-SPEC SE-R1): a Catalog written before A4 opens. The class-free
-// one and the mixed one each start their ordinary group, and only the mixed one's Hub is
-// refused, as holding a node-local class registry.
+// A pre-A4 Catalog carries earlier schemas for Fleet enrollment and assignments.
+// Opening either Catalog refuses the old schema before any group starts.
 @test
-fn prea4_catalog_refuses_only_its_legacy_hub(
+fn prea4_catalog_refuses_previous_fleet_schema(
     d: Dir,
     c: Clock,
     rnd: Random,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
-    let mut free = prea4_rig(d, c, rnd, tasks, "class-free")
-    op_wake(mut free, "plain")
-    expect(gens(free, "plain") == one(1u64), "#7: the class-free Catalog's group did not start")
-    let mut mixed = prea4_rig(d, c, rnd, tasks, "mixed")
-    op_wake(mut mixed, "plain")
-    expect(
-        gens(mixed, "plain") == one(1u64),
-        "#7: the mixed Catalog's ordinary group did not start",
-    )
-    let denied = match wake(mut mixed.h, "hub", mixed.now) {
-        Error(
-            Denied(why),
-        ) => why == "class registry is node-local; remove the class and approve it again",
-        _ => false,
+    for which in ["class-free", "mixed"] {
+        let mut name = string.with_capacity(64u64)
+        string.push(mut name, "prea4-")
+        let at = result.unwrap(host.mkdtemp(d, mut name))
+        for (path, text) in prea4_catalog_files(which) {
+            result.unwrap(std.file.write(at, path, prea4_fixture_bytes(text)))
+        }
+        let opts = store.writer_opening(Directory, 2147483648u64, store.default_settings())
+        let db = result.unwrap(store.open(tasks, at, c, rnd, opts))
+        let before = store.version(store.snapshot(db))
+        let Error(Store(Schema(_))) = open(take db, rnd, settings(Some(4u64), Some(1000u64))) else {
+            fail("\(which) opened or failed for another reason")
+        }
+        let again = result.unwrap(store.open(tasks, at, c, rnd, opts))
+        expect(store.version(store.snapshot(again)) == before, "\(which) advanced the catalog")
+        let _ = result.unwrap(store.close(take again))
     }
-    expect(
-        denied && list.len(gens(mixed, "hub")) == 0u64,
-        "#7: the legacy Hub was not refused as node-local",
-    )
     Ok(())
 }

@@ -421,40 +421,12 @@ fn horizon_registration() -> operator.Registration {
     )
 }
 
-fn law_attach_bucket(mut r: Rig, rnd: Random) waits {
-    let coords = operator.BucketCoordinates(
-        endpoint: "https://bucket.test",
-        aws_region: "region",
-        name: "work",
-        prefix: "fleet/",
-    )
-    let grant = operator.WorkerBucket(
-        node: 7u64,
-        catalog: must(catalog_public_key(r.h), "attestation"),
-        coordinates: clone(coords),
-        envelope: b"sealed-worker-key",
-    )
-    let grant_sig = fleet_signed_by_key(rnd, operator.worker_bucket_message(grant))
-    let mut wb_reqs = link_asked(
-        mut r.h,
-        5001u64,
-        operator.ask_bytes(WorkerBucketAsk(take grant, take grant_sig)),
-        r.now,
-    )
-    hang_ups(mut r, mut wb_reqs)
-    let _ = apply(mut r, Got(WorkerBucketInstalled(5001u64, true)))
-}
-
 @test
-fn directory_release_refuses_pitr_on_a_bucket_host(c: Clock, rnd: Random) -> Result[(), ()] waits {
+fn directory_release_refuses_pitr(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
     add(mut r, "g", "t")
     op_wake(mut r, "g")
     answer_opened(mut r, "g", 1u64)
-    must(enroll(mut r.h, 7u64, directory_join_seed()), "enroll")
-    law_attach_bucket(mut r, rnd)
-    expect(option.is_some(fleet_bucket(r.h)), "the worker Bucket was not attached")
-
     let mut spec = fixture_policy(r, "g")
     spec.pitr_days = Some(7u32)
     let target = must(subject_of(r.h, "g"), "Directory group")
@@ -471,10 +443,7 @@ fn directory_release_refuses_pitr_on_a_bucket_host(c: Clock, rnd: Random) -> Res
             true,
         ),
     )
-    expect(
-        errored(r, 5002u64, InvalidRetentionClass),
-        "the worker Bucket enabled PITR for a Directory release",
-    )
+    expect(errored(r, 5002u64, InvalidRetentionClass), "PITR was enabled for a Directory release")
     Ok(())
 }
 
@@ -510,11 +479,8 @@ fn law_deliver_policies(
 @test
 fn launch_carries_every_revision(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
-    let seed = directory_join_seed()
-    must(enroll(mut r.h, 7u64, seed), "enroll")
-
-    // Install the Fleet worker bucket on this host and assign a Bucket Place to group "g".
-    law_attach_bucket(mut r, rnd)
+    r.h.policy.bucket_credential = Some("fixture")
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll")
 
     // Fleet Bucket host accepts pitr_days even with Place classes declared (§4.1, §5.2 HP).
     expect(

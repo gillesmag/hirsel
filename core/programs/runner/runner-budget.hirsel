@@ -599,7 +599,7 @@ fn minimum_store_share(
     kind: store.Kind,
     sizes: store.Settings,
 ) -> Result[u64, StartError] waits {
-    if let Disk(d, _, quote, _) = backing.source {
+    if let Disk(d, _, quote) = backing.source {
         return Ok(quote(d, clock, sizes) ?=> |take problem| Open(Store(take problem)))
     }
     Ok(

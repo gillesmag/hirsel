@@ -364,7 +364,12 @@ fn units(
     }
     let sockets = required_sockets.join(" ");
     let mut requires = required_sockets;
+    let mut bucket_environment = String::new();
     if let Some(listen) = fleet_listen {
+        let names = crate::operator_cli::fleet_settings::CONTROLLER_SETTINGS
+            .map(|(_, name, _)| name)
+            .join(" ");
+        bucket_environment = format!("PassEnvironment={names}\n");
         let fleet_body = format!(
             r#"{MANAGED_HEADER}[Unit]
 Description=Hirsel Fleet controller
@@ -375,7 +380,7 @@ Wants=network-online.target
 Type=exec
 User=hirsel
 Group=hirsel
-{state_dirs}Environment=XDG_CONFIG_HOME={KEY_CONFIG}
+{state_dirs}{bucket_environment}Environment=XDG_CONFIG_HOME={KEY_CONFIG}
 StateDirectoryMode=0700
 WorkingDirectory={working_dir}
 UMask=0077
@@ -427,7 +432,7 @@ After={deps}
 Type=exec
 User=hirsel
 Group=hirsel
-{state_dirs}Environment=XDG_CONFIG_HOME={KEY_CONFIG}
+{state_dirs}{bucket_environment}Environment=XDG_CONFIG_HOME={KEY_CONFIG}
 StateDirectoryMode=0700
 WorkingDirectory={working_dir}
 UMask=0077

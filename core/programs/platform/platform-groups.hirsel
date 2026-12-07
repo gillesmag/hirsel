@@ -22,93 +22,6 @@ pub type RestoredLaunch: codec + send {
     accepted: bool
 }
 
-// Read the entire Catalog at one boundary before stopping any Directory writer.
-fn bucket_cutover_sources(h: Host) -> Result[operator.Answer, Refused] waits {
-    Ok(BucketSourcesAnswer(directory_sources(h.db, h.t)?))
-}
-
-fn directory_sources(
-    db: store.Db,
-    t: Tables,
-) -> Result[List[operator.BucketSource], Refused] waits {
-    let reader = st(store.reader(db))?
-    let snap = store.snapshot(db)
-    let mut templates: Map[String, List[Bytes]] = map.new()
-    let mut classes = st(store.scan(reader, snap, t.classes, Unbounded, Unbounded))?
-    while let Some((id, c)) = st(store.next(reader, mut classes))? {
-        let mut held = match map.remove(mut templates, id.hub) {
-            Some(take kept) => take kept,
-            None => list.new(),
-        }
-        if let Some(built) = view c.image {
-            list.push(mut held, clone(built.assembly))
-        }
-        for template in c.published {
-            list.push(mut held, clone(template.assembly))
-        }
-        map.insert(mut templates, string.from(id.hub), take held)
-    }
-    let mut groups = st(store.scan(reader, snap, t.groups, Unbounded, Unbounded))?
-    let mut sources: List[operator.BucketSource] = list.new()
-    while let Some((name, g)) = st(store.next(reader, mut groups))? {
-        if name == CERTS_GROUP {
-            continue
-        }
-        if option.is_some(g.retiring)
-            || option.is_some(g.recovery)
-            || option.is_some(st(store.get(reader, snap, t.active, name))?) {
-            return Error(Denied("group has an operation in progress: \(name)"))
-        }
-        if option.is_some(g.record)
-            || option.is_some(st(store.get(reader, snap, t.assignments, name))?) {
-            return Error(Denied("group already has a Fleet seat or recording: \(name)"))
-        }
-        let Some(binding) = view g.open_binding else {
-            return Error(Denied("missing admitted backing capability: \(name)"))
-        }
-        if !binding.bucket_cutover {
-            return Error(Denied("release cannot open a Fleet Bucket seat: \(name)"))
-        }
-        if g.activation == 0u64 {
-            return Error(Denied("group has no acknowledged Directory activation: \(name)"))
-        }
-        let Some((hi, lo)) = view g.store_id else {
-            return Error(Denied("group has no acknowledged Directory StoreId: \(name)"))
-        }
-        list.push(
-            mut sources,
-            operator.BucketSource(
-                group: group_of(name, g.incarnation),
-                parent: operator.CatalogStore(hi, lo),
-                activation: g.activation,
-                assembly: clone(g.assembly),
-                retained: clone(g.retained),
-                templates: match map.remove(mut templates, name) {
-                    Some(take held) => take held,
-                    None => list.new(),
-                },
-            ),
-        )
-    }
-    let Some(limits) = st(store.get(reader, snap, t.config, 0u64))? else {
-        return Error(Missing("config"))
-    }
-    let mut slot_count = list.len(sources)
-    if let Some(internal) = st(store.get(reader, snap, t.wake, CERTS_GROUP))? {
-        if let Dirty(_) = internal.wake {
-            slot_count += 1
-        }
-    }
-    let mut held = st(store.scan(reader, snap, t.reservations, Unbounded, Unbounded))?
-    while let Some((_, reservation)) = st(store.next(reader, mut held))? {
-        slot_count = int.saturating_add(slot_count, reservation.capacity)
-    }
-    if slot_count > limits.max_places {
-        return Error(Full(Count(limits.max_places)))
-    }
-    Ok(take sources)
-}
-
 pub fn add_restored_bucket_group(
     mut h: Host,
     spec: NewGroup,
@@ -553,7 +466,7 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
         class_template: None,
         class_root_limit: 0u64,
         class_binding: list.new(),
-        open_binding: Some(Binding(identity: take identity, n_place: max, bucket_cutover: true)),
+        open_binding: Some(Binding(identity: take identity, n_place: max)),
         desired: list.new(),
         recipe: list.new(),
         desired_digest: list.new(),
@@ -628,7 +541,6 @@ fn drop_rows(
     }
     let _ = st(store.delete(mut tx, t.groups, name))?
     let _ = st(store.delete(mut tx, t.restored_groups, g.incarnation))?
-    let _ = st(store.delete(mut tx, t.bucket_places, g.incarnation))?
     let _ = st(store.delete(mut tx, t.standalone_buckets, g.incarnation))?
     sweep_blobs(mut tx, t, g.incarnation, map.new())?
     let _ = st(store.delete(mut tx, t.wake, name))?

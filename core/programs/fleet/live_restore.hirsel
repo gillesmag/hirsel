@@ -24,15 +24,10 @@ pub type RestoreSource: codec + send {
     retired: Option[RetiredSource]
 }
 
-/// Why a Place is not a restore source: the Fleet has no bucket, no Place row or removal row
+/// Why a Place is not a restore source: no Place row or removal row
 /// names it, its removal is not pinned (`ReadyToErase`, `Erasing`) or is erased (`Removed`),
 /// or it was retired unbound, with no receipt.
-pub type NoSource: codec + send =
-    NoBucket
-    | NotPlaced
-    | NotRetained(RemovalPhase)
-    | Unbound
-    | SourceStorage
+pub type NoSource: codec + send = NotPlaced | NotRetained(RemovalPhase) | Unbound | SourceStorage
 
 fn prefixed(prefix: String, tail: String) -> String {
     let mut out = string.from(prefix)
@@ -212,9 +207,7 @@ pub fn restore_source(
     db: store.Db,
     place: u64,
 ) -> Result[RestoreSource, NoSource] waits {
-    let Some(bucket) = view c.bucket else {
-        return Error(NoBucket)
-    }
+    let bucket = view c.bucket
     let reader = store.reader(db) ?=> |_| SourceStorage
     let snap = store.snapshot(db)
     let retired = match store.get(reader, snap, c.tables.removals, place) ?=> |_| SourceStorage {

@@ -3,19 +3,11 @@
 type SharedControl {
     root: s3.Bucket,
     credential: Cred,
-    expected: store.StoreId,
+    expected: Option[store.StoreId],
     beat_ms: u64,
     window_ms: u64,
     jitter_ms: u64
 }
-
-// Each controller mode carries `fleet.bucket.recover_days`, used whenever the controller
-// runs with a Fleet bucket. A single writer has the launcher's controller lock; unlike a
-// shared writer it can create its own Store and does not run a takeover election.
-type ControlStore =
-    LocalControl(Dir, u64)
-    | BucketControl(SharedControl, u64)
-    | SingleControl(Cred, u64)
 
 // The restricted controller's election timing.
 const BEAT_MS: u64 = 1000u64
@@ -24,29 +16,29 @@ const WINDOW_MS: u64 = 6000u64
 
 const JITTER_MS: u64 = 1000u64
 
-// The control Store bootstrap the launcher passes from argument `at` on: the control
-// prefix's endpoint, signing region, bucket and prefix, and the expected StoreId's high
-// and low words in decimal.
-fn shared_control(argv: Args, at: u64, credential: Cred) -> Option[SharedControl] {
-    let endpoint = argument(argv, at)?
-    let signing_region = argument(argv, at + 1u64)?
-    let bucket = argument(argv, at + 2u64)?
-    let prefix = argument(argv, at + 3u64)?
-    let hi_text = argument(argv, at + 4u64)?
-    let lo_text = argument(argv, at + 5u64)?
-    let (Ok(hi), Ok(lo)) = (int.parse_uint(hi_text, 10u32), int.parse_uint(lo_text, 10u32)) else {
-        return None
+// The external control prefix follows the founder flag. An empty pair of StoreId words
+// authorizes opening the new prefix allocated and persisted by the founding launcher.
+fn shared_control(argv: Args, fleet: live.FleetBucket, credential: Cred) -> Option[SharedControl] {
+    let prefix = argument(argv, 11u64)?
+    let hi_text = args.get(argv, 12u64)?
+    let lo_text = args.get(argv, 13u64)?
+    let expected = if hi_text == "" && lo_text == "" && args.get(argv, 10u64) == Some("1") {
+        None
+    } else {
+        let (
+            Ok(hi),
+            Ok(lo),
+        ) = (int.parse_uint(hi_text, 10u32), int.parse_uint(lo_text, 10u32)) else {
+            return None
+        }
+        Some(store.StoreId(hi, lo))
     }
+    let mut root = clone(fleet.bucket)
+    root.prefix = take prefix
     Some(SharedControl(
-        root: s3.Bucket(
-            endpoint: take endpoint,
-            aws_region: take signing_region,
-            bucket: take bucket,
-            prefix: take prefix,
-            style: Path,
-        ),
+        root: take root,
         credential,
-        expected: store.StoreId(hi, lo),
+        expected,
         beat_ms: BEAT_MS,
         window_ms: WINDOW_MS,
         jitter_ms: JITTER_MS,
@@ -95,13 +87,8 @@ pub type Election {
     jitter_ms: u64
 }
 
-fn election(cfg: SharedControl) -> Election {
-    Election(
-        expected: cfg.expected,
-        beat_ms: cfg.beat_ms,
-        window_ms: cfg.window_ms,
-        jitter_ms: cfg.jitter_ms,
-    )
+fn election(cfg: SharedControl, expected: store.StoreId) -> Election {
+    Election(expected, beat_ms: cfg.beat_ms, window_ms: cfg.window_ms, jitter_ms: cfg.jitter_ms)
 }
 
 fn election_lanes() -> s3.LaneConfig {
@@ -125,9 +112,29 @@ fn open_shared_control(
     tasks: Tasks,
     c: Clock,
     r: Random,
-) -> Result[(store.Db, Option[s3.Client]), ControlOpen] waits {
-    let (db, observer) = open_checked(cfg, shared_client, election(cfg), g, n, tasks, c, r)?
-    Ok((take db, Some(take observer)))
+) -> Result[(store.Db, s3.Client), ControlOpen] waits {
+    match cfg.expected {
+        Some(id) => open_checked(cfg, shared_client, election(cfg, id), g, n, tasks, c, r),
+        None => found_control(cfg, shared_client, g, n, tasks, c, r),
+    }
+}
+
+// The persisted fresh prefix belongs exclusively to this founder until it publishes
+// the StoreId. A restart during genesis reopens that prefix under the same controller lock.
+fn found_control[L](
+    link: L,
+    connect: fn(L, Net, Tasks, Clock, Random) -> Result[s3.Client, store.Error] waits,
+    guard: BucketGuard,
+    n: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(store.Db, s3.Client), ControlOpen] waits {
+    let mut inspector = connect(link, n, tasks, c, r) ?=> |reason| Unopened(take reason)
+    check_bucket(mut inspector, guard, 5000) ?=> |why| Unsafe(take why)
+    let writer = connect(link, n, tasks, c, r) ?=> |reason| Unopened(take reason)
+    let db = open_control_writer(take writer, tasks, c, r) ?=> |reason| Unopened(take reason)
+    Ok((take db, take inspector))
 }
 
 // G-82 (SPEC 9424 §12): a Fleet bucket keeps every overwritten or deleted object as a
@@ -315,36 +322,6 @@ fn open_checked[L](
     elect_controller_checked(link, connect, e, Some(clone(g)), n, tasks, c, r)
 }
 
-fn local_bucket_client(
-    fleet: live.FleetBucket,
-    n: Net,
-    tasks: Tasks,
-    c: Clock,
-    r: Random,
-) -> Result[s3.Client, store.Error] waits {
-    let _ = n
-    let until = std.clock.deadline_after_ms(host.mono_ns(c), 5000)
-    Ok(
-        s3.start(
-            fleet.net,
-            tasks,
-            clone(fleet.bucket),
-            std.cred.from_secret(
-                clone(fleet.access),
-                secret.share(fleet.key),
-                clone(fleet.session_token),
-            ),
-            None,
-            System,
-            c,
-            r,
-            election_lanes(),
-            until,
-        )
-            ?=> |problem| Remote(take problem),
-    )
-}
-
 // A single-box controller's launcher already owns STATE exclusively. Open the
 // control prefix directly: initial genesis and every reopen use Store's head CAS.
 fn open_single_control(
@@ -355,14 +332,26 @@ fn open_single_control(
     c: Clock,
     r: Random,
 ) -> Result[(store.Db, s3.Client), ControlOpen] waits {
-    let lanes = election_lanes()
-    let mut inspector = local_bucket_client(fleet, fleet.net, tasks, c, r)
-        ?=> |reason| Unopened(take reason)
-    check_bucket(mut inspector, guard, 5000) ?=> |why| Unsafe(take why)
     let mut root = clone(fleet.bucket)
     string.push(mut root.prefix, "control/")
-    let writer = control_client(take root, credential, fleet.net, tasks, c, r, lanes)
-        ?=> |reason| Unopened(take reason)
+    let cfg = SharedControl(
+        root: take root,
+        credential,
+        expected: None,
+        beat_ms: BEAT_MS,
+        window_ms: WINDOW_MS,
+        jitter_ms: JITTER_MS,
+    )
+    found_control(cfg, shared_client, guard, fleet.net, tasks, c, r)
+}
+
+fn open_control_writer(
+    take writer: s3.Client,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[store.Db, store.Error] waits {
+    let lanes = election_lanes()
     let mut opening = store.writer_opening(
         Bucket(Lanes(lanes)),
         2147483648u64,
@@ -377,49 +366,19 @@ fn open_single_control(
         attempt: take attempt,
         class: Adopt,
     ))
-    let db = store.open_authority(
-        tasks,
-        store.object_authority(take writer, "bucket", 5000),
-        c,
-        r,
-        opening,
+    Ok(
+        store.open_authority(
+            tasks,
+            store.object_authority(take writer, "bucket", 5000),
+            c,
+            r,
+            opening,
+        )
+            ?=> |failed| {
+                let store.Refusal(error: take reason, ..) = take failed
+                take reason
+            },
     )
-        ?=> |failed| {
-            let store.Refusal(error: take reason, ..) = take failed
-            Unopened(take reason)
-        }
-    Ok((take db, take inspector))
-}
-
-// A Directory controller with a Fleet bucket checks §12.2 before opening its local Store
-// and keeps the inspector client for the hourly re-check.
-fn open_local_checked[L](
-    d: Dir,
-    link: Option[L],
-    connect: fn(L, Net, Tasks, Clock, Random) -> Result[s3.Client, store.Error] waits,
-    guard: Option[BucketGuard],
-    n: Net,
-    tasks: Tasks,
-    c: Clock,
-    r: Random,
-) -> Result[(store.Db, Option[s3.Client]), ControlOpen] waits {
-    let mut inspector: Option[s3.Client] = None
-    if let Some(target) = link {
-        if let Some(g) = guard {
-            let mut client = connect(target, n, tasks, c, r) ?=> |reason| Unopened(take reason)
-            check_bucket(mut client, g, 5000) ?=> |why| Unsafe(take why)
-            inspector = Some(take client)
-        }
-    }
-    let owner = store.open(
-        tasks,
-        d,
-        c,
-        r,
-        store.writer_opening(Directory, 2147483648u64, store.default_settings()),
-    )
-        ?=> |reason| Unopened(take reason)
-    Ok((take owner, take inspector))
 }
 
 // A standby's watch over the control head, as a pure reducer. The shell feeds each
@@ -658,194 +617,6 @@ fn elect_controller_checked[L](
         w = take next
         effects = take more
     }
-}
-
-pub fn shared_main(
-    keys: Dir,
-    credential: Cred,
-    c: Clock,
-    r: Random,
-    tasks: Tasks,
-    n: Net,
-    argv: Args,
-    err: Stderr,
-    input: Stdin,
-    sealer_out: Stdout,
-) -> Result[(), Exit] waits {
-    // LISTEN, the DNS steering, the recovery recipient, `fleet.place.host_max`,
-    // `fleet.place.batch`, `fleet.control.head_clients`, `fleet.control.background`,
-    // `fleet.control.cold_heads_per_s`, `fleet.horizon.time_reserve_ms`,
-    // `fleet.place.host_retained_max` and the founder flag come first. Shared controllers
-    // then take six control Store bootstrap words. Both modes take `fleet.bucket.recover_days`.
-    let founder = args.get(argv, 10u64)
-    if founder == Some("single") && args.len(argv) == 12u64 {
-        let Some(days) = recover_days_arg(argv, 11u64) else {
-            return Error(refuse(err, "control", "invalid fleet.bucket.recover_days", 64u8))
-        }
-        return run_controller(
-            SingleControl(credential, days),
-            keys,
-            c,
-            r,
-            tasks,
-            n,
-            argv,
-            err,
-            input,
-            sealer_out,
-        )
-    }
-    if args.len(argv) != 18u64 || !(founder == Some("0") || founder == Some("1")) {
-        return Error(refuse(err, "control", "invalid restricted controller bootstrap", 64u8))
-    }
-    let Some(take config) = shared_control(argv, 11u64, credential) else {
-        return Error(refuse(err, "control", "invalid restricted controller bootstrap", 64u8))
-    }
-    let Some(days) = recover_days_arg(argv, 17u64) else {
-        return Error(refuse(
-            err,
-            "control",
-            "fleet.bucket.recover_days accepts 1 through 3650 days",
-            64u8,
-        ))
-    }
-    run_controller(
-        BucketControl(take config, days),
-        keys,
-        c,
-        r,
-        tasks,
-        n,
-        argv,
-        err,
-        input,
-        sealer_out,
-    )
-}
-
-pub type PublishError: send = PublishUnsafe(BucketWhy) | PublishRefused(String) | PublishIo
-
-// Hold the same Directory writer that stamped the backup until the launcher
-// has durably replaced its bootstrap. A failed publication releases only this lock.
-pub fn publish_main(
-    source: Dir,
-    work: Dir,
-    credential: Cred,
-    n: Net,
-    tasks: Tasks,
-    c: Clock,
-    r: Random,
-    argv: Args,
-    input: Stdin,
-    out: Stdout,
-    err: Stderr,
-) -> Result[(), Exit] waits {
-    if args.len(argv) != 8u64 {
-        return Error(refuse(
-            err,
-            "bucket",
-            "expected control Store coordinates, Fleet prefix and fleet.bucket.recover_days",
-            64,
-        ))
-    }
-    let Some(take cfg) = shared_control(argv, 0u64, credential) else {
-        return Error(refuse(err, "bucket", "invalid control Store coordinates", 64))
-    }
-    let Some(fleet_prefix) = args.get(argv, 6u64) else {
-        return Error(refuse(err, "bucket", "invalid Fleet prefix", 64))
-    }
-    let Some(days) = recover_days_arg(argv, 7u64) else {
-        return Error(refuse(
-            err,
-            "bucket",
-            "fleet.bucket.recover_days accepts 1 through 3650 days",
-            64,
-        ))
-    }
-    let g = BucketGuard(
-        bucket: clone(cfg.root.bucket),
-        prefix: string.from(fleet_prefix),
-        recover_days: days,
-    )
-    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
-    let mut dst = control_client(cfg.root, cfg.credential, n, tasks, c, r, lanes)
-        ?=> |_| refuse(err, "bucket", "cannot open the restricted control prefix", 74)
-    let mut op = store.writer_opening(Directory, 2147483648u64, store.default_settings())
-    op.settings.create = Some(false)
-    let mut parent = store.open(tasks, source, c, r, op)
-        ?=> |_| refuse(err, "bucket", "cannot lock the local controller Store", 75)
-    let child = match publish_control(mut parent, mut dst, g, work, tasks, c, r) {
-        Ok(id) => id,
-        Error(
-            PublishUnsafe(why),
-        ) => return Error(refuse(err, "bucket", bucket_text(g, why), bucket_exit(why))),
-        Error(PublishRefused(why)) => return Error(refuse(err, "bucket", why, 74)),
-        Error(PublishIo) => return Error(Exit(status: 74)),
-    }
-    let mut line = string.new()
-    string.push_u64(mut line, child.hi)
-    string.push(mut line, " ")
-    string.push_u64(mut line, child.lo)
-    string.push(mut line, "\n")
-    stdout.write(out, line) ?=> |_| Exit(status: 74)
-    let mut ack: Bytes = list.with_capacity(1)
-    let _ = stdin.read(input, mut ack, Never)
-    store.close(take parent) ?=> |_| Exit(status: 74)
-    Ok(())
-}
-
-// Back up the Directory controller Store under `work`, restore the backup into
-// `dst` as a fresh child Store and verify it: the child's StoreId, for the
-// launcher's bootstrap. Checks §12.2 before backing up or writing to the bucket.
-fn publish_control(
-    mut parent: store.Db,
-    mut dst: s3.Client,
-    g: BucketGuard,
-    work: Dir,
-    tasks: Tasks,
-    c: Clock,
-    r: Random,
-) -> Result[store.StoreId, PublishError] waits {
-    check_bucket(mut dst, g, 5000) ?=> |why| PublishUnsafe(take why)
-    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
-    let scratch = host.mkdtemp(work, mut name) ?=> |_| PublishIo
-    let mut leaf = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
-    let capture = host.mkdtemp(scratch, mut leaf) ?=> |_| PublishIo
-    let mut attempt: Bytes = list.with_capacity(16)
-    host.random(r, mut attempt)
-    let job = store.begin_backup(mut parent, capture, clone(attempt)) ?=> |_| PublishIo
-    let copied = store.export_copy(take job)
-    store.release_export(mut parent, attempt)
-    let stamp = copied ?=> |_| PublishIo
-    let mut id: Inline[u8, 16] = [0; 16]
-    for i in 0u64 .. 16 {
-        id[i] = attempt[i]
-    }
-    let options = store.writer_opening(Directory, 2147483648u64, store.default_settings())
-    let receipt = store.restore_to_bucket(
-        tasks,
-        StampedBackup(capture),
-        mut dst,
-        "bucket",
-        store.RestoreNamespaces(source_place: None, host_stream: None),
-        scratch,
-        c,
-        r,
-        options,
-        Latest,
-        id,
-        30000,
-        store.plain_restore_release,
-    )
-        ?=> |_| PublishRefused("control backup publication failed")
-    let _ = store.verify_restored_bucket(mut dst, receipt, 30000) ?=> |_| PublishIo
-    if receipt.child == store.identity(parent)
-        || receipt.point.token.parent != store.identity(parent)
-        || receipt.point.main_version != stamp.stamp.head {
-        return Error(PublishRefused("control backup boundary mismatch"))
-    }
-    let _ = host.remove_tree(work, name)
-    Ok(receipt.child)
 }
 
 // §12.2 "In flight", on the controller's bucket inspector client: a definite failure sets

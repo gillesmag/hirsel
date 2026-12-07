@@ -57,9 +57,7 @@ fn serve_link_host(take mock: LinkHostMock) waits {
                 }
                 PlaceNeedAnswer(take found)
             },
-            Some(AssignAsk(..))
-                | Some(MoveAsk(..))
-                | Some(AssignRestoredAsk(..)) => match channel.try_receive(m.replies) {
+            Some(AssignAsk(..)) | Some(MoveAsk(..)) => match channel.try_receive(m.replies) {
                 Ok(take reply) => take reply,
                 Error(_) => NodeAnswer(link_mock_node()),
             },
@@ -232,8 +230,8 @@ fn fleet_link_caps_wants_in_flight_at_place_batch(
     Ok(())
 }
 
-/// bug: `fleet_link` disagrees with `order_refusal_final` when relaying `AssignAsk`, `MoveAsk` or `AssignRestoredAsk` (for example treating `StoreClass` as final or swallowing `ConflictClass`).
-/// oracle: 9424 SPEC §2.8 "One classifier for final". For `relay`, `relay_move` and `relay_restored`, `BusyClass` and `StoreClass` return None / false (retryable); `DeniedClass`, `UnknownGroupClass` and `ConflictClass` return Some(Refusal(why)) / true (final); and `NodeAnswer` returns Some(Taken) / true.
+/// bug: `fleet_link` disagrees with `order_refusal_final` when relaying `AssignAsk` or `MoveAsk` (for example treating `StoreClass` as final or swallowing `ConflictClass`).
+/// oracle: 9424 SPEC §2.8 "One classifier for final". For `relay` and `relay_move`, `BusyClass` and `StoreClass` return None / false (retryable); `DeniedClass`, `UnknownGroupClass` and `ConflictClass` return Some(Refusal(why)) / true (final); and `NodeAnswer` returns Some(Taken) / true.
 @test
 fn fleet_link_reads_order_finality_from_order_refusal_final(
     network: Net,
@@ -265,15 +263,6 @@ fn fleet_link_reads_order_finality_from_order_refusal_final(
         generation: 1,
         scope: want_scope(),
     )
-    let restored = platform.operator.RestoredAssignment(
-        group: "kid-a",
-        place: 101,
-        node: 1,
-        incarnation: 6,
-        generation: 1,
-        scope: want_scope(),
-        seat: platform.operator.RestoredSeat(hi: 1, lo: 2, epoch: 1, holder: list.new()),
-    )
     let cases: List[
         (platform.operator.Class, bool),
     ] = [
@@ -288,24 +277,18 @@ fn fleet_link_reads_order_finality_from_order_refusal_final(
         let got_assign = relay(network, clock, order, list.new())
         let _ = channel.send(replies_tx, ErrorAnswer(class, "why"))
         let got_move = relay_move(network, clock, order, list.new(), list.new())
-        let _ = channel.send(replies_tx, ErrorAnswer(class, "why"))
-        let got_restored = relay_restored(network, clock, restored, list.new())
         if is_final {
             assert(got_assign == Some(Refusal("why")))
             assert(got_move)
-            assert(got_restored == Some(Refusal("why")))
         } else {
             assert(got_assign == None)
             assert(!got_move)
-            assert(got_restored == None)
         }
     }
     let _ = channel.send(replies_tx, NodeAnswer(link_mock_node()))
     assert(relay(network, clock, order, list.new()) == Some(Taken))
     let _ = channel.send(replies_tx, NodeAnswer(link_mock_node()))
     assert(relay_move(network, clock, order, list.new(), list.new()))
-    let _ = channel.send(replies_tx, NodeAnswer(link_mock_node()))
-    assert(relay_restored(network, clock, restored, list.new()) == Some(Taken))
     let _ = task.cancel_join(take server)
     Ok(())
 }

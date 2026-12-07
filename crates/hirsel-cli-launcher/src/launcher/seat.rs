@@ -16,25 +16,13 @@ pub(super) enum Credentials {
 const LOCAL_WORKER_CREDENTIAL: &str = "local_bucket_worker";
 
 impl Credentials {
-    pub(super) fn attach(
-        state: &Path,
-        envelope: &[u8],
-        current: Option<&Self>,
-    ) -> io::Result<Self> {
-        if current.is_some_and(|seat| !matches!(seat, Self::Sealed(name) if name == FLEET_WORKER)) {
-            return Err(io::Error::other("CredentialSourceConflict"));
-        }
-        Vault::at(state).attach_worker(envelope)?;
-        Ok(Self::Sealed(FLEET_WORKER.into()))
-    }
-
     pub(super) fn resolve(
         configured: Option<String>,
         installed: bool,
         state: &Path,
     ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         let vault = Vault::at(state);
-        let pinned = installed || vault.worker_attached()?;
+        let pinned = installed;
         let name = match configured {
             Some(source) => {
                 let Ok(CredSource::Sealed(name)) = CredSource::parse(&source) else {
@@ -133,24 +121,6 @@ pub(super) fn bucket_rights(
     )
 }
 
-/// The Fleet controller's bucket (docs/operator-settings.md `fleet.bucket.*`) as the same
-/// bucket rights a seat holds: its coordinates, Net and credential. None without a bucket.
-pub(super) fn controller_rights(
-    state: &Path,
-    resolver: &mut Ceiling,
-) -> Result<Vec<SecretRight>, Box<dyn std::error::Error>> {
-    let Some(bucket) = crate::operator_cli::fleet_bucket::controller_bucket(state)? else {
-        return Ok(Vec::new());
-    };
-    let [endpoint, region, name, prefix] = &bucket.fields;
-    Ok(seat_records(
-        [endpoint, region, name, prefix],
-        bucket.source,
-        bucket.material,
-        resolver,
-    )?)
-}
-
 /// A seat's bucket coordinates in set 3: endpoint, region, bucket and optional non-empty
 /// prefix. An empty prefix has no right, since a right holds at least one byte; the runtime
 /// reads its absence as empty.
@@ -221,7 +191,7 @@ pub(super) fn bucket_records(
 mod tests {
     use super::*;
 
-    /// A Fleet bucket with the default empty prefix (or attached as `s3://BUCKET`) still
+    /// A Fleet bucket with the default empty prefix still
     /// encodes into the seat's rights descriptor, which refuses zero-length material; the
     /// prefix right is absent, and any other prefix is carried byte for byte.
     #[test]

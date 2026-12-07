@@ -3,8 +3,6 @@ pub opaque type Tables {
     name_generations: store.Table[String, u64],
     groups: store.Table[String, GroupRow],
     restored_groups: store.Table[u64, RestoredLaunch],
-    bucket_places: store.Table[u64, u64],
-    bucket_attachment: store.Table[u64, Bytes],
     standalone_buckets: store.Table[u64, launcher.Seat],
     activations: store.Table[(u64, u64), Bytes],
     wake: store.Table[String, WakeRow],
@@ -30,7 +28,6 @@ pub opaque type Tables {
     blobs: store.Table[Bytes, Bytes],
     attestation: store.Table[u64, Bytes],
     node: store.Table[u64, NodeRow],
-    worker_bucket: store.Cell[operator.BucketCoordinates],
     genesis_floors: store.Table[u64, u64],
     seat_removals: store.Table[u64, SeatRemoval],
     assignments: store.Table[String, AssignmentRow],
@@ -118,18 +115,6 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
             std.codec.key_u64(),
             std.codec.of(),
         )?,
-        bucket_places: declared(
-            mut d,
-            "platform.bucket_places",
-            std.codec.key_u64(),
-            std.codec.of_u64(),
-        )?,
-        bucket_attachment: declared(
-            mut d,
-            "platform.bucket_attachment",
-            std.codec.key_u64(),
-            std.codec.of_bytes(),
-        )?,
         standalone_buckets: declared(
             mut d,
             "platform.standalone_buckets",
@@ -187,7 +172,6 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
         blobs: declared(mut d, "platform.blobs", std.codec.key_bytes(), std.codec.of_bytes())?,
         attestation: declared(mut d, "platform.attestation", std.codec.key_u64(), std.codec.of())?,
         node: declared(mut d, "platform.node", std.codec.key_u64(), std.codec.of())?,
-        worker_bucket: store.declare_cell(mut d, "platform.worker_bucket", std.codec.of())?,
         genesis_floors: declared(
             mut d,
             "platform.genesis_floors",
@@ -301,10 +285,7 @@ fn open_reserved(
         mut db,
         None,
         (store.copy_env(limits), store.copy_env(t), take fresh, take fresh_instance),
-        fn(
-            mut tx,
-            call_env,
-        ) -> Result[(NodeRow, Bytes, Option[operator.BucketCoordinates], Bytes), Refused] {
+        fn(mut tx, call_env) -> Result[(NodeRow, Bytes, Bytes), Refused] {
             if let Some(counts) = st(store.fetch(tx, call_env.1.meta, 0u64))? {
                 if counts.dirty > call_env.0.max_places {
                     return Error(Busy(counts.dirty))
@@ -333,12 +314,7 @@ fn open_reserved(
                     clone(call_env.3)
                 },
             }
-            Ok((
-                next_node(mut tx, call_env.1)?,
-                take seed,
-                st(store.cell_fetch(tx, call_env.1.worker_bucket))?,
-                take instance,
-            ))
+            Ok((next_node(mut tx, call_env.1)?, take seed, take instance))
         },
     )
     let mut h = Host(
@@ -377,8 +353,6 @@ fn open_reserved(
         toolchain: list.new(),
         node: NodeRow(enrolled: None, incarnation: 0u64),
         attestation_seed: list.new(),
-        attached_bucket: None,
-        pending_bucket: None,
         link: link_idle(),
         placement: None,
         store_retries: empty_store_retries(),
@@ -397,13 +371,9 @@ fn open_reserved(
         catalog_instance: list.new(),
         sought_lookups: map.new(),
     )
-    let (take node, take seed, take attached, take instance) = decided(mut h, take made)?
+    let (take node, take seed, take instance) = decided(mut h, take made)?
     h.node = take node
-    h.attached_bucket = take attached
     h.catalog_instance = take instance
-    if h.attached_bucket != None {
-        h.policy.bucket_credential = Some("Fleet seat Cred sealed:fleet_bucket kdf")
-    }
     h.attestation_seed = take seed
     synced(mut h)?
     load_fleet_due_index(mut h)?

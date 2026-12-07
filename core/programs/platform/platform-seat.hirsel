@@ -1,28 +1,13 @@
 fn group_seat(h: Host, name: String) -> Result[Option[launcher.Seat], Refused] waits {
     let reader = st(store.reader(h.db))?
     let snap = store.snapshot(h.db)
-    let Some(group) = st(store.get(reader, snap, h.t.groups, name))? else {
-        return Error(Unknown)
-    }
-    let required = st(store.get(reader, snap, h.t.bucket_places, group.incarnation))?
     let Some(coords) = fleet_bucket(h) else {
-        if option.is_some(required) {
-            return Error(Denied("restored Place is waiting for its Fleet seat"))
-        }
         return Ok(None)
     }
     let Some(assignment) = st(store.get(reader, snap, h.t.assignments, name))? else {
-        if option.is_some(required) {
-            return Error(Denied("restored Place is waiting for its Fleet assignment"))
-        }
         return Ok(None)
     }
     let place = assignment.place
-    if let Some(expected) = required {
-        if expected != place {
-            return Error(Denied("assignment differs from restored Place"))
-        }
-    }
     if let Some(floor) = st(store.get(reader, snap, h.t.genesis_floors, place))? {
         if assignment.generation < floor {
             return Error(Stale(floor))

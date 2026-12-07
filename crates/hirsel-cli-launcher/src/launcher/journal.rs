@@ -171,7 +171,6 @@ fn parse_lanes(text: &str) -> Result<(u64, u64), Box<dyn std::error::Error>> {
 
 struct Running {
     incarnation: u64,
-    seat: Seat,
     process: spawn::Spawned,
     exit: Watch,
     start: IngressStart,
@@ -352,45 +351,6 @@ impl Journal {
         (events, released)
     }
 
-    /// Restart a running journal helper after a bucket credential rotation so it reloads the
-    /// rotated credential and runs the purge probe again before advertising its stream plan.
-    /// Does nothing when no helper is running (a first-time install starts via `StartJournal`).
-    pub(super) fn restart(
-        &mut self,
-        poll: &Readiness,
-        bucket: Option<&Credentials>,
-    ) -> (Vec<Event>, Vec<Child>) {
-        let Some(running) = self.running.as_ref() else {
-            return (Vec::new(), Vec::new());
-        };
-        let incarnation = running.incarnation;
-        let seat = running.seat.clone();
-        let (mut events, released) =
-            self.fail_pending("journal helper restarted for rotated bucket credential");
-        self.end();
-        let session = self.next_session;
-        self.next_session += 1;
-        match self.spawn(poll, incarnation, session, &seat, bucket) {
-            Ok(running) => {
-                self.running = Some(running);
-                events.push(Event::JournalConnected(session));
-            }
-            Err(error) => {
-                eprintln!("hirsel launcher: cannot restart fleet_janitor: {error}");
-                events.push(Event::JournalEnded(
-                    incarnation,
-                    End {
-                        status: Status::Code(127),
-                        report: None,
-                        readable: false,
-                        oom_kills: None,
-                    },
-                ));
-            }
-        }
-        (events, released)
-    }
-
     fn spawn(
         &self,
         poll: &Readiness,
@@ -459,7 +419,6 @@ impl Journal {
         match prepared {
             Ok((exit, rights_watch)) => Ok(Running {
                 incarnation,
-                seat: seat.clone(),
                 process,
                 exit,
                 start,
@@ -784,16 +743,6 @@ impl<I: super::Images> super::Launcher<I> {
         self.session.extend(events);
     }
 
-    pub(super) fn restart_journal(&mut self) {
-        let (events, released) = self
-            .journal
-            .restart(&self.poll, self.supervisor.bucket.as_ref());
-        for child in released {
-            self.supervisor.release_claim(&child);
-        }
-        self.session.extend(events);
-    }
-
     pub(super) fn journal_decision(&mut self, transfer: u64, child: Child, reason: Option<String>) {
         match self.journal.decide(transfer, &child, reason) {
             DecisionOutcome::Granted(slot) => {
@@ -823,86 +772,5 @@ impl<I: super::Images> super::Launcher<I> {
         }
         self.session.extend(journal_events);
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::fs::PermissionsExt;
-    use std::os::unix::net::UnixListener;
-
-    #[test]
-    fn restart_when_idle_is_a_noop_and_restarts_running_helper() {
-        let dir = tempfile::tempdir().unwrap();
-        let poll = Readiness::new().unwrap();
-        let helper = dir.path().join("janitor");
-        std::fs::write(&helper, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let _sock = UnixListener::bind(dir.path().join(SOCKET)).unwrap();
-
-        let config = Config {
-            plan: String::new(),
-            op_ms: 5000,
-            lanes: (1, 1048576),
-            janitor_share: 1048576,
-        };
-        let mut journal = Journal::new(Some((helper.clone(), config)), dir.path().to_path_buf());
-        let (events, released) = journal.restart(&poll, None);
-        assert!(events.is_empty() && released.is_empty());
-
-        // Attach a running helper process and verify restart ends it, advances the session,
-        // and attempts a fresh spawn for the same incarnation and seat.
-        let (start, _rights) = IngressStart::pair().unwrap();
-        let mut cmd = Command::new(&helper);
-        let null = File::options().read(true).open("/dev/null").unwrap();
-        let slots = vec![
-            (
-                above_launch_slots(null.as_raw_fd()).unwrap(),
-                JournalSlot::Stdin,
-            ),
-            (
-                above_launch_slots(null.as_raw_fd()).unwrap(),
-                JournalSlot::Stdout,
-            ),
-            (
-                above_launch_slots(null.as_raw_fd()).unwrap(),
-                JournalSlot::Stderr,
-            ),
-        ];
-        let process = spawn::start(&cmd, dir.path(), slots, None, false).unwrap();
-        let exit = poll.watch_exit(&process).unwrap();
-        let rights = poll.watch(start.as_raw_fd(), READ).unwrap();
-        journal.running = Some(Running {
-            incarnation: 9,
-            seat: Seat {
-                endpoint: "https://s3.test".into(),
-                region: "us-east-1".into(),
-                bucket: "bucket".into(),
-                prefix: "fleet/".into(),
-            },
-            process,
-            exit,
-            start,
-            rights,
-            confirmed: true,
-            secret_delivery: None,
-        });
-        let session_before = journal.next_session;
-        let (events, released) = journal.restart(&poll, None);
-        assert!(released.is_empty());
-        assert_eq!(journal.next_session, session_before + 1);
-        assert!(journal.running.is_none());
-        assert!(matches!(
-            events.as_slice(),
-            [Event::JournalEnded(
-                9,
-                End {
-                    status: Status::Code(127),
-                    ..
-                }
-            )]
-        ));
-        let _ = &mut cmd;
     }
 }

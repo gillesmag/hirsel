@@ -129,6 +129,7 @@ fn open_seat_fleet(
             max_history: None,
             barrier_window_ms: None,
         ),
+        live.test_coordinates(),
     ))
     let mut deliveries = result
         .unwrap(live.delivery_open(

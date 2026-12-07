@@ -247,6 +247,9 @@ fn units_generate_founder_fleet_controller_unit_and_wiring() {
     ));
 
     let svc = &generated["hirsel.service"];
+    let bucket_settings = "PassEnvironment=HIRSEL_FLEET_BUCKET_ENDPOINT HIRSEL_FLEET_BUCKET_REGION HIRSEL_FLEET_BUCKET_NAME HIRSEL_FLEET_BUCKET_PREFIX\n";
+    assert!(fleet.contains(bucket_settings));
+    assert!(svc.contains(bucket_settings));
     assert!(svc.contains("Requires=hirsel-http.socket hirsel-https.socket hirsel-quic.socket hirsel-fleet-control.service\n"));
     assert!(svc.contains("After=hirsel-http.socket hirsel-https.socket hirsel-quic.socket hirsel-fleet-control.service\n"));
     assert!(svc.contains("--external-controller\n"));
@@ -690,7 +693,7 @@ fn invitation_waits_for_the_pairing_listener() {
 
 #[test]
 fn joined_host_retries_enroll_after_a_read_timeout() {
-    use crate::operator::{Node, Seed};
+    use crate::operator::{BucketCoordinates, Node, Seed};
 
     let state = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
@@ -705,13 +708,23 @@ fn joined_host_retries_enroll_after_a_read_timeout() {
     let seed = Seed {
         controller: vec![1; 32],
         fleet_key: vec![2; 32],
-        bucket: None,
+        bucket: BucketCoordinates {
+            endpoint: "https://s3.example".into(),
+            aws_region: "auto".into(),
+            name: "places".into(),
+            prefix: "fleet/".into(),
+        },
     };
     let ask = Ask::Enroll(7, seed.clone(), vec![3; 32], vec![4; 64]);
     fs::create_dir(state.path().join("fleet")).unwrap();
-    fs::write(state.path().join("fleet/enrollment"), serde_json::to_vec(&serde_json::json!({
-        "invitation": vec![0; 32], "listen": "127.0.0.1:7443", "bucket": false, "request": ask.encode()
-    })).unwrap()).unwrap();
+    fs::write(
+        state.path().join("fleet/enrollment"),
+        serde_json::to_vec(&serde_json::json!({
+            "invitation": vec![0; 32], "listen": "127.0.0.1:7443", "request": ask.encode()
+        }))
+        .unwrap(),
+    )
+    .unwrap();
     let path = state.path().join(hirsel_bundled::OPERATOR_SOCKET);
     let listener = UnixListener::bind(&path).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();

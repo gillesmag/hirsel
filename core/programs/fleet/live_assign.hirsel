@@ -32,7 +32,6 @@ pub type Outcome: codec + key + send = Taken | Refusal(String)
 pub type Delivery: codec + key + send {
     order: Order,
     signature: Bytes,
-    restored: Option[platform.operator.RestoredSeat],
     outcome: Option[Outcome]
 }
 
@@ -303,7 +302,7 @@ fn put_delivery(
     tables: DeliveryTables,
     row: Delivery,
 ) -> Result[(), store.Error] {
-    if row.outcome == None && row.restored == None {
+    if row.outcome == None {
         let o = view row.order
         let key = GenesisRecipient(place: o.place, node: o.node, incarnation: o.incarnation)
         store.put(mut tx, tables.genesis, take key, o.generation)?
@@ -387,7 +386,7 @@ fn assignment_rows(
         DesiredEdit(node, generation),
     )
     let row = PlaceRow(kernel: take kernel, head_store: None, scope: Some(clone(scope)))
-    let sent = Delivery(order: take order, signature: take signature, restored: None, outcome: None)
+    let sent = Delivery(order: take order, signature: take signature, outcome: None)
     Ok((take row, take sent))
 }
 
@@ -476,21 +475,10 @@ pub fn delivery_pump(
                 generation,
                 scope: clone(row.order.scope),
             )
-            let message = match row.restored {
-                Some(
-                    seat,
-                ) => platform.operator.restored_assignment_message(restored_order(order, seat)),
-                None => order_message(order),
-            }
-            let Some(take signature) = sign_bytes(d.signer, message) else {
+            let Some(take signature) = sign_bytes(d.signer, order_message(order)) else {
                 return Error(Storage)
             }
-            row = Delivery(
-                order: take order,
-                signature: take signature,
-                restored: clone(row.restored),
-                outcome: None,
-            )
+            row = Delivery(order: take order, signature: take signature, outcome: None)
             // The incumbent's generation follows the Order it now holds (FLT-10 stream grants).
             let env = (
                 store.copy_env(d.tables),
@@ -542,20 +530,15 @@ pub fn delivery_pump(
                     continue
                 }
             }
-            let ask: platform.operator.Ask = match row.restored {
-                Some(
-                    seat,
-                ) => AssignRestoredAsk(restored_order(row.order, seat), clone(row.signature)),
-                None => AssignAsk(
-                    clone(row.order.group),
-                    place,
-                    m.node,
-                    incarnation,
-                    row.order.generation,
-                    clone(row.order.scope),
-                    clone(row.signature),
-                ),
-            }
+            let ask: platform.operator.Ask = AssignAsk(
+                clone(row.order.group),
+                place,
+                m.node,
+                incarnation,
+                row.order.generation,
+                clone(row.order.scope),
+                clone(row.signature),
+            )
             let answer = platform.operator.exchange(
                 net,
                 "fleet",
@@ -579,14 +562,6 @@ pub fn delivery_pump(
                     order_refused(mut d, mut c, mut db, place, take row)?
                 }
             }
-        } else if let Some(seat) = view row.restored {
-            send_order(
-                mut hub,
-                m.node,
-                row.order.scope,
-                take policies,
-                RestoredOrder(restored_order(row.order, seat), clone(row.signature)),
-            )
         } else {
             send_order(
                 mut hub,
@@ -754,7 +729,6 @@ pub fn delivery_message(
     let answered = Delivery(
         order: clone(row.order),
         signature: clone(row.signature),
-        restored: clone(row.restored),
         outcome: Some(take outcome),
     )
     if refused && host_requested_place(c, db, place)? {

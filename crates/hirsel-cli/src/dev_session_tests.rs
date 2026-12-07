@@ -68,7 +68,6 @@ fn describe_with(exported: Vec<Exported>) -> Arc<Describe> {
         tables: Vec::new(),
         bindings: Vec::new(),
         hooks: Vec::new(),
-        bucket_cutover: false,
         sizing: None,
     })
 }

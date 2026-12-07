@@ -517,7 +517,6 @@ pub struct Describe {
     pub tables: Vec<DeclaredCollection>,
     pub bindings: Vec<HttpBinding>,
     pub hooks: Vec<Hook>,
-    pub bucket_cutover: bool,
     pub sizing: Option<Vec<u8>>,
 }
 

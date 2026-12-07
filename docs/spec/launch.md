@@ -175,8 +175,7 @@ type ReleaseManifest: codec + send { describe: Describe, release: Bytes, grants:
 `revision` is the launch's entry revision, empty when it is unavailable. A `Describe`'s
 **identity digest** is SHA-256 over `u8 18 ‖ "hirsel.identity.v1" ‖` the value codec's bytes of
 `ReleaseIdentity { revision, n_place, exported, bindings }` followed by the
-value codec's bytes of the session hook list (including an empty list) and the
-boolean declaring support for a managed Directory or Fleet Bucket seat (RUNNER-SPEC §6 "One identity").
+value codec's bytes of the session hook list, including an empty list (RUNNER-SPEC §6 "One identity").
 Entries are in registration order. `Described` has the fields `kind`, `identity`,
 `args` and `result`, in that order, with no separate error field. Its `result`
 is the schema of the value carried by `Returned`: `Result[R, E]` for transact,
@@ -617,7 +616,7 @@ unused, and a run that finds `HIRSEL_STORE` but is not a Place's serving or inst
 refused. A program that is not a Place has no Store and is handed none. A Place's serving or
 install start with a seat takes none either, since its seat backs its Store. A packed child's directory reaches the pack
 host as a right with `Order::Start`, and its Store as one more. A Place's local Store is therefore
-always its group's directory: backup, Fleet copy, Store control, adoption and `DeleteStore` all
+always its group's directory: backup, Store control, adoption and `DeleteStore` all
 reach it there, never through a recipe path.
 A serving or other start makes a missing leaf; a Store-control start on a Directory Store does
 not, and is refused.
@@ -626,7 +625,7 @@ no policy file. Entry names beneath a leaf are bytes, so a child's file whose na
 is deleted like any other.
 `DeleteStore(name)` removes the leaf and everything beneath it relative to the open
 descriptors, unlinking a link rather than following it. An offline reader of a group's local
-Store (the backup of a cold group, a Fleet Bucket copy) opens the same leaf the same way, by the
+Store (the backup of a cold group) opens the same leaf the same way, by the
 group's name, never by a path the catalog names. A name is never added again while its
 deletion is owed, so no new group starts over data that is being deleted.
 A group retired with `Keep` leaves its leaf, and the name is free at once. A group added again
@@ -4211,12 +4210,7 @@ refuses the start. A packed release's places run in the pack host, which is a he
 its `Env` grant reads nothing, and a place with an `xdg-*` grant refuses to start, having
 no bases to resolve it under. The `certs@1` host is the installation's own helper and
 starts as one. Describe and preview bind no grant, and a recording's replay binds
-only the grants its tape holds: they inherit only `HIRSEL_NETWORK_SETTINGS`. The `fleet
-bucket` maintenance phase the operator CLI runs as the host's owner inherits, besides a
-helper's names, the operator's `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_ENDPOINT_URL_S3`,
-`AWS_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`,
-`AWS_CREDENTIAL_EXPIRATION` and `HIRSEL_FLEET_RECOVERY_RECIPIENT`. The Bucket helpers it
-starts are helpers and never see those names: each object store key pair a Store bucket
+only the grants its tape holds: they inherit only `HIRSEL_NETWORK_SETTINGS`. Store bucket helpers inherit the helper allowlist. Each object store key pair a Store bucket
 helper needs, sealed or the operator's, reaches it as a set 7 secret right. The Fleet controller is a helper too: the
 launcher reads the `fleet.bucket.*` settings from its own environment and hands every
 controller setting over as an argument, and its bucket and every credential as secret

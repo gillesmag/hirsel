@@ -22,8 +22,6 @@ Code Hirsel adapts into its own sources is listed in [third-party/NOTICES.md](th
 | `hirsel-host.json` | the host payload inventory and shared-library floor | Hirsel |
 | `libexec/hirsel/fleet_sim` | the Hirsel Fleet simulator, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/fleet_control` | the Hirsel Fleet controller, linked with the shipped runtime archive | Hirsel |
-| `libexec/hirsel/fleet_control_ha` | the Hirsel HA Fleet controller for Bucket-backed control Stores, linked with the shipped runtime archive | Hirsel |
-| `libexec/hirsel/fleet_control_publish` | the Hirsel Fleet controller Bucket publication helper, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/fleet_ask` | the Hirsel Fleet operator client, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/certs_host` | the host of the Hirsel certificate Place certs@1, linked with the shipped runtime archive | Hirsel |
 | `libexec/hirsel/fleet_redeem` | the Hirsel Fleet enrollment client, linked with the shipped runtime archive | Hirsel |
@@ -2920,14 +2918,6 @@ LLVM compiler-rt and libunwind 23.1.5. The locked LLVM source archive supplies t
   {
    "contents": "the Hirsel Fleet controller, linked with the shipped runtime archive",
    "path": "libexec/hirsel/fleet_control"
-  },
-  {
-   "contents": "the Hirsel HA Fleet controller for Bucket-backed control Stores, linked with the shipped runtime archive",
-   "path": "libexec/hirsel/fleet_control_ha"
-  },
-  {
-   "contents": "the Hirsel Fleet controller Bucket publication helper, linked with the shipped runtime archive",
-   "path": "libexec/hirsel/fleet_control_publish"
   },
   {
    "contents": "the Hirsel Fleet operator client, linked with the shipped runtime archive",

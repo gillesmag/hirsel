@@ -26,9 +26,6 @@ pub enum Kind<'a> {
     /// An application image that binds no live grant: describe and preview bind none, and
     /// a recording's replay binds the grants its tape holds.
     Inspection,
-    /// The operator CLI's `fleet bucket` re-run as one maintenance phase, which reads the
-    /// operator's S3 coordinates and, at preflight, the credential it seals.
-    FleetPhase,
 }
 
 /// Names every Hirsel runtime child reads from the launcher's environment.
@@ -43,34 +40,6 @@ const WORKER: &[(&str, &str)] = &[(
     "TMPDIR",
     "the launcher's temporary directory: a staged join points it at its private scratch",
 )];
-
-/// Names the Fleet Bucket maintenance phase reads from the operator's environment.
-const FLEET_PHASE: &[(&str, &str)] = &[
-    ("AWS_REGION", "the Bucket's region"),
-    (
-        "AWS_DEFAULT_REGION",
-        "the Bucket's region, when AWS_REGION is unset",
-    ),
-    ("AWS_ENDPOINT_URL_S3", "the Bucket's S3 endpoint"),
-    (
-        "AWS_ENDPOINT_URL",
-        "the Bucket's endpoint, when AWS_ENDPOINT_URL_S3 is unset",
-    ),
-    (
-        "AWS_ACCESS_KEY_ID",
-        "the access key preflight seals as the Fleet worker credential",
-    ),
-    ("AWS_SECRET_ACCESS_KEY", "its secret"),
-    ("AWS_SESSION_TOKEN", "its session token"),
-    (
-        "AWS_CREDENTIAL_EXPIRATION",
-        "when a session credential expires",
-    ),
-    (
-        "HIRSEL_FLEET_RECOVERY_RECIPIENT",
-        "the recovery recipient of a host whose vault preflight initializes",
-    ),
-];
 
 /// Names the compiler reads from the launcher's environment.
 const COMPILER: &[(&str, &str)] = &[
@@ -153,7 +122,6 @@ impl Kind<'_> {
         match self {
             Kind::Inspection => listed(RUNTIME),
             Kind::Helper => listed(RUNTIME) || listed(WORKER),
-            Kind::FleetPhase => listed(RUNTIME) || listed(WORKER) || listed(FLEET_PHASE),
             Kind::Compiler => listed(COMPILER),
             Kind::Application { env, .. } => {
                 listed(RUNTIME) || listed(WORKER) || env.is_some_and(|env| env.covers(name))

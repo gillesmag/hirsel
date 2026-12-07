@@ -133,9 +133,7 @@ fn journal_place(
     let Some(enrollment) = view h.node.enrolled else {
         return Ok(None)
     }
-    let Some(bucket) = view enrollment.seed.bucket else {
-        return Ok(None)
-    }
+    let bucket = view enrollment.seed.bucket
     let snap = store.snapshot(h.db)
     let reader = st(store.reader(h.db))?
     let first: store.Bound[String] = Unbounded
@@ -362,9 +360,7 @@ fn journal_admit(
     let Some(seed) = pinned_seed(h) else {
         return Ok(None)
     }
-    let Some(bucket) = view seed.bucket else {
-        return Ok(None)
-    }
+    let bucket = view seed.bucket
     let mut previous: Option[operator.StreamEntry] = None
     let predecessor: store.host_stream.StreamPredecessor = match live_sid {
         None => NoLivePredecessor,
@@ -485,9 +481,7 @@ fn journal_granted_offer(mut h: Host) -> Option[u64] waits {
 
 fn journal_prefix(h: Host, place: u64) -> Option[String] {
     let seed = pinned_seed(h)?
-    let Some(bucket) = view seed.bucket else {
-        return None
-    }
+    let bucket = view seed.bucket
     let mut prefix = string.from(bucket.prefix)
     string.push(mut prefix, "place/")
     string.push_u64(mut prefix, place)
@@ -511,9 +505,7 @@ fn start_journal(mut h: Host, now: u64, mut out: List[launcher.Request]) {
     let Some(e) = view h.node.enrolled else {
         return
     }
-    let Some(b) = view e.seed.bucket else {
-        return
-    }
+    let b = view e.seed.bucket
     list.push(
         mut out,
         StartJournal(

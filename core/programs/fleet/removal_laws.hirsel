@@ -170,6 +170,7 @@ fn fleet_removal_requires_complete_genesis_history(
                 max_history: None,
                 barrier_window_ms: None,
             ),
+            live.test_coordinates(),
         ))
         for _ in 0u64 .. 2 {
             let occupied = result.unwrap(live.record_removal(mut c, mut db, delivery, 21))
@@ -557,6 +558,7 @@ fn unbound_removal_requires_catalog_and_absent_head(
             max_history: None,
             barrier_window_ms: None,
         ),
+        live.test_coordinates(),
     ))
     law_attach_heads(mut cl.control, network, cl.port, cl.key, tasks, clock, random)
     let started = host.mono_ns(clock)
@@ -678,6 +680,7 @@ fn reopen_control(
             max_history: None,
             barrier_window_ms: None,
         ),
+        live.test_coordinates(),
     ))
     law_attach_heads(mut cl.control, network, cl.port, cl.key, tasks, clock, random)
 }

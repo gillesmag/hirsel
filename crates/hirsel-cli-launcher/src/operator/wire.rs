@@ -91,7 +91,6 @@ list!(EdgePolicy);
 list!(super::Front);
 list!(EntryLine);
 list!(FrontName);
-list!(super::BucketSource);
 list!(Vec<u8>);
 list!(NodeReservation);
 list!(NodeAssignment);

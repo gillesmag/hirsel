@@ -132,8 +132,11 @@ pub fn run(
             .parse::<std::net::SocketAddr>()
             .map_err(|_| format!("{}: expects IP:PORT", settings::FLEET_LISTEN))?;
     }
-    let installed_bucket = enrollment.is_some_and(|e| e.bucket)
-        || (service && state_arg.join("fleet-bucket").is_dir());
+    let external_bucket = service
+        && !joined
+        && (crate::operator_cli::control_bucket::Bootstrap::read(&state_arg)?.is_some()
+            || crate::operator_cli::control_bucket::configured()?.is_some());
+    let installed_bucket = enrollment.is_some() || external_bucket;
     let configured_bucket = settings::merge(
         settings::BUCKET_CRED,
         settings.take(settings::BUCKET_CRED),
@@ -149,11 +152,10 @@ pub fn run(
         None
     };
     let single_box = service && !joined && !external_controller;
-    let local_profile = if single_box
-        && bucket.is_none()
-        && crate::operator_cli::control_bucket::Bootstrap::read(&state_arg)?.is_none()
-        && crate::operator_cli::fleet_bucket::controller_bucket(&state_arg)?.is_none()
-    {
+    let local_profile = if single_box && !external_bucket {
+        if bucket.is_some() {
+            return Err("host.bucket.cred requires external Fleet bucket coordinates".into());
+        }
         Some(super::loopback::profile(&mut settings)?)
     } else {
         if state_arg.join("bucket/port.json").try_exists()? {
@@ -386,7 +388,7 @@ pub fn run(
             "-"
         }));
         args.push(OsString::from(policy.fleet_background.to_string()));
-        let score_window_s = crate::operator_cli::fleet_bucket::score_window_s()?;
+        let score_window_s = crate::operator_cli::fleet_settings::score_window_s()?;
         args.push(OsString::from(score_window_s.to_string()));
         args.push(OsString::from(
             crate::host::host_memory_capacity_bytes().to_string(),
@@ -401,7 +403,7 @@ pub fn run(
                 )
                 .into());
             }
-            let place_batch = crate::operator_cli::fleet_bucket::place_batch()?;
+            let place_batch = crate::operator_cli::fleet_settings::place_batch()?;
             launcher.supervise_link(super::link::Link::new(
                 Some((link, listen.parse()?, place_batch)),
                 state.clone(),

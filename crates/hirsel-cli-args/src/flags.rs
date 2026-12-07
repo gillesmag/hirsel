@@ -232,7 +232,6 @@ flags! {
     FleetNodes ["--nodes"] "N" => "Number of local Fleet nodes to run (default 2).";
     FleetPort ["--port"] "PORT" => "Loopback TCP port for the shared local_bucket S3 service (default 0).";
     FleetNoFsync ["--no-fsync"] => "Dev-only opt-out disabling fsync on local_bucket (logged at startup).";
-    ExpectedBucketOwner ["--expected-bucket-owner"] "ACCOUNT" => "The 12-digit AWS account that owns this bucket: required on an AWS endpoint, refused on any other.";
     FleetExpiry ["--expires-at"] "UNIX_MS" => "Expire the join token at this Unix timestamp in milliseconds.";
     FleetHosts ["--hosts"] "N" => "Number of simulated hosts (e.g. 50 or 1000).";
     FleetRounds ["--rounds"] "R" => "Number of steady-state move churn rounds.";

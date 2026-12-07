@@ -127,7 +127,6 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
     trigger_retry_ms: u64,
     takeover: Option[TakeoverRun[H]],
     lifecycle: Option[Arc[SessionHooks[H]]],
-    bucket_cutover: bool,
     sizing: Option[SizingDeclaration],
     site_lookup: Option[AssetLookup],
     // The handle of the generation a head serves with this Registry; 0 outside a generation.
@@ -392,7 +391,6 @@ pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
         trigger_retry_ms: 1000,
         takeover: None,
         lifecycle: None,
-        bucket_cutover: false,
         sizing: None,
         site_lookup: None,
         activation: 0u64,
@@ -402,11 +400,6 @@ pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
 /// Select the files a site mount can serve for this activation.
 pub fn site_assets[G: send, H: shareable + inert + send](mut r: Registry[G, H], find: AssetLookup) {
     r.site_lookup = Some(find)
-}
-
-/// Declare that this release configures its Store with managed_backing.
-pub fn allow_bucket_cutover[G: send, H: shareable + inert + send](mut r: Registry[G, H]) {
-    r.bucket_cutover = true
 }
 
 // Changes the Template; a shared one is copied first (arc.update), so no other Registry

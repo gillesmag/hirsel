@@ -39,12 +39,12 @@ fn fleet_restore_reads_the_place_and_the_code_only(
     let mut cl = move_cluster(network, clock, random, tasks)
     cl
         .control
-        .bucket = Some(platform.operator.BucketCoordinates(
+        .bucket = platform.operator.BucketCoordinates(
         endpoint: string.from("http://127.0.0.1:9000"),
         aws_region: string.from("us-east-1"),
         name: string.from("fleet-move"),
         prefix: string.from("fleet/"),
-    ))
+    )
     let t0 = option.unwrap(live.wall_now_opt(clock))
     let signed = law_decide(mut cl, t0, LawRevision(days: 1, at_ms: days(10)), 1)
     let mut public: Bytes = list.with_capacity(32)

@@ -656,11 +656,6 @@ fn fleet_place_backed(h: Host, name: String) -> bool waits {
         Ok(None) => (),
         Error(_) => return false,
     }
-    match store.get(reader, snap, h.t.bucket_places, g.incarnation) {
-        Ok(Some(_)) => return true,
-        Ok(None) => (),
-        Error(_) => return false,
-    }
     match store.get(reader, snap, h.t.standalone_buckets, g.incarnation) {
         Ok(None) => (),
         _ => return false,

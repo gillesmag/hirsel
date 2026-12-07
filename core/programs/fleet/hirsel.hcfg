@@ -23,7 +23,6 @@ pkg_v1.Package(
         ("live_assign.hirsel", "live"),
         ("placement.hirsel", "live"),
         ("founder.hirsel", "live"),
-        ("bucket-client.hirsel", "fleet_control"),
         ("join.hirsel", "live"),
         ("live_head.hirsel", "live"),
         ("scale_sim.hirsel", "scale_sim"),
@@ -214,6 +213,7 @@ pkg_v1.Package(
             ("place_want_laws.hirsel", "laws"),
             ("link_want_laws.hirsel", "fleet_link"),
             ("move_deploy_laws.hirsel", "laws"),
+            ("live_test_helpers.hirsel", "live"),
             ("join_laws.hirsel", "laws"),
             ("removal_laws.hirsel", "laws"),
             ("removal_terminal_laws.hirsel", "laws"),
@@ -304,10 +304,10 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(536870912)),
             ),
             (
-                "hirsel.ai/fleet@1/fleet_control/control_publication_carries_directory_state",
+                "hirsel.ai/fleet@1/fleet_control/direct_control_founding_preserves_roster",
                 TestRun(
                     root_limit: Some(536870912),
-                    grant_change: Some(ReplaceAll([Dir("."), Clock, Random, Tasks])),
+                    grant_change: Some(ReplaceAll([Clock, Tasks])),
                 ),
             ),
             (
@@ -315,17 +315,10 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(536870912)),
             ),
             (
-                "hirsel.ai/fleet@1/fleet_control/publish_control_refuses_versioning_off",
+                "hirsel.ai/fleet@1/fleet_control/direct_control_refuses_unsafe_bucket_and_rechecks",
                 TestRun(
                     root_limit: Some(536870912),
-                    grant_change: Some(ReplaceAll([Dir("."), Clock, Random, Tasks])),
-                ),
-            ),
-            (
-                "hirsel.ai/fleet@1/fleet_control/local_control_with_bucket_refuses_and_rechecks",
-                TestRun(
-                    root_limit: Some(536870912),
-                    grant_change: Some(ReplaceAll([Dir("."), Clock, Random, Tasks, Stderr])),
+                    grant_change: Some(ReplaceAll([Clock, Tasks, Stderr])),
                 ),
             ),
             (

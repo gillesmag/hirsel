@@ -237,7 +237,6 @@ fn trigger_scan_last_entry(
         tables: take shown_tables,
         bindings: take shown_bindings,
         hooks: list.new(),
-        bucket_cutover: false,
         sizing: None,
     )
     let prepared = result.unwrap(store.validate_prepared(exported_store.dir))

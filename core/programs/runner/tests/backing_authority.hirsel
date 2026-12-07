@@ -26,10 +26,6 @@ pub fn seat(take tuning: runner.SeatTuning) -> runner.Backing {
     runner.seat(take tuning)
 }
 
-pub fn managed_backing(dir: Dir, take tuning: runner.ManagedSeatTuning) -> runner.Backing {
-    runner.managed_backing(dir, take tuning)
-}
-
 pub fn group_store_target(dir: Dir) -> runner.Backing {
     runner.group_store_target(dir)
 }

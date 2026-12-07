@@ -15,7 +15,7 @@ After the host process restarts, no order is taken at the earlier incarnation an
 second group is taken at the new one with no operator action. The host and the controller share
 no state directory: the orders travel only on the Fleet link.
 """
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager
 import hashlib
 import io
 import json
@@ -165,33 +165,26 @@ def staging_catalog(hirsel, state, env, settings=()):
                     "--operator-listen", state / "operator.sock", *settings], env, state / "operator.sock")
 
 
-def redeem_host(hirsel, worker, control, listen, env, bucket=False, settings=(), recipient=None):
+def redeem_host(hirsel, worker, control, listen, env, settings=()):
     invite = subprocess.check_output([hirsel, "fleet", "invite", "--state", control, "--json"],
                                      text=True, env=env)
     token = json.loads(invite)["result"]["token"]
     assert token.startswith("hj1_")
     helper = hirsel.parent / "libexec/hirsel/fleet_redeem"
-    args = [helper, listen]
-    if bucket:
-        recovery = subprocess.check_output([hirsel, "secret", "recovery-public"], input=os.urandom(32), env=env)
-        info = subprocess.check_output([hirsel, "secret", "init", "--state", worker,
-                                        "--recovery-recipient", recovery.decode().strip()], text=True, env=env)
-        recipient = dict(word.split("=") for word in info.split())["recipient"]
-    if recipient is not None:
-        args.append(recipient)
-    with staging_catalog(hirsel, worker, env, settings) if recipient is not None else nullcontext():
-        reply = subprocess.check_output(args, input=token.encode(), cwd=worker, env=env)
+    recovery = subprocess.check_output([hirsel, "secret", "recovery-public"], input=os.urandom(32), env=env)
+    info = subprocess.check_output([hirsel, "secret", "init", "--state", worker,
+                                    "--recovery-recipient", recovery.decode().strip()], text=True, env=env)
+    recipient = dict(word.split("=") for word in info.split())["recipient"]
+    with staging_catalog(hirsel, worker, env, settings):
+        reply = subprocess.check_output([helper, listen, recipient], input=token.encode(), cwd=worker, env=env)
     request_size, = struct.unpack_from("<I", reply)
     signed = reply[4:4 + request_size]
     delivery = reply[4 + request_size:]
-    if bucket:
-        assert len(delivery) > 1152, "the session credential must exercise multi-packet delivery"
-        assert KEYS["expiry"] not in reply
-        envelope = delivery[32:]
-        subprocess.run([hirsel, "secret", "set", "fleet_bucket", "--encrypted", "--state", worker],
-                       env=env, input=envelope, check=True, capture_output=True)
-    else:
-        assert not delivery
+    assert len(delivery) > 1152, "the session credential must exercise multi-packet delivery"
+    assert KEYS["expiry"] not in reply
+    envelope = delivery[32:]
+    subprocess.run([hirsel, "secret", "set", "fleet_bucket", "--encrypted", "--state", worker],
+                   env=env, input=envelope, check=True, capture_output=True)
     return signed
 
 
@@ -302,7 +295,7 @@ class SeatHandler(ObjectHandler):
             self.server.writer_responses.append((self.command, self.path, code, len(data),
                                                  self.headers.get("Range"), span))
         super().answer(code, data, etag, span)
-        if code in (200, 206) and self.role == "reader":
+        if code in (200, 206) and self.role == "expiry" and self.command in ("HEAD", "GET"):
             self.server.controller_reads.append(self.path)
 
     def do_PUT(self):
@@ -415,7 +408,15 @@ def seal_writer(hirsel, state, env):
     assert not (state / "sealed/values/fleet_bucket").exists()
     secret("set", "fleet_bucket", "--state", state, data=credential)
     assert KEYS["expiry"] not in (state / "sealed/values/fleet_bucket").read_bytes()
-    return credential
+    control = json.dumps(dict(AccessKeyId="control", SecretAccessKey=KEYS["control"].decode(),
+                              Token="", Expiration="never")).encode()
+    secret("set", "fleet_control_write", "--state", state, data=control)
+
+
+def external_bucket_env(env, server):
+    return dict(env, HIRSEL_FLEET_BUCKET_ENDPOINT=f"http://127.0.0.1:{server.server_port}",
+                HIRSEL_FLEET_BUCKET_REGION="us-east-1", HIRSEL_FLEET_BUCKET_NAME="drill",
+                HIRSEL_FLEET_BUCKET_PREFIX="fleet/")
 
 
 def refuse_legacy_seat(hirsel, work):
@@ -444,15 +445,6 @@ def fleet_host_seat_opens_under_claim(hirsel, work, recipe, code):
     without.mkdir()
     with ObjectServer(fixture) as objects:
         drill(hirsel, without, recipe, code, objects, credentials=False)
-    retrofit = work / "retrofit"
-    retrofit.mkdir()
-    with ObjectServer(fixture) as objects:
-        objects.RequestHandlerClass = SeatHandler
-        objects.conditions = []
-        objects.controller_reads = []
-        objects.writer_responses = []
-        objects.uploads = {}
-        drill(hirsel, retrofit, recipe, code, objects, retrofit=True)
     (work / "proof").mkdir()
     standalone = work / "standalone"
     subprocess.run([hirsel, "build", "--recipe", recipe, "--code-store", code, "-o", standalone],
@@ -462,7 +454,7 @@ def fleet_host_seat_opens_under_claim(hirsel, work, recipe, code):
     print("fleet_host_seat_opens_under_claim")
 
 
-def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=False):
+def drill(hirsel, work, recipe, code, objects, credentials=True):
     state, control = work / "host", work / "controlling"
     state.mkdir(mode=0o700)
     control.mkdir(mode=0o700)
@@ -481,114 +473,51 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=F
     control_addr, host_addr, group_addr, api_addr = address(), address(), address(), address()
     launcher = [hirsel, "dev", "launcher", "--control", state / "launcher.sock", "--state", state, "--operator-listen", state / "operator.sock", "--set", "host.max_places=4",
                 "--set", "host.idle_ms=2000", "--set", f"host.fleet.listen={host_addr}"]
-    control_env = env.copy()
-    if objects is not None:
-        reader_key = control / "identity" / "bucket.key"
-        reader_key.write_bytes(KEYS["reader"])
-        reader_key.chmod(0o600)
-        worker_material = seal_writer(hirsel, control, env)
-        if credentials and not retrofit:
-            launcher.extend(["--set", "host.bucket.cred=sealed:fleet_bucket"])
-        control_env.update(HIRSEL_FLEET_BUCKET_ENDPOINT=f"http://127.0.0.1:{objects.server_port}",
-                           HIRSEL_FLEET_BUCKET_REGION="us-east-1", HIRSEL_FLEET_BUCKET_NAME="drill",
-                           HIRSEL_FLEET_BUCKET_PREFIX="fleet/", HIRSEL_FLEET_BUCKET_ACCESS="reader")
+    seal_writer(hirsel, control, env)
+    if credentials:
+        launcher.extend(["--set", "host.bucket.cred=sealed:fleet_bucket"])
     with ExitStack() as stack:
         catalog = stack.enter_context(controlling_host(hirsel, control, env))
-        controllers = stack.enter_context(ExitStack())
-        controller = [hirsel, "fleet", "control", "--state", control, "--listen", control_addr]
-        controllers.enter_context(process(controller, env if retrofit else control_env, control / "fleet.sock"))
-        recipient = None
-        if retrofit:
-            recovery = subprocess.check_output([hirsel, "secret", "recovery-public"], input=os.urandom(32), env=env)
-            status = run("secret", "init", "--state", state, "--recovery-recipient", recovery.decode().strip())
-            recipient = dict(word.split("=") for word in status.split())["recipient"]
-        receipt = None
-        if objects is not None:
-            receipt = redeem_host(hirsel, state, control, host_addr, env, bucket=not retrofit,
-                                  settings=("--set", "host.max_places=4", "--set", "host.idle_ms=2000"),
-                                  recipient=recipient)
+        controller = [hirsel, "fleet", "control", "--state", control, "--listen", control_addr, "--founder"]
+        stack.enter_context(process(controller, external_bucket_env(env, objects), control / "fleet.sock"))
+        receipt = redeem_host(hirsel, state, control, host_addr, env,
+                              settings=("--set", "host.max_places=4", "--set", "host.idle_ms=2000"))
         host = stack.enter_context(process(launcher, env, state / "operator.sock"))
         pin_host(state, pin)
 
         def enroll():
-            enroll_host(state, receipt if receipt is not None else redeem_host(hirsel, state, control, host_addr, env))
+            enroll_host(state, receipt)
             enrolled = run("host", "show", "--context", pin, "--json")
             assert enrolled["result"]["node"] == "2" and enrolled["result"]["fleet_key"] == fleet_key, enrolled
-            assert (enrolled["result"]["bucket"] is None) == (objects is None or retrofit), enrolled
+            assert enrolled["result"]["bucket"], enrolled
             assert enrolled["result"]["assignments"] == [], enrolled
             return enrolled["result"]["incarnation"]
-
-        def group_states(web, api):
-            rows = {name: run("status", "--group", name, "--context", pin, "--json")["result"]
-                    for name in ("web", "api")}
-            if rows["web"]["health"] == web and rows["api"]["health"] == api:
-                return rows
 
         def register(name, listen, words=(), exit=0):
             registration = work / f"manifest-{name}"
             binding = deploy_fixture(registration, name, listen)
-            if objects is not None:
-                (group_dir(state, name) / "proof").mkdir(parents=True, exist_ok=True)
-                binding.extend(["--set", f"deploy.arguments={json.dumps(words)}"])
+            (group_dir(state, name) / "proof").mkdir(parents=True, exist_ok=True)
+            binding.extend(["--set", f"deploy.arguments={json.dumps(words)}"])
             return submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
                                    "--context", str(pin), *binding, "--wait",
                                    "--json"], env=env, exit=exit)
 
-        if objects is not None:
-            incarnation = enroll()
-            if retrofit:
-                def serving_worker():
-                    status = run("fleet", "status", "--state", control, "--json")["result"]
-                    return any(n["node"] == 2 and n["state"] == "serving" for n in status["nodes"])
-
-                until("pre-Bucket worker did not join the roster", serving_worker)
-                helper = hirsel.parent / "libexec/hirsel/fleet_ask"
-                keys = json.loads(subprocess.check_output([helper, "bucket-recipients", "json"], cwd=control, env=env))
-                assert keys == [dict(node=2, recipient=recipient)], keys
-                controllers.close()
-                path = control / "identity/bucket-workers"
-                path.mkdir(mode=0o700)
-                encrypted = subprocess.check_output([hirsel, "secret", "encrypt", "fleet_bucket",
-                    "--recipient", recipient, "--generation", "1"], input=worker_material, env=env)
-                assert len(encrypted) > 1024 and KEYS["expiry"] not in encrypted
-                (path / f"2-{recipient}").write_bytes(encrypted)
-                controllers.enter_context(process(controller, control_env, control / "fleet.sock"))
-
-                def pinned_bucket():
-                    node = run("host", "show", "--context", pin, "--json")["result"]
-                    assert node["node"] == "2" and node["incarnation"] == incarnation
-                    return node["bucket"]
-
-                assert until("existing Catalog did not pin the signed Bucket", pinned_bucket)
-                assert (state / "sealed/values/fleet_bucket").read_bytes() == encrypted.rstrip(b"\n")
-            if not credentials:
-                refused = register("web", group_addr, [f"127.0.0.1:{objects.server_port}"], exit=1)
-                assert refused["outcome"]["kind"] == "Failed", refused
-                assert refused["result"]["class"] == "store" and "NoCredentials" in refused["result"]["detail"], refused
-                assert run("host", "show", "--context", pin, "--json")["result"]["assignments"] == []
-                assert not objects.objects
-                assert all(role != "expiry" for role, *_ in objects.requests)
-                return
-            register("web", group_addr, [f"127.0.0.1:{objects.server_port}"])
-            row = run("status", "--group", "web", "--context", pin, "--json")["result"]
-            assert row["activation"] == "0" and row["store_id"] is None, row
-            assert row["health"] in ("Cold", "Installed") and row["generation"] == "0", row
-            assert not serving(host) and not any(k.startswith("fleet/place/") for k in objects.objects)
-            verify_code_closure(objects.objects, code, recipe)
-            assert not local_store(group_dir(state, "web"))
-        else:
-            register("web", group_addr)
-            register("api", api_addr)
-            def ready_groups():
-                for endpoint in (group_addr, api_addr):
-                    with urlopen(f"http://{endpoint}/hirsel/status", timeout=30) as reply:
-                        assert json.load(reply)["phase"] == "ready", endpoint
-                return group_states("Serving", "Serving")
-
-            first = until("the registered groups never served", ready_groups)
-            cold = until("the groups did not idle out", lambda: group_states("Cold", "Cold"), 120)
-            assert not link_helpers(host), "an unenrolled host started its link helper"
-            incarnation = enroll()
+        incarnation = enroll()
+        if not credentials:
+            refused = register("web", group_addr, [f"127.0.0.1:{objects.server_port}"], exit=1)
+            assert refused["outcome"]["kind"] == "Failed", refused
+            assert refused["result"]["class"] == "store" and "NoCredentials" in refused["result"]["detail"], refused
+            assert run("host", "show", "--context", pin, "--json")["result"]["assignments"] == []
+            assert all(key.startswith("fleet/control/") for key in objects.objects)
+            assert all(role != "expiry" for role, *_ in objects.requests)
+            return
+        register("web", group_addr, [f"127.0.0.1:{objects.server_port}"])
+        row = run("status", "--group", "web", "--context", pin, "--json")["result"]
+        assert row["activation"] == "0" and row["store_id"] is None, row
+        assert row["health"] in ("Cold", "Installed") and row["generation"] == "0", row
+        assert not serving(host) and not any(k.startswith("fleet/place/") for k in objects.objects)
+        verify_code_closure(objects.objects, code, recipe)
+        assert not local_store(group_dir(state, "web"))
         # No operator command runs beside the host: enrolling it starts the link helper.
         helper = until("the enrolled host never started its link helper", lambda: link_helpers(host))
         assert list(helper.values()) == [incarnation], (helper, incarnation)
@@ -597,59 +526,46 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=F
             assert holder.poll() is None
             return place_host(control, catalog, group, place, outcome)
 
-        if objects is not None:
-            place = 173
-            assert not serving(host) and not any(k.startswith("fleet/place/") for k in objects.objects)
-            order = deploy("web", place, host)
-            assert (order["place"], order["group"], order["host"]) == (place, "web", 2), order
-            assert str(order["incarnation"]) == incarnation, order
-            key = "fleet/place/173/head"
-            head = "/drill/" + key
+        place = 173
+        assert not serving(host) and not any(k.startswith("fleet/place/") for k in objects.objects)
+        order = deploy("web", place, host)
+        assert (order["place"], order["group"], order["host"]) == (place, "web", 2), order
+        assert str(order["incarnation"]) == incarnation, order
+        key = "fleet/place/173/head"
+        head = "/drill/" + key
 
-            def seated_status():
-                row = run("status", "--group", "web", "--context", pin, "--json")["result"]
-                refusal = group_dir(state, "web") / "proof" / "refusal"
-                assert not refusal.is_file(), refusal.read_text() if refusal.is_file() else row
-                return row if row["health"] == "Serving" else None
+        def seated_status():
+            row = run("status", "--group", "web", "--context", pin, "--json")["result"]
+            refusal = group_dir(state, "web") / "proof" / "refusal"
+            assert not refusal.is_file(), refusal.read_text() if refusal.is_file() else row
+            return row if row["health"] == "Serving" else None
 
-            try:
-                seated = until("the seated group never served", seated_status)
-            except AssertionError as error:
-                refusal = group_dir(state, "web") / "proof" / "refusal"
-                detail = refusal.read_text() if refusal.is_file() else None
-                row = run("status", "--group", "web", "--context", pin, "--json")["result"]
-                raise AssertionError((row, detail, objects.writer_responses[-16:], objects.denied[-8:])) from error
-            assert seated["activation"] == "1" and seated["store_id"] is not None, seated
-            place_keys = [k for k in objects.objects if k.startswith("fleet/place/")]
-            assert key in objects.objects and all(k.startswith("fleet/place/173/") for k in place_keys)
-            assert next(row for row in objects.conditions if row[0] == head) == (head, "*", None), objects.conditions
-            assert not objects.denied, objects.denied
-            until("the controller never read the new head", lambda: head in objects.controller_reads)
-            assert not local_store(group_dir(state, "web"))
-            until("the seated group did not idle", lambda: run("status", "--group", "web", "--context",
-                  pin, "--json")["result"]["health"] in ("Cold", "Installed"), 120)
-            before = len(objects.conditions)
-            with socket.create_connection(("127.0.0.1", int(group_addr.rsplit(":", 1)[1]))):
-                until("the Store never reopened under Continue", lambda: any(
-                    path == head and not absent and match for path, absent, match in objects.conditions[before:]))
-            register("api", api_addr, ["wrong-backing"])
-            deploy("api", 827, host)
-            refusal = group_dir(state, "api") / "proof" / "refusal"
-            until("the child did not report Seated", refusal.is_file)
-            assert refusal.read_text().strip() == "place: Seated"
-            assert not any(key.startswith("fleet/place/827/") for key in objects.objects)
-            return
-
-        order = deploy("web", 1, host)
-        assert (order["place"], order["group"], order["host"]) == (1, "web", 2), order
-        assert str(order["incarnation"]) == incarnation, (order, incarnation)
-        # The host answers once the assignment row is durable; the launch follows it.
-        after = until("the assigned group never served", lambda: group_states("Serving", "Cold"))
-        assert int(after["web"]["generation"]) > int(first["web"]["generation"]), (first, after)
-        assert after["api"]["generation"] == cold["api"]["generation"], (cold, after)
-        ledger = run("host", "show", "--context", pin, "--json")["result"]
-        assert ledger["assignments"] == [dict(group="web", incarnation=incarnation,
-                                              generation=str(order["generation"]), current=True)], ledger
+        try:
+            seated = until("the seated group never served", seated_status)
+        except AssertionError as error:
+            refusal = group_dir(state, "web") / "proof" / "refusal"
+            detail = refusal.read_text() if refusal.is_file() else None
+            row = run("status", "--group", "web", "--context", pin, "--json")["result"]
+            raise AssertionError((row, detail, objects.writer_responses[-16:], objects.denied[-8:])) from error
+        assert seated["activation"] == "1" and seated["store_id"] is not None, seated
+        place_keys = [k for k in objects.objects if k.startswith("fleet/place/")]
+        assert key in objects.objects and all(k.startswith("fleet/place/173/") for k in place_keys)
+        assert next(row for row in objects.conditions if row[0] == head) == (head, "*", None), objects.conditions
+        assert not objects.denied, objects.denied
+        until("the controller never read the new head", lambda: head in objects.controller_reads)
+        assert not local_store(group_dir(state, "web"))
+        until("the seated group did not idle", lambda: run("status", "--group", "web", "--context",
+              pin, "--json")["result"]["health"] in ("Cold", "Installed"), 120)
+        before = len(objects.conditions)
+        with socket.create_connection(("127.0.0.1", int(group_addr.rsplit(":", 1)[1]))):
+            until("the Store never reopened under Continue", lambda: any(
+                path == head and not absent and match for path, absent, match in objects.conditions[before:]))
+        register("api", api_addr, ["wrong-backing"])
+        deploy("api", 827, host)
+        refusal = group_dir(state, "api") / "proof" / "refusal"
+        until("the child did not report Seated", refusal.is_file)
+        assert refusal.read_text().strip() == "place: Seated"
+        assert not any(key.startswith("fleet/place/827/") for key in objects.objects)
 
         # A helper crash changes no host state: the host starts it again, as the same incarnation.
         (killed,) = helper
@@ -679,12 +595,13 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=F
 
         until("the controller did not observe the restarted host", controller_sees_restart)
         # No order is taken at the earlier incarnation, and the new one's link needs no operator.
-        order = deploy("api", 2, host)
-        assert (order["group"], str(order["incarnation"])) == ("api", later), (order, incarnation, later)
+        register("after_restart", address(), [f"127.0.0.1:{objects.server_port}"])
+        order = deploy("after_restart", 2, host)
+        assert (order["group"], str(order["incarnation"])) == ("after_restart", later), (order, incarnation, later)
         until("the group assigned after the restart never started",
-              lambda: run("status", "--group", "api", "--context", pin, "--json")["result"]["health"] == "Serving")
+              lambda: run("status", "--group", "after_restart", "--context", pin, "--json")["result"]["health"] == "Serving")
         assigned = run("host", "show", "--context", pin, "--json")["result"]["assignments"]
-        assert dict(group="api", incarnation=later, generation=str(order["generation"]), current=True) in assigned, assigned
+        assert dict(group="after_restart", incarnation=later, generation=str(order["generation"]), current=True) in assigned, assigned
         print("fleet deploy delivery: host started api at incarnation", later, "generation", order["generation"])
 
 
@@ -695,14 +612,14 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="fleet-deploy-", dir=os.environ.get("HIRSEL_OPERATOR_TEST_ROOT")) as temp:
         work = Path(temp)
         package = work / "release"
-        fixture = "fleet-seat" if seated else "store-recovery-release"
+        fixture = "fleet-seat"
         shutil.copytree(Path("tools/tests/fixtures") / fixture, package)
         code = work / "code"
-        entry = "hirsel.ai/fleet_seat@1/main/main" if seated else "hirsel.ai/recovery_drill@1/main/main"
+        entry = "hirsel.ai/fleet_seat@1/main/main"
         args = [hirsel, "build", package, "--entry", entry,
                 "--emit", "recipe", "--backend", "cranelift", "--code-store", code,
                 "--set", "build.root_limit=2147483648", "--set", "place.n_place=1048576"]
-        args.extend(["--dir", "proof" if seated else "."])
+        args.extend(["--dir", "proof"])
         for grant in ["Net=Listen 127.0.0.0/8 0-65535", "Clock", "Random", "Telemetry", "Tasks", "Process", "Stderr"]:
             args.extend(["--grant", grant])
         recipe = subprocess.check_output(args, text=True, cwd=work).strip()
@@ -710,4 +627,10 @@ if __name__ == "__main__":
         if seated:
             fleet_host_seat_opens_under_claim(hirsel, work, recipe, code)
         else:
-            drill(hirsel, work, recipe, code)
+            fixture = work / "objects.json"
+            fixture.write_text("{}")
+            with ObjectServer(fixture) as objects:
+                objects.RequestHandlerClass = SeatHandler
+                objects.conditions, objects.controller_reads, objects.writer_responses = [], [], []
+                objects.uploads = {}
+                drill(hirsel, work, recipe, code, objects)

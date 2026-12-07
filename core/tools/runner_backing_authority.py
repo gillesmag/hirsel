@@ -21,7 +21,6 @@ BACKINGS = {
     'bucket_backing': BUCKET,
     'streamed_bucket_backing': STREAMED,
     'seat': BUCKET,
-    'managed_backing': BUCKET,
     'group_store_target': BUCKET,
 }
 

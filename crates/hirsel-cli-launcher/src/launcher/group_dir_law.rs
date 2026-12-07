@@ -18,7 +18,7 @@
 /// - every child holds the leaf, by inode, as its cwd, and a Store-control child as its
 ///   Store slot too;
 /// - `DeleteStore` answers `StoreDeleted` only once nothing is left at the leaf;
-/// - the offline reader that a cold group's backup and a Fleet Bucket copy use opens the
+/// - the offline reader that a cold group's backup uses opens the
 ///   leaf's inode by the name alone, and refuses a link.
 ///
 /// The oracle is inode identity and tree content, read at the leaves spelled out below.

@@ -191,11 +191,6 @@ impl Describe {
             }
             hooks.push(hook);
         }
-        let bucket_cutover = match r.byte()? {
-            0 => false,
-            1 => true,
-            _ => return Err("Malformed: Bucket cutover declaration".into()),
-        };
         if let Some(hash) = identity {
             hash.update(&r.bytes[bindings_start..r.at]);
         }
@@ -209,7 +204,6 @@ impl Describe {
             tables,
             bindings,
             hooks,
-            bucket_cutover,
             sizing,
         })
     }

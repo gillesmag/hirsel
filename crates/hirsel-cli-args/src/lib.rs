@@ -528,9 +528,6 @@ commands! {
     "fleet revoke", "fleet revoke NODE --state DIR [--json]", "Revoke the seat of an invited NODE that has not joined. Its token then answers no enrollment, and a revoked NODE never joins.";
         [FleetSubmit] Fleet(FleetOption), One: HELP, FleetState as Once, Json as Once;
         exits Finite [] forwards;
-    "fleet bucket", "fleet bucket s3://BUCKET[/PREFIX] [--expected-bucket-owner ACCOUNT]", "Move the founder's acknowledged Places to a fresh Fleet Bucket and await opened seats.";
-        Fleet(FleetOption), One: HELP, ExpectedBucketOwner as Once;
-        exits Finite [] forwards;
     "fleet sim", "fleet sim [package-dir] [--hosts N] [--script SCRIPT] [--rounds R] [--places P] [--partitions K] [--json] [options]", "Run the installed Fleet simulator with scripted faults and check invariants and SM1 traces. Pass a package directory to build from source with build options.";
         [FleetSim] Compiler(CompilerOption), One: Setting as Repeatable,
             HELP, Json, FleetScript, FleetHosts, FleetRounds, FleetPlaces, FleetPartitions, FleetPlacement,

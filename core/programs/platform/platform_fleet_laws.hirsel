@@ -48,12 +48,6 @@ fn join_seed() -> operator.Seed {
     join_seed_under(fleet_key(), "f/")
 }
 
-// The Fleet's seed with no Place bucket: its places keep their Stores in the host's
-// Directory, so an unordered group still wakes and holds a slot.
-fn directory_join_seed() -> operator.Seed {
-    operator.Seed(controller: b"\x01", fleet_key: fleet_key(), bucket: None)
-}
-
 // The same Fleet's key with the bucket at another prefix.
 fn moved_join_seed() -> operator.Seed {
     join_seed_under(fleet_key(), "g/")
@@ -63,12 +57,12 @@ fn join_seed_under(key: Bytes, prefix: String) -> operator.Seed {
     operator.Seed(
         controller: b"\x01",
         fleet_key: clone(key),
-        bucket: Some(operator.BucketCoordinates(
+        bucket: operator.BucketCoordinates(
             endpoint: "https://s3.example",
             aws_region: "auto",
             name: "places",
             prefix: clone(prefix),
-        )),
+        ),
     )
 }
 
@@ -211,6 +205,7 @@ fn assigned(r: Result[List[launcher.Request], Refused]) -> Refused {
 @test
 fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
+    r.h.policy.bucket_credential = Some("fixture")
     add(mut r, "a", "t")
     add(mut r, "b", "t")
     let before = launches(r, "a")
@@ -230,7 +225,7 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
         unpinned && launches(r, "a") == before,
         "assignment: a host with no pinned fleet key accepted an assignment",
     )
-    must(enroll(mut r.h, 7u64, directory_join_seed()), "enroll")
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll")
     let forged = match assign(
         mut r.h,
         Assignment(
@@ -348,6 +343,7 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "assignment: a Place refusal moved the generation floor or recorded another Place",
     )
     let mut r2 = restart(take r, 4u64)
+    r2.h.policy.bucket_credential = Some("fixture")
     let stale_boot = match assigned(assign(mut r2.h, first, signed_a_7_1_1())) {
         WrongIncarnation(n) => n == 2u64,
         _ => false
@@ -527,21 +523,9 @@ fn reserve_n_1_1() -> Bytes {
     b"\x9f\x76\xda\x6b\xf1\x3c\xec\x7c\x51\x1c\x6c\x93\x36\x0d\x60\x8d\x46\xb4\x29\x52\xc3\xd5\xee\x4d\x59\x38\x44\x63\x91\x50\x7d\x86\x98\xf8\x08\x1b\x26\x14\xfa\x02\xdf\xf6\x5e\x50\x46\xcb\xfa\x3f\xc9\xa3\x15\x21\x0f\x2c\x88\xa1\x43\x27\x13\x7c\x26\xec\xa1\x0a"
 }
 
-// Assign "m" as Place 3 to node 7 at incarnation 1, generation 2.
-fn assign_m_2() -> Bytes {
-    b"\xcd\x1c\x61\xb3\x52\x6c\xd9\x54\xab\x22\x02\x21\x3f\x25\xf3\x6e\xbf\xb9\xe1\xd5\xaa\x7f\xa4\xef\x65\xe1\x78\xff\x97\x1d\x68\x90\xc9\x3f\xd7\x69\x62\x49\xea\xd1\x5e\xdb\xc3\xfe\x13\xf1\x5e\x4e\x93\xc8\x71\x91\x8d\x62\xa1\x5a\x80\x66\x6f\xe4\xb5\xe2\xed\x0c"
-}
-
 fn reserved(r: Result[(), Refused]) -> Option[Refused] {
     match r {
         Ok(()) => None,
-        Error(e) => Some(clone(e)),
-    }
-}
-
-fn woken(r: Result[List[launcher.Request], Refused]) -> Option[Refused] {
-    match r {
-        Ok(_) => None,
         Error(e) => Some(clone(e)),
     }
 }
@@ -557,7 +541,8 @@ fn reservation_slot(g: u64, c: u64) -> Reservation {
 @test
 fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 3u64)
-    must(enroll(mut r.h, 7u64, directory_join_seed()), "enroll")
+    r.h.policy.bucket_credential = Some("fixture")
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll")
     let wide = Reservation(
         group: "n",
         node: 7u64,
@@ -586,23 +571,22 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // m's assignment consumes its reservation: m takes 1 slot, 2 are free.
     add(mut r, "m", "t")
     add(mut r, "a", "t")
-    let reqs = must(
-        assign(
-            mut r.h,
-            Assignment(
-                group: "m",
-                place: 3u64,
-                node: 7u64,
-                incarnation: 1u64,
-                generation: 2u64,
-                scope: scope_of("m"),
-            ),
-            assign_m_2(),
-        ),
-        "assign m",
+    let order_m = Assignment(
+        group: "m",
+        place: 3u64,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 2u64,
+        scope: scope_for(r.h, "m"),
     )
+    let signed_m = fleet_signed_by_key(rnd, assignment_message(order_m))
+    let reqs = match assign(mut r.h, order_m, signed_m) {
+        Ok(take requests) => take requests,
+        Error(e) => fail("assign m: \(refused_text(e))"),
+    }
     pump(mut r, take reqs)
-    op_wake(mut r, "a")
+    let a_conn = order_place(mut r, rnd, "a", 1u64)
+    expect(option.is_none(error_on(r, a_conn)), "request to seat a was refused")
     let n1 = Reservation(
         group: "n",
         node: 7u64,
@@ -614,18 +598,30 @@ fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
         option.is_none(reserved(reserve(mut r.h, n1, reserve_n_1_1()))),
         "reservation: m's assignment did not release its reservation",
     )
-    // Two live places and n's slot fill the host: an ordinary wake is refused.
+    // Two live Places and n's reservation fill the host.
     add(mut r, "b", "t")
-    let held = match woken(wake(mut r.h, "b", r.now)) {
-        Some(Full(Count(k))) => k == 3u64,
-        _ => false
+    let mut order_b = Assignment(
+        group: "b",
+        place: 2u64,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+        scope: scope_for(r.h, "b"),
+    )
+    let first = fleet_signed_by_key(rnd, assignment_message(order_b))
+    let Error(Full(Count(3u64))) = assign(mut r.h, clone(order_b), first) else {
+        fail("b took a slot n holds")
     }
-    expect(held, "reservation: a wake took a slot n holds")
-    // A restart ends incarnation 1 and every reservation it made.
+    expect(must(group_place(r.h, "b"), "b") == None, "the refused order wrote a seat")
+    // A restart frees n's reservation. On its new incarnation the same Place can start.
     let mut r2 = restart(take r, 3u64)
+    r2.h.policy.bucket_credential = Some("fixture")
+    order_b.incarnation = 2u64
+    let retry = fleet_signed_by_key(rnd, assignment_message(order_b))
+    let _ = must(assign(mut r2.h, order_b, retry), "b after restart")
     expect(
-        option.is_none(woken(wake(mut r2.h, "b", r2.now))),
-        "reservation: a reservation outlived its incarnation",
+        must(group_place(r2.h, "b"), "b") == Some(2u64),
+        "the reservation outlived its incarnation",
     )
     Ok(())
 }
@@ -710,21 +706,19 @@ fn node_ledger_answer(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "node: m gen 1 refused",
     )
     add(mut r, "m", "t")
-    let reqs = must(
-        assign(
-            mut r.h,
-            Assignment(
-                group: "m",
-                place: 3u64,
-                node: 7u64,
-                incarnation: 1u64,
-                generation: 2u64,
-                scope: scope_of("m"),
-            ),
-            assign_m_2(),
-        ),
-        "assign m",
+    let order_m = Assignment(
+        group: "m",
+        place: 3u64,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 2u64,
+        scope: scope_for(r.h, "m"),
     )
+    let signed_m = fleet_signed_by_key(rnd, assignment_message(order_m))
+    let reqs = match assign(mut r.h, order_m, signed_m) {
+        Ok(take requests) => take requests,
+        Error(e) => fail("assign m: \(refused_text(e))"),
+    }
     pump(mut r, take reqs)
     let n1 = Reservation(
         group: "n",
@@ -1026,168 +1020,6 @@ fn catalog_attestation_survives_restart(c: Clock, rnd: Random) -> Result[(), ()]
     Ok(())
 }
 
-@test
-fn worker_bucket_requires_signature_and_launcher_open(
-    c: Clock,
-    rnd: Random,
-) -> Result[(), ()] waits {
-    let now = Now(wall_ms: T0, mono_ns: SECOND_NS)
-    let config = settings(Some(4u64), Some(1000u64))
-    let db = result
-        .unwrap(store.memory(
-        c,
-        rnd,
-        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
-    ))
-    let (take opened, _) = must(open(take db, rnd, config), "open")
-    let mut h = take opened
-    let mut seed = join_seed()
-    seed.bucket = None
-    must(enroll(mut h, 7u64, seed), "enroll")
-    let proto = operator.WorkerBucket(
-        node: 7,
-        catalog: must(catalog_public_key(h), "attestation"),
-        coordinates: operator.BucketCoordinates(
-            endpoint: "https://bucket.test",
-            aws_region: "region",
-            name: "work",
-            prefix: "fleet/",
-        ),
-        envelope: b"sealed bytes",
-    )
-    let signature = fleet_signed_by_key(rnd, operator.worker_bucket_message(proto))
-    let mut wrong: operator.WorkerBucket = clone(proto)
-    wrong.coordinates.prefix = "another/"
-    let bad = operator.ask_bytes(WorkerBucketAsk(take wrong, clone(signature)))
-    let rejected = link_asked(mut h, 10, bad, now)
-    for req in rejected {
-        if let InstallWorkerBucket(..) = req {
-            fail("altered Bucket coordinates reached the launcher")
-        }
-    }
-    let request = operator.ask_bytes(WorkerBucketAsk(clone(proto), take signature))
-    for conn in [11u64, 12u64] {
-        let grants = link_asked(mut h, conn, request, now)
-        let mut requested = false
-        for req in grants {
-            if let InstallWorkerBucket(id, sealed) = req {
-                requested = id == conn && sealed == proto.envelope
-            }
-        }
-        expect(requested && fleet_bucket(h) == None, "Catalog granted a seat before BB-6 open")
-        let _ = event(mut h, WorkerBucketInstalled(conn, conn == 12), now)
-    }
-    let (take resumed, _) = must(open(close(take h), rnd, config), "reopen")
-    expect(
-        enrolled(resumed) == Some(7) && fleet_bucket(resumed) == Some(clone(proto.coordinates)),
-        "restarting lost the worker's pinned Bucket or its original node",
-    )
-    Ok(())
-}
-
-fn law_work_bucket() -> operator.BucketCoordinates {
-    operator.BucketCoordinates(
-        endpoint: "https://bucket.test",
-        aws_region: "region",
-        name: "work",
-        prefix: "fleet/",
-    )
-}
-
-// Node 7's signed worker grant for bucket "work", as the relay asks it.
-fn law_worker_grant(h: Host, rnd: Random) -> Bytes {
-    let grant = operator.WorkerBucket(
-        node: 7u64,
-        catalog: must(catalog_public_key(h), "attestation"),
-        coordinates: law_work_bucket(),
-        envelope: b"sealed-worker-key",
-    )
-    let sig = fleet_signed_by_key(rnd, operator.worker_bucket_message(grant))
-    operator.ask_bytes(WorkerBucketAsk(take grant, take sig))
-}
-
-// The relay asks `grant` on `conn`: true when the host asked the launcher to install it.
-fn law_grant_asked(mut r: Rig, conn: u64, grant: Bytes) -> bool waits {
-    let mut reqs = link_asked(mut r.h, conn, grant, r.now)
-    hang_ups(mut r, mut reqs)
-    let mut install = false
-    for q in reqs {
-        if let InstallWorkerBucket(id, _) = q {
-            install = install || id == conn
-        }
-    }
-    install
-}
-
-fn law_busy_on(r: Rig, conn: u64) -> bool {
-    for s in r.got {
-        if s.conn == conn {
-            if let ErrorAnswer(BusyClass, _) = s.answer {
-                return true
-            }
-        }
-    }
-    false
-}
-
-/// bug: The worker Bucket attaches while an assembly asked without the Fleet code prefix
-/// (`Assemble(a, None)`) is in flight, so its answer is recorded as a release no host can
-/// fetch: it was never published to `code/objects/`.
-/// oracle: fleet.md FLT-6 and 9431 SPEC §8 CP: a bucket host publishes each release before it
-/// records it. Group g's NEW is assembling without a prefix: the grant is answered Busy and
-/// reaches no launcher; NEW assembled, its deploy Preparing: Busy again. On a second host the
-/// grant reaches the launcher, NEW is admitted and assembled without a prefix while it
-/// installs, and the launcher's open is answered Busy with no Bucket pinned; once the
-/// admission fails the same grant attaches the Bucket.
-@test
-fn worker_bucket_waits_for_releases_assembled_without_it(
-    c: Clock,
-    rnd: Random,
-) -> Result[(), ()] waits {
-    let mut r = rig(c, rnd, 4u64)
-    must(enroll(mut r.h, 7u64, directory_join_seed()), "enroll")
-    let grant = law_worker_grant(r.h, rnd)
-    add(mut r, "g", "t")
-    op_wake(mut r, "g")
-    answer_opened(mut r, "g", 1u64)
-    admit_new(mut r, summary_of(1u64, 1u64, launcher.no_grants()), "")
-    expect(assemble_matches(r, r.a, None), "NEW was not assembled without a code prefix")
-    expect(
-        !law_grant_asked(mut r, 5001u64, grant) && law_busy_on(r, 5001u64),
-        "the worker Bucket attached during an unprefixed assembly",
-    )
-    assembled_new(mut r)
-    expect(still_preparing(r), "NEW's deploy is not Preparing")
-    expect(
-        !law_grant_asked(mut r, 5002u64, grant) && law_busy_on(r, 5002u64),
-        "the worker Bucket attached during the deploy of an unpublished release",
-    )
-
-    let mut s = rig(c, rnd, 4u64)
-    must(enroll(mut s.h, 7u64, directory_join_seed()), "enroll")
-    let second = law_worker_grant(s.h, rnd)
-    add(mut s, "g", "t")
-    op_wake(mut s, "g")
-    answer_opened(mut s, "g", 1u64)
-    expect(law_grant_asked(mut s, 5003u64, second), "a settled host did not install the grant")
-    admit_new(mut s, summary_of(1u64, 1u64, launcher.no_grants()), "")
-    expect(assemble_matches(s, s.a, None), "NEW was not assembled without a code prefix")
-    let _ = apply(mut s, Got(WorkerBucketInstalled(5003u64, true)))
-    expect(
-        fleet_bucket(s.h) == None && law_busy_on(s, 5003u64),
-        "the worker Bucket attached over an assembly asked while it installed",
-    )
-    let failed = s.a
-    feed(mut s, [AdmissionFailed(failed, Unassembled("law"))])
-    expect(law_grant_asked(mut s, 5004u64, second), "the settled host did not install the grant")
-    let _ = apply(mut s, Got(WorkerBucketInstalled(5004u64, true)))
-    expect(fleet_bucket(s.h) == Some(law_work_bucket()), "the settled host pinned no Bucket")
-    Ok(())
-}
-
-// The bytes of a stream request or grant as fleet.md FLT-10 "Who could hold a pin" binds
-// them: the domain, a zero byte, then Place, node, catalog incarnation, assignment
-// generation and the two HostStreamId words as u64 little-endian, then the stream root.
 fn law_stream_message(domain: String, place: u64, generation: u64, root: String, lo: u64) -> Bytes {
     let mut message = string.into_bytes(string.from(domain))
     list.push(mut message, 0u8)
@@ -1734,7 +1566,6 @@ fn stream_need_is_driven_by_the_start_not_by_place_order(
                         class_seat: None,
                         class_removal_owed: false,
                         journal_store: None,
-                        restored: None,
                         seated_at: 1u64,
                         scope: operator
                             .encode_horizon_scope(HorizonGroupScope(string.from(gname), p)),
@@ -1760,7 +1591,6 @@ fn stream_need_is_driven_by_the_start_not_by_place_order(
                     class_seat: None,
                     class_removal_owed: false,
                     journal_store: None,
-                    restored: None,
                     seated_at: 1u64,
                     scope: scope_of("bulk-400"),
                 )

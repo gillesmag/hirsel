@@ -10,7 +10,8 @@ from urllib.parse import parse_qsl, quote, unquote, urlsplit
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 
-KEYS = {"reader": b"reader-fixture-secret", "expiry": b"expiry-fixture-secret", "child": b"child-fixture-secret"}
+KEYS = {"reader": b"reader-fixture-secret", "expiry": b"expiry-fixture-secret", "child": b"child-fixture-secret",
+        "control": b"control-fixture-secret"}
 
 
 def etag(body):
@@ -120,6 +121,13 @@ class ObjectHandler(BaseHTTPRequestHandler):
                 b"<NoncurrentVersionExpiration><NoncurrentDays>7</NoncurrentDays>"
                 b"</NoncurrentVersionExpiration></Rule></LifecycleConfiguration>",
             )
+        namespace = query.get("prefix", key)
+        if role == "control" and not namespace.startswith("fleet/control/"):
+            self.server.denied.append(request)
+            return self.answer(403)
+        if namespace.startswith("fleet/control/") and role != "control":
+            self.server.denied.append(request)
+            return self.answer(403)
         if role == "child":
             namespace = query.get("prefix", key)
             if not namespace.startswith("children/"):

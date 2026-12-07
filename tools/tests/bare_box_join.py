@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the joining host's systemd installer on a fresh VM with a separate Fleet controller."""
+from contextlib import ExitStack
 import base64
 import hashlib
 import hmac
@@ -17,8 +18,8 @@ import tempfile
 import time
 
 from bare_box_up import STATE, UNITS, run
-from fleet_deploy_delivery import assignment_key, link_identity, listening, process, seal_writer, staging_catalog, until
-from store_object_server import KEYS
+from fleet_deploy_delivery import assignment_key, external_bucket_env, link_identity, process, seal_writer, staging_catalog, until
+from store_object_server import KEYS, ObjectServer
 
 P25519 = 2 ** 255 - 19
 
@@ -86,17 +87,15 @@ def exercise(hirsel):
         raise RuntimeError('this law needs a fresh systemd VM')
     if not shutil.which('strace'):
         raise RuntimeError('this law needs strace')
-    with tempfile.TemporaryDirectory() as work:
+    with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
         control = Path(work)
         identity = control / 'identity'
         link_identity(identity, 'controller')
         assignment_key(identity)
-        (identity / 'bucket.key').write_bytes(KEYS['reader'])
-        (identity / 'bucket.key').chmod(0o600)
-        env = dict(os.environ, XDG_CONFIG_HOME=str(control / 'config'),
-                   HIRSEL_FLEET_BUCKET_ENDPOINT='http://127.0.0.2:7700',
-                   HIRSEL_FLEET_BUCKET_REGION='us-east-1', HIRSEL_FLEET_BUCKET_NAME='drill',
-                   HIRSEL_FLEET_BUCKET_PREFIX='fleet/', HIRSEL_FLEET_BUCKET_ACCESS='reader')
+        fixture = control / 'objects.json'
+        fixture.write_text('{}')
+        bucket = stack.enter_context(ObjectServer(fixture))
+        env = external_bucket_env(dict(os.environ, XDG_CONFIG_HOME=str(control / 'config')), bucket)
         seal_writer(hirsel, control, env)
 
         def invite(*extra):
@@ -120,18 +119,7 @@ def exercise(hirsel):
         def roster():
             return json.loads(run(hirsel, 'fleet', 'status', '--state', control, '--json', env=env))['result']['nodes']
 
-        local_env = {name: value for name, value in env.items()
-                     if not name.startswith('HIRSEL_FLEET_BUCKET_')}
-        with process([hirsel, 'fleet', 'control', '--state', control, '--listen', '127.0.0.2:7444'],
-                     local_env, control / 'fleet.sock'):
-            before = roster()
-            up(invite(), refused='run hirsel fleet bucket')
-            assert [(n['node'], n['incarnation']) for n in roster()] == [
-                (n['node'], n['incarnation']) for n in before]
-        until('previous Fleet controller still owns its sockets',
-              lambda: not any(listening(control / name) for name in ('fleet.sock', 'placement.sock')))
-
-        with process([hirsel, 'fleet', 'control', '--state', control, '--listen', '127.0.0.2:7444'],
+        with process([hirsel, 'fleet', 'control', '--state', control, '--listen', '127.0.0.2:7444', '--founder'],
                      env, control / 'fleet.sock'):
             before = [(n['node'], n['incarnation']) for n in roster()]
             up('invalid', refused='invalid Fleet join token')
@@ -172,7 +160,6 @@ def exercise(hirsel):
             unit = (UNITS / 'hirsel.service').read_text()
             assert ' host run --joined' in unit and token not in unit
             assert not (STATE / 'identity/assign.der').exists() and not (STATE / 'fleet.sock').exists()
-            assert json.loads((STATE / 'fleet/enrollment').read_bytes())['bucket']
             value = STATE / 'sealed/values/fleet_bucket'
             assert value.is_file() and KEYS['expiry'] not in value.read_bytes()
             status = run('runuser', '-u', 'hirsel', '--', hirsel, 'secret', 'status', '--state', STATE)
@@ -289,7 +276,7 @@ def exercise(hirsel):
         result = subprocess.run([hirsel, 'up', '--join', unknown], capture_output=True, text=True)
         assert result.returncode == 75 and 'outcome unknown' in result.stderr, (result.returncode, result.stderr)
         assert credentials.exists() and not STATE.exists()
-        with process([hirsel, 'fleet', 'control', '--state', control, '--listen', '127.0.0.2:7444'],
+        with process([hirsel, 'fleet', 'control', '--state', control, '--listen', '127.0.0.2:7444', '--founder'],
                      env, control / 'fleet.sock'):
             up(unknown)
             until('the host whose outcome was unknown never served',

@@ -236,7 +236,6 @@ pub enum FleetOption {
     FleetListen(String),
     FleetFounder,
     FleetExpiry(String),
-    ExpectedBucketOwner(String),
     FleetPlace(String),
     FleetNodes(String),
     FleetPort(String),

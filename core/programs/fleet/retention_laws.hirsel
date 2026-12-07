@@ -837,6 +837,7 @@ fn reopen_monitored(mut cl: MoveCluster, clock: Clock, random: Random) waits {
             max_history: None,
             barrier_window_ms: None,
         ),
+        live.test_coordinates(),
     ))
     let added = law_attach_heads_monitored(
         mut cl.control,

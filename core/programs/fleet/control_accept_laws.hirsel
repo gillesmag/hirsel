@@ -263,6 +263,7 @@ fn control_closes_round_before_non_place_ask(
             max_history: None,
             barrier_window_ms: None,
         ),
+        live.test_coordinates(),
     ))
     control.founder = Some((5, 2))
     let mut deliveries = result

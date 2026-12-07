@@ -198,22 +198,6 @@ pub fn bucket_main(
             take dest,
         )
     }
-    if string.starts_with(verb, "fleet-") {
-        return platform.store_tool.fleet_bucket_command(
-            from,
-            work,
-            net,
-            tasks,
-            c,
-            r,
-            out,
-            err,
-            input,
-            take dest,
-            verb,
-            argv,
-        )
-    }
     let place = optional_place_access(vars, err, c)?
     platform.store_tool.bucket_command(
         from,

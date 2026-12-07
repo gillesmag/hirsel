@@ -146,7 +146,6 @@ fn restore_source_reply(s: live.RestoreSource, json: bool) -> String {
 
 fn no_source_text(why: live.NoSource) -> String {
     match why {
-        NoBucket => string.from("this Fleet has no bucket, so no Place is a restore source"),
         NotPlaced => string.from("no Place row or removal row names this Place"),
         NotRetained(Removed) => string.from("the Place is removed and erased"),
         NotRetained(

@@ -402,11 +402,7 @@ pub type Ask: codec + send =
     | RestorePlanAsk(Bytes, String, String, String)
     | RestoreGetAsk(Bytes)
     | RestoreDecideAsk(Bytes, Bytes, bool)
-    | BucketSourcesAsk
     | RemoveAsk(String, u64, u64, u64, u64, Bytes, Bytes)
-    | AssignRestoredAsk(RestoredAssignment, Bytes)
-    | BucketOpenedAsk(String, u64, CatalogStore)
-    | WorkerBucketAsk(WorkerBucket, Bytes)
     | StackRollbackAsk(Bytes)
     | OperatorKeysAsk
     // StreamNeed(after): the next stream grant this catalog lacks, due starts first then a
@@ -590,22 +586,6 @@ pub type NodeAssignment: codec + send {
 
 // A restored seat binds the assignment to the verified child and the exact
 // genesis pair that its first open must supersede.
-pub type RestoredSeat: codec + key + send {
-    hi: u64,
-    lo: u64,
-    epoch: u64,
-    holder: Bytes,
-}
-
-pub type RestoredAssignment: codec + key + send {
-    group: String,
-    place: u64,
-    node: u64,
-    incarnation: u64,
-    generation: u64,
-    scope: Bytes,
-    seat: RestoredSeat,
-}
 
 // One entry of the controller's stream inventory (fleet.md FLT-10 "Who could hold a pin"):
 // the catalog `incarnation` of `node` that an assignment of `place` named, and the stream
@@ -768,27 +748,6 @@ pub fn order_refusal_final(class: Class) -> bool {
     }
 }
 
-pub fn restored_assignment_message(order: RestoredAssignment) -> Bytes {
-    let co: std.codec.Codec[RestoredAssignment] = std.codec.of()
-    let mut message = string.into_bytes(string.from("hirsel fleet restored assignment v1\x00"))
-    result.unwrap(std.codec.encode(co, mut message, order))
-    take message
-}
-
-// A Directory activation observed before Fleet Bucket cutover; its Store is the group's
-// directory. `retained` names the previous assemblies the group row keeps, and `templates`
-// the class templates the group hubs (each fixed class's image, then each open class's
-// published templates, in class order), whose closures must also be at the code prefix
-// before the group is seated: a child launched after cutover fetches its template there.
-pub type BucketSource: codec + send {
-    group: launcher.Group,
-    parent: CatalogStore,
-    activation: u64,
-    assembly: Bytes,
-    retained: List[Bytes],
-    templates: List[Bytes],
-}
-
 // Where a Fleet's Places live (fleet.md FLT-10 "The bucket's coordinates are pinned at
 // enrollment"): the controller's `fleet.bucket.endpoint`, `.aws_region`, `.name` and
 // `.prefix`. They are public: the credentials are the host's own settings.
@@ -799,34 +758,15 @@ pub type BucketCoordinates: codec + key + send {
     prefix: String
 }
 
-// A signed Day-2 grant to exactly one previously enrolled catalog.
-pub type WorkerBucket: codec + key + send {
-    node: u64,
-    catalog: Bytes,
-    coordinates: BucketCoordinates,
-    envelope: Bytes
-}
-
-pub fn worker_bucket_message(grant: WorkerBucket) -> Bytes {
-    let co: std.codec.Codec[WorkerBucket] = std.codec.of()
-    let mut body = string.into_bytes(string.from("hirsel fleet worker bucket v1\x00"))
-    result.unwrap(std.codec.encode(co, mut body, grant))
-    take body
-}
-
 // The public seed carried in a join token and pinned at enrollment
 // (fleet.md FLT-10): the controller's roster row as fleet@1 encodes it, the Fleet's 32-byte
-// Ed25519 assignment public key, and the bucket coordinates the controller runs with. A
-// controller with no bucket named writes None.
+// Ed25519 assignment public key, and the bucket coordinates the controller runs with.
 pub type Seed: codec + key + send {
     controller: Bytes,
     fleet_key: Bytes,
-    bucket: Option[BucketCoordinates]
+    bucket: BucketCoordinates
 }
 
-// A host as fleet@1 sees it. `places` counts the §14.2 slots running places hold and
-// `reserved` the slots its reservations hold; the two share `max_places`. `seed` is the
-// join seed pinned at enrollment.
 // The controller signs the allocated node, joining host pin and public seed.
 pub fn seed_digest(seed: Seed) -> Bytes {
     let co: std.codec.Codec[Seed] = std.codec.of()
@@ -1284,7 +1224,6 @@ pub type Answer: codec + send =
     | CatalogAttestationAnswer(Bytes)
     | BoundsAnswer(Bounds)
     | RestoreAnswer(Bytes)
-    | BucketSourcesAnswer(List[BucketSource])
     | RemoveReceiptAnswer(Bytes)
     // AlreadyAt(recipe, desired_digest): the group is already active at this exact
     // release recipe and desired-state digest; no admission or operation was started.

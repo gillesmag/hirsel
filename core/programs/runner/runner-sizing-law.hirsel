@@ -716,7 +716,6 @@ fn sizing_law_description[G: send, H: shareable + inert + send](
         tables: list.new(),
         bindings: clone(reg.t.bindings),
         hooks: session_contracts(reg),
-        bucket_cutover: false,
         sizing: None,
     )
 }

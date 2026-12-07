@@ -12,7 +12,6 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_ids::hex;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 pub(crate) mod aws_endpoint;
@@ -21,8 +20,7 @@ pub mod bucket;
 pub mod config;
 pub mod context;
 pub(crate) mod control_bucket;
-pub mod fleet_bucket;
-pub(crate) use fleet_bucket::bucket_access_key;
+pub(crate) mod fleet_settings;
 
 pub fn secret_state(selected: Option<&str>) -> Result<PathBuf, hirsel_cli_output::Failure> {
     Ok(context::Target::resolve(selected)?.state()?.to_owned())

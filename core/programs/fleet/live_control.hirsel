@@ -249,7 +249,7 @@ pub type Control {
     load: Map[u64, NodeLoad],
     // The bucket coordinates the controller runs with, which every join seed carries
     // (fleet.md FLT-10). None on a Fleet with no bucket.
-    bucket: Option[platform.operator.BucketCoordinates],
+    bucket: platform.operator.BucketCoordinates,
     // G-82 (SPEC 9424 §12.2 "In flight"): the rule text of the last definite failure of
     // the bucket check, until a check passes. While set, `hirsel fleet status` shows it
     // first, operator Placements are refused with it, and wants are refused `Unprotected`.
@@ -694,6 +694,7 @@ pub fn control_open(
     me: u64,
     take tables: ControlTables,
     settings: fleet_kernel.move_kernel.Settings,
+    take bucket: platform.operator.BucketCoordinates,
 ) -> Result[Control, MoveError] waits {
     let value_limit = store.store_limits(db).value
     let room = int.saturating_sub(value_limit, fixed_control_row_bytes())
@@ -774,7 +775,7 @@ pub fn control_open(
         witness: map.new(),
         gauge: map.new(),
         load: map.new(),
-        bucket: None,
+        bucket: take bucket,
         unprotected: None,
         place_host_max: PLACE_HOST_MAX,
         place_host_retained_max: PLACE_HOST_RETAINED_MAX,
@@ -927,29 +928,24 @@ pub fn control_settle(mut c: Control, mut d: Deliveries, hub: host_links.HostLin
 
 /// The controller a `hirsel fleet control` process runs: the rows `places_open` loads
 /// and, on a Fleet whose Places live in `on`, the source from which the head-read pool
-/// and turn client start clients on first need (fleet.md FLT-2). With no bucket no client
-/// starts, and a move is refused `NoHead`.
+/// and turn client start clients on first need (fleet.md FLT-2).
 pub fn control_start(
     db: store.Db,
     me: u64,
     take tables: ControlTables,
     settings: fleet_kernel.move_kernel.Settings,
-    take on: Option[FleetBucket],
+    take at: FleetBucket,
     tasks: Tasks,
     clock: Clock,
     random: Random,
 ) -> Result[Control, MoveError] waits {
-    let mut c = control_open(db, me, take tables, settings)?
-    let Some(take at) = take on else {
-        return Ok(take c)
-    }
-    c
-        .bucket = Some(platform.operator.BucketCoordinates(
+    let coordinates = platform.operator.BucketCoordinates(
         endpoint: clone(at.bucket.endpoint),
         aws_region: clone(at.bucket.aws_region),
         name: clone(at.bucket.bucket),
         prefix: clone(at.bucket.prefix),
-    ))
+    )
+    let mut c = control_open(db, me, take tables, settings, take coordinates)?
     c.heads.root = Some(clone(at.bucket))
     c.heads.tasks = Some(tasks)
     c.source = Some(HeadSource(at: take at, tasks, clock, random))
@@ -1487,9 +1483,6 @@ pub type OperatorAsk: codec + send =
     | Registered(u64, platform.operator.RegistrationKey)
     | RemovePlace(u64)
     | ConfirmBucketRevoked(u64)
-    | BucketRecipients
-    | EnrollFounder
-    | PlaceRestored(RestorePlacement)
     | RemovalStream(u64, u64, Option[platform.operator.StreamEntry])
     | DecideHorizonPolicy(Bytes, Option[u32], u64)
     | RestoreFrom(u64)
@@ -1498,7 +1491,7 @@ pub type OperatorAsk: codec + send =
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
 pub type OperatorAnswer: codec + send =
-    FleetRecord(Option[platform.operator.BucketCoordinates], Option[String], List[DrainStatus])
+    FleetRecord(platform.operator.BucketCoordinates, Option[String], List[DrainStatus])
     | DrainAccepted(DrainReceipt, DrainStatus)
     | DrainRecorded(DrainStatus)
     | StaleController(u64, u64)
@@ -1518,9 +1511,6 @@ pub type OperatorAnswer: codec + send =
     | HistoryUnavailable
     | BucketRevocationRecorded(u64, u64)
     | MustRevokeNode(u64)
-    | RecipientList(List[(u64, Bytes)])
-    | MissingRecipient(u64)
-    | FounderEnrolled(u64, u64)
     | PendingStream(Option[platform.operator.StreamEntry])
     | HorizonPolicyDecided(List[store.format.SignedHorizonPolicy])
     | HorizonPolicyRefused(HorizonPolicyError)
@@ -1546,33 +1536,6 @@ pub fn operator(
     let me = host_links.local_node(hub)
     let incarnation = host_links.local_incarnation(hub)
     match ask {
-        BucketRecipients => {
-            if !host_links.can_configure(hub) {
-                return NotController
-            }
-            match host_links.load(db, cell) {
-                Ok(take roster) => worker_recipients(db, roster, me, d.tables.worker_recipients),
-                Error(_) => DeployRefused(Storage),
-            }
-        },
-        PlaceRestored(input) => {
-            if !host_links.can_configure(hub) {
-                return NotController
-            }
-            match place_restored(mut c, mut d, mut db, hub, input) {
-                Ok((node, inc)) => Deployed(node, inc),
-                Error(e) => DeployRefused(e),
-            }
-        },
-        EnrollFounder => {
-            if !host_links.can_configure(hub) {
-                return NotController
-            }
-            match founder_enroll(mut c, d, mut db, hub) {
-                Ok((node, inc)) => FounderEnrolled(node, inc),
-                Error(e) => DeployRefused(e),
-            }
-        },
         ConfirmBucketRevoked(node) => {
             if !host_links.can_configure(hub) {
                 return NotController

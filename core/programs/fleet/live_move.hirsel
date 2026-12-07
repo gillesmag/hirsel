@@ -71,9 +71,6 @@ pub type Wire: codec + key + send =
     | FenceGenesis(GenesisRecipient, u64, Bytes)
     | ErasedPlace(GenesisRecipient, u64, Bytes)
     | EraseOrder(Order, Bytes, Bytes)
-    | WorkerBucketRead(u64)
-    | WorkerBucketPart(u64, u64, Inline[u8, 32], Bytes)
-    | RestoredOrder(platform.operator.RestoredAssignment, Bytes)
     // A catalog's signed request for a stream grant, and the controller's signed grant.
     | StreamAsk(platform.operator.StreamGrant)
     | StreamGranted(platform.operator.StreamGrant)

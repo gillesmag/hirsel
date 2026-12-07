@@ -53,7 +53,6 @@ fn row_matches(
 }
 
 fn place(mut registry: runner.Registry[(), Handles]) -> Result[(), runner.RegisterError] {
-    runner.allow_bucket_cutover(mut registry)
     runner.query(
         mut registry,
         code.describe(row_matches),
@@ -323,7 +322,7 @@ fn configuration(
     // The drills call one session at a time; a few sessions cover them.
     Ok(runner.PlaceSetup(
         startup: None,
-        backing: runner.managed_backing(directory, runner.managed_seat_defaults()),
+        backing: runner.group_store_target(directory),
         sizes: store.default_settings(),
         selection: take selected,
         place: code.describe(place),

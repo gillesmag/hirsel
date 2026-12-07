@@ -209,8 +209,7 @@ session_wire!(Event, "event tag", w, r;
     29 => OperatorOffer(slot, key, pairing) { w.u64(*slot); w.bytes(key); w.bool(*pairing); } => Self::OperatorOffer(r.u64()?, r.bytes()?, r.bool()?),
     30 => RestoreResult(conn, answer) { w.u64(*conn); w.bytes(answer); } => Self::RestoreResult(r.u64()?, r.bytes()?),
     31 => SeatStoreDeleted(place, generation, claim) { w.u64(*place); w.u64(*generation); w.bytes(claim); } => Self::SeatStoreDeleted(r.u64()?, r.u64()?, r.bytes()?),
-    32 => WorkerBucketInstalled(conn, opened) { w.u64(*conn); w.bool(*opened); } => Self::WorkerBucketInstalled(r.u64()?, r.bool()?),
-    33 => AssetsNeed(a, digests, last) {
+    32 => AssetsNeed(a, digests, last) {
         a.put(w);
         w.len(digests.len());
         for d in digests {
@@ -223,12 +222,12 @@ session_wire!(Event, "event tag", w, r;
         let digests = (0..n).map(|_| r.bytes()).collect::<io::Result<_>>()?;
         Self::AssetsNeed(a, digests, r.bool()?)
     },
-    34 => AssetsStaged(a, digest) { a.put(w); w.bytes(digest); }
+    33 => AssetsStaged(a, digest) { a.put(w); w.bytes(digest); }
         => Self::AssetsStaged(Attempt::get(r)?, r.bytes()?),
-    36 => CapturePart(a, offset, part, last) { a.put(w); w.u64(*offset); w.bytes(part); w.bool(*last); }
+    35 => CapturePart(a, offset, part, last) { a.put(w); w.u64(*offset); w.bytes(part); w.bool(*last); }
         => Self::CapturePart(Attempt::get(r)?, r.u64()?, r.bytes()?, r.bool()?),
-    37 => CaptureFailed(a, why) { a.put(w); w.bytes(why.as_bytes()); } => Self::CaptureFailed(Attempt::get(r)?, r.string()?),
-    38 => ResidentsSampled(conn, samples) {
+    36 => CaptureFailed(a, why) { a.put(w); w.bytes(why.as_bytes()); } => Self::CaptureFailed(Attempt::get(r)?, r.string()?),
+    37 => ResidentsSampled(conn, samples) {
         w.u64(*conn);
         w.len(samples.len());
         for (child, at, bytes) in samples {
@@ -243,8 +242,8 @@ session_wire!(Event, "event tag", w, r;
             .collect::<io::Result<_>>()?;
         Self::ResidentsSampled(conn, samples)
     },
-    35 => AssetsFailed(a, why) { a.put(w); w.bytes(why.as_bytes()); } => Self::AssetsFailed(Attempt::get(r)?, r.string()?),
-    39 => EdgeRowsRefused(rows) {
+    34 => AssetsFailed(a, why) { a.put(w); w.bytes(why.as_bytes()); } => Self::AssetsFailed(Attempt::get(r)?, r.string()?),
+    38 => EdgeRowsRefused(rows) {
         w.len(rows.len());
         for row in rows {
             w.bytes(row.name.as_bytes());
@@ -258,7 +257,7 @@ session_wire!(Event, "event tag", w, r;
             .collect::<io::Result<_>>()?;
         Self::EdgeRowsRefused(rows)
     },
-    40 => CollectFailed => Self::CollectFailed,
-    41 => PlaceDropped(place, incarnation) { w.u64(*place); w.u64(*incarnation); }
+    39 => CollectFailed => Self::CollectFailed,
+    40 => PlaceDropped(place, incarnation) { w.u64(*place); w.u64(*incarnation); }
         => Self::PlaceDropped(r.u64()?, r.u64()?),
 );

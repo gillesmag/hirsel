@@ -86,7 +86,6 @@ fn register(
     mut entries: runner.Registry[jwtbind.PublicGrant, Tables],
 ) -> Result[(), runner.RegisterError] {
     runner.site_assets(mut entries, asset)
-    runner.allow_bucket_cutover(mut entries)
     runner.transact_emitting_recovered(
         mut entries,
         code.describe(write_note),
@@ -290,7 +289,7 @@ fn configuration(
         .site = Some(runner.SiteMount(dir: web, path: "dist", sdk: true, lookup: RegisteredLookup))
     Ok(runner.PlaceSetup(
         startup: None,
-        backing: runner.managed_backing(directory, runner.managed_seat_defaults()),
+        backing: runner.group_store_target(directory),
         sizes: store.default_settings(),
         selection: take selected,
         place: code.describe(register),

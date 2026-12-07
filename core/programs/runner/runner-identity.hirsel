@@ -24,7 +24,6 @@ pub fn identity_digest(description: Describe) -> Result[Bytes, RegisterError] {
         description.hooks,
     )
         ?=> |_| Bounds
-    std.codec.put_bool(mut payload, description.bucket_cutover)
     let mut hash = std.sha256.start()
     let domain = string.as_bytes("hirsel.identity.v1")
     std.sha256.add_byte(mut hash, 18u8)
@@ -132,7 +131,6 @@ fn take_description(raw: Bytes, mut at: u64) -> Result[Describe, store.Error] {
         tables: take tables,
         bindings: take bindings,
         hooks: take hooks,
-        bucket_cutover: std.codec.take_bool(raw, mut at) ?=> Decode,
         sizing: take_sizing_declaration(raw, mut at) ?=> Decode,
     ))
 }
@@ -432,7 +430,6 @@ fn describe_of[G: send, H: shareable + inert + send](
         tables: take tables,
         bindings: clone(r.t.bindings),
         hooks: session_contracts(r),
-        bucket_cutover: r.bucket_cutover,
         sizing: clone(r.sizing),
     )
 }
@@ -499,7 +496,6 @@ fn generation_stamp[G: send, H: shareable + inert + send](
         tables: list.new(),
         bindings: clone(r.t.bindings),
         hooks: take hooks,
-        bucket_cutover: r.bucket_cutover,
         sizing: None,
     )
     Ok(identity_digest(identity) ?=> |_| Limit(Value))

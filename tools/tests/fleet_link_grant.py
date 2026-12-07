@@ -13,6 +13,8 @@ from fleet_deploy_delivery import (
     address, assignment_key, controlling_host, descendants, enroll_host, link_identity, process,
     redeem_host, until,
 )
+from fleet_deploy_delivery import external_bucket_env, seal_writer
+from store_object_server import ObjectServer
 from scratch_xdg import scratch_xdg
 
 
@@ -57,21 +59,25 @@ def check(hirsel, work):
                 "--operator-listen", state / "operator.sock",
                 "--set", "host.max_places=4",
                 "--set", f"host.fleet.listen={listen}"]
-    with controlling_host(hirsel, control, env), process(launcher, env, state / "operator.sock") as host, \
-            process([hirsel, "fleet", "control", "--state", control, "--listen", address()],
-                    env, control / "fleet.sock"):
+    fixture = work / "objects.json"
+    fixture.write_text("{}")
+    seal_writer(hirsel, control, env)
+    with ObjectServer(fixture) as objects, controlling_host(hirsel, control, env), \
+            process([hirsel, "fleet", "control", "--state", control, "--listen", address(), "--founder"],
+                    external_bucket_env(env, objects), control / "fleet.sock"):
         receipt = redeem_host(hirsel, state, control, listen, env)
-        enroll_host(state, receipt)
-        until("the link helper did not bind host.fleet.listen", lambda: bound(local))
-        argv = until("the launcher did not start fleet_link", lambda: next(
-            (args for _, args in descendants(host.pid) if args[0].endswith("/fleet_link")), None))
-        assert argv[1] == listen, argv[1]
+        with process(launcher, env, state / "operator.sock") as host:
+            enroll_host(state, receipt)
+            until("the link helper did not bind host.fleet.listen", lambda: bound(local))
+            argv = until("the launcher did not start fleet_link", lambda: next(
+                (args for _, args in descendants(host.pid) if args[0].endswith("/fleet_link")), None))
+            assert argv[1] == listen, argv[1]
 
-        # Reusing the same launch words in a process without the launcher's descriptor
-        # grants no socket. The running helper retains the configured listener.
-        result = subprocess.run(argv[:6], cwd=state, env=env, capture_output=True, timeout=5)
-        assert result.returncode == 71 and b"missing launcher UDP socket" in result.stderr, result
-        assert bound(local)
+            # Reusing the same launch words in a process without the launcher's descriptor
+            # grants no socket. The running helper retains the configured listener.
+            result = subprocess.run(argv[:6], cwd=state, env=env, capture_output=True, timeout=5)
+            assert result.returncode == 71 and b"missing launcher UDP socket" in result.stderr, result
+            assert bound(local)
     print("fleet link served on the launcher socket and refused a start without it")
 
 
