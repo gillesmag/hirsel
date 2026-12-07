@@ -4035,17 +4035,21 @@ host start. Every default is policy.
 | Mode | Runs | Store | Inherited listener | Private descriptors |
 |---|---|---|---|---|
 | install (genesis, standalone) | `place`, `migrate`, `handles` | the group's store | none | its answer on stdout |
-| cold class install (Packed) | the Serve entry's Store setup and class activation | the child's existing Store under lock | none | the helper's bounded Install answer |
+| cold class install (Packed) | the Serve entry's Store setup and class activation | the group's existing Store, Directory or seated | none | the helper's bounded Install answer |
 | describe | `place` | none | none | its answer on stdout |
 | preview | `place` | none | none | its answer on stdout |
 | prepare | `place`, `migrate`, `handles` | the export directory | none | none |
 | serving | the place | the group's store | none for HTTP/SSE | its private lifecycle endpoint (4) |
-| Store control | the installed Runner helper | the group's existing Directory Store | none | its lifecycle stream (0 and 1), Store (8) and scratch (9) |
+| Store control | the installed Runner helper | the group's existing Store, Directory or seated | none | its lifecycle stream (0 and 1), Store (8) and scratch (9); on a streamed seat its journal data (10), control (11) and object link (14) |
 
-A Store-control start names the StoreId, activation, release binding and allowance.
-The helper reads the active Describe from the Store after recovery under LOCK. The
-launcher opens the Store and scratch descriptors and holds the group's Store slot
-for the helper's generation. This start grants no application capabilities. The
+A Store-control start names the StoreId, activation, release binding, allowance and,
+on a seat, the group's start claim. The helper opens a Directory Store under LOCK, or
+a seated Store under that claim as a serving start of the group would, and reads the
+active Describe from it after recovery. A seated Store-control or install start works
+in its Place directory, receives the seat rights, and on a host that runs the journal
+helper takes the same journal decision and slot as a serving start. The launcher opens
+the Store and scratch descriptors and holds the group's Store slot for the helper's
+generation. This start grants no application capabilities. The
 launcher never selects the helper for Front routing. The helper speaks the normal
 export, import, cutover and abort protocol and can capture a prepared digest for
 recovery. See RUNNER-SPEC §14.3.

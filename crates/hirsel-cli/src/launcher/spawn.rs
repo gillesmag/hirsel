@@ -239,6 +239,40 @@ pub(super) struct PreparedChild {
     pub(super) stderr: Option<super::stderr_tail::StderrTail>,
 }
 
+const APPLICATION_JOURNAL: [Application; 3] = [
+    Application::JournalData,
+    Application::JournalControl,
+    Application::JournalObject,
+];
+
+/// Hand a seated child its journal slot (data, control, object link) at `targets` and the
+/// seat rights that name each descriptor, so its seat opens streamed.
+fn push_journal<D: Destination>(
+    slot: &super::journal::SlotStreams,
+    targets: [D; 3],
+    slots: &mut Vec<(OwnedFd, D)>,
+    rights: &mut Vec<hirsel_core_net::secret_rights::SecretRight>,
+) -> io::Result<()> {
+    use hirsel_core_net::secret_rights::{
+        FLEET_SEAT, SEAT_JOURNAL_CONTROL, SEAT_JOURNAL_DATA, SEAT_JOURNAL_OBJECT, SecretRight,
+        label,
+    };
+    let [data, control, object] = targets;
+    for (fd, target, field) in [
+        (slot.data.as_raw_fd(), data, SEAT_JOURNAL_DATA),
+        (slot.control.as_raw_fd(), control, SEAT_JOURNAL_CONTROL),
+        (slot.object.as_raw_fd(), object, SEAT_JOURNAL_OBJECT),
+    ] {
+        slots.push((above_launch_slots(fd)?, target));
+        rights.push(SecretRight {
+            label: label(FLEET_SEAT, field),
+            policy: "fd".into(),
+            material: target.number().to_string().into_bytes().into(),
+        });
+    }
+    Ok(())
+}
+
 /// Start only the installed Runner helper, with the selected Store and group scratch
 /// descriptors and the lifecycle stream. The OLD assembly is never resolved here.
 #[expect(clippy::too_many_arguments, reason = "Store control launch context")]
@@ -251,6 +285,7 @@ pub(super) fn spawn_store_control(
     scratch: &Path,
     launch: &Launch,
     bucket: Option<&super::seat::Credentials>,
+    journal: Option<super::journal::SlotStreams>,
     program: &Path,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
     let Mode::StoreControl(_, selected) = &launch.mode else {
@@ -286,7 +321,19 @@ pub(super) fn spawn_store_control(
     let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
     command.arg(hex::encode(&selected.encode()));
     let mut resolver = hirsel_launch::resolver::Ceiling::default();
-    let rights = super::seat::rights(launch, bucket, &mut resolver, state, false)?;
+    let mut rights = super::seat::rights(launch, bucket, &mut resolver, state, journal.is_some())?;
+    if let Some(slot) = &journal {
+        push_journal(
+            slot,
+            [
+                StoreControl::JournalData,
+                StoreControl::JournalControl,
+                StoreControl::JournalObject,
+            ],
+            &mut slots,
+            &mut rights,
+        )?;
+    }
     if resolver.needed() {
         let channel = resolver.start(&mut command, None)?;
         slots.push((
@@ -559,35 +606,8 @@ pub(super) fn spawn_child(
                 state,
                 journal.is_some(),
             )?);
-            if let Some(slot) = journal {
-                use hirsel_core_net::secret_rights::{
-                    FLEET_SEAT, SEAT_JOURNAL_CONTROL, SEAT_JOURNAL_DATA, SEAT_JOURNAL_OBJECT,
-                    SecretRight, label,
-                };
-                for (fd, target, field) in [
-                    (
-                        slot.data.as_raw_fd(),
-                        Application::JournalData,
-                        SEAT_JOURNAL_DATA,
-                    ),
-                    (
-                        slot.control.as_raw_fd(),
-                        Application::JournalControl,
-                        SEAT_JOURNAL_CONTROL,
-                    ),
-                    (
-                        slot.object.as_raw_fd(),
-                        Application::JournalObject,
-                        SEAT_JOURNAL_OBJECT,
-                    ),
-                ] {
-                    slots.push((above_launch_slots(fd)?, target));
-                    rights.push(SecretRight {
-                        label: label(FLEET_SEAT, field),
-                        policy: "fd".into(),
-                        material: target.number().to_string().into_bytes().into(),
-                    });
-                }
+            if let Some(slot) = &journal {
+                push_journal(slot, APPLICATION_JOURNAL, &mut slots, &mut rights)?;
             }
             let control = if resolver.needed() {
                 resolver.start(&mut command, Some(&theirs))?
@@ -688,8 +708,11 @@ pub(super) fn spawn_child(
                 bucket,
                 &mut resolver,
                 state,
-                false,
+                journal.is_some(),
             )?);
+            if let Some(slot) = &journal {
+                push_journal(slot, APPLICATION_JOURNAL, &mut slots, &mut rights)?;
+            }
             if resolver.needed() {
                 let channel = resolver.start(&mut command, None)?;
                 slots.push((

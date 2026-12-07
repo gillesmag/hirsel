@@ -273,6 +273,7 @@ impl ChildSupervisor {
                         &scratch,
                         &launch,
                         self.bucket.as_ref(),
+                        journal,
                         &program,
                     )
                 })

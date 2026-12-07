@@ -584,25 +584,23 @@ assert len(challenge) == 22 and challenge[:2] == b"\x01\x02"
 assert struct.unpack("<I", challenge[2:6])[0] == os.getpid()
 ctl.send(b"\x01\x03" + challenge[2:])
 
-# Receive the atomic SCM_RIGHTS datagram carrying all three slot descriptors in order.
-msg, ancdata, flags, _ = ctl.recvmsg(64, socket.CMSG_SPACE(4 * 4))
-assert len(msg) == 26 and msg[:2] == b"\x01\x01"
-fds = array.array("i")
-for cmsg_level, cmsg_type, cmsg_data in ancdata:
-    if cmsg_level == socket.SOL_SOCKET and cmsg_type == socket.SCM_RIGHTS:
-        fds.frombytes(cmsg_data[:len(cmsg_data) - (len(cmsg_data) % fds.itemsize)])
-assert len(fds) == 3, f"expected 3 slot descriptors, got {len(fds)}"
+# Receive each slot's atomic SCM_RIGHTS datagram carrying its three descriptors in order.
+# Keep every slot's sockets open until the launcher stops the helper.
 kept = []
-for fd, tag in zip(fds, [b"slot-data-ok", b"slot-control-ok", b"slot-object-ok"]):
-    s = check_unnamed_stream(fd)
-    s.sendall(tag)
-    kept.append(s)
-with open("janitor-ok", "w") as f:
-    f.write("ok")
-# Keep sockets open until the launcher stops the helper.
-import time
 while True:
-    time.sleep(0.1)
+    msg, ancdata, flags, _ = ctl.recvmsg(64, socket.CMSG_SPACE(4 * 4))
+    assert len(msg) == 26 and msg[:2] == b"\x01\x01"
+    fds = array.array("i")
+    for cmsg_level, cmsg_type, cmsg_data in ancdata:
+        if cmsg_level == socket.SOL_SOCKET and cmsg_type == socket.SCM_RIGHTS:
+            fds.frombytes(cmsg_data[:len(cmsg_data) - (len(cmsg_data) % fds.itemsize)])
+    assert len(fds) == 3, f"expected 3 slot descriptors, got {len(fds)}"
+    for fd, tag in zip(fds, [b"slot-data-ok", b"slot-control-ok", b"slot-object-ok"]):
+        s = check_unnamed_stream(fd)
+        s.sendall(tag)
+        kept.append(s)
+    with open("janitor-ok", "w") as f:
+        f.write("ok")
 "#
         ),
     )
@@ -724,6 +722,102 @@ with open("streamed-ok", "w") as f:
     assert_eq!(
         fs::read_to_string(streamed_state.join("janitor-ok")).unwrap(),
         "ok"
+    );
+
+    // A seated Store-control helper takes the same journal decision and the same slot: no
+    // bucket credential or Net, and the data, control and object link at 10, 11 and 14
+    // (9424 SPEC §4.2).
+    let control_helper = streamed_work.join("store-control");
+    fs::write(
+        &control_helper,
+        format!(
+            "#!/usr/bin/env python3\n{parse_rights_py}\n{}",
+            r#"
+raw, rights = read_secret_rights(3)
+assert b"SYNTHETIC_BUCKET_SECRET" not in raw, "streamed Store control leaked bucket credential"
+assert set(rights.keys()) == {(3, 0), (3, 1), (3, 2), (3, 3), (3, 10), (3, 11), (3, 13)}, rights.keys()
+assert rights[(3, 3)] == ("text", b"fleet/place/2/")
+assert rights[(3, 10)] == ("fd", b"10")
+assert rights[(3, 11)] == ("fd", b"11")
+assert rights[(3, 13)] == ("fd", b"14")
+for fd, expected in [(10, b"slot-data-ok"), (11, b"slot-control-ok"), (14, b"slot-object-ok")]:
+    s = check_unnamed_stream(fd)
+    s.settimeout(5.0)
+    got = s.recv(len(expected), socket.MSG_WAITALL)
+    assert got == expected, (fd, got, expected)
+with open("control-ok", "w") as f:
+    f.write("control-ok")
+"#
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&control_helper, fs::Permissions::from_mode(0o755)).unwrap();
+    rig.launcher.supervisor.store_control = Some(control_helper);
+    let control = role(Role::StoreControl(2));
+    let mut offered = rig.ask(Request::Start(Launch {
+        group: group(),
+        assembly: vec![0; 32],
+        args: Vec::new(),
+        mode: Mode::StoreControl(
+            2,
+            StoreControl {
+                activation: 1,
+                store: (11, 12),
+                binding: [4; 32],
+                allowance: 32 << 20,
+                n_place: 1 << 16,
+                witness: None,
+                claim: vec![1],
+                horizon: Vec::new(),
+                recipe: None,
+            },
+        ),
+        recording: None,
+        assets: None,
+        place: Some((2, 1)),
+        seat: Some(Seat {
+            prefix: "fleet/place/2/".into(),
+            ..seat.clone()
+        }),
+        memory: None,
+    }));
+    if !offered
+        .iter()
+        .any(|e| matches!(e, Event::JournalOffered(_, c) | Event::Refused(c, _) if *c == control))
+    {
+        offered.extend(rig.until(|events| {
+            events
+                .iter()
+                .any(|e| matches!(e, Event::JournalOffered(_, c) if *c == control))
+        }));
+    }
+    let transfer = offered
+        .iter()
+        .find_map(|e| match e {
+            Event::JournalOffered(t, c) if *c == control => Some(*t),
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            panic!("a seated Store-control start takes a journal decision: {offered:?}")
+        });
+    rig.ask(Request::JournalDecision(transfer, control.clone(), None));
+    let events = rig.until(|e| ended(e, &control));
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            Event::Ended(
+                c,
+                End {
+                    status: Status::Code(0),
+                    ..
+                }
+            ) if *c == control
+        )),
+        "streamed Store control failed: {events:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(streamed_state.join("places/2/1/control-ok")).unwrap(),
+        "control-ok"
     );
 
     // 2. Standalone Fleet seat (no journal helper): still receives bucket credential and Net,

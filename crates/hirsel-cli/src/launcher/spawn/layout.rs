@@ -42,6 +42,9 @@ layout!(StoreControl {
     Resolver = resolver::SLOT,
     Store = FIRST_INHERITED_FD,
     Scratch = FIRST_INHERITED_FD + 1,
+    JournalData = 10,
+    JournalControl = 11,
+    JournalObject = 14,
 });
 layout!(Dev { Listener = 3, Control = resolver::SLOT, Store = 5, Front = FRONT_SESSION_FD,
     Places = FIRST_INHERITED_FD, Telemetry = INGRESS_TELEMETRY_SINK_FD });
