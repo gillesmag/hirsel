@@ -121,6 +121,7 @@ fn pin_retained(
             store.put(mut tx, e.0.removal_due, e.3, 0u8)?
             release_host_slot(mut tx, e.0, e.1)?
             shift_retained_slot(mut tx, e.0, e.1, true)?
+            ack_class_removal(mut tx, e.0, e.1)?
             Ok(true)
         },
     )

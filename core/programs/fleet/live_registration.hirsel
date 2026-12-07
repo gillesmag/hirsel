@@ -241,7 +241,8 @@ fn record_class_seat(
         fn(mut tx, e) -> Result[(), store.Error] {
             let next = view e.2.binding
             let p = next.place
-            let removing = option.is_some(store.fetch(tx, e.0.removals, p)?)
+            let removal = store.fetch(tx, e.0.removals, p)?
+            let removing = option.is_some(removal)
             let owed = option.is_some(store.fetch(tx, e.0.class_removal_requests, p)?)
             if let Some(known) = store.fetch(tx, e.0.class_seats, p)? {
                 let prior = view known.binding
@@ -274,8 +275,15 @@ fn record_class_seat(
                 }
                 store.put(mut tx, e.0.class_seats, p, clone(e.2))?
             }
-            if e.4 && !owed {
-                store.put(mut tx, e.0.class_removal_requests, p, clone(e.2))?
+            if e.4 {
+                if let Some(record) = view removal {
+                    if option.is_some(record.retained) || record.phase == Removed {
+                        return ack_class_removal(mut tx, e.0, p)
+                    }
+                }
+                if !owed {
+                    store.put(mut tx, e.0.class_removal_requests, p, clone(e.2))?
+                }
             }
             Ok(())
         },
@@ -285,6 +293,62 @@ fn record_class_seat(
         return Error(Storage)
     }
     let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    Ok(())
+}
+
+// Accepted requests survive restart. The removal row, once committed, keeps
+// retries from opening a new generation while the exact request waits for its pin.
+fn class_removal_step(
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+) -> Result[(), MoveError] waits {
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    let mut pending = store.scan(
+        reader,
+        snap,
+        c.tables.class_removal_requests,
+        Excluded(c.scheduler.class_removal),
+        Unbounded,
+    )
+        ?=> |_| Storage
+    let mut batch: List[u64] = list.new()
+    let mut cursor = 0u64
+    for _ in 0u64 .. SWEEP_SCAN {
+        let Some((place, request)) = store.next(reader, mut pending) ?=> |_| Storage else {
+            cursor = 0
+            break
+        }
+        cursor = place
+        if let Some(_) = store.get(reader, snap, c.tables.removals, place) ?=> |_| Storage {
+            continue
+        }
+        if let Some(seat) = store.get(reader, snap, c.tables.class_seats, place) ?=> |_| Storage {
+            if seat.binding == request.binding {
+                list.push(mut batch, place)
+            }
+        }
+    }
+    for place in batch {
+        let _ = begin_removal(mut c, mut d, mut db, place)?
+    }
+    c.scheduler.class_removal = cursor
+    Ok(())
+}
+
+fn ack_class_removal(
+    mut tx: store.Tx,
+    tables: ControlTables,
+    place: u64,
+) -> Result[(), store.Error] {
+    if let Some(request) = store.fetch(tx, tables.class_removal_requests, place)? {
+        if let Some(seat) = store.fetch(tx, tables.class_seats, place)? {
+            if seat.binding == request.binding {
+                let _ = store.delete(mut tx, tables.class_removal_requests, place)?
+            }
+        }
+    }
     Ok(())
 }
 

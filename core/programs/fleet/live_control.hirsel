@@ -157,7 +157,8 @@ type RetainedDue {
 type Scheduler {
     sweep: Sweep,
     drain: DrainPass,
-    retained_due: RetainedDue
+    retained_due: RetainedDue,
+    class_removal: u64
 }
 
 type HeadJob: send {
@@ -767,6 +768,7 @@ pub fn control_open(
             sweep: Sweep(cursor: 0, next_at: 0, out: 0),
             drain: DrainPass(active: false, cursor: 0, again: false),
             retained_due: RetainedDue(cursor: None),
+            class_removal: 0,
         ),
         source: None,
         witness: map.new(),
@@ -1744,6 +1746,7 @@ pub fn control_pump_at(
     clock: Clock,
     now_ms: Option[u64],
 ) -> Result[(), MoveError] waits {
+    class_removal_step(mut c, mut d, mut db)?
     let now = host.mono_ns(clock)
     // 1. Roster: detect nodes entering `Draining` and trigger the paged drain pass.
     let mut next_draining: Map[u64, bool] = map.new()

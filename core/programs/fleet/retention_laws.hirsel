@@ -1419,3 +1419,236 @@ fn send_law_nonuse(
     ))
     relay_stream_proof(mut cl, clock, random, coverage, sig)
 }
+
+/// bug: Fleet acknowledges a Hub's authenticated retirement request without starting removal.
+/// oracle: The old child pins once after restart and replay, while ensuring the same application
+/// key under a new class incarnation leaves the fresh Store and route intact.
+@test
+fn fleet_consumes_the_hubs_class_removal_after_restart(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let catalog = want_key(mut cl, random)
+    let mut hub = class_law_hub(clock, random, b"old-class-identity-00000000000000")
+    let old = class_law_child(mut cl, mut hub, clock, random, 2)
+    let assignment = option.unwrap(live.delivery(cl.deliveries, cl.db, 2))
+    let binding = platform.operator.ClassSeatBinding(
+        place: 2,
+        catalog: 1,
+        incarnation: 6,
+        generation: 1,
+        hub: "hub",
+        param: "repos",
+        child: clone(old),
+        group_incarnation: 1,
+        revision: 1,
+        delete: true,
+    )
+    let mut signed: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(
+        catalog,
+        Ed25519,
+        random,
+        platform.operator.class_seat_message(binding),
+        mut signed,
+    ))
+    let mut seat = platform.operator.SignedClassSeat(
+        binding: clone(binding),
+        assignment_signature: clone(assignment.signature),
+        signature: take signed,
+        retirement: None,
+    )
+    relay_registration(
+        mut cl,
+        clock,
+        random,
+        platform.operator.RegistrationRow(
+            at: GroupRegistration(clone(old)),
+            version: 1,
+            facts: None,
+            class_seat: Some(clone(seat)),
+        ),
+    )
+    let tag = runner.place_class_tag("hub", "repos")
+    let RemovedChild(
+        gone,
+        _,
+    ) = result.unwrap(runner.place_registry_remove(mut hub, 0, tag, b"same-key")) else {
+        fail("the Hub did not remove the old class child")
+    }
+    assert(gone == old)
+    let RegistryGone = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub,
+        0,
+        tag,
+        2,
+        b"same-key",
+        b"seed",
+        None,
+        256,
+        65536,
+    )) else {
+        fail("the Hub revived the old child under the same key")
+    }
+    let mut request: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(
+        catalog,
+        Ed25519,
+        random,
+        platform.operator.class_removal_message(binding),
+        mut request,
+    ))
+    seat.retirement = Some(take request)
+    let announced = platform.operator.RegistrationRow(
+        at: GroupRegistration(clone(old)),
+        version: 2,
+        facts: None,
+        class_seat: Some(take seat),
+    )
+    cl.pump_moves = false
+    relay_registration(mut cl, clock, random, announced)
+    let reader = result.unwrap(store.reader(cl.db))
+    assert(option
+        .is_some(result
+        .unwrap(store.get(
+        reader,
+        store.snapshot(cl.db),
+        cl.control.tables.class_removal_requests,
+        2u64,
+    ))))
+    assert(option
+        .is_none(result
+        .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.removals, 2u64))))
+    reopen_monitored(mut cl, clock, random)
+    cl.pump_moves = true
+    let reports = host.mono_ns(clock)
+    while !map.contains(cl.control.witness, 1) {
+        move_step(mut cl, clock, random)
+        check_time(clock, reports, "the owner did not report to the restarted controller")
+    }
+    let mut replacement_class = class_law_hub(clock, random, b"new-class-identity-00000000000000")
+    let fresh = class_law_child(mut cl, mut replacement_class, clock, random, 3)
+    assert(fresh != old)
+    relay_registration(mut cl, clock, random, announced)
+    let (order, detach, _, _) = erase_order_at(mut cl, clock, random, 1, 1)
+    assert(order.generation == 2 && order.group == old && detach.step == Detach)
+    let pair = retained_install(cl, clock, random, detach, clone(detach.retirement))
+    let _ = await_retained(mut cl, clock, random)
+    relay_registration(mut cl, clock, random, announced)
+    let (final_order, erase, payload, _) = erase_order_at(mut cl, clock, random, 1, 2)
+    assert(final_order.generation == order.generation && erase.pinned == Some(clone(pair)))
+    let current = store.snapshot(cl.db)
+    let fresh_reader = result.unwrap(store.reader(cl.db))
+    assert(option
+        .is_none(result
+        .unwrap(store.get(fresh_reader, current, cl.control.tables.class_removal_requests, 2u64))))
+    assert(option
+        .is_none(result.unwrap(store.get(fresh_reader, current, cl.control.tables.removals, 3u64))))
+    let (job, _) = option.unwrap(finish_designation(cl))
+    retained_erase(cl, clock, random, detach, pair, job)
+    let who = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
+    let expected = platform.Assignment(
+        group: clone(old),
+        place: 2,
+        node: 1,
+        incarnation: 6,
+        generation: final_order.generation,
+        scope: clone(final_order.scope),
+    )
+    relay_deleted(
+        mut cl,
+        clock,
+        random,
+        law_deleted_message(
+            who,
+            final_order.generation,
+            platform.remove_receipt_message(expected, payload),
+            catalog,
+            random,
+        ),
+    )
+    assert(removal_phase(mut cl) == Removed)
+    assert(live.route(cl.control, cl.db, 3) == Some((1u64, 1u64)))
+    move_done(take cl)
+}
+
+fn class_law_hub(clock: Clock, random: Random, seed: Bytes) -> store.Db waits {
+    let mut db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 16777216, store.default_settings()),
+    ))
+    let decl = result.unwrap(store.declare(db, Migrate))
+    let mut staged = result.unwrap(store.finish_migration(db, take decl))
+    result.unwrap(runner.stage_place_registry(mut staged))
+    result.unwrap(store.install_activation(mut db, take staged))
+    let id = store.identity(db)
+    let (classes, _) = result.unwrap(runner.place_registry(db))
+    let _ = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        (store.copy_env(classes), id, store.copy_env(seed)),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(
+                mut tx,
+                e.0,
+                0u32,
+                runner.ClassRecord(store: e.1, secret: clone(e.2), live: 0),
+            )
+        },
+    ))
+    take db
+}
+
+fn class_law_child(
+    mut cl: MoveCluster,
+    mut hub: store.Db,
+    clock: Clock,
+    random: Random,
+    place: u64,
+) -> String waits {
+    let tag = runner.place_class_tag("hub", "repos")
+    let RegistryCreated(
+        take child,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub,
+        0,
+        tag,
+        2,
+        b"same-key",
+        b"seed",
+        None,
+        256,
+        65536,
+    )) else {
+        fail("the Hub could not ensure a fresh class child")
+    }
+    let wanted = placement(int.narrow(place), place, Some(1), child, false)
+    let Deployed(1u64, 6u64) = operator_ask(mut cl, PlaceCommand(take wanted)) else {
+        fail("Fleet could not seat the class child")
+    }
+    let cfg = lease_directory.DirectoryConfig(
+        partition_id: place,
+        drift_ppm: 200,
+        default_lease_ns: 50000000,
+        max_lease_cap_ns: 60000000000,
+        first_renew_ns: 50000000,
+        wait_unit: Nanoseconds,
+    )
+    let _ = result.unwrap(live.worker_genesis(mut cl.w1, clock, random, place, cfg, 0u64, 999u64))
+    let started = host.mono_ns(clock)
+    while live.route(cl.control, cl.db, place) != Some((1u64, 1u64)) {
+        move_step(mut cl, clock, random)
+        check_time(clock, started, "Fleet did not bind the class child's Store")
+    }
+    take child
+}
