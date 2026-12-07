@@ -1,0 +1,40 @@
+name: Extract macOS 26.0 symbols
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    runs-on: macos-26
+    timeout-minutes: 10
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+      UV_PYTHON: '3.13'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.13'
+          enable-cache: false
+      - name: Extract the floor SDK symbol lists
+        shell: bash
+        run: |
+          uv run --script tools/buck2/native-toolchain/darwin_symbols.py --sdk "$(xcrun --sdk macosx26.0 --show-sdk-path)"
+
+          toolchain=tools/native-toolchain
+          artifact="$RUNNER_TEMP/darwin-symbols"
+          mkdir -p "$artifact"
+          jq -r '.darwin | keys[]' "$toolchain/system-libraries.json" | while IFS= read -r library; do
+            cp "$toolchain/darwin/$library.symbols" "$artifact/"
+          done
+          git diff -- "$toolchain/darwin/*.symbols" > "$artifact/symbols.diff"
+          git diff --stat -- "$toolchain/darwin/*.symbols" > "$artifact/summary.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: darwin-symbols
+          path: ${{ runner.temp }}/darwin-symbols
+          if-no-files-found: error
