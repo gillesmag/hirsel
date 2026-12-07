@@ -57,8 +57,9 @@ from its socket. At the deadline any remaining socket task is cancelled.
 every form that takes an `Ingress`. Each connection runs the handshake under
 its first-head deadline. It chooses the identity by the client's server name.
 The ingress requires `refuse_max` to be zero, since a refusal would be plaintext.
-Any other value gives `Error(Configuration)`. A socket over a cap is closed
-with no response. See [HTTPS identities](https.md).
+Any other value, including the default, gives
+`Error(TlsConfiguration("HTTPS requires refuse_max = 0"))`. A socket over a cap
+is closed with no response. See [HTTPS identities](https.md).
 
 For HTTPS with per-connection state, pass the ingress to
 `serve_connection_ingress`. A CONNECT route there can hold a state that owns a

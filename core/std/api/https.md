@@ -31,7 +31,8 @@ transports such as QUIC / HTTP/3 that select SNI identities dynamically.
 exactly one leftmost label, the rule the set chooses by.
 
 `run_ca(random, common_name, not_before, not_after)` mints a P-256 key that
-signs only and a self-signed CA certificate for it. `issue(mut ca, random,
+signs only and a self-signed CA certificate for it. Both validity endpoints
+are rounded down to whole seconds for DER. `issue(mut ca, random,
 common_name, names)` issues a leaf for `names`, a list of
 `x509_build.San`: a fresh P-256 key whose policy is `tls_serve` alone, the
 leaf signed by the CA with the CA's validity and the next serial, and the DNS

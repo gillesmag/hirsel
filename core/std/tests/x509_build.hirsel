@@ -116,6 +116,33 @@ fn acme_tls_alpn_der_matches_reference() -> bool {
         )
 }
 
+// expect: run run_ca_truncates_validity_to_seconds() = true
+fn run_ca_truncates_validity_to_seconds() -> bool {
+    let seconds_rng = provide.random(6455)
+    let fractional_rng = provide.random(6455)
+    let mut seconds = result
+        .unwrap(https.run_ca(
+        seconds_rng,
+        "rounding law CA",
+        option.unwrap(time.from_unix(1704067200, 0)),
+        option.unwrap(time.from_unix(2524608000, 0)),
+    ))
+    let mut fractional = result
+        .unwrap(https.run_ca(
+        fractional_rng,
+        "rounding law CA",
+        option.unwrap(time.from_unix(1704067200, 1)),
+        option.unwrap(time.from_unix(2524608000, 999999999)),
+    ))
+    assert(https.certificate(seconds) == https.certificate(fractional))
+    let mut names: List[x509_build.San] = list.new()
+    list.push(mut names, Dns("rounding.test"))
+    let seconds_leaf = result.unwrap(https.issue(mut seconds, seconds_rng, "rounding.test", names))
+    let fractional_leaf = result
+        .unwrap(https.issue(mut fractional, fractional_rng, "rounding.test", names))
+    seconds_leaf.chain[0] == fractional_leaf.chain[0]
+}
+
 fn hex_bytes(text: Bytes) -> Bytes {
     let mut out: Bytes = list.new()
     assert(hex.decode(mut out, text))

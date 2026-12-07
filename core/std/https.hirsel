@@ -481,13 +481,16 @@ pub opaque type RunCa {
 }
 
 /// Mints a P-256 CA key and its self-signed certificate, valid from
-/// not_before to not_after; each certificate it issues has the same validity.
+/// not_before to not_after, rounded down to whole seconds. Each certificate it
+/// issues has the same validity.
 pub fn run_ca(
     r: Random,
     common_name: String,
     not_before: time.Timestamp,
     not_after: time.Timestamp,
 ) -> Result[RunCa, x509_build.BuildError] {
+    let start = option.unwrap(time.from_unix(time.unix_secs(not_before), 0))
+    let end = option.unwrap(time.from_unix(time.unix_secs(not_after), 0))
     let mut public: Bytes = list.with_capacity(65)
     let key = match secret.sign_key(P256, r, "sign(p256)", mut public) {
         Ok(take k) => take k,
@@ -499,8 +502,8 @@ pub fn run_ca(
         common_name: string.from(common_name),
     )
     let mut der: Bytes = list.new()
-    x509_build.ca_p256(mut der, issuer, r, 1, not_before, not_after)?
-    Ok(RunCa(issuer: take issuer, der: take der, serial: 1, not_before, not_after))
+    x509_build.ca_p256(mut der, issuer, r, 1, start, end)?
+    Ok(RunCa(issuer: take issuer, der: take der, serial: 1, not_before: start, not_after: end))
 }
 
 /// The CA certificate in DER.

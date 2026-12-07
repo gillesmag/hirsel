@@ -747,7 +747,11 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
     completed_replies
 }
 
-pub type ServeError: send = Configuration | Capacity(Capacity) | Network(NetError)
+pub type ServeError: send =
+    Configuration
+    | TlsConfiguration(String)
+    | Capacity(Capacity)
+    | Network(NetError)
 
 /// Resolves the source to charge for each parsed head. An error is an HTTP status.
 pub type SourcePolicy: shareable + send {
@@ -1369,7 +1373,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
         TlsListeners(held, _, _) => {
             // A socket over a cap is closed with no response under TLS.
             if cfg.refuse_max != 0 {
-                return Error(Configuration)
+                return Error(TlsConfiguration(string.from("HTTPS requires refuse_max = 0")))
             }
             list.len(held)
         },

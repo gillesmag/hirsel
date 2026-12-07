@@ -1075,7 +1075,7 @@ fn leased_server(take job: LeasedServer) waits {
 }
 
 // HTTP-1 and HTTP-10: TLS ingress echoes four bytes. The connection's Lease owns an unshareable
-// sender that reports the CONNECT port 443. A nonzero refuse_max under TlsListeners is Configuration.
+// sender that reports the CONNECT port 443. TLS ingress names the required refusal setting.
 // test-native-only: host-capability: native TLS pins the same seeded CA as websocket_over_tls.
 // test-net: Connect 127.0.0.0/8 1-65535
 // test-net: Listen 127.0.0.0/8 1-65535
@@ -1128,8 +1128,6 @@ fn http_connect_tls_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     list.push(mut identities, https.Identity(names: take names, chain: take chain, key: take key))
     let refused_tls = https.share(option.unwrap(https.server(take identities)))
     let served = https.share(refused_tls)
-    let mut over_cap = test_config()
-    over_cap.refuse_max = 1
     let empty: router.Builder[()] = router.builder()
     let (closed, _) = result.unwrap(host.listen(n, net.localhost(0), 1))
     let mut unserved: List[Listener] = list.with_capacity(1)
@@ -1139,11 +1137,11 @@ fn http_connect_tls_lease(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         c,
         tasks,
         discard_diagnostics(),
-        take over_cap,
+        http.defaults(),
         result.unwrap(router.build(take empty)),
         (),
     ) {
-        Error(Configuration) => {},
+        Error(TlsConfiguration(message)) if message == "HTTPS requires refuse_max = 0" => {},
         _ => return false,
     }
     let (ports, seen): (Sender[u16], Receiver[u16]) = channel.new(1)
