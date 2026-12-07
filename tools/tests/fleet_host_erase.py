@@ -70,24 +70,27 @@ def exchange(ctl, stream, request, completion):
         pass
 
 
-def remove_wait_json(hirsel, state, env):
+def remove_wait_json(hirsel, state, env, wait, phases):
     state.mkdir(mode=0o700)
     place, generation = 71, 8
     command = [hirsel, "fleet", "remove", "--place", str(place), "--state", state,
-               "--wait=5s", "--json"]
+               wait, "--json"]
     with socket.socket(socket.AF_UNIX) as controller:
         controller.bind(str(state / "fleet.sock"))
         controller.listen()
         controller.settimeout(10)
         with subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True) as client:
-            for phase in [REMOVAL_PHASE["ReadyToErase"], REMOVAL_PHASE["Removed"]]:
+            for phase, until_ms, has_window in phases:
                 peer, _ = controller.accept()
                 with peer, peer.makefile("rb") as stream:
                     peer.settimeout(10)
                     assert event(stream) == struct.pack("<IQ", OPERATOR_ASK["RemovePlace"], place)
-                    peer.sendall(field(struct.pack(
-                        "<IQI", OPERATOR_ANSWER["RemovalRecorded"], generation, phase)))
+                    reply = struct.pack("<IQI", OPERATOR_ANSWER["RemovalRecorded"],
+                                        generation, REMOVAL_PHASE[phase])
+                    if until_ms is not None:
+                        reply += struct.pack("<Q", until_ms)
+                    peer.sendall(field(reply + struct.pack("<?", has_window)))
                 peer, _ = controller.accept()
                 with peer, peer.makefile("rb") as stream:
                     peer.settimeout(10)
@@ -96,9 +99,25 @@ def remove_wait_json(hirsel, state, env):
                     peer.sendall(field(struct.pack("<II", OPERATOR_ANSWER["PendingStream"], 0)))  # None
             output, error = client.communicate(timeout=10)
             assert client.returncode == 0, (output, error)
-    assert json.loads(output) == dict(place=place, generation=generation, phase="Removed",
-                                     state="Removed", outstanding_streams=[])
+    phase, until_ms, _ = phases[-1]
+    expected = dict(place=place, generation=generation, phase=phase, state=phase,
+                    outstanding_streams=[])
+    if until_ms is not None:
+        expected["until_ms"] = until_ms
+    response = json.loads(output)
+    assert response["command"] == "fleet remove" and response["contract"] == "wait", output
+    assert response["result"] == expected, output
 
+
+def removal_wait_law(hirsel, work, env):
+    prompt = ("Retained", 1700000000000, False)
+    window = ("Retained", 1700086400000, True)
+    removed = ("Removed", None, False)
+    remove_wait_json(hirsel, work / "prompt", env, "--wait=5s",
+                     [("ReadyToErase", None, False), prompt, removed])
+    remove_wait_json(hirsel, work / "window", env, "--wait=5s", [window])
+    remove_wait_json(hirsel, work / "erased", env, "--wait=erased",
+                     [window, ("Removed", None, True)])
 
 def erase_claim(designation=1, step=0, pinned_holder=None):
     # EraseClaim(designation, step, store=None, expect=None, expect_progress=None,
@@ -212,7 +231,7 @@ def main():
         fixture = work / "objects.json"
         fixture.write_text("{}")
         env = dict(os.environ, XDG_CONFIG_HOME=str(work / "config"), **scratch_xdg(work / "operator-cache", work / "operator"))
-        remove_wait_json(hirsel, work / "controller", env)
+        removal_wait_law(hirsel, work, env)
         eraser = hirsel.parent / "libexec/hirsel/store_erase"
         without_job = subprocess.run([eraser, erase_claim().hex()], env=env, timeout=10)
         assert without_job.returncode == 64, "the eraser accepted argv without a private job"
