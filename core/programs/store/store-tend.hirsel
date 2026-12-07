@@ -363,7 +363,7 @@ fn pin_cut(
         limit,
         generation,
         seq,
-        pinned: clone(db.holders),
+        pinned: pages.pin_holders(db.holders),
         slots: take slots,
         covered: queue_accounting(disk_state(db)).uncovered,
         changes: db.accounting.changes,
@@ -387,7 +387,7 @@ fn pinned_quantum(
         pages.set_next_node(mut flight.pinned, live_next)
     }
     let live_holders = replace(mut db.holders, replace(mut flight.pinned, pages.empty_holders()))
-    let done = plan_quantum(mut db, mut flight, take work, write_seal, units)
+    let done = plan_quantum(mut db, mut flight, live_holders, take work, write_seal, units)
     flight.pinned = replace(mut db.holders, take live_holders)
     let pinned_next = pages.holder_next_node(flight.pinned)
     if pages.holder_next_node(db.holders) < pinned_next {
@@ -400,6 +400,7 @@ fn pinned_quantum(
 fn plan_quantum(
     mut db: Db,
     mut flight: CutFlight,
+    live_holders: pages.HolderTable,
     take work: CutWork,
     write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
     units: u64,
@@ -730,9 +731,15 @@ fn plan_quantum(
             // (`install_tiered_holders`), so each keeps the bank its commits
             // patched. A bank of the pinned roots would miss their keys.
             let banks = if pager.tiered_cut_stage_empty(basis.staged) {
-                prepare_cut_banks(db, flight.delta, list.new(), flight.slots)?
+                prepare_cut_banks_for(db, live_holders, flight.delta, list.new(), flight.slots)?
             } else {
-                prepare_cut_banks(db, flight.delta, basis.staged.roots, flight.slots)?
+                prepare_cut_banks_for(
+                    db,
+                    live_holders,
+                    flight.delta,
+                    basis.staged.roots,
+                    flight.slots,
+                )?
             }
             let tail_bases = prepare_sealed_tail_bases(db, flight.delta, basis.staged, basis.heads)?
             // The records name exactly the frames reachable from the

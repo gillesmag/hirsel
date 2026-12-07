@@ -58,15 +58,27 @@ fn directory_build(
 // The installed registry and distinct bank vectors have already drawn their bytes.
 fn fund_directory(grant: u64, paid: u64) -> Result[(), Error] {
     let peak = directory_sum(directory_sum(grant, Some(grant))?, Some(head_directory.walk_bytes()))?
+    if paid >= peak {
+        return Ok(())
+    }
     failure_result_from_rep(types.capacity(bound bytes peak - paid {}))
 }
 
-fn directory_room(db: Db, requested: u64, private_bytes: u64) -> Result[(), Error] {
-    if requested <= order.max(db.directory_default, pages.directory_used(db.holders)) {
+fn directory_room_for(
+    default_bytes: u64,
+    holders: pages.HolderTable,
+    requested: u64,
+    private_bytes: u64,
+) -> Result[(), Error] {
+    if requested <= order.max(default_bytes, pages.directory_used(holders)) {
         return Ok(())
     }
-    let paid = directory_sum(pages.directory_allocated(db.holders), Some(private_bytes))?
+    let paid = directory_sum(pages.directory_allocated(holders), Some(private_bytes))?
     fund_directory(requested, paid)
+}
+
+fn directory_room(db: Db, requested: u64, private_bytes: u64) -> Result[(), Error] {
+    directory_room_for(db.directory_default, db.holders, requested, private_bytes)
 }
 
 // None keeps the head's bank: the commit added no key and removed none.
@@ -121,8 +133,27 @@ type CutBanks {
     banks: List[head_directory.Bank]
 }
 
+fn head_reserved_by_id(heads: List[pages.Head], id: u32) -> u64 {
+    for head in heads {
+        if head.id == id {
+            return head_directory.reserved(head.bank)
+        }
+    }
+    0u64
+}
+
 fn prepare_cut_banks(
     db: Db,
+    delta: HolderDelta,
+    sealed: List[pages.Roots],
+    slots: Option[pages.HeadSlots],
+) -> Result[CutBanks, Error] {
+    prepare_cut_banks_for(db, db.holders, delta, sealed, slots)
+}
+
+fn prepare_cut_banks_for(
+    db: Db,
+    live_table: pages.HolderTable,
     delta: HolderDelta,
     sealed: List[pages.Roots],
     slots: Option[pages.HeadSlots],
@@ -130,16 +161,6 @@ fn prepare_cut_banks(
     disk_allocation(
         scoped fn() -> Result[CutBanks, Error] {
             let input = cut_input(db, delta)
-            let capacity = match slots {
-                Some(reserved) => reserved.capacity,
-                None => list.capacity(input.heads)
-            }
-            let registry = directory_sum(0, pages.registry_increment(capacity))?
-            let private_registry = if capacity > list.capacity(input.heads) {
-                registry
-            } else {
-                0u64
-            }
             let (first, replacements) = if list.len(sealed) != 0 {
                 let heads = list.len(input.heads)
                 let n = match delta {
@@ -155,6 +176,20 @@ fn prepare_cut_banks(
                     AddHead(_, _, _) => (list.len(input.heads), 1u64),
                     _ => (0u64, 0u64)
                 }
+            }
+            if replacements == 0 {
+                return Ok(CutBanks(first: 0, first_bank: None, banks: list.new()))
+            }
+            let live_heads = pages.holder_heads(live_table)
+            let capacity = match slots {
+                Some(reserved) => reserved.capacity,
+                None => list.capacity(live_heads)
+            }
+            let registry = directory_sum(0, pages.registry_increment(capacity))?
+            let private_registry = if capacity > list.capacity(live_heads) {
+                registry
+            } else {
+                0u64
             }
             // On registry growth the old head slots plus these trailing handles fit in
             // one prospective registry. The reserved new slots occupy the other.
@@ -198,13 +233,13 @@ fn prepare_cut_banks(
                             list.push(mut out.banks, take bank)
                         }
                     } else {
-                        used = directory_sum(used, Some(head_directory.reserved(head.bank)))?
+                        used = directory_sum(used, Some(head_reserved_by_id(live_heads, head.id)))?
                     }
                     slot += 1
                     Ok(())
                 },
             )?
-            directory_room(db, used, paid)?
+            directory_room_for(db.directory_default, live_table, used, paid)?
             Ok(take prepared)
         },
     )

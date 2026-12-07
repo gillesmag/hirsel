@@ -27,6 +27,40 @@ pub fn empty_holders() -> HolderTable {
     )
 }
 
+// A cut's pinned holder records: every head's roots and metadata without
+// cloning live directory banks, whose release accounting belongs solely to the
+// live HolderTable.
+pub fn pin_holders(held: HolderTable) -> HolderTable {
+    let mut heads: List[Head] = list.with_capacity(list.len(held.heads))
+    for head in held.heads {
+        list.push(
+            mut heads,
+            Head(
+                bank: head_directory.empty(),
+                id: head.id,
+                name: clone(head.name),
+                parent: head.parent,
+                forked_at: head.forked_at,
+                roots: share_roots(head.roots),
+                head: head.head,
+                at: head.at,
+            ),
+        )
+    }
+    HolderTable(
+        heads: take heads,
+        bank_credits: 0,
+        allocated_banks: 0,
+        branch_names: clone(held.branch_names),
+        pins: clone(held.pins),
+        record_bytes: held.record_bytes,
+        next_pin: held.next_pin,
+        next_branch: held.next_branch,
+        next_node: held.next_node,
+        bases: clone(held.bases),
+    )
+}
+
 pub fn init_main(mut held: HolderTable) {
     list.push(mut held.heads, main_head(empty_roots(), 0, 0))
 }

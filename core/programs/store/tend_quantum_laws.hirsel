@@ -555,3 +555,101 @@ fn disk_test_scrub_owed(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     drop(take tour)
     close(take db)
 }
+
+/// bug: pin_cut cloned db.holders including each head's live hashbank, so commits
+/// running while a cut was in flight could not release replaced bank storage in
+/// install_bank and dropping flight.pinned leaked those bytes into allocated_banks
+/// until fund_directory underflowed `peak - paid`.
+/// oracle: commits interleaved with multi-quantum tend cuts keep directory_allocated
+/// equal to the live head bank plus registry overhead and never overflow fund_directory.
+@test
+fn disk_test_tend_cut_commits_preserve_directory_allocation(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let path = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.checkpoint_bytes = 32768
+    let mut db = open_funded(tasks, path, c, r, options)?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let limits = Limits(rows: 64, byte_limit: 262144, postings: 4096)
+    let mut next_key = 0u64
+    for round in 0u64 .. 16 {
+        // Grow past checkpoint_bytes (below TEND-6 high-water 2 * checkpoint_bytes)
+        // so the next tend quantum pins a multi-quantum cut.
+        while !cut_due(db) limit 64 {
+            let batch_end = next_key + 128
+            let seeded = run(
+                mut db,
+                None,
+                (copy_env(t), next_key, batch_end),
+                fn(mut tx: Tx, env: (Table[u64, u64], u64, u64)) -> Result[(), Error] {
+                    for k in env.1 .. env.2 {
+                        put(mut tx, env.0, k, k)?
+                    }
+                    Ok(())
+                },
+            )?
+            if let Committed(_) = seeded {} else {
+                fail("batch commit did not commit")
+            }
+            next_key = batch_end
+        }
+        let mut cut_pinned = false
+        let mut installed = false
+        let mut overlapped_commits = 0u64
+        for _ in 0u64 .. 256 {
+            let debt = match tend(mut db, limits) {
+                Ok(debt) => debt,
+                Error(take problem) => return Error(projector_refusal(take problem)),
+            }
+            match debt.did {
+                Cut(Pin) => {
+                    cut_pinned = true
+                },
+                Cut(Install) => {
+                    installed = true
+                    break
+                },
+                _ => {},
+            }
+            if cut_pinned && overlapped_commits < 6 {
+                // Commit new keys while the cut is in flight so install_bank patches
+                // the live head bank concurrently with flight.pinned.
+                let overlap_end = next_key + 64
+                let overlapped = run(
+                    mut db,
+                    None,
+                    (copy_env(t), next_key, overlap_end),
+                    fn(mut tx: Tx, env: (Table[u64, u64], u64, u64)) -> Result[(), Error] {
+                        for k in env.1 .. env.2 {
+                            put(mut tx, env.0, k, k)?
+                        }
+                        Ok(())
+                    },
+                )?
+                if let Committed(_) = overlapped {} else {
+                    fail("overlapping commit did not commit")
+                }
+                next_key = overlap_end
+                overlapped_commits += 1
+            }
+        }
+        if !cut_pinned {
+            fail("tend cut did not pin during round")
+        }
+        if !installed {
+            fail("tend cut did not install during round")
+        }
+        let expected = head_directory.allocated(pages.holder_heads(db.holders)[0u64].bank)
+            + option.unwrap(pages.registry_increment(list.capacity(pages.holder_heads(db.holders))))
+        if pages.directory_allocated(db.holders) != expected {
+            fail("directory_allocated drifted from live head bank after cut install")
+        }
+        let _ = round
+    }
+    close(take db)
+}
