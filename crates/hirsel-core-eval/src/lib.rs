@@ -56,6 +56,7 @@ mod port_slots;
 mod provide;
 mod pure;
 mod scram;
+mod secret_hse1;
 mod secret_kdf;
 mod secret_key;
 mod secret_redact;

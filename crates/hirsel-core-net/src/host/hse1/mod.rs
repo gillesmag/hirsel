@@ -2,10 +2,14 @@
 //! host code. The writer's commitment, the expected object and the recipient authority
 //! come from custody state outside the object.
 
-#![cfg(any(target_os = "linux", target_os = "macos"))]
-
 use crate::{SecretPolicy, key_wrap::KeyFailure};
 
+mod fields;
+// HPKE is EVP_HPKE's, which only the Linux and macOS builds of AWS-LC carry.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod hpke;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[path = "hpke_absent.rs"]
 mod hpke;
 mod open;
 mod seal;
@@ -13,6 +17,7 @@ mod seal;
 mod tests;
 mod wire;
 
+pub use fields::Fields;
 pub use hpke::Opener;
 pub use open::Opening;
 pub use seal::{Draws, Sealer};
@@ -52,6 +57,34 @@ pub struct ObjectBinding<'a> {
     pub purpose: Purpose,
     pub generation: u64,
     pub use_ceiling: &'a SecretPolicy,
+}
+
+impl ObjectBinding<'_> {
+    /// The length of this object's H, or `Invalid` for an identifier over 255 bytes or a
+    /// use ceiling that does not encode.
+    pub fn header_len(&self) -> Result<usize, KeyFailure> {
+        Ok(wire::header_prefix(self)?.len() + wire::HEADER_TAIL)
+    }
+
+    /// The length of H ‖ R ‖ MAC sealed to `recipients` recipients.
+    pub fn headers_len(&self, recipients: usize) -> Result<usize, KeyFailure> {
+        Ok(self.header_len()? + wire::recipient_bytes(recipients))
+    }
+
+    /// The plaintext length that `headers` states for this object, its H's last field.
+    /// Only headers an `Opening` accepted state it truly.
+    pub fn stated_len(&self, headers: &[u8]) -> Option<u64> {
+        let end = self.header_len().ok()?;
+        let field = headers.get(end.checked_sub(8)?..end)?;
+        Some(u64::from_be_bytes(field.try_into().ok()?))
+    }
+}
+
+/// The plaintext length of chunk `index` of an object of `len` bytes, or `None` when
+/// `len` is over the limit or the object has no chunk `index`.
+pub fn chunk_len(len: u64, index: u64) -> Option<usize> {
+    let plan = wire::ChunkPlan::new(usize::try_from(len).ok()?)?;
+    plan.chunk_len(usize::try_from(index).ok()?)
 }
 
 /// Public key material carries no authorization to receive an object.

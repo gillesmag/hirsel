@@ -1,0 +1,106 @@
+// HSE1 sealed objects (docs/spec/core-crypto.md "HSE1 sealed objects"): an object sealed
+// to ML-KEM-1024 recipients and opened one chunk at a time in the caller's buffer. The
+// host holds every key; the program holds headers, sealed chunks, public keys and the
+// chunks it opened.
+
+/// The header purpose: 5 for `Chunks`, 6 for `Checkpoint`.
+pub type Purpose = Chunks | Checkpoint
+
+/// The object an H names. Each identifier is at most 255 bytes.
+pub type Object {
+    deployment: Bytes,
+    tenant: Bytes,
+    namespace: Bytes,
+    object: Bytes,
+    purpose: Purpose,
+    generation: u64,
+}
+
+/// What a writer signs for an object: D, the recipient digest S(R ‖ MAC) and the root.
+pub type Commitment {
+    header: Inline[u8, 48],
+    recipients: Inline[u8, 48],
+    root: Inline[u8, 48],
+}
+
+/// An object opened for one recipient. It holds the payload key and one private chunk,
+/// and stands for at most one failed open.
+pub opaque resource type Opening
+
+/// Opens the object whose H ‖ R ‖ MAC is `headers` for the `store_restore` key `key`,
+/// under the commitment `c` the caller holds for it. This is the object's one use of
+/// `key`.
+pub fn open(
+    key: Secret,
+    o: Object,
+    epoch: u64,
+    c: Commitment,
+    headers: Bytes,
+) -> Result[Opening, KeyError] {
+    let mut fields = marshal(o, epoch, 144)
+    let _ = bytebuf.append_inline(mut fields, c.header, 0, 48)
+    let _ = bytebuf.append_inline(mut fields, c.recipients, 0, 48)
+    let _ = bytebuf.append_inline(mut fields, c.root, 0, 48)
+    open_object(key, fields, headers)
+}
+
+/// Opens sealed chunk `index` in place under its inclusion proof `proof`, 48 bytes a
+/// digest from the leaf's level up. On success `chunk` is the plaintext, 16 bytes
+/// shorter; a refusal leaves it as it was.
+pub fn open_chunk(
+    mut o: Opening,
+    index: u64,
+    proof: Bytes,
+    mut chunk: Bytes,
+) -> Result[(), KeyError] noalloc {
+    match open_chunk_into(mut o, index, proof, mut chunk) {
+        Ok(_) => Ok(()),
+        Error(e) => Error(e),
+    }
+}
+
+/// Appends the 1,568-byte ML-KEM-1024 public key of the `store_restore` key `key` to the
+/// spare of `public` and answers 1,568.
+pub fn recipient(key: Secret, mut public: Bytes) -> Result[u64, KeyError]
+
+// The host's operand for `o` at `epoch`: purpose, generation and epoch, then each
+// identifier as a u64 length and its bytes, with `extra` bytes of spare for the caller.
+fn marshal(o: Object, epoch: u64, extra: u64) -> Bytes {
+    let ids = list.len(o.deployment)
+        + list.len(o.tenant)
+        + list.len(o.namespace)
+        + list.len(o.object)
+    let mut out: Bytes = list.with_capacity(17 + 32 + ids + extra)
+    let purpose: u8 = match o.purpose {
+        Chunks => 5,
+        Checkpoint => 6,
+    }
+    list.push(mut out, purpose)
+    list.put_word_be(mut out, o.generation)
+    list.put_word_be(mut out, epoch)
+    put_vec(mut out, o.deployment)
+    put_vec(mut out, o.tenant)
+    put_vec(mut out, o.namespace)
+    put_vec(mut out, o.object)
+    out
+}
+
+fn put_vec(mut out: Bytes, b: Bytes) {
+    list.put_word_be(mut out, list.len(b))
+    list.append(mut out, b)
+}
+
+// The host operations behind `open` and `open_chunk`.
+// Hirsel gap: a host operation takes no record operand, so `open` marshals the Object, the
+// epoch and the Commitment into one Bytes for `open_object`.
+// Hirsel gap: a KeyError-family host result lowers its Ok word into the case field, which a
+// unit Ok may not hold, so `open_chunk_into` answers the plaintext length and `open_chunk`
+// drops it.
+fn open_object(key: Secret, fields: Bytes, headers: Bytes) -> Result[Opening, KeyError]
+
+fn open_chunk_into(
+    mut o: Opening,
+    index: u64,
+    proof: Bytes,
+    mut chunk: Bytes,
+) -> Result[u64, KeyError] noalloc

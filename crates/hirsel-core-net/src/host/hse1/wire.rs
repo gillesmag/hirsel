@@ -18,7 +18,7 @@ const MAX_PAYLOAD: usize = CHUNK * 1024;
 const MAX_POLICY: usize = 4096;
 const MAX_HEADER: usize = 8192;
 const MAX_ID: usize = 255;
-const HEADER_TAIL: usize = 32 + 4 + 8;
+pub(super) const HEADER_TAIL: usize = 32 + 4 + 8;
 const RECIPIENT_LEN: usize = 48 + 4 + ENC_LEN + 4 + WRAP_LEN;
 const WRAP_LABEL: &[u8; 21] = b"hirsel sealed wrap v1";
 

@@ -1,3 +1,4 @@
+// test-vectors
 // HSE1 sealed objects (docs/spec/core-crypto.md) and the `store_restore` use (TLS-5).
 
 /// `n` bytes `00 01 02 …`, the FIPS 203 seed `d ‖ z` of the 9310 fixture's recipient at 64.
@@ -76,5 +77,290 @@ fn unwrap_checks_the_seed_length() -> bool {
     match secret.unwrap(kek, seed_blob, "store_restore") {
         Ok(_) => true,
         _ => false
+    }
+}
+
+/// `n` bytes `start, start + 1, …`, each mod 256.
+fn counting_from(start: u64, n: u64) -> Bytes {
+    let mut out: Bytes = list.with_capacity(n)
+    for i in start .. start + n {
+        let b: u8 = int.truncate(i)
+        list.push(mut out, b)
+    }
+    out
+}
+
+fn seed_key(start: u64, uses: String) -> Secret {
+    let raw = counting_from(start, 64)
+    result.unwrap(secret.seal(take raw, uses))
+}
+
+fn digest(b: Bytes) -> Inline[u8, 48] {
+    let mut d: Inline[u8, 48] = [0; 48]
+    for i in 0u64 .. 48 {
+        d[i] = b[i]
+    }
+    d
+}
+
+/// A writable copy of `b`.
+fn fresh(b: Bytes) -> Bytes {
+    let mut out: Bytes = list.with_capacity(list.len(b))
+    list.append(mut out, b)
+    out
+}
+
+/// The 9310 fixture's object: purpose 5, generation 9, sealed at epoch 13.
+fn object() -> hse1.Object {
+    hse1.Object(
+        deployment: b"fixture-deployment",
+        tenant: b"tenant",
+        namespace: b"store",
+        object: b"chunks",
+        purpose: Chunks,
+        generation: 9,
+    )
+}
+
+fn commitment(recipients: Bytes, root: Bytes) -> hse1.Commitment {
+    hse1.Commitment(
+        header: digest(fixture_header()),
+        recipients: digest(recipients),
+        root: digest(root),
+    )
+}
+
+fn opened(k: Secret, c: hse1.Commitment, headers: Bytes) -> Result[hse1.Opening, KeyError] {
+    hse1.open(k, object(), 13, c, headers)
+}
+
+/// The fixture opened for the seed at `start` under its own commitment.
+fn opening(start: u64) -> hse1.Opening {
+    let c = commitment(fixture_recipients(), fixture_root())
+    result.unwrap(opened(seed_key(start, "store_restore"), c, fixture_headers()))
+}
+
+/// Whether `chunk` is bytes `at .. at + len` of the fixture's plaintext, byte `i` being
+/// `i mod 251`.
+fn plaintext(chunk: Bytes, at: u64, len: u64) -> bool {
+    let mut ok = list.len(chunk) == len
+    for i in 0u64 .. len {
+        let want: u8 = int.truncate((at + i) % 251)
+        ok = ok && chunk[i] == want
+    }
+    ok
+}
+
+/// Whether sealed chunk `index` opens in place under `proof` to its plaintext.
+fn opens(mut o: hse1.Opening, index: u64, proof: Bytes, sealed: Bytes) -> bool {
+    let mut chunk = fresh(sealed)
+    let at = index * 65536
+    let len = list.len(sealed) - 16
+    match hse1.open_chunk(mut o, index, proof, mut chunk) {
+        Ok(()) => plaintext(chunk, at, len),
+        _ => false,
+    }
+}
+
+/// The refusal of chunk `index` under `proof` as its `KeyError` case plus one, or 9 if it
+/// changed the chunk.
+fn refusal(mut o: hse1.Opening, index: u64, proof: Bytes, sealed: Bytes) -> u64 {
+    let mut chunk = fresh(sealed)
+    let code: u64 = match hse1.open_chunk(mut o, index, proof, mut chunk) {
+        Ok(()) => 0,
+        Error(Denied) => 1,
+        Error(Invalid) => 2,
+        Error(Tampered) => 3,
+        Error(Capacity(_)) => 4,
+    }
+    if chunk == sealed {
+        code
+    } else {
+        9
+    }
+}
+
+fn open_refusal(r: Result[hse1.Opening, KeyError]) -> u64 {
+    match r {
+        Ok(_) => 0,
+        Error(Denied) => 1,
+        Error(Invalid) => 2,
+        Error(Tampered) => 3,
+        Error(Capacity(_)) => 4,
+    }
+}
+
+// E4 (docs/spec/core-crypto.md "HSE1 laws"): each chunk of the oracle's object of
+// 2 × 65,536 + 1 bytes opens alone under its own proof, in any order, to bytes
+// `i mod 251` of the plaintext; for both recipients.
+// expect: run e4_chunks_open_in_any_order() = true
+fn e4_chunks_open_in_any_order() -> bool {
+    let mut a = opening(0)
+    let mut b = opening(64)
+    opens(mut a, 2, fixture_proof2(), fixture_chunk2())
+        && opens(mut a, 0, fixture_proof0(), fixture_chunk0())
+        && opens(mut a, 1, fixture_proof1(), fixture_chunk1())
+        && opens(mut b, 1, fixture_proof1(), fixture_chunk1())
+        && opens(mut b, 2, fixture_proof2(), fixture_chunk2())
+}
+
+// E2: chunk 1 of an object B sealed under the same draws carries a valid tag under the
+// same key and header, but its leaf is not under A's root, so it is Denied before any
+// decryption, and leaves the opening as it was: A's chunk 1 still opens.
+// expect: run e2_a_chunk_of_another_object_is_denied() = true
+fn e2_a_chunk_of_another_object_is_denied() -> bool {
+    let mut a = opening(0)
+    refusal(mut a, 1, fixture_proof1(), fixture_b1()) == 1
+        && opens(mut a, 1, fixture_proof1(), fixture_chunk1())
+}
+
+// E3: under a root committing to chunk 1 with bit 0 of byte 0 flipped, the flipped chunk
+// passes its proof and fails its tag: Tampered, and every later chunk of that opening is
+// Tampered, though chunk 0 is intact under that root.
+// expect: run e3_a_failed_tag_ends_the_opening() = true
+fn e3_a_failed_tag_ends_the_opening() -> bool {
+    let mut flipped = fresh(fixture_chunk1())
+    flipped[0] = flipped[0] ^ 1
+    let c = commitment(fixture_recipients(), fixture_flipped_root())
+    let mut o = result.unwrap(opened(seed_key(0, "store_restore"), c, fixture_headers()))
+    refusal(mut o, 1, fixture_proof1(), flipped) == 3
+        && refusal(mut o, 0, fixture_flipped_proof0(), fixture_chunk0()) == 3
+}
+
+// E3: headers whose MAC is good but whose entry for the seed-0 key wraps the data key to
+// the seed-64 key: the seed-0 key fails its unwrap, Tampered; the seed-64 key opens.
+// expect: run e3_a_wrong_wrap_is_tampered() = true
+fn e3_a_wrong_wrap_is_tampered() -> bool {
+    let c = commitment(fixture_wrong_recipients(), fixture_root())
+    let wrong = open_refusal(opened(seed_key(0, "store_restore"), c, fixture_wrong_headers()))
+    let mut o = result.unwrap(opened(seed_key(64, "store_restore"), c, fixture_wrong_headers()))
+    wrong == 3 && opens(mut o, 2, fixture_proof2(), fixture_chunk2())
+}
+
+// H's digest is committed: one changed byte of H is Denied, as are headers under another
+// epoch or generation, before any key is read.
+// expect: run open_denies_headers_off_the_commitment() = true
+fn open_denies_headers_off_the_commitment() -> bool {
+    let c = commitment(fixture_recipients(), fixture_root())
+    let mut changed = fresh(fixture_headers())
+    changed[40] = changed[40] ^ 1
+    let other = hse1.Object(
+        deployment: b"fixture-deployment",
+        tenant: b"tenant",
+        namespace: b"store",
+        object: b"chunks",
+        purpose: Chunks,
+        generation: 10,
+    )
+    open_refusal(opened(seed_key(0, "store_restore"), c, changed)) == 1
+        && open_refusal(hse1.open(seed_key(0, "store_restore"), object(), 14, c, fixture_headers()))
+            == 1
+        && open_refusal(hse1.open(seed_key(0, "store_restore"), other, 13, c, fixture_headers()))
+            == 1
+}
+
+// TLS-5: only a `store_restore` key opens or names a recipient. A `kdf` key of the same 64
+// bytes is Denied by both, whatever the headers.
+// expect: run open_denies_a_key_without_store_restore() = true
+fn open_denies_a_key_without_store_restore() -> bool {
+    let c = commitment(fixture_recipients(), fixture_root())
+    let mut public: Bytes = list.with_capacity(1568)
+    let named = match hse1.recipient(seed_key(0, "kdf"), mut public) {
+        Error(Denied) => list.len(public) == 0,
+        _ => false,
+    }
+    open_refusal(opened(seed_key(0, "kdf"), c, fixture_headers())) == 1 && named
+}
+
+// A chunk's index and proof are checked before its length, and its length before its tag:
+// an index past the object or a proof that is not whole 48-byte digests is Invalid, a
+// chunk of the wrong length is Denied, and none of these ends the opening.
+// expect: run open_chunk_checks_its_operands_first() = true
+fn open_chunk_checks_its_operands_first() -> bool {
+    let mut o = opening(0)
+    let mut short = fresh(fixture_proof0())
+    let _ = list.pop(mut short)
+    let mut cut = fresh(fixture_chunk0())
+    let _ = list.pop(mut cut)
+    refusal(mut o, 3, fixture_proof2(), fixture_chunk2()) == 2
+        && refusal(mut o, 0, short, fixture_chunk0()) == 2
+        && refusal(mut o, 0, fixture_proof0(), cut) == 1
+        && refusal(mut o, 2, fixture_proof2(), fixture_chunk1()) == 1
+        && opens(mut o, 0, fixture_proof0(), fixture_chunk0())
+}
+
+/// FIPS 180-4 SHA-384 of `m`, by hand from the SHA-512 compression and the §5.3.4
+/// initial hash value.
+fn sha384(m: Bytes) -> Bytes {
+    let len = list.len(m)
+    let total = (len + 17 + 127) / 128 * 128
+    let mut b: Bytes = list.with_capacity(total)
+    list.append(mut b, m)
+    list.push(mut b, 0x80)
+    while list.len(b) < total - 16 {
+        list.push(mut b, 0)
+    }
+    list.put_word_be(mut b, 0u64)
+    list.put_word_be(mut b, len * 8)
+    let mut h = [
+        0xcbbb9d5dc1059ed8u64,
+        0x629a292a367cd507u64,
+        0x9159015a3070dd17u64,
+        0x152fecd8f70e5939u64,
+        0x67332667ffc00b31u64,
+        0x8eb44a8768581511u64,
+        0xdb0c2e0d64f98fa7u64,
+        0x47b5481dbefa4fa4u64,
+    ]
+    sha512.blocks(mut h, b, 0, total / 128)
+    let mut out: Bytes = list.with_capacity(48)
+    for i in 0u64 .. 6 {
+        list.put_word_be(mut out, h[i])
+    }
+    out
+}
+
+// A recipient's id is S("hirsel recipient v1" ‖ 0x02 ‖ u32(1568) ‖ public). The public
+// key `recipient` appends after a prefix has the oracle's id for the seed-0 key, and a
+// spare of 1,567 bytes is Capacity for 1,568 with nothing appended.
+// expect: run recipient_is_the_oracle_key() = true
+fn recipient_is_the_oracle_key() -> bool {
+    let k = seed_key(0, "store_restore")
+    let mut public: Bytes = list.with_capacity(24 + 1568)
+    list.append(mut public, b"hirsel recipient v1\x02\x00\x00\x06\x20")
+    let mut small: Bytes = list.with_capacity(1567)
+    let short = match hse1.recipient(k, mut small) {
+        Error(Capacity(c)) => c.requested == 1568 && c.available == 1567 && list.len(small) == 0,
+        _ => false,
+    }
+    match hse1.recipient(k, mut public) {
+        Ok(1568) => short && list.len(public) == 1592 && sha384(public) == fixture_seed0_id(),
+        _ => false,
+    }
+}
+
+// An Opening is charged 66,048 bytes, its private chunk and its state, and its drop
+// refunds them: under 70,000 bytes it is Capacity for 66,048 while another is held, and
+// opens again once that one is dropped.
+// expect: run an_opening_charges_and_refunds_66048() = true
+fn an_opening_charges_and_refunds_66048() -> bool {
+    let k = seed_key(0, "store_restore")
+    let c = commitment(fixture_recipients(), fixture_root())
+    let headers = fixture_headers()
+    let charged = bound bytes 70000 {
+        refused_while_held(k, c, headers) && result.is_ok(opened(k, c, headers))
+    }
+    match charged {
+        Ok(true) => true,
+        _ => false,
+    }
+}
+
+/// Whether a second opening is Capacity for 66,048 while the first is held.
+fn refused_while_held(k: Secret, c: hse1.Commitment, headers: Bytes) -> bool {
+    let first = opened(k, c, headers)
+    match opened(k, c, headers) {
+        Error(Capacity(cap)) => result.is_ok(first) && cap.requested == 66048,
+        _ => false,
     }
 }

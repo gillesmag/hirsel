@@ -129,6 +129,9 @@ impl Machine<'_> {
             | HostOp::SecretRedactorAdd
             | HostOp::SecretRedact
             | HostOp::SecretRedactFinish => return self.secret_redact(t, op, a),
+            HostOp::Hse1Recipient | HostOp::Hse1Open | HostOp::Hse1OpenChunk => {
+                return self.hse1(t, op, a);
+            }
             HostOp::EnvGet | HostOp::EnvLen | HostOp::EnvName | HostOp::EnvNarrow => {
                 return Ok(self.env(t, op, a));
             }
@@ -278,6 +281,9 @@ impl Machine<'_> {
             | HostOp::SecretRedactorAdd
             | HostOp::SecretRedact
             | HostOp::SecretRedactFinish
+            | HostOp::Hse1Recipient
+            | HostOp::Hse1Open
+            | HostOp::Hse1OpenChunk
             | HostOp::EnvGet
             | HostOp::EnvLen
             | HostOp::EnvName
@@ -972,25 +978,5 @@ impl Machine<'_> {
                 ok(0, 0)
             }
         })
-    }
-}
-
-impl World {
-    fn new_file(&mut self, key: DirKey) -> Arc<Mutex<ModelFile>> {
-        let file = Arc::new(Mutex::new(ModelFile {
-            // File and directory inodes have separate ranges.
-            inode: self.files.len() as u64 | (1 << 63),
-            modified_ns: self.clock.min(i64::MAX as u64),
-            ..ModelFile::default()
-        }));
-        self.nodes.insert(key, Node::File(Arc::clone(&file)));
-        file
-    }
-
-    pub(super) fn new_dir(&mut self, key: DirKey) -> u64 {
-        let dir = DIR_BASE + self.directories;
-        self.directories += 1;
-        self.nodes.insert(key, Node::Dir(dir));
-        dir
     }
 }

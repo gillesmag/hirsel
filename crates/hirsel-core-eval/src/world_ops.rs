@@ -583,7 +583,13 @@ impl Machine<'_> {
                     self.host.world.listings[(h & !LISTING_HANDLE) as usize] = None;
                     return false;
                 }
-                if (secret_redact::REDACTOR_BASE..PORT_HANDLE).contains(&h) {
+                if (secret_hse1::HSE1_BASE..PORT_HANDLE).contains(&h) {
+                    let opening = self.host.world.openings.remove(&h).unwrap();
+                    let (payer, charge) = opening.charge;
+                    self.refund(payer, charge);
+                    return false;
+                }
+                if (secret_redact::REDACTOR_BASE..secret_hse1::HSE1_BASE).contains(&h) {
                     let redactor = self.host.world.redactors.remove(&h).unwrap();
                     for (payer, charge) in redactor.charges {
                         self.refund(payer, charge);

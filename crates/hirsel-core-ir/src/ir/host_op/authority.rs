@@ -142,6 +142,9 @@ impl HostOp {
             | Self::SecretDeriveHmac
             | Self::SecretTicketSeal
             | Self::SecretTicketOpen
+            | Self::Hse1Recipient
+            | Self::Hse1Open
+            | Self::Hse1OpenChunk
             | Self::SecretWrap
             | Self::SecretPublicKey
             | Self::SecretSignKeyFromSeed

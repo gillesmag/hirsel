@@ -70,6 +70,7 @@ pub(super) struct World {
     pub(super) next_scram: u64,
     pub(super) scrams: BTreeMap<u64, (Zeroizing<[u8; 32]>, Limit)>,
     pub(super) redactors: BTreeMap<u64, secret_redact::EvalRedactor>,
+    pub(super) openings: BTreeMap<u64, secret_hse1::EvalOpening>,
     /// `provide` cells: cell `i`'s capability and its hand or trigger are both
     /// `CELL_BASE + i` (native hirsel-core-rt `provide`).
     pub(super) cells: Vec<VirtualCell>,
@@ -334,6 +335,24 @@ pub(super) fn random_seed(m: &Module, f: FuncId) -> u64 {
 }
 
 impl World {
+    pub(super) fn new_file(&mut self, key: DirKey) -> Arc<Mutex<ModelFile>> {
+        let file = Arc::new(Mutex::new(ModelFile {
+            // File and directory inodes have separate ranges.
+            inode: self.files.len() as u64 | (1 << 63),
+            modified_ns: self.clock.min(i64::MAX as u64),
+            ..ModelFile::default()
+        }));
+        self.nodes.insert(key, Node::File(Arc::clone(&file)));
+        file
+    }
+
+    pub(super) fn new_dir(&mut self, key: DirKey) -> u64 {
+        let dir = DIR_BASE + self.directories;
+        self.directories += 1;
+        self.nodes.insert(key, Node::Dir(dir));
+        dir
+    }
+
     pub(super) fn dir_key(&self, mut dir: u64, path: &[u8]) -> Result<DirKey, (u64, u64)> {
         dir &= !DIR_READ_ONLY;
         let parts = path.split(|&b| b == b'/');

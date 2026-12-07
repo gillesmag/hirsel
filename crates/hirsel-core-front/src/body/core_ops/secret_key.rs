@@ -59,7 +59,11 @@ impl Cx<'_, '_, '_> {
             HostOp::SecretTicketSeal => {
                 operands.extend([self.runtime_key(vals[1]?, n), vals[2]?, vals[3]?, vals[4]?])
             }
-            HostOp::SecretTicketOpen => operands.extend([vals[1]?, vals[2]?, vals[3]?]),
+            HostOp::SecretTicketOpen | HostOp::Hse1OpenChunk => {
+                operands.extend([vals[1]?, vals[2]?, vals[3]?])
+            }
+            HostOp::Hse1Recipient => operands.push(vals[1]?),
+            HostOp::Hse1Open => operands.extend([vals[1]?, vals[2]?]),
             HostOp::SecretWrap => operands.extend([self.runtime_key(vals[1]?, n), vals[2]?]),
             HostOp::SecretUnwrap | HostOp::SecretRedact => operands.extend([vals[1]?, vals[2]?]),
             HostOp::SecretRedactor => {}

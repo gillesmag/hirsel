@@ -35,6 +35,9 @@ impl HostOp {
                     | HostOp::SecretTicketKey
                     | HostOp::SecretTicketSeal
                     | HostOp::SecretTicketOpen
+                    | HostOp::Hse1Recipient
+                    | HostOp::Hse1Open
+                    | HostOp::Hse1OpenChunk
                     | HostOp::SecretWrap
                     | HostOp::SecretUnwrap
                     | HostOp::SecretSign

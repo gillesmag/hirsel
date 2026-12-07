@@ -38,6 +38,7 @@ mod functions {
     pub(super) use hirsel_rt_host::resolve::*;
     pub(super) use hirsel_rt_host::runner_bindings::*;
     pub(super) use hirsel_rt_host::scram::*;
+    pub(super) use hirsel_rt_host::secret::hse1::*;
     pub(super) use hirsel_rt_host::secret::kdf::*;
     pub(super) use hirsel_rt_host::secret::key::*;
     pub(super) use hirsel_rt_host::secret::key_share::*;

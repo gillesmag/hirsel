@@ -77,12 +77,39 @@ impl Opening {
         chunk: &[u8],
         out: &mut [u8],
     ) -> Result<usize, KeyFailure> {
+        let len = self.open_work(index, proof, chunk, out.len())?;
+        out[..len].copy_from_slice(&self.work);
+        Ok(len)
+    }
+
+    /// `chunk` for a caller whose sealed chunk and plaintext share one buffer: the
+    /// plaintext replaces the front of `chunk` only after the tag verifies, so a refusal
+    /// leaves `chunk` as it was.
+    pub fn chunk_in_place(
+        &mut self,
+        index: u64,
+        proof: &[Digest],
+        chunk: &mut [u8],
+    ) -> Result<usize, KeyFailure> {
+        let len = self.open_work(index, proof, chunk, chunk.len())?;
+        chunk[..len].copy_from_slice(&self.work);
+        Ok(len)
+    }
+
+    /// Verify chunk `index` and open it into the work chunk for a sink of `room` bytes.
+    fn open_work(
+        &mut self,
+        index: u64,
+        proof: &[Digest],
+        chunk: &[u8],
+        room: usize,
+    ) -> Result<usize, KeyFailure> {
         if self.tampered {
             return Err(KeyFailure::Tampered);
         }
         let index = usize::try_from(index).map_err(|_| KeyFailure::Invalid)?;
         let len = self.plan.chunk_len(index).ok_or(KeyFailure::Invalid)?;
-        if out.len() < len {
+        if room < len {
             return Err(KeyFailure::Invalid);
         }
         if chunk.len() != len + TAG_LEN {
@@ -110,7 +137,6 @@ impl Opening {
             self.work.zeroize();
             return Err(KeyFailure::Tampered);
         }
-        out[..len].copy_from_slice(&self.work);
         Ok(len)
     }
 }

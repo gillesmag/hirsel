@@ -64,8 +64,9 @@ impl Role {
             return Some(Role::Media);
         }
         if path.package_is("core", "1")
-            && path.0.modules == ["secret"]
-            && matches!(path.0.name.as_str(), "Scram" | "Redactor")
+            && (path.0.modules == ["secret"]
+                && matches!(path.0.name.as_str(), "Scram" | "Redactor")
+                || path.0.modules == ["hse1"] && path.0.name == "Opening")
         {
             return Some(Role::HostFile);
         }

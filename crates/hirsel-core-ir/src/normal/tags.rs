@@ -744,6 +744,9 @@ tags!(HostOp {
     242 => CompilerCheckLibraryInput,
     243 => NetPermitsConnect,
     244 => ClockIdleArmed,
+    245 => Hse1Recipient,
+    246 => Hse1Open,
+    247 => Hse1OpenChunk,
 });
 
 tags!(RaiseCause {

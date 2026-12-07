@@ -36,6 +36,13 @@ pub enum Delivery {
         // 1 for short input or 2 for a tag mismatch.
         tampered: Option<u32>,
     },
+    /// A public answer: `value` with `bytes` of payload, or one of `refusals` as
+    /// (tag, code) with neither.
+    Public {
+        value: u64,
+        bytes: usize,
+        refusals: &'static [(u8, u64)],
+    },
 }
 
 pub(crate) struct Capture<'a> {
@@ -167,6 +174,12 @@ pub unsafe fn valid(request: &Request, answer: &Out, event: u64) -> bool {
             },
             Status::Error { .. },
         ) => answer.value == 0 && error == (4, u64::from(reason)) && answer.payload.is_empty(),
+        (Delivery::Public { value, bytes, .. }, Status::Ok) => {
+            answer.value == value && answer.payload.len() == bytes
+        }
+        (Delivery::Public { refusals, .. }, Status::Error { .. }) => {
+            answer.value == 0 && refusals.contains(&error) && answer.payload.is_empty()
+        }
         _ => false,
     }
 }

@@ -22,6 +22,9 @@ impl HostOp {
                 | Self::SecretRedactorAdd
                 | Self::SecretRedact
                 | Self::SecretRedactFinish
+                | Self::Hse1Recipient
+                | Self::Hse1Open
+                | Self::Hse1OpenChunk
         )
     }
 

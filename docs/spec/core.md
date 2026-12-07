@@ -55,6 +55,7 @@ fn unknown() -> u64 { missing() }                       // refused: LANG-7, miss
 | `foreign` | [foreign](../../core/core/foreign.hirsel) (raw handle type `Ptr`) | FFI-4 to FFI-7 |
 | `exec` | [exec](../../core/core/exec.hirsel) | EXEC-2 to EXEC-8 |
 | `cred` | [cred](../../core/core/cred.hirsel) | TLS-7 |
+| `hse1` | [hse1](../../core/core/hse1.hirsel) | TLS-5; [HSE1 sealed objects](core-crypto.md#hse1-sealed-objects) |
 | `args`, `env`, `host`, `stdin`, `stdout`, `stderr` | [args](../../core/core/args.hirsel), [env](../../core/core/env.hirsel), [host](../../core/core/host.hirsel), [stdin](../../core/core/stdin.hirsel), [stdout](../../core/core/stdout.hirsel), [stderr](../../core/core/stderr.hirsel) | PROG-3, CAP-5, CAP-7 |
 
 A library module may extend a core module by name (LANG-7).

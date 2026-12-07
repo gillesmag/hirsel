@@ -23,6 +23,7 @@ use hirsel_rt_kernel::{
 pub mod agreement;
 #[cfg(feature = "record")]
 pub mod capture;
+pub mod hse1;
 pub mod import;
 mod import_state;
 pub mod kdf;
