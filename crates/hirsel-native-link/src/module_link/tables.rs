@@ -380,3 +380,76 @@ impl Placement {
         }
     }
 }
+
+pub(super) fn expected_arch(arch: Arch) -> object::Architecture {
+    match arch {
+        Arch::X86_64 => object::Architecture::X86_64,
+        Arch::Aarch64 => object::Architecture::Aarch64,
+    }
+}
+
+pub(super) fn check_member_target(
+    member: &MemberHeader,
+    target: hirsel_core_layout::Target,
+    expected: object::Architecture,
+) -> Result<(), String> {
+    if member.format != target.object_format() {
+        return refuse(format_args!(
+            "a {:?} object for {}",
+            member.format,
+            target.triple()
+        ));
+    }
+    if member.arch != expected {
+        return refuse(format_args!(
+            "a {:?} object for {}",
+            member.arch,
+            target.triple()
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn parse_headers_streaming<B, F>(
+    member_count: usize,
+    target: hirsel_core_layout::Target,
+    expected: object::Architecture,
+    load_member: &F,
+) -> Result<Vec<MemberHeader>, String>
+where
+    B: AsRef<[u8]>,
+    F: Fn(usize) -> Result<B, String> + Sync,
+{
+    if member_count <= 1 || hirsel_guard::jobs() <= 1 {
+        let mut headers = Vec::with_capacity(member_count);
+        for i in 0..member_count {
+            let raw = load_member(i)?;
+            let parsed = MemberHeader::parse(raw.as_ref())?;
+            drop(raw);
+            check_member_target(&parsed, target, expected)?;
+            headers.push(parsed);
+        }
+        return Ok(headers);
+    }
+    let chunk_size = chunk_size_for(member_count, 8);
+    let ranges: Vec<std::ops::Range<usize>> = (0..member_count)
+        .step_by(chunk_size)
+        .map(|start| start..(start + chunk_size).min(member_count))
+        .collect();
+    let chunks = parallel_in_order(ranges, |range| {
+        let mut out = Vec::with_capacity(range.len());
+        for i in range {
+            let raw = load_member(i)?;
+            let parsed = MemberHeader::parse(raw.as_ref())?;
+            drop(raw);
+            check_member_target(&parsed, target, expected)?;
+            out.push(parsed);
+        }
+        Ok(out)
+    })?;
+    let mut headers = Vec::with_capacity(member_count);
+    for chunk in chunks {
+        headers.extend(chunk);
+    }
+    Ok(headers)
+}

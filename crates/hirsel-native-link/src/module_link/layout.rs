@@ -34,6 +34,19 @@ impl Text {
         };
         bytes
     }
+
+    pub(super) fn into_vec(self) -> Vec<u8> {
+        match self.0 {
+            TextStorage::Owned(bytes) => bytes,
+            TextStorage::Shared { base, patches } => {
+                let mut bytes = Arc::try_unwrap(base).unwrap_or_else(|arc| (*arc).clone());
+                for (start, patch) in patches {
+                    bytes[start..start + patch.len()].copy_from_slice(&patch);
+                }
+                bytes
+            }
+        }
+    }
 }
 
 impl hirsel_mod::TextBand for Text {
@@ -96,9 +109,9 @@ pub(super) struct EditDirty {
 /// original section bytes and keep the range directory's keys valid.
 #[derive(Default)]
 pub struct Layout {
-    members: Vec<Arc<LinkMember>>,
+    pub(super) members: Vec<Arc<LinkMember>>,
     ranges: FxHashMap<(usize, usize), (Band, Range<usize>)>,
-    linked: Option<Linked>,
+    pub(super) linked: Option<Linked>,
     /// Why the link that made this layout could not edit the one before it.
     pub(super) refused: Option<&'static str>,
     /// The [`hirsel_mod::WriteState::id`] of the last written module matching this layout.
@@ -107,13 +120,36 @@ pub struct Layout {
     pub(super) prev_dirty: Option<EditDirty>,
     /// Dirty description for the most recent link, consumed by the incremental writer.
     pub(super) last_dirty: Option<hirsel_mod::Dirty>,
+    /// Kept sections whose Pass-2 bytes and fixups were reused from the prior link.
+    pub(super) reused_sections: usize,
+    /// Kept sections relocated by Pass 2 in the last full link.
+    pub(super) relocated_sections: usize,
 }
 
 impl Layout {
-    pub(super) fn new(
+    pub(super) fn from_sections(
         members: &[Arc<LinkMember>],
-        ranges: FxHashMap<(usize, usize), (Band, Range<usize>)>,
+        kept_sections: &[KeptSectionSpec],
+        deduped_sections: Vec<(Part, Range<usize>)>,
     ) -> Self {
+        let mut ranges =
+            FxHashMap::with_capacity_and_hasher(kept_sections.len(), Default::default());
+        for spec in kept_sections {
+            let member = &members[spec.part.0];
+            let section = member.header.section_at(spec.part.1);
+            ranges.insert(
+                (Arc::as_ptr(member) as usize, section.index as usize),
+                (spec.band, spec.buf_start..spec.buf_start + spec.len),
+            );
+        }
+        for (part, range) in deduped_sections {
+            let member = &members[part.0];
+            let section = member.header.section_at(part.1);
+            ranges.insert(
+                (Arc::as_ptr(member) as usize, section.index as usize),
+                (Band::Data, range),
+            );
+        }
         Self {
             members: members.to_vec(),
             ranges,
@@ -122,6 +158,8 @@ impl Layout {
             write_id: 0,
             prev_dirty: None,
             last_dirty: None,
+            reused_sections: 0,
+            relocated_sections: 0,
         }
     }
 
@@ -129,6 +167,16 @@ impl Layout {
     /// an edit of the retained image.
     pub fn refusal(&self) -> Option<&'static str> {
         self.refused
+    }
+
+    /// Number of kept sections reused from the prior link during the last full link.
+    pub fn reused_sections(&self) -> usize {
+        self.reused_sections
+    }
+
+    /// Number of kept sections relocated by Pass 2 during the last full link.
+    pub fn relocated_sections(&self) -> usize {
+        self.relocated_sections
     }
 
     /// The sections and ranges that may differ from the last written module, when
@@ -160,6 +208,8 @@ impl Layout {
                 .push(fixup.site as usize / hirsel_mod::BLOCK);
         }
         self.refused = None;
+        self.reused_sections = 0;
+        self.relocated_sections = 0;
         let mut text = edit_dirty.text.clone();
         let mut data = edit_dirty.data.clone();
         let mut tf_parts = edit_dirty.text_fixups_parts.clone();
@@ -195,17 +245,18 @@ impl Layout {
 #[derive(Default)]
 pub(super) struct Names {
     /// The definition every global name resolved to.
-    pub(super) defined: FxHashMap<Box<[u8]>, (usize, usize)>,
+    pub(super) defined: FxHashMap<Box<[u8]>, reuse::DefinedGlobal>,
     /// The names a member leaves undefined or more than one member defines.
     pub(super) shared: FxHashSet<Box<[u8]>>,
 }
 
-struct Linked {
+pub(super) struct Linked {
     roots: Vec<RootSpec>,
-    image: Image<Text>,
-    at: Placement,
-    applied: FxHashMap<Part, Applied>,
-    names: Names,
+    pub(super) image: Image<Text>,
+    pub(super) at: Placement,
+    pub(super) applied: FxHashMap<Part, Applied>,
+    pub(super) names: Names,
+    pub(super) reuse: reuse::ReuseMeta,
 }
 
 #[derive(PartialEq)]
@@ -239,6 +290,7 @@ impl Layout {
         at: Placement,
         applied: FxHashMap<Part, Applied>,
         names: Names,
+        reuse: reuse::ReuseMeta,
     ) {
         self.linked = Some(Linked {
             roots: roots.iter().map(RootSpec::from).collect(),
@@ -246,6 +298,7 @@ impl Layout {
             at,
             applied,
             names,
+            reuse,
         });
     }
 
@@ -344,7 +397,11 @@ impl Layout {
                     return Err("a member renamed a global name that keys its cells");
                 }
                 if old.global()
-                    && (linked.names.defined.get(old_name) != Some(&(object, index))
+                    && (linked
+                        .names
+                        .defined
+                        .get(old_name)
+                        .is_none_or(|def| def.object != object || def.symbol != index)
                         || linked.names.defined.contains_key(new_name)
                         || read(old_name)
                         || read(new_name)
@@ -436,7 +493,7 @@ impl Layout {
                 .names
                 .defined
                 .get(name.bytes)
-                .map(|&(object, index)| (object, SymbolIndex(index)))
+                .map(|def| (def.object, SymbolIndex(def.symbol)))
         };
         let mut edit_dirty = EditDirty::default();
         for (band, range, raw, relocated) in patches {

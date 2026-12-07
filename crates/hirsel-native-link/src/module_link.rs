@@ -28,8 +28,9 @@ use member::{MemberHeader, Section};
 mod cells;
 mod tables;
 use tables::{
-    HeaderStore, Placement, PrehashedMap, PrehashedName, ResolvedLink, chunk_size_for,
-    fx_hash_bytes, parallel_in_order, resolve_symbol,
+    HeaderStore, Placement, PrehashedMap, PrehashedName, ResolvedLink, check_member_target,
+    chunk_size_for, expected_arch, fx_hash_bytes, parallel_in_order, parse_headers_streaming,
+    resolve_symbol,
 };
 mod layout;
 pub use layout::{Layout, Text};
@@ -72,7 +73,7 @@ pub struct Binding {
     pub handoff: Option<(ContentHash, ContentHash, ContentHash)>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 enum Band {
     Text,
     Data,
@@ -141,6 +142,7 @@ mod relocation;
 use relocation::Use;
 mod pass2;
 use pass2::{KeptSectionSpec, emit_stubs, relocate_pass};
+mod reuse;
 
 fn offset32(value: u64, what: &str) -> Result<u32, String> {
     u32::try_from(value).map_err(|_| format!("{what} exceeds a module's 4 GiB"))
@@ -211,6 +213,7 @@ where
         binding,
         None,
         None,
+        None,
         Imports::Rows,
     )?;
     Ok(linked.image)
@@ -221,79 +224,6 @@ struct Linked {
     /// A slab link's host import names, by slot.
     hosts: Vec<String>,
     words: Vec<hirsel_mod::slab::Word>,
-}
-
-fn expected_arch(arch: Arch) -> object::Architecture {
-    match arch {
-        Arch::X86_64 => object::Architecture::X86_64,
-        Arch::Aarch64 => object::Architecture::Aarch64,
-    }
-}
-
-fn check_member_target(
-    member: &MemberHeader,
-    target: hirsel_core_layout::Target,
-    expected: object::Architecture,
-) -> Result<(), String> {
-    if member.format != target.object_format() {
-        return refuse(format_args!(
-            "a {:?} object for {}",
-            member.format,
-            target.triple()
-        ));
-    }
-    if member.arch != expected {
-        return refuse(format_args!(
-            "a {:?} object for {}",
-            member.arch,
-            target.triple()
-        ));
-    }
-    Ok(())
-}
-
-fn parse_headers_streaming<B, F>(
-    member_count: usize,
-    target: hirsel_core_layout::Target,
-    expected: object::Architecture,
-    load_member: &F,
-) -> Result<Vec<MemberHeader>, String>
-where
-    B: AsRef<[u8]>,
-    F: Fn(usize) -> Result<B, String> + Sync,
-{
-    if member_count <= 1 || hirsel_guard::jobs() <= 1 {
-        let mut headers = Vec::with_capacity(member_count);
-        for i in 0..member_count {
-            let raw = load_member(i)?;
-            let parsed = MemberHeader::parse(raw.as_ref())?;
-            drop(raw);
-            check_member_target(&parsed, target, expected)?;
-            headers.push(parsed);
-        }
-        return Ok(headers);
-    }
-    let chunk_size = chunk_size_for(member_count, 8);
-    let ranges: Vec<std::ops::Range<usize>> = (0..member_count)
-        .step_by(chunk_size)
-        .map(|start| start..(start + chunk_size).min(member_count))
-        .collect();
-    let chunks = parallel_in_order(ranges, |range| {
-        let mut out = Vec::with_capacity(range.len());
-        for i in range {
-            let raw = load_member(i)?;
-            let parsed = MemberHeader::parse(raw.as_ref())?;
-            drop(raw);
-            check_member_target(&parsed, target, expected)?;
-            out.push(parsed);
-        }
-        Ok(out)
-    })?;
-    let mut headers = Vec::with_capacity(member_count);
-    for chunk in chunks {
-        headers.extend(chunk);
-    }
-    Ok(headers)
 }
 
 fn link_core(
@@ -338,11 +268,7 @@ fn link_core(
     for member in objects {
         check_member_target(&member.header, header.target, expected)?;
     }
-    if let Some(prior) = layout.as_deref_mut() {
-        // A full link no longer needs the predecessor's relocated bands and
-        // placement tables. Drop them before allocating their replacement.
-        *prior = Layout::default();
-    }
+    let prior = layout.as_deref_mut().map(std::mem::take);
     let store = HeaderStore::Loaded(objects);
     let no_loader: Option<&fn(usize) -> Result<&'static [u8], String>> = None;
     link_engine(
@@ -354,6 +280,7 @@ fn link_core(
         sites,
         binding,
         layout,
+        prior,
         refused,
         imports,
     )
@@ -369,6 +296,7 @@ fn link_engine<'a, B, F>(
     sites: Vec<u8>,
     binding: Option<Binding>,
     layout: Option<&mut Layout>,
+    prior: Option<Layout>,
     refused: Option<&'static str>,
     imports: Imports,
 ) -> Result<Linked, String>
@@ -756,31 +684,59 @@ where
         at.row_stubs[row as usize] = 16 * u64::from(at.row_slot(row));
     }
 
-    // Pass 2: allocate bands once and emit stubs + pointer cells.
-    let mut text =
-        vec![0u8; usize::try_from(text_base + text_placed.len).map_err(|e| e.to_string())?];
-    pass2::fill_trap(arch, &mut text);
-    let mut data =
-        vec![0u8; usize::try_from(data_base + data_placed.len).map_err(|e| e.to_string())?];
+    // Pass 2: reuse unchanged relocated sections from `prior` when possible, or
+    // allocate bands once, then emit stubs + pointer cells.
+    let new_text_len = usize::try_from(text_base + text_placed.len).map_err(|e| e.to_string())?;
+    let new_data_len = usize::try_from(data_base + data_placed.len).map_err(|e| e.to_string())?;
     let stub_fixups = match arch {
         Arch::X86_64 => ordered_row_stubs.len(),
         Arch::Aarch64 => 2 * ordered_row_stubs.len(),
     };
-    let mut text_fixups = Vec::with_capacity(stub_fixups + text_fixups_cap);
-    let mut data_fixups = Vec::with_capacity(pointer_cells.len() + data_fixups_cap);
+    let reuse::PreparedReuse {
+        mut text,
+        mut data,
+        mut text_fixups,
+        mut data_fixups,
+        mut applied,
+        dirty_sections,
+        reused_count,
+        mut text_align_4k_parts,
+        dirty: reuse_dirty,
+    } = reuse::init_pass2(
+        arch,
+        header,
+        imports,
+        loaded,
+        headers,
+        &globals,
+        &at,
+        &kept_sections,
+        &ordered_row_stubs,
+        new_text_len,
+        new_data_len,
+        stub_fixups,
+        pointer_cells.len(),
+        text_fixups_cap,
+        data_fixups_cap,
+        prior,
+    );
     let mut words = Vec::new();
 
     // Emit one indirect-jump stub in `.text` for each runtime row called through a
     // direct PLT/PC-relative branch (e.g. LLVM PIC calls / synthesized libcalls).
     emit_stubs(arch, &at, &ordered_row_stubs, &mut text, &mut text_fixups)?;
 
+    let mut new_pointer_ranges = Vec::new();
     for (cell, &start) in data_cells.iter().zip(&cell_starts) {
         let DataCell::Pointer(target) = *cell else {
             continue;
         };
+        let at_byte = (start - slots) as usize;
+        if retain_layout {
+            new_pointer_ranges.push(at_byte);
+        }
         match target {
             Target::Absolute(value) => {
-                let at_byte = (start - slots) as usize;
                 data[at_byte..at_byte + 8].copy_from_slice(&value.to_le_bytes());
             }
             target => {
@@ -799,30 +755,13 @@ where
     }
 
     // Keep the ranges in the linked image. The member objects still own their input bytes.
-    let mut next_layout = if retain_layout {
-        let objects = loaded.expect("retained layout requires loaded members");
-        let mut ranges =
-            FxHashMap::with_capacity_and_hasher(kept_sections.len(), Default::default());
-        for spec in &kept_sections {
-            let member = &objects[spec.part.0];
-            let section = member.header.section_at(spec.part.1);
-            ranges.insert(
-                (Arc::as_ptr(member) as usize, section.index as usize),
-                (spec.band, spec.buf_start..spec.buf_start + spec.len),
-            );
-        }
-        for (part, range) in deduped_sections {
-            let member = &objects[part.0];
-            let section = member.header.section_at(part.1);
-            ranges.insert(
-                (Arc::as_ptr(member) as usize, section.index as usize),
-                (Band::Data, range),
-            );
-        }
-        Some(Layout::new(objects, ranges))
-    } else {
-        None
-    };
+    let mut next_layout = retain_layout.then(|| {
+        Layout::from_sections(
+            loaded.expect("retained layout requires loaded members"),
+            &kept_sections,
+            deduped_sections,
+        )
+    });
 
     // Freeze Pass-1 state for lock-free parallel Pass 2.
     let resolved = ResolvedLink {
@@ -833,9 +772,12 @@ where
         hosts,
     };
 
+    let sections_to_relocate = dirty_sections.as_deref().unwrap_or(&kept_sections);
+    let relocated_count = sections_to_relocate.len();
     let pass2::RelocatedPass {
         text_align: pass_align,
-        applied,
+        applied: pass_applied,
+        text_align_4k_parts: pass_align_4k,
     } = relocate_pass(
         arch,
         &resolved,
@@ -843,14 +785,23 @@ where
         load_member,
         retain_layout,
         slots,
-        &kept_sections,
+        sections_to_relocate,
         &mut text,
         &mut data,
         &mut text_fixups,
         &mut data_fixups,
         &mut words,
     )?;
+    if applied.is_empty() {
+        applied = pass_applied;
+    } else {
+        applied.extend(pass_applied);
+    }
+    text_align_4k_parts.extend(pass_align_4k);
     text_align = text_align.max(pass_align);
+    if !text_align_4k_parts.is_empty() {
+        text_align = text_align.max(4096);
+    }
 
     // Two names of one function keep the least.
     spans.sort_unstable_by(|a, b| (a.0, a.2).cmp(&(b.0, b.2)));
@@ -954,19 +905,39 @@ where
         }
     });
     if let Some(next) = &mut next_layout {
-        let names = layout::Names {
-            defined: resolved
-                .globals
-                .iter()
-                .map(|(name, &(object, symbol, _))| (name.bytes.into(), (object, symbol.0)))
-                .collect(),
-            shared: shared.into_iter().map(Into::into).collect(),
-        };
+        let names = reuse::build_names(&resolved.headers, &resolved.at, &resolved.globals, shared);
+        let reuse_meta = reuse::build_reuse_meta(
+            arch,
+            &resolved.headers,
+            &resolved.at,
+            &kept_sections,
+            new_pointer_ranges,
+            ordered_row_stubs,
+            text_align_4k_parts,
+        );
         next.refused = refused;
-        next.remember(roots, &image, resolved.at, applied, names);
+        next.reused_sections = reused_count;
+        next.relocated_sections = relocated_count;
+        next.remember(roots, &image, resolved.at, applied, names, reuse_meta);
     }
+    let (pre_bind_data, pre_bind_df) = (image.data.len(), image.data_fixups.len());
     image.sites = sites;
     finish_bindings(&mut image, activation.is_some(), binding)?;
+    if let (Some(next), Some(dirty)) = (&mut next_layout, reuse_dirty) {
+        let ptr_ranges = &next
+            .linked
+            .as_ref()
+            .expect("retained link")
+            .reuse
+            .pointer_ranges;
+        next.last_dirty = Some(reuse::finish_reuse_dirty(
+            dirty,
+            ptr_ranges,
+            pre_bind_data,
+            pre_bind_df,
+            &image,
+        ));
+    }
     if let (Some(layout), Some(next)) = (layout, next_layout) {
         *layout = next;
     }

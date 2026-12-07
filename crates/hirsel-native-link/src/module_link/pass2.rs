@@ -2,6 +2,7 @@
 //! parallel relocation via `hirsel_guard::in_order`.
 use super::*;
 
+#[derive(Clone, Copy)]
 pub(super) struct KeptSectionSpec {
     pub(super) part: Part,
     pub(super) band: Band,
@@ -22,11 +23,13 @@ struct ChunkOutput {
     words: Vec<hirsel_mod::slab::Word>,
     text_align: u64,
     applied: Vec<(Part, Applied)>,
+    text_align_4k_parts: Vec<Part>,
 }
 
 pub(super) struct RelocatedPass {
     pub(super) text_align: u64,
     pub(super) applied: FxHashMap<Part, Applied>,
+    pub(super) text_align_4k_parts: FxHashSet<Part>,
 }
 
 pub(super) fn fill_trap(arch: Arch, slice: &mut [u8]) {
@@ -106,6 +109,7 @@ fn relocate_member<'a, B, F>(
     words: &mut Vec<hirsel_mod::slab::Word>,
     text_align: &mut u64,
     mut record_applied: impl FnMut(Part, Applied),
+    mut record_align_4k: impl FnMut(Part),
 ) -> Result<(), String>
 where
     B: AsRef<[u8]>,
@@ -134,6 +138,7 @@ where
         }
         let fixup_start = (text_fixups.len(), data_fixups.len());
         let mut scratch_rip_fields = None;
+        let mut sec_align = 0u64;
         for relocation in &*section.relocations {
             let reference = relocation::resolve_relocation_with(
                 resolved.headers,
@@ -162,12 +167,16 @@ where
                     text_fixups,
                     data_fixups,
                     words,
-                    text_align,
+                    text_align: &mut sec_align,
                     rip_source,
                 },
             )?;
         }
+        *text_align = (*text_align).max(sec_align);
         if retain_layout {
+            if sec_align >= 4096 {
+                record_align_4k(part);
+            }
             record_applied(
                 part,
                 Applied {
@@ -241,6 +250,7 @@ where
 
     let mut text_align = 0u64;
     let mut applied = FxHashMap::default();
+    let mut text_align_4k_parts = FxHashSet::default();
 
     // Single-worker path streams straight into the pre-sized output fixup vectors
     // without allocating duplicate per-chunk fixup buffers.
@@ -263,11 +273,15 @@ where
                 |part, entry| {
                     applied.insert(part, entry);
                 },
+                |part| {
+                    text_align_4k_parts.insert(part);
+                },
             )?;
         }
         return Ok(RelocatedPass {
             text_align,
             applied,
+            text_align_4k_parts,
         });
     }
 
@@ -289,6 +303,7 @@ where
             words: Vec::new(),
             text_align: 0,
             applied: Vec::new(),
+            text_align_4k_parts: Vec::new(),
         };
         for work in chunk {
             relocate_member(
@@ -306,6 +321,7 @@ where
                 &mut out.words,
                 &mut out.text_align,
                 |part, entry| out.applied.push((part, entry)),
+                |part| out.text_align_4k_parts.push(part),
             )?;
         }
         Ok(out)
@@ -319,6 +335,7 @@ where
         data_fixups.extend(chunk.data_fixups);
         words.extend(chunk.words);
         if retain_layout {
+            text_align_4k_parts.extend(chunk.text_align_4k_parts);
             for (part, entry) in chunk.applied {
                 applied.insert(
                     part,
@@ -336,5 +353,6 @@ where
     Ok(RelocatedPass {
         text_align,
         applied,
+        text_align_4k_parts,
     })
 }

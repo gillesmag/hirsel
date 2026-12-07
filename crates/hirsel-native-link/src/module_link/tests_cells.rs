@@ -224,3 +224,173 @@ fn layout_edit_incremental_write_hashes_only_dirty_blocks_and_matches_clean() {
         assert_eq!(w.digest, hirsel_mod::digest(&clean));
     }
 }
+
+/// Growing a function across a size class declines `Layout::edit` and reuses
+/// Pass 2 for every unchanged section whose placement and targets stayed put,
+/// producing bytes identical to a clean link and feeding narrow dirty ranges to
+/// `write_and_digest_over`.
+#[test]
+fn pass2_reuse_across_size_class_change_matches_clean_and_reuses_unchanged_sections() {
+    use std::io::Cursor;
+
+    let h = Header {
+        density: hirsel_mod::Density::Edit,
+        ..header()
+    };
+    let make_callee = |name: &str, len: usize, fill: u8| {
+        let mut obj = x86();
+        let mut code = vec![fill; len];
+        code[len - 1] = 0xc3;
+        let text = section(&mut obj, ".text", SectionKind::Text, &code, 16);
+        symbol(&mut obj, name, Some((text, code.len() as u64)), true);
+        Arc::new(LinkMember::read(&obj.write().unwrap()).unwrap())
+    };
+    let callees: Vec<String> = (0..32).map(|i| format!("fn_{i}")).collect();
+    let entry_raw = callers(&callees).swap_remove(0);
+    let entry = Arc::new(LinkMember::read(&entry_raw).unwrap());
+    let mut members: Vec<Arc<LinkMember>> = std::iter::once(entry)
+        .chain(callees.iter().map(|name| make_callee(name, 64, 0x90)))
+        .collect();
+
+    let mut layout = Layout::default();
+    let mut file = Cursor::new(Vec::new());
+    let mut state: Option<hirsel_mod::WriteState> = None;
+
+    let img0 = link_members(h, &members, &root(), vec![], None, Some(&mut layout)).unwrap();
+    assert_eq!(layout.reused_sections(), 0);
+    let _ = img0
+        .write_and_digest_over(&mut file, &mut state, layout.dirty())
+        .unwrap();
+    layout.record_written(state.as_ref().unwrap().id());
+    let bytes0 = file.get_ref().clone();
+
+    // Grow fn_3 from 64 B -> 512 B (crosses size class): Layout::edit refuses, Pass 2 reuses.
+    members[4] = make_callee(&callees[3], 512, 0x90);
+    let img1 = link_members(h, &members, &root(), vec![], None, Some(&mut layout)).unwrap();
+    assert!(layout.refusal().is_some());
+    assert!(
+        layout.reused_sections() >= 25,
+        "reused={} relocated={}",
+        layout.reused_sections(),
+        layout.relocated_sections()
+    );
+    assert!(
+        layout.relocated_sections() <= 8,
+        "reused={} relocated={}",
+        layout.reused_sections(),
+        layout.relocated_sections()
+    );
+    let w1 = img1
+        .write_and_digest_over(&mut file, &mut state, layout.dirty())
+        .unwrap();
+    layout.record_written(state.as_ref().unwrap().id());
+    let raw_refs: Vec<&[u8]> = members.iter().map(|m| m.raw()).collect();
+    let clean1 = link(h, &raw_refs, &root(), vec![], None).unwrap().encode();
+    assert_eq!(file.get_ref().as_slice(), clean1.as_slice());
+    assert_eq!(w1.digest, hirsel_mod::digest(&clean1));
+
+    // In-place edit fn_5, then revert fn_5 while shrinking fn_3 back to 64 B.
+    let orig5 = Arc::clone(&members[6]);
+    members[6] = make_callee(&callees[5], 64, 0x91);
+    let img2 = link_members(h, &members, &root(), vec![], None, Some(&mut layout)).unwrap();
+    assert!(layout.refusal().is_none());
+    let _ = img2
+        .write_and_digest_over(&mut file, &mut state, layout.dirty())
+        .unwrap();
+    layout.record_written(state.as_ref().unwrap().id());
+
+    members[6] = orig5;
+    members[4] = make_callee(&callees[3], 64, 0x90);
+    let img3 = link_members(h, &members, &root(), vec![], None, Some(&mut layout)).unwrap();
+    assert!(layout.refusal().is_some());
+    assert!(layout.reused_sections() >= 25);
+    let w3 = img3
+        .write_and_digest_over(&mut file, &mut state, layout.dirty())
+        .unwrap();
+    layout.record_written(state.as_ref().unwrap().id());
+    assert_eq!(file.get_ref().as_slice(), bytes0.as_slice());
+    assert_eq!(w3.digest, hirsel_mod::digest(&bytes0));
+}
+
+/// Adding or removing a member or changing a deduplicated constant reuses Pass 2
+/// for unchanged sections and links byte-for-byte equal to a clean link.
+#[test]
+fn pass2_reuse_across_member_add_remove_and_constant_change_matches_clean() {
+    let h = Header {
+        density: hirsel_mod::Density::Edit,
+        ..header()
+    };
+    let make_const_callee = |name: &str, payload: &[u8; 32]| {
+        let mut obj = x86();
+        let code = [0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3];
+        let text = section(&mut obj, ".text", SectionKind::Text, &code, 16);
+        let ro = section(&mut obj, ".rodata", SectionKind::ReadOnlyData, payload, 8);
+        symbol(&mut obj, name, Some((text, 8)), true);
+        let k = symbol(&mut obj, "k", Some((ro, 32)), false);
+        relocate(&mut obj, text, 3, k, elf::R_X86_64_PC32, -4);
+        Arc::new(LinkMember::read(&obj.write().unwrap()).unwrap())
+    };
+    let shared = [0x42u8; 32];
+    // 20 callees sit in a 64-slot text class and 19 distinct + 2 shared constants sit
+    // in a 64-slot data class, so add/remove/constant-change do not resize either table.
+    let callees: Vec<String> = (0..20).map(|i| format!("c_{i}")).collect();
+    let entry0 = Arc::new(LinkMember::read(&callers(&callees).swap_remove(0)).unwrap());
+    let mut members: Vec<Arc<LinkMember>> = std::iter::once(entry0)
+        .chain(callees.iter().enumerate().map(|(i, n)| {
+            let payload = if i < 2 { shared } else { [i as u8; 32] };
+            make_const_callee(n, &payload)
+        }))
+        .collect();
+    let mut layout = Layout::default();
+    let _ = link_members(h, &members, &root(), vec![], None, Some(&mut layout)).unwrap();
+
+    // 1. Add a 21st callee (member count changes).
+    let mut callees21 = callees.clone();
+    callees21.push("c_20".into());
+    members[0] = Arc::new(LinkMember::read(&callers(&callees21).swap_remove(0)).unwrap());
+    members.push(make_const_callee("c_20", &shared));
+    let img_add = link_members(h, &members, &root(), vec![], None, Some(&mut layout)).unwrap();
+    assert!(
+        layout.reused_sections() >= 15,
+        "reused={}",
+        layout.reused_sections()
+    );
+    let raw_add: Vec<&[u8]> = members.iter().map(|m| m.raw()).collect();
+    assert_eq!(
+        img_add.encode(),
+        link(h, &raw_add, &root(), vec![], None).unwrap().encode()
+    );
+
+    // 2. Change c_2's deduplicated constant.
+    members[3] = make_const_callee("c_2", &[0x99u8; 32]);
+    let img_const = link_members(h, &members, &root(), vec![], None, Some(&mut layout)).unwrap();
+    assert_eq!(
+        layout.refusal(),
+        Some("a constant changed, and its bytes key its cell")
+    );
+    assert!(
+        layout.reused_sections() >= 15,
+        "reused={}",
+        layout.reused_sections()
+    );
+    let raw_const: Vec<&[u8]> = members.iter().map(|m| m.raw()).collect();
+    assert_eq!(
+        img_const.encode(),
+        link(h, &raw_const, &root(), vec![], None).unwrap().encode()
+    );
+
+    // 3. Remove c_20 again.
+    members.pop();
+    members[0] = Arc::new(LinkMember::read(&callers(&callees).swap_remove(0)).unwrap());
+    let img_rm = link_members(h, &members, &root(), vec![], None, Some(&mut layout)).unwrap();
+    assert!(
+        layout.reused_sections() >= 15,
+        "reused={}",
+        layout.reused_sections()
+    );
+    let raw_rm: Vec<&[u8]> = members.iter().map(|m| m.raw()).collect();
+    assert_eq!(
+        img_rm.encode(),
+        link(h, &raw_rm, &root(), vec![], None).unwrap().encode()
+    );
+}
