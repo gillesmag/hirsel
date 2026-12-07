@@ -180,8 +180,8 @@ impl Fixture {
             };
             command
                 .env(preload, self.law.path("fault.so"))
-                .env("HIRSEL_TEST_DEV_FAULT", mode)
-                .env("HIRSEL_TEST_DEV_MARKER", marker);
+                .env("LAW_DEV_FAULT", mode)
+                .env("LAW_DEV_MARKER", marker);
         }
         Dev {
             child: command.spawn().unwrap(),
@@ -456,7 +456,13 @@ fn seed_old(fixture: &Fixture) -> (Value, PathBuf, StoreId) {
         String::from_utf8_lossy(&seeded.stderr)
     );
     let id = fixture.probe(&old_image, None, 1, 271828);
-    (old_ref, old_image, id)
+    // Dev prunes a generation once a later one supersedes it, so the outside writer that
+    // reinstalls the predecessor holds its own copy of the image.
+    let held = fixture.law.path("predecessor");
+    fs::create_dir_all(&held).unwrap();
+    let held = held.join("place");
+    fs::copy(&old_image, &held).unwrap();
+    (old_ref, held, id)
 }
 
 fn activate_release_two(fixture: &Fixture, old_ref: &Value) -> (Value, PathBuf, u64) {

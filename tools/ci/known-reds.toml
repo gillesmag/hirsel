@@ -156,18 +156,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "8685c9c5"
 
-[reds."//:cli-native-openat2.native.tests.dev_laws.package_dev_s1_recovers_after_store_install"]
-# Was //:cli-native-openat2-13 at its last red SHA bdacbc48.
-ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
-owner = "Compiler"
-first_red = "bdacbc48d97e"
-
-[reds."//:cli-native-openat2.native.tests.dev_laws.package_dev_s1_recovers_before_state_publication_and_after_refused_edits"]
-# Was //:cli-native-openat2-13, -14 and -15, each of which ran this case at its first red SHA.
-ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
-owner = "Compiler"
-first_red = "4b6eef37a08a"
-
 [reds."//:cli-native-openat2.native.tests.dev_laws.place_starter.dev_compiles_guest_after_dependency_edit"]
 # Was //:cli-native-openat2-5 at its last red SHA 9c6fa987.
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
@@ -312,27 +300,6 @@ ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
 owner = "Compiler"
 first_red = "934f8518"
 
-# Sentinel 14096206 triage (lane 5406): Compiler placelayout follow-up (f27d4d58); real red, not a timeout.
-[reds."//:cli-native-openat2.native.tests.dev_laws.package_dev_releases_held_runs"]
-ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-dev-laws-placelayout"
-owner = "Compiler"
-first_red = "140962069455"
-
-[reds."//:cli-native-openat2.native.tests.dev_laws.package_dev_s1_recovers_before_store_install"]
-ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-dev-laws-placelayout"
-owner = "Compiler"
-first_red = "140962069455"
-
-[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.package_dev_s1_recovers_after_store_install"]
-ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-dev-laws-placelayout"
-owner = "Compiler"
-first_red = "140962069455"
-
-[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.package_dev_s1_recovers_before_store_install"]
-ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-dev-laws-placelayout"
-owner = "Compiler"
-first_red = "140962069455"
-
 # Failed at 14096206 on removed deploy.store/deploy.workdir; patched by 5b8dab92 + b1e70373, awaiting clean cycle confirmation.
 [reds."//:ingress-front"]
 ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#network-ingress-front"
@@ -372,12 +339,6 @@ first_red = "cff94a61cc3d"
 # cli_dx cache_store: `cache stats` reports the 3,000-byte image as 4,096 bytes (cache_store.rs:267), and the hostile-store law sees `format-no-newline: tree changed` (cache_store.rs:220).
 [reds."//:hirsel-cli-test-cli_dx"]
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-hirsel-cli-test-cli-dx"
-owner = "Compiler"
-first_red = "cff94a61cc3d"
-
-# native::tests::dev_laws::package_dev_releases_held_runs: `the held run's install did not commit` (dev_laws.rs:795) after 422 s.
-[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.package_dev_releases_held_runs"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-dev-laws-package-dev-releases-held-runs"
 owner = "Compiler"
 first_red = "cff94a61cc3d"
 

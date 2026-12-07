@@ -37,8 +37,8 @@ static bool install_process(void) {
 }
 
 static void interrupt_at(const char *step) {
-    const char *fault = getenv("HIRSEL_TEST_DEV_FAULT");
-    const char *marker = getenv("HIRSEL_TEST_DEV_MARKER");
+    const char *fault = getenv("LAW_DEV_FAULT");
+    const char *marker = getenv("LAW_DEV_MARKER");
     if (!fault || !marker) return;
     bool hold = strncmp(fault, "hold-", 5) == 0;
     if ((!hold && strncmp(fault, "exit-", 5) != 0) || strcmp(fault + 5, step) != 0) return;
