@@ -377,3 +377,57 @@ first_red = "cff94a61cc3d"
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-store-hook-allowlist-reach"
 owner = "S&R"
 first_red = "cff94a61cc3d"
+
+# launcher::laws::cgroup_lifecycle: the predecessor launcher's served workload never writes its orphan pid within 10 s (cgroup_law.rs:55), so the delegated scope exits 101.
+[reds."//:core-driver-cgroup"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-driver-cgroup"
+owner = "Compiler"
+first_red = "cff94a61cc3d"
+
+# runner@1/runner/edge_h2_serves_10000_idle_connections (Cranelift) timed out: the case stalled at 300 s.
+[reds."//:core-runner-front-edge-idle-cranelift"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-runner-front-edge-idle-cranelift"
+owner = "S&R"
+first_red = "cff94a61cc3d"
+
+# store@1/store/test_store_crash_sim (Cranelift): prop falsified at sim seed 49 (std@1/prop.hirsel:1713).
+[reds."//:core-store-s1-cranelift-2"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-cranelift-2"
+owner = "S&R"
+first_red = "cff94a61cc3d"
+
+# store@1/store/bucket_test_m2_link_recovery (LLVM): `one byte above the wire limit was admitted for GET` at store_trust_laws.hirsel:624, the same failure as core-store-s1-cranelift-12.
+[reds."//:core-store-s1-llvm-12"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-cranelift-12"
+owner = "S&R"
+first_red = "cff94a61cc3d"
+
+# fleet_journal_law: `hirsel fleet control` exits at start because the fixture's control credential lacks s3:GetBucketVersioning and s3:GetLifecycleConfiguration, which the start check from 6e8e77b6 (9424-BV) requires.
+[reds."//:fleet-journal"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#runtime-fleet-journal"
+owner = "Runtime"
+first_red = "cff94a61cc3d"
+
+# cli_dx cache_store: `cache stats` reports the 3,000-byte image as 4,096 bytes (cache_store.rs:267), and the hostile-store law sees `format-no-newline: tree changed` (cache_store.rs:220).
+[reds."//:hirsel-cli-test-cli_dx"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-hirsel-cli-test-cli-dx"
+owner = "Compiler"
+first_red = "cff94a61cc3d"
+
+# native::tests::dev_laws::package_dev_releases_held_runs: `the held run's install did not commit` (dev_laws.rs:795) after 422 s.
+[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.package_dev_releases_held_runs"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-dev-laws-package-dev-releases-held-runs"
+owner = "Compiler"
+first_red = "cff94a61cc3d"
+
+# codec_derivable_types_compute_abi_parity hits the CoreIR specialize_unit panic (`f485: a3: byte step into a word`, compute_admission.rs:859) from 010e3a5e; patched by 8e987f0d, awaiting sentinel confirmation.
+[reds."//:hirsel-core-driver-test-compute_admission"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-native-laws-cranelift"
+owner = "Compiler"
+first_red = "010e3a5ed394"
+
+# consuming_growth_host_memory_refusal_is_a_reported_run_stop: `f3: alloc Own { edge: Rc(TypeRef(0)) }: size v1 (not a constant) align 8 does not cover its 67108864 bytes` (host_memory.rs:55), the failure 32b9a652 found green on main for core-llvm-aarch64-runtime; awaiting sentinel confirmation. The providers case in the same label is fixed by 1becd033.
+[reds."//:hirsel-cranelift-test-core_aarch64"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-cranelift-core-aarch64-host-memory"
+owner = "Compiler"
+first_red = "cff94a61cc3d"
