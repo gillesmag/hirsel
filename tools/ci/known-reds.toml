@@ -367,3 +367,57 @@ first_red = "0ad4c6cce8d9"
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-operator-remote-invalid-input"
 owner = "Compiler"
 first_red = "6e08b8a0c13f"
+
+# Same refusal: ws/embed_place/hirsel.hcfg binds store@1 without Secret (share_checkpoint_sign, 5b6fd230).
+[reds."//:core-embed-place-laws"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
+owner = "S&R"
+first_red = "5b6fd2304da3"
+
+# Same two laws as core-store-s1-cranelift-7: place_worker_grants_match_settings (store_size_laws.hirsel:1320) and test_frozen_format_corpus (store_corpus_laws.hirsel:90).
+[reds."//:core-store-s1-llvm-7"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-cranelift-7-size-and-corpus"
+owner = "S&R"
+first_red = "74e741257001"
+
+# Timed out at 600 s cap (late-cut 4:87:45) in 74e74125 sentinel chunk 4/4.
+[reds."//:core-store-s3-cranelift-late-cut"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-s3-late-timeouts"
+owner = "S&R"
+first_red = "74e741257001"
+
+# Timed out at 600 s cap (late-group 5:6:68) in 74e74125 sentinel chunk 4/4.
+[reds."//:core-store-s3-llvm-late-group"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-s3-late-timeouts"
+owner = "S&R"
+first_red = "74e741257001"
+
+# Timed out at 600 s cap (late-group-failed 4:77:27) in 74e74125 sentinel chunk 4/4.
+[reds."//:core-store-s3-llvm-release-late-group-failed"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-s3-late-timeouts"
+owner = "S&R"
+first_red = "74e741257001"
+
+# Same place_starter.rs:481 NotFound after gen-1 prune (05869357) as the cli-native-openat2 twin.
+[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.package_dev_takes_grants_from_program"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-dev-keyed-place-wire-pruned"
+owner = "Compiler"
+first_red = "058693579bf4"
+
+# Same D5 v2 envelope bug as exec_test_and_deploy: test_run_deploy_native.rs:113 asserts envelope["error"]["detail"] (Null; field is message).
+[reds."//:hirsel-cli-unittest-openat2.native.tests.foreign_deploy_and_recording_registration_refuse_before_payloads"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-deploy-approval-error-detail"
+owner = "Compiler"
+first_red = "6e08b8a0c13f"
+
+# 7 Compiler failures (prof_native.rs:864, test_run_native.rs:250/:1003, test_run_workspace_native.rs:578, product/agreement.rs:14 x2, diagnostic_fixes.rs:635) after 59be95de cleared S&R's hook allowlist.
+[reds."//:hirsel-core-driver-unittest-shard-1"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-driver-shard-1-d5-and-prof"
+owner = "Compiler"
+first_red = "6e08b8a0c13f"
+
+# Entry deleted early in 6e08b8a0 while hirsel add --json still emits result.consent outside published help contract (D7).
+[reds."//:pkg-e2e-local"]
+ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-pkg-e2e-consent-contract"
+owner = "Compiler"
+first_red = "6e08b8a0c13f"
