@@ -727,6 +727,11 @@ fn s5_stream_and_helper_envelope_schema_law() {
             2,
         ),
         ("fleet invite", &["fleet", "invite", "--json"], 2),
+        (
+            "fleet revoke",
+            &["fleet", "revoke", "--state", ".", "--json"],
+            2,
+        ),
         ("fleet sim", &["fleet", "sim", "--hosts", "0", "--json"], 2),
     ] {
         let output = run_isolated(root, args);
@@ -762,6 +767,7 @@ fn s5_stream_and_helper_envelope_schema_law() {
     helper(
         "fleet_ask",
         r#"if [ "$1" = drain ]; then printf 'controller not ready\n' >&2; exit 75; fi
+if [ "$1" = revoke ] && [ "$3" != 3 ]; then exit 64; fi
 printf '{"verb":"%s","format":"%s"}\n' "$1" "$2""#,
     );
     helper("fleet_sim", r#"printf '{"hosts":1}\n'"#);
@@ -773,10 +779,13 @@ printf '{"verb":"%s","format":"%s"}\n' "$1" "$2""#,
             .output()
             .unwrap()
     };
-    for verb in ["status", "invite", "remove"] {
+    for verb in ["status", "invite", "remove", "revoke"] {
         let mut args = vec!["fleet", verb, "--state", "."];
         if verb == "remove" {
             args.extend(["--place", "1"]);
+        }
+        if verb == "revoke" {
+            args.push("3");
         }
         let out = run(&args);
         let reply = assert_envelope_law(&out, 0, &format!("fleet {verb}"));

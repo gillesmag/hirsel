@@ -189,6 +189,85 @@ fn fleet_join_token_admits_once(
     move_done(take cl)
 }
 
+/// bug: An operator cannot withdraw a redeemed invitation before its host joins, or the
+/// revoked seat's token still reads back a signed enrollment.
+/// oracle: FLT-4 "Revoking an invited seat". `RevokeInvited` of the redeemed, not yet
+/// joined node commits its row as `Revoked` and answers `InviteRevoked`; asking again
+/// answers the same and leaves the roster unchanged. Presenting the spent token's own
+/// binding is then `Roster(Removed)` and leaves the roster unchanged. A serving node
+/// is `NotInvited` and a node the roster does not hold is `UnknownNode`.
+@test
+fn fleet_revoke_invited_seat(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let (_, at) = bind_host(network, V4(127, 0, 0, 4))
+    let key = cluster_key(random)
+    let listen = fleet_kernel.roster.listen_addr(at)
+    let Invitation(
+        token,
+    ) = operator_ask(mut cl, MintInvite(Some(host.wall_ms(clock) + 60000))) else {
+        fail("controller refused the invitation")
+    }
+    let (take bootstrap_socket, _) = bind_host(network, V4(127, 0, 0, 5))
+    let mut peer = test_host(
+        clock,
+        random,
+        0xffffffffffffffff,
+        1,
+        copy_key(key),
+        take bootstrap_socket,
+        clone(cl.initial),
+    )
+    let mut catalog: Bytes = list.with_capacity(32)
+    host.random(random, mut catalog)
+    let request = option.unwrap(live.join_request(token, key, listen, catalog, list.new(), random))
+    let Joined(node, _, _, _) = redeem_request(mut cl, mut peer, clock, random, request) else {
+        fail("the controller refused a new host")
+    }
+    let Some(seat) = host_links.member(cl.root.hub, node) else {
+        fail("redemption installed no roster row")
+    }
+    if seat.status != Invited {
+        fail("a redeemed seat is not invited")
+    }
+    let InviteRevoked(revoked) = operator_ask(mut cl, RevokeInvited(node)) else {
+        fail("the controller refused to revoke an invited seat")
+    }
+    let durable = result.unwrap(host_links.load(cl.db, cl.cell))
+    match fleet_kernel.roster.lookup(durable, node) {
+        Some(m) if revoked == node && m.status == Revoked => (),
+        _ => fail("the revocation did not commit the seat as revoked"),
+    }
+    let committed = roster_image(cl)
+    let InviteRevoked(again) = operator_ask(mut cl, RevokeInvited(node)) else {
+        fail("a second revocation of the same seat was refused")
+    }
+    if again != node || roster_image(cl) != committed {
+        fail("a repeated revocation changed the roster")
+    }
+    let replay = option.unwrap(live.join_request(token, key, listen, catalog, list.new(), random))
+    let JoinDenied(Roster(Removed)) = redeem_request(mut cl, mut peer, clock, random, replay) else {
+        fail("a revoked seat's token read back its enrollment")
+    }
+    if roster_image(cl) != committed {
+        fail("a refused replay changed the roster")
+    }
+    let NotInvited(1u64) = operator_ask(mut cl, RevokeInvited(1)) else {
+        fail("the operator revoked a serving node as an invited seat")
+    }
+    let UnknownNode(99u64) = operator_ask(mut cl, RevokeInvited(99)) else {
+        fail("the operator revoked a node the roster does not hold")
+    }
+    if roster_image(cl) != committed {
+        fail("a refused revocation changed the roster")
+    }
+    move_done(take cl)
+}
+
 fn roster_image(cl: MoveCluster) -> Bytes waits {
     let current = result.unwrap(host_links.load(cl.db, cl.cell))
     let codec: std.codec.Codec[fleet_kernel.roster.Roster] = std.codec.of()

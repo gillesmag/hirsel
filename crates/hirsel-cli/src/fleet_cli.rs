@@ -103,7 +103,7 @@ pub(crate) fn prepare(
     Ok(None)
 }
 
-/// `fleet control`, `status`, `drain` and `invite`: enter the state
+/// `fleet control`, `status`, `drain`, `invite` and `revoke`: enter the state
 /// directory, which the installed helpers' grants name as their working directory, and
 /// run the helper.
 pub(crate) fn controller(
@@ -177,6 +177,17 @@ pub(crate) fn controller(
                 "fleet_ask",
                 "fleet operator client",
                 vec!["restore-source".to_owned(), format.to_owned(), place],
+            )
+        }
+        "fleet revoke" => {
+            let node = invocation.positional.ok_or("fleet revoke requires NODE")?;
+            node.parse::<u64>()
+                .map_err(|_| "NODE expects an unsigned integer")?;
+            let format = if json { "json" } else { "text" };
+            (
+                "fleet_ask",
+                "fleet operator client",
+                vec!["revoke".to_owned(), format.to_owned(), node],
             )
         }
         "fleet invite" => {

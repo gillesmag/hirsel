@@ -1305,6 +1305,11 @@ fn refusal(a: live.OperatorAnswer) -> String {
             string.push_u64(mut out, node)
             string.push(mut out, " cannot drain: it is invited or revoked")
         },
+        NotInvited(node) => {
+            string.push(mut out, "node ")
+            string.push_u64(mut out, node)
+            string.push(mut out, " has joined; only an invited node is revoked")
+        },
         NotController => string.push(mut out, "this process does not hold the controller pin"),
         _ => string.push(mut out, "the controller sent an answer of another request"),
     }
@@ -1575,6 +1580,64 @@ fn ask_invite(
     }
 }
 
+// `revoke FORMAT NODE`: the controller commits the revocation before it answers, and
+// a revoked node answers the same again.
+fn ask_revoke(
+    n: Net,
+    c: Clock,
+    argv: Args,
+    json: bool,
+    out: Stdout,
+    err: Stderr,
+) -> Result[(), Exit] waits {
+    let Some(number) = args.get(argv, 2u64) else {
+        return Error(refuse(err, "revoke", "expected NODE", 64u8))
+    }
+    let Ok(node) = int.parse_uint(number, 10u32) else {
+        return Error(refuse(err, "revoke", "NODE expects an unsigned integer", 64u8))
+    }
+    match exchange(n, c, RevokeInvited(node)) {
+        Some(InviteRevoked(revoked)) => {
+            let mut line = string.new()
+            if json {
+                std.json.write(
+                    mut line,
+                    false,
+                    scoped fn(w: std.json.Writer, mut root_out: String) {
+                        std.json.object(
+                            w,
+                            mut root_out,
+                            0u64,
+                            scoped fn(w2, mut obj_out, mut items) {
+                                std.json.field_u64(w2, mut obj_out, mut items, "node", revoked)
+                                std.json.field_string(
+                                    w2,
+                                    mut obj_out,
+                                    mut items,
+                                    "status",
+                                    "revoked",
+                                )
+                            },
+                        )
+                    },
+                )
+            } else {
+                string.push(mut line, "node ")
+                string.push_u64(mut line, revoked)
+                string.push(mut line, " revoked")
+            }
+            string.push(mut line, "\n")
+            let _ = stdout.write(out, line)
+            Ok(())
+        },
+        Some(
+            DeployRefused(_),
+        ) => Error(refuse(err, "revoke", "cannot persist the revocation", 74u8)),
+        Some(other) => Error(refuse(err, "revoke", refusal(other), 1u8)),
+        None => Error(refuse(err, "revoke", "no controller answers on STATE/fleet.sock", 75u8)),
+    }
+}
+
 fn write_recipients(
     take received: Option[live.OperatorAnswer],
     out: Stdout,
@@ -1671,8 +1734,8 @@ fn hold_worker_roster(
     Ok(())
 }
 
-// `status FORMAT`, `drain FORMAT NODE MODE LIMIT_MS`, `restore-source FORMAT PLACE` or
-// `invite ...`, as
+// `status FORMAT`, `drain FORMAT NODE MODE LIMIT_MS`, `restore-source FORMAT PLACE`,
+// `revoke FORMAT NODE` or `invite ...`, as
 // `hirsel fleet` passes them: FORMAT
 // is `json` or `text`, MODE is `wait` or `once`, and a zero limit waits without end. A drain
 // prints its acceptance at once. A wait then rereads the record by its receipt, one
@@ -1714,6 +1777,9 @@ pub fn ask(
     }
     if verb == "invite" {
         return ask_invite(n, c, argv, json, out, err)
+    }
+    if verb == "revoke" {
+        return ask_revoke(n, c, argv, json, out, err)
     }
     if verb == "restore-source" {
         return ask_restore_source(n, c, argv, json, out, err)

@@ -9,6 +9,7 @@ pub type Change: send =
     | Admit(JoinRequest)
     | SetDrain(u64, bool)
     | Revoke(u64)
+    | RevokeInvitation(u64)
 
 /// The peer pin in this request comes from QUIC CertificateVerify. Its constructor
 /// is private so a decoded application frame cannot supply the pin to Admit.
@@ -52,6 +53,15 @@ fn edit(
         Admit(req) => fleet_kernel.roster.join(mut r, req.node, req.incarnation, req.pin),
         SetDrain(node, value) => fleet_kernel.roster.drain(mut r, node, value),
         Revoke(node) => fleet_kernel.roster.revoke(mut r, node),
+        RevokeInvitation(node) => {
+            let Some(seat) = fleet_kernel.roster.lookup(r, node) else {
+                return Error(Unknown)
+            }
+            match seat.status {
+                Invited | Revoked => fleet_kernel.roster.revoke(mut r, node),
+                _ => Error(Conflict),
+            }
+        },
     }
 }
 
@@ -83,7 +93,7 @@ pub fn commit(
                 Invite(node: n, ..) => n,
                 Admit(req) => req.node,
                 SetDrain(n, _) => n,
-                Revoke(n) => n,
+                Revoke(n) | RevokeInvitation(n) => n,
             }
             let before = fleet_kernel.roster.lookup(r, node)
             let result = edit(mut r, input.2, input.1)

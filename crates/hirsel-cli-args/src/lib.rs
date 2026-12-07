@@ -498,7 +498,7 @@ commands! {
     "store custody-recipient", "store custody-recipient (--custody DIR | --state DIR) [--epoch N] [--recipient HEX]... [--json]", "Create a new epoch opener key and update the backup custody recipient list.";
         [StoreCustody] Store(StoreOption), None: HELP, StoreCustody as Once, HostState as Once, CustodyEpoch as Once, CustodyRecipient as Repeatable, Json as Once;
         exits Finite [] forwards;
-    "fleet", "fleet <control|status|drain|remove|invite|bucket|dev|sim>", "Run a Fleet controller, local multi-node dev cluster, ask it, or simulate a Fleet.";
+    "fleet", "fleet <control|status|drain|remove|invite|revoke|bucket|dev|sim>", "Run a Fleet controller, local multi-node dev cluster, ask it, or simulate a Fleet.";
         Simple(NoOption), Namespace: HELP;
     "fleet dev", "fleet dev [start|status|stop|reset|snapshot NAME|fork FROM TO|rewind NAME] [--state DIR] [--nodes N] [--port PORT] [--no-fsync] [--json]", "Run or control an unprivileged multi-node local Fleet dev cluster over a shared loopback local_bucket with objects-cache=0 and distinct role credentials.";
         [FleetDev] Fleet(FleetOption), Many: HELP, FleetState as Once, FleetNodes as Once, FleetPort as Once, FleetNoFsync as Once, Json as Once;
@@ -520,6 +520,9 @@ commands! {
         exits Finite [] forwards;
     "fleet invite", "fleet invite --state DIR [--expires-at UNIX_MS] [--json]", "Mint a single-use Fleet join token. The controller allocates a node when the host joins.";
         [FleetSubmit] Fleet(FleetOption), None: HELP, FleetState as Once, FleetExpiry as Once, Json as Once;
+        exits Finite [] forwards;
+    "fleet revoke", "fleet revoke NODE --state DIR [--json]", "Revoke the seat of an invited NODE that has not joined. Its token then answers no enrollment, and a revoked NODE never joins.";
+        [FleetSubmit] Fleet(FleetOption), One: HELP, FleetState as Once, Json as Once;
         exits Finite [] forwards;
     "fleet bucket", "fleet bucket s3://BUCKET[/PREFIX] [--expected-bucket-owner ACCOUNT]", "Move the founder's acknowledged Places to a fresh Fleet Bucket and await opened seats.";
         Fleet(FleetOption), One: HELP, ExpectedBucketOwner as Once;

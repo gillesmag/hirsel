@@ -227,9 +227,27 @@ pub fn join_request(
     }
 }
 
+// Commit the revocation before acknowledging it. A revoked seat returns the same
+// answer on retry, and a seat that has joined is refused.
+fn revoke_invited(
+    mut hub: host_links.HostLinks,
+    mut db: store.Db,
+    cell: store.Cell[fleet_kernel.roster.Roster],
+    node: u64,
+) -> OperatorAnswer waits {
+    match host_links.configure(mut hub, mut db, cell, RevokeInvitation(node)) {
+        Ok(_) => InviteRevoked(node),
+        Error(Unknown) => UnknownNode(node),
+        Error(Conflict) => NotInvited(node),
+        Error(NotPinned) => NotController,
+        Error(_) => DeployRefused(Storage),
+    }
+}
+
 // The token and the host key independently authorize this exact listen address and pin.
 // The controller allocates above the highest durable node, including tombstones. A spent
-// invitation answers its own binding again as a read and refuses every other binding.
+// invitation answers its own binding again as a read and refuses every other binding;
+// once its seat is revoked it answers `Roster(Removed)`.
 // None means the outcome is unknown: the controller sends no verdict, and the host's
 // retry with the same binding reads whatever committed.
 pub fn redeem(
@@ -263,12 +281,8 @@ pub fn redeem(
     let Ok(reader) = store.reader(db) else {
         return None
     }
-    let invitation_row = match store.get(
-        reader,
-        store.snapshot(db),
-        d.tables.invitations,
-        proof.invitation,
-    ) {
+    let snapshot = store.snapshot(db)
+    let invitation_row = match store.get(reader, snapshot, d.tables.invitations, proof.invitation) {
         Ok(Some(saved)) => saved,
         Ok(None) => return Some(JoinDenied(Invalid)),
         Error(_) => return None,
@@ -276,6 +290,12 @@ pub fn redeem(
     if let Spent(bound, receipt) = invitation_row.state {
         if bound != binding {
             return Some(JoinDenied(Spent))
+        }
+        let Ok(current) = store.cell_get(reader, snapshot, cell) else {
+            return None
+        }
+        if seat_revoked(current, receipt.node) {
+            return Some(JoinDenied(Roster(Removed)))
         }
         return joined(d, binding, receipt, invitation_row.seed_digest)
     }
@@ -333,6 +353,9 @@ pub fn redeem(
             if let Spent(bound, receipt) = grant.state {
                 if bound != e.1.1 {
                     return Ok(Error(Spent))
+                }
+                if seat_revoked(store.cell_fetch(tx, e.0.0)?, receipt.node) {
+                    return Ok(Error(Roster(Removed)))
                 }
                 return Ok(Ok((None, clone(receipt), clone(grant.seed_digest))))
             }
@@ -400,6 +423,18 @@ pub fn redeem(
             joined(d, binding, receipt, digest)
         },
         Error(e) => Some(JoinDenied(e)),
+    }
+}
+
+// A spent invitation whose seat the operator revoked answers no enrollment: the
+// revoked node never joins, so its receipt is not read back.
+fn seat_revoked(roster: Option[fleet_kernel.roster.Roster], node: u64) -> bool {
+    let Some(r) = roster else {
+        return false
+    }
+    match fleet_kernel.roster.lookup(r, node) {
+        Some(m) => m.status == Revoked,
+        None => false,
     }
 }
 

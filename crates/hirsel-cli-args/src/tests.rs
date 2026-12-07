@@ -1,3 +1,5 @@
+mod fleet;
+
 use crate::{Action, parse};
 
 #[test]

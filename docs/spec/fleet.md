@@ -622,9 +622,9 @@ can request local founder placement, which also verifies its Catalog attestation
     advanced).
   - The controller `(node, incarnation)` that answered.
 - **Operator requests.** The controller answers these requests (`live_control.operator`):
-  the record of every roster member; a drain of one node; and the record for a drain
-  receipt. A drain commits the roster's drain intent before it answers, and the answer is
-  the record together with a receipt `(node, controller, controller incarnation)`. It says
+  the record of every roster member; a drain of one node; the record for a drain
+  receipt; and revocation of an invited seat. A drain commits the roster's drain intent
+  before it answers with the record and a receipt `(node, controller, controller incarnation)`. It says
   the drain is accepted, never that it is completed. The same drain again returns the same
   receipt. A waiter keeps the receipt and, after any interruption, asks for its record
   again. A controller answers only a receipt its own incarnation issued. Any other receipt
@@ -698,7 +698,14 @@ can request local founder placement, which also verifies its Catalog attestation
   excludes the current holder and follows the fenced head protocol.
 - **Minting a token.** `hirsel fleet invite --state DIR [--expires-at UNIX_MS]
   [--json]` prints a single-use token: it admits one binding, and presenting that
-  binding again reads back the same enrollment. Minting leaves the roster unchanged.
+  binding again reads back the same enrollment while its seat is live. Minting leaves the
+  roster unchanged.
+- **Revoking an invited seat.** `hirsel fleet revoke NODE --state DIR [--json]`
+  commits the redeemed seat as `Revoked` while it is still `Invited`. Repeating the
+  command for a revoked node succeeds without changing the roster. A serving or
+  draining node and an unknown node are refused. The revoked node cannot join on the
+  Fleet link, and its own token binding is refused as `Roster(Removed)` on replay.
+  Law `fleet_revoke_invited_seat`.
 - **Founding one host.** On first startup, `hirsel up` runs the local controller as node 1.
   The service stores its P-256 link identity and Ed25519 assignment key under
   `/var/lib/hirsel/identity`. Its controller records the roster in a Directory Store under
@@ -1154,8 +1161,9 @@ before returning the node ID. The consumed invitation records its binding (the h
 pin, listen address, catalog attestation key and sealing recipient) and the node,
 recovery key and envelope it returned. A proof of the same binding is answered again
 from that record as a read, with an identical signed enrollment, even after expiry, so
-a host whose reply was lost retries with the same token. A proof of any other binding
-is refused as spent. IDs increase past revoked nodes. Invalid proofs, expired tokens
+a host whose reply was lost retries with the same token. If the seat has been revoked,
+the same binding is refused as `Roster(Removed)`. A proof of any other binding is
+refused as spent. IDs increase past revoked nodes. Invalid proofs, expired tokens
 and spent tokens leave membership unchanged. When the controller cannot make its
 answer durable after the commit, it sends no verdict and the host exits 75 with the
 outcome unknown. The controller stores the public
