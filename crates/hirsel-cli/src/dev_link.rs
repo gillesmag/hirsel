@@ -213,14 +213,22 @@ impl Relay {
     }
 }
 
-fn connection(client: TcpStream, place: SocketAddr, shared: Arc<Shared>) -> io::Result<()> {
-    let place = TcpStream::connect_timeout(&place, CONNECT_WAIT)?;
-    place.set_nodelay(true)?;
-    client.set_nodelay(true)?;
-    let id = {
+struct RegisteredConnection {
+    id: u64,
+    client: TcpStream,
+    place: TcpStream,
+    shared: Arc<Shared>,
+}
+
+impl RegisteredConnection {
+    fn register(
+        client: TcpStream,
+        place: TcpStream,
+        shared: Arc<Shared>,
+    ) -> io::Result<Option<Self>> {
         let mut state = shared.lock();
         if state.closing {
-            return Ok(());
+            return Ok(None);
         }
         let id = state.next_connection;
         state.next_connection = state.next_connection.wrapping_add(1);
@@ -231,36 +239,109 @@ fn connection(client: TcpStream, place: SocketAddr, shared: Arc<Shared>) -> io::
                 place: place.try_clone()?,
             },
         );
-        id
-    };
-    let worker_shared = Arc::clone(&shared);
-    let spawned = thread::Builder::new().spawn(move || {
-        let uplink = {
-            let shared = Arc::clone(&worker_shared);
-            let mut client_read = client.try_clone().expect("clone relay client");
-            let mut place_write = place.try_clone().expect("clone relay place");
-            thread::Builder::new()
-                .spawn(move || pump(&mut client_read, &mut place_write, Direction::Out, &shared))
-                .expect("spawn relay uplink")
-        };
-        let downlink = {
-            let shared = Arc::clone(&worker_shared);
-            let mut place_read = place.try_clone().expect("clone relay place");
-            let mut client_write = client.try_clone().expect("clone relay client");
-            thread::Builder::new()
-                .spawn(move || pump(&mut place_read, &mut client_write, Direction::In, &shared))
-                .expect("spawn relay downlink")
-        };
-        uplink.joined();
-        downlink.joined();
-        let _ = client.shutdown(Shutdown::Both);
-        let _ = place.shutdown(Shutdown::Both);
-        worker_shared.remove(id);
-    });
-    if spawned.is_err() {
-        shared.remove(id);
+        drop(state);
+        Ok(Some(Self {
+            id,
+            client,
+            place,
+            shared,
+        }))
     }
-    spawned.map(|_| ())
+
+    fn shutdown(&self) {
+        let _ = self.client.shutdown(Shutdown::Both);
+        let _ = self.place.shutdown(Shutdown::Both);
+    }
+}
+
+impl Drop for RegisteredConnection {
+    fn drop(&mut self) {
+        self.shutdown();
+        self.shared.remove(self.id);
+    }
+}
+
+fn connection(client: TcpStream, place: SocketAddr, shared: Arc<Shared>) -> io::Result<()> {
+    connection_with(client, place, shared, |task| {
+        thread::Builder::new().spawn(task)
+    })
+}
+
+fn connection_with<F>(
+    client: TcpStream,
+    place: SocketAddr,
+    shared: Arc<Shared>,
+    mut spawn_pump: F,
+) -> io::Result<()>
+where
+    F: FnMut(Box<dyn FnOnce() + Send>) -> io::Result<thread::JoinHandle<()>> + Send + 'static,
+{
+    let place = TcpStream::connect_timeout(&place, CONNECT_WAIT)?;
+    place.set_nodelay(true)?;
+    client.set_nodelay(true)?;
+    let Some(registered) = RegisteredConnection::register(client, place, shared)? else {
+        return Ok(());
+    };
+    thread::Builder::new()
+        .spawn(move || {
+            let mut client_read = match registered.client.try_clone() {
+                Ok(stream) => stream,
+                Err(error) => {
+                    eprintln!("hirsel dev link: {error}");
+                    return;
+                }
+            };
+            let mut place_write = match registered.place.try_clone() {
+                Ok(stream) => stream,
+                Err(error) => {
+                    eprintln!("hirsel dev link: {error}");
+                    return;
+                }
+            };
+            let mut place_read = match registered.place.try_clone() {
+                Ok(stream) => stream,
+                Err(error) => {
+                    eprintln!("hirsel dev link: {error}");
+                    return;
+                }
+            };
+            let mut client_write = match registered.client.try_clone() {
+                Ok(stream) => stream,
+                Err(error) => {
+                    eprintln!("hirsel dev link: {error}");
+                    return;
+                }
+            };
+            let uplink = {
+                let shared = Arc::clone(&registered.shared);
+                match spawn_pump(Box::new(move || {
+                    pump(&mut client_read, &mut place_write, Direction::Out, &shared)
+                })) {
+                    Ok(handle) => handle,
+                    Err(error) => {
+                        eprintln!("hirsel dev link: {error}");
+                        return;
+                    }
+                }
+            };
+            let downlink = {
+                let shared = Arc::clone(&registered.shared);
+                match spawn_pump(Box::new(move || {
+                    pump(&mut place_read, &mut client_write, Direction::In, &shared)
+                })) {
+                    Ok(handle) => handle,
+                    Err(error) => {
+                        eprintln!("hirsel dev link: {error}");
+                        registered.shutdown();
+                        uplink.joined();
+                        return;
+                    }
+                }
+            };
+            uplink.joined();
+            downlink.joined();
+        })
+        .map(|_| ())
 }
 
 fn pump(read: &mut TcpStream, write: &mut TcpStream, direction: Direction, shared: &Arc<Shared>) {
@@ -564,5 +645,95 @@ mod tests {
         drop(socket);
         relay.stop().unwrap();
         echo.join().unwrap();
+    }
+
+    #[test]
+    fn worker_spawn_failure_or_panic_releases_connection_for_cut_and_close() {
+        use std::sync::mpsc;
+
+        fn assert_cut_finishes(control: Control, label: &str) {
+            let (done_tx, done_rx) = mpsc::channel();
+            thread::spawn(move || {
+                let snapshot = control.cut();
+                let _ = done_tx.send(snapshot);
+            });
+            let snapshot = done_rx
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap_or_else(|_| panic!("{label}: Control::cut wedged on leaked connection id"));
+            assert_eq!(snapshot["connections"], "0", "{label}");
+        }
+
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let upstream_addr = upstream.local_addr().unwrap();
+        let shared = Arc::new(Shared {
+            state: Mutex::new(SharedState::default()),
+            changed: Condvar::new(),
+        });
+        let control = Control {
+            shared: Arc::clone(&shared),
+            address: upstream_addr,
+        };
+
+        // Case 1: uplink thread spawn fails.
+        {
+            let client_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let _peer = TcpStream::connect(client_listener.local_addr().unwrap()).unwrap();
+            let (client, _) = client_listener.accept().unwrap();
+            connection_with(client, upstream_addr, Arc::clone(&shared), |_| {
+                Err(io::Error::new(io::ErrorKind::WouldBlock, "thread limit"))
+            })
+            .unwrap();
+            let (_server_side, _) = upstream.accept().unwrap();
+            assert_cut_finishes(control.clone(), "uplink spawn failure");
+        }
+
+        // Case 2: downlink thread spawn fails after uplink already spawned.
+        {
+            let client_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let _peer = TcpStream::connect(client_listener.local_addr().unwrap()).unwrap();
+            let (client, _) = client_listener.accept().unwrap();
+            let mut spawns = 0usize;
+            connection_with(client, upstream_addr, Arc::clone(&shared), move |task| {
+                spawns += 1;
+                if spawns == 1 {
+                    thread::Builder::new().spawn(task)
+                } else {
+                    Err(io::Error::new(io::ErrorKind::WouldBlock, "thread limit"))
+                }
+            })
+            .unwrap();
+            let (_server_side, _) = upstream.accept().unwrap();
+            assert_cut_finishes(control.clone(), "downlink spawn failure");
+        }
+
+        // Case 3: pump thread panics unexpectedly -> RAII guard still removes id.
+        {
+            let client_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let _peer = TcpStream::connect(client_listener.local_addr().unwrap()).unwrap();
+            let (client, _) = client_listener.accept().unwrap();
+            let mut spawns = 0usize;
+            connection_with(client, upstream_addr, Arc::clone(&shared), move |task| {
+                spawns += 1;
+                if spawns == 1 {
+                    thread::Builder::new().spawn(|| panic!("simulated pump panic"))
+                } else {
+                    thread::Builder::new().spawn(task)
+                }
+            })
+            .unwrap();
+            let (_server_side, _) = upstream.accept().unwrap();
+            assert_cut_finishes(control.clone(), "pump panic");
+        }
+
+        // Control::close also returns promptly with zero leaked connections.
+        let (closed_tx, closed_rx) = mpsc::channel();
+        let closing = control.clone();
+        thread::spawn(move || {
+            closing.close();
+            let _ = closed_tx.send(());
+        });
+        closed_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("Control::close wedged on leaked connection id");
     }
 }
