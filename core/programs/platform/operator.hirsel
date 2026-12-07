@@ -811,7 +811,9 @@ pub type Node: codec + send {
     resident_bytes: u64,
     wanted_bytes: u64,
     capacity_bytes: u64,
-    awake: List[(runner.AwakeWhy, u64)]
+    awake: List[(runner.AwakeWhy, u64)],
+    // Owed duties across all serving generations and the host stream.
+    owed_count: u64
 }
 
 // One duty a Store owes (STORE-SPEC §1.16) and its cause. `for_ms` is the time since the

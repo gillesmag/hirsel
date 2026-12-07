@@ -80,6 +80,8 @@ pub type DrainStatus: codec + send {
     // Per reason, the node's Places that stayed awake past their idle deadline, as its
     // current incarnation last reported them (SPEC 9424 §11.9).
     awake: List[(runner.AwakeWhy, u64)],
+    // The current incarnation's last total; zero until its first report.
+    owed_count: u64,
     as_of_ns: u64
 }
 
@@ -1391,6 +1393,10 @@ pub fn drain_status(c: Control, hub: host_links.HostLinks, node: u64) -> Option[
         Some(configured) => steering.status(configured, node),
         None => Unconfigured,
     }
+    let (awake, owed_count) = match map.get(c.gauge, node) {
+        Some((at, g)) if at == m.incarnation => (clone(g.awake), g.owed_count),
+        _ => (list.new(), 0u64),
+    }
     Some(DrainStatus(
         node,
         incarnation: m.incarnation,
@@ -1402,10 +1408,8 @@ pub fn drain_status(c: Control, hub: host_links.HostLinks, node: u64) -> Option[
         held,
         incoming_permits: incoming,
         places: take places,
-        awake: match map.get(c.gauge, node) {
-            Some((at, g)) if at == m.incarnation => clone(g.awake),
-            _ => list.new(),
-        },
+        awake: take awake,
+        owed_count,
         as_of_ns: host_links.boot_now(hub),
     ))
 }

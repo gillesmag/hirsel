@@ -147,6 +147,62 @@ fn workload_lists_owed_work_aged_by_the_host_clock(c: Clock, rnd: Random) -> Res
     Ok(())
 }
 
+// A new control session clears owed work even for the child the inventory adopts.
+// The launcher can replay its list, which starts a fresh age on the host clock.
+@test
+fn owed_rollup_restarts_at_a_new_control_inventory(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "p", "t")
+    op_wake(mut r, "p")
+    answer_opened(mut r, "p", 1u64)
+    let live = last(r, "p")
+    let Serving(gen) = live.role else {
+        fail("owed rollup: expected a serving child")
+    }
+    let mut candidate = clone(live)
+    candidate.role = Serving(gen + 1u64)
+    let debt = place_owed_reply([owed_entry(Reclaim, Transient)])
+    feed(
+        mut r,
+        [
+            Placed(clone(live), clone(debt)),
+            Placed(
+                clone(candidate),
+                place_owed_reply([owed_entry(Reclaim, Capacity), owed_entry(Cut, Refused)]),
+            ),
+        ],
+    )
+    let NodeAnswer(before) = observe_answer(mut r, NodeAsk) else {
+        fail("owed rollup: no node answer")
+    }
+    expect(before.owed_count == 3u64, "owed rollup omitted a serving generation's duties")
+    let Some(run) = vol_read(r.h, "p").run else {
+        fail("owed rollup: no serving run to adopt")
+    }
+    let child = launcher.ChildState(
+        child: clone(live),
+        phase: Started,
+        selection: Some(clone(run.selected)),
+        answer: None,
+        store_accepted: true,
+    )
+    feed(mut r, [Inventory([take child], list.new(), list.new())])
+    let NodeAnswer(fresh) = observe_answer(mut r, NodeAsk) else {
+        fail("owed rollup: no node answer after reconnect")
+    }
+    expect(fresh.owed_count == 0u64, "owed rollup inherited a list from the old session")
+    answer_opened(mut r, "p", 1u64)
+    feed(mut r, [Placed(clone(live), take debt)])
+    let replayed = owed_row(mut r, "p", live, SECOND_NS)
+    expect(
+        list.len(replayed.owed) == 1u64
+            && owing_is(replayed.owed[0u64], ReclaimDuty, TransientCause, 1000u64),
+        "owed rollup did not age the replay from the new session",
+    )
+    unplug(mut r)
+    Ok(())
+}
+
 // One journal helper ask on session `session` at monotonic time `mono_ns`.
 fn owed_journal(mut r: Rig, session: u64, take ask: journal_wire.Ask, mono_ns: u64) waits {
     let (to, from): (Sender[journal_wire.Answer], Receiver[journal_wire.Answer]) = channel.new(1)

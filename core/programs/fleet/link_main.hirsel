@@ -326,6 +326,7 @@ pub fn main(
                     awake: clone(status.awake),
                     wanted_bytes: status.wanted_bytes,
                     capacity_bytes: status.capacity_bytes,
+                    owed_count: status.owed_count,
                 )
                 needs_bucket = match status.seed {
                     Some(seed) => seed.bucket == None,

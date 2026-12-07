@@ -998,6 +998,7 @@ fn write_node_json(w: std.json.Writer, mut out: String, depth: u64, s: live.Drai
             std.json.field_bool(w2, mut obj_out, mut items, "completed", s.completed)
             std.json.field_u64(w2, mut obj_out, mut items, "held", s.held)
             std.json.field_u64(w2, mut obj_out, mut items, "incoming_permits", s.incoming_permits)
+            std.json.field_u64(w2, mut obj_out, mut items, "owed_count", s.owed_count)
             std.json.write_member(w2, mut obj_out, mut items, "places")
             std.json.array(
                 w2,
@@ -1072,6 +1073,8 @@ fn push_node_text(mut out: String, s: live.DrainStatus) {
     string.push_u64(mut out, s.held)
     string.push(mut out, "  incoming ")
     string.push_u64(mut out, s.incoming_permits)
+    string.push(mut out, "  owed ")
+    string.push_u64(mut out, s.owed_count)
     string.push(mut out, "\n")
     if list.len(s.awake) != 0u64 {
         string.push(mut out, "  awake")

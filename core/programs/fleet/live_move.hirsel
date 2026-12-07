@@ -39,16 +39,18 @@ pub type MoveError: codec + key + send =
 /// What a host's node view says about the Places it runs, carried by its `MoveReport`: per
 /// reason, the Places that stayed awake past their idle deadline (SPEC 9424 §11.9), and the
 /// planned bytes it wants against its Store memory budget, which a move target's score reads
-/// (FLT-4 "Destination choice").
+/// (FLT-4 "Destination choice"). `owed_count` includes every serving generation and the
+/// host's journal stream; it does not affect placement or health.
 pub type Gauge: codec + key + send {
     awake: List[(runner.AwakeWhy, u64)],
     wanted_bytes: u64,
-    capacity_bytes: u64
+    capacity_bytes: u64,
+    owed_count: u64
 }
 
 /// The gauge of a host that has not read its node view.
 pub fn no_gauge() -> Gauge {
-    Gauge(awake: list.new(), wanted_bytes: 0, capacity_bytes: 0)
+    Gauge(awake: list.new(), wanted_bytes: 0, capacity_bytes: 0, owed_count: 0)
 }
 
 /// One scope's answer in `Wire.HorizonTimesAnswer` (9431 §4.2).

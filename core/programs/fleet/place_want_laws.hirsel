@@ -488,6 +488,7 @@ fn law_local_node(node: u64, incarnation: u64) -> platform.operator.Node {
         wanted_bytes: 0,
         capacity_bytes: 0,
         awake: list.new(),
+        owed_count: 0,
     )
 }
 

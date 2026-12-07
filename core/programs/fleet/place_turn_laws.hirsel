@@ -44,6 +44,46 @@ fn status_lists(mut cl: MoveCluster, place: u64) -> bool waits {
     false
 }
 
+fn fleet_status_owed(mut cl: MoveCluster, node: u64) -> u64 waits {
+    let FleetRecord(_, _, nodes) = operator_ask(mut cl, FleetStatus) else {
+        fail("the controller did not answer its status")
+    }
+    for status in nodes {
+        if status.node == node {
+            return status.owed_count
+        }
+    }
+    fail("the controller's status did not list the member")
+}
+
+// FLT-4: a link's latest MoveReport supplies that node's owed count, including a clear.
+@test
+fn fleet_status_reports_owed_per_node(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    // We send the worker's reports ourselves, but take the real authenticated link path.
+    cl.offline1 = true
+    let mut gauge = live.no_gauge()
+    for count in [3u64, 0u64] {
+        gauge.owed_count = count
+        live.send(mut cl.b.hub, 0u64, 0u64, MoveReport(PLACES, 0u64, clone(gauge)))
+        let start = host.mono_ns(clock)
+        while fleet_status_owed(mut cl, 1u64) != count {
+            tick(mut cl.b, clock)
+            move_step(mut cl, clock, random)
+            check_time(clock, start, "fleet status did not reflect node 1's latest owed count")
+        }
+        if fleet_status_owed(mut cl, 2u64) != 0u64 {
+            fail("node 1's owed count leaked to node 2")
+        }
+    }
+    Ok(())
+}
+
 /// bug: A Placement or a host's want of a batched turn is named outside the controller before the turn's one durable wait, so a controller that crashes in the wait loses a Place a host was sent, granted or listed; a later Placement of the turn reads capacity from the published rows and is admitted to a node an earlier one filled; or a restart before the wait issues a want's Place a second time.
 /// oracle: 9424 SPEC §7 law 20 and §2.5 "Commit and publish". Node 2 offers 1 slot. One round of the controller loop's own `round_open` and `round_command` takes host 1's wants for kid-a and kid-b and Placements of Places 1 and 2 on node 2, answering neither operator. Before `round_close`, `DeployRecord` of each answers `NoDeploy`, the status lists none, and stepping the cluster sends host 1 no grant and no Order. `round_close` answers operator 1 `PlacementAccepted(2, 7)` and then operator 2 `PlacementDenied(FullClass)`, node 2's one slot having gone to Place 1; host 1 then receives a grant for each want at the hand-computed numbers and the Orders (kid-a, 301078693341802122) and (kid-b, 18353592387764345594) at node 1, incarnation 6, generation 1, and the status lists both and Place 1, not Place 2. A second round takes the wants for kid-c and kid-d and the controller restarts before it closes: sent again, each is granted once at its hand-computed number, ordered at generation 1, and node 1 holds 4 host-requested Places.
 @test

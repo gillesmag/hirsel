@@ -366,7 +366,8 @@ fn node(context: Option<&str>, env: &mut Envelope) -> Result<(), Failure> {
             "generation":a.generation.to_string(),
             "current":a.incarnation == node.incarnation
         })).collect::<Vec<_>>(),
-        "stream_owed":node.stream_owed.iter().map(owing_json).collect::<Vec<_>>()
+        "stream_owed":node.stream_owed.iter().map(owing_json).collect::<Vec<_>>(),
+        "owed_count":node.owed_count
     }));
     Ok(())
 }

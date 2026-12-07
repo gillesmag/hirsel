@@ -741,6 +741,7 @@ fn joined_host_retries_enroll_after_a_read_timeout() {
             seed: Some(seed),
             link_identity_missing: false,
             stream_owed: vec![],
+            owed_count: 0,
             asking: 0,
             asking_oldest_ms: 0,
             refused: 0,

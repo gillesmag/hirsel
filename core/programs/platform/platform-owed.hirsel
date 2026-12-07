@@ -119,6 +119,18 @@ fn workload_owed(v: Vol, mono_ns: u64) -> List[operator.Owing] {
     list.new()
 }
 
+// The node counts each duty of each serving generation, including candidates,
+// and the host stream. Identical duties in different generations still count twice.
+fn node_owed_count(h: Host) -> u64 {
+    let mut count = list.len(h.journal.owed)
+    for (_, v) in h.vol {
+        for held in v.owed {
+            count += list.len(held.entries)
+        }
+    }
+    count
+}
+
 fn age_owing(take entries: List[operator.Owing], by_ms: u64) -> List[operator.Owing] {
     let mut out: List[operator.Owing] = list.with_capacity(list.len(entries))
     for take entry in entries {

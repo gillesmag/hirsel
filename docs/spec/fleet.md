@@ -739,8 +739,11 @@ can request local founder placement, which also verifies its Catalog attestation
   frame. `hirsel fleet status --state DIR [--json]` prints the bucket coordinates the
   controller runs with (`bucket`, null with no bucket) and the record of every roster
   member, with, per reason, the member's Places that stayed awake past their idle
-  deadline (`awake`), from the counts its link helper read from the node view and sent
-  with its last `MoveReport`.
+  deadline (`awake`), and the total owed duties (`owed_count`) across every serving
+  child generation, including cutover candidates, and the host stream. The link helper
+  reads both from the host's node view and sends them in `MoveReport`. Status uses the
+  current incarnation's latest report; until that report the count is zero. The count
+  affects neither health nor placement.
   The Catalog, the controller, the journal helper and the launcher each log bucket failures as one
   line per `BUCKET_LOG_NS` (10 s), with counts by error class and at most three example
   Place numbers, and log one line when a whole window passes with none after a failure.
