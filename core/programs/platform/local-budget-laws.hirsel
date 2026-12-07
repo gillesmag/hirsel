@@ -236,7 +236,7 @@ pub fn law_local_start_fail(
         trace_sink,
     )
     let named = match local.route(run.door, A) {
-        Error(Failed(why)) => string.find(why, 0u64, "the place's maker failed") != None,
+        Error(Failed(why)) => why == "local: the shard failed: Fail: the place's maker failed",
         _ => false,
     }
     end_local(parent, take run) && named

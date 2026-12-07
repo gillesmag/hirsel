@@ -417,37 +417,19 @@ fn watch_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: share
     let Ok(take running) = task.spawn_unit(tasks, bytes allowance, take seed, run) else {
         return
     }
-    let why = match task.join(take running) {
+    let cause = match task.join(take running) {
         Ok(()) => return,
-        Error(Failed(causes)) => shard_failure(causes),
-        Error(Cancelled(causes)) => shard_failure(causes),
+        Error(Failed(causes)) => std.task.causes_text(causes),
+        Error(Cancelled(causes)) => std.task.causes_text(causes),
     }
+    let mut why = string.from("local: the shard failed: ")
+    string.push(mut why, cause)
     if let Ok(()) = channel.try_send(deaths, (index, take why)) {
         // Wake-only notice: the death report is already queued in `deaths`; if the actor inbox
         // is full, the actor drains `deaths` right after handling the message already queued.
         // wake-only: a pending wake already wakes the receiver
         let _ = channel.try_send(wake, ShardEnded)
     }
-}
-
-// Hirsel gap: std has no public text for a cause chain (refuse.cause_name is private).
-fn shard_failure(causes: Causes) -> String {
-    let mut why = string.from("local: the shard failed: ")
-    for cause in causes {
-        match cause.kind {
-            Fail(text) => string.push(mut why, text),
-            Overflow => string.push(mut why, "Overflow"),
-            Bounds => string.push(mut why, "Bounds"),
-            Division => string.push(mut why, "Division"),
-            Unwrap => string.push(mut why, "Unwrap"),
-            Cancelled => string.push(mut why, "Cancelled"),
-            Capacity(_) => string.push(mut why, "Capacity"),
-            OutOfTime => string.push(mut why, "OutOfTime"),
-            Stack => string.push(mut why, "Stack"),
-        }
-        break
-    }
-    why
 }
 
 fn forward_places(take relay: ForwardPlaces) -> () waits {
