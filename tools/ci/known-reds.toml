@@ -384,3 +384,33 @@ first_red = "04042ddb9211"
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#runtime-fleet-host-move"
 owner = "Runtime"
 first_red = "6e8e77b66dd3"
+
+# Sentinel cff94a61 chunk 2 triage (lane 5407): aarch64 host_memory fixture refused by the CoreIR alloc-row check (`f3: alloc Own … size v1 (not a constant) … does not cover its 67108864 bytes`).
+[reds."//:core-llvm-aarch64-runtime"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-llvm-aarch64-runtime"
+owner = "Compiler"
+first_red = "cff94a61cc3d"
+
+# codec_vectors:simd_codec hits the CoreIR specialize_unit panic (`f0: a3: byte step into a word`) from 010e3a5e; patched by 8e987f0d, awaiting sentinel confirmation.
+[reds."//:core-native-laws-cranelift"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-native-laws-cranelift"
+owner = "Compiler"
+first_red = "010e3a5ed394"
+
+# Same specialize_unit panic as core-store-s1-cranelift-8 (010e3a5e; patched by 8e987f0d, awaiting sentinel confirmation).
+[reds."//:core-store-s1-llvm-8"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-store-s1-llvm-8"
+owner = "Compiler"
+first_red = "010e3a5ed394"
+
+# store@1/store/bucket_test_m2_link_recovery (Cranelift): `one byte above the wire limit was admitted for GET` at store_trust_laws.hirsel:624.
+[reds."//:core-store-s1-cranelift-12"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-cranelift-12"
+owner = "S&R"
+first_red = "cff94a61cc3d"
+
+# core_inventory gated_libraries_reach_only_allowlisted_core: store reaches core@1/host/ENTRY_RECORD_BYTES (f42525c5) and core@1/task/{give_back,widen} (7868e79c) outside core/HOOK-ALLOWLIST.
+[reds."//:hirsel-core-driver-unittest-shard-1"]
+ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-store-hook-allowlist-reach"
+owner = "S&R"
+first_red = "cff94a61cc3d"
