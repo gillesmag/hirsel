@@ -425,7 +425,10 @@ def distribution_gates(out, call, Raw, reads, slots):
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain",
                                        "HIRSEL_REGISTRY_BOOT": "//tools/buck2:registry-local-boot"}))
     out.append("\n" + call("hirsel_script_test", name="fleet-host-erase", script="tools/tests/fleet_host_erase.py", host=True,
-                            data=["tools/tests/store_object_server.py"],
+                            data=["tools/tests/store_object_server.py",
+                                  "core/programs/fleet/live_control.hirsel",
+                                  "core/programs/fleet/live_removal.hirsel",
+                                  "core/programs/platform/launcher.hirsel"],
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
     out.append("\n" + call("hirsel_script_test", name="fleet-deploy-delivery", script="tools/tests/fleet_deploy_delivery.py", host=True,
                             data=["core/tools/operator_fixture.py", "tools/tests/store_object_server.py",

@@ -345,11 +345,6 @@ first_red = "5b6fd2304da3"
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#sr-store-reaches-secret"
 owner = "S&R"
 first_red = "5b6fd2304da3"
-# fleet_host_erase.py:55 expects RemovalStream (13, place, generation, 0) but c90e6e2d (A1) deleted ReadFleetTime from OperatorAsk in core/programs/fleet/live_control.hirsel, shifting RemovalStream from 13 to 12; reproduced on 5b0b604d (60cd344e^) and 60cd344e.
-[reds."//:fleet-host-erase"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#runtime-fleet-host-erase-removal-stream"
-owner = "Runtime"
-first_red = "140962069455"
 # store_restore.py:53 host restore --plan is refused 75 BusyClass "the host is reconciling with the launcher" (platform-operator.hirsel binds_sent guard).
 [reds."//:store-restore-directory"]
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#runtime-restore-plan-reconciling"

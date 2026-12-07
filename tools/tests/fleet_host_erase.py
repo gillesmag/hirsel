@@ -9,8 +9,42 @@ import sys
 import tempfile
 
 # Anchored to this file: the host re-runs it as `ctl` from its own state directory.
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "core/tools"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "core/tools"))
 from scratch_xdg import scratch_xdg
+
+
+def enum_tags(relpath, type_name):
+    lines = (ROOT / relpath).read_text(encoding="utf-8").splitlines()
+    prefix = f"pub type {type_name}"
+    start = next(i for i, line in enumerate(lines)
+                 if line.startswith(prefix) and len(line) > len(prefix) and line[len(prefix)] in ": =")
+    rhs = lines[start].split("=", 1)[1].split("//", 1)[0].strip()
+    if rhs:
+        names = [part.strip().split("(")[0].strip() for part in rhs.split("|")]
+        return {name: idx for idx, name in enumerate(names)}
+    names = []
+    for line in lines[start + 1:]:
+        if not line.strip():
+            break
+        stripped = line.split("//", 1)[0].strip()
+        if not stripped:
+            continue
+        if not line.startswith("    "):
+            break
+        if stripped.startswith("|"):
+            stripped = stripped[1:].strip()
+        elif names:
+            continue
+        names.append(stripped.split("(")[0].strip())
+    return {name: idx for idx, name in enumerate(names)}
+
+
+OPERATOR_ASK = enum_tags("core/programs/fleet/live_control.hirsel", "OperatorAsk")
+OPERATOR_ANSWER = enum_tags("core/programs/fleet/live_control.hirsel", "OperatorAnswer")
+REMOVAL_PHASE = enum_tags("core/programs/fleet/live_removal.hirsel", "RemovalPhase")
+LAUNCHER_REQUEST = enum_tags("core/programs/platform/launcher.hirsel", "Request")
+LAUNCHER_EVENT = enum_tags("core/programs/platform/launcher.hirsel", "Event")
 
 
 def field(value):
@@ -43,17 +77,19 @@ def remove_wait_json(hirsel, state, env):
         controller.settimeout(10)
         with subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True) as client:
-            for phase, outstanding in [(0, 1), (3, 0)]:  # Fencing, Removed
+            for phase, outstanding in [(REMOVAL_PHASE["Fencing"], 1), (REMOVAL_PHASE["Removed"], 0)]:
                 peer, _ = controller.accept()
                 with peer, peer.makefile("rb") as stream:
                     peer.settimeout(10)
-                    assert event(stream) == struct.pack("<IQ", 7, place)  # RemovePlace
-                    peer.sendall(field(struct.pack("<IQIQ", 16, generation, phase, outstanding)))
+                    assert event(stream) == struct.pack("<IQ", OPERATOR_ASK["RemovePlace"], place)
+                    peer.sendall(field(struct.pack(
+                        "<IQIQ", OPERATOR_ANSWER["RemovalRecorded"], generation, phase, outstanding)))
                 peer, _ = controller.accept()
                 with peer, peer.makefile("rb") as stream:
                     peer.settimeout(10)
-                    assert event(stream) == struct.pack("<IQQI", 13, place, generation, 0)  # RemovalStream
-                    peer.sendall(field(struct.pack("<II", 25, 0)))  # PendingStream(None)
+                    assert event(stream) == struct.pack(
+                        "<IQQI", OPERATOR_ASK["RemovalStream"], place, generation, 0)
+                    peer.sendall(field(struct.pack("<II", OPERATOR_ANSWER["PendingStream"], 0)))  # None
             output, error = client.communicate(timeout=10)
             assert client.returncode == 0, (output, error)
     assert json.loads(output) == dict(place=place, generation=generation, phase="Removed",
@@ -70,22 +106,23 @@ def catalog(control):
         ctl.settimeout(20)
         ctl.connect(control)
         with ctl.makefile("rb") as stream:
-            ctl.sendall(field(struct.pack("<I", 0)))  # Hello
-            assert event(stream).startswith(struct.pack("<I", 0)), "expected Inventory"
+            ctl.sendall(field(struct.pack("<I", LAUNCHER_REQUEST["Hello"])))
+            assert event(stream).startswith(struct.pack("<I", LAUNCHER_EVENT["Inventory"])), "expected Inventory"
 
             # A class child with a Disk store owes its group's directory after drain; the
             # launcher derives it from the group's name.
             directory = Path("groups", "child").resolve()
-            delete_store = struct.pack("<I", 19) + field(b"child")
-            exchange(ctl, stream, delete_store, delete_store)
+            delete_store = struct.pack("<I", LAUNCHER_REQUEST["DeleteStore"]) + field(b"child")
+            store_deleted = struct.pack("<I", LAUNCHER_EVENT["StoreDeleted"]) + field(b"child")
+            exchange(ctl, stream, delete_store, store_deleted)
             assert not directory.exists(), "StoreDeleted preceded directory removal"
 
             # EraseSeat carries the exact controller-authorized unbound FinishErase.
             endpoint = Path("endpoint").read_bytes()
             seat = b"".join(map(field, (endpoint, b"us-east-1", b"drill", b"fleet/place/2/")))
             claim = erase_claim()
-            order = struct.pack("<IQQ", 28, 2, 8) + seat + field(claim)
-            completion = struct.pack("<IQQ", 31, 2, 8) + field(claim)
+            order = struct.pack("<IQQ", LAUNCHER_REQUEST["EraseSeat"], 2, 8) + seat + field(claim)
+            completion = struct.pack("<IQQ", LAUNCHER_EVENT["SeatStoreDeleted"], 2, 8) + field(claim)
             exchange(ctl, stream, order, completion)
             Path("completed").touch()
 
