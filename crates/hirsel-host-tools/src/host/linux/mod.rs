@@ -390,6 +390,19 @@ pub fn resident_split() -> Option<(u64, u64)> {
     Some((field("RssAnon:")?, field("RssFile:")?))
 }
 
+/// This process's peak resident set in bytes since it started (`ru_maxrss`,
+/// KiB on Linux), 0 when it cannot be read.
+pub fn peak_resident_bytes() -> u64 {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    // SAFETY: getrusage writes one rusage into the buffer.
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } != 0 {
+        return 0;
+    }
+    // SAFETY: the call succeeded, so the whole struct is written.
+    let usage = unsafe { usage.assume_init() };
+    (usage.ru_maxrss as u64) << 10
+}
+
 /// This process's umask, as the kernel reports it in `/proc/self/status`; reading
 /// it changes nothing, so no other thread ever creates a file under another mask.
 pub fn umask() -> io::Result<u32> {

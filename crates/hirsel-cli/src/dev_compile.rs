@@ -287,7 +287,8 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
         drop(request);
         if tracing {
             // What the worker keeps between requests: its resident bytes once
-            // the request's sets are settled and its free pages returned.
+            // the request's sets are settled and its free pages returned, and
+            // its peak so far, which names the request that raised it.
             let split = hirsel_host_tools::resident_split();
             eprintln!(
                 "hirsel-dev-settled {}",
@@ -295,6 +296,7 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
                     "resident_bytes": hirsel_host_tools::resident_bytes(),
                     "anonymous_bytes": split.map(|(anonymous, _)| anonymous),
                     "file_bytes": split.map(|(_, file)| file),
+                    "peak_bytes": hirsel_host_tools::peak_resident_bytes(),
                 })
             );
         }

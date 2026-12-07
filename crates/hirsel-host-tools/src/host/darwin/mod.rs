@@ -402,6 +402,19 @@ pub fn resident_split() -> Option<(u64, u64)> {
     None
 }
 
+/// This process's peak resident set in bytes since it started (`ru_maxrss`,
+/// bytes on Darwin), 0 when it cannot be read.
+pub fn peak_resident_bytes() -> u64 {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    // SAFETY: getrusage writes one rusage into the buffer.
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } != 0 {
+        return 0;
+    }
+    // SAFETY: the call succeeded, so the whole struct is written.
+    let usage = unsafe { usage.assume_init() };
+    usage.ru_maxrss as u64
+}
+
 /// This process's umask. Darwin has no call that only reads it, so this sets
 /// the mask and restores it at once; a file another thread creates in between
 /// is created under 0o077.

@@ -118,7 +118,8 @@ fn packed_body_edits_keep_the_worker_bounded() {
     let peak = peak_rss(child);
     let log = fs::read_to_string(log).unwrap();
     // The worker's own resident bytes once each request settled, which it
-    // does after it replies: total, anonymous and file-backed.
+    // does after it replies: total, anonymous and file-backed; and its peak
+    // so far.
     let settled = log
         .lines()
         .filter_map(|line| line.strip_prefix("hirsel-dev-settled "))
@@ -129,13 +130,25 @@ fn packed_body_edits_keep_the_worker_bounded() {
                 bytes("resident_bytes"),
                 bytes("anonymous_bytes"),
                 bytes("file_bytes"),
+                bytes("peak_bytes"),
             ]
         })
         .collect::<Vec<_>>();
     assert_eq!(settled.len(), EDITS + 1);
     let mib = |at: usize| settled[at].map(|bytes| bytes >> 20);
+    // The requests that raised the peak, by more than the slack's eighth.
+    let raised = settled
+        .iter()
+        .enumerate()
+        .scan(0, |before, (generation, bytes)| {
+            let rise = bytes[3].saturating_sub(*before);
+            *before = bytes[3];
+            Some((rise > SLACK / 8).then_some((generation, bytes[3] >> 20)))
+        })
+        .flatten()
+        .collect::<Vec<_>>();
     let summary = format!(
-        "peak {} MiB; settled MiB [total, anonymous, file] at edit 5 {:?}, at edit {EDITS} {:?}",
+        "peak {} MiB, raised at (edit, MiB) {raised:?}; settled MiB [total, anonymous, file, peak] at edit 5 {:?}, at edit {EDITS} {:?}",
         peak >> 20,
         mib(5),
         mib(EDITS)
