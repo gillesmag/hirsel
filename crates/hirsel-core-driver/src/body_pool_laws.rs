@@ -150,3 +150,94 @@ fn bodies_checked_side_by_side_are_the_serial_check() {
         assert_eq!(seen(&serial), seen(&side), "{name}");
     }
 }
+
+/// Cold and warm checks must bind symbols and emit refusals in source order.
+/// Reuse the same source text in two modules to exercise the editor parse cache
+/// and give each module differently typed and unresolved bodies.
+#[test]
+fn parallel_front_end_preserves_symbols_diagnostics_and_body_records() {
+    fn check(root: &Path, jobs: usize) -> Vec<Arc<CheckProduct>> {
+        let mut input = request("pub fn root_name() -> u64 { 7u64 }", root);
+        for (name, source) in [
+            ("zebra", "fn from_zebra(value: u64) -> bool { value }"),
+            ("apple", "fn from_apple() -> u64 { absent_apple }"),
+            (
+                "derived",
+                "fn from_shared(shared_value: u64) -> u64 { shared_value }",
+            ),
+            (
+                "repeat",
+                "fn from_shared(shared_value: u64) -> u64 { shared_value }",
+            ),
+            ("banana", "fn from_banana() -> u64 { absent_banana }"),
+            ("yellow", "fn from_yellow() -> u64 { false }"),
+            ("broken", "fn broken_on_the_left("),
+            ("wrong", "fn broken_on_the_right() {"),
+        ] {
+            let path = root.join(format!("{name}.hirsel"));
+            std::fs::write(&path, source).unwrap();
+            input.inputs.packages[0]
+                .sources
+                .push(hirsel_core_resolve::ModuleSource::disk(
+                    path,
+                    vec![name.into()],
+                    false,
+                ));
+        }
+        let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+        let mut cache = crate::editor_cache::Cache::default();
+        super::WORKERS.set(Some(jobs));
+        let output = (0..2)
+            .map(|pass| {
+                let mut editor = crate::editor_cache::Check::default();
+                let product = driver
+                    .check_for_editor(input.clone(), &mut cache, &mut editor)
+                    .unwrap();
+                let stats = editor.stats(&cache);
+                assert_eq!(stats.parse_hits, if pass == 0 { 1 } else { 7 });
+                product
+            })
+            .collect();
+        super::WORKERS.set(None);
+        output
+    }
+    let one = tempfile::tempdir().unwrap();
+    let two = tempfile::tempdir().unwrap();
+    for (serial, parallel) in check(one.path(), 1).into_iter().zip(check(two.path(), 2)) {
+        let spellings = |p: &CheckProduct| {
+            (0..p.index.symbols.len())
+                .map(|id| {
+                    p.index
+                        .symbols
+                        .text(hirsel_core_syntax::Symbol(id as u32))
+                        .to_owned()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(spellings(&serial), spellings(&parallel));
+        assert_eq!(serial.files.len(), parallel.files.len());
+        for (expected, actual) in serial.files.iter().zip(&parallel.files) {
+            assert_eq!(expected.syntax, actual.syntax);
+        }
+        assert!(serial.diagnostics.len() >= 4, "{:?}", serial.diagnostics);
+        assert_eq!(serial.diagnostics, parallel.diagnostics);
+        assert_eq!(
+            crate::encode(&serial.incomplete).unwrap(),
+            crate::encode(&parallel.incomplete).unwrap()
+        );
+        assert_eq!(
+            crate::encode(&serial.resources).unwrap(),
+            crate::encode(&parallel.resources).unwrap()
+        );
+        assert_eq!(serial.rechecked, parallel.rechecked);
+        assert_eq!(serial.root, parallel.root);
+        let records = |p: &CheckProduct| {
+            p.definitions
+                .iter()
+                .map(|(path, body)| (path.clone(), (body.key.clone(), body.record)))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        assert!(!serial.definitions.is_empty());
+        assert_eq!(records(&serial), records(&parallel));
+    }
+}

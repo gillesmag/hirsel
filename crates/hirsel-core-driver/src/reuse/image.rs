@@ -3,17 +3,17 @@
 use super::*;
 
 // Per-identity cache: own rows sit in a flat Vec, while published prefix rows are
-// allocated only as a request names it. Each semantic lookup is performed once.
+// allocated only as a request names it. Values are shared by all workers of the request.
 pub(super) struct Demand<T> {
     base: usize,
-    own: std::cell::RefCell<Vec<Option<T>>>,
-    prefix: std::cell::RefCell<rustc_hash::FxHashMap<u32, T>>,
+    own: RwLock<Vec<Option<T>>>,
+    prefix: RwLock<rustc_hash::FxHashMap<u32, T>>,
 }
 impl<T: Copy> Demand<T> {
     pub(super) fn new(base: usize, len: usize) -> Self {
         Self {
             base,
-            own: std::cell::RefCell::new(vec![None; len - base]),
+            own: RwLock::new(vec![None; len - base]),
             prefix: Default::default(),
         }
     }
@@ -25,18 +25,18 @@ impl<T: Copy> Demand<T> {
     ) -> io::Result<T> {
         let id = id as usize;
         if id < self.base {
-            if let Some(&value) = self.prefix.borrow().get(&(id as u32)) {
+            if let Some(&value) = self.prefix.read().unwrap().get(&(id as u32)) {
                 return Ok(value);
             }
             let value = f()?;
-            self.prefix.borrow_mut().insert(id as u32, value);
+            self.prefix.write().unwrap().insert(id as u32, value);
             return Ok(value);
         }
-        if let Some(value) = self.own.borrow()[id - self.base] {
+        if let Some(value) = self.own.read().unwrap()[id - self.base] {
             return Ok(value);
         }
         let value = f()?;
-        self.own.borrow_mut()[id - self.base] = Some(value);
+        self.own.write().unwrap()[id - self.base] = Some(value);
         Ok(value)
     }
 }

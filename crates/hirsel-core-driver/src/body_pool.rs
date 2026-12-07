@@ -9,8 +9,8 @@ use hirsel_core_front::{CoreCheck, Emitter, Program};
 use hirsel_core_ids::{DefPath, published};
 use hirsel_core_resolve::Site;
 use hirsel_core_syntax::Span;
-use std::collections::BTreeMap;
-use std::io;
+use std::collections::{BTreeMap, BTreeSet};
+use std::{io, sync::Arc};
 
 /// A body the request checks: its function, its key, the key pointer a
 /// lookup already hashed, whether its resolution was refused past a resource
@@ -22,6 +22,155 @@ pub(crate) struct BodyCheck {
     pub(crate) pointer: Option<ContentHash>,
     pub(crate) refused: bool,
     pub(crate) duplicated: bool,
+}
+
+pub(super) struct Lookup<'a> {
+    pub(super) program: &'a Program<'a>,
+    pub(super) keys: &'a crate::reuse::Keys,
+    pub(super) resolutions: &'a [Vec<Arc<crate::Resolution>>],
+    pub(super) prior: &'a check_index::ProgramIndex,
+    pub(super) definitions: &'a BTreeMap<DefPath, Arc<DefinitionProduct>>,
+    pub(super) rows: &'a BTreeMap<DefPath, check_index::Row>,
+    pub(super) store: &'a Store,
+    pub(super) duplicated: &'a BTreeSet<&'a DefPath>,
+    pub(super) same_shape: bool,
+    pub(super) verify_ir: bool,
+}
+
+type LookupResult = (BodyCheck, Option<Arc<DefinitionProduct>>);
+
+impl Lookup<'_> {
+    /// Prepare keys and read records in parallel. The caller applies editor
+    /// hits and publishes rows in the returned schedule order.
+    pub(super) fn bodies<const MEASURE: bool>(
+        &self,
+        scheduled: impl Iterator<Item = usize>,
+        threads: usize,
+        meter: &mut crate::Meter,
+    ) -> io::Result<Vec<LookupResult>> {
+        let _phase = hirsel_meter::trace::span("body key lookup");
+        let ids: Vec<_> = scheduled
+            .filter(|&f| self.program.fns[f].body.is_some())
+            .collect();
+        if threads <= 1 || ids.len() <= 1 {
+            let mut scratch = crate::reuse::BodyKeyScratch::default();
+            return ids
+                .into_iter()
+                .map(|f| self.read::<MEASURE>(f, &mut scratch, Some(meter)))
+                .collect();
+        }
+        let chunk = ids.len().div_ceil(threads.saturating_mul(4));
+        let groups = hirsel_guard::in_order_on(
+            hirsel_guard::Pool {
+                threads,
+                stack: hirsel_guard::JOB_STACK,
+            },
+            ids.chunks(chunk).collect(),
+            |group| {
+                let mut scratch = crate::reuse::BodyKeyScratch::default();
+                group
+                    .iter()
+                    .map(|&f| {
+                        hirsel_core_ids::published::catch_io(|| {
+                            self.read::<false>(f, &mut scratch, None)
+                        })
+                    })
+                    .collect::<io::Result<Vec<_>>>()
+            },
+        )?;
+        Ok(groups.into_iter().flatten().collect())
+    }
+
+    fn read<const MEASURE: bool>(
+        &self,
+        f: usize,
+        scratch: &mut crate::reuse::BodyKeyScratch,
+        meter: Option<&mut crate::Meter>,
+    ) -> io::Result<LookupResult> {
+        let p = self.program;
+        let fd = &p.fns[f];
+        let module = &p.modules[fd.at.module as usize];
+        let resolution = &self.resolutions[fd.at.module as usize][fd.at.item as usize];
+        let duplicated = self.duplicated.contains(&fd.path);
+        let recorded = if self.same_shape && !duplicated {
+            let source = self.keys.body_source(
+                p.index,
+                &fd.path,
+                module,
+                fd.at.item,
+                module.syntax.item(fd.at.item as usize),
+            )?;
+            crate::body::recorded_definition(
+                self.store,
+                self.prior,
+                &fd.path,
+                source,
+                self.definitions.get(&fd.path).zip(self.rows.get(&fd.path)),
+                self.verify_ir,
+            )?
+        } else {
+            None
+        };
+        let (key, key_hash) = match &recorded {
+            Some((product, hash)) => (product.key.clone(), *hash),
+            None => {
+                let mut derive = || {
+                    self.keys
+                        .for_body(p.index, &fd.path, module, fd.at.item, resolution, scratch)
+                };
+                let mut key = if MEASURE {
+                    meter.unwrap().measure("body keys/for_body", derive)?
+                } else {
+                    derive()?
+                };
+                // The entry's waits policy affects only the selected body.
+                if p.entry.as_ref() == Some(&fd.path) {
+                    key.environment = ContentHash::of_parts(
+                        "hirsel.entry-policy.v1",
+                        [&crate::encode(&p.entry)?[..], &key.environment.0],
+                    );
+                }
+                let hash = check_index::key_hash(&key)?;
+                (key, hash)
+            }
+        };
+        // Duplicate definitions share a path and are always checked.
+        let mut pointer = None;
+        let cached = if duplicated {
+            None
+        } else if let Some((product, _)) = recorded {
+            Some(product)
+        } else if !self.verify_ir
+            && let Some(product) = self
+                .definitions
+                .get(&fd.path)
+                .filter(|p| p.key == key && !p.is_damaged())
+        {
+            Some(Arc::clone(product))
+        } else {
+            crate::body::prior_definition(
+                self.store,
+                self.prior,
+                &fd.path,
+                &key,
+                key_hash,
+                &mut pointer,
+                self.verify_ir,
+            )?
+            .map(Arc::new)
+        };
+        Ok((
+            BodyCheck {
+                f,
+                key,
+                key_hash,
+                pointer,
+                refused: resolution.resource_refusal.is_some(),
+                duplicated,
+            },
+            cached,
+        ))
+    }
 }
 
 /// A checked body: its product, its key, the types an editor asked for, and
@@ -153,7 +302,7 @@ std::thread_local! {
 
 /// The threads a request checks its bodies on: `HIRSEL_JOBS`, or the calling
 /// thread alone while an instruction profile counts it.
-fn workers() -> usize {
+pub(super) fn workers() -> usize {
     #[cfg(test)]
     if let Some(workers) = WORKERS.get() {
         return workers;

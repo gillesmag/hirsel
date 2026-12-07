@@ -2,7 +2,11 @@ use crate::ContentHash;
 use hirsel_core_syntax::{
     Derive, Diagnostic, ParseMode, ParseOutput, ResourceRefusal, Symbol, Symbols, SyntaxFile,
 };
-use std::{collections::BTreeMap, io, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    sync::Arc,
+};
 
 pub struct ParseCache {
     parsed: BTreeMap<ContentHash, Revision>,
@@ -52,45 +56,61 @@ pub(crate) fn key(
     crate::native::key("hirsel.parse-cache.v2", &(hash, mode, style))
 }
 
-impl LocalParse {
-    pub(crate) fn read(
-        bytes: &[u8],
-        mode: ParseMode,
-        derive: Option<&Derive>,
-        symbols: &mut Symbols,
-    ) -> (Bound, Option<Self>) {
+struct Pending {
+    output: ParseOutput,
+    base: usize,
+    names: Box<[Box<str>]>,
+}
+
+impl Pending {
+    fn parse(bytes: &[u8], mode: ParseMode, derive: Option<&Derive>) -> Self {
         let mut local = Symbols::default();
         let base = local.len();
-        let mut output = hirsel_core_resolve::parse_module(bytes, mode, &mut local, derive);
-        let names: Box<[_]> = (base..local.len())
+        let output = hirsel_core_resolve::parse_module(bytes, mode, &mut local, derive);
+        let names = (base..local.len())
             .map(|i| Box::<str>::from(local.text(Symbol(i as u32))))
             .collect();
-        let bindings: Box<[_]> = names.iter().map(|name| symbols.intern(name)).collect();
-        let mut relocations = Vec::new();
-        for (i, token) in output.syntax.tree.tokens.iter_mut().enumerate() {
-            if let Some(slot) = (token.symbol.0 as usize).checked_sub(base) {
-                token.symbol = bindings[slot];
-                relocations.push((i as u32, slot as u32));
-            }
+        Self {
+            output,
+            base,
+            names,
         }
-        // Do not charge builder growth slack to every retained revision.
-        let file = &mut output.syntax;
-        file.items.shrink_to_fit();
-        file.generated_origins.shrink_to_fit();
-        file.tree.tokens.shrink_to_fit();
-        file.tree.nodes.shrink_to_fit();
-        file.tree.edges.shrink_to_fit();
-        let bound = Bound::from(output);
-        let clean =
-            (bound.diagnostics.is_empty() && bound.resource_refusal.is_none()).then(|| Self {
-                syntax: Arc::clone(&bound.syntax),
-                names,
-                bindings,
-                relocations: relocations.into_boxed_slice(),
-            });
-        (bound, clean)
     }
 
+    fn bind(mut self, symbols: &mut Symbols, retain: bool) -> (Bound, Option<LocalParse>) {
+        let clean =
+            retain && self.output.diagnostics.is_empty() && self.output.resource_refusal.is_none();
+        let bindings: Box<[_]> = self.names.iter().map(|name| symbols.intern(name)).collect();
+        let mut relocations = Vec::new();
+        let file = &mut self.output.syntax;
+        for (i, token) in file.tree.tokens.iter_mut().enumerate() {
+            if let Some(slot) = (token.symbol.0 as usize).checked_sub(self.base) {
+                token.symbol = bindings[slot];
+                if clean {
+                    relocations.push((i as u32, slot as u32));
+                }
+            }
+        }
+        if retain {
+            // Do not charge builder growth slack to every retained revision.
+            file.items.shrink_to_fit();
+            file.generated_origins.shrink_to_fit();
+            file.tree.tokens.shrink_to_fit();
+            file.tree.nodes.shrink_to_fit();
+            file.tree.edges.shrink_to_fit();
+        }
+        let bound = Bound::from(self.output);
+        let parsed = clean.then(|| LocalParse {
+            syntax: Arc::clone(&bound.syntax),
+            names: self.names,
+            bindings,
+            relocations: relocations.into_boxed_slice(),
+        });
+        (bound, parsed)
+    }
+}
+
+impl LocalParse {
     pub(crate) fn attach(&mut self, symbols: &mut Symbols) -> Bound {
         let mut changed = false;
         for (name, prior) in self.names.iter().zip(&mut self.bindings) {
@@ -162,7 +182,8 @@ impl ParseCache {
         self.bytes
     }
 
-    pub(crate) fn parse(
+    #[cfg(test)]
+    fn parse(
         &mut self,
         symbols: &mut Symbols,
         hash: ContentHash,
@@ -170,13 +191,23 @@ impl ParseCache {
         mode: ParseMode,
         derive: Option<&Derive>,
     ) -> io::Result<(Bound, bool)> {
-        let key = key(hash, mode, derive)?;
+        Ok(self.bind(key(hash, mode, derive)?, symbols, || {
+            Pending::parse(bytes, mode, derive)
+        }))
+    }
+
+    fn bind(
+        &mut self,
+        key: ContentHash,
+        symbols: &mut Symbols,
+        pending: impl FnOnce() -> Pending,
+    ) -> (Bound, bool) {
         self.clock += 1;
         if let Some(revision) = self.parsed.get_mut(&key) {
             revision.used = self.clock;
-            return Ok((revision.parsed.attach(symbols), false));
+            return (revision.parsed.attach(symbols), false);
         }
-        let (bound, parsed) = LocalParse::read(bytes, mode, derive, symbols);
+        let (bound, parsed) = pending().bind(symbols, true);
         if let Some(parsed) = parsed {
             let bytes = parsed.bytes();
             if bytes <= self.budget {
@@ -195,8 +226,143 @@ impl ParseCache {
                 );
             }
         }
-        Ok((bound, true))
+        (bound, true)
     }
+}
+
+pub(super) enum SourcesCache<'a> {
+    Uncached,
+    Session(&'a mut ParseCache),
+    Resident,
+}
+
+impl SourcesCache<'_> {
+    fn contains(&self, key: &ContentHash) -> bool {
+        match self {
+            Self::Uncached => false,
+            Self::Session(cache) => cache.parsed.contains_key(key),
+            Self::Resident => crate::working_sets::parsed_file(key).is_some(),
+        }
+    }
+}
+
+struct Source<'a> {
+    bytes: &'a [u8],
+    mode: ParseMode,
+    derive: Option<Derive>,
+    key: Option<ContentHash>,
+}
+
+impl Source<'_> {
+    fn parse(&self) -> Pending {
+        Pending::parse(self.bytes, self.mode, self.derive.as_ref())
+    }
+
+    fn bind(
+        self,
+        symbols: &mut Symbols,
+        cache: &mut SourcesCache<'_>,
+        pending: Option<Pending>,
+    ) -> (Bound, bool) {
+        match cache {
+            SourcesCache::Uncached => {
+                let bound = match pending {
+                    Some(pending) => pending.bind(symbols, false).0,
+                    None => hirsel_core_resolve::parse_module(
+                        self.bytes,
+                        self.mode,
+                        symbols,
+                        self.derive.as_ref(),
+                    )
+                    .into(),
+                };
+                (bound, true)
+            }
+            SourcesCache::Session(cache) => cache.bind(self.key.unwrap(), symbols, || {
+                pending.unwrap_or_else(|| self.parse())
+            }),
+            SourcesCache::Resident => {
+                let key = self.key.unwrap();
+                if let Some(hit) = crate::working_sets::parsed_file(&key) {
+                    return (hit.lock().unwrap().attach(symbols), false);
+                }
+                let (bound, parsed) = pending.unwrap_or_else(|| self.parse()).bind(symbols, true);
+                if let Some(parsed) = parsed {
+                    crate::working_sets::remember_parsed(key, parsed);
+                }
+                (bound, true)
+            }
+        }
+    }
+}
+
+/// Parse misses with file-local symbols, then attach every file in source
+/// order. The ordered attachment owns cache aging, eviction and symbol IDs.
+pub(super) fn parse_sources(
+    sources: &[crate::checked::CapturedSource],
+    symbols: &mut Symbols,
+    mut cache: SourcesCache<'_>,
+    has_std: bool,
+    threads: usize,
+) -> io::Result<(Vec<(Bound, bool)>, Vec<ContentHash>)> {
+    fn source(
+        (path, mode, bytes, hash, ..): &crate::checked::CapturedSource,
+        has_std: bool,
+        keyed: bool,
+    ) -> io::Result<Source<'_>> {
+        let derive = hirsel_core_resolve::codec_derive(&path.package, &path.modules, has_std);
+        let key = keyed
+            .then(|| key(*hash, *mode, derive.as_ref()))
+            .transpose()?;
+        Ok(Source {
+            bytes,
+            mode: *mode,
+            derive,
+            key,
+        })
+    }
+    let keyed = !matches!(cache, SourcesCache::Uncached);
+    let mut keys = Vec::new();
+    let mut outputs = Vec::with_capacity(sources.len());
+    if threads <= 1 || sources.len() <= 1 {
+        for input in sources {
+            let input = source(input, has_std, keyed)?;
+            keys.extend(input.key);
+            outputs.push(input.bind(symbols, &mut cache, None));
+        }
+        return Ok((outputs, keys));
+    }
+    let inputs = sources
+        .iter()
+        .map(|input| source(input, has_std, keyed))
+        .collect::<io::Result<Vec<_>>>()?;
+    let mut seen = BTreeSet::new();
+    let tasks = inputs
+        .iter()
+        .enumerate()
+        .filter(|(_, input)| {
+            input
+                .key
+                .is_none_or(|key| seen.insert(key) && !cache.contains(&key))
+        })
+        .collect();
+    let pending = hirsel_guard::in_order_on(
+        hirsel_guard::Pool {
+            threads,
+            stack: hirsel_guard::JOB_STACK,
+        },
+        tasks,
+        |(file, input)| Ok::<_, io::Error>((file, input.parse())),
+    )?;
+    let mut pending = pending.into_iter().peekable();
+    for (file, input) in inputs.into_iter().enumerate() {
+        let local = pending
+            .next_if(|(at, _)| *at == file)
+            .map(|(_, local)| local);
+        keys.extend(input.key);
+        outputs.push(input.bind(symbols, &mut cache, local));
+    }
+    Ok((outputs, keys))
 }
 
 #[cfg(test)]

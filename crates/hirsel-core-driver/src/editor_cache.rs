@@ -7,9 +7,8 @@ pub struct Callable {
 use crate::{ContentHash, ModuleInput, Resolution, parse_cache::ParseCache};
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::{NameIndex, SourceId};
-use hirsel_core_syntax::{Derive, Item, ParseMode, Span, Symbols};
+use hirsel_core_syntax::{Item, Span};
 use std::collections::BTreeMap;
-use std::io;
 use std::sync::Arc;
 
 pub type FieldTypes = BTreeMap<(DefPath, String), (Arc<str>, Option<DefPath>)>;
@@ -20,7 +19,7 @@ const PARSE_BUDGET: usize = 32 << 20;
 const TYPE_BUDGET: usize = 16 << 20;
 
 pub struct Cache {
-    parse: ParseCache,
+    pub(crate) parse: ParseCache,
     bodies: BTreeMap<(DefPath, ContentHash), Arc<[EditorType]>>,
     body_bytes: usize,
 }
@@ -164,23 +163,13 @@ impl Check {
         }
     }
 
-    pub(crate) fn parse(
-        &mut self,
-        cache: &mut Cache,
-        symbols: &mut Symbols,
-        hash: ContentHash,
-        bytes: &[u8],
-        mode: ParseMode,
-        derive: Option<&Derive>,
-    ) -> io::Result<(crate::parse_cache::Bound, bool)> {
-        let (output, parsed) = cache.parse.parse(symbols, hash, bytes, mode, derive)?;
+    pub(crate) fn parsed(&mut self, parsed: bool, bytes: usize) {
         if parsed {
             self.stats.parse_misses += 1;
-            self.stats.parsed_bytes += bytes.len();
+            self.stats.parsed_bytes += bytes;
         } else {
             self.stats.parse_hits += 1;
         }
-        Ok((output, parsed))
     }
 }
 

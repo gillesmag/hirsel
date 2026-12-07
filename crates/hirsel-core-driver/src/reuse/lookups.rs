@@ -28,15 +28,15 @@ impl Keys {
         index: &NameIndex,
         module: ModuleId,
         resolution: &Resolution,
+        cache: &mut LookupRows,
     ) -> io::Result<ContentHash> {
         ContentHash::of_parts_stream("hirsel.body-lookups.v4", |parts| {
-            let mut cache = self.lookup_rows.borrow_mut();
             let LookupRows {
                 owner,
                 encoded,
                 bytes,
                 body,
-            } = &mut *cache;
+            } = cache;
             if *owner != Some(module) {
                 encoded.clear();
                 bytes.clear();

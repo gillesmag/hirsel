@@ -19,10 +19,10 @@ impl Keys {
         module: ModuleId,
         own: DefinitionId,
         resolution: &Resolution,
+        reads: &mut SignatureReads,
         pending: &mut Vec<usize>,
     ) {
         pending.clear();
-        let mut reads = self.signature_reads.borrow_mut();
         let epoch = reads.begin(index.definitions.len());
         let mut insert = |id: DefinitionId| {
             let row = id.0 as usize;
@@ -58,18 +58,6 @@ impl Keys {
                 LookupResult::Ambiguous | LookupResult::Missing => {}
             }
         }
-    }
-    pub(super) fn signature_start(
-        &self,
-        index: &NameIndex,
-        module: ModuleId,
-        own: DefinitionId,
-        resolution: &Resolution,
-    ) -> Vec<usize> {
-        let mut pending = Vec::new();
-        self.signature_start_into(index, module, own, resolution, &mut pending);
-        pending.sort_unstable();
-        pending
     }
     pub(crate) fn changed_bodies(
         &self,
@@ -124,6 +112,7 @@ impl Keys {
                 roots.insert(form.0 as usize);
             }
         }
+        let mut reads = SignatureReads::default();
         for f in p.checked_bodies().filter(|&f| p.fns[f].body.is_some()) {
             let at = p.fns[f].at;
             let module = &p.modules[at.module as usize];
@@ -131,17 +120,17 @@ impl Keys {
             let own = p
                 .index
                 .item_definition(module.id, module.source, at.item, item)?;
-            if shared
-                || self
-                    .signature_start(
-                        p.index,
-                        module.id,
-                        own,
-                        &resolutions[at.module as usize][at.item as usize],
-                    )
-                    .iter()
-                    .any(|id| roots.contains(id))
-            {
+            if shared || {
+                self.signature_start_into(
+                    p.index,
+                    module.id,
+                    own,
+                    &resolutions[at.module as usize][at.item as usize],
+                    &mut reads,
+                    &mut pending,
+                );
+                pending.iter().any(|id| roots.contains(id))
+            } {
                 selected.insert(f);
             }
         }

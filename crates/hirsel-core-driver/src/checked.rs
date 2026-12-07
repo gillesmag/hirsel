@@ -382,7 +382,7 @@ pub(super) fn snapshot(
     ))
 }
 
-type CapturedSource = (
+pub(super) type CapturedSource = (
     hirsel_core_resolve::ModulePath,
     hirsel_core_syntax::ParseMode,
     bytes::Bytes,
@@ -691,36 +691,56 @@ pub(super) fn resolve_modules(
     symbol_assignment: Option<ContentHash>,
     shape: ContentHash,
     parse_keys: &[ContentHash],
-) -> Vec<Vec<Arc<crate::Resolution>>> {
+    threads: usize,
+) -> io::Result<Vec<Vec<Arc<crate::Resolution>>>> {
     use crate::{ResolutionScratch, working_sets};
-    let mut resolution_scratch = ResolutionScratch::default();
-    modules
-        .iter()
-        .enumerate()
-        .map(|(file, m)| {
-            let key =
-                symbol_assignment.map(|symbols| (shape, parse_keys[file], symbols, m.id, m.source));
-            let resolve = || {
-                let rows: Vec<_> = m
-                    .syntax
-                    .items()
+    let resolve = |file: usize, m: &ModuleInput, scratch: &mut ResolutionScratch| {
+        let key =
+            symbol_assignment.map(|symbols| (shape, parse_keys[file], symbols, m.id, m.source));
+        let make = || {
+            let rows: Vec<_> = m
+                .syntax
+                .items()
+                .enumerate()
+                .map(|(i, item)| {
+                    Arc::new(scratch.resolve_external(index, m.id, m.source, i as u32, item))
+                })
+                .collect();
+            if key.is_some() && rows.iter().any(|row| !row.diagnostics.is_empty()) {
+                Err(rows)
+            } else {
+                Ok(rows)
+            }
+        };
+        working_sets::RESOLVED
+            .get_or(key, make)
+            .unwrap_or_else(|rows| rows)
+    };
+    if threads <= 1 || modules.len() <= 1 {
+        let mut scratch = ResolutionScratch::default();
+        return Ok(modules
+            .iter()
+            .enumerate()
+            .map(|(file, m)| resolve(file, m, &mut scratch))
+            .collect());
+    }
+    let width = modules.len().div_ceil(threads.saturating_mul(4));
+    let groups = hirsel_guard::in_order_on(
+        hirsel_guard::Pool {
+            threads,
+            stack: hirsel_guard::JOB_STACK,
+        },
+        modules.chunks(width).enumerate().collect(),
+        |(group, modules)| {
+            hirsel_core_ids::published::catch_io(|| {
+                let mut scratch = ResolutionScratch::default();
+                Ok(modules
+                    .iter()
                     .enumerate()
-                    .map(|(i, item)| {
-                        Arc::new(
-                            resolution_scratch
-                                .resolve_external(index, m.id, m.source, i as u32, item),
-                        )
-                    })
-                    .collect();
-                if key.is_some() && rows.iter().any(|row| !row.diagnostics.is_empty()) {
-                    Err(rows)
-                } else {
-                    Ok(rows)
-                }
-            };
-            working_sets::RESOLVED
-                .get_or(key, resolve)
-                .unwrap_or_else(|rows| rows)
-        })
-        .collect()
+                    .map(|(offset, m)| resolve(group * width + offset, m, &mut scratch))
+                    .collect::<Vec<_>>())
+            })
+        },
+    )?;
+    Ok(groups.into_iter().flatten().collect())
 }

@@ -135,7 +135,6 @@ fn with_mode<T>(mode: Mode, run: impl FnOnce() -> T) -> T {
 }
 use hirsel_core_ids::ContentHash;
 use hirsel_core_resolve::{ModuleId, Resolution, SourceId};
-use hirsel_core_syntax::{Derive, ParseMode, Symbols};
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -809,22 +808,12 @@ pub(crate) static SOURCE_LAYOUTS: Memo<ContentHash, ContentHash> =
 
 static PARSED: Memo<ContentHash, Arc<Mutex<crate::parse_cache::LocalParse>>> = Memo::new();
 
-pub(crate) fn parse_file(
-    symbols: &mut Symbols,
-    hash: ContentHash,
-    bytes: &[u8],
-    mode: ParseMode,
-    derive: Option<&Derive>,
-) -> io::Result<(ContentHash, crate::parse_cache::Bound, bool)> {
-    let key = crate::parse_cache::key(hash, mode, derive)?;
-    if let Some(parsed) = PARSED.get(&key) {
-        return Ok((key, parsed.lock().unwrap().attach(symbols), false));
-    }
-    let (bound, parsed) = crate::parse_cache::LocalParse::read(bytes, mode, derive, symbols);
-    if let Some(parsed) = parsed {
-        PARSED.insert(key, Arc::new(Mutex::new(parsed)));
-    }
-    Ok((key, bound, true))
+pub(crate) fn parsed_file(key: &ContentHash) -> Option<Arc<Mutex<crate::parse_cache::LocalParse>>> {
+    PARSED.get(key)
+}
+
+pub(crate) fn remember_parsed(key: ContentHash, parsed: crate::parse_cache::LocalParse) {
+    PARSED.insert(key, Arc::new(Mutex::new(parsed)));
 }
 
 /// File syntax plus its occurrence, the whole request's index shape and

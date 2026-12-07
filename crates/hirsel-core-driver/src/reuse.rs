@@ -5,6 +5,7 @@ use hirsel_core_resolve::{
 };
 use hirsel_core_syntax::{Item, NodeKind, Symbol, TokenKind};
 use std::ops::Range;
+use std::sync::{Mutex, OnceLock, RwLock};
 
 /// A body record is reused exactly when its key is equal, so the key holds every
 /// program input the body's checking and lowering read. The rule: lowering reads
@@ -265,31 +266,34 @@ pub(crate) struct Keys {
     packages: Demand<ContentHash>,
     anchors: hirsel_core_ids::published::Map<crate::ItemAt, DefPath>,
     // One closure hash per own definition, memoised across the bodies of a request.
-    closures: std::cell::RefCell<Vec<Option<ContentHash>>>,
+    closures: RwLock<Vec<Option<ContentHash>>>,
     // `closure`'s traversal state, emptied by each traversal and kept for the next.
-    walk: std::cell::RefCell<Walk>,
-    signature_reads: std::cell::RefCell<SignatureReads>,
-    pending_buf: std::cell::RefCell<Vec<usize>>,
+    walk: Mutex<Walk>,
     // Contextual constructor candidates in index order, per (module, name).
-    constructors: std::cell::RefCell<
-        rustc_hash::FxHashMap<(u32, Symbol, Option<ModuleId>), Arc<[DefinitionId]>>,
-    >,
+    constructors:
+        Mutex<rustc_hash::FxHashMap<(u32, Symbol, Option<ModuleId>), Arc<[DefinitionId]>>>,
     // The core prelude types every body's signatures read
     // (`hirsel_core_front::PRELUDE`), and their closures' hash once per request.
     prelude: Vec<usize>,
-    prelude_closure: std::cell::OnceCell<ContentHash>,
+    prelude_closure: OnceLock<ContentHash>,
     // The prelude's closures with std's structural codec makers', once per
     // request (`Keys::prelude_reads`).
-    prelude_reads: std::cell::OnceCell<ContentHash>,
+    prelude_reads: OnceLock<ContentHash>,
     /// The forms whose lowering reads a program input beyond their names
     /// (see `DefinitionKey`), by definition, as the index holds them.
     forms: Vec<(DefinitionId, usize)>,
     siblings: Vec<Siblings>,
     /// `forms`' definitions as a bit set, tested for every name of every body.
     form_bits: Vec<u64>,
-    lookup_rows: std::cell::RefCell<lookups::LookupRows>,
-    encode_buf: std::cell::RefCell<Vec<u8>>,
-    components_buf: std::cell::RefCell<Vec<ContentHash>>,
+}
+
+#[derive(Default)]
+pub(super) struct BodyKeyScratch {
+    reads: SignatureReads,
+    pending: Vec<usize>,
+    components: Vec<ContentHash>,
+    encoded: Vec<u8>,
+    lookups: lookups::LookupRows,
 }
 /// `Keys::closure`'s traversal: visit order and low link per node, the node
 /// stack, the frames, and the component being hashed.
@@ -328,7 +332,7 @@ impl SignatureReads {
 struct Siblings {
     row: usize,
     root: ModuleId,
-    hash: std::cell::OnceCell<ContentHash>,
+    hash: OnceLock<ContentHash>,
 }
 /// Each core operation whose lowering resolves sibling definitions.
 fn forms(index: &NameIndex) -> (Vec<(DefinitionId, usize)>, Vec<Siblings>) {
@@ -444,8 +448,6 @@ impl Keys {
             packages: Demand::new(index.packages.base_len(), index.packages.len()),
             closures: Default::default(),
             walk: Default::default(),
-            signature_reads: Default::default(),
-            pending_buf: Default::default(),
             constructors: Default::default(),
             prelude: vec![],
             prelude_closure: Default::default(),
@@ -453,17 +455,18 @@ impl Keys {
             forms: vec![],
             form_bits: vec![],
             siblings: vec![],
-            lookup_rows: Default::default(),
-            encode_buf: Default::default(),
-            components_buf: Default::default(),
         }
     }
 
     fn hash_encoded<T: Serialize>(&self, domain: &str, value: &T) -> io::Result<ContentHash> {
-        let mut buf = self.encode_buf.borrow_mut();
-        buf.clear();
-        hirsel_core_ids::encoding::write_fixed_vec(&mut buf, value)?;
-        Ok(ContentHash::of_parts(domain, [&buf[..]]))
+        thread_local! {
+            static ENCODED: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        ENCODED.with_borrow_mut(|buf| {
+            buf.clear();
+            hirsel_core_ids::encoding::write_fixed_vec(buf, value)?;
+            Ok(ContentHash::of_parts(domain, [&buf[..]]))
+        })
     }
 
     fn dependency(&self, index: &NameIndex, id: usize) -> io::Result<&Header> {
@@ -513,14 +516,18 @@ impl Keys {
         name: Symbol,
         qualifier: Option<ModuleId>,
     ) -> Arc<[DefinitionId]> {
+        let key = (module.0, name, qualifier);
+        if let Some(ids) = self.constructors.lock().unwrap().get(&key).cloned() {
+            return ids;
+        }
+        let ids = index
+            .constructor_candidates(module, name, qualifier)
+            .collect();
         self.constructors
-            .borrow_mut()
-            .entry((module.0, name, qualifier))
-            .or_insert_with(|| {
-                index
-                    .constructor_candidates(module, name, qualifier)
-                    .collect()
-            })
+            .lock()
+            .unwrap()
+            .entry(key)
+            .or_insert(ids)
             .clone()
     }
     /// The anchor of each item a body's head may name, for
@@ -543,7 +550,12 @@ impl Keys {
         if id < base {
             return self.headers.closures.get(id).copied().flatten();
         }
-        self.closures.borrow().get(id - base).copied().flatten()
+        self.closures
+            .read()
+            .unwrap()
+            .get(id - base)
+            .copied()
+            .flatten()
     }
     /// The closure hash of `start`: a Merkle hash over the condensation of the
     /// header-read graph. Each strongly connected component hashes its members'
@@ -556,7 +568,15 @@ impl Keys {
         if let Some(hash) = self.known(start) {
             return Ok(hash);
         }
-        let mut walk = self.walk.borrow_mut();
+        // A walk must see a stable set of unfinished components. Other
+        // workers can read finished hashes while this one traverses the graph.
+        let mut walk = self
+            .walk
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(hash) = self.known(start) {
+            return Ok(hash);
+        }
         let Walk {
             order,
             stack,
@@ -633,7 +653,7 @@ impl Keys {
             })?;
             let base = self.headers.closures.len();
             let needed = index.definitions.len().saturating_sub(base);
-            let mut closures = self.closures.borrow_mut();
+            let mut closures = self.closures.write().unwrap();
             if closures.len() < needed {
                 closures.resize(needed, None);
             }
@@ -721,10 +741,11 @@ impl Keys {
         path: &DefPath,
         module: &ModuleInput,
         ordinal: u32,
-        item: Item<'_>,
         resolution: &Resolution,
+        scratch: &mut BodyKeyScratch,
     ) -> io::Result<DefinitionKey> {
         hirsel_core_ids::cost_scope!("phase", "driver keys/anchors");
+        let item = module.syntax.item(ordinal as usize);
         let own = index
             .item_definition(module.id, module.source, ordinal, item)
             .ok_or_else(|| {
@@ -733,18 +754,24 @@ impl Keys {
                 ))
             })?;
         let module = module.id;
-        let mut pending = self.pending_buf.borrow_mut();
-        self.signature_start_into(index, module, own, resolution, &mut pending);
+        self.signature_start_into(
+            index,
+            module,
+            own,
+            resolution,
+            &mut scratch.reads,
+            &mut scratch.pending,
+        );
         // The forms among the definitions the body names.
         let mut named = vec![];
         let signatures = {
             hirsel_core_ids::cost_scope!("key work", "signature closure");
-            let mut components = self.components_buf.borrow_mut();
+            let components = &mut scratch.components;
             components.clear();
             let base = self.headers.closures.len();
             let check_forms = !self.form_bits.is_empty();
-            let mut own_closures = self.closures.borrow();
-            for &id in pending.iter() {
+            let mut own_closures = self.closures.read().unwrap();
+            for &id in &scratch.pending {
                 if check_forms
                     && self
                         .form_bits
@@ -763,7 +790,7 @@ impl Keys {
                     None => {
                         drop(own_closures);
                         let h = self.closure(index, id)?;
-                        own_closures = self.closures.borrow();
+                        own_closures = self.closures.read().unwrap();
                         h
                     }
                 };
@@ -778,7 +805,7 @@ impl Keys {
                 crate::meter::Count::BodyKeyBytes,
                 32 * components.len() as u64,
             );
-            let mut buf = self.encode_buf.borrow_mut();
+            let buf = &mut scratch.encoded;
             buf.clear();
             buf.reserve(components.len() * 40);
             let mut chunk = [0u8; 40];
@@ -788,14 +815,13 @@ impl Keys {
                 buf.extend_from_slice(&chunk);
             }
             ContentHash::of_parts_stream("hirsel.signature-closure.v3", |parts| {
-                parts.framed_parts(&buf);
+                parts.framed_parts(buf);
                 Ok(())
             })?
         };
-        drop(pending);
         let lookups = {
             hirsel_core_ids::cost_scope!("key work", "lookup rows");
-            self.lookups(index, module, resolution)?
+            self.lookups(index, module, resolution, &mut scratch.lookups)?
         };
         // Program inputs a body's lowering reads beyond its resolved names'
         // closures, each keyed only for the bodies that name the form that

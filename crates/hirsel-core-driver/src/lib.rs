@@ -291,34 +291,33 @@ impl Driver {
             .as_ref()
             .map(|(build, _)| build.session.parse.revision());
         let parse = meter::trace::span("parse");
-        let mut parse_keys = Vec::new();
+        use parse_cache::SourcesCache;
+        let front_threads = if MEASURE { 1 } else { body_pool::workers() };
+        let parse_cache = if let Some((cache, _)) = &mut editor {
+            SourcesCache::Session(&mut cache.parse)
+        } else if let Some((build, _)) = &mut dev {
+            SourcesCache::Session(&mut build.session.parse)
+        } else if resident_parse {
+            SourcesCache::Resident
+        } else {
+            SourcesCache::Uncached
+        };
+        let (parsed, parse_keys) = parse_cache::parse_sources(
+            &sources,
+            &mut symbols,
+            parse_cache,
+            resolution_inputs.has_std(),
+            front_threads,
+        )?;
         let mut parsed_files = Vec::new();
         let mut modules = Vec::with_capacity(sources.len());
         let mut syntax_diagnostics = vec![];
         let mut syntax_resources = vec![];
-        let has_std = resolution_inputs.has_std();
-        for (file, (path, mode, bytes, hash, ..)) in sources.iter().enumerate() {
-            let derive = hirsel_core_resolve::codec_derive(&path.package, &path.modules, has_std);
-            let (output, parsed) = if let Some((cache, check)) = &mut editor {
-                check.parse(cache, &mut symbols, *hash, bytes, *mode, derive.as_ref())?
-            } else if let Some((build, _)) = &mut dev {
-                parse_keys.push(parse_cache::key(*hash, *mode, derive.as_ref())?);
-                build
-                    .session
-                    .parse
-                    .parse(&mut symbols, *hash, bytes, *mode, derive.as_ref())?
-            } else if resident_parse {
-                let (key, output, parsed) =
-                    working_sets::parse_file(&mut symbols, *hash, bytes, *mode, derive.as_ref())?;
-                parse_keys.push(key);
-                (output, parsed)
-            } else {
-                (
-                    hirsel_core_resolve::parse_module(bytes, *mode, &mut symbols, derive.as_ref())
-                        .into(),
-                    true,
-                )
-            };
+        for (file, (output, parsed)) in parsed.into_iter().enumerate() {
+            let bytes = &sources[file].2;
+            if let Some((_, check)) = &mut editor {
+                check.parsed(parsed, bytes.len());
+            }
             if (MEASURE || trace_work) && parsed {
                 parsed_files.push((file, bytes.len()));
             }
@@ -467,7 +466,8 @@ impl Driver {
             symbol_assignment,
             publication.shape,
             &parse_keys,
-        );
+            front_threads,
+        )?;
         for rows in &resolutions {
             for row in rows {
                 if let Some((site, depth)) = &row.resource_refusal {
@@ -661,117 +661,39 @@ impl Driver {
             // this request holds it; every other body is checked below.
             let mut order: Vec<(usize, Option<(Arc<DefinitionProduct>, ContentHash)>)> = vec![];
             let mut misses = vec![];
-            for f in scheduled {
-                let fd = &p.fns[f];
-                if fd.body.is_none() {
-                    continue;
-                }
-                let resolution =
-                    Arc::clone(&resolutions[fd.at.module as usize][fd.at.item as usize]);
-                let item = modules[fd.at.module as usize]
-                    .syntax
-                    .item(fd.at.item as usize);
-                let module = &modules[fd.at.module as usize];
-                let recorded = if same_shape && !duplicated.contains(&fd.path) {
-                    let source = keys.body_source(&index, &fd.path, module, fd.at.item, item)?;
-                    let retained = result
-                        .definitions
-                        .get(&fd.path)
-                        .zip(publication.rows.get(&fd.path));
-                    body::recorded_definition(
-                        &store,
-                        &prior,
-                        &fd.path,
-                        source,
-                        retained,
-                        self.verify_body_ir,
-                    )?
-                } else {
-                    None
-                };
-                let (key, key_hash) = match &recorded {
-                    Some((product, hash)) => (product.key.clone(), *hash),
-                    None => {
-                        let mut key = if MEASURE {
-                            meter.measure("body keys/for_body", || {
-                                keys.for_body(
-                                    &index,
-                                    &fd.path,
-                                    module,
-                                    fd.at.item,
-                                    item,
-                                    &resolution,
-                                )
-                            })?
-                        } else {
-                            keys.for_body(&index, &fd.path, module, fd.at.item, item, &resolution)?
-                        };
-                        // Entry policy is a read of the selected body only. Keep it
-                        // out of the shared environment key so another program does
-                        // not recheck the library closure, while separating the
-                        // entry body when its waits rule changes.
-                        if p.entry.as_ref() == Some(&fd.path) {
-                            key.environment = ContentHash::of_parts(
-                                "hirsel.entry-policy.v1",
-                                [&encode(&p.entry)?[..], &key.environment.0],
-                            );
-                        }
-                        let hash = check_index::key_hash(&key)?;
-                        (key, hash)
-                    }
-                };
-                // The copies of a duplicate definition (LANG-7) share one
-                // name, whose key hashes one copy's text: each is checked on
-                // every request.
-                // The key pointer, once a lookup has hashed it; publication
-                // reuses it.
-                let mut pointer = None;
-                let cached = if duplicated.contains(&fd.path) {
-                    None
-                } else if let Some((product, _)) = recorded {
-                    Some(product)
-                } else if !self.verify_body_ir
-                    && let Some(product) = result
-                        .definitions
-                        .get(&fd.path)
-                        .filter(|p| p.key == key && !p.is_damaged())
-                {
-                    Some(Arc::clone(product))
-                } else {
-                    body::prior_definition(
-                        &store,
-                        &prior,
-                        &fd.path,
-                        &key,
-                        key_hash,
-                        &mut pointer,
-                        self.verify_body_ir,
-                    )?
-                    .map(Arc::new)
-                };
+            let looked_up = body_pool::Lookup {
+                program: &p,
+                keys: &keys,
+                resolutions: &resolutions,
+                prior: &prior,
+                definitions: &result.definitions,
+                rows: &publication.rows,
+                store: &store,
+                duplicated: &duplicated,
+                same_shape,
+                verify_ir: self.verify_body_ir,
+            }
+            .bodies::<MEASURE>(scheduled, front_threads, meter)?;
+            for (body, cached) in looked_up {
+                let f = body.f;
                 let cached = cached.filter(|_| match &mut editor {
                     Some((cache, check)) => {
-                        check.body(cache, &fd.path, key_hash, module, fd.at.item, item)
+                        let fd = &p.fns[f];
+                        let module = &modules[fd.at.module as usize];
+                        let item = module.syntax.item(fd.at.item as usize);
+                        check.body(cache, &fd.path, body.key_hash, module, fd.at.item, item)
                     }
                     None => true,
                 });
                 match cached {
                     Some(product) => {
                         body_hits += 1;
-                        order.push((f, Some((product, key_hash))));
+                        order.push((f, Some((product, body.key_hash))));
                     }
                     None => {
-                        let refused = resolution.resource_refusal.is_some();
-                        body_checks += usize::from(!refused);
+                        body_checks += usize::from(!body.refused);
                         order.push((f, None));
-                        misses.push(body_pool::BodyCheck {
-                            f,
-                            key,
-                            key_hash,
-                            pointer,
-                            refused,
-                            duplicated: duplicated.contains(&fd.path),
-                        });
+                        misses.push(body);
                     }
                 }
             }
