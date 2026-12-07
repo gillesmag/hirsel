@@ -818,7 +818,11 @@ build cache, where a power cut may turn a write into a miss, is never used for t
 3. Assembly writes the executable in staging. The host syncs it, renames it into the image store
    by digest and syncs that directory, then writes, syncs and renames the assembly record and
    syncs its directory.
-4. The host writes, syncs and renames the attempt's **pending record**, naming the attempt and
+4. On a Fleet bucket host, the launcher runs `code_publish` with the seat credential to publish
+   the recipe's missing closure objects and then the recipe object under `<prefix>code/objects/`
+   with create-only PUTs before answering the assembly ([Fleet](fleet.md) FLT-6). A failure or
+   deadline timeout ends the attempt as `CodeMissing` and writes no pending record.
+5. The host writes, syncs and renames the attempt's **pending record**, naming the attempt and
    its assembly record, and syncs its directory. The reservations become the pending record's
    roots. Nothing after this point, preview included, runs before this sync.
 
@@ -3471,9 +3475,9 @@ read it from the same serving record. Fleet's claim protocol is specified in
 [Fleet](fleet.md).
 
 - **Publish and assemble.** It admits recipes (steps 1-8 above) and assembles images. It
-  writes objects with the "Durable publication" order above, steps 1-3. Step 4, the pending
+  writes objects with the "Durable publication" order above, steps 1-4. Step 5, the pending
   record, is a host catalog row, which the host commits only after the launcher has
-  answered that steps 1-3 are synced. Admission runs on the control session, one attempt
+  answered that steps 1-4 are durable. Admission runs on the control session, one attempt
   per deploy attempt, at most four at once:
   1. `Admit(group, attempt, input, approvals, deadlineMs)` opens it. The last field is
      the absolute Unix millisecond deadline the host recorded at Begin. It covers the
@@ -3525,13 +3529,15 @@ read it from the same serving record. Fleet's claim protocol is specified in
      approval text waits for the operator to confirm exactly that text. An untrusted
      author's deploy is source only, without Foreign or `Exec` grants, and is refused
      before `Admit`. The host checks NEW's preview against the target and allowance, and records its identity digest.
-  4. `Assemble(attempt)` builds and syncs the image and its assembly record, and
+  4. `Assemble(attempt, code_prefix)` builds and syncs the image and its assembly record; when
+     `code_prefix` is `Some`, it then publishes the recipe's closure and recipe to the Fleet
+     bucket's code prefix (`code_publish`) before answering.
      `Assembled(attempt, assembly, digest, fetch, assembly_ns)` answers it with the
      assembly name, the image digest and the fetch and assembly times in nanoseconds. The
      launcher then holds a reservation of the assembly for the attempt until the host
      releases it, which it does once the deploy's Preparing row is durable.
   `AdmissionFailed(attempt, failure)` (`Denied`, `Invalid`, `Unassembled`, `Uncompiled`,
-  `Exhausted`, `Red(rows)` or `GateLost`) ends an attempt at any step. `Release(attempt)` or a new session cancels a running attempt.
+  `Exhausted`, `Red(rows)`, `GateLost` or `CodeMissing`) ends an attempt at any step. `Release(attempt)` or a new session cancels a running attempt.
 - **Launch.** It starts a group's children: install (genesis and standalone install),
   describe, preview, prepare, serving and Store control. Application children run a retained
   image by digest in the group's working directory with descriptors for their mode
