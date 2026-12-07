@@ -16,8 +16,11 @@ enum Origin {
     CallResult(ContentHash, CallId, Output),
     Carrier(Carrier),
     Contents(Slot),
+    ParamContents(ContentHash, usize),
     Place(Slot, u64),
+    ParamPlace(ContentHash, usize, u64),
     Cell(Slot, u64),
+    MutCell(ContentHash, usize, u64),
     Load(ContentHash, ValueId, u64),
     Unknown,
 }
@@ -36,6 +39,7 @@ enum Input {
 enum Output {
     Value(usize),
     Word(u64),
+    MutWord(usize, u64),
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -160,16 +164,24 @@ impl Calls {
                     Origin::Entry(own, Input::Word(p as usize, off))
                 }
                 ValueOrigin::Parameter(p, 0) => Origin::Entry(own, Input::Value(p as usize)),
+                ValueOrigin::MutParam(p, off) => Origin::MutCell(own, p as usize, off),
                 ValueOrigin::CallResult(call, k) => Origin::CallResult(own, call, Output::Value(k)),
                 ValueOrigin::DestWord(call, off) => {
                     Origin::CallResult(own, call, Output::Word(off))
+                }
+                ValueOrigin::MutOut(call, arg, off) => {
+                    Origin::CallResult(own, call, Output::MutWord(arg, off))
                 }
                 ValueOrigin::Local(v) => value(v),
                 ValueOrigin::Place(slot, off) => Origin::Place(Slot(own, slot), off),
                 ValueOrigin::Cell(slot, off) => Origin::Cell(Slot(own, slot), off),
                 ValueOrigin::Load(v, off) => Origin::Load(own, v, off),
                 ValueOrigin::Contents(slot) => Origin::Contents(Slot(own, slot)),
-                ValueOrigin::AddressParameter(p) => Origin::Entry(own, Input::Address(p as usize)),
+                ValueOrigin::AddressParameter(p, 0) => {
+                    Origin::Entry(own, Input::Address(p as usize))
+                }
+                ValueOrigin::AddressParameter(p, off) => Origin::ParamPlace(own, p as usize, off),
+                ValueOrigin::ReadAddressParameter(p) => Origin::ParamContents(own, p as usize),
                 _ => Origin::Unknown,
             };
             for (i, &param) in body.blocks[0]
@@ -188,6 +200,33 @@ impl Calls {
                         ..
                     }) => {
                         self.edge(value(param), Origin::Entry(own, Input::Address(i)));
+                    }
+                    Some(Param::Address {
+                        place,
+                        loan: Loan::Mut,
+                    }) => {
+                        self.edge(value(param), Origin::Entry(own, Input::Address(i)));
+                        let offsets = match *place {
+                            PlaceTy::Declared(t) => words(t),
+                            PlaceTy::Value(Ty::Ptr) => vec![0],
+                            _ => vec![],
+                        };
+                        for off in offsets {
+                            let cell = Origin::MutCell(own, i, off);
+                            self.edge(cell, Origin::Entry(own, Input::Word(i, off)));
+                            let ret = Origin::Return(own, Output::MutWord(i, off));
+                            if let Some(writes) = origins.mut_param_writes(i as u32, off) {
+                                self.inputs.entry(ret).or_default();
+                                for origin in writes {
+                                    let src = map_origin(origin);
+                                    self.edge(cell, src);
+                                    self.edge(ret, src);
+                                }
+                            } else {
+                                self.edge(cell, Origin::Unknown);
+                                self.edge(ret, Origin::Unknown);
+                            }
+                        }
                     }
                     _ => {}
                 }
@@ -344,6 +383,7 @@ impl Calls {
                             Callee::PackExport(_) | Callee::Runtime(_) => continue,
                         };
                         let mut args = Vec::new();
+                        let mut outputs = Vec::new();
                         for (n, &arg) in call.args.get(&body.pools.args).unwrap().iter().enumerate()
                         {
                             match parameter(sig, n) {
@@ -356,7 +396,7 @@ impl Calls {
                                 }
                                 Some(Param::Address {
                                     place,
-                                    loan: Loan::View | Loan::Take,
+                                    loan: loan @ (Loan::View | Loan::Take | Loan::Mut),
                                 }) => {
                                     let address = origins
                                         .address_origin(arg)
@@ -368,18 +408,22 @@ impl Calls {
                                         PlaceTy::Value(Ty::Ptr) => vec![0],
                                         _ => vec![],
                                     };
-                                    for off in offsets {
+                                    for off in &offsets {
                                         let origin = origins
-                                            .place_origins(arg, off)
+                                            .place_origins(arg, *off)
                                             .map(map_origin)
                                             .unwrap_or(Origin::Unknown);
-                                        args.push((Input::Word(n, off), origin));
+                                        args.push((Input::Word(n, *off), origin));
+                                    }
+                                    if *loan == Loan::Mut {
+                                        outputs.extend(
+                                            offsets.into_iter().map(|off| Output::MutWord(n, off)),
+                                        );
                                     }
                                 }
                                 _ => {}
                             }
                         }
-                        let mut outputs = Vec::new();
                         for (k, &res) in call
                             .results
                             .get(&body.pools.values)
@@ -514,13 +558,8 @@ impl Calls {
     fn escaped_slots(&self, entered: &BTreeSet<ContentHash>) -> BTreeSet<Slot> {
         let mut pending = entered
             .iter()
-            .flat_map(|owner| {
-                self.effects
-                    .get(owner)
-                    .into_iter()
-                    .flatten()
-                    .map(|&at| (at, false))
-            })
+            .flat_map(|owner| self.effects.get(owner).into_iter().flatten().copied())
+            .map(|at| (at, false))
             .collect::<Vec<_>>();
         let mut seen = BTreeSet::new();
         let mut escaped = BTreeSet::new();
@@ -534,6 +573,12 @@ impl Calls {
                         escaped.insert(slot);
                     }
                     pending.push((Origin::Contents(slot), false));
+                }
+                Origin::ParamPlace(owner, n, _) => {
+                    pending.push((Origin::Entry(owner, Input::Address(n)), read));
+                }
+                Origin::ParamContents(owner, n) => {
+                    pending.push((Origin::Entry(owner, Input::Address(n)), true));
                 }
                 Origin::Cell(slot, _) | Origin::Contents(slot) => {
                     pending.extend(
@@ -626,6 +671,29 @@ impl Calls {
                 }
                 Origin::Code(_) | Origin::Null | Origin::Place(..) => {
                     leaves.insert(at);
+                }
+                Origin::ParamPlace(owner, n, offset) => {
+                    if !loading.insert(at) {
+                        unknown = true;
+                        continue;
+                    }
+                    let (places, closed) = self.leaves(
+                        Origin::Entry(owner, Input::Address(n)),
+                        escaped,
+                        loading,
+                        false,
+                    );
+                    loading.remove(&at);
+                    unknown |= !closed;
+                    for place in places {
+                        if let Origin::Place(slot, off) = place
+                            && let Some(off) = off.checked_add(offset)
+                        {
+                            leaves.insert(Origin::Place(slot, off));
+                        } else {
+                            unknown = true;
+                        }
+                    }
                 }
                 Origin::Load(owner, ptr, offset) => {
                     if !loading.insert(at) {
