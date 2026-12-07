@@ -27,7 +27,8 @@ impl FixedLine {
         use hirsel_core_ids::ContentHash;
 
         let recipe = read_stored_recipe(code, ContentHash(self.recipe), limits)?;
-        self.bindings = read_serve_bindings(code, &recipe).map_err(io::Error::other)?;
+        self.bindings = read_serve_bindings(code, &recipe, limits.decoded_bytes as u64)
+            .map_err(io::Error::other)?;
         Ok(())
     }
 }

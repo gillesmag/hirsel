@@ -159,6 +159,7 @@ pub(super) fn confirm(
                 hash: record.recipe,
                 len: record.recipe_len,
             },
+            record.decoded_bytes,
             &module,
             n_place,
             deadline.saturating_duration_since(Instant::now()),

@@ -24,6 +24,7 @@ impl Wire for Order {
                 w.bytes(text(&start.code));
                 w.bytes(&start.root.hash.0);
                 w.u64(start.root.len);
+                w.u64(start.decoded_bytes);
                 w.bytes(text(&start.module));
                 w.bytes(&start.digest);
                 w.u64(start.n_place);
@@ -48,6 +49,7 @@ impl Wire for Order {
                 w.bytes(text(&stage.code));
                 w.bytes(&stage.root.hash.0);
                 w.u64(stage.root.len);
+                w.u64(stage.decoded_bytes);
                 w.bytes(text(&stage.module));
                 w.bytes(&stage.digest);
                 w.u64(stage.n_place);
@@ -71,6 +73,7 @@ impl Wire for Order {
                     hash: ContentHash(hash(r)?),
                     len: r.u64()?,
                 },
+                decoded_bytes: r.u64()?,
                 module: path(r)?,
                 digest: hash(r)?,
                 n_place: r.u64()?,
@@ -94,6 +97,7 @@ impl Wire for Order {
                     hash: ContentHash(hash(r)?),
                     len: r.u64()?,
                 },
+                decoded_bytes: r.u64()?,
                 module: path(r)?,
                 digest: hash(r)?,
                 n_place: r.u64()?,

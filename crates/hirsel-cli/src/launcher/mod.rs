@@ -198,6 +198,8 @@ struct PackedRelease {
     code: PathBuf,
     /// The admitted recipe and its listed length.
     root: hirsel_core_ir::release_recipe::ObjectRef,
+    /// The admitting envelope's stated decode size.
+    decoded_bytes: u64,
     module: PathBuf,
 }
 

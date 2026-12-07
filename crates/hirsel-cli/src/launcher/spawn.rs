@@ -918,6 +918,7 @@ fn spawn_packed_inspection(
         .arg(&packed.code)
         .arg(packed.root.hash.to_string())
         .arg(packed.root.len.to_string())
+        .arg(packed.decoded_bytes.to_string())
         .arg(&packed.module)
         .arg(n_place.to_string());
     let out = tempfile::tempfile()?;

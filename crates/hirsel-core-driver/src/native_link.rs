@@ -13,6 +13,10 @@ use std::sync::Arc;
 pub(super) struct AssemblyIdentity {
     pub recipe: ContentHash,
     pub recipe_len: u64,
+    /// Admitting envelope's `decoded_bytes`: stored on the assembly record, not in the
+    /// final ELF link cache key.
+    #[serde(skip)]
+    pub decoded_bytes: u64,
     pub toolchain: ContentHash,
     pub link_closure: ContentHash,
 }
@@ -64,6 +68,7 @@ pub(super) fn deliver(
                 },
                 identity.toolchain,
                 identity.link_closure,
+                identity.decoded_bytes,
                 &binary.bytes,
                 options.recording,
             )

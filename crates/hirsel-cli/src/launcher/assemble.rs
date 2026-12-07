@@ -117,7 +117,7 @@ pub(super) fn assemble<'a>(
         let packed_toolchain = verified
             .packed_toolchain(&native)
             .map_err(native_assembly_failure)?;
-        let describe_hub = |hub: &open_publish::Hub<'_>, module_path: &Path| {
+        let describe_hub = |hub: &open_publish::Hub<'_>, module_path: &Path, decoded_bytes: u64| {
             let pack_host = installed.libexec("pack_host");
             let (image_bytes, describe) = hub.describe(
                 &pack_host,
@@ -126,6 +126,7 @@ pub(super) fn assemble<'a>(
                     hash: root,
                     len: recipe_bytes,
                 },
+                decoded_bytes,
                 module_path,
                 staging.path(),
                 launch_allowance,
@@ -142,7 +143,7 @@ pub(super) fn assemble<'a>(
             let module_path = ad.records.module_path(record.identity);
             let hub_image = hub
                 .as_ref()
-                .map(|hub| describe_hub(hub, &module_path))
+                .map(|hub| describe_hub(hub, &module_path, record.decoded_bytes))
                 .transpose()?;
             within_deadline()?;
             drop(lease);
@@ -156,17 +157,19 @@ pub(super) fn assemble<'a>(
         match built {
             Ok(product) => {
                 let module_bytes = fs::read(&product.executable).map_err(|e| unassembled(&e))?;
+                let decoded_bytes = ad.limits.decoded_bytes as u64;
                 let record = AssemblyRecord::new_packed(
                     hirsel_core_ir::release_recipe::ObjectRef {
                         hash: root,
                         len: recipe_bytes,
                     },
                     packed_toolchain,
+                    decoded_bytes,
                     &module_bytes,
                 );
                 let hub_image = hub
                     .as_ref()
-                    .map(|hub| describe_hub(hub, &product.executable))
+                    .map(|hub| describe_hub(hub, &product.executable, decoded_bytes))
                     .transpose()?;
                 let guard = ad.publish.lock().unwrap_or_else(|e| e.into_inner());
                 within_deadline()?;
@@ -217,7 +220,8 @@ pub(super) fn assemble<'a>(
     } else {
         None
     };
-    let publication = Publication::from_runtime(verified, &lease).map_err(|e| unassembled(&e))?;
+    let publication = Publication::from_runtime(verified, &lease, ad.limits.decoded_bytes as u64)
+        .map_err(|e| unassembled(&e))?;
     within_deadline()?;
     let outcome = publication.assemble_image_or_cached(
         &native,

@@ -26,6 +26,7 @@ fn prepare(compiler: hirsel_core_ids::CompilerIdentity, args: &[OsString]) -> Re
         code,
         root,
         recipe_len,
+        decoded_bytes,
         module,
         digest,
         allowance,
@@ -55,6 +56,11 @@ fn prepare(compiler: hirsel_core_ids::CompilerIdentity, args: &[OsString]) -> Re
             .and_then(|text| text.parse::<u64>().ok())
             .ok_or("invalid Prepare recipe length")?,
     };
+    let decoded_bytes = decoded_bytes
+        .to_str()
+        .and_then(|text| text.parse::<u64>().ok())
+        .filter(|&n| n > 0)
+        .ok_or("invalid Prepare decoded length")?;
     let digest = hex_field(digest, "invalid Prepare assembly digest")?;
     let attempt = hex_field(attempt, "invalid Prepare attempt")?;
     let allowance = allowance
@@ -64,7 +70,7 @@ fn prepare(compiler: hirsel_core_ids::CompilerIdentity, args: &[OsString]) -> Re
     let export = Path::new(export);
     let export_arg = export.to_str().ok_or("invalid Prepare export path")?;
 
-    let (release, plan) = admit_packed(compiler, Path::new(code), root, None)?;
+    let (release, plan) = admit_packed(compiler, Path::new(code), root, decoded_bytes, None)?;
     let prepare_recipe = release.prepare_recipe()?.ok_or("the release is no Place")?;
     if allowance != release.recipe().launch.n_place {
         return Err("Prepare allowance differs from admitted recipe".into());

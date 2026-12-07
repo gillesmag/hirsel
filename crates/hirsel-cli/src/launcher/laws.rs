@@ -379,6 +379,7 @@ int main(int argc, char **argv) {
         recipe,
         toolchain,
         ContentHash::default(),
+        hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64,
         &bytes,
         false,
     );

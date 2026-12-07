@@ -100,6 +100,7 @@ impl Stores {
             let services = hirsel_core_driver::native::recipe_build::read_serve_services(
                 &self.code,
                 &recipe,
+                record.decoded_bytes,
                 self.compiler,
             )
             .map_err(|error| format!("packed launch config: {error}"))?;
@@ -113,6 +114,7 @@ impl Stores {
                         hash: record.recipe,
                         len: record.recipe_len,
                     },
+                    decoded_bytes: record.decoded_bytes,
                     module,
                 }),
                 digest: record.digest.0,

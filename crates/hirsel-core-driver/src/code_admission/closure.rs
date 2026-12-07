@@ -56,16 +56,20 @@ pub fn read_stored_recipe(
     Ok(Recipe::decode(&bytes, &budget.debit())?)
 }
 
-/// Re-read a recipe this host admitted, bounded by its listed (admitted) length: a stored
-/// recipe longer than that is refused as `RecipeBytes`. Each member, slot and count of the
-/// frame takes at least one byte, so the length bounds them too.
+/// Re-read a recipe this host admitted, bounded by its listed (admitted) length and
+/// the admitting envelope's stated `decoded_bytes`: a stored recipe longer than its listed
+/// length is refused as `RecipeBytes`, and a decode over `decoded_bytes` is refused as
+/// `Bytes`. Each member, slot and count of the frame takes at least one byte, so the
+/// length bounds them too.
 pub fn read_listed_recipe(
     code: &super::CodeStore,
     recipe: hirsel_core_ir::release_recipe::ObjectRef,
+    decoded_bytes: u64,
 ) -> io::Result<Recipe> {
     let len = usize::try_from(recipe.len).unwrap_or(usize::MAX);
     let limits = super::AdmissionLimits {
         recipe_bytes: len,
+        decoded_bytes: usize::try_from(decoded_bytes).unwrap_or(usize::MAX),
         members: len,
         edges: len,
         ..super::limits::local_admission_limits()

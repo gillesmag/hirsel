@@ -70,6 +70,7 @@ impl super::Image {
             artifact: super::Artifact::Packed(super::PackedRelease {
                 code: place.code.clone(),
                 root: place.root,
+                decoded_bytes: place.decoded_bytes,
                 module: place.module.clone(),
             }),
             services: self.services.clone(),
@@ -107,8 +108,10 @@ impl super::Image {
                 len: recipe.len(),
             })
             .map_err(|e| format!("recipe: {e}"))?;
-        let (release, plan) =
-            admit_packed(identity, &code, root, frames).map_err(|error| error.to_string())?;
+        let decoded_bytes =
+            hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64;
+        let (release, plan) = admit_packed(identity, &code, root, decoded_bytes, frames)
+            .map_err(|error| error.to_string())?;
         let services = hirsel_core_driver::native_entry::launch_config::services(&plan);
         if let Some(why) = dev_pack_service_refusal(&services) {
             return Err(why.into());
@@ -122,7 +125,12 @@ impl super::Image {
             n_place: release.recipe().launch.n_place,
             place: true,
             sealed: Vec::new(),
-            artifact: super::Artifact::Packed(super::PackedRelease { code, root, module }),
+            artifact: super::Artifact::Packed(super::PackedRelease {
+                code,
+                root,
+                decoded_bytes,
+                module,
+            }),
             services,
             assembly: digest,
             recipe: (root.hash.0 != [0; 32]).then_some(root.hash.0),
@@ -155,6 +163,8 @@ pub(super) struct Start {
     pub(super) launch: Launch,
     pub(super) code: PathBuf,
     pub(super) root: hirsel_core_ir::release_recipe::ObjectRef,
+    /// The admitting envelope's stated decode size.
+    pub(super) decoded_bytes: u64,
     pub(super) module: PathBuf,
     /// The module digest verified by the launcher.
     pub(super) digest: [u8; 32],
@@ -177,6 +187,7 @@ pub(super) struct Stage {
     pub(super) child: Child,
     pub(super) code: PathBuf,
     pub(super) root: hirsel_core_ir::release_recipe::ObjectRef,
+    pub(super) decoded_bytes: u64,
     pub(super) module: PathBuf,
     pub(super) digest: [u8; 32],
     pub(super) n_place: u64,
@@ -333,18 +344,22 @@ impl Held {
 }
 
 /// Admit the release at `root` from the code store at `code` and take its launch plan,
-/// for a release whose launch plan a pool Execution can serve. The recipe is read
-/// within `root.len`, the length the caller admitted (launch.md). Dev's supervisor
-/// passes the `frames` of its last admitted release, so unchanged bodies replay.
+/// for a release whose launch plan a pool Execution can serve. The recipe is read within
+/// `root.len` and decoded within `decoded_bytes`, the bounds the admitting envelope stated
+/// (launch.md). Dev's supervisor passes the `frames` of its last admitted release, so
+/// unchanged bodies replay.
 pub(super) fn admit_packed(
     compiler: hirsel_core_ids::CompilerIdentity,
     code: &std::path::Path,
     root: ObjectRef,
+    decoded_bytes: u64,
     frames: Option<&mut hirsel_core_driver::code_admission::DevFrames>,
 ) -> Result<(VerifiedRelease, LaunchPlan), Error> {
     let store = CodeStore::new(code);
     let limits = hirsel_core_driver::code_admission::AdmissionLimits {
         recipe_bytes: usize::try_from(root.len).map_err(|_| "recipe length exceeds the host")?,
+        decoded_bytes: usize::try_from(decoded_bytes)
+            .map_err(|_| "decoded length exceeds the host")?,
         ..local_admission_limits()
     };
     let root = root.hash;
@@ -402,6 +417,7 @@ impl Host<'_> {
         &mut self,
         code: &std::path::Path,
         root: hirsel_core_ir::release_recipe::ObjectRef,
+        decoded_bytes: u64,
         module: &std::path::Path,
         digest: ContentHash,
     ) -> Result<(LaunchPlan, hirsel_mod::ServingRecipe, PackedImage, bool), Error> {
@@ -410,7 +426,8 @@ impl Host<'_> {
             .as_ref()
             .is_none_or(|admitted| admitted.code != code || admitted.recipe.root != root.hash)
         {
-            let (recipe, plan) = read_packed_launch(&CodeStore::new(code), root, self.compiler)?;
+            let (recipe, plan) =
+                read_packed_launch(&CodeStore::new(code), root, decoded_bytes, self.compiler)?;
             self.admitted = Some(AdmittedPacked {
                 code: code.to_owned(),
                 plan,
@@ -458,6 +475,7 @@ impl Host<'_> {
         let (plan, recipe, image, live) = self.install(
             &start.code,
             start.root,
+            start.decoded_bytes,
             &start.module,
             ContentHash(start.digest),
         )?;
@@ -599,6 +617,7 @@ impl Host<'_> {
             .install(
                 &stage.code,
                 stage.root,
+                stage.decoded_bytes,
                 &stage.module,
                 ContentHash(stage.digest),
             )

@@ -13,8 +13,10 @@ pub fn inspect_packed_place(
     } else {
         ("--describe", "Describe")
     };
-    let [code, root, recipe_len, module, n_place] = args else {
-        eprintln!("hirsel pack host {flag} requires <code> <root> <recipe_len> <module> <n_place>");
+    let [code, root, recipe_len, decoded_bytes, module, n_place] = args else {
+        eprintln!(
+            "hirsel pack host {flag} requires <code> <root> <recipe_len> <decoded_bytes> <module> <n_place>"
+        );
         return 2;
     };
     let code = PathBuf::from(code);
@@ -30,13 +32,31 @@ pub fn inspect_packed_place(
         eprintln!("hirsel pack host {flag}: invalid recipe length");
         return 2;
     };
+    let Some(decoded_bytes) = decoded_bytes
+        .to_str()
+        .unwrap_or("")
+        .parse::<u64>()
+        .ok()
+        .filter(|&n| n > 0)
+    else {
+        eprintln!("hirsel pack host {flag}: invalid decoded length");
+        return 2;
+    };
     let root = ObjectRef { hash, len };
     let module = PathBuf::from(module);
     let Ok(n_place) = n_place.to_str().unwrap_or("").parse::<u64>() else {
         eprintln!("hirsel pack host {flag}: invalid n_place");
         return 2;
     };
-    let result = inspect_packed_inner(compiler, &code, root, &module, n_place, preview);
+    let result = inspect_packed_inner(
+        compiler,
+        &code,
+        root,
+        decoded_bytes,
+        &module,
+        n_place,
+        preview,
+    );
     match result {
         Ok(result) => {
             let _ = hirsel_guard::output::stderr().write_all(&result.stderr);
@@ -71,11 +91,12 @@ fn inspect_packed_inner(
     compiler: hirsel_core_ids::CompilerIdentity,
     code: &std::path::Path,
     root: ObjectRef,
+    decoded_bytes: u64,
     module: &std::path::Path,
     n_place: u64,
     preview: bool,
 ) -> Result<hirsel_core_driver::test_eval::Evaluated, Error> {
-    let (release, plan) = admit_packed(compiler, code, root, None)?;
+    let (release, plan) = admit_packed(compiler, code, root, decoded_bytes, None)?;
     let recipe = release.serving_recipe()?.ok_or("the release is no Place")?;
     let bytes = std::fs::read(module)?;
     let (_, digest) =

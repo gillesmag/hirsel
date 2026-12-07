@@ -145,6 +145,7 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
             recipe,
             ContentHash([0; 32]),
             ContentHash::default(),
+            hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64,
             image,
             false,
         );
@@ -287,6 +288,7 @@ fn collection_allows_only_the_adjacent_bind_and_joins_before_session_replacement
                 len: 0,
             },
             ContentHash([8; 32]),
+            hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64,
             bytes,
         );
         records

@@ -216,6 +216,7 @@ fn desk_replays_retained_http_release() {
         },
         hirsel_core_ids::ContentHash([0; 32]),
         assembly.link_closure,
+        assembly.decoded_bytes,
         &bytes,
         true,
     );

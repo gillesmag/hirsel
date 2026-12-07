@@ -60,7 +60,9 @@ fn packed_describe_uses_the_grant_free_entry_and_reaps_early_exit() {
             .open(hirsel_core_driver::code_store::ObjectKind::Recipe, recipe)
             .unwrap()
             .len();
-        let describe = |len: u64| {
+        let decoded_limit =
+            hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64;
+        let describe = |len: u64, decoded: u64| {
             let mut command = Command::new(&pack_host);
             command
                 .env_clear()
@@ -68,6 +70,7 @@ fn packed_describe_uses_the_grant_free_entry_and_reaps_early_exit() {
                 .arg(&code)
                 .arg(recipe.to_string())
                 .arg(len.to_string())
+                .arg(decoded.to_string())
                 .arg(&module)
                 .arg(N_PLACE.to_string())
                 .stdin(Stdio::null())
@@ -75,11 +78,11 @@ fn packed_describe_uses_the_grant_free_entry_and_reaps_early_exit() {
                 .stderr(Stdio::piped());
             run_bounded(command, N_PLACE, Duration::from_secs(10))
         };
-        let result = describe(recipe_len);
+        let result = describe(recipe_len, decoded_limit);
         if entry == "main" {
             // The child reads the recipe within the length its parent admitted: a
             // recipe one byte over that length is refused before it is decoded.
-            let error = describe(recipe_len - 1).unwrap_err();
+            let error = describe(recipe_len - 1, decoded_limit).unwrap_err();
             assert!(
                 matches!(error, DescribeError::FailedExit { .. })
                     && error.to_string().contains("Limit(RecipeBytes")
@@ -87,6 +90,16 @@ fn packed_describe_uses_the_grant_free_entry_and_reaps_early_exit() {
                         .to_string()
                         .contains(&format!("limit={}", recipe_len - 1)),
                 "{error}"
+            );
+            // The child also bounds decoded closure bytes by the recorded admission
+            // envelope: a 1-byte decoded budget is refused instead of falling back
+            // to an unbounded limit.
+            let over_decode = describe(recipe_len, 1).unwrap_err();
+            assert!(
+                matches!(over_decode, DescribeError::FailedExit { .. })
+                    && over_decode.to_string().contains("Limit(DecodeBytes")
+                    && over_decode.to_string().contains("limit=1"),
+                "{over_decode}"
             );
             let describe_bytes = result.unwrap();
             let module_bytes = fs::read(&module).unwrap();
@@ -107,6 +120,7 @@ fn packed_describe_uses_the_grant_free_entry_and_reaps_early_exit() {
                 .arg(&code)
                 .arg(recipe.to_string())
                 .arg(recipe_len.to_string())
+                .arg(decoded_limit.to_string())
                 .arg(&module)
                 .arg(N_PLACE.to_string())
                 .stdin(Stdio::from(empty_preview_catalog()))
@@ -182,8 +196,26 @@ fn verify_packed_launch_and_cached_describe(
             .unwrap()
             .len(),
     };
-    let (serving, _plan) =
-        read_packed_launch(&CodeStore::new(code), listed, hirsel_compiler_id::IDENTITY).unwrap();
+    let decoded_limit =
+        hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64;
+    let over_decode = read_packed_launch(
+        &CodeStore::new(code),
+        listed,
+        1,
+        hirsel_compiler_id::IDENTITY,
+    )
+    .unwrap_err();
+    assert!(
+        over_decode.to_string().contains("Bytes (used="),
+        "{over_decode}"
+    );
+    let (serving, _plan) = read_packed_launch(
+        &CodeStore::new(code),
+        listed,
+        decoded_limit,
+        hirsel_compiler_id::IDENTITY,
+    )
+    .unwrap();
     assert_eq!(serving.root, recipe);
 
     let installer = hirsel_code::ServingInstaller::new(hirsel_pack::config(
@@ -211,6 +243,7 @@ fn verify_packed_launch_and_cached_describe(
     let record = hirsel_core_driver::AssemblyRecord::new_packed(
         listed,
         hirsel_core_ids::ContentHash::default(),
+        decoded_limit,
         module_bytes,
     );
     records

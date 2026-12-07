@@ -785,7 +785,7 @@ bounded by its largest release partition is an implementation matter
 ([release compile memory](../implementation/release-memory.md)).
 
 **Assembly records.** An **assembly record** is an immutable host record naming one realised
-combination: R and its admitted length, the toolchain fingerprint, the link closure (the
+combination: R, its admitted length and the admitting envelope's `decoded_bytes`, the toolchain fingerprint, the link closure (the
 native link inputs a Dedicated image was linked from; empty for a Packed module), the image
 or module digest that assembly produced, and its mode: Dedicated, Dedicated recording, or
 Packed (a Place module the pack host serves). Its name is the hash of those fields under CAC-1. It is the host's name and is in no launch metadata or `Describe`
@@ -1059,7 +1059,7 @@ typed key. The root occurs exactly once. The last payload ends at end of input.
 | 0 body, 1 annex, 2 group, 3 recipe, 4 foreign archive, 5 value | The canonical object bytes and digest of that kind under [release admission](#release-recipe-and-host-assembly). The recipe key is R. |
 | 6 library | One Zstandard frame under [Packages §7](packages.md#7-package-archives-fetching-and-the-store). The key is P over the expanded C under [Packages §1](packages.md#1-canonical-library-content). |
 | 7 incident | The assembly-record digest followed by the tape digest, each 32 bytes. Hash the concatenation as one part under `hirsel.retained-incident.v1` with PROG-10 framing. |
-| 8 assembly record | The assembly record's four digests in order (R, toolchain fingerprint, image digest, resolved native link closure), then R's admitted length as a little-endian u64, then a byte (0 ordinary, 1 recording, 2 packed): 137 bytes. Hash the payload as one part under `hirsel.assembly-record.v5`. A host re-reads R within that length; a record of any other length is refused. |
+| 8 assembly record | The assembly record's four digests in order (R, toolchain fingerprint, image digest, resolved native link closure), then R's admitted length and the admitting envelope's nonzero `decoded_bytes` as little-endian u64s, then a byte (0 ordinary, 1 recording, 2 packed): 145 bytes. Hash the payload as one part under `hirsel.assembly-record.v6`. A host re-reads R and re-admits packed releases within those recorded bounds; a record of any other length or with zero `decoded_bytes` is refused. |
 | 9 recording image, 10 tape | The exact file bytes, keyed by ordinary SHA-256 within each kind. The tape has the [recording format](../recording.md#format). |
 | 11 package lock | The exact `hirsel.lock` bytes, keyed by ordinary SHA-256. Its closure is one library entry for each published root the lock pins ([Packages §7](packages.md#7-package-archives-fetching-and-the-store)). |
 

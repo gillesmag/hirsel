@@ -19,10 +19,10 @@ def listening(operator):
             return False
 
 
-# The v5 assembly record (AssemblyRecord::encode): the image digest, then the
-# mode byte (0 Dedicated, 1 recording, 2 Packed) last.
+# The v6 assembly record (AssemblyRecord::encode): four digests, recipe_len (u64 LE),
+# decoded_bytes (u64 LE), then the mode byte (0 Dedicated, 1 recording, 2 Packed) last.
 RECORD_DIGEST = slice(64, 96)
-RECORD_MODE = 136
+RECORD_MODE = 144
 RECORD_LEN = RECORD_MODE + 1
 
 

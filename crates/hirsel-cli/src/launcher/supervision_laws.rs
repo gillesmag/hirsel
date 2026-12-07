@@ -251,6 +251,7 @@ fn recording_image_requires_capture_to_serve() {
             },
             ordinary_recipe,
             ordinary_recipe,
+            hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64,
             bytes,
             recording,
         );

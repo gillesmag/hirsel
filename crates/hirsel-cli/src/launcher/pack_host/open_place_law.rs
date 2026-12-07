@@ -200,14 +200,18 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
     };
     let root = build_recipe(&code);
     let compiler = hirsel_compiler_id::IDENTITY;
+    let decoded_limit =
+        hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64;
     let n_place = {
-        let (release, plan) = admit_packed(compiler, &code, listed(&code, root), None).unwrap();
+        let (release, plan) =
+            admit_packed(compiler, &code, listed(&code, root), decoded_limit, None).unwrap();
         let grants = grant_units(release.recipe());
         assert_eq!(
             grants,
             BTreeSet::from(["Clock", "Dir=.", "Random", "Tasks"].map(String::from))
         );
-        let bindings = read_serve_bindings(&CodeStore::new(&code), release.recipe()).unwrap();
+        let bindings =
+            read_serve_bindings(&CodeStore::new(&code), release.recipe(), decoded_limit).unwrap();
         let requested = ["Clock", "Random", "Tasks"].map(String::from);
         check_open_place_grants(&requested, &bindings, &plan.directories).unwrap();
         assert!(matches!(
@@ -328,6 +332,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
     let record = hirsel_core_driver::AssemblyRecord::new_packed(
         listed(&code, root),
         ContentHash::default(),
+        decoded_limit,
         &first_bytes,
     );
     records
@@ -352,6 +357,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
             memory: None,
         },
         root: listed(&code, root),
+        decoded_bytes: decoded_limit,
         code,
         module,
         digest,

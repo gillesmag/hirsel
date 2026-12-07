@@ -116,7 +116,7 @@ pub(crate) fn describe_child_at(
             hash: recipe,
             len: record.recipe_len,
         };
-        return describe_packed_module(&code, recipe, &abs, n_place, timeout);
+        return describe_packed_module(&code, recipe, record.decoded_bytes, &abs, n_place, timeout);
     }
     child(executable, n_place, timeout, None, workdir, &[])
 }
@@ -136,6 +136,7 @@ pub(crate) fn packed_module_recipe(path: &Path) -> Option<hirsel_core_ids::Conte
 pub(crate) fn describe_packed_module(
     code: &Path,
     recipe: hirsel_core_ir::release_recipe::ObjectRef,
+    decoded_bytes: u64,
     module: &Path,
     n_place: u64,
     timeout: Duration,
@@ -148,6 +149,7 @@ pub(crate) fn describe_packed_module(
         .arg(code)
         .arg(recipe.hash.to_string())
         .arg(recipe.len.to_string())
+        .arg(decoded_bytes.to_string())
         .arg(module)
         .arg(n_place.to_string())
         .stdin(Stdio::null())

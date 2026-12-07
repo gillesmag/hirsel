@@ -162,9 +162,13 @@ impl Publication {
         let archives = std::mem::take(&mut verified.link_archives);
         let recipe_len = verified.recipe_bytes().len() as u64;
         let (_, recipe, ..) = verified.into_parts();
-        Self::from_closure((root, recipe_len), recipe, archives, &export, |code| {
-            source.read_body(code)
-        })
+        Self::from_closure(
+            (root, recipe_len, limits.decoded_bytes as u64),
+            recipe,
+            archives,
+            &export,
+            |code| source.read_body(code),
+        )
     }
 
     /// Consume admission's decoded data. Host callers retain the collection
@@ -214,6 +218,7 @@ impl Publication {
         Self {
             root,
             recipe_len,
+            decoded_bytes: crate::code_admission::limits::control_limits().decoded_bytes as u64,
             recipe,
             units,
             memos: BTreeMap::new(),
@@ -226,10 +231,15 @@ impl Publication {
     pub fn from_runtime(
         release: crate::code_admission::RuntimeRelease,
         lease: &crate::code_admission::ReleaseLease<'_>,
+        decoded_bytes: u64,
     ) -> Result<Self, AdmissionError> {
         let source = lease.body_source(&release.recipe.packs);
         Self::from_closure(
-            (release.root(), release.recipe_bytes().len() as u64),
+            (
+                release.root(),
+                release.recipe_bytes().len() as u64,
+                decoded_bytes,
+            ),
             release.recipe,
             release.link_archives,
             &release.closure.export,
@@ -238,7 +248,7 @@ impl Publication {
     }
 
     fn from_closure(
-        (root, recipe_len): (ContentHash, u64),
+        (root, recipe_len, decoded_bytes): (ContentHash, u64, u64),
         recipe: Recipe,
         link_archives: LinkArchives,
         export: &crate::code_admission::ExportClosure<()>,
@@ -278,6 +288,7 @@ impl Publication {
         Ok(Self {
             root,
             recipe_len,
+            decoded_bytes,
             recipe,
             units,
             memos: BTreeMap::new(),
@@ -529,6 +540,7 @@ impl Publication {
             identity: link::AssemblyIdentity {
                 recipe: self.root,
                 recipe_len: self.recipe_len,
+                decoded_bytes: self.decoded_bytes,
                 toolchain: fingerprint,
                 link_closure,
             },

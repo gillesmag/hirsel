@@ -38,7 +38,12 @@ fn cached_assembly_survives_collection_until_it_can_be_reserved() {
         len: 0,
     };
     let toolchain = ContentHash([8; 32]);
-    let record = AssemblyRecord::new_packed(recipe, toolchain, bytes);
+    let record = AssemblyRecord::new_packed(
+        recipe,
+        toolchain,
+        hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64,
+        bytes,
+    );
     let module = records.module_path(record.identity);
     records
         .put_assembly(&record, AssembledArtifact::Packed(bytes))

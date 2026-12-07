@@ -88,7 +88,16 @@ fn release(work: &Path, compiler: &Path, name: &str) -> Release {
             .unwrap()
             .len(),
     };
-    let (release, plan) = admit_packed(hirsel_compiler_id::IDENTITY, &code, root, None).unwrap();
+    let decoded_limit =
+        hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64;
+    let (release, plan) = admit_packed(
+        hirsel_compiler_id::IDENTITY,
+        &code,
+        root,
+        decoded_limit,
+        None,
+    )
+    .unwrap();
     let recipe = release.serving_recipe().unwrap().unwrap();
     Release {
         code,
@@ -183,6 +192,8 @@ fn switch(install: &Path, work: &Path) {
     // Dev keeps its head resident while the pack host admits a replacement.
     let mut serve = serve_fixture(0, None);
     serve.idle = 0;
+    let decoded_limit =
+        hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64;
     let start = Start {
         launch: Launch {
             group: child.group.clone(),
@@ -197,6 +208,7 @@ fn switch(install: &Path, work: &Path) {
         },
         code: first.code.clone(),
         root: first.root,
+        decoded_bytes: decoded_limit,
         module: first.module.clone(),
         digest: first.digest,
         n_place: N_PLACE,
@@ -257,6 +269,7 @@ fn switch(install: &Path, work: &Path) {
                     child: child.clone(),
                     code: release.code.clone(),
                     root: release.root,
+                    decoded_bytes: decoded_limit,
                     module: release.module.clone(),
                     digest: release.digest,
                     n_place: N_PLACE,

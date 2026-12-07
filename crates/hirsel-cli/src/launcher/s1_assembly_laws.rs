@@ -44,16 +44,25 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
     let link_b = ContentHash([0x32; 32]);
 
     // 1. Packed record writes ONLY `modules/` + `assemblies/`, zero `images/`.
+    let decoded_limit =
+        hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64;
     let mod_bytes = b"fake-hirsel-mod-payload";
-    let packed = AssemblyRecord::new_packed(recipe, toolchain_a, mod_bytes);
+    let packed = AssemblyRecord::new_packed(recipe, toolchain_a, decoded_limit, mod_bytes);
     assert!(packed.packed);
     assert!(!packed.recording);
     assert_eq!(packed.link_closure, ContentHash::default());
+    assert_eq!(packed.decoded_bytes, decoded_limit);
     assert_eq!(packed.digest, hirsel_mod::digest(mod_bytes));
-    let decoded = AssemblyRecord::decode(packed.identity, &packed.encode()).unwrap();
+    let encoded = packed.encode();
+    let decoded = AssemblyRecord::decode(packed.identity, &encoded).unwrap();
     assert!(decoded.packed);
     assert!(!decoded.recording);
+    assert_eq!(decoded.decoded_bytes, decoded_limit);
     assert_eq!(decoded.digest, packed.digest);
+    // A zero decoded_bytes field is refused as invalid data.
+    let mut zeroed = encoded;
+    zeroed[136..144].fill(0);
+    assert!(AssemblyRecord::decode(packed.identity, &zeroed).is_none());
 
     records
         .put_assembly(&packed, AssembledArtifact::Packed(mod_bytes))
@@ -156,8 +165,9 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
     // 2. Dedicated plain vs recording records write ONLY `images/` + `assemblies/`.
     let exe_plain = b"fake-dedicated-elf-plain";
     let exe_rec = b"fake-dedicated-elf-recording";
-    let ded_plain = AssemblyRecord::new(recipe, toolchain_a, link_a, exe_plain, false);
-    let ded_rec = AssemblyRecord::new(recipe, toolchain_a, link_a, exe_rec, true);
+    let ded_plain =
+        AssemblyRecord::new(recipe, toolchain_a, link_a, decoded_limit, exe_plain, false);
+    let ded_rec = AssemblyRecord::new(recipe, toolchain_a, link_a, decoded_limit, exe_rec, true);
     assert!(!ded_plain.packed && !ded_plain.recording);
     assert!(!ded_rec.packed && ded_rec.recording);
     assert_ne!(ded_plain.identity, ded_rec.identity);
@@ -217,10 +227,17 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
         );
     }
 
-    // A record of any other length (short, the 129-byte v4 layout, or one byte
-    // long) is refused by name by every named reader; the cache only misses.
+    // A record of any other length (short, the 129-byte v4 or 137-byte v5 layout,
+    // or one byte long) is refused by name by every named reader; the cache only misses.
     let mut record = ded_plain.encode().to_vec();
-    for len in [0, 7, 129, AssemblyRecord::LEN - 1, AssemblyRecord::LEN + 1] {
+    for len in [
+        0,
+        7,
+        129,
+        137,
+        AssemblyRecord::LEN - 1,
+        AssemblyRecord::LEN + 1,
+    ] {
         record.resize(len, 0);
         fs::remove_file(&assembly).unwrap();
         fs::write(&assembly, &record).unwrap();

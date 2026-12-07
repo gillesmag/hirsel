@@ -87,6 +87,8 @@ impl Images for Modules {
                 hash: hirsel_core_ids::ContentHash(assembly),
                 len: 0,
             },
+            decoded_bytes: hirsel_core_driver::code_admission::limits::control_limits()
+                .decoded_bytes as u64,
             module: path.clone(),
         };
         if matches!(assembly[0], 0 | 2) {
@@ -444,6 +446,8 @@ impl Images for SeedModules {
                     hash: hirsel_core_ids::ContentHash(assembly),
                     len: 0,
                 },
+                decoded_bytes: hirsel_core_driver::code_admission::limits::control_limits()
+                    .decoded_bytes as u64,
                 module: path.clone(),
             });
             image.services.places = Some(Vec::new());

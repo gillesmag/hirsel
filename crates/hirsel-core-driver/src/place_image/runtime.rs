@@ -225,8 +225,9 @@ pub(super) fn project_place(
 pub fn read_serve_bindings(
     code: &CodeStore,
     recipe: &Recipe,
+    decoded_bytes: u64,
 ) -> Result<Vec<super::recipe_grants::EntryBinding>, String> {
-    let (_, annex) = read_serve_entry(code, recipe)?;
+    let (_, annex) = read_serve_entry(code, recipe, decoded_bytes)?;
     bindings_from_serve_annex(recipe, &annex)
 }
 
@@ -244,9 +245,10 @@ fn bindings_from_serve_annex(
 pub fn read_serve_services(
     code: &CodeStore,
     recipe: &Recipe,
+    decoded_bytes: u64,
     compiler: hirsel_core_ids::CompilerIdentity,
 ) -> Result<hirsel_launch::Services, String> {
-    let (_, annex) = read_serve_entry(code, recipe)?;
+    let (_, annex) = read_serve_entry(code, recipe, decoded_bytes)?;
     let plan = retained_launch_plan(recipe, &annex, compiler)?;
     Ok(crate::native_entry::launch_config::services(&plan))
 }
@@ -257,16 +259,17 @@ pub fn read_serve_services(
 pub fn read_packed_launch(
     code: &CodeStore,
     listed: ObjectRef,
+    decoded_bytes: u64,
     compiler: hirsel_core_ids::CompilerIdentity,
 ) -> Result<(hirsel_mod::ServingRecipe, hirsel_core_net::LaunchPlan), String> {
     let root = listed.hash;
-    let recipe = crate::code_admission::read_listed_recipe(code, listed)
+    let recipe = crate::code_admission::read_listed_recipe(code, listed, decoded_bytes)
         .map_err(|error| error.to_string())?;
     let main = recipe.serve().ok_or("recipe lacks a Serve export")?;
     let Role::Serve(wire::Serve::Place(placement)) = &main.role else {
         return Err("the release is no Place".into());
     };
-    let (body, annex) = read_serve_entry(code, &recipe)?;
+    let (body, annex) = read_serve_entry(code, &recipe, decoded_bytes)?;
     let plan = retained_launch_plan(&recipe, &annex, compiler)?;
     if serving_executor(true, &plan) != ServingExecutor::Packed {
         return Err("the release serves in a dedicated process".into());
@@ -277,13 +280,17 @@ pub fn read_packed_launch(
         placement,
         &body,
         &annex,
-        &crate::code_admission::limits::local_budget().debit(),
+        &crate::code_admission::limits::listed_budget(decoded_bytes).debit(),
     )
     .map_err(|error| error.to_string())?;
     Ok((serving, plan))
 }
 
-fn read_serve_entry(code: &CodeStore, recipe: &Recipe) -> Result<(Module, Annex), String> {
+fn read_serve_entry(
+    code: &CodeStore,
+    recipe: &Recipe,
+    decoded_bytes: u64,
+) -> Result<(Module, Annex), String> {
     let main = recipe.serve().ok_or("recipe lacks a Serve export")?;
     let body_hash = find_member_body(code, recipe, main.address)?;
     let pair = recipe
@@ -293,18 +300,11 @@ fn read_serve_entry(code: &CodeStore, recipe: &Recipe) -> Result<(Module, Annex)
         .map_err(|_| format!("recipe lacks Serve body {body_hash}"))?;
     let source = crate::code_admission::BodySource::store(code.clone(), None, &recipe.packs);
     let body_bytes = source.read_body(pair).map_err(|e| e.to_string())?;
-    let decoded = normal::decode(
-        &body_bytes,
-        &crate::code_admission::limits::local_budget().debit(),
-    )
-    .map_err(|e| e.to_string())?;
+    let budget = crate::code_admission::limits::listed_budget(decoded_bytes);
+    let decoded = normal::decode(&body_bytes, &budget.debit()).map_err(|e| e.to_string())?;
     let annex_bytes = source.read_annex(pair).map_err(|e| e.to_string())?;
-    let annex = Annex::decode(
-        &annex_bytes,
-        &decoded.module,
-        &crate::code_admission::limits::local_budget().debit(),
-    )
-    .map_err(|e| e.to_string())?;
+    let annex =
+        Annex::decode(&annex_bytes, &decoded.module, &budget.debit()).map_err(|e| e.to_string())?;
     Ok((decoded.module, annex))
 }
 

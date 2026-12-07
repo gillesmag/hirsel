@@ -117,11 +117,16 @@ impl Hub<'_> {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "packed template describe context"
+    )]
     pub(super) fn describe(
         &self,
         pack_host: &Path,
         code: &Path,
         root: hirsel_core_ir::release_recipe::ObjectRef,
+        decoded_bytes: u64,
         module: &Path,
         scratch: &Path,
         n_place: u64,
@@ -141,6 +146,7 @@ impl Hub<'_> {
             .arg(code)
             .arg(root.hash.to_string())
             .arg(root.len.to_string())
+            .arg(decoded_bytes.to_string())
             .arg(module)
             .arg(n_place.to_string());
         let answer_cap = usize::try_from(n_place.min(super::super::session::MAX_FRAME as u64 - 76))

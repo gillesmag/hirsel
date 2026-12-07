@@ -18,6 +18,18 @@ pub fn local_admission_limits() -> AdmissionLimits {
     }
 }
 
+/// The budget for re-reading code this host already holds, bounded by the admitting
+/// envelope's stated `decoded_bytes` and decoder nesting rather than current settings.
+pub(crate) fn listed_budget(decoded_bytes: u64) -> DecodeBudget {
+    budget(
+        &AdmissionLimits {
+            decoded_bytes: usize::try_from(decoded_bytes).unwrap_or(usize::MAX),
+            ..local_admission_limits()
+        },
+        None,
+    )
+}
+
 /// The budget for re-reading code this host already holds. The admission envelope
 /// governs only new admissions (launch.md), so a re-read is bounded by the decoder
 /// nesting, each object's listed length and the process allowance.
