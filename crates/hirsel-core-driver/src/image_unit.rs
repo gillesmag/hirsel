@@ -29,7 +29,7 @@ pub(crate) fn key(
     objects: &[ContentHash],
 ) -> io::Result<ContentHash> {
     crate::native::key(
-        "hirsel.core-image-unit.v2",
+        "hirsel.core-image-unit.v3",
         &(
             toolchain,
             recipe.identity,
@@ -88,7 +88,42 @@ pub(crate) fn prelink(
         .arg("--pop-state");
     process.arg("-o").arg(&output);
     crate::native::command(&mut process)?;
-    let bytes = std::fs::read(&output)?;
+    let mut bytes = std::fs::read(&output)?;
+    link_extended_indices(&mut bytes)?;
     let unit = store.put_keyed_blob(key, &bytes)?;
     Ok((unit, bytes))
+}
+
+/// LLD 23 sizes `.symtab_shndx` before pruning empty output sections. Near
+/// SHN_LORESERVE it can retain that table but skip finalizing its `sh_link`.
+/// Bind it to the prelink's symbol table before publishing the ELF unit.
+fn link_extended_indices(bytes: &mut [u8]) -> Result<(), NativeStop> {
+    use object::LittleEndian as Le;
+    use object::elf::{self, FileHeader64, SectionHeader64};
+    use object::read::elf::FileHeader as _;
+
+    let invalid = |e: object::Error| NativeStop::Link(format!("prelinked ELF: {e}"));
+    let header = FileHeader64::<Le>::parse(&*bytes).map_err(invalid)?;
+    let sections = header.section_headers(Le, &*bytes).map_err(invalid)?;
+    let Some(index) = sections
+        .iter()
+        .position(|s| s.sh_type.get(Le) == elf::SHT_SYMTAB_SHNDX && s.sh_link.get(Le) == 0)
+    else {
+        return Ok(());
+    };
+    let mut symtabs = sections
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.sh_type.get(Le) == elf::SHT_SYMTAB);
+    let (Some((symtab, _)), None) = (symtabs.next(), symtabs.next()) else {
+        return Err(NativeStop::Link(
+            "prelinked ELF has no unique symbol table for extended indices".into(),
+        ));
+    };
+    // section_headers validated the table range and entry size above.
+    let link = header.e_shoff.get(Le) as usize
+        + index * size_of::<SectionHeader64<Le>>()
+        + std::mem::offset_of!(SectionHeader64<Le>, sh_link);
+    bytes[link..link + 4].copy_from_slice(&(symtab as u32).to_le_bytes());
+    Ok(())
 }

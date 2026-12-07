@@ -5,6 +5,53 @@ use object::{Object as _, ObjectKind};
 use std::os::unix::fs::symlink;
 
 #[test]
+fn image_unit_near_extended_section_numbering_links() {
+    use object::write::{Object, Symbol, SymbolSection};
+    use object::{
+        Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
+    };
+
+    let work = tempfile::tempdir().unwrap();
+    let llvm = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap());
+    let linker = LinkEditor::installed(llvm.join("bin/ld.lld"), ObjectFormat::Elf);
+    let store = Store::cas(&work.path().join("units")).unwrap();
+    // The frozen Registry law had 65,275 output sections. Just below SHN_LORESERVE,
+    // lld's section estimate before pruning can exceed the actual output count.
+    let mut object = Object::new(BinaryFormat::Elf, Architecture::X86_64, Endianness::Little);
+    for index in 0..65_269 {
+        let text = object.add_section(Vec::new(), b".text".to_vec(), SectionKind::Text);
+        object.append_section_data(text, &[0xc3], 1);
+        if index == 0 {
+            object.add_symbol(Symbol {
+                name: b"_start".to_vec(),
+                value: 0,
+                size: 1,
+                kind: SymbolKind::Text,
+                scope: SymbolScope::Linkage,
+                weak: false,
+                section: SymbolSection::Section(text),
+                flags: SymbolFlags::None,
+            });
+        }
+    }
+    let member = object.write().unwrap().into();
+    let bundle = crate::native::link_input::Bundle::of(&[member], ObjectFormat::Elf).unwrap();
+    let (_, bytes) =
+        crate::image_unit::prelink(&store, ContentHash([0; 32]), &linker, &bundle).unwrap();
+    let unit = work.path().join("unit.o");
+    std::fs::write(&unit, bytes).unwrap();
+    crate::native::command(
+        linker
+            .command()
+            .arg("--gc-sections")
+            .arg(unit)
+            .arg("-o")
+            .arg(work.path().join("image")),
+    )
+    .unwrap();
+}
+
+#[test]
 fn multicall_editor_links_cold_and_warm_recipes() {
     match crate::host::HOST_TARGET.object_format() {
         ObjectFormat::Elf => {}
