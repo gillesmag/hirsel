@@ -594,10 +594,10 @@ given. The same frozen resolution writes one [CAC-1](launch.md#content-addressed
 atomically: the root is the package lock (kind 11, the SHA-256 of the exact `hirsel.lock`
 bytes), and the entries are one library frame for each effective published root, followed by
 the lock. It holds no registry history, no user cache entry and no other store content. The
-aggregate bounds of this section apply. On success the command prints the `vendor info` line
-for the lock it exported.
+aggregate bounds of this section apply. On success the command prints a v2 envelope with the
+same `result` fields as `vendor info --json` for the lock it exported.
 
-`hirsel vendor info [DIR] --json` prints one JSON object and exits 0:
+`hirsel vendor info [DIR] --json` prints one v2 envelope and exits 0. Its `result` has these fields:
 
 | Field | Value |
 |---|---|

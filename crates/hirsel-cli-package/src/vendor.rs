@@ -2,6 +2,7 @@
 //! archive a job saves, restores into a new store and rechecks against the lock.
 
 use hirsel_cli_args::{Exit, Request, VendorOption};
+use hirsel_cli_output::{ContractMode, Effect, Envelope};
 use hirsel_pkg::package_content::{LockArchive, Root, archive_digest};
 use hirsel_pkg::package_lock::{Lock, Mode};
 use hirsel_pkg::package_resolve::Resolution;
@@ -84,9 +85,10 @@ fn info(workspace: Option<&Workspace>, lock: Option<&[u8]>) -> Result<Info, Fail
     })
 }
 
-fn print(info: &Info) -> Result<(), Failure> {
-    println!("{}", serde_json::to_string(info)?);
-    Ok(())
+fn report(command: &'static str, info: Info) -> Result<Envelope, Failure> {
+    let mut envelope = Envelope::read(command);
+    envelope.set_result(serde_json::to_value(info)?);
+    Ok(envelope)
 }
 
 pub fn run(request: Request<VendorOption>) -> Result<i32, Failure> {
@@ -119,9 +121,7 @@ pub fn run(request: Request<VendorOption>) -> Result<i32, Failure> {
                 workspace.as_ref(),
                 lock.as_ref().map(|lock| &lock.bytes[..]),
             )?;
-            let mut env = hirsel_cli_output::Envelope::read("vendor info");
-            env.set_result(serde_json::to_value(&info)?);
-            Ok(env.render(true))
+            Ok(report("vendor info", info)?.render(true))
         }
         "vendor import" => import(
             directory,
@@ -144,7 +144,13 @@ pub fn run(request: Request<VendorOption>) -> Result<i32, Failure> {
                     let bytes = LockArchive::encode(&lock.bytes, &resolution.libraries)?;
                     hirsel_pkg::fs::atomic_write(Path::new(&archive), &bytes)
                         .map_err(|error| format!("--archive {archive}: {error}"))?;
-                    print(&info(Some(&resolution.workspace), Some(&lock.bytes))?)?;
+                    let mut envelope = report(
+                        "vendor",
+                        info(Some(&resolution.workspace), Some(&lock.bytes))?,
+                    )?;
+                    envelope.contract = ContractMode::Execute;
+                    envelope.set_outcome("Exported", Effect::Committed);
+                    return Ok(envelope.render(true));
                 }
                 _ => {
                     return Err(

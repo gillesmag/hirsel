@@ -651,6 +651,10 @@ fn l51_closure_archive_restores_an_offline_frozen_store() {
     export.env("HIRSEL_TOOLCHAIN", format!("record:{CLOSURE_RECORD}"));
     let printed: serde_json::Value =
         serde_json::from_str(&PackageLaw::pass(PackageLaw::output(export))).unwrap();
+    hirsel_envelope::schema::validate_envelope(&printed).unwrap();
+    assert_eq!(printed["command"], "vendor");
+    assert_eq!(printed["contract"], "execute");
+    assert_eq!(printed["outcome"]["effect"], "committed");
     let workspace = sha256_hex(b"fixture.test/app@1");
     let lock_sha256 = sha256_hex(&lock);
     let key = sha256_hex(
@@ -660,7 +664,7 @@ fn l51_closure_archive_restores_an_offline_frozen_store() {
         .as_bytes(),
     );
     assert_eq!(
-        printed,
+        printed["result"],
         serde_json::json!({
             "schema": 1,
             "key": key,
