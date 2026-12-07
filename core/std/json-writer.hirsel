@@ -200,6 +200,102 @@ pub fn push_pretty(mut s: String, x: Json) {
     )
 }
 
+/// A document that cannot be written in RFC 8785 canonical form.
+pub type CanonicalError = DuplicateKey | InvalidCanonicalNumber
+
+/// Appends RFC 8785 JSON without whitespace. Object keys sort by UTF-16 code units;
+/// array order is preserved. Numbers use the shortest ECMAScript binary64 spelling.
+/// Fails: Error(DuplicateKey | InvalidCanonicalNumber), or raises Capacity. A prefix may remain.
+/// Alloc: GROWTH of out plus a list of ordinals per open object.
+pub fn push_canonical(mut out: String, x: Json) -> Result[(), CanonicalError] {
+    match x {
+        Null => string.push(mut out, "null"),
+        False => string.push(mut out, "false"),
+        True => string.push(mut out, "true"),
+        Num(_) => {
+            let Some(n) = as_f64(x) else {
+                return Error(InvalidCanonicalNumber)
+            }
+            float.push_canonical_f64(mut out, n)
+        },
+        Str(t) => push_quoted(mut out, text.as_string(t)),
+        Arr(xs) => {
+            string.push(mut out, "[")
+            let mut first = true
+            for value in xs {
+                if !first {
+                    string.push(mut out, ",")
+                }
+                first = false
+                push_canonical(mut out, value)?
+            }
+            string.push(mut out, "]")
+        },
+        Obj(ms) => push_canonical_object(mut out, ms)?,
+    }
+    Ok(())
+}
+
+fn push_canonical_object[in a](
+    mut out: String,
+    ms: IndexedSpan[Member] in a,
+) -> Result[(), CanonicalError] {
+    let mut ordinals = member_ordinals(ms)
+    list.sort(
+        mut ordinals,
+        fn(x: u32, y: u32) -> Order {
+            canonical_key_order(
+                text.as_string(member(ms, x).key),
+                text.as_string(member(ms, y).key),
+            )
+        },
+    )
+    string.push(mut out, "{")
+    for i in 0 .. list.len(ordinals) {
+        let m = member(ms, ordinals[i])
+        if i != 0 {
+            if member(ms, ordinals[i - 1]).key == m.key {
+                return Error(DuplicateKey)
+            }
+            string.push(mut out, ",")
+        }
+        push_quoted(mut out, text.as_string(m.key))
+        string.push(mut out, ":")
+        push_canonical(mut out, m.value)?
+    }
+    string.push(mut out, "}")
+    Ok(())
+}
+
+fn canonical_key_order(a: String, b: String) -> Order noalloc {
+    let mut i = 0u64
+    let mut j = 0u64
+    loop {
+        match (string.next_scalar(a, i), string.next_scalar(b, j)) {
+            (Some((x, next_i)), Some((y, next_j))) => {
+                if x != y {
+                    return order.compare(utf16_rank(x), utf16_rank(y))
+                }
+                i = next_i
+                j = next_j
+            },
+            (None, None) => return Equal,
+            (None, Some(_)) => return Less,
+            (Some(_), None) => return Greater,
+        }
+    }
+}
+
+fn utf16_rank(c: char) -> u32 noalloc {
+    let scalar = char.to_u32(c)
+    // Supplementary characters start with a high surrogate, below U+E000.
+    if scalar >= 0xe000 && scalar < 0x10000 {
+        scalar + 0x100000
+    } else {
+        scalar
+    }
+}
+
 fn write_document(w: json.Writer, mut out: String, x: Json, depth: u64, unique: bool) {
     match x {
         Null => write_null(w, mut out),

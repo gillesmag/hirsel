@@ -675,7 +675,7 @@ fn exact_powers10_32() -> Inline[f32, 11] noalloc {
 /// Alloc: GROWTH of s only. Cost: O(digits of x).
 /// Ex: `float.push_f64(mut line, 0.1)` appends "0.1"
 pub fn push_f64(mut s: String, x: f64) {
-    push_shortest(mut s, x, false)
+    push_shortest(mut s, x, PlainDecimal)
 }
 
 /// Appends the shortest round-trip number with serde_json's spelling. Finite
@@ -684,21 +684,31 @@ pub fn push_f64(mut s: String, x: f64) {
 /// Fails: Error(c); s then holds a prefix of the text. Alloc: GROWTH of s only.
 /// Cost: O(digits).
 pub fn push_json_f64(mut s: String, x: f64) {
-    push_shortest(mut s, x, true)
+    push_shortest(mut s, x, SerdeJson)
 }
 
+// The canonical JSON writer has already checked that x is finite.
+pkg fn push_canonical_f64(mut s: String, x: f64) {
+    push_shortest(mut s, x, CanonicalJson)
+}
+
+type ShortestStyle: key = PlainDecimal | SerdeJson | CanonicalJson
+
 // Append to the String directly so the plain writer keeps its append path.
-fn push_shortest(mut s: String, x: f64, json: bool) {
+fn push_shortest(mut s: String, x: f64, style: ShortestStyle) {
     let bits = float.to_bits64(x)
     if !is_finite(x) {
         return string.push(
             mut s,
-            if json {
-                "null"
-            } else {
+            if style == PlainDecimal {
                 special(bits)
+            } else {
+                "null"
             },
         )
+    }
+    if style == CanonicalJson && bits << 1 == 0 {
+        return string.push(mut s, "0")
     }
     if bits >> 63 != 0 {
         string.push(mut s, "-")
@@ -707,14 +717,14 @@ fn push_shortest(mut s: String, x: f64, json: bool) {
     if c == 0 {
         return string.push(
             mut s,
-            if json {
+            if style == SerdeJson {
                 "0.0"
             } else {
                 "0"
             },
         )
     }
-    let layout = shortest_layout(c, p, json)
+    let layout = shortest_layout(c, p, style)
     if layout.whole != 0 {
         string.push_u64(mut s, layout.whole)
     }
@@ -724,7 +734,7 @@ fn push_shortest(mut s: String, x: f64, json: bool) {
     core_decimal.push_zeros(mut s, layout.zeros)
     if layout.fractional {
         string.push_u64(mut s, layout.fraction)
-    } else if json && !layout.scientific {
+    } else if style == SerdeJson && !layout.scientific {
         string.push(mut s, ".0")
     }
     if layout.scientific {
@@ -752,7 +762,7 @@ pub fn write_json_f64[T](
     if c == 0 {
         return text(mut out, "0.0")
     }
-    let layout = shortest_layout(c, p, true)
+    let layout = shortest_layout(c, p, SerdeJson)
     if layout.whole != 0 {
         digits(mut out, layout.whole)
     }
@@ -781,11 +791,15 @@ type ShortestLayout {
     point: i64
 }
 
-fn shortest_layout(c: u64, p: i64, json: bool) -> ShortestLayout noalloc {
+fn shortest_layout(c: u64, p: i64, style: ShortestStyle) -> ShortestLayout noalloc {
     let len = decimal_len(c)
     let width: i64 = int.narrow(len)
     let point = width + p
-    let scientific = json && (point <= -5 || point > 16)
+    let scientific = match style {
+        PlainDecimal => false,
+        SerdeJson => point <= -5 || point > 16,
+        CanonicalJson => point <= -6 || point > 21,
+    }
     let mut whole = c
     let mut fraction: u64 = 0
     let mut places: u64 = 0

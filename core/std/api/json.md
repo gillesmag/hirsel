@@ -21,6 +21,15 @@ numeric node as a finite binary64. `pointer` resolves an RFC 6901 JSON Pointer
 to a view of the selected node. The empty pointer selects the root. Invalid
 pointers, missing paths and ambiguous duplicate keys return None.
 
+`push_canonical(mut out, doc)` appends [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)
+JSON with no whitespace. It orders decoded object keys by UTF-16 code units at
+all depths, preserves array order, and escapes only quotes, backslashes and
+control characters. Unlike `push_json`, it writes the shortest round-trip
+binary64 number in ECMAScript notation, so it rounds input beyond binary64
+precision and writes negative zero as `0`. Duplicate decoded keys and invalid
+numbers return `Error`; a prefix may remain in `out`. Parse input with `parse`
+before canonicalizing it.
+
 ## JSON for codec types
 
 Use `json.typed()` with a result type of `Result[json.Format[T], json.TypedError]`
