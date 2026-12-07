@@ -4,7 +4,23 @@
 //! profile's SQLite database runs here, so the compiler links neither.
 hirsel_guard::install!();
 
-use std::io::{self, Write as _};
+// Prints go through `hirsel_guard::output`: Rust's ignored SIGPIPE stays, and a
+// reader that closes early (`| head`) ends the process quietly there.
+macro_rules! println {
+    () => {
+        ::hirsel_guard::output::write(false, format_args!("\n"))
+    };
+    ($($arg:tt)*) => {
+        ::hirsel_guard::output::write(false, format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+macro_rules! eprintln {
+    ($($arg:tt)*) => {
+        ::hirsel_guard::output::write(true, format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+
+use std::io::Write as _;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -16,10 +32,6 @@ use hirsel_prof::{CaptureOptions, Launch, ObservationOptions, Query, SourceRoots
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> ExitCode {
-    // Query output often meets a reader that closes early (`| head`); end
-    // quietly with the SIGPIPE status, as `hirsel` does.
-    // SAFETY: no other thread exists yet, and SIG_DFL installs no handler.
-    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     let mut arguments = std::env::args_os().skip(1);
     let (Some(job), None) = (arguments.next(), arguments.next()) else {
         eprintln!("hirsel: the profiler takes one job from `hirsel prof`");
@@ -34,7 +46,7 @@ fn main() -> ExitCode {
     match job.and_then(run) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            let _ = writeln!(io::stderr().lock(), "hirsel: {error}");
+            eprintln!("hirsel: {error}");
             ExitCode::from(2)
         }
     }
@@ -90,7 +102,7 @@ fn run(job: Job) -> Result<()> {
             let frames = hirsel_prof::symbolize_panic(&trace, &image, || {
                 resolve_symbols(path, &image, None)
             })?;
-            let mut out = io::stdout().lock();
+            let mut out = hirsel_guard::output::stdout().lock();
             for frame in frames {
                 writeln!(out, "{frame}")?;
             }

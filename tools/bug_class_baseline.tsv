@@ -4,4 +4,3 @@ try-send-drop	core/std/http-body.hirsel	channel.try_send(credit.returned, ())	Ru
 try-send-drop	core/std/http-body.hirsel	channel.try_send(source.returned, take wire)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
 try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, Some(take transfer))	Runtime (V-B4 in flight): in-flight fix; not reclassified here
 try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, Some(take transfer))	Runtime (V-B4 in flight): in-flight fix; not reclassified here
-sigpipe-outside-child	crates/hirsel-prof/src/main.rs	libc::signal(libc::SIGPIPE, libc::SIG_DFL)	Runtime (VN-07 residue): the separate profiler binary resets SIG_DFL, so a write to a closed pipe ends it by signal 13 instead of an error; print through hirsel_guard::output and delete the reset
