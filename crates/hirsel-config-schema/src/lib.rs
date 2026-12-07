@@ -1,6 +1,7 @@
 //! Versioned toolchain-owned data schemas and their generated Rust projections.
 pub use hirsel_data::Report;
 pub mod deployment;
+pub mod install_layout;
 pub mod launch;
 pub mod rules;
 mod vector;

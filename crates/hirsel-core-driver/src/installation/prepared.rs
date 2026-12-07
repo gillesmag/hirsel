@@ -110,7 +110,7 @@ impl PreparedLibrary {
 }
 
 fn object_store(root: &Path) -> CodeStore {
-    CodeStore::new(root.join("core-packages/prepared/objects"))
+    CodeStore::new(hirsel_pkg::installed::prepared_directory(root).join("objects"))
 }
 
 /// One or more installed prepared libraries resolved for an admission attempt.

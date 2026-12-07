@@ -1,5 +1,6 @@
 //! Native static libraries use the same checked units as executables.
 use crate::NativeStop;
+use hirsel_config_schema::install_layout;
 use hirsel_core_ids::{ContentHash, launch};
 use hirsel_core_ir::{FuncId, Identity, Module};
 
@@ -288,7 +289,7 @@ fn audit(
         .path
         .parent()
         .and_then(Path::parent)
-        .map(|root| root.join("link/kit"));
+        .map(|root| root.join(install_layout::LINK_KIT));
     for file in &recipe.files {
         if file.path == recipe.linker.path
             || (matches!(link, Link::Installed(_))

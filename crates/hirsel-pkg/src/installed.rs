@@ -1,6 +1,7 @@
 use crate::package_content::{
     ARCHIVE_LIMIT, Content, Id, PackageArchive, archive_file, check_identity, toolchain_bindings,
 };
+use hirsel_config_schema::install_layout;
 use hirsel_core_ids::hirsel_version::HirselVersion;
 use hirsel_core_ids::sha256::Sha256Writer;
 use std::{
@@ -18,6 +19,19 @@ pub const REGISTRATION: &str = "hirsel-core-toolchain.json";
 /// built; its `version` is the release version.
 pub const BUILD_RECORD: &str = "hirsel-build.json";
 
+/// The prefix of a compiler or helper in its installed helper directory.
+pub fn libexec_prefix(directory: &Path) -> Option<&Path> {
+    directory
+        .ancestors()
+        .nth(2)
+        .filter(|_| directory.ends_with(install_layout::LIBEXEC))
+}
+
+/// Where the prefix holds its authenticated prepared indexes and their objects.
+pub fn prepared_directory(root: &Path) -> PathBuf {
+    root.join(install_layout::PACKAGES).join("prepared")
+}
+
 /// The directories that may be the installation root of a compiler in
 /// `directory`: the directory itself, the prefix of a `bin`, and the prefix of
 /// a helper in `libexec/hirsel`.
@@ -25,13 +39,9 @@ pub fn registration_roots(directory: &Path) -> impl Iterator<Item = &Path> {
     let prefix = directory
         .parent()
         .filter(|_| directory.file_name().is_some_and(|name| name == "bin"));
-    let helper_prefix = directory
-        .ancestors()
-        .nth(2)
-        .filter(|_| directory.ends_with("libexec/hirsel"));
     std::iter::once(directory)
         .chain(prefix)
-        .chain(helper_prefix)
+        .chain(libexec_prefix(directory))
 }
 
 /// The executing compiler's embedded version. Unstamped builds use their

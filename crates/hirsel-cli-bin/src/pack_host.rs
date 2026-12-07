@@ -10,10 +10,8 @@ macro_rules! eprintln {
 fn generation_lease() -> Result<Option<std::os::fd::OwnedFd>, Box<dyn std::error::Error>> {
     let executable = std::env::current_exe()?;
     let prefix = executable
-        .ancestors()
-        .nth(1)
-        .filter(|directory| directory.ends_with("libexec/hirsel"))
-        .and_then(|directory| directory.ancestors().nth(2));
+        .parent()
+        .and_then(hirsel_core_driver::installation::libexec_prefix);
     match prefix {
         Some(prefix) => Ok(hirsel_distribution::launcher::compiler_lease(
             &prefix.join("hirsel"),

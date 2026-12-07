@@ -1,6 +1,7 @@
 //! Select and build the freestanding product for both the CLI and SDK.
 use super::*;
 use crate::definition_path;
+use hirsel_config_schema::install_layout;
 use hirsel_core_driver::compute::{ComputeKit, ComputeProfile};
 use hirsel_core_ids::DefPath;
 use hirsel_pkg::package_dir::{Grants, PackageDir};
@@ -232,7 +233,7 @@ const COMPUTE_KIT_PROVIDER: &str = "install a Hirsel toolchain with the wasm32 c
 fn installed() -> Result<Installation, Error> {
     let executable = hirsel_host_tools::compiler_executable()?;
     Installation::discover(&executable)?.ok_or_else(|| {
-        let expected = executable.with_file_name("compute");
+        let expected = executable.with_file_name(install_layout::COMPUTE);
         format!(
             "wasm32 compute kit unavailable at {}; {COMPUTE_KIT_PROVIDER}",
             expected.display()
@@ -242,7 +243,7 @@ fn installed() -> Result<Installation, Error> {
 }
 
 fn kit(installed: &Installation) -> Result<ComputeKit, Error> {
-    let path = installed.root.join("compute");
+    let path = installed.root.join(install_layout::COMPUTE);
     ComputeKit::open(&path).map_err(|error| {
         format!(
             "wasm32 compute kit at {}: {error}; {COMPUTE_KIT_PROVIDER}",

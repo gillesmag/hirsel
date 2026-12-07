@@ -6,9 +6,7 @@ use hirsel_core_ir::{decode::Debit, release_recipe::Recipe};
 use std::path::{Path, PathBuf};
 
 pub fn path(root: &Path, digest: ContentHash) -> PathBuf {
-    root.join("core-packages")
-        .join("prepared")
-        .join(digest.to_string())
+    hirsel_pkg::installed::prepared_directory(root).join(digest.to_string())
 }
 
 pub fn load_index(

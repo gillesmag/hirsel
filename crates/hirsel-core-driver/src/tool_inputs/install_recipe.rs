@@ -1,5 +1,6 @@
 use super::kit_identity::{StaticTarget, elf_flags, installed_key};
 use super::*;
+use hirsel_config_schema::install_layout;
 
 /// Install the host linker and the target's link inputs.
 pub(crate) fn install_recipe(
@@ -34,7 +35,7 @@ pub(crate) fn install_recipe(
     let row = manifest.targets.get(target).cloned();
     let row = row.ok_or_else(|| io::Error::other("link kit has no installed target"))?;
     let system = SystemInputs::for_target(target);
-    let placed = format!("link/kit/{target}");
+    let placed = format!("{}/{target}", install_layout::LINK_KIT);
     let copy = |path: &str| -> io::Result<String> {
         let source = kit.join(target).join(kit_path(path)?);
         let relative = format!("{placed}/{path}");
@@ -241,7 +242,7 @@ fn resolve_operands(
 ) -> io::Result<LinkRecipe> {
     let mut args = Vec::new();
     for arg in operands {
-        if arg.starts_with("link/kit/") {
+        if install_layout::under(arg, install_layout::LINK_KIT) {
             let path = root.join(kit_path(arg)?);
             args.push(
                 path.to_str()
@@ -265,7 +266,7 @@ fn resolve_operands(
         ObjectFormat::MachO => {
             let files: Vec<PathBuf> = operands
                 .iter()
-                .filter(|arg| arg.starts_with("link/kit/"))
+                .filter(|arg| install_layout::under(arg, install_layout::LINK_KIT))
                 .map(|arg| root.join(arg))
                 .collect();
             hirsel_native_link::link_closure::Closure {

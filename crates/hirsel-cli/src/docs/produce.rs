@@ -11,6 +11,7 @@ use super::{
     IndexRecord, ZSTD_LEVEL, extract_keywords, parse_headings, store, summarize_markdown,
     truncate_chars,
 };
+use hirsel_config_schema::install_layout;
 use hirsel_core_driver::diagnostics::interface::{Interface, unfiltered_interface};
 use hirsel_core_driver::{CheckRequest, Driver, Meter, package};
 use hirsel_core_ids::CompilerIdentity;
@@ -524,7 +525,7 @@ fn collect_symbols(
 
     // 2. Checked toolchain packages shipped in <prefix>/core-packages/*.hpkg
     //    (specifically store@1, runner@1, and any companion toolchain packages).
-    let packages_dir = prefix.join("core-packages");
+    let packages_dir = prefix.join(install_layout::PACKAGES);
     if packages_dir.is_dir() {
         let mut archives: Vec<PathBuf> = fs::read_dir(&packages_dir)?
             .filter_map(|e| e.ok().map(|e| e.path()))

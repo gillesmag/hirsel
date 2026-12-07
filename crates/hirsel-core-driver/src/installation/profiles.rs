@@ -3,6 +3,7 @@ use super::*;
 use crate::image::ImageInput;
 use crate::instances::{InstanceSet, InstanceStop};
 use crate::{CheckRequest, Driver};
+use hirsel_config_schema::install_layout;
 use hirsel_core_ir::Identity;
 use hirsel_pkg::package_content::{Id, toolchain_major};
 use std::collections::BTreeSet;
@@ -93,7 +94,8 @@ impl Installed {
         }
         let mut input = ImageInput::prepare(request, true)?;
         let stamp = input.digest()?;
-        let directory = Path::new("core-packages/library-inputs")
+        let directory = Path::new(install_layout::PACKAGES)
+            .join("library-inputs")
             .join(compiler.0.to_string())
             .join(stamp.to_string());
         input.set_store(root.join(&directory));

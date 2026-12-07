@@ -30,6 +30,7 @@
 //! (glibc, libstdc++, libgcc_s) stay the system's.
 pub use crate::tool_inputs::MissingInstalledLinkInput;
 use crate::{CoreImage, Meter, PackageProduct};
+use hirsel_config_schema::install_layout;
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ids::hirsel_version::HirselVersion;
 use hirsel_core_layout::Target;
@@ -52,6 +53,7 @@ pub(crate) use prepared::{PreparedLibrary, PreparedObjects};
 const EXECUTABLE: &str = "hirsel";
 
 pub use hirsel_code_admission_host::registration::{Flavour, Observation, check_runtime_slot};
+pub use hirsel_pkg::installed::libexec_prefix;
 
 use hirsel_code_admission_host::registration::{PreparedSelection, Registration};
 
@@ -85,10 +87,10 @@ impl Installed {
     }
     /// An installed helper program under `libexec/hirsel`.
     pub fn libexec(&self, name: &str) -> PathBuf {
-        self.root.join("libexec/hirsel").join(name)
+        self.root.join(install_layout::LIBEXEC).join(name)
     }
     pub fn cache(&self) -> PathBuf {
-        self.root.join("core-packages")
+        self.root.join(install_layout::PACKAGES)
     }
     /// The package images this toolchain shipped (PKG §10), one store per
     /// image key.
@@ -562,7 +564,7 @@ pub fn publish_product(
     Registration::read(&root)?;
     std::fs::create_dir_all(&root)?;
     install_executable(&root)?;
-    let cache = root.join("core-packages");
+    let cache = root.join(install_layout::PACKAGES);
     let product = if std {
         PackageProduct::bundled_std(compiler, &cache, meter)?
     } else {

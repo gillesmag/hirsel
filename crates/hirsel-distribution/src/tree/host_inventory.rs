@@ -2,6 +2,7 @@
 
 use super::{InventoryIndex, Registration};
 use crate::{Failure, MemberKind, Result};
+use hirsel_config_schema::install_layout;
 use hirsel_config_schema::{
     Config, Limits,
     product_v1::{HostInventoryV1, HostOs, HostPayload, PayloadEntry},
@@ -159,7 +160,7 @@ impl HostInventory {
                 let executable = helper == Some(file)
                     || declared.unwrap_or_else(|| {
                         path.starts_with("bin/")
-                            || path.starts_with("libexec/hirsel/")
+                            || install_layout::under(path, install_layout::LIBEXEC)
                             || path.ends_with("/hirsel-exec-helper")
                     });
                 if !matches!(index.get(file), Some(MemberKind::File { executable: mode, .. }) if !executable || mode & 0o100 != 0)
@@ -190,7 +191,7 @@ impl HostInventory {
             .iter()
             .filter(|row| row.target == *target)
             .peekable();
-        let kit = format!("link/kit/{target}/");
+        let kit = format!("{}/{target}/", install_layout::LINK_KIT);
         if !assembly.iter().any(|path| llvm_library(os, path))
             || !assembly.iter().any(|path| path.starts_with(&kit))
             || !registration.links.get(target).is_some_and(|p| contains(p))

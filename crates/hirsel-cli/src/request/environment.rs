@@ -1,3 +1,4 @@
+use hirsel_config_schema::install_layout;
 use hirsel_core_driver::installation::{
     DOCS_URL, Environment, Flavour, Installed, Observation, version,
 };
@@ -24,7 +25,7 @@ pub(super) fn store(
     let product = matches!(command, "image" | "core-product" | "std-product");
     let path = match (explicit, install) {
         (Some(path), _) => path,
-        (_, Some(install)) => install.join("core-packages"),
+        (_, Some(install)) => install.join(install_layout::PACKAGES),
         _ => {
             let root = hirsel_config_schema::user_config::compiler_store()?;
             let store = Store::cas(&root)?;
