@@ -3,13 +3,13 @@
 //! under any `host:` or `tool:` verify domain while enforcing positive-only
 //! outcomes, trust tiers, and `verdict_epochs`.
 use hirsel_cli_args::{CacheOption, Request};
-use hirsel_core_driver::store::remote::{
+use hirsel_core_driver::remote::{
     self, Basis,
     verdict::{self, Blob, Domain, Evidence, Metrics, Outcome, Record, Tier},
 };
-use hirsel_core_driver::store::{Store, collect};
 use hirsel_core_ids::{ContentHash, encoding};
 use hirsel_pkg::package_store::Transport;
+use hirsel_store::{Store, collect};
 use hirsel_test_runner::test_run::TestCache;
 use std::collections::BTreeMap;
 use std::fs;
@@ -111,7 +111,7 @@ pub(crate) fn run(request: Request<CacheOption>) -> Result<i32, Error> {
 
     let store_root = collect::user()?;
     let pass_root = test_cache.unwrap_or_else(|| store_root.clone());
-    let mut cache_config = hirsel_pkg::user_config::load()?.and_then(|c| c.cache);
+    let mut cache_config = hirsel_config_schema::user_config::load()?.and_then(|c| c.cache);
     let epochs = remote::verdict_epochs(cache_config.as_ref())?;
     let epoch = epochs.get(&domain.epoch_name()).copied().unwrap_or(0);
     let verdict_key = verdict::key(&domain, raw_key, epoch);

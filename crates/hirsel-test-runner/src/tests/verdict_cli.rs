@@ -1,6 +1,6 @@
 #[test]
 fn cache_verdict_cli_roundtrips_tool_domains_and_enforces_s3_s4() {
-    use hirsel_core_driver::store::remote::{
+    use hirsel_core_driver::remote::{
         Basis,
         verdict::{Blob, Domain, Evidence, Metrics, Outcome, Record},
     };
