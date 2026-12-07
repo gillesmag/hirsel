@@ -4,6 +4,27 @@
 //! parallel.
 use super::*;
 
+/// Pre-encoded reach record staged on disk during Cranelift object staging so
+/// `build_with_options` publishes it once the executable link key is known.
+pub(super) struct StagedReach {
+    pub(super) selection: ContentHash,
+    pub(super) head: crate::reach::Head,
+    pub(super) staged: crate::reach::Staged,
+}
+
+impl StagedReach {
+    pub(super) fn publish(mut self, store: &Store, executable: ContentHash) -> io::Result<u64> {
+        self.head.executable = executable;
+        Ok(crate::reach::publish(
+            store,
+            self.selection,
+            None,
+            &self.head,
+            crate::reach::Content::Staged(self.staged),
+        )? as u64)
+    }
+}
+
 pub(super) fn materialize_preemitted(
     shared: &SharedRows,
     pre_rows: &[u32],
@@ -66,7 +87,7 @@ impl CheckProduct {
         }
         self.walk_program_exports(entry, &reached, options, |_, _, _| Ok(()))?;
         let options = options.with_bound_exec()?.into_owned();
-        let (link_archives, foreign_modules, address, recorded_items, item_paths) = {
+        let (link_archives, foreign_modules, address, files, recorded_items, item_paths) = {
             let inputs = reached
                 .native
                 .as_ref()
@@ -95,21 +116,51 @@ impl CheckProduct {
                     }
                 }
             }
+            let files = reach
+                .map(|_| crate::reach::files_digest(self))
+                .transpose()?;
             (
                 link_archives,
                 foreign_modules,
                 address,
+                files,
                 recorded_items,
                 item_paths,
             )
         };
-        let (mut objects, _) = self.emit_reached(entry, &reached, &options)?;
-        let (entry_abi, cleanup) = {
+        let (mut objects, table) = self.emit_reached(entry, &reached, &options)?;
+        let store = Store::cas(&options.cas)?;
+        let (link, cleanup) = {
             let inputs = reached
                 .native
                 .as_ref()
                 .expect("an object build's reachable set");
-            self.bind_entry_native(entry, &options, inputs, &BTreeSet::new())?
+            let reach = reached.reach.as_ref();
+            let prior = reach.and_then(|r| r.prior.as_ref());
+            match (reach, prior) {
+                (Some(reach), Some(prior)) if reach.entry_live => {
+                    let cleanup = prior.link().cleanup.as_ref().map(|c| {
+                        ObjectProduct::stored(c.identity.clone(), c.key, &store, c.object, c.debug)
+                            .with_definitions(c.definitions.clone())
+                    });
+                    (prior.link().clone(), cleanup)
+                }
+                _ => {
+                    let (abi, cleanup) =
+                        self.bind_entry_native(entry, &options, inputs, &BTreeSet::new())?;
+                    let link = crate::reach::EntryLink {
+                        abi,
+                        cleanup: cleanup.as_ref().map(|o| crate::reach::Cleanup {
+                            identity: o.instance.clone(),
+                            key: o.key,
+                            object: o.bare(),
+                            debug: o.debug_record.as_ref().map(|(_, d)| *d),
+                            definitions: o.definitions.clone(),
+                        }),
+                    };
+                    (link, cleanup)
+                }
+            }
         };
         let cleanup_symbol = cleanup.as_ref().map(|o| o.instance.symbol());
         objects.extend(cleanup);
@@ -119,11 +170,69 @@ impl CheckProduct {
         };
         let revisions = reached.revisions()?;
         let reach_tripwires = self.reach(&options)?.cloned();
+        let foreign = std::mem::take(&mut reached.materialized.foreign);
+        let counters = reached.finish();
+        if !crate::working_sets::in_link_batch() && objects.iter().any(|o| o.compiled) {
+            let _ = crate::store::commit_all();
+        }
+        let draft = reached.reach.as_mut().and_then(|reach| reach.draft.take());
         let prior = reached.reach.as_ref().and_then(|r| r.prior.as_ref());
+        let same_files = prior.is_some_and(|p| Some(p.head.files) == files);
         let item_refs: Vec<&DefPath> = item_paths.iter().collect();
-        let source_rows = self.link_rows(prior, &recorded_items, &item_refs, false)?;
+        let source_rows = self.link_rows(prior, &recorded_items, &item_refs, same_files)?;
         let sources_digest = crate::reach::sources_digest(self, &source_rows)?;
+        let staged_reach = {
+            let inputs = reached
+                .native
+                .as_ref()
+                .expect("an object build's reachable set");
+            match (reached.reach.as_ref(), &draft, &table) {
+                (Some(reach), Some(draft), Some(table)) => {
+                    let records = inputs
+                        .records
+                        .as_ref()
+                        .expect("a reach record has its records");
+                    let head = crate::reach::Head {
+                        sources: sources_digest,
+                        files: files.expect("a record is drafted with its reach"),
+                        verified: self.root,
+                        executable: ContentHash::default(),
+                        environment: records.digest,
+                        toolchain: inputs.toolchain.image,
+                        recipe: inputs.recipe.identity,
+                        tools: inputs.toolchain.environment,
+                        policy: key(
+                            "hirsel.core-entry-policy.v1",
+                            &crate::native_entry::policy(&options),
+                        )?,
+                        address,
+                        instance_limit: options.instance_limit as u64,
+                    };
+                    crate::reach::stage_record(
+                        &store,
+                        prior,
+                        &head,
+                        &reach.constants,
+                        draft,
+                        &table.entries,
+                        &table.closures,
+                        &link,
+                        &source_rows,
+                        &foreign,
+                    )?
+                    .map(|staged| StagedReach {
+                        selection: reach.selection,
+                        head,
+                        staged,
+                    })
+                }
+                _ => None,
+            }
+        };
         let sources = self.source_map(&source_rows)?;
+        drop(draft);
+        drop(table);
+        drop(foreign);
         drop(source_rows);
         drop(item_refs);
         drop(item_paths);
@@ -132,10 +241,8 @@ impl CheckProduct {
             .native
             .take()
             .expect("an object build's reachable set");
-        let counters = reached.finish();
-        if !crate::working_sets::in_link_batch() && objects.iter().any(|o| o.compiled) {
-            let _ = crate::store::commit_all();
-        }
+        drop(reached);
+        crate::working_sets::release_unused_pages();
         let library_store = inputs.library.as_ref();
         let mut pool = shared
             .0
@@ -191,8 +298,9 @@ impl CheckProduct {
             place,
             reach: reach_tripwires,
             sources_digest,
-            entry_abi,
+            entry_abi: link.abi,
             entry_cleanup: None,
+            staged_reach,
             counters,
         })
     }

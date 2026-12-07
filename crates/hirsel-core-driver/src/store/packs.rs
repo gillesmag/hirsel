@@ -854,6 +854,7 @@ impl Packs {
             let allocated = {
                 let mut file = fs::File::create_new(&staged)?;
                 super::commit_work::write_pack(&mut file, &self.key, entries)?;
+                hirsel_host_tools::drop_page_cache(&file);
                 std::os::unix::fs::MetadataExt::blocks(&file.metadata()?) * 512
             };
             #[expect(clippy::disallowed_methods, reason = "checksummed cache pack")]

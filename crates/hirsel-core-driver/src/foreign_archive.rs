@@ -197,6 +197,10 @@ impl LinkArchives {
         self.0.values().map(|row| &row.late_load)
     }
 
+    pub(crate) fn has_archives(&self) -> bool {
+        !self.0.is_empty()
+    }
+
     pub(crate) fn pins(&self) -> impl Iterator<Item = ContentHash> + '_ {
         self.0.keys().chain(self.1.keys()).copied()
     }

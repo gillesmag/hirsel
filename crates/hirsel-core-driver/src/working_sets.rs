@@ -113,6 +113,15 @@ impl Drop for DevRequest {
     }
 }
 
+/// Release Cranelift compilation scratch, settle mapped pack pages, and return
+/// free allocator pages before linking spawns the external link editor.
+pub fn settle_for_link() {
+    hirsel_cranelift::core::BatchEmitter::clear_thread_scratch();
+    crate::code_store::settle_packs();
+    crate::store::packs::settle::settle_packs();
+    release_unused_pages();
+}
+
 fn with_mode<T>(mode: Mode, run: impl FnOnce() -> T) -> T {
     struct Restore(u8);
     impl Drop for Restore {

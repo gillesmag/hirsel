@@ -61,6 +61,14 @@ pub struct BatchEmitter {
 }
 
 impl BatchEmitter {
+    /// Release this thread's retained Cranelift compilation scratch between
+    /// compilation and linking so its buffers do not sit resident beside `ld.lld`.
+    pub fn clear_thread_scratch() {
+        REUSED.with_borrow_mut(|reused| {
+            reused.scratch = None;
+        });
+    }
+
     pub fn new(target: &str, optimize: bool) -> Result<Self> {
         let target = Target::from_triple(target)
             .ok_or_else(|| Error::Target(format!("{target}: not a Hirsel target")))?;

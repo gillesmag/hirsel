@@ -675,16 +675,16 @@ impl TestSession {
             .then(|| prepare.owner.clone())
             .and_then(|owner| owner.or_else(|| Some(prepare.tests.first()?.0.package.clone())))
             .map(|package| super::tripwires::Suite::new(&prepare.product, package));
-        // LLVM test sessions (both development and release) stage their builds
-        // before assembly so the checked product is dropped ahead of LLVM
-        // lowering (`release-memory.md`, slice 3).
-        let handoff = finish::stage_llvm_handoff(&mut units, &prepare);
+        // Native test sessions (Cranelift and LLVM, development and release)
+        // stage their builds before assembly so the checked product is dropped
+        // ahead of linking and execution (`release-memory.md`, slice 3).
+        let handoff = finish::stage_native_handoff(&mut units, &prepare);
         let coverage = prepare
             .coverage
             .map(|flags| (super::Session::new(&prepare.options, flags.runs), flags));
         let product = if handoff {
             drop(prepare.product);
-            hirsel_core_driver::working_sets::release_unused_pages();
+            hirsel_core_driver::working_sets::settle_for_link();
             None
         } else {
             Some(prepare.product)

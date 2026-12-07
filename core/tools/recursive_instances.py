@@ -102,7 +102,7 @@ def main():
                 raise AssertionError(f'Forest must be refused at its declaration, got {status}: {stdout} {stderr}')
             report = json.loads(stdout)
             diagnoses = report['diagnostics']
-            if len(diagnoses) != 1 or diagnoses[0].get('kind') != 'compiler' or diagnoses[0].get('rule') != 'LANG-12':
+            if len(diagnoses) != 1 or diagnoses[0].get('kind') != 'refusal' or diagnoses[0].get('rule') != 'LANG-12':
                 raise AssertionError(report)
             refusal = diagnoses[0]
             if refusal['primary']['span']['start'] != len('pub type Nest[T] = Leaf(T) | Deeper('):

@@ -643,7 +643,7 @@ impl CheckProduct {
         drop(draft);
         drop(table);
         drop(foreign);
-        crate::working_sets::release_unused_pages();
+        crate::working_sets::settle_for_link();
         let inputs = reached
             .native
             .as_ref()
@@ -1119,28 +1119,6 @@ fn link_objects(
             .collect();
         let output = temp.path().join("program");
         let compiled = objects.iter().filter(|o| o.compiled).count();
-        let rows = {
-            let mut rows = Vec::with_capacity(objects.len());
-            let mut refused = Vec::new();
-            for object in objects {
-                match (&object.debug, &object.debug_record) {
-                    (Some(debug), _) => rows.push(std::sync::Arc::clone(debug)),
-                    (None, Some((store, address))) => {
-                        match crate::native_object::load_debug_shared(store, *address)? {
-                            Some(debug) => rows.push(debug),
-                            None => refused.push(object.instance.clone()),
-                        }
-                    }
-                    (None, None) => rows.extend(object.staged_debug()?.map(std::sync::Arc::new)),
-                }
-            }
-            if !refused.is_empty() {
-                return Ok(Linked::Damaged(refused, compiled, counters));
-            }
-            rows
-        };
-        let debug_rows = || rows.iter().map(|d| &**d);
-        let bind_error = |error| NativeStop::Link(format!("native debug binding: {error}"));
         let recipe = if crate::tool_inputs::missing_recipe_inputs(&recipe).is_empty() {
             recipe
         } else {
@@ -1156,6 +1134,14 @@ fn link_objects(
         let elf = match format {
             hirsel_core_layout::ObjectFormat::Elf => true,
             hirsel_core_layout::ObjectFormat::MachO => false,
+        };
+        let mut rows = if options.debug_lines && elf {
+            match link::load_debug_rows(objects)? {
+                Ok(rows) => Some(rows),
+                Err(refused) => return Ok(Linked::Damaged(refused, compiled, counters)),
+            }
+        } else {
+            None
         };
         let image = image.filter(|_| elf);
         let (in_image, separate): (Vec<&ObjectProduct>, Vec<&ObjectProduct>) =
@@ -1173,19 +1159,17 @@ fn link_objects(
                 // The unit and whether this link prelinked it, which a test reads.
                 let (_unit, bytes, _prelinked) = match crate::image_unit::load(image, unit_key)? {
                     Some((unit, bytes)) => (unit, bytes, false),
-                    None => {
-                        let held = match link_input::object_members(&in_image, &mut counters)? {
-                            Ok(held) => held,
-                            Err(r) => return Ok(Linked::Damaged(r, compiled, counters)),
-                        };
-                        let (unit, bytes) = crate::image_unit::prelink(
-                            image,
-                            unit_key,
-                            &recipe.linker,
-                            &link_input::Bundle::of(&held, format)?,
-                        )?;
-                        (unit, bytes, true)
-                    }
+                    None => match crate::image_unit::prelink_members(
+                        image,
+                        unit_key,
+                        &recipe.linker,
+                        &in_image,
+                        format,
+                        &mut counters,
+                    )? {
+                        Ok((unit, bytes)) => (unit, bytes, true),
+                        Err(r) => return Ok(Linked::Damaged(r, compiled, counters)),
+                    },
                 };
                 #[cfg(test)]
                 UNIT.set(Some(tests::ImageUnitRead {
@@ -1214,7 +1198,9 @@ fn link_objects(
             .collect();
         let (runtime_sources, uses) =
             crate::native_entry::runtime_sources(&sources, sources_key, &members, &keys)?;
-        let write_entry = |live_sites: Option<&BTreeSet<u64>>| -> Result<Vec<u8>, NativeStop> {
+        let write_entry = |live_sites: Option<&BTreeSet<u64>>,
+                           member_slice: &[std::sync::Arc<[u8]>]|
+         -> Result<Vec<u8>, NativeStop> {
             let _phase = crate::meter::trace::span("entry object");
             let bytes = entry_plan
                 .emit(
@@ -1224,109 +1210,119 @@ fn link_objects(
                     &hirsel_core_ir::code_revision(address).0,
                     &build.0,
                     &revisions,
-                    (live_sites, uses, (&*members, &keys)),
+                    (live_sites, uses, (member_slice, &keys)),
                 )
                 .map_err(|error| NativeStop::Link(format!("entry object: {error}")))?;
             std::fs::write(&entry, &bytes)?;
             Ok(bytes)
         };
-        if options.debug_lines && elf {
-            let debug = hirsel_native_link::native_debug::bind(
-                debug_rows(),
+        if let Some(debug_rows) = rows.as_deref() {
+            inputs.push(link::emit_debug_object(
+                debug_rows,
                 &sources,
-                entry_plan.release_debug_sites,
-                entry_plan.remarks,
+                entry_plan,
                 &options.target,
-            )
-            .map_err(bind_error)?;
-            let debug_path = temp.path().join("debug.o");
-            std::fs::write(&debug_path, debug)?;
-            inputs.push(debug_path);
+                temp.path(),
+            )?);
         }
         let incremental = !options.optimize
             && !options.debug_lines
             && options.coverage.is_none()
             && crate::working_sets::serving()
             && !(standalone && crate::resident_link::trace_full());
+        let two_pass_probe = elf && options.optimize && !runtime_sources.items.is_empty();
         let route = std::cell::Cell::new(StandaloneLink::Full);
-        let link = |recipe: &crate::tool_inputs::LinkRecipe| {
-            let run = |live_sites: Option<&BTreeSet<u64>>, emit_relocations| {
-                let entry_bytes = incremental.then_some(write_entry(live_sites)?);
-                let mut inputs = inputs.clone();
-                link_archives.append_link_inputs(
-                    &mut inputs,
-                    &members,
-                    &options.runtime,
-                    recipe,
-                )?;
-                inputs.push(options.runtime.clone());
-                let incremental = entry_bytes
-                    .as_deref()
-                    .map(|entry| {
-                        crate::resident_link::frame(
-                            entry,
-                            &keys,
-                            &members,
-                            recipe,
-                            &archive_pins,
-                            options,
-                        )
-                    })
-                    .transpose()?;
-                if let Some((frame, objects)) = &incremental
-                    && let Some(image) = crate::resident_link::patch(
-                        *frame,
-                        objects,
-                        &inputs[1..],
+        let bytes = if !incremental && !two_pass_probe && !link_archives.has_archives() {
+            write_entry(None, &members)?;
+            link::link_bundled_once(members, inputs, options, &output, &recipe, recapture)?
+        } else {
+            let link = |recipe: &crate::tool_inputs::LinkRecipe| {
+                let run = |live_sites: Option<&BTreeSet<u64>>, emit_relocations| {
+                    let entry_bytes = incremental.then_some(write_entry(live_sites, &members)?);
+                    let mut inputs = inputs.clone();
+                    link_archives.append_link_inputs(
+                        &mut inputs,
+                        &members,
+                        &options.runtime,
                         recipe,
-                        format,
-                        &route,
+                    )?;
+                    inputs.push(options.runtime.clone());
+                    let incremental = entry_bytes
+                        .as_deref()
+                        .map(|entry| {
+                            crate::resident_link::frame(
+                                entry,
+                                &keys,
+                                &members,
+                                recipe,
+                                &archive_pins,
+                                options,
+                            )
+                        })
+                        .transpose()?;
+                    if let Some((frame, objects)) = &incremental
+                        && let Some(image) = crate::resident_link::patch(
+                            *frame,
+                            objects,
+                            &inputs[1..],
+                            recipe,
+                            format,
+                            &route,
+                        )
+                    {
+                        return Ok(Some(image));
+                    }
+                    let _phase = crate::meter::trace::span("full link");
+                    let bundle = members.bundle()?.path()?;
+                    inputs.insert(1, bundle.clone());
+                    crate::resident_link::full(
+                        recipe,
+                        &inputs,
+                        &bundle,
+                        &output,
+                        (options.optimize, options.debug_lines, emit_relocations),
+                        incremental,
                     )
-                {
-                    return Ok(Some(image));
+                };
+                // ld64 keeps no relocations to probe the live sites with.
+                if two_pass_probe {
+                    // The probe defines the same symbols and references. Only the
+                    // source payload changes between the two links.
+                    run(Some(&BTreeSet::new()), true)?;
+                    let live = live_site_words(&output).map_err(NativeStop::Link)?;
+                    run(Some(&live), false)
+                } else {
+                    run(None, false)
                 }
-                let _phase = crate::meter::trace::span("full link");
-                let bundle = members.bundle()?.path()?;
-                inputs.insert(1, bundle.clone());
-                crate::resident_link::full(
-                    recipe,
-                    &inputs,
-                    &bundle,
-                    &output,
-                    (options.optimize, options.debug_lines, emit_relocations),
-                    incremental,
-                )
             };
-            // ld64 keeps no relocations to probe the live sites with.
-            if elf && options.optimize && !runtime_sources.items.is_empty() {
-                // The probe defines the same symbols and references. Only the
-                // source payload changes between the two links.
-                run(Some(&BTreeSet::new()), true)?;
-                let live = live_site_words(&output).map_err(NativeStop::Link)?;
-                run(Some(&live), false)
-            } else {
-                run(None, false)
-            }
-        };
-        let bytes = match link(&recipe) {
-            Ok(image) => image,
-            Err(first) => {
-                if matches!(first, NativeStop::Archive(_))
-                    || crate::tool_inputs::missing_recipe_inputs(&recipe).is_empty()
-                {
-                    return Err(first);
+            let linked = match link(&recipe) {
+                Ok(image) => image,
+                Err(first) => {
+                    if matches!(first, NativeStop::Archive(_))
+                        || crate::tool_inputs::missing_recipe_inputs(&recipe).is_empty()
+                    {
+                        return Err(first);
+                    }
+                    link(&recapture()?)?
                 }
-                link(&recapture()?)?
-            }
+            };
+            drop(members);
+            linked
         };
         counters.link_patched = u64::from(route.get() == StandaloneLink::Patch);
         counters.standalone_link = standalone.then(|| route.get());
-        drop(members);
         let bytes = match bytes {
             Some(patched) => patched,
             None => Arc::new(std::fs::read(output)?),
         };
         crate::native_entry::check_linked_sites(&bytes).map_err(NativeStop::Link)?;
+        let rows = match rows.take() {
+            Some(rows) => rows,
+            None => match link::load_debug_rows(objects)? {
+                Ok(rows) => rows,
+                Err(refused) => return Ok(Linked::Damaged(refused, compiled, counters)),
+            },
+        };
         let private_variants = objects.iter().map(|o| o.private_variants).sum();
         let mut binary = link::finalize_image(
             options.optimize && elf,

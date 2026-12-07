@@ -197,8 +197,10 @@ tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: []))
         assert_eq!(row["source"], expected_source, "{report}");
     }
 
-    // 3. Cranelift-only and mixed cranelift,llvm sessions retain CheckProduct and pass.
+    // 3. Cranelift-only and mixed cranelift,llvm sessions also stage and drop
+    // CheckProduct before linking, while eval sessions retain CheckProduct.
     let product = check();
+    let weak = Arc::downgrade(&product);
     let cranelift_session = TestSession::prepare(make_prepare(
         product,
         native_options(Backend::Cranelift, dir.path()),
@@ -206,12 +208,17 @@ tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: []))
         false,
     ));
     assert!(
-        cranelift_session.holds_product(),
-        "Cranelift-only session retains CheckProduct"
+        !cranelift_session.holds_product(),
+        "Cranelift-only session must stage and drop CheckProduct before linking"
+    );
+    assert!(
+        weak.upgrade().is_none(),
+        "Cranelift-only session must release the last Arc<CheckProduct> before linking"
     );
     assert_eq!(cranelift_session.conclude().unwrap(), 0);
 
     let product = check();
+    let weak = Arc::downgrade(&product);
     let mut mixed_opts = native_options(Backend::Cranelift, dir.path());
     mixed_opts.output = dir.path().join("mixed");
     std::fs::create_dir_all(&mixed_opts.output).unwrap();
@@ -225,14 +232,31 @@ tests: Some(Tests(sources: [], root_limit: Some(1048576), grants: [], runs: []))
         false,
     ));
     assert!(
-        session.holds_product(),
-        "mixed Cranelift+LLVM session retains CheckProduct for Cranelift units"
+        !session.holds_product(),
+        "mixed Cranelift+LLVM session must stage and drop CheckProduct before linking"
+    );
+    assert!(
+        weak.upgrade().is_none(),
+        "mixed Cranelift+LLVM session must release the last Arc<CheckProduct> before linking"
     );
     let code = session.conclude().unwrap();
     let rows = REPORTER.0.lock().unwrap().clone();
     assert_eq!(code, 0, "{rows:?}");
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| row["passed"] == true), "{rows:?}");
+
+    let product = check();
+    let eval_session = TestSession::prepare(make_prepare(
+        product,
+        native_options(Backend::Cranelift, dir.path()),
+        vec![Engine::Eval],
+        false,
+    ));
+    assert!(
+        eval_session.holds_product(),
+        "eval session retains CheckProduct for in-process evaluation"
+    );
+    assert_eq!(eval_session.conclude().unwrap(), 0);
 
     // 4. `--link-only` for LLVM dev stages and drops CheckProduct before linking.
     let product = check();

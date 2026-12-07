@@ -13,11 +13,11 @@ struct Finished {
     reach: Option<(String, serde_json::Value)>,
 }
 
-/// Stage every selected LLVM unit (both development and release) up front so
-/// `TestSession` can drop `CheckProduct` before assembling any launch
+/// Stage every selected native unit (Cranelift or LLVM, development or release)
+/// up front so `TestSession` can drop `CheckProduct` before linking and running
 /// (`release-memory.md`, slice 3). Returns true when every unit was staged or
 /// cached.
-pub(super) fn stage_llvm_handoff(units: &mut [Unit], prepare: &Prepare) -> bool {
+pub(super) fn stage_native_handoff(units: &mut [Unit], prepare: &Prepare) -> bool {
     let can_handoff = !prepare.explain
         && !prepare.replay
         && prepare.replay_tape.is_none()
@@ -27,13 +27,7 @@ pub(super) fn stage_llvm_handoff(units: &mut [Unit], prepare: &Prepare) -> bool 
         && (!prepare.fail_fast || units.len() == 1)
         && units.iter().all(|unit| {
             unit.engine != Engine::Eval
-                && match &unit.phase {
-                    Phase::Start(Err(_)) => true,
-                    Phase::Start(Ok(options)) => {
-                        matches!(options.backend, hirsel_core_driver::Backend::Llvm)
-                    }
-                    _ => false,
-                }
+                && matches!(unit.phase, Phase::Start(Err(_)) | Phase::Start(Ok(_)))
         });
     if !can_handoff {
         return false;
@@ -61,6 +55,7 @@ pub(super) fn stage_llvm_handoff(units: &mut [Unit], prepare: &Prepare) -> bool 
             prepare.laws,
             prepare.timeout,
             true,
+            true,
             batch.then_some(&mut staged),
         ) {
             Ok(crate::test_run::PreparedTestLaunch::Cached(outcome)) => {
@@ -78,6 +73,7 @@ pub(super) fn stage_llvm_handoff(units: &mut [Unit], prepare: &Prepare) -> bool 
             }
         }
     }
+    staged.objects.finish_staging();
     all_staged
 }
 

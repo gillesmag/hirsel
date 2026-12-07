@@ -415,6 +415,9 @@ pub fn peak_resident_bytes() -> u64 {
     usage.ru_maxrss as u64
 }
 
+/// Darwin does not use Linux cgroup page-cache accounting; advisory no-op.
+pub fn drop_page_cache(_file: &std::fs::File) {}
+
 /// This process's umask. Darwin has no call that only reads it, so this sets
 /// the mask and restores it at once; a file another thread creates in between
 /// is created under 0o077.

@@ -489,6 +489,16 @@ pub fn prefault_capture(bytes: &mut [std::mem::MaybeUninit<u8>]) {
     }
 }
 
+/// Advise the kernel to drop clean page-cache pages for `file` so write-once
+/// cache packs do not accumulate in the cgroup's file cache. Never syncs.
+pub fn drop_page_cache(file: &File) {
+    // SAFETY: `file` is a valid open descriptor; POSIX_FADV_DONTNEED is an
+    // advisory hint that only drops clean pages and never blocks on I/O.
+    unsafe {
+        libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED);
+    }
+}
+
 pub use std::env::current_exe as compiler_executable;
 
 pub(super) fn compiler_path_is_named(executable: &Path) -> io::Result<bool> {

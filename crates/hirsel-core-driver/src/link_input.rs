@@ -43,6 +43,20 @@ impl Bundle {
         }
         bundle.finish()
     }
+    /// Stream `members` into a bundle while dropping each member as it is
+    /// written so the heap copies and sealed bundle never both peak together.
+    pub(crate) fn from_vec(mut members: Vec<Arc<[u8]>>, format: ObjectFormat) -> io::Result<Self> {
+        let mut bundle = BundleWriter::new(format)?;
+        for (index, member) in members.drain(..).enumerate() {
+            bundle.push(&member)?;
+            drop(member);
+            if (index + 1).is_multiple_of(256) {
+                crate::working_sets::release_unused_pages();
+            }
+        }
+        drop(members);
+        bundle.finish()
+    }
     /// Member `n`'s bytes.
     pub(crate) fn member(&self, n: usize) -> io::Result<Vec<u8>> {
         let (at, len) = self.members[n];
@@ -74,6 +88,12 @@ impl Members {
             let _ = self.bundle.set(Bundle::of(&self.members, self.format)?);
         }
         Ok(self.bundle.get().expect("set above"))
+    }
+    pub(crate) fn into_bundle(mut self) -> io::Result<Bundle> {
+        match self.bundle.take() {
+            Some(bundle) => Ok(bundle),
+            None => Bundle::from_vec(self.members, self.format),
+        }
     }
     pub(crate) fn into_vec(self) -> Vec<Arc<[u8]>> {
         self.members

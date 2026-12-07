@@ -646,7 +646,8 @@ impl<'product> TestProduct<'product> {
         schedule: bool,
     ) -> Result<TestLaunch, NativeStop> {
         match self.prepare_test_launch(
-            test, options, runner, cache, rerun, seed, recorded, laws, timeout, schedule, None,
+            test, options, runner, cache, rerun, seed, recorded, laws, timeout, schedule, false,
+            None,
         )? {
             PreparedTestLaunch::Cached(outcome) => Ok(TestLaunch::Cached(outcome)),
             PreparedTestLaunch::Ready(launch) => Ok(launch),
@@ -654,8 +655,8 @@ impl<'product> TestProduct<'product> {
         }
     }
 
-    /// Prepare a test launch up to recipe publication or object staging so LLVM
-    /// sessions can drop the checked product before assembling the native image.
+    /// Prepare a test launch up to recipe publication or object staging so
+    /// native sessions can drop the checked product before linking and running.
     #[allow(clippy::too_many_arguments)]
     fn prepare_test_launch(
         &self,
@@ -669,6 +670,7 @@ impl<'product> TestProduct<'product> {
         laws: bool,
         timeout: Option<Duration>,
         schedule: bool,
+        stage_native: bool,
         batch: Option<&mut StagedBatch>,
     ) -> Result<PreparedTestLaunch, NativeStop> {
         let mut checked = self.checked_test_launch(test, options, recorded, false)?;
@@ -723,9 +725,11 @@ impl<'product> TestProduct<'product> {
             .transpose()?;
         let collection = cache.as_ref().and_then(|cache| cache.collection.clone());
         if options.coverage.is_none()
-            && (recipe || matches!(options.backend, hirsel_core_driver::Backend::Llvm))
+            && (recipe
+                || stage_native
+                || matches!(options.backend, hirsel_core_driver::Backend::Llvm))
         {
-            let build = self.stage_llvm(test, reached, options, recipe, batch)?;
+            let build = self.stage_native(test, reached, options, recipe, batch)?;
             return Ok(PreparedTestLaunch::Staged(Box::new(StagedLaunch {
                 test: test.clone(),
                 build,
@@ -884,7 +888,7 @@ impl<'product> TestProduct<'product> {
         let mut checked = self.checked_test_launch(test, options, None, false)?;
         let recipe = checked.recipe();
         drop(InheritedSlots::take(&mut checked.options));
-        self.stage_llvm(test, checked.reached, &checked.options, recipe, batch)
+        self.stage_native(test, checked.reached, &checked.options, recipe, batch)
     }
 
     /// Parallel-safe staging of one development object build (or a per-test
@@ -912,12 +916,8 @@ impl<'product> TestProduct<'product> {
         }
     }
 
-    /// `reached` staged for assembly after the checked product is dropped: its
-    /// published release recipe, or its LLVM development object build. In a
-    /// `batch` the recipe is kept by its stored root and the object build
-    /// shares the batch's bodies, so staging many tests holds each reached
-    /// body once (release-memory.md, "Many-test requests").
-    fn stage_llvm(
+    /// Stage `reached` for assembly after `CheckProduct` drops (`release-memory.md`).
+    fn stage_native(
         &self,
         test: &DefPath,
         reached: hirsel_core_driver::Reachable<'_>,
@@ -932,15 +932,18 @@ impl<'product> TestProduct<'product> {
             None if recipe => self
                 .publish_reached(test, reached, options, None)
                 .map(StagedBuild::Release),
-            batch => self
-                .0
-                .stage_objects(
-                    test,
-                    reached,
-                    options,
-                    &batch.map(|batch| batch.objects.clone()).unwrap_or_default(),
-                )
-                .map(StagedBuild::Objects),
+            batch => {
+                let objects = batch.map(|batch| batch.objects.clone()).unwrap_or_default();
+                if matches!(options.backend, hirsel_core_driver::Backend::Llvm) {
+                    self.0
+                        .stage_objects(test, reached, options, &objects)
+                        .map(StagedBuild::Objects)
+                } else {
+                    self.0
+                        .stage_cranelift_objects(test, reached, options, &objects)
+                        .map(StagedBuild::Objects)
+                }
+            }
         }
     }
 

@@ -48,6 +48,27 @@ pub(crate) fn load(store: &Store, key: ContentHash) -> io::Result<Option<(Bare, 
         .map(|(bare, bytes)| (bare, bytes.to_vec())))
 }
 
+/// Prelink `in_image` into a sealed bundle, dropping member heap copies and
+/// settling pack caches before invoking `ld -r`.
+pub(crate) fn prelink_members(
+    store: &Store,
+    key: ContentHash,
+    linker: &crate::tool_inputs::LinkEditor,
+    in_image: &[&crate::native::ObjectProduct],
+    format: hirsel_core_layout::ObjectFormat,
+    counters: &mut crate::reach::ReachCounters,
+) -> Result<Result<(Bare, Vec<u8>), Vec<hirsel_core_ir::Identity>>, NativeStop> {
+    let held = match crate::native::link_input::object_members(in_image, counters)? {
+        Ok(held) => held,
+        Err(refused) => return Ok(Err(refused)),
+    };
+    let bundle = crate::native::link_input::Bundle::from_vec(held, format)?;
+    crate::working_sets::settle_for_link();
+    let result = prelink(store, key, linker, &bundle)?;
+    drop(bundle);
+    Ok(Ok(result))
+}
+
 /// Prelink `objects`, the bundle of the image objects' checked bytes in link
 /// order, with `linker`; store the unit under `key` and return its bytes.
 pub(crate) fn prelink(
@@ -60,6 +81,7 @@ pub(crate) fn prelink(
     let output = scratch.path().join("unit.o");
     let mut process = linker.command();
     process.args(FLAGS);
+    process.arg(format!("--threads={}", hirsel_guard::jobs().max(1)));
     process
         .args(["--push-state", "--whole-archive"])
         .arg(objects.path()?)

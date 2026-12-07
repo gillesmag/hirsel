@@ -101,6 +101,7 @@ pub struct StagedObjectBuild {
     sources_digest: ContentHash,
     entry_abi: EntryAbi,
     entry_cleanup: Option<Module>,
+    staged_reach: Option<cranelift::StagedReach>,
     counters: crate::reach::ReachCounters,
 }
 
@@ -227,22 +228,24 @@ fn emit_missing_rows(
 }
 
 impl StagedObjects {
+    /// Drop staging-only deduplication maps once every build in a request has
+    /// been staged, before emission and linking begin.
+    pub fn finish_staging(&self) {
+        let mut pool = self.0.write().unwrap_or_else(|poison| poison.into_inner());
+        pool.file_rows = Default::default();
+        pool.source_item_rows = Default::default();
+        pool.source_point_rows = Default::default();
+        pool.revision_rows = Default::default();
+        pool.preemitted_rows = Default::default();
+    }
+
     /// Emit every unique staged row needed by `builds` once in parallel, then
     /// release the shared compact IR bodies before per-test linking begins.
     pub fn pre_emit_and_release(&self, builds: &[&StagedObjectBuild]) -> Result<(), NativeStop> {
         if builds.is_empty() {
             return Ok(());
         }
-        {
-            // Staging-only dedup tables are never read after staging; drop them
-            // before LLVM emission begins to keep the emission peak low.
-            let mut pool = self.0.write().unwrap_or_else(|poison| poison.into_inner());
-            pool.file_rows = Default::default();
-            pool.source_item_rows = Default::default();
-            pool.source_point_rows = Default::default();
-            pool.revision_rows = Default::default();
-            pool.preemitted_rows = Default::default();
-        }
+        self.finish_staging();
         struct Group<'a> {
             build: &'a StagedObjectBuild,
             env: Vec<u8>,
@@ -483,10 +486,19 @@ impl StagedObjectBuild {
                 };
                 (objects, instances, sources, revisions, cleanup)
             };
+        // Drop our handle to the shared staging pool before `ld.lld`.
+        self.shared = StagedObjects::default();
+        self.rows = Vec::new();
+        self.revisions = Vec::new();
+        self.sources = StagedSources {
+            files: Vec::new(),
+            items: Vec::new(),
+            points: Vec::new(),
+        };
         if compiled_any {
             let _ = crate::store::commit_all();
-            crate::working_sets::release_unused_pages();
         }
+        crate::working_sets::settle_for_link();
 
         let launch = crate::native_entry::launch_plan(
             &self.entry.to_string(),
@@ -506,6 +518,11 @@ impl StagedObjectBuild {
         .with_store_teardown(self.options.store_teardown, instances.iter())
         .with_reach(self.reach.as_deref())
         .with_foreign(self.foreign_modules.values(), Some(&self.link_archives));
+        drop(instances);
+        let staged_reach = self.staged_reach.take();
+        let record = |executable: ContentHash| -> io::Result<u64> {
+            staged_reach.map_or(Ok(0), |reach| reach.publish(&store, executable))
+        };
         let link = source_link(&self.link_archives, &self.inputs, &self.options)?;
         let linked = link_objects(
             &entry_plan,
@@ -520,7 +537,7 @@ impl StagedObjectBuild {
             link,
             false,
             self.counters,
-            |_| Ok(0),
+            record,
             self.address,
             || Ok(revisions),
             None,
@@ -677,6 +694,7 @@ impl CheckProduct {
             sources_digest,
             entry_abi,
             entry_cleanup,
+            staged_reach: None,
             counters,
         })
     }

@@ -261,6 +261,7 @@ fn link_editor(
     }
     // Both profiles discard unreferenced runtime sections and keep the offline revision.
     process.arg("--gc-sections");
+    process.arg(format!("--threads={}", hirsel_guard::jobs().max(1)));
     process.arg(format!("--undefined={KEPT_REVISION}"));
     if report_collected {
         process.arg("--print-gc-sections");
@@ -383,6 +384,95 @@ fn macho_link(
     )]
     std::fs::rename(directory.path().join("program"), output)?;
     Ok(())
+}
+
+/// Load every object's native debug rows, returning any damaged instances.
+pub(super) fn load_debug_rows(
+    objects: &[super::ObjectProduct],
+) -> Result<
+    Result<Vec<Arc<hirsel_core_ir::source::NativeDebug>>, Vec<hirsel_core_ir::Identity>>,
+    NativeStop,
+> {
+    let mut rows = Vec::with_capacity(objects.len());
+    let mut refused = Vec::new();
+    for object in objects {
+        match (&object.debug, &object.debug_record) {
+            (Some(debug), _) => rows.push(Arc::clone(debug)),
+            (None, Some((store, address))) => {
+                match crate::native_object::load_debug_shared(store, *address)? {
+                    Some(debug) => rows.push(debug),
+                    None => refused.push(object.instance.clone()),
+                }
+            }
+            (None, None) => rows.extend(object.staged_debug()?.map(Arc::new)),
+        }
+    }
+    if !refused.is_empty() {
+        return Ok(Err(refused));
+    }
+    Ok(Ok(rows))
+}
+
+/// Emit an embedded ELF debug object next to `entry.o` when `--debug-lines` is enabled.
+pub(super) fn emit_debug_object(
+    rows: &[Arc<hirsel_core_ir::source::NativeDebug>],
+    sources: &hirsel_core_ir::source::SourceMap,
+    entry_plan: &crate::native_entry::Plan<'_>,
+    target: &str,
+    dir: &Path,
+) -> Result<PathBuf, NativeStop> {
+    let debug = hirsel_native_link::native_debug::bind(
+        rows.iter().map(|d| &**d),
+        sources,
+        entry_plan.release_debug_sites,
+        entry_plan.remarks,
+        target,
+    )
+    .map_err(|error| NativeStop::Link(format!("native debug binding: {error}")))?;
+    let path = dir.join("debug.o");
+    std::fs::write(&path, debug)?;
+    Ok(path)
+}
+
+/// One-shot full link with no foreign archives: stream `members` into a sealed
+/// bundle while dropping their heap copies, settle mapped packs, and run lld.
+pub(super) fn link_bundled_once(
+    members: super::link_input::Members,
+    mut inputs: Vec<PathBuf>,
+    options: &NativeOptions,
+    output: &Path,
+    recipe: &crate::tool_inputs::LinkRecipe,
+    recapture: impl FnOnce() -> Result<crate::tool_inputs::LinkRecipe, NativeStop>,
+) -> Result<Option<Arc<Vec<u8>>>, NativeStop> {
+    let bundle = members.into_bundle()?;
+    crate::working_sets::settle_for_link();
+    let bundle_path = bundle.path()?;
+    inputs.insert(1, bundle_path.clone());
+    inputs.push(options.runtime.clone());
+    let run_once = |recipe: &crate::tool_inputs::LinkRecipe| {
+        let _phase = crate::meter::trace::span("full link");
+        crate::resident_link::full(
+            recipe,
+            &inputs,
+            &bundle_path,
+            output,
+            (options.optimize, options.debug_lines, false),
+            None,
+        )
+    };
+    let linked = match run_once(recipe) {
+        Ok(image) => image,
+        Err(first) => {
+            if matches!(first, NativeStop::Archive(_))
+                || crate::tool_inputs::missing_recipe_inputs(recipe).is_empty()
+            {
+                return Err(first);
+            }
+            run_once(&recapture()?)?
+        }
+    };
+    drop(bundle);
+    Ok(linked)
 }
 
 /// Bind detached DWARF against the linked executable and, on ELF `--release`

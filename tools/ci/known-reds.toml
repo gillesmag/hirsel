@@ -306,12 +306,6 @@ ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#network-ingress-f
 owner = "Network"
 first_red = "dc06ab82c29f"
 
-# Sentinel cff94a61 chunk 1 triage (lane 5408): platform@1/local_laws/test_local_one_head OOM at 2048 MiB / 2G cap.
-[reds."//:core-recursive-instances"]
-ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#compiler-core-recursive-instances"
-owner = "Compiler"
-first_red = "cff94a61cc3d"
-
 # RELEASE_SMOKE in core/tools/store_tests.py still names store@1/store/test_restore_parallel_corrupted_last deleted in 04042ddb.
 [reds."//:core-store-s1-llvm-release-smoke"]
 ticket = "orchestrators/verification/SENTINEL-REDS-CFF94A61.md#sr-core-store-s1-llvm-release-smoke"
