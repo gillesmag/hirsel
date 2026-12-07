@@ -89,8 +89,6 @@ pub const ENTRIES: &[Entry] = &[
     entry("hirsel_rt_root_step", STEP.0, STEP.1, true),
     entry("hirsel_rt_steps_out", &[I64], &[], false),
     entry("hirsel_rt_stop_address", &[], &[], true),
-    entry("hirsel_rt_mulhi_u64", &[I64, I64], &[I64], true),
-    entry("hirsel_rt_mulhi_s64", &[I64, I64], &[I64], true),
     entry("hirsel_rt_fma_f64", &[F64, F64, F64], &[F64], true),
     entry("hirsel_rt_fma_f32", &[F32, F32, F32], &[F32], true),
     // W6.1: a mechanical drop or release, run to completion on constant stack.

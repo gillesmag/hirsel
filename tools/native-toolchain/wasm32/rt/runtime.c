@@ -110,14 +110,6 @@ void hirsel_rt_stop_address(void) {
     invocation.status = HIRSEL_STATUS_ADDRESS;
 }
 
-uint64_t hirsel_rt_mulhi_u64(uint64_t a, uint64_t b) {
-    return (uint64_t)(((unsigned __int128)a * b) >> 64);
-}
-
-uint64_t hirsel_rt_mulhi_s64(uint64_t a, uint64_t b) {
-    return (uint64_t)(((__int128)(int64_t)a * (int64_t)b) >> 64);
-}
-
 double hirsel_rt_fma_f64(double a, double b, double c) {
     return fma(a, b, c);
 }

@@ -9,8 +9,6 @@
     {"name": "hirsel_rt_root_step", "params": ["i64"], "results": [], "neutral": true},
     {"name": "hirsel_rt_steps_out", "params": ["i64"], "results": [], "neutral": false},
     {"name": "hirsel_rt_stop_address", "params": [], "results": [], "neutral": true},
-    {"name": "hirsel_rt_mulhi_u64", "params": ["i64", "i64"], "results": ["i64"], "neutral": true},
-    {"name": "hirsel_rt_mulhi_s64", "params": ["i64", "i64"], "results": ["i64"], "neutral": true},
     {"name": "hirsel_rt_fma_f64", "params": ["f64", "f64", "f64"], "results": ["f64"], "neutral": true},
     {"name": "hirsel_rt_fma_f32", "params": ["f32", "f32", "f32"], "results": ["f32"], "neutral": true},
     {"name": "hirsel_rt_drop", "params": ["i32", "i32", "i64"], "results": [], "neutral": false},

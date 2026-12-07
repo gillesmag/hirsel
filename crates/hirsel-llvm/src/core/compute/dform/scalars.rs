@@ -66,17 +66,9 @@ impl Scalars for Dfn<'_, '_> {
         let (signed, w) = t.int().unwrap();
         let tt = ty(t);
         if w == 64 {
-            let low = self.bin(Binary::Mul, &tt, a, b);
-            let entry = if signed {
-                "hirsel_rt_mulhi_s64"
-            } else {
-                "hirsel_rt_mulhi_u64"
-            };
-            let high = self
-                .code
-                .rt(entry, &[(a.clone(), Type::I64), (b.clone(), Type::I64)])
-                .unwrap();
+            let [low, high] = self.product_halves(a, b);
             let flag = if signed {
+                let high = self.signed_high(a, b, &high);
                 let sign = self.bin(Binary::AShr, &tt, &low, &int(63));
                 self.cmp(Predicate::Ne, &tt, &high, &sign)
             } else {
@@ -95,15 +87,7 @@ impl Scalars for Dfn<'_, '_> {
         (low, flag)
     }
     fn unsigned_product_halves(&mut self, a: &Value, b: &Value) -> [Value; 2] {
-        let low = self.bin(Binary::Mul, &Type::I64, a, b);
-        let high = self
-            .code
-            .rt(
-                "hirsel_rt_mulhi_u64",
-                &[(a.clone(), Type::I64), (b.clone(), Type::I64)],
-            )
-            .unwrap();
-        [low, high]
+        self.product_halves(a, b)
     }
     fn fma(&mut self, name: &str, lt: Type, [a, b, c]: [Value; 3]) -> Value {
         let entry = if name.ends_with("f32") {
@@ -154,5 +138,47 @@ impl Scalars for Dfn<'_, '_> {
         );
         let away = self.bin(Binary::FAdd, &lt, &whole, &one);
         self.select(&lt, &half, &away, &whole)
+    }
+}
+
+impl Dfn<'_, '_> {
+    /// W10: the low and high words of the unsigned 64 by 64 product, from four
+    /// 32 by 32 products, inline: no `i128` and no call.
+    fn product_halves(&mut self, a: &Value, b: &Value) -> [Value; 2] {
+        let w = Type::I64;
+        let half = int(u32::MAX);
+        let low = self.bin(Binary::Mul, &w, a, b);
+        let a0 = self.bin(Binary::And, &w, a, &half);
+        let a1 = self.bin(Binary::LShr, &w, a, &int(32));
+        let b0 = self.bin(Binary::And, &w, b, &half);
+        let b1 = self.bin(Binary::LShr, &w, b, &int(32));
+        let p00 = self.bin(Binary::Mul, &w, &a0, &b0);
+        let p01 = self.bin(Binary::Mul, &w, &a0, &b1);
+        let p10 = self.bin(Binary::Mul, &w, &a1, &b0);
+        let p11 = self.bin(Binary::Mul, &w, &a1, &b1);
+        // The middle column: below 3 * 2^32, so it cannot wrap.
+        let carry = self.bin(Binary::LShr, &w, &p00, &int(32));
+        let m01 = self.bin(Binary::And, &w, &p01, &half);
+        let m10 = self.bin(Binary::And, &w, &p10, &half);
+        let mid = self.bin(Binary::Add, &w, &carry, &m01);
+        let mid = self.bin(Binary::Add, &w, &mid, &m10);
+        let h01 = self.bin(Binary::LShr, &w, &p01, &int(32));
+        let h10 = self.bin(Binary::LShr, &w, &p10, &int(32));
+        let hm = self.bin(Binary::LShr, &w, &mid, &int(32));
+        let high = self.bin(Binary::Add, &w, &p11, &h01);
+        let high = self.bin(Binary::Add, &w, &high, &h10);
+        let high = self.bin(Binary::Add, &w, &high, &hm);
+        [low, high]
+    }
+    /// The signed high word from the unsigned one: subtract `b` when `a` is
+    /// negative and `a` when `b` is (mod 2^64).
+    fn signed_high(&mut self, a: &Value, b: &Value, high: &Value) -> Value {
+        let w = Type::I64;
+        let sa = self.bin(Binary::AShr, &w, a, &int(63));
+        let sb = self.bin(Binary::AShr, &w, b, &int(63));
+        let fa = self.bin(Binary::And, &w, &sa, b);
+        let fb = self.bin(Binary::And, &w, &sb, a);
+        let high = self.bin(Binary::Sub, &w, high, &fa);
+        self.bin(Binary::Sub, &w, &high, &fb)
     }
 }

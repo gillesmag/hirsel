@@ -3,6 +3,20 @@
 // expect: run product() = 1
 // expect: run checked() = true
 // expect: run saturated() = 18446744073709551615
+// The high word from 32-bit limbs: a carry out of the middle column, and the
+// signed high word at both ends of i64. 7 marks an overflow.
+// expect: run checked_u64(4294967295,4294967297) = 18446744073709551615
+// expect: run checked_u64(4294967296,4294967296) = 7
+// expect: run checked_u64(6074001000,3037000500) = 7
+// expect: run checked_i64(4294967296,2147483648) = 7
+// expect: run checked_i64(-4294967296,2147483648) = -9223372036854775808
+// expect: run checked_i64(-9223372036854775808,-1) = 7
+// expect: run checked_i64(-1,-1) = 1
+// expect: run checked_i64(3037000500,-3037000500) = 7
+// expect: run checked_i64(-3037000499,3037000499) = -9223372030926249001
+// expect: run high(8589934591,8589934591) = 3
+// expect: run high(18446744073709551615,18446744073709551615) = 18446744073709551614
+// expect: run high(4294967295,4294967297) = 0
 fn product() -> u64 {
     int.wrapping_mul(18446744073709551615u64, 18446744073709551615u64)
 }
@@ -16,4 +30,23 @@ fn checked() -> bool {
 
 fn saturated() -> u64 {
     int.saturating_mul(18446744073709551615u64, 18446744073709551615u64)
+}
+
+fn checked_u64(a: u64, b: u64) -> u64 {
+    match int.checked_mul(a, b) {
+        Some(x) => x,
+        None => 7u64
+    }
+}
+
+fn checked_i64(a: i64, b: i64) -> i64 {
+    match int.checked_mul(a, b) {
+        Some(x) => x,
+        None => 7i64
+    }
+}
+
+fn high(a: u64, b: u64) -> u64 {
+    let (hi, _) = int.mul_wide(a, b)
+    hi
 }
