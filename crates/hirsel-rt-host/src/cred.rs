@@ -15,7 +15,7 @@ use crate::{
     provider::*,
     secret::{Made, Origin, Secret},
 };
-use hirsel_core_net::{CredGrant, CredSource, SecretPolicy, StsSource, secret_aead::SecretBytes};
+use hirsel_core_net::{CredGrant, CredSource, StsSource, secret_aead::SecretBytes};
 use hirsel_rt_kernel::provider::deadline::{DeadlineSite, Due};
 use hirsel_rt_kernel::tasks::Outside;
 use hirsel_rt_kernel::{Context, provider::*};
@@ -36,15 +36,13 @@ mod sts;
 pub use startup::{GrantOperations, hirsel_core_os_cred_ops};
 use sts::assume_role;
 
-/// A `Cred` grant as the run holds it: its record, parsed source and policy,
+/// A `Cred` grant as the run holds it: its record (holding the parsed source and policy),
 /// and the provider handle its fetches carry (a tape's grant handle, or 0).
 #[derive(Clone)]
 pub struct Granted {
     pub record: CredGrant,
-    source: CredSource,
     pub(crate) sealed: Option<Arc<SecretBytes>>,
     pub imds_ttl_s: u32,
-    policy: SecretPolicy,
     pub handle: u64,
 }
 
@@ -55,12 +53,12 @@ impl Granted {
             CredGrant::new(text(name)?, text(source)?, text(policy)?).ok()?,
             0,
             hirsel_core_net::imds_ttl_s().ok()?,
-        )?;
-        if matches!(grant.source, CredSource::Sealed(_)) {
+        );
+        if matches!(grant.record.source(), CredSource::Sealed(_)) {
             grant.sealed = Some(crate::secret::rights::entry(
                 hirsel_core_net::secret_rights::ENTRY_CRED,
                 index,
-                &grant.record.policy,
+                &grant.record.policy().text(),
             )?);
         }
         Some(grant)
@@ -76,19 +74,17 @@ impl Granted {
 
     /// Replay never contacts the source and does not load the live host policy.
     #[cfg(feature = "record")]
-    pub fn replay(record: CredGrant, handle: u64) -> Option<Self> {
+    pub fn replay(record: CredGrant, handle: u64) -> Self {
         Self::bound(record, handle, 0)
     }
 
-    pub fn bound(record: CredGrant, handle: u64, imds_ttl_s: u32) -> Option<Self> {
-        Some(Self {
+    pub fn bound(record: CredGrant, handle: u64, imds_ttl_s: u32) -> Self {
+        Self {
             sealed: None,
-            source: CredSource::parse(&record.source).ok()?,
             imds_ttl_s,
-            policy: SecretPolicy::parse(&record.policy)?,
             record,
             handle,
-        })
+        }
     }
 }
 
@@ -731,14 +727,14 @@ pub unsafe extern "C" fn hirsel_core_cred_fetch(
                 max_receive: 0,
             },
             source: grant.map_or(CredSource::Imds(SocketAddrV4::new(0.into(), 0)), |g| {
-                g.source.clone()
+                g.record.source().clone()
             }),
             binding: grant.map_or([0; 32], |g| {
-                hirsel_core_net::resolver::cred_binding(&g.record.source)
+                hirsel_core_net::resolver::cred_binding(&g.record.source().text())
             }),
             broker: Default::default(),
             imds_ttl_s: grant.map_or(0, |g| g.imds_ttl_s),
-            class: grant.and_then(|g| g.policy.redact()),
+            class: grant.and_then(|g| g.record.policy().redact()),
             spares: [spare(key_id) as u64, spare(token) as u64],
             job: None,
             fetched: None,
@@ -777,7 +773,7 @@ pub unsafe extern "C" fn hirsel_core_cred_fetch(
         let origin = Origin::here(Made::Fetched(outcome.value));
         let designated = crate::secret::designate(
             context,
-            Secret::new(origin, grant.policy.clone(), fetched.secret, None),
+            Secret::new(origin, grant.record.policy().clone(), fetched.secret, None),
         );
         if designated.error != IoError::OK {
             return Outcome {

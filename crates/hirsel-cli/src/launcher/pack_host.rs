@@ -811,27 +811,17 @@ impl Host<'_> {
 fn same_grants(head: &LaunchPlan, next: &LaunchPlan) -> bool {
     let LaunchPlan {
         parameters,
-        directories,
-        grant_mask,
         net_rules,
         unix_roots,
         env_patterns,
-        secret_grants,
-        cred_grants,
-        loader_pools,
         root_limit: _,
         place_allowance: _,
         target: _,
     } = head;
     *parameters == next.parameters
-        && *directories == next.directories
-        && *grant_mask == next.grant_mask
         && *net_rules == next.net_rules
         && *unix_roots == next.unix_roots
         && *env_patterns == next.env_patterns
-        && *secret_grants == next.secret_grants
-        && *cred_grants == next.cred_grants
-        && *loader_pools == next.loader_pools
 }
 
 /// The pack host's process: one pool, and the launcher's orders until its

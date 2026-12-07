@@ -420,7 +420,10 @@ pub use ip::{IP_RECORD_LEN, Ip, ip_record, ip_records};
 mod grant;
 mod launch_plan;
 pub use grant::{GrantRule, NetGrant, RuleView, UnixDirection, UnixRule, valid_relative_path};
-pub use launch_plan::{LaunchParameter, LaunchPlan, launch_rule_rows};
+pub use launch_plan::{
+    LaunchBinding, LaunchParameter, LaunchPlan, MaskedGrant, bound_cred_grants, bound_directories,
+    bound_loader_pools, bound_secret_grants, derived_grant_mask, launch_rule_rows,
+};
 mod reactor;
 pub mod ready;
 pub use reactor::{
@@ -493,9 +496,9 @@ pub mod srtp_cipher;
 pub mod tls_kdf;
 pub mod tls_ticket;
 pub use secret_grant::{
-    HmacAlgorithm, ImportKind, ImportRefusal, ImportSpend, ImportUse, SecretGrant,
-    SecretGrantError, SecretPolicy, SecretSource, SecretUse, SframeDirection, Spending,
-    derive_hmac_sha256,
+    DotenvField, HmacAlgorithm, ImportKind, ImportRefusal, ImportSpend, ImportUse, Parameter,
+    SecretGrant, SecretGrantError, SecretPolicy, SecretSource, SecretUse, SframeDirection,
+    Spending, derive_hmac_sha256,
 };
 
 #[cfg(test)]

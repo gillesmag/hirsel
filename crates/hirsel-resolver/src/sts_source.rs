@@ -21,7 +21,7 @@ impl StsSource {
     }
 
     /// The one spelling of this source, so a grant record is canonical.
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let mut text = format!("sts:{}", self.role_arn);
         if (self.host.as_str(), self.port) != (Self::HOST, Self::PORT) {
             text += &format!(" at:{}:{}", self.host, self.port);
@@ -76,5 +76,11 @@ impl StsSource {
             .filter(|p| !p.is_empty())?
             .to_owned();
         (source.text() == text).then_some(source)
+    }
+}
+
+impl std::fmt::Display for StsSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text())
     }
 }

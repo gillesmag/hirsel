@@ -79,7 +79,7 @@ fn aead_grant_uses_and_refusals_record_and_replay() {
                     assert!(!key_path.exists());
                     Secret::new(
                         Origin::root(Made::Granted(0)),
-                        SecretPolicy::parse(&startup.grants.secret_grants[0].policy).unwrap(),
+                        startup.grants.secret_grants[0].policy().clone(),
                         None,
                         None,
                     )

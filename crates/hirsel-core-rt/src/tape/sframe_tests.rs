@@ -82,11 +82,11 @@ fn sframe_send_import_replays_without_its_key() {
                             .grants
                             .secret_grants
                             .iter()
-                            .find(|saved| saved.parameter == grant.parameter)
+                            .find(|saved| saved.parameter() == grant.parameter())
                             .unwrap();
                         Secret::new(
                             Origin::root(Made::Granted(ordinal)),
-                            SecretPolicy::parse(&saved.policy).unwrap(),
+                            saved.policy().clone(),
                             None,
                             None,
                         )

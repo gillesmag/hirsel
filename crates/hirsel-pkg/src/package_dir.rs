@@ -84,7 +84,7 @@ impl Grants {
             if self
                 .secrets
                 .iter()
-                .any(|old| old.parameter == grant.parameter)
+                .any(|old| old.parameter() == grant.parameter())
             {
                 return Err("a Secret parameter can be granted only once".into());
             }
@@ -94,7 +94,7 @@ impl Grants {
             if self
                 .creds
                 .iter()
-                .any(|old| old.parameter == grant.parameter)
+                .any(|old| old.parameter() == grant.parameter())
             {
                 return Err("a Cred parameter can be granted only once".into());
             }
@@ -342,7 +342,7 @@ fn resolve_test_secret_files(grants: &mut Grants, manifest_path: &Path) -> io::R
         return Ok(());
     };
     for grant in &mut grants.secrets {
-        if let Some(raw) = grant.source.strip_prefix("file:") {
+        if let hirsel_core_net::SecretSource::File(raw) = grant.source() {
             let candidate = Path::new(raw);
             if candidate.is_relative() {
                 let resolved = base.join(candidate);
@@ -350,7 +350,9 @@ fn resolve_test_secret_files(grants: &mut Grants, manifest_path: &Path) -> io::R
                     .into_os_string()
                     .into_string()
                     .map_err(|_| io::Error::other("secret source path is not UTF-8"))?;
-                grant.source = format!("file:{text}");
+                if !grant.set_file_path(text) {
+                    return Err(io::Error::other("resolved secret source path is invalid"));
+                }
             }
         }
     }
@@ -431,15 +433,12 @@ impl TestRuns {
                             "sealed_creds for {name} has an empty fixture path for {param:?}"
                         )));
                     }
-                    let Some(grant) = grants.creds.iter().find(|g| g.parameter == *param) else {
+                    let Some(grant) = grants.creds.iter().find(|g| g.parameter() == param) else {
                         return Err(refuse(format!(
                             "sealed_creds for {name} names {param:?}, which has no Cred grant"
                         )));
                     };
-                    if !matches!(
-                        hirsel_core_net::CredSource::parse(&grant.source),
-                        Ok(hirsel_core_net::CredSource::Sealed(_))
-                    ) {
+                    if !matches!(grant.source(), hirsel_core_net::CredSource::Sealed(_)) {
                         return Err(refuse(format!(
                             "sealed_creds for {name} names {param:?}, whose Cred source is not sealed:"
                         )));

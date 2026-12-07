@@ -105,7 +105,7 @@ impl ExecutionGrants {
         plan: &LaunchPlan,
         prepare: PrepareScope,
     ) -> Result<Self, ExecutionRefusal> {
-        if plan.directories.is_empty() || !prepare.export.is_absolute() {
+        if plan.directories().next().is_none() || !prepare.export.is_absolute() {
             return Err(ExecutionRefusal::Startup(
                 io::ErrorKind::InvalidInput.into(),
             ));
@@ -168,25 +168,22 @@ impl ExecutionGrants {
         use GrantKind::*;
         const DEDICATED: [GrantKind; 8] =
             [Stdin, Env, Secret, Foreign, Exec, Cred, Compiler, Loader];
-        let granted = |kind: GrantKind| {
-            let kind = kind as u8;
-            plan.grant_mask & (1 << kind) != 0 || plan.parameters.iter().any(|p| p.kind == kind)
-        };
-        if let Some(kind) = DEDICATED.into_iter().find(|kind| granted(*kind)) {
+        if let Some(kind) = DEDICATED.into_iter().find(|&kind| plan.has_kind(kind)) {
             return Err(ExecutionRefusal::Kind(kind as u8));
         }
         // As for a dedicated child, a `places` stream comes only with a grant that uses it.
         let places = scope.places.is_some();
-        if places && !granted(Places) && !granted(Seed) {
+        if places && !plan.has_kind(Places) && !plan.has_kind(Seed) {
             return Err(ExecutionRefusal::Startup(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "a places stream, but no grant that uses it",
             )));
         }
-        for slot in &plan.directories {
+        let directories: Vec<&str> = plan.directories().collect();
+        for &slot in &directories {
             let path = slot.strip_prefix(READ_ONLY_DIR_PREFIX).unwrap_or(slot);
             if path.starts_with('\0') {
-                return Err(ExecutionRefusal::Designation(slot.clone()));
+                return Err(ExecutionRefusal::Designation(slot.to_owned()));
             }
         }
         let (rules, rule_text): (Vec<_>, Vec<_>) =
@@ -194,12 +191,12 @@ impl ExecutionGrants {
                 .into_iter()
                 .unzip();
         let record = Box::new(Record {
-            directories: plan.directories.iter().map(|slot| view(slot)).collect(),
+            directories: directories.into_iter().map(view).collect(),
             parameters: plan
                 .parameters
                 .iter()
                 .map(|parameter| Requirement {
-                    kind: parameter.kind,
+                    kind: parameter.kind() as u8,
                     index: parameter.index as usize,
                 })
                 .collect(),
@@ -211,7 +208,7 @@ impl ExecutionGrants {
             root_limit: plan.root_limit,
             directories: record.directories.as_ptr(),
             directories_len: record.directories.len(),
-            grant_mask: plan.grant_mask,
+            grant_mask: plan.grant_mask(),
             stdout_fd: -1,
             stderr_fd: -1,
             parameters: record.parameters.as_ptr(),
@@ -221,7 +218,7 @@ impl ExecutionGrants {
             target: view(&plan.target),
             directory_ops: &crate::os::hirsel_core_os_directory_ops,
             process_ops: &crate::stop_signals::EXECUTION_PROCESS_OPS,
-            socket_activation: if granted(Net) || scope.seat.is_some() {
+            socket_activation: if plan.has_kind(Net) || scope.seat.is_some() {
                 &crate::os_net::hirsel_core_os_socket_activation
             } else {
                 std::ptr::null()

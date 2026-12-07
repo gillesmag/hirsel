@@ -122,11 +122,8 @@ fn serving_executor(place: bool, plan: &hirsel_core_net::LaunchPlan) -> ServingE
     use hirsel_core_net::{AddressDirection, GrantRule, UnixDirection};
     let process_kind = [Stdin, Env, Secret, Foreign, Exec, Cred, Compiler, Loader]
         .into_iter()
-        .any(|kind| {
-            let kind = kind as u8;
-            plan.grant_mask & (1 << kind) != 0 || plan.parameters.iter().any(|p| p.kind == kind)
-        });
-    let ambient_directory = plan.directories.iter().any(|slot| {
+        .any(|kind| plan.has_kind(kind));
+    let ambient_directory = plan.directories().any(|slot| {
         slot.strip_prefix(hirsel_core_ids::launch::READ_ONLY_DIR_PREFIX)
             .unwrap_or(slot)
             .starts_with('\0')

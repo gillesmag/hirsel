@@ -1,12 +1,12 @@
 //! Host configuration projected from the toolchain-owned data schemas.
-use super::{finite::Failure, Error};
+use super::{Error, finite::Failure};
 use crate::operator::{
     ClassLine, ClassTemplate, Disposal, FixedLine, Forward, Front, FrontChallenge, FrontName,
     OpenKind, OpenLine, Record, Registration,
 };
 use hirsel_config_schema::{
-    pkg_v1::{self as h, Grant as G, NetRule as N},
     Config,
+    pkg_v1::{self as h, Grant as G, NetRule as N},
 };
 use hirsel_core_ids::hex;
 use std::io::Read;
@@ -469,7 +469,7 @@ impl Declaration {
                         if let Some(hirsel_core_net::SecretSource::Sealed(name)) =
                             hirsel_core_net::SecretSource::parse(&source)
                         {
-                            record(name, member, &policy);
+                            record(&name, member, &policy);
                         }
                     }
                     _ => {}

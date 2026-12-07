@@ -396,7 +396,7 @@ fn secret_wrap_of_granted_store_restore_is_step_deterministic_on_replay() {
                 } else {
                     Secret::new(
                         Origin::root(Made::Granted(i as u64)),
-                        SecretPolicy::parse(&grant.policy).unwrap(),
+                        grant.policy().clone(),
                         None,
                         None,
                     )

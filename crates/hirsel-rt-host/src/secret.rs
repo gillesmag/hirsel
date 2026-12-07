@@ -213,10 +213,9 @@ pub fn read_grant([name, source, patterns]: [&[u8]; 3], index: u64) -> Result<Gr
 }
 
 /// Reads the material a Secret grant source designates, with the normal source diagnostics.
-pub fn source_material(source: &str) -> Result<Zeroizing<Vec<u8>>, String> {
-    let unusable = || SecretGrantError::Source(source.to_owned()).to_string();
-    let bytes = match SecretSource::parse(source).ok_or_else(unusable)? {
-        SecretSource::Sealed(_) => return Err(unusable()),
+pub fn source_material(source: &SecretSource) -> Result<Zeroizing<Vec<u8>>, String> {
+    let bytes = match source {
+        SecretSource::Sealed(_) => return Err(SecretGrantError::Source(source.text()).to_string()),
         SecretSource::Env(name) => {
             use std::os::unix::ffi::OsStringExt;
             let value = std::env::var_os(name).ok_or_else(|| {
@@ -239,7 +238,7 @@ pub fn source_material(source: &str) -> Result<Zeroizing<Vec<u8>>, String> {
         }
         SecretSource::Dotenv { path, field } => {
             let file = read_file("[secret] source dotenv file", path)?;
-            let name = source.rsplit_once('#').map_or("", |(_, name)| name);
+            let name = field.as_str();
             let refusal = |reason: &str| {
                 file_refusal(
                     "[secret] source dotenv file",
@@ -259,27 +258,26 @@ pub fn source_material(source: &str) -> Result<Zeroizing<Vec<u8>>, String> {
 
 impl Granted {
     pub fn read(record: SecretGrant, index: u64) -> Result<Self, String> {
-        let bytes = match SecretSource::parse(&record.source) {
-            Some(SecretSource::Sealed(_)) => rights::entry(
+        let policy = record.policy().clone();
+        let bytes = match record.source() {
+            SecretSource::Sealed(_) => rights::entry(
                 hirsel_core_net::secret_rights::ENTRY_SECRET,
                 index,
-                &record.policy,
+                &policy.text(),
             )
-            .ok_or_else(|| format!("SealedRightMissing({})", record.source))?,
-            _ => Arc::new(SecretBytes::new(source_material(&record.source)?)),
+            .ok_or_else(|| format!("SealedRightMissing({})", record.source()))?,
+            source => Arc::new(SecretBytes::new(source_material(source)?)),
         };
-        let policy = SecretPolicy::parse(&record.policy)
-            .ok_or_else(|| SecretGrantError::Source(record.source.clone()).to_string())?;
         if let Some(max) = policy.redact().filter(|max| bytes.len() as u64 > *max) {
             return Err(format!(
                 "[secret] source `{}` holds more than the {max} bytes of its policy's redact({max})",
-                record.source
+                record.source()
             ));
         }
         if let Some(exact) = policy.exact_len().filter(|n| *n != bytes.len() as u64) {
             return Err(format!(
-                "[secret] source `{}` must hold the {exact} bytes of its policy `{}`",
-                record.source, record.policy
+                "[secret] source `{}` must hold the {exact} bytes of its policy `{policy}`",
+                record.source()
             ));
         }
         Ok(Self {

@@ -472,14 +472,14 @@ unsafe extern "C" fn invoke(
                                     return stopped(run, Fault::Corrupt);
                                 };
                                 let name = hirsel_rt_host::tls::view_bytes(&*run.names.add(i));
-                                if record.parameter.as_bytes() != name {
+                                if record.parameter().as_bytes() != name {
                                     return stopped(run, Fault::Corrupt);
                                 }
                                 hirsel_rt_host::secret::Secret::new(
                                     hirsel_rt_host::secret::Origin::root(
                                         hirsel_rt_host::secret::Made::Granted(0),
                                     ),
-                                    hirsel_core_net::SecretPolicy::parse(&record.policy).unwrap(),
+                                    record.policy().clone(),
                                     None,
                                     None,
                                 )
@@ -502,15 +502,10 @@ unsafe extern "C" fn invoke(
                                     return stopped(run, Fault::Corrupt);
                                 };
                                 let name = hirsel_rt_host::tls::view_bytes(&*run.names.add(i));
-                                if record.parameter.as_bytes() != name {
+                                if record.parameter().as_bytes() != name {
                                     return stopped(run, Fault::Corrupt);
                                 }
-                                let Some(granted) =
-                                    hirsel_rt_host::cred::Granted::replay(record, h)
-                                else {
-                                    return stopped(run, Fault::Corrupt);
-                                };
-                                granted
+                                hirsel_rt_host::cred::Granted::replay(record, h)
                             };
                             // Fetches carry the tape's handle. Replay reaches no source.
                             let granted = Box::new(granted);

@@ -312,8 +312,10 @@ pub fn env_snapshot(env: &EnvSnapshot) -> Result<Vec<u8>, HeaderTooLarge> {
 /// A `Cred` capability as the header's grant snapshot writes it after the
 /// `Cred` kind byte: its parameter, source and policy.
 pub fn cred_snapshot(grant: &hirsel_core_net::CredGrant) -> Result<Vec<u8>, HeaderTooLarge> {
+    let source = grant.source().text();
+    let policy = grant.policy().text();
     let mut out = Vec::new();
-    for field in [&grant.parameter, &grant.source, &grant.policy] {
+    for field in [grant.parameter(), source.as_str(), policy.as_str()] {
         if out.len().saturating_add(field.len()) > MAX_LEN {
             return Err(HeaderTooLarge);
         }
@@ -346,7 +348,7 @@ fn read_secret_grants(c: &mut Cursor<'_>) -> Result<Vec<hirsel_core_net::SecretG
             hirsel_core_net::SecretGrant::new(field()?, field()?, field()?).ok_or(Corrupt)?;
         if grants
             .iter()
-            .any(|old: &hirsel_core_net::SecretGrant| old.parameter == grant.parameter)
+            .any(|old: &hirsel_core_net::SecretGrant| old.parameter() == grant.parameter())
         {
             return Err(Corrupt);
         }
@@ -364,7 +366,10 @@ fn read_cred_grants(c: &mut Cursor<'_>) -> Result<Vec<hirsel_core_net::CredGrant
         let mut field = || std::str::from_utf8(c.bytes()?).map_err(|_| Corrupt);
         let grant =
             hirsel_core_net::CredGrant::new(field()?, field()?, field()?).map_err(|_| Corrupt)?;
-        if grants.iter().any(|old| old.parameter == grant.parameter) {
+        if grants
+            .iter()
+            .any(|old| old.parameter() == grant.parameter())
+        {
             return Err(Corrupt);
         }
         grants.push(grant);
@@ -470,7 +475,9 @@ impl Grants {
         }
         for grant in &self.secret_grants {
             grants.push(SECRET_KIND);
-            for field in [&grant.parameter, &grant.source, &grant.policy] {
+            let source = grant.source().text();
+            let policy = grant.policy().text();
+            for field in [grant.parameter(), source.as_str(), policy.as_str()] {
                 if grants.len().saturating_add(field.len()) > MAX_LEN {
                     return Err(HeaderTooLarge);
                 }
@@ -509,8 +516,8 @@ impl Grants {
         if let Some(env) = &env
             && secret_grants.iter().any(|grant| {
                 matches!(
-                    hirsel_core_net::SecretSource::parse(&grant.source),
-                    Some(hirsel_core_net::SecretSource::Env(name)) if env.patterns.covers(name)
+                    grant.source(),
+                    hirsel_core_net::SecretSource::Env(name) if env.patterns.covers(name)
                 )
             })
         {

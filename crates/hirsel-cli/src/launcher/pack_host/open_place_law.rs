@@ -213,9 +213,10 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
         let bindings =
             read_serve_bindings(&CodeStore::new(&code), release.recipe(), decoded_limit).unwrap();
         let requested = ["Clock", "Random", "Tasks"].map(String::from);
-        check_open_place_grants(&requested, &bindings, &plan.directories).unwrap();
+        let directories: Vec<String> = plan.directories().map(str::to_owned).collect();
+        check_open_place_grants(&requested, &bindings, &directories).unwrap();
         assert!(matches!(
-            check_open_place_grants(&requested[..2], &bindings, &plan.directories),
+            check_open_place_grants(&requested[..2], &bindings, &directories),
             Err(Failure::Denied(why)) if why == "the template binds Tasks"
         ));
         assert!(matches!(

@@ -35,7 +35,7 @@ impl Entry {
                 {
                     entries.push(Self {
                         label: secret_rights::label(set, index as u32),
-                        name: name.into(),
+                        name,
                         policy: policy.clone(),
                     });
                 }

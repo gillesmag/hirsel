@@ -1,14 +1,13 @@
-use crate::{SecretPolicy, StsSource};
+use crate::{Parameter, SecretPolicy, StsSource};
 use std::net::{Ipv4Addr, SocketAddrV4};
 
 /// The public part of a `Cred` grant (TLS-7): the `main` parameter it names,
 /// its credential source and the canonical policy of every key fetched from it.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct CredGrant {
-    pub parameter: String,
-    pub source: String,
-    /// The canonical policy text.
-    pub policy: String,
+    parameter: Parameter,
+    source: CredSource,
+    policy: SecretPolicy,
 }
 
 /// A credential source the runtime can contact.
@@ -22,20 +21,32 @@ pub enum CredSource {
 }
 
 impl CredSource {
+    /// The default IMDSv2 endpoint, spelled `imds`.
+    pub const DEFAULT_IMDS: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(169, 254, 169, 254), 80);
+
     /// An STS endpoint named by DNS, which only the launcher's resolver answers.
     pub fn needs_resolver(&self) -> bool {
         matches!(self, Self::Sts(sts) if sts.needs_resolver())
     }
 
+    /// The canonical text spelling of this source.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Sealed(name) => format!("sealed:{name}"),
+            Self::Imds(addr) if *addr == Self::DEFAULT_IMDS => "imds".to_owned(),
+            Self::Imds(addr) => format!("imds:{addr}"),
+            Self::Sts(sts) => sts.text(),
+        }
+    }
+
     pub fn parse(source: &str) -> Result<Self, &'static str> {
-        if let Some(crate::SecretSource::Sealed(name)) = crate::SecretSource::parse(source) {
+        if let Some(name) = source.strip_prefix("sealed:")
+            && crate::SecretSource::valid_sealed_name(name)
+        {
             return Ok(Self::Sealed(name.to_owned()));
         }
         if source == "imds" {
-            return Ok(Self::Imds(SocketAddrV4::new(
-                Ipv4Addr::new(169, 254, 169, 254),
-                80,
-            )));
+            return Ok(Self::Imds(Self::DEFAULT_IMDS));
         }
         if let Some(at) = source.strip_prefix("imds:") {
             let (ip, port) = at.rsplit_once(':').ok_or(CredGrant::SYNTAX)?;
@@ -53,8 +64,32 @@ impl CredSource {
     }
 }
 
+impl std::fmt::Display for CredSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text())
+    }
+}
+
+impl serde::Serialize for CredSource {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.text())
+    }
+}
+
 impl CredGrant {
     pub const SYNTAX: &str = "expected --grant 'Cred:<parameter>=<source> <uses>', <source> being sealed:NAME, imds, imds:<ipv4>:<port> or sts:<role-arn> [at:<name>:<port>] [roots:<pem-path>] file:<token-path>, and <uses> the policy of each fetched secret key in a Secret grant's spelling";
+
+    pub fn parameter(&self) -> &str {
+        self.parameter.as_str()
+    }
+
+    pub fn source(&self) -> &CredSource {
+        &self.source
+    }
+
+    pub fn policy(&self) -> &SecretPolicy {
+        &self.policy
+    }
 
     /// `Cred:<parameter>=<source> <policy>`: the policy is the longest
     /// space-separated suffix that parses, as for a Secret grant.
@@ -67,24 +102,30 @@ impl CredGrant {
             .match_indices(' ')
             .find_map(|(at, _)| Some((&value[..at], SecretPolicy::cli(&value[at + 1..])?)))
             .ok_or(Self::SYNTAX)?;
-        Self::new(parameter, source, &policy.text())
+        Self::with_policy(parameter, source, policy)
     }
 
     pub fn new(parameter: &str, source: &str, policy: &str) -> Result<Self, &'static str> {
-        if parameter.is_empty() {
-            return Err(Self::SYNTAX);
-        }
-        CredSource::parse(source)?;
         let policy = SecretPolicy::parse(policy).ok_or(Self::SYNTAX)?;
+        Self::with_policy(parameter, source, policy)
+    }
+
+    pub fn with_policy(
+        parameter: &str,
+        source: &str,
+        policy: SecretPolicy,
+    ) -> Result<Self, &'static str> {
+        let parameter = Parameter::new(parameter).ok_or(Self::SYNTAX)?;
+        let source = CredSource::parse(source)?;
         // A fetched key's length is not known at the grant, so no fetched key
         // takes a use that fixes its length (TLS-5).
         if policy.exact_len().is_some() {
             return Err(Self::SYNTAX);
         }
         Ok(Self {
-            parameter: parameter.to_owned(),
-            source: source.to_owned(),
-            policy: policy.text(),
+            parameter,
+            source,
+            policy,
         })
     }
 }

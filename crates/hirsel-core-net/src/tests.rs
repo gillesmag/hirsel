@@ -143,7 +143,11 @@ fn secret_grant_policy_grammar() {
     // TLS-5: `to <patterns>` is CLI sugar for tls_send(<patterns>), so
     // `to mac` sends to the host `mac` and grants no MAC use; a bare name
     // is no policy; the policy is the longest suffix that parses.
-    let policy = |spec: &str| SecretGrant::parse(spec).ok().map(|g| (g.source, g.policy));
+    let policy = |spec: &str| {
+        SecretGrant::parse(spec)
+            .ok()
+            .map(|g| (g.source().text(), g.policy().text()))
+    };
     let pair = |source: &str, policy: &str| Some((source.to_owned(), policy.to_owned()));
     assert_eq!(
         policy("Secret:k=env:V to mac"),
@@ -180,6 +184,83 @@ fn secret_grant_policy_grammar() {
         policy(&format!("Secret:k=env:V {combined}")),
         pair("env:V", combined)
     );
+    // Typed SecretGrant and CredGrant parse once at the boundary and preserve canonical text.
+    let secret = SecretGrant::parse("Secret:db=dotenv:/etc/app.env#DB_KEY wrap mac").unwrap();
+    assert_eq!(secret.parameter(), "db");
+    assert!(matches!(
+        secret.source(),
+        SecretSource::Dotenv { path, field } if path == "/etc/app.env" && field.as_str() == "DB_KEY"
+    ));
+    assert_eq!(secret.source().text(), "dotenv:/etc/app.env#DB_KEY");
+    assert_eq!(secret.policy().text(), "mac wrap");
+    assert!(SecretGrant::new("", "env:V", "mac").is_none());
+
+    let cred = CredGrant::parse("Cred:aws=imds wrap mac").unwrap();
+    assert_eq!(cred.parameter(), "aws");
+    assert_eq!(cred.source(), &CredSource::Imds(CredSource::DEFAULT_IMDS));
+    assert_eq!(cred.source().text(), "imds");
+    assert_eq!(cred.policy().text(), "mac wrap");
+    assert!(CredGrant::new("", "imds", "mac").is_err());
+    assert!(CredGrant::new("aws", "imds", "tls_ticket").is_err());
+
+    // LaunchPlan derives grant_mask and per-kind bindings directly from parameters.
+    use hirsel_core_ids::launch::GrantKind;
+    let plan = LaunchPlan {
+        parameters: vec![
+            LaunchParameter {
+                index: 0,
+                name: "root".into(),
+                binding: LaunchBinding::Dir(Some(".".into())),
+            },
+            LaunchParameter {
+                index: 0,
+                name: "clock".into(),
+                binding: LaunchBinding::Masked {
+                    kind: MaskedGrant::Clock,
+                    granted: true,
+                },
+            },
+            LaunchParameter {
+                index: 0,
+                name: "net".into(),
+                binding: LaunchBinding::Masked {
+                    kind: MaskedGrant::Net,
+                    granted: false,
+                },
+            },
+            LaunchParameter {
+                index: 0,
+                name: "db".into(),
+                binding: LaunchBinding::Secret(Some(secret.clone())),
+            },
+            LaunchParameter {
+                index: 0,
+                name: "aws".into(),
+                binding: LaunchBinding::Cred(Some(cred.clone())),
+            },
+            LaunchParameter {
+                index: 0,
+                name: "ffi".into(),
+                binding: LaunchBinding::Foreign,
+            },
+        ],
+        net_rules: Vec::new(),
+        unix_roots: Default::default(),
+        env_patterns: None,
+        root_limit: 0,
+        place_allowance: None,
+        target: String::new(),
+    };
+    assert_eq!(
+        plan.grant_mask(),
+        GrantKind::Clock.bit() | GrantKind::Foreign.bit()
+    );
+    assert_eq!(plan.directories().collect::<Vec<_>>(), vec!["."]);
+    assert_eq!(
+        plan.secret_grants().collect::<Vec<_>>(),
+        vec![Some(&secret)]
+    );
+    assert_eq!(plan.cred_grants().collect::<Vec<_>>(), vec![Some(&cred)]);
 }
 #[test]
 fn rules_intersect_directions_prefixes_ports_and_validate_boundaries() {

@@ -736,9 +736,9 @@ pub(super) unsafe fn load_env(
             if let Ok(source) = std::str::from_utf8(source)
                 && let Some(hirsel_core_net::SecretSource::Env(name)) =
                     hirsel_core_net::SecretSource::parse(source)
-                && patterns.covers(name)
+                && patterns.covers(&name)
             {
-                return Err(StartupError::EnvSecretOverlap(name.to_owned()));
+                return Err(StartupError::EnvSecretOverlap(name));
             }
         }
         Ok((!describe_mode)

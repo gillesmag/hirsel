@@ -190,9 +190,9 @@ pub(crate) fn refuse_unmatched_grants(
                 .find(|grant| {
                     !parameters
                         .iter()
-                        .any(|p| p.name == grant.parameter && p.ty == "core@1/core/Secret")
+                        .any(|p| p.name == grant.parameter() && p.ty == "core@1/core/Secret")
                 })
-                .map(|grant| format!("--grant Secret:{}", grant.parameter))
+                .map(|grant| format!("--grant Secret:{}", grant.parameter()))
         })
         .or_else(|| {
             options
@@ -201,9 +201,9 @@ pub(crate) fn refuse_unmatched_grants(
                 .find(|grant| {
                     !parameters
                         .iter()
-                        .any(|p| p.name == grant.parameter && p.ty == "core@1/core/Cred")
+                        .any(|p| p.name == grant.parameter() && p.ty == "core@1/core/Cred")
                 })
-                .map(|grant| format!("--grant Cred:{}", grant.parameter))
+                .map(|grant| format!("--grant Cred:{}", grant.parameter()))
         });
     if let Some(grant) = unmatched {
         return Err(NativeStop::Entry(format!(

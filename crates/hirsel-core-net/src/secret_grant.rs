@@ -615,19 +615,93 @@ impl SecretPolicy {
     }
 }
 
+impl std::fmt::Display for SecretPolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text())
+    }
+}
+
+impl serde::Serialize for SecretPolicy {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.text())
+    }
+}
+
+/// A validated non-empty entry parameter name.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct Parameter(String);
+
+impl Parameter {
+    pub fn new(name: &str) -> Option<Self> {
+        (!name.is_empty()).then(|| Self(name.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for Parameter {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for Parameter {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for Parameter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PartialEq<str> for Parameter {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<&str> for Parameter {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<String> for Parameter {
+    fn eq(&self, other: &String) -> bool {
+        self.0 == *other
+    }
+}
+
+impl serde::Serialize for Parameter {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
 /// The public part of a Secret grant, shared by startup and the tape header.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct SecretGrant {
-    pub parameter: String,
-    pub source: String,
-    /// The canonical policy text.
-    pub policy: String,
+    parameter: Parameter,
+    source: SecretSource,
+    policy: SecretPolicy,
 }
 
 /// A dotenv name validated by the same rule used for assignment keys.
-pub struct DotenvField<'a>(&'a str);
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DotenvField(String);
 
-impl DotenvField<'_> {
+impl DotenvField {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     fn valid(name: &[u8]) -> bool {
         matches!(name.first(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
             && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
@@ -686,17 +760,15 @@ impl std::fmt::Display for SecretGrantError {
 
 impl std::error::Error for SecretGrantError {}
 
-pub enum SecretSource<'a> {
-    Sealed(&'a str),
-    Env(&'a str),
-    File(&'a str),
-    Dotenv {
-        path: &'a str,
-        field: DotenvField<'a>,
-    },
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SecretSource {
+    Sealed(String),
+    Env(String),
+    File(String),
+    Dotenv { path: String, field: DotenvField },
 }
 
-impl<'a> SecretSource<'a> {
+impl SecretSource {
     pub fn valid_sealed_name(value: &str) -> bool {
         !value.is_empty()
             && value.len() <= 255
@@ -705,29 +777,76 @@ impl<'a> SecretSource<'a> {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
     }
 
-    pub fn parse(source: &'a str) -> Option<Self> {
+    pub fn parse(source: &str) -> Option<Self> {
         let (kind, value) = source.split_once(':')?;
         if value.is_empty() || value.contains('\0') {
             return None;
         }
         match kind {
-            "sealed" if Self::valid_sealed_name(value) => Some(Self::Sealed(value)),
-            "env" if !value.contains('=') => Some(Self::Env(value)),
-            "file" => Some(Self::File(value)),
+            "sealed" if Self::valid_sealed_name(value) => Some(Self::Sealed(value.to_owned())),
+            "env" if !value.contains('=') => Some(Self::Env(value.to_owned())),
+            "file" => Some(Self::File(value.to_owned())),
             "dotenv" => {
                 let (path, name) = value.rsplit_once('#')?;
-                (!path.is_empty() && DotenvField::valid(name.as_bytes())).then_some(Self::Dotenv {
-                    path,
-                    field: DotenvField(name),
+                (!path.is_empty() && DotenvField::valid(name.as_bytes())).then(|| Self::Dotenv {
+                    path: path.to_owned(),
+                    field: DotenvField(name.to_owned()),
                 })
             }
             _ => None,
         }
     }
+
+    /// The canonical text spelling of this source.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Sealed(name) => format!("sealed:{name}"),
+            Self::Env(name) => format!("env:{name}"),
+            Self::File(path) => format!("file:{path}"),
+            Self::Dotenv { path, field } => format!("dotenv:{path}#{}", field.as_str()),
+        }
+    }
+}
+
+impl std::fmt::Display for SecretSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text())
+    }
+}
+
+impl serde::Serialize for SecretSource {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.text())
+    }
 }
 
 impl SecretGrant {
     pub const SYNTAX: &str = "expected --grant 'Secret:<parameter>=env:VAR|file:PATH|dotenv:PATH#NAME|sealed:NAME <uses>', <uses> being tls_send(<patterns>), tls_serve, tls_ticket, store_restore, mac, verify, kdf, digest, sign(<alg>), aead(<alg>), open(<alg>), nonce(<alg>), wrap, redact(<max bytes>), tls_psk(sha256|sha384), srtp_import(<dir>), traffic_import(<dir>), quic_early_import(<dir>), sframe_import(receive|send,<kid>,<bits>) or mtls_client_id(<patterns>) separated by spaces, with 'to <patterns>' for tls_send(<patterns>)";
+
+    pub fn parameter(&self) -> &str {
+        self.parameter.as_str()
+    }
+
+    pub fn source(&self) -> &SecretSource {
+        &self.source
+    }
+
+    pub fn policy(&self) -> &SecretPolicy {
+        &self.policy
+    }
+
+    /// Replace a `file:` source's path with a validated non-empty, NUL-free path.
+    pub fn set_file_path(&mut self, path: String) -> bool {
+        if path.is_empty() || path.contains('\0') {
+            return false;
+        }
+        if let SecretSource::File(current) = &mut self.source {
+            *current = path;
+            true
+        } else {
+            false
+        }
+    }
 
     /// `round_up_8(pattern_bytes + len + 32)` (TLS-5).
     pub fn logical_size(pattern_bytes: u64, len: u64) -> Option<u64> {
@@ -755,15 +874,13 @@ impl SecretGrant {
         Self::with_policy(parameter, source, SecretPolicy::parse(policy)?).ok()
     }
 
-    fn with_policy(
+    pub fn with_policy(
         parameter: &str,
         source: &str,
         policy: SecretPolicy,
     ) -> Result<Self, SecretGrantError> {
-        if parameter.is_empty() {
-            return Err(SecretGrantError::Syntax);
-        }
-        SecretSource::parse(source).ok_or_else(|| {
+        let parameter = Parameter::new(parameter).ok_or(SecretGrantError::Syntax)?;
+        let source = SecretSource::parse(source).ok_or_else(|| {
             if source.starts_with("dotenv:") {
                 SecretGrantError::Source(source.to_owned())
             } else {
@@ -771,9 +888,9 @@ impl SecretGrant {
             }
         })?;
         Ok(Self {
-            parameter: parameter.to_owned(),
-            source: source.to_owned(),
-            policy: policy.text(),
+            parameter,
+            source,
+            policy,
         })
     }
 }

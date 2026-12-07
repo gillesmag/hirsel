@@ -312,10 +312,10 @@ pub(crate) fn grant_parameters(decl: &EntryDecl, options: &mut NativeOptions) {
     };
     options
         .secret_grants
-        .retain(|grant| takes_named("Secret", &grant.parameter));
+        .retain(|grant| takes_named("Secret", grant.parameter()));
     options
         .cred_grants
-        .retain(|grant| takes_named("Cred", &grant.parameter));
+        .retain(|grant| takes_named("Cred", grant.parameter()));
     options.foreign_grants.retain(|interface| {
         decl.parameters
             .iter()

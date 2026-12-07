@@ -230,18 +230,14 @@ impl SeatRights {
                 .map_err(|_| refusal())?;
             let source = get(set, SEAT_CRED).ok_or_else(refusal)?;
             let name = std::str::from_utf8(&source.material).map_err(|_| refusal())?;
+            let record =
+                CredGrant::new("fleet_seat", name, &source.policy).map_err(|_| refusal())?;
             if source.policy != "kdf"
-                || !matches!(
-                    hirsel_core_net::CredSource::parse(name),
-                    Ok(hirsel_core_net::CredSource::Sealed(_))
-                )
+                || !matches!(record.source(), hirsel_core_net::CredSource::Sealed(_))
             {
                 return Err(refusal());
             }
-            let record =
-                CredGrant::new("fleet_seat", name, &source.policy).map_err(|_| refusal())?;
-            let mut cred = crate::cred::Granted::bound(record, 0, hirsel_core_net::imds_ttl_s()?)
-                .ok_or_else(refusal)?;
+            let mut cred = crate::cred::Granted::bound(record, 0, hirsel_core_net::imds_ttl_s()?);
             let material = get(set, SEAT_CRED_MATERIAL)
                 .filter(|r| r.policy == source.policy)
                 .ok_or_else(refusal)?;

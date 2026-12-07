@@ -41,12 +41,11 @@ pub(super) fn emit(
     let mut args = vec![params[0], result];
     if !plan.parameters.is_empty() {
         let grants = f.load(I64, params[1], abi::PROCESS_CONFIG_GRANTS);
-        let clock_kind = grant_kind("Clock").unwrap();
-        let random_kind = grant_kind("Random").unwrap();
-        let telemetry_kind = grant_kind("Telemetry").unwrap();
+        use hirsel_core_ids::launch::GrantKind;
         for (i, param) in plan.parameters.iter().enumerate() {
             let provider = plan.entry_providers.get(i);
-            let sim_clock = if param.kind == clock_kind {
+            let kind = param.kind();
+            let sim_clock = if kind == GrantKind::Clock {
                 provider.and_then(|p| p.as_sim_clock()).or_else(|| {
                     plan.entry_providers
                         .is_empty()
@@ -56,10 +55,10 @@ pub(super) fn emit(
             } else {
                 None
             };
-            let sim_random = param.kind == random_kind
+            let sim_random = kind == GrantKind::Random
                 && (provider.is_some_and(|p| p.is_sim_random())
                     || plan.entry_providers.is_empty() && plan.sim_providers.random.is_some());
-            let sim_telemetry = param.kind == telemetry_kind
+            let sim_telemetry = kind == GrantKind::Telemetry
                 && (provider.is_some_and(|p| p.is_sim_telemetry())
                     || plan.entry_providers.is_empty() && plan.sim_providers.telemetry.is_some());
             let arg = if let Some(clock) = sim_clock {

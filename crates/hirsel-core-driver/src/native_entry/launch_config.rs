@@ -8,19 +8,17 @@ impl Plan<'_> {
     /// Both grants and requirements matter: an unbound requirement must still
     /// take the normal launcher-service refusal path.
     pub(super) fn output_streams_only(&self) -> bool {
-        let kinds = ["Args", "Stdout", "Stderr"].map(|name| grant_kind(name).unwrap());
-        let mask = kinds.iter().fold(0u64, |mask, kind| mask | (1 << kind));
+        use hirsel_core_ids::launch::GrantKind::{Args, Stderr, Stdout};
         self.net_rules.is_empty()
             && self.unix_roots.is_empty()
-            && self.grant_mask & !mask == 0
             && self
                 .parameters
                 .iter()
-                .all(|param| kinds.contains(&param.kind))
+                .all(|param| matches!(param.kind(), Args | Stdout | Stderr))
     }
 
     pub(super) fn designates_compiler(&self) -> bool {
-        self.replay.is_none() && designates_compiler(self.grant_mask, self.parameters)
+        self.replay.is_none() && designates_compiler(self.parameters)
     }
 }
 
@@ -28,8 +26,8 @@ impl Plan<'_> {
 /// records it.
 pub fn services(plan: &hirsel_core_net::LaunchPlan) -> Services {
     Services {
-        resolver: super::resolver::from_grants(&plan.net_rules, plan.cred_grants.iter().flatten()),
-        compiler: designates_compiler(plan.grant_mask, &plan.parameters),
+        resolver: super::resolver::from_grants(&plan.net_rules, plan.cred_grants().flatten()),
+        compiler: designates_compiler(&plan.parameters),
         places: places(&plan.parameters),
     }
 }
@@ -41,6 +39,7 @@ pub(super) fn front_reload_stdin(
     launch: &hirsel_core_net::LaunchPlan,
     options: &NativeOptions,
 ) -> bool {
+    use hirsel_core_ids::launch::GrantKind;
     use hirsel_core_net::{GrantRule, UnixDirection};
     if identity != "hirsel.ai/front@1/main/main"
         || !options.standalone
@@ -50,15 +49,13 @@ pub(super) fn front_reload_stdin(
     {
         return false;
     }
-    let granted = |kind: &str, name: Option<&str>| {
-        let kind = grant_kind(kind).unwrap();
-        launch.grant_mask & (1 << kind) != 0
-            && launch
-                .parameters
-                .iter()
-                .any(|p| p.kind == kind && name.is_none_or(|name| p.name == name))
+    let granted = |kind: GrantKind, name: Option<&str>| {
+        launch
+            .parameters
+            .iter()
+            .any(|p| p.kind() == kind && p.is_granted() && name.is_none_or(|name| p.name == name))
     };
-    granted("Stdin", Some("reload_wake")) && granted("Process", None) && granted("Net", None)
+    granted(GrantKind::Stdin, Some("reload_wake")) && granted(GrantKind::Process, None) && granted(GrantKind::Net, None)
         && launch.net_rules.iter().any(|rule| matches!(rule, GrantRule::Unix(rule)
             if rule.direction == UnixDirection::Listen && rule.endpoint() == Some(("control", "reload.sock"))))
 }
@@ -74,26 +71,24 @@ fn targets_linux(triple: &str) -> bool {
     }
 }
 
-fn designates_compiler(grant_mask: u64, parameters: &[hirsel_core_net::LaunchParameter]) -> bool {
-    let compiler_kind = grant_kind("Compiler").unwrap();
-    grant_mask & (1 << compiler_kind) != 0
-        && parameters
-            .iter()
-            .any(|requirement| requirement.kind == compiler_kind)
+fn designates_compiler(parameters: &[hirsel_core_net::LaunchParameter]) -> bool {
+    use hirsel_core_ids::launch::GrantKind;
+    parameters
+        .iter()
+        .any(|requirement| requirement.kind() == GrantKind::Compiler && requirement.is_granted())
 }
 
 /// With a `Places` or `places.Seed` parameter, which the `places` stream serves, each
 /// `Places` parameter's position and name.
 fn places(parameters: &[hirsel_core_net::LaunchParameter]) -> Option<Vec<(u64, String)>> {
-    let places = grant_kind("Places").unwrap();
-    let kinds = [places, grant_kind("Seed").unwrap()];
+    use hirsel_core_ids::launch::GrantKind;
     parameters
         .iter()
-        .any(|requirement| kinds.contains(&requirement.kind))
+        .any(|requirement| matches!(requirement.kind(), GrantKind::Places | GrantKind::Seed))
         .then(|| {
             (0u64..)
                 .zip(parameters)
-                .filter(|(_, requirement)| requirement.kind == places)
+                .filter(|(_, requirement)| requirement.kind() == GrantKind::Places)
                 .map(|(position, requirement)| (position, requirement.name.clone()))
                 .collect()
         })
@@ -120,7 +115,7 @@ pub(super) fn emit(
     if plan.replay.is_none() {
         let ceiling = crate::native_entry::resolver::from_grants(
             plan.net_rules,
-            plan.cred_grants.iter().flatten(),
+            hirsel_core_net::bound_cred_grants(plan.parameters).flatten(),
         );
         let services = Services {
             resolver: ceiling,

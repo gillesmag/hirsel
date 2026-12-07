@@ -31,16 +31,22 @@ pub(super) fn emit(
     };
     let triple = target.triple();
     let target_data = data::bytes(object, None, triple.as_bytes().to_vec(), 1)?;
-    let has_param = |name: &str| {
-        let kind = grant_kind(name).unwrap();
-        plan.parameters.iter().any(|p| p.kind == kind)
-    };
+    use hirsel_core_ids::launch::GrantKind;
+    let has_param = |kind: GrantKind| plan.parameters.iter().any(|p| p.kind() == kind);
     let mut ops_pointers = Vec::new();
     for (offset, present, symbol) in [
-        (0u32, has_param("Net"), "hirsel_embed_net_ops"),
-        (8u32, has_param("Secret"), "hirsel_embed_secret_ops"),
-        (16u32, has_param("Exec"), "hirsel_embed_exec_ops"),
-        (24u32, has_param("Compiler"), "hirsel_core_os_compiler_ops"),
+        (0u32, has_param(GrantKind::Net), "hirsel_embed_net_ops"),
+        (
+            8u32,
+            has_param(GrantKind::Secret),
+            "hirsel_embed_secret_ops",
+        ),
+        (16u32, has_param(GrantKind::Exec), "hirsel_embed_exec_ops"),
+        (
+            24u32,
+            has_param(GrantKind::Compiler),
+            "hirsel_core_os_compiler_ops",
+        ),
     ] {
         if present {
             let id = object

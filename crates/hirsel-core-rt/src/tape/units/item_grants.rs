@@ -76,17 +76,17 @@ pub(in crate::tape) struct Designation {
 
 impl Designation {
     /// Designate the word on `provider`, the receiving unit's cell.
-    #[expect(clippy::expect_used, reason = "a recorded Cred grant parses")]
     pub(in crate::tape) fn apply(&self, provider: *const Provider, registry: &mut Registry) {
         let handle = match &self.cred {
             None => self.handle,
             Some((record, imds_ttl_s)) => {
                 // A fetch carries its grant's handle, so the receiver's own
                 // grant names the receiver's ordinal.
-                let bound = Box::new(
-                    hirsel_rt_host::cred::Granted::bound(record.clone(), self.handle, *imds_ttl_s)
-                        .expect("a recorded Cred grant parses"),
-                );
+                let bound = Box::new(hirsel_rt_host::cred::Granted::bound(
+                    record.clone(),
+                    self.handle,
+                    *imds_ttl_s,
+                ));
                 let pointer = &*bound as *const hirsel_rt_host::cred::Granted as u64;
                 registry
                     .run_grants()

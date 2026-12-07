@@ -191,8 +191,8 @@ fn check_entry(
                     ok
                 }
             }
-            GrantKind::Secret => grants.secrets.iter().any(|g| g.parameter == param.name),
-            GrantKind::Cred => grants.creds.iter().any(|g| g.parameter == param.name),
+            GrantKind::Secret => grants.secrets.iter().any(|g| g.parameter() == param.name),
+            GrantKind::Cred => grants.creds.iter().any(|g| g.parameter() == param.name),
             GrantKind::Loader => {
                 let ok = loader_idx < grants.loader_pools.len();
                 loader_idx += 1;

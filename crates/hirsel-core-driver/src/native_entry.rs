@@ -11,7 +11,6 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 use hirsel_core_ir::source::SourceMap;
 use hirsel_core_layout::{Fixed, Layout, Target};
 use hirsel_cranelift::unwind::Unwind;
-use hirsel_pkg::grant::kind as grant_kind;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::os::unix::ffi::OsStrExt;
@@ -164,15 +163,9 @@ pub(crate) struct Plan<'a> {
     /// The private Linux Front service reserves its Stdin grant for HUP.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     front_reload_stdin: bool,
-    grant_mask: u64,
     net_rules: &'a [hirsel_core_net::GrantRule],
     unix_roots: &'a std::collections::BTreeMap<String, String>,
     env_patterns: Option<String>,
-    secret_grants: &'a [Option<hirsel_core_net::SecretGrant>],
-    cred_grants: &'a [Option<hirsel_core_net::CredGrant>],
-    #[serde(skip_serializing_if = "<[String]>::is_empty")]
-    loader_pools: &'a [String],
-    directories: &'a [String],
     charge_report: Option<Vec<u8>>,
     recording: bool,
     /// A coverage executable's entry maps its flags onto the raw file
@@ -292,36 +285,34 @@ pub(crate) fn launch_plan(
     parameters: &[hirsel_core_ir::normal::EntryParameter],
     options: &NativeOptions,
 ) -> std::result::Result<hirsel_core_net::LaunchPlan, NativeStop> {
+    use hirsel_core_ids::launch::GrantKind;
+    use hirsel_core_net::{LaunchBinding, LaunchParameter, MaskedGrant};
     crate::native::recipe_grants::refuse_unmatched_grants(identity, parameters, options)?;
     crate::native::recipe_grants::refuse_ungranted_foreign(parameters, options)?;
     let mut ordinals = [0u64; hirsel_pkg::grant::GRANT_NAMES.len()];
-    let mut grant_mask = options.grant_mask;
-    let clock_kind = grant_kind("Clock").unwrap();
-    let random_kind = grant_kind("Random").unwrap();
+    let mut matched_secrets = 0usize;
+    let mut matched_creds = 0usize;
     let parameters = parameters
         .iter()
         .enumerate()
         .map(|(slot, p)| {
             let kind = if p.foreign_interface().is_some() {
-                let kind = grant_kind("Foreign").unwrap();
-                grant_mask |= 1 << kind;
-                kind
+                GrantKind::Foreign
             } else {
-                hirsel_pkg::grant::kind_of_type(&p.ty).ok_or_else(|| {
-                    NativeStop::Entry(format!("unsupported provider parameter {}", p.ty))
-                })?
+                hirsel_pkg::grant::kind_of_type(&p.ty)
+                    .and_then(GrantKind::from_tag)
+                    .ok_or_else(|| {
+                        NativeStop::Entry(format!("unsupported provider parameter {}", p.ty))
+                    })?
             };
             let provider = options.entry_providers.get(slot);
-            let sim_bound = kind == clock_kind
+            let sim_bound = kind == GrantKind::Clock
                 && (provider.and_then(|p| p.as_sim_clock()).is_some()
                     || options.entry_providers.is_empty() && options.sim_providers.clock.is_some())
-                || kind == random_kind
+                || kind == GrantKind::Random
                     && (provider.is_some_and(|p| p.is_sim_random())
                         || options.entry_providers.is_empty()
                             && options.sim_providers.random.is_some());
-            if sim_bound {
-                grant_mask |= 1 << kind;
-            }
             let index = if sim_bound {
                 0
             } else {
@@ -329,57 +320,68 @@ pub(crate) fn launch_plan(
                 ordinals[kind as usize] += 1;
                 index
             };
-            Ok(hirsel_core_net::LaunchParameter {
-                kind,
+            let binding = match kind {
+                GrantKind::Dir => {
+                    LaunchBinding::Dir(options.directories.get(index as usize).cloned())
+                }
+                GrantKind::Secret => {
+                    let grant = options
+                        .secret_grants
+                        .iter()
+                        .find(|g| g.parameter() == p.name)
+                        .cloned();
+                    if grant.is_some() {
+                        matched_secrets += 1;
+                    }
+                    LaunchBinding::Secret(grant)
+                }
+                GrantKind::Cred => {
+                    let grant = options
+                        .cred_grants
+                        .iter()
+                        .find(|g| g.parameter() == p.name)
+                        .cloned();
+                    if grant.is_some() {
+                        matched_creds += 1;
+                    }
+                    LaunchBinding::Cred(grant)
+                }
+                GrantKind::Loader => {
+                    LaunchBinding::Loader(options.loader_pools.get(index as usize).cloned())
+                }
+                GrantKind::Args => LaunchBinding::Args,
+                GrantKind::Foreign => LaunchBinding::Foreign,
+                GrantKind::Exec => LaunchBinding::Exec,
+                GrantKind::Places => LaunchBinding::Places,
+                GrantKind::Seed => LaunchBinding::Seed,
+                GrantKind::TelemetrySource => LaunchBinding::TelemetrySource,
+                other => LaunchBinding::Masked {
+                    kind: MaskedGrant::from_kind(other).expect("all remaining kinds are masked"),
+                    granted: sim_bound || options.grant_mask & other.bit() != 0,
+                },
+            };
+            Ok(LaunchParameter {
                 index,
                 name: p.name.clone(),
+                binding,
             })
         })
         .collect::<std::result::Result<Vec<_>, NativeStop>>()?;
-    let secret_kind = grant_kind("Secret").unwrap();
-    let secret_grants: Vec<_> = parameters
-        .iter()
-        .filter(|p| p.kind == secret_kind)
-        .map(|p| {
-            options
-                .secret_grants
-                .iter()
-                .find(|g| g.parameter == p.name)
-                .cloned()
-        })
-        .collect();
-    if secret_grants.iter().flatten().count() != options.secret_grants.len() {
+    if matched_secrets != options.secret_grants.len() {
         return Err(NativeStop::Entry(
             "Secret grants must name distinct Secret parameters".into(),
         ));
     }
-    let cred_kind = grant_kind("Cred").unwrap();
-    let cred_grants: Vec<_> = parameters
-        .iter()
-        .filter(|p| p.kind == cred_kind)
-        .map(|p| {
-            options
-                .cred_grants
-                .iter()
-                .find(|g| g.parameter == p.name)
-                .cloned()
-        })
-        .collect();
-    if cred_grants.iter().flatten().count() != options.cred_grants.len() {
+    if matched_creds != options.cred_grants.len() {
         return Err(NativeStop::Entry(
             "Cred grants must name distinct Cred parameters".into(),
         ));
     }
     Ok(hirsel_core_net::LaunchPlan {
         parameters,
-        directories: options.directories.clone(),
-        grant_mask,
         net_rules: options.net_rules.clone(),
         unix_roots: options.unix_roots.clone(),
         env_patterns: options.env_patterns.clone(),
-        secret_grants,
-        cred_grants,
-        loader_pools: options.loader_pools.clone(),
         root_limit: options.root_limit,
         place_allowance: options.place_allowance,
         target: options.target.clone(),
@@ -480,17 +482,12 @@ impl<'a> Plan<'a> {
             root_limit: launch.root_limit,
             stack_reserve: options.stack_reserve,
             workers: options.workers,
-            grant_mask: launch.grant_mask,
             net_rules: &launch.net_rules,
             unix_roots: &launch.unix_roots,
             env_patterns: launch
                 .env_patterns
                 .as_ref()
                 .map(hirsel_core_net::EnvPatterns::text),
-            secret_grants: &launch.secret_grants,
-            cred_grants: &launch.cred_grants,
-            loader_pools: &launch.loader_pools,
-            directories: &launch.directories,
             recording: options.recording,
             coverage: options.coverage.is_some(),
             law_timing: options.law_timing,
@@ -770,9 +767,14 @@ impl Plan<'_> {
     /// The digest of the entry's lowered signature: its result's layout, where an
     /// `Exit` status sits in it, and its provider parameters.
     pub(crate) fn signature(&self) -> std::io::Result<hirsel_core_ids::ContentHash> {
+        let parameters: Vec<_> = self
+            .parameters
+            .iter()
+            .map(|p| (p.kind() as u8, p.index, p.name.as_str()))
+            .collect();
         crate::native::key(
             "hirsel.mod-entry-signature.v1",
-            &(self.layout, self.exit_offset, &self.parameters),
+            &(self.layout, self.exit_offset, parameters),
         )
     }
 

@@ -67,7 +67,7 @@ fn fleet_ticket_keys_and_psks_stay_off_tape() {
                 } else {
                     Secret::new(
                         Origin::root(Made::Granted(i as u64)),
-                        SecretPolicy::parse(&grant.policy).unwrap(),
+                        grant.policy().clone(),
                         None,
                         None,
                     )

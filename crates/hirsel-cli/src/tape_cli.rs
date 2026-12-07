@@ -188,7 +188,8 @@ fn write_text(writer: &mut impl Write, record: Record) -> io::Result<()> {
                 writeln!(
                     writer,
                     "grant `{}` [secret] for {}",
-                    grant.parameter, grant.policy
+                    grant.parameter(),
+                    grant.policy()
                 )?;
             }
         }

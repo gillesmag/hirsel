@@ -50,14 +50,14 @@ fn collect_host_config_sealed(host: &Host, out: &mut BTreeMap<String, BTreeSet<S
         .and_then(|telemetry| telemetry.credential.as_deref())
         && let Some(SecretSource::Sealed(name)) = SecretSource::parse(cred)
     {
-        out.entry(name.to_owned())
+        out.entry(name)
             .or_default()
             .insert("host.telemetry".to_owned());
     }
     if let Some(bucket) = &host.bucket
         && let Some(SecretSource::Sealed(name)) = SecretSource::parse(&bucket.cred)
     {
-        out.entry(name.to_owned())
+        out.entry(name)
             .or_default()
             .insert("host.bucket".to_owned());
     }

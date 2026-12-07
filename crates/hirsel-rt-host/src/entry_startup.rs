@@ -556,7 +556,8 @@ pub(crate) unsafe fn open_slots(
             match hirsel_core_net::SecretSource::parse(source.ok()?)? {
                 hirsel_core_net::SecretSource::File(path)
                 | hirsel_core_net::SecretSource::Dotenv { path, .. } => {
-                    directory_grant::secret_source_chain(Path::new(path)).map(|chain| (path, chain))
+                    directory_grant::secret_source_chain(Path::new(&path))
+                        .map(|chain| (path, chain))
                 }
                 hirsel_core_net::SecretSource::Env(_)
                 | hirsel_core_net::SecretSource::Sealed(_) => None,
@@ -572,7 +573,7 @@ pub(crate) unsafe fn open_slots(
             Ok(None) => Ok(()),
             Ok(Some(secret)) => Err(StartupError::DirSecretOverlap(
                 path.display().to_string(),
-                secret_paths[secret].to_owned(),
+                secret_paths[secret].clone(),
             )),
             Err(error) => Err(directory_error(path, error)),
         }

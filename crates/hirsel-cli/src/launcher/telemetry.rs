@@ -186,16 +186,14 @@ impl Plan {
                 let spec = format!("Secret:key={source} to {host}");
                 let grant = hirsel_core_net::SecretGrant::parse(&spec)
                     .map_err(|error| error.to_string())?;
-                if let Some(hirsel_core_net::SecretSource::Sealed(name)) =
-                    hirsel_core_net::SecretSource::parse(source)
-                {
+                if let hirsel_core_net::SecretSource::Sealed(name) = grant.source() {
                     if crate::sealed_store::is_host_reserved(name) {
                         return Err(format!(
                             "host.telemetry.credential cannot use host-reserved sealed secret `{name}`"
                         )
                         .into());
                     }
-                    sealed = Some(super::sealed::Entry::secret(0, name, grant.policy));
+                    sealed = Some(super::sealed::Entry::secret(0, name, grant.policy().text()));
                 }
                 grants.push(spec);
                 "main_keyed"

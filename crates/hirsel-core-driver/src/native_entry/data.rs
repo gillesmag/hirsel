@@ -148,16 +148,17 @@ pub(super) fn write(
 ) -> Result<Tables> {
     let mut requirements = Vec::new();
     for p in plan.parameters {
-        requirements.extend_from_slice(&u64::from(p.kind).to_le_bytes());
+        requirements.extend_from_slice(&u64::from(p.kind() as u8).to_le_bytes());
         requirements.extend_from_slice(&p.index.to_le_bytes());
     }
     let parameters = bytes(object, None, requirements, 8)?;
-    let loaders = if plan.loader_pools.is_empty() || plan.replay.is_some() {
+    let loader_pools: Vec<&str> = hirsel_core_net::bound_loader_pools(plan.parameters).collect();
+    let loaders = if loader_pools.is_empty() || plan.replay.is_some() {
         None
     } else {
-        let names = views(object, plan.loader_pools.iter().map(String::as_str))?;
+        let names = views(object, loader_pools.iter().copied())?;
         let mut table = vec![0; 24];
-        table[8..16].copy_from_slice(&(plan.loader_pools.len() as u64).to_le_bytes());
+        table[8..16].copy_from_slice(&(loader_pools.len() as u64).to_le_bytes());
         let mut table = description(table, 8);
         let names = object.declare_data_in_data(names, &mut table);
         table.write_data_addr(0, names, 0);
@@ -174,7 +175,7 @@ pub(super) fn write(
         Some(id)
     };
     let names = views(object, plan.parameters.iter().map(|p| p.name.as_str()))?;
-    let directories = views(object, plan.directories.iter().map(String::as_str))?;
+    let directories = views(object, hirsel_core_net::bound_directories(plan.parameters))?;
     use hirsel_core_net::RuleView;
     let mut rules = Vec::new();
     let mut pointers = Vec::new();
@@ -202,21 +203,45 @@ pub(super) fn write(
         rules.extend(row);
     }
     let net_rules = define(object, None, rules, 8, &pointers)?;
+    let secret_rows: Vec<[String; 3]> = hirsel_core_net::bound_secret_grants(plan.parameters)
+        .map(|grant| {
+            grant.map_or_else(
+                || [String::new(), String::new(), String::new()],
+                |g| {
+                    [
+                        g.parameter().to_owned(),
+                        g.source().text(),
+                        g.policy().text(),
+                    ]
+                },
+            )
+        })
+        .collect();
     let secret_grants = views(
         object,
-        plan.secret_grants.iter().flat_map(|grant| {
-            grant.as_ref().map_or([""; 3], |g| {
-                [g.parameter.as_str(), g.source.as_str(), g.policy.as_str()]
-            })
-        }),
+        secret_rows
+            .iter()
+            .flat_map(|row| row.iter().map(String::as_str)),
     )?;
+    let cred_rows: Vec<[String; 3]> = hirsel_core_net::bound_cred_grants(plan.parameters)
+        .map(|grant| {
+            grant.map_or_else(
+                || [String::new(), String::new(), String::new()],
+                |g| {
+                    [
+                        g.parameter().to_owned(),
+                        g.source().text(),
+                        g.policy().text(),
+                    ]
+                },
+            )
+        })
+        .collect();
     let cred_grants = views(
         object,
-        plan.cred_grants.iter().flat_map(|grant| {
-            grant.as_ref().map_or([""; 3], |g| {
-                [g.parameter.as_str(), g.source.as_str(), g.policy.as_str()]
-            })
-        }),
+        cred_rows
+            .iter()
+            .flat_map(|row| row.iter().map(String::as_str)),
     )?;
     let env_patterns = bytes(
         object,

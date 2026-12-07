@@ -15,7 +15,7 @@ pub(crate) fn from_grants<'a>(
         }
     }
     for grant in credentials {
-        ceiling.credential(&grant.source);
+        ceiling.credential(&grant.source().text());
     }
     ceiling
 }

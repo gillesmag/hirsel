@@ -6,36 +6,240 @@
 //! the same value.
 
 use crate::{CredGrant, EnvPatterns, GrantRule, RuleView, SecretGrant};
+use hirsel_core_ids::launch::GrantKind;
 use std::collections::BTreeMap;
 
-/// One entry parameter: its grant kind and its ordinal among that kind.
+/// The capability kinds granted by a boolean presence bit in `OsConfig.grant_mask`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, serde::Serialize)]
+pub enum MaskedGrant {
+    Net,
+    Clock,
+    Random,
+    Stdout,
+    Stderr,
+    Stdin,
+    Env,
+    Process,
+    Tasks,
+    Compiler,
+    Telemetry,
+}
+
+impl MaskedGrant {
+    pub const fn from_kind(kind: GrantKind) -> Option<Self> {
+        match kind {
+            GrantKind::Net => Some(Self::Net),
+            GrantKind::Clock => Some(Self::Clock),
+            GrantKind::Random => Some(Self::Random),
+            GrantKind::Stdout => Some(Self::Stdout),
+            GrantKind::Stderr => Some(Self::Stderr),
+            GrantKind::Stdin => Some(Self::Stdin),
+            GrantKind::Env => Some(Self::Env),
+            GrantKind::Process => Some(Self::Process),
+            GrantKind::Tasks => Some(Self::Tasks),
+            GrantKind::Compiler => Some(Self::Compiler),
+            GrantKind::Telemetry => Some(Self::Telemetry),
+            GrantKind::Dir
+            | GrantKind::Args
+            | GrantKind::Secret
+            | GrantKind::Foreign
+            | GrantKind::Exec
+            | GrantKind::Cred
+            | GrantKind::Loader
+            | GrantKind::Places
+            | GrantKind::Seed
+            | GrantKind::TelemetrySource => None,
+        }
+    }
+
+    pub const fn kind(self) -> GrantKind {
+        match self {
+            Self::Net => GrantKind::Net,
+            Self::Clock => GrantKind::Clock,
+            Self::Random => GrantKind::Random,
+            Self::Stdout => GrantKind::Stdout,
+            Self::Stderr => GrantKind::Stderr,
+            Self::Stdin => GrantKind::Stdin,
+            Self::Env => GrantKind::Env,
+            Self::Process => GrantKind::Process,
+            Self::Tasks => GrantKind::Tasks,
+            Self::Compiler => GrantKind::Compiler,
+            Self::Telemetry => GrantKind::Telemetry,
+        }
+    }
+}
+
+/// One entry parameter's capability kind and resolved grant binding.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub enum LaunchBinding {
+    /// A `Dir` parameter: its resolved directory slot, or `None` when unbound.
+    Dir(Option<String>),
+    /// A `Secret` parameter: its resolved grant, or `None` when unbound.
+    Secret(Option<SecretGrant>),
+    /// A `Cred` parameter: its resolved grant, or `None` when unbound.
+    Cred(Option<CredGrant>),
+    /// A `Loader` parameter: its resolved pool designation, or `None` when unbound.
+    Loader(Option<String>),
+    /// One of the 11 mask-granted capability kinds, with whether the launch grants it.
+    Masked { kind: MaskedGrant, granted: bool },
+    /// `Args` is always supplied by the host.
+    Args,
+    /// A `Foreign[I]` parameter (verified granted before constructing a launch plan).
+    Foreign,
+    /// An `Exec` parameter (whose executable bindings travel on the link plan).
+    Exec,
+    /// A `Places` parameter served by the launcher's `places` stream.
+    Places,
+    /// A `places.Seed` parameter served by the launcher's `places` stream.
+    Seed,
+    /// `TelemetrySource`, supplied by the host to the Telemetry Unit.
+    TelemetrySource,
+}
+
+impl LaunchBinding {
+    pub const fn kind(&self) -> GrantKind {
+        match self {
+            Self::Dir(_) => GrantKind::Dir,
+            Self::Secret(_) => GrantKind::Secret,
+            Self::Cred(_) => GrantKind::Cred,
+            Self::Loader(_) => GrantKind::Loader,
+            Self::Masked { kind, .. } => kind.kind(),
+            Self::Args => GrantKind::Args,
+            Self::Foreign => GrantKind::Foreign,
+            Self::Exec => GrantKind::Exec,
+            Self::Places => GrantKind::Places,
+            Self::Seed => GrantKind::Seed,
+            Self::TelemetrySource => GrantKind::TelemetrySource,
+        }
+    }
+
+    pub const fn is_granted(&self) -> bool {
+        match self {
+            Self::Dir(slot) => slot.is_some(),
+            Self::Secret(grant) => grant.is_some(),
+            Self::Cred(grant) => grant.is_some(),
+            Self::Loader(pool) => pool.is_some(),
+            Self::Masked { granted, .. } => *granted,
+            Self::Args
+            | Self::Foreign
+            | Self::Exec
+            | Self::Places
+            | Self::Seed
+            | Self::TelemetrySource => true,
+        }
+    }
+}
+
+/// One entry parameter: its ordinal among its kind, its name, and its typed binding.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct LaunchParameter {
-    pub kind: u8,
     pub index: u64,
     pub name: String,
+    pub binding: LaunchBinding,
+}
+
+impl LaunchParameter {
+    pub const fn kind(&self) -> GrantKind {
+        self.binding.kind()
+    }
+
+    pub const fn is_granted(&self) -> bool {
+        self.binding.is_granted()
+    }
+}
+
+/// Derive the runtime `OsConfig.grant_mask` word from a slice of bound parameters.
+pub fn derived_grant_mask(parameters: &[LaunchParameter]) -> u64 {
+    parameters
+        .iter()
+        .fold(0u64, |mask, param| match param.binding {
+            LaunchBinding::Masked {
+                kind,
+                granted: true,
+            } => mask | kind.kind().bit(),
+            LaunchBinding::Foreign => mask | GrantKind::Foreign.bit(),
+            _ => mask,
+        })
+}
+
+/// Bound directory slots across `parameters`, in parameter order.
+pub fn bound_directories(parameters: &[LaunchParameter]) -> impl Iterator<Item = &str> {
+    parameters.iter().filter_map(|param| match &param.binding {
+        LaunchBinding::Dir(Some(slot)) => Some(slot.as_str()),
+        _ => None,
+    })
+}
+
+/// Secret grant rows across `parameters`, in Secret parameter order (`None` = unbound).
+pub fn bound_secret_grants(
+    parameters: &[LaunchParameter],
+) -> impl Iterator<Item = Option<&SecretGrant>> {
+    parameters.iter().filter_map(|param| match &param.binding {
+        LaunchBinding::Secret(grant) => Some(grant.as_ref()),
+        _ => None,
+    })
+}
+
+/// Cred grant rows across `parameters`, in Cred parameter order (`None` = unbound).
+pub fn bound_cred_grants(
+    parameters: &[LaunchParameter],
+) -> impl Iterator<Item = Option<&CredGrant>> {
+    parameters.iter().filter_map(|param| match &param.binding {
+        LaunchBinding::Cred(grant) => Some(grant.as_ref()),
+        _ => None,
+    })
+}
+
+/// Bound loader pool names across `parameters`, in Loader parameter order.
+pub fn bound_loader_pools(parameters: &[LaunchParameter]) -> impl Iterator<Item = &str> {
+    parameters.iter().filter_map(|param| match &param.binding {
+        LaunchBinding::Loader(Some(pool)) => Some(pool.as_str()),
+        _ => None,
+    })
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LaunchPlan {
-    /// The entry's parameters in declaration order.
+    /// The entry's parameters in declaration order, each carrying its resolved binding.
     pub parameters: Vec<LaunchParameter>,
-    /// One designation per Dir parameter, in Dir order.
-    pub directories: Vec<String>,
-    /// Bit k grants kind k. A Dir is granted by its designation and Args always exists.
-    pub grant_mask: u64,
     pub net_rules: Vec<GrantRule>,
     pub unix_roots: BTreeMap<String, String>,
     pub env_patterns: Option<EnvPatterns>,
-    /// One row per Secret parameter, in Secret order. `None` is an unbound parameter.
-    pub secret_grants: Vec<Option<SecretGrant>>,
-    /// One row per Cred parameter, in Cred order. `None` is an unbound parameter.
-    pub cred_grants: Vec<Option<CredGrant>>,
-    /// One pool designation per Loader parameter, in Loader order.
-    pub loader_pools: Vec<String>,
     pub root_limit: u64,
     pub place_allowance: Option<u64>,
     pub target: String,
+}
+
+impl LaunchPlan {
+    /// Derive the runtime `OsConfig.grant_mask` bitmask from the bound parameters.
+    pub fn grant_mask(&self) -> u64 {
+        derived_grant_mask(&self.parameters)
+    }
+
+    /// Whether the entry declares a parameter of `kind`.
+    pub fn has_kind(&self, kind: GrantKind) -> bool {
+        self.parameters.iter().any(|p| p.kind() == kind)
+    }
+
+    /// Bound directory slots in Dir parameter order.
+    pub fn directories(&self) -> impl Iterator<Item = &str> {
+        bound_directories(&self.parameters)
+    }
+
+    /// Secret grant rows in Secret parameter order (`None` = unbound).
+    pub fn secret_grants(&self) -> impl Iterator<Item = Option<&SecretGrant>> {
+        bound_secret_grants(&self.parameters)
+    }
+
+    /// Cred grant rows in Cred parameter order (`None` = unbound).
+    pub fn cred_grants(&self) -> impl Iterator<Item = Option<&CredGrant>> {
+        bound_cred_grants(&self.parameters)
+    }
+
+    /// Bound loader pool names in Loader parameter order.
+    pub fn loader_pools(&self) -> impl Iterator<Item = &str> {
+        bound_loader_pools(&self.parameters)
+    }
 }
 
 /// A Net grant's launch rows: Unix roots first, then the rules in order. Each

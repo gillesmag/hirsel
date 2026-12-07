@@ -2,26 +2,40 @@
 //! over hand-written launch plans.
 use super::{ServingExecutor, serving_executor};
 use hirsel_core_ids::launch::GrantKind;
-use hirsel_core_net::{LaunchParameter, LaunchPlan};
+use hirsel_core_net::{LaunchBinding, LaunchParameter, LaunchPlan, MaskedGrant};
+
+fn binding(kind: GrantKind, granted: bool) -> LaunchBinding {
+    match kind {
+        GrantKind::Dir => LaunchBinding::Dir(granted.then(|| ".".to_owned())),
+        GrantKind::Secret => LaunchBinding::Secret(None),
+        GrantKind::Cred => LaunchBinding::Cred(None),
+        GrantKind::Loader => LaunchBinding::Loader(granted.then(|| "pool".to_owned())),
+        GrantKind::Args => LaunchBinding::Args,
+        GrantKind::Foreign => LaunchBinding::Foreign,
+        GrantKind::Exec => LaunchBinding::Exec,
+        GrantKind::Places => LaunchBinding::Places,
+        GrantKind::Seed => LaunchBinding::Seed,
+        GrantKind::TelemetrySource => LaunchBinding::TelemetrySource,
+        other => LaunchBinding::Masked {
+            kind: MaskedGrant::from_kind(other).expect("remaining kinds are masked"),
+            granted,
+        },
+    }
+}
 
 fn plan(kinds: &[GrantKind], granted: &[GrantKind]) -> LaunchPlan {
     LaunchPlan {
         parameters: kinds
             .iter()
             .map(|&kind| LaunchParameter {
-                kind: kind as u8,
                 index: 0,
                 name: String::new(),
+                binding: binding(kind, granted.contains(&kind)),
             })
             .collect(),
-        directories: Vec::new(),
-        grant_mask: granted.iter().fold(0, |mask, &kind| mask | 1 << kind as u8),
         net_rules: Vec::new(),
         unix_roots: Default::default(),
         env_patterns: None,
-        secret_grants: Vec::new(),
-        cred_grants: Vec::new(),
-        loader_pools: Vec::new(),
         root_limit: 0,
         place_allowance: None,
         target: String::new(),
@@ -29,8 +43,8 @@ fn plan(kinds: &[GrantKind], granted: &[GrantKind]) -> LaunchPlan {
 }
 
 /// A Place holding only grants one Execution can be given shares a pack host.
-/// Each kind the launcher keeps to one process, bound as a parameter or
-/// granted alone, takes the Place out of the pool; so does a Program.
+/// Each kind the launcher keeps to one process, bound or unbound, takes the
+/// Place out of the pool; so does a Program.
 #[test]
 fn process_only_grants_select_a_dedicated_process() {
     use GrantKind::*;
@@ -48,12 +62,12 @@ fn process_only_grants_select_a_dedicated_process() {
         assert_eq!(
             serving_executor(true, &plan(&bound, &shared)),
             ServingExecutor::Dedicated,
-            "{kind:?} parameter"
+            "{kind:?} unbound parameter"
         );
         assert_eq!(
-            serving_executor(true, &plan(&shared, &bound)),
+            serving_executor(true, &plan(&bound, &bound)),
             ServingExecutor::Dedicated,
-            "{kind:?} grant"
+            "{kind:?} granted parameter"
         );
     }
 }

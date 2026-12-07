@@ -109,8 +109,13 @@ pub(super) fn emit(
     let directories = f.address(data.directories);
     let requirements = f.address(data.parameters);
     let limit = f.constant(plan.root_limit);
-    let mask = f.constant(plan.grant_mask);
-    let directories_len = f.constant(plan.directories.len() as u64);
+    let grant_mask = hirsel_core_net::derived_grant_mask(plan.parameters);
+    let mask = f.constant(grant_mask);
+    let directories_count = hirsel_core_net::bound_directories(plan.parameters).count();
+    let directories_len = f.constant(directories_count as u64);
+    let secret_grants_count = hirsel_core_net::bound_secret_grants(plan.parameters).count();
+    let cred_grants_count = hirsel_core_net::bound_cred_grants(plan.parameters).count();
+    let has_cred_grant = hirsel_core_net::bound_cred_grants(plan.parameters).any(|g| g.is_some());
     let parameters_len = f.constant(plan.parameters.len() as u64);
     let streams = f.constant((2u64 << 32) | 1);
     let net_rules = f.address(data.net_rules);
@@ -131,49 +136,40 @@ pub(super) fn emit(
             .map_err(error)?;
         Ok(f.address(operations))
     };
+    use hirsel_core_ids::launch::GrantKind;
     // A managed Place or recording can receive the launcher's scratch directory.
     let directory_ops = table(
-        !plan.directories.is_empty() || plan.place || plan.recording,
+        directories_count > 0 || plan.place || plan.recording,
         "hirsel_core_os_directory_ops",
     )?;
-    let process_kind = grant_kind("Process").unwrap();
     let process_ops = table(
-        plan.replay.is_none()
-            && plan.grant_mask & (1 << process_kind) != 0
-            && plan.parameters.iter().any(|r| r.kind == process_kind),
+        plan.replay.is_none() && grant_mask & GrantKind::Process.bit() != 0,
         "hirsel_core_os_process_ops",
     )?;
     // A seat's Net and resolver arrive on private launcher descriptors.
-    let net_kind = grant_kind("Net").unwrap();
     let socket_activation = table(
-        plan.replay.is_none() && (plan.grant_mask & (1 << net_kind) != 0 || uses.reads_seat),
+        plan.replay.is_none() && (grant_mask & GrantKind::Net.bit() != 0 || uses.reads_seat),
         "hirsel_core_os_socket_activation",
     )?;
     let secret_ops = table(
-        plan.replay.is_none() && !plan.secret_grants.is_empty(),
+        plan.replay.is_none() && secret_grants_count > 0,
         "hirsel_core_os_secret_ops",
     )?;
-    let cred_ops = table(
-        plan.cred_grants.iter().any(Option::is_some),
-        "hirsel_core_os_cred_ops",
-    )?;
+    let cred_ops = table(has_cred_grant, "hirsel_core_os_cred_ops")?;
     let env_ops = table(
-        plan.replay.is_none() && plan.grant_mask & (1 << grant_kind("Env").unwrap()) != 0,
+        plan.replay.is_none() && grant_mask & GrantKind::Env.bit() != 0,
         "hirsel_core_os_env_ops",
     )?;
     let exec_ops = table(!plan.exec.is_empty(), "hirsel_core_os_exec_ops")?;
     let compiler_ops = table(plan.designates_compiler(), "hirsel_core_os_compiler_ops")?;
     let stdin_secret_ops = table(
-        plan.replay.is_none()
-            && uses.reads_secret
-            && plan.grant_mask & (1 << grant_kind("Stdin").unwrap()) != 0,
+        plan.replay.is_none() && uses.reads_secret && grant_mask & GrantKind::Stdin.bit() != 0,
         "hirsel_core_os_stdin_secret_ops",
     )?;
-    let places_kinds = [grant_kind("Places").unwrap(), grant_kind("Seed").unwrap()];
     let places_ops = table(
         plan.parameters
             .iter()
-            .any(|r| places_kinds.contains(&r.kind)),
+            .any(|r| matches!(r.kind(), GrantKind::Places | GrantKind::Seed)),
         "hirsel_core_os_places_ops",
     )?;
     let place_ops = table(plan.place, "hirsel_core_os_place_ops")?;
@@ -216,7 +212,7 @@ pub(super) fn emit(
         (abi::OS_CONFIG_SECRET_GRANTS, f.address(data.secret_grants)),
         (
             abi::OS_CONFIG_SECRET_GRANTS_LEN,
-            f.constant(plan.secret_grants.len() as u64),
+            f.constant(secret_grants_count as u64),
         ),
         (abi::OS_CONFIG_SECRET_OPS, secret_ops),
         (abi::OS_CONFIG_CRED_OPS, cred_ops),
@@ -225,7 +221,7 @@ pub(super) fn emit(
         (abi::OS_CONFIG_CRED_GRANTS, f.address(data.cred_grants)),
         (
             abi::OS_CONFIG_CRED_GRANTS_LEN,
-            f.constant(plan.cred_grants.len() as u64),
+            f.constant(cred_grants_count as u64),
         ),
         (abi::OS_CONFIG_ENV_PATTERNS, f.address(data.env_patterns)),
         (

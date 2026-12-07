@@ -36,19 +36,19 @@ fn test_runs_resolve_relative_secret_file_grants_against_manifest_dir() {
 
     let parsed = TestRuns::from_config(&config, &manifest).expect("test runs decode");
     assert_eq!(
-        parsed.package.grants.secrets[0].source,
+        parsed.package.grants.secrets[0].source().text(),
         "file:/tmp/certs-pkg/fixtures/pkg.key"
     );
     assert_eq!(
-        parsed.package.grants.secrets[1].source,
+        parsed.package.grants.secrets[1].source().text(),
         "file:/etc/certs/abs.key"
     );
     let run = &parsed.named[&DefPath::from_full("local/pkg@1/laws/override_secret").unwrap()];
     assert_eq!(
-        run.grants.secrets[0].source,
+        run.grants.secrets[0].source().text(),
         "file:/tmp/certs-pkg/fixtures/run.key"
     );
-    assert_eq!(run.grants.secrets[1].source, "env:RUN_KEY");
+    assert_eq!(run.grants.secrets[1].source().text(), "env:RUN_KEY");
 }
 
 #[test]

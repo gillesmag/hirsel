@@ -98,11 +98,12 @@ impl Hub<'_> {
         let (plan, executor) = release
             .serving_plan(&options)
             .map_err(|why| Failure::Denied(crate::toolchain::diagnostic(&why)))?;
-        check_grants(&self.requested, bindings, &plan.directories)?;
+        let directories: Vec<String> = plan.directories().map(str::to_owned).collect();
+        check_grants(&self.requested, bindings, &directories)?;
         if let Some(param) = plan
             .parameters
             .iter()
-            .find(|p| p.kind == GrantKind::Places as u8)
+            .find(|p| p.kind() == GrantKind::Places)
         {
             return Err(Failure::Denied(format!(
                 "the template declares Places parameter `{}`",

@@ -92,19 +92,15 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
                         secret.origin = Origin::root(Made::Granted(ordinal));
                         secret
                     } else {
-                        let policy = &startup
+                        let policy = startup
                             .grants
                             .secret_grants
                             .iter()
-                            .find(|saved| saved.parameter == grant.parameter)
+                            .find(|saved| saved.parameter() == grant.parameter())
                             .unwrap()
-                            .policy;
-                        Secret::new(
-                            Origin::root(Made::Granted(ordinal)),
-                            SecretPolicy::parse(policy).unwrap(),
-                            None,
-                            None,
-                        )
+                            .policy()
+                            .clone();
+                        Secret::new(Origin::root(Made::Granted(ordinal)), policy, None, None)
                     };
                     (*host_file::files(context))
                         .registry
@@ -336,8 +332,7 @@ fn no_key_in_recording() {
                     master.origin = origin;
                     master
                 } else {
-                    let policy =
-                        SecretPolicy::parse(&startup.grants.secret_grants[0].policy).unwrap();
+                    let policy = startup.grants.secret_grants[0].policy().clone();
                     Secret::new(origin, policy, None, None)
                 };
                 let master = (*host_file::files(context))

@@ -178,13 +178,13 @@ pub fn decode(values: impl IntoIterator<Item = G>) -> Result<Grants, String> {
                     cfg::Binding::File(v) => format!("file:{v}"),
                     cfg::Binding::Sealed(v) => format!("sealed:{v}"),
                 };
-                if out.secrets.iter().any(|g| g.parameter == parameter) {
+                if out.secrets.iter().any(|g| g.parameter() == parameter) {
                     return Err("a Secret parameter can be granted only once".into());
                 }
                 let policy = net::SecretPolicy::parse(&policy).ok_or(net::SecretGrant::SYNTAX)?;
                 out.secrets.push(
-                    net::SecretGrant::new(&parameter, &source, &policy.text())
-                        .ok_or(net::SecretGrant::SYNTAX)?,
+                    net::SecretGrant::with_policy(&parameter, &source, policy)
+                        .map_err(|_| net::SecretGrant::SYNTAX)?,
                 );
             }
             G::Cred {
@@ -192,12 +192,12 @@ pub fn decode(values: impl IntoIterator<Item = G>) -> Result<Grants, String> {
                 source,
                 policy,
             } => {
-                if out.creds.iter().any(|g| g.parameter == parameter) {
+                if out.creds.iter().any(|g| g.parameter() == parameter) {
                     return Err("a Cred parameter can be granted only once".into());
                 }
                 let policy = net::SecretPolicy::parse(&policy).ok_or(net::CredGrant::SYNTAX)?;
                 out.creds
-                    .push(net::CredGrant::new(&parameter, &source, &policy.text())?);
+                    .push(net::CredGrant::with_policy(&parameter, &source, policy)?);
             }
             G::Foreign(name) => {
                 hirsel_core_ids::DefPath::from_full(&name)

@@ -52,23 +52,20 @@ pub(super) fn resolve_sealed_creds(
                 "sealed_creds names {name:?}, which is not a Cred parameter of {test}"
             )));
         };
-        let Some(grant) = options.cred_grants.iter().find(|g| g.parameter == *name) else {
+        let Some(grant) = options.cred_grants.iter().find(|g| g.parameter() == name) else {
             return Err(hirsel_core_driver::NativeStop::Entry(format!(
                 "sealed_creds names {name:?}, which has no Cred grant on {test}"
             )));
         };
-        if !matches!(
-            hirsel_core_net::CredSource::parse(&grant.source),
-            Ok(hirsel_core_net::CredSource::Sealed(_))
-        ) {
+        if !matches!(grant.source(), hirsel_core_net::CredSource::Sealed(_)) {
             return Err(hirsel_core_driver::NativeStop::Entry(format!(
                 "sealed_creds names {name:?}, whose Cred grant is not sealed: {:?}",
-                grant.source
+                grant.source().text()
             )));
         }
         resolved.push(SealedCred {
             index: index as u32,
-            policy: grant.policy.clone(),
+            policy: grant.policy().text(),
             path: path.clone(),
         });
     }

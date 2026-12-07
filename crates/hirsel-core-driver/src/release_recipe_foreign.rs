@@ -475,16 +475,16 @@ fn bindings(
             GrantKind::Secret => options
                 .secret_grants
                 .iter()
-                .find(|grant| grant.parameter == param.name)
+                .find(|grant| grant.parameter() == param.name)
                 .map_or_else(Vec::new, |grant| {
-                    vec![grant.source.clone(), grant.policy.clone()]
+                    vec![grant.source().text(), grant.policy().text()]
                 }),
             GrantKind::Cred => options
                 .cred_grants
                 .iter()
-                .find(|grant| grant.parameter == param.name)
+                .find(|grant| grant.parameter() == param.name)
                 .map_or_else(Vec::new, |grant| {
-                    vec![grant.source.clone(), grant.policy.clone()]
+                    vec![grant.source().text(), grant.policy().text()]
                 }),
             // The host supplies both to every entry that may declare them.
             GrantKind::Args | GrantKind::TelemetrySource => vec![grant_name(kind).to_owned()],
