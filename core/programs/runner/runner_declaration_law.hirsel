@@ -67,6 +67,15 @@ fn test_declaration_open(
         if name != "other" {
             return Error("ordinary open reported the wrong missing table")
         }
+        let PlaceRefused(
+            take message,
+        ) = place_open_refusal(Open(Store(Missing(clone(name))))) else {
+            return Error("the host did not report the missing table")
+        }
+        if message
+            != "the store has no collection named other. Use store.former in schema for a removed table, or run hirsel dev --fresh to start with an empty store." {
+            return Error(take message)
+        }
     } else {
         return Error("ordinary open changed the catalog or accepted a missing declaration")
     }

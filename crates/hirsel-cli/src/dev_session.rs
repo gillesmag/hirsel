@@ -340,7 +340,15 @@ impl Session {
             Some("Ended") => {
                 let sub = number(&values[0])?;
                 self.tracker.on_ended(sub, &values[1]);
-                self.subs.remove(&sub);
+                if self.subs.remove(&sub).is_some()
+                    && values[1]["tag"] == "Failed"
+                    && values[1]["value"]["tag"] == "Raised"
+                    && values[1]["value"]["value"] == 5
+                {
+                    eprintln!(
+                        "hirsel dev: warning: subscription {sub} ended with Raised(5). If this is a query, declare a slot with runner.slot for each runner.cover name and bind it to the covered collection."
+                    );
+                }
                 self.room_states.remove(&sub);
                 self.owed_room_states.remove(&sub);
             }

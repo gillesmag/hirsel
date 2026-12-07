@@ -597,10 +597,11 @@ pub(super) fn finish(
                 output.files,
                 output.checked_definitions
             );
-            if let Some(placement) = output
-                .native
-                .as_ref()
-                .and_then(|build| build.placement.as_ref())
+            if !dev::compiler::in_worker()
+                && let Some(placement) = output
+                    .native
+                    .as_ref()
+                    .and_then(|build| build.placement.as_ref())
             {
                 print!("{placement}");
             }

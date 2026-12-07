@@ -880,6 +880,7 @@ fn package_dev_takes_grants_from_program() {
     let mut dev = fixture.dev("program", &[]);
     dev.wait_for(PUBLIC);
     let stdout = fs::read_to_string(&dev.output).unwrap();
+    assert!(!stdout.contains("pure: blocked by"), "{stdout}");
     let address = stdout
         .lines()
         .find_map(|line| line.strip_prefix(PUBLIC))

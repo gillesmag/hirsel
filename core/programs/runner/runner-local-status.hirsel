@@ -126,7 +126,15 @@ fn place_open_refusal(problem: StartError) -> HostReply {
         Full(_) => PlaceRefused("Full"),
         Open(Store(Full(_))) => PlaceRefused("Full"),
         Open(Store(Missing(name))) => {
-            PlaceRefused(clone(name))
+            PlaceRefused(
+                "the store has no collection named \(name). Use store.former in schema for a removed table, or run hirsel dev --fresh to start with an empty store.",
+            )
+        },
+        Open(Store(Undeclared(name))) => {
+            let mut line = string.from("")
+            push_undeclared_schema(mut line, name)
+            string.push(mut line, " Run hirsel dev --fresh to start with an empty store.")
+            PlaceRefused(take line)
         },
         Open(Store(Schema(_))) => PlaceRefused("Schema"),
         Open(Store(Decode(_))) => PlaceRefused("Decode"),

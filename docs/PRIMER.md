@@ -71,7 +71,8 @@ fn f() -> u64 { let width: u64 = 1; 0 }                   // refused: LANG-7, sh
   overloading.
 - Numbers never convert implicitly. `int.widen`, `int.narrow` and `int.try_narrow` change
   widths, and `x + y` needs one type.
-- Variants are written bare (`Some(x)`, `Ok(())`), and the expected type picks them.
+- The expected type resolves unqualified variants like `Some(x)`. Declare and
+  construct a nullary variant as `NoParts()`.
 
 ## 3. Types and local typing
 
@@ -428,7 +429,10 @@ fn doubles() -> Result[(), ()] { assert(twice(21) == 42); Ok(()) }
 fn greets(out: Stdout) -> Result[(), WriteError] waits { stdout.write(out, "hi\n") }
 ```
 
-`assert(cond)` fails the test with `Fail("assert")` at its site. `==` compares any `key` value structurally, including `Bytes`, `List`, `Option` and `Result`, so write `assert(r == Error(NotFound))`. Return the callee's real error with `?`: the runner prints it, where `Error(())` prints nothing. [Cookbook §9](COOKBOOK.md#9-testing) has the testing idioms.
+`assert(cond)` fails with `Fail("assert")`. `==` on `Result[T, E]` requires both
+types to be `key`. For `r: Result[u64, SplitError]`, declare
+`type SplitError: key = NoParts()` to write `assert(r == Error(NoParts()))`.
+Return the callee's error with `?` so the runner prints it. [Testing idioms](COOKBOOK.md#9-testing).
 
 The package manifest is [`hirsel.hcfg`](spec/hcfg.md#project-and-workspace-manifests).
 `hirsel new app` writes this one:
@@ -446,7 +450,7 @@ pkg_v1.Package(
 )
 ```
 
-`local/*` names are workspace-only; published libraries use scoped names such as `hirsel.ai/sqlite` with SemVer versions, SHA-256 content roots pinned in `hirsel.lock` v2, and per-dependency `authority` ceilings checked by `hirsel audit`. Each `sources` entry maps a file to a namespace, and `tests` gives every test its `root_limit` and `grants`. Definitions stay private to their file unless marked `pub`, and test files call your public definitions by path such as `main.twice(21)`.
+`local/*` names are workspace-only; published libraries use scoped names such as `hirsel.ai/sqlite` with SemVer versions, SHA-256 content roots pinned in `hirsel.lock` v2, and per-dependency `authority` ceilings checked by `hirsel audit`. Each `sources` entry maps a file to a namespace. Set [`tests.grants`](spec/hcfg.md#tests) to `[Stdout]` for `greets`. [`program.grants`](spec/hcfg.md#program) takes `Some([Stdout])`. Test files call `pub` definitions by path, such as `main.twice(21)`.
 
 To test that a dependent cannot misuse your API, list refusal cases in `tests.refusals`, such as `refusals: Some(["refusals/private-read.hirsel"])`. `hirsel test` checks each case as the one module of a dependent package, so it sees only your `pub` items, and the case passes when the check refuses exactly where its `// expect: refuse RULE at LINE:COL` lines say ([PROG-4](spec/programs.md#refusal-cases)).
 
