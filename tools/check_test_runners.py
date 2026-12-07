@@ -61,16 +61,24 @@ def literal(attrs, name, default=None):
     return ast.literal_eval(attrs[name]) if name in attrs else default
 
 
+def blank(text):
+    """Spaces for every character but newlines, which keep line numbers."""
+    return ' ' * len(text) if '\n' not in text else re.sub(r'[^\n]', ' ', text)
+
+
 def blank_rust(text):
-    return RUST_LITERAL.sub(lambda match: re.sub(r'[^\n]', ' ', match[0]), text)
+    return RUST_LITERAL.sub(lambda match: blank(match[0]), text)
+
+
+DELIMITERS = {pair: re.compile('[' + re.escape(pair) + ']') for pair in ('{}', '()', '[]')}
 
 
 def closing(text, start, delimiters='{}'):
     depth = 1
-    for at in range(start, len(text)):
-        depth += (text[at] == delimiters[0]) - (text[at] == delimiters[1])
+    for match in DELIMITERS[delimiters].finditer(text, start):
+        depth += 1 if match[0] == delimiters[0] else -1
         if depth == 0:
-            return at
+            return match.start()
     raise ValueError('unclosed Rust delimiter')
 
 
@@ -98,8 +106,11 @@ def rust_inventory(entry, read):
     def scan(module, text, syntax, start, end):
         modules[module.path].add(module.name)
         cursor = start
+        # The next module item from `cursor`, searched again only once the cursor passes it.
+        item = RUST_MODULE.search(syntax, cursor, end)
         while cursor < end:
-            item = RUST_MODULE.search(syntax, cursor, end)
+            if item is not None and item.start() < cursor:
+                item = RUST_MODULE.search(syntax, cursor, end)
             brace = syntax.find('{', cursor, end)
             if brace >= 0 and (item is None or brace < item.start()):
                 cursor = closing(syntax, brace + 1) + 1

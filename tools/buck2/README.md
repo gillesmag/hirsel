@@ -84,10 +84,20 @@ worktree manifest bytes and the hook uses the exact bytes in the Git index.
 Run `python3 tools/buck2/project_config.py` to refresh both after a manifest
 edit. The refresh command can run before the build graph has been generated.
 
-`python3 tools/buck2/fmt.py` formats Rust with the pinned rustfmt. `--check`
-checks changed first-party Rust files, and `--check --full-tree` checks every
-crate. Rust changes also trigger Buck2 metadata checks for Darwin workspace
-tests and both iOS embed targets, using the locked Cargo graph in the executor.
+`python3 tools/buck2/fmt.py` only formats: it runs the pinned rustfmt on the
+changed first-party Rust files (every crate with `--full-tree`) and
+`sync.py --if-stale`. `--check` is the local pre-land gate, under 15 s: it
+checks changed Rust files and runs the source, hygiene, boundary, workflow,
+CI reach, runner, editor corpus and case checks. It builds the compiler for the
+launch or operator settings reference or the std operation index only when the
+change edits their sources directly (`LAUNCH_SETTINGS_PATHS`,
+`operator_inputs()`, `COMPILER_METADATA_PATHS`). `--check --heavy` adds the
+Buck stages: the Apple target checks (Darwin workspace tests and both iOS embed
+targets, from the locked Cargo graph in the executor), the Darwin import law,
+the static-PIE openat2 suite and the release archives, and gates the settings
+reference and std metadata on every Buck input of the compiler.
+`--check --full-tree` checks every crate and runs the heavy stages; hosted
+Linux CI runs it.
 The formatter checks changed `.hirsel` sources under the core
 library, front-end case and program roots (`SOURCE_ROOTS`) with the candidate's
 `hirsel-core-syntax` formatter, and never rewrites them. Refusal and gap fixtures

@@ -106,10 +106,6 @@ class HotFiles(unittest.TestCase):
             self.registry.with_name(name + '.rs').write_text('#[test]\nfn passes() {}\n')
         namespace = runpy.run_path(str(ROOT / 'tools/buck2/fmt.py'))
         fmt = namespace['main']
-        # The tree checks fmt imports from tools/ read the real checkout, which this tree is not.
-        source_checks = {name: lambda *args, **kwargs: True for name, value in namespace.items()
-                         if name.startswith('check_') and callable(value)
-                         and value.__module__ != namespace['__name__']}
         query = {'example': {'crate_root': 'crates/example/tests/it/main.rs', 'edition': '2024'}}
 
         commands = []
@@ -121,13 +117,9 @@ class HotFiles(unittest.TestCase):
             stdout = json.dumps(query) if 'uquery' in command else ''
             return SimpleNamespace(stdout=stdout, returncode=0)
 
-        with patch.dict(fmt.__globals__, source_checks, ROOT=self.root, call=finished,
-                        check_notices=lambda: True,
-                        check_compiler_metadata=lambda change: 0,
-                        check_settings_reference=lambda change: 0,
-                        changed_cases=lambda: []), \
-                patch.object(fmt.__globals__['apple_check'], 'rust_changed', return_value=False), \
-                patch.object(sys, 'argv', ['fmt.py']), \
+        # Write mode only formats, so no tree check reads this fixture checkout.
+        with patch.dict(fmt.__globals__, ROOT=self.root, call=finished), \
+                patch.object(sys, 'argv', ['fmt.py', '--full-tree']), \
                 patch('subprocess.run', side_effect=finished):
             self.assertEqual(fmt(), 0)
         [command] = [command for command in commands if Path(command[0]).name == 'rustfmt']

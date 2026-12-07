@@ -53,7 +53,7 @@ The internal binary accepts `--check FILE...` or `--write FILE...` with any one
 parse mode. Check prints differing paths and fails on differences or refusals.
 Write fails on refusals. The public CLI calls the library directly.
 
-`tools/buck2/fmt.py` checks changed cases in the covered source roots and package
+`tools/buck2/fmt.py --check` checks changed cases in the covered source roots and package
 Foreign modules, plus HCFG files. Full mode also checks unchanged tracked cases.
 Refusal, gap and resource fixtures retain their original bytes for coordinate checks.
 

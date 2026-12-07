@@ -1,6 +1,9 @@
 """Seeded sources for the target check. Run with python3 tools/test_check_target.py."""
 
+import contextlib
+import io
 import unittest
+from unittest.mock import patch
 
 import check_target
 
@@ -94,6 +97,30 @@ class TargetDecisions(unittest.TestCase):
                 self.assertEqual(rules(source), [])
         seam = 'let s = std::fs::read_to_string("/proc/self/statm");'
         self.assertEqual(rules(seam, 'crates/hirsel-core-driver/src/host/linux/mod.rs'), [])
+
+
+class ChangedPaths(unittest.TestCase):
+    """Each rule reads one file, so a change's check covers its own files and nothing else."""
+
+    def run_check(self, files, paths):
+        errors = io.StringIO()
+        with patch.object(check_target, 'sources', return_value=files), contextlib.redirect_stderr(errors):
+            return check_target.check(None, paths=paths), errors.getvalue()
+
+    def test_a_change_checks_its_files_and_its_stale_host_entries(self):
+        red = b'fn f(t: Target) -> bool { t == Target::X86_64Linux }\n'
+        host = sorted(check_target.HOST_FILES)[0]
+        files = {'crates/a/src/red.rs': red, 'crates/a/src/green.rs': b'fn g() {}\n', host: b'fn h() {}\n'}
+        self.assertEqual(self.run_check(files, ['crates/a/src/green.rs', 'docs/x.md']), (True, ''))
+        ok, errors = self.run_check(files, ['crates/a/src/red.rs'])
+        self.assertFalse(ok)
+        self.assertIn('crates/a/src/red.rs:1: target-match', errors)
+        ok, errors = self.run_check(files, [host])
+        self.assertFalse(ok)
+        self.assertIn(f'{host}: no longer reads the host', errors)
+        ok, errors = self.run_check(files, None)
+        self.assertIn('crates/a/src/red.rs:1', errors)
+        self.assertEqual(errors.count('no longer reads the host'), len(check_target.HOST_FILES))
 
 
 if __name__ == '__main__':

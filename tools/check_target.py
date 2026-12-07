@@ -245,13 +245,20 @@ MESSAGES = {
 }
 
 
-def check(root, staged=False):
+def check(root, staged=False, paths=None):
+    """Every rule is local to one file, so `paths` (a change's paths) limits the check to the
+    changed sources and the HOST_FILES entries among them; None checks every source."""
     ok = True
     try:
         files = sources(root, staged)
     except OSError as error:
         print(f'check_target: {error}', file=sys.stderr)
         return False
+    listed = set(HOST_FILES)
+    if paths is not None:
+        paths = set(paths)
+        files = {path: data for path, data in files.items() if path in paths}
+        listed &= paths
     host = set()
     for path, data in sorted(files.items()):
         text = data.decode('utf-8', 'surrogateescape')
@@ -260,7 +267,7 @@ def check(root, staged=False):
         for line, rule in sorted(set(source_violations(path, text))):
             print(f'{path}:{line}: {rule}: {MESSAGES[rule]}', file=sys.stderr)
             ok = False
-    for path in sorted(set(HOST_FILES) - host):
+    for path in sorted(listed - host):
         print(f'{path}: no longer reads the host. Remove it from HOST_FILES in '
               'tools/check_target.py.', file=sys.stderr)
         ok = False
