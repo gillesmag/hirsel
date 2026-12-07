@@ -12,7 +12,8 @@ pub fn decode<T: Config>(reader: impl Read) -> Result<T, Failure> {
         .take(max as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(Failure::io)?;
-    T::read(&bytes, limits).map_err(|e| Failure::input("document", format!("{e:?}")))
+    T::read(&bytes, limits)
+        .map_err(|report| Failure::input("document", report.render(None, &bytes)))
 }
 
 pub fn line(

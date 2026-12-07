@@ -125,26 +125,13 @@ pub(super) fn structured_execution(args: &[String]) -> Option<&'static str> {
 }
 
 pub(super) fn emit_data_check(checked: &crate::data_check::Checked) -> i32 {
-    use crate::data_check::{Verdict, line_column, message, role, status};
+    use crate::data_check::{Verdict, message, role, status};
     use crate::operator_cli::finite::{Diagnostic, DiagnosticKind};
+    use hirsel_core_driver::diagnostics::new_source_site;
     use hirsel_data::{Outcome, Role};
-    use hirsel_envelope::{SecondaryRole, SecondarySpan, SourceSite, Span as EnvSpan};
+    use hirsel_envelope::{Applicability, Edit, Fix, SecondaryRole, SecondarySpan};
     let file = checked.path.display().to_string();
-    let make_site = |text: &[u8], module: String, span: hirsel_core_syntax::Span| {
-        let (line, column) = line_column(text, span.start);
-        SourceSite {
-            module,
-            span: EnvSpan {
-                start: span.start,
-                end: span.end,
-            },
-            line: Some(line),
-            column: Some(column),
-            end_line: None,
-            end_column: None,
-            line_text: None,
-        }
-    };
+    let make_site = |span| new_source_site(file.clone(), span, Some(&checked.text));
     let mut env = Envelope::read("data check");
     env.set_result(checked.json());
     match &checked.verdict {
@@ -166,7 +153,25 @@ pub(super) fn emit_data_check(checked: &crate::data_check::Checked) -> i32 {
                         message(issue),
                     );
                     d.rule = Some(issue.code.clone());
-                    d.primary = Some(make_site(&checked.text, file.clone(), issue.primary.span));
+                    d.primary = Some(make_site(issue.primary.span));
+                    if let Some(fix) = &issue.fix {
+                        let site = make_site(fix.span);
+                        let old = &checked.text[fix.span.start as usize..fix.span.end as usize];
+                        d.fixes.push(Fix {
+                            applicability: Applicability::Maybe,
+                            edits: vec![Edit {
+                                module: site.module,
+                                span: site.span,
+                                line: site.line,
+                                column: site.column,
+                                end_line: site.end_line,
+                                end_column: site.end_column,
+                                old: String::from_utf8_lossy(old).into_owned(),
+                                text: fix.replacement.clone(),
+                            }],
+                            signature: None,
+                        });
+                    }
                     if let Some(related) = issue.related {
                         let sec_role = match related.role {
                             Role::Value => SecondaryRole::RelatedValue,
@@ -176,7 +181,7 @@ pub(super) fn emit_data_check(checked: &crate::data_check::Checked) -> i32 {
                             Role::DeclaredDefault => SecondaryRole::DeclaredDefault,
                         };
                         d.secondary.push(SecondarySpan {
-                            site: make_site(&checked.text, file.clone(), related.span),
+                            site: make_site(related.span),
                             role: sec_role,
                             label: Some(role(related.role).to_owned()),
                         });
@@ -211,7 +216,7 @@ pub(super) fn emit_data_check(checked: &crate::data_check::Checked) -> i32 {
             );
             d.rule = Some(unresolved.code().to_owned());
             if let Some(root) = &checked.root {
-                d.primary = Some(make_site(&checked.text, file, root.span));
+                d.primary = Some(make_site(root.span));
             }
             let refusal = Refusal::new(
                 RefusalCode::DataRootUnresolved,

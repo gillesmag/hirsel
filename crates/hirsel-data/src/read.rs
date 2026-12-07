@@ -1,6 +1,9 @@
+mod unknown;
+
 use super::*;
 use crate::decoded::{host_memory, storage};
 use hirsel_core_syntax::{DataParseError, parse_data, parse_data_file};
+use unknown::Unknowns;
 
 #[derive(Debug)]
 pub(super) struct Index<'s> {
@@ -78,7 +81,9 @@ impl<'a, 's> Collector<'a, 's> {
         let size = self
             .path
             .iter()
-            .try_fold(128u64, |n, name| n.checked_add(24 + name.len() as u64))
+            .try_fold(std::mem::size_of::<Issue>().max(128) as u64, |n, name| {
+                n.checked_add(24 + name.len() as u64)
+            })
             .ok_or_else(host_memory)?;
         self.decoded_bytes = self
             .decoded_bytes
@@ -97,6 +102,7 @@ impl<'a, 's> Collector<'a, 's> {
             primary,
             related,
             hint: None,
+            fix: None,
         });
         Ok(())
     }
@@ -692,7 +698,12 @@ impl<'s> Reader<'s, '_, '_> {
                 )?;
             }
         }
-        unknown.emit(self.collector, fields, &mut self.limits.comparison_bytes)?;
+        unknown.emit(
+            self.collector,
+            fields,
+            &slots,
+            &mut self.limits.comparison_bytes,
+        )?;
         for span in unlabelled {
             self.collector.emit(
                 "data.field",
@@ -881,92 +892,6 @@ fn label_origin(arg: Site) -> Origin {
     }
 }
 
-#[derive(Default)]
-struct Unknowns<'a> {
-    heap: Vec<Site<'a>>,
-    overflow: bool,
-}
-impl<'a> Unknowns<'a> {
-    fn greater(a: Site, b: Site, budget: &mut usize) -> Walk<bool> {
-        let (left, right) = (a.token().unwrap(), b.token().unwrap());
-        spend(
-            budget,
-            1 + left.len().min(right.len()),
-            "key comparisons",
-            a,
-        )?;
-        Ok((left, a.span().start) > (right, b.span().start))
-    }
-    fn sift(&mut self, end: usize, budget: &mut usize) -> Walk<()> {
-        let mut parent = 0;
-        while parent < end / 2 {
-            let mut child = parent * 2 + 1;
-            if child + 1 < end && Self::greater(self.heap[child + 1], self.heap[child], budget)? {
-                child += 1;
-            }
-            if !Self::greater(self.heap[child], self.heap[parent], budget)? {
-                break;
-            }
-            self.heap.swap(parent, child);
-            parent = child;
-        }
-        Ok(())
-    }
-    fn insert(
-        &mut self,
-        arg: Site<'a>,
-        cap: usize,
-        budget: &mut usize,
-        pay: &mut Pay<'_>,
-    ) -> Walk<()> {
-        if cap == 0 {
-            return Err(Stop::Full);
-        }
-        if self.heap.len() == cap {
-            self.overflow = true;
-            if Self::greater(self.heap[0], arg, budget)? {
-                self.heap[0] = arg;
-                self.sift(cap, budget)?;
-            }
-        } else {
-            pay(64)?;
-            self.heap.try_reserve(1).map_err(|_| host_memory())?;
-            let mut child = self.heap.len();
-            self.heap.push(arg);
-            while child > 0 {
-                let parent = (child - 1) / 2;
-                if !Self::greater(self.heap[child], self.heap[parent], budget)? {
-                    break;
-                }
-                self.heap.swap(parent, child);
-                child = parent;
-            }
-        }
-        Ok(())
-    }
-    fn emit(mut self, collector: &mut Collector, fields: &[Field], budget: &mut usize) -> Walk<()> {
-        for end in (1..self.heap.len()).rev() {
-            self.heap.swap(0, end);
-            self.sift(end, budget)?;
-        }
-        for arg in self.heap {
-            collector.emit(
-                "data.unknown_field",
-                "unknown field",
-                label_origin(arg),
-                None,
-            )?;
-            if let Some(issue) = collector.issues.last_mut() {
-                issue.hint = crate::report::unknown_field_hint(arg.token().unwrap_or(""), fields);
-            }
-        }
-        if self.overflow {
-            Err(Stop::Full)
-        } else {
-            Ok(())
-        }
-    }
-}
 #[derive(Default)]
 struct Trie {
     edges: Vec<(u8, usize)>,

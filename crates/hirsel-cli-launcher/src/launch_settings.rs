@@ -532,7 +532,7 @@ pub(crate) fn fleet_dns(
     };
     let bytes = hirsel_config_schema::read_bounded(file)?;
     let config = FleetDnsSteering::read(&bytes, Default::default())
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+        .map_err(|report| report.render(Some(&path), &bytes))?;
     check_provider(&config.provider).map_err(|why| format!("{}: {why}", path.display()))?;
     let right = dns_right(
         state,

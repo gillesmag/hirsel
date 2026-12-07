@@ -334,6 +334,7 @@ impl<'s> Walk<'s, '_> {
             primary,
             related,
             hint: None,
+            fix: None,
         }))
     }
 

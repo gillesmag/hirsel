@@ -70,8 +70,9 @@ fn main() {
         let mut seen = BTreeSet::new();
         for &name in roots {
             catalog.push(format!("<{module}::{name} as Config>::schema()"));
-            let schema = Descriptor::lower(module, &source, name)
-                .unwrap_or_else(|e| panic!("{module}.{name}: {e}"));
+            let schema = Descriptor::lower(module, &source, name).unwrap_or_else(|e| {
+                panic!("{module}.{name}: {}", e.render(None, source.as_bytes()))
+            });
             let file = format!("{module}.{name}.json");
             fs::write(dir.join(&file), schema.bytes()).unwrap();
             let artifact = base.join(format!("../rules/{module}.{name}.witness"));

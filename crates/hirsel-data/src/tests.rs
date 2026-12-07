@@ -465,10 +465,32 @@ fn human_readable_hcfg_errors_render_location_line_suggestion_and_legal_fields()
     assert!(!rendered.contains("Invalid("), "{rendered}");
     assert!(!report.to_string().contains("Invalid("), "{report}");
 
+    let fix = report.issues[0].fix.as_ref().expect("a near field");
+    assert_eq!(
+        &doc[fix.span.start as usize..fix.span.end as usize],
+        "baner"
+    );
+    assert_eq!(fix.replacement, "banner");
+    decode(fix.apply(doc).as_bytes(), &[&schema], Limits::default()).unwrap();
+
+    for doc in [
+        "orders_v1.Site(qqqqqqqq: \"hi\", banner: \"x\", labels: [])",
+        "orders_v1.Site(baner: \"hi\", banner: \"x\", labels: [])",
+    ] {
+        let report = decode(doc.as_bytes(), &[&schema], Limits::default()).unwrap_err();
+        assert_eq!(report.issues[0].code, "data.unknown_field");
+        assert_eq!(report.issues[0].fix, None);
+    }
+
     let fault = ReadFault {
         kind: ErrorKind::Invalid("wrong nominal root"),
         span: Span { start: 0, end: 5 },
     };
+    assert!(
+        fault
+            .render(Some(std::path::Path::new("site.hcfg")), doc.as_bytes())
+            .starts_with("site.hcfg:1:1: wrong nominal root\n  orders_v1.Site(")
+    );
     let fault_text = fault.to_string();
     assert!(!fault_text.contains("Invalid("), "{fault_text}");
     assert!(fault_text.contains("wrong nominal root"), "{fault_text}");

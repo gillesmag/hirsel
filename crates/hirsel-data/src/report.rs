@@ -1,4 +1,4 @@
-use super::{ErrorKind, Field, ReadFault, Span};
+use super::{Edit, ErrorKind, Field, ReadFault, Span};
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +24,8 @@ pub struct Issue {
     pub primary: Origin,
     pub related: Option<Origin>,
     pub hint: Option<String>,
+    /// A spelling repair of the source label, where the candidate is unwritten.
+    pub fix: Option<Edit>,
 }
 
 impl fmt::Display for Issue {
@@ -248,6 +250,7 @@ impl From<ReadFault> for Report {
                 },
                 related: None,
                 hint: None,
+                fix: None,
             }],
             _ => Vec::new(),
         };
@@ -259,9 +262,12 @@ impl From<ReadFault> for Report {
     }
 }
 
-pub(crate) fn unknown_field_hint(name: &str, fields: &[Field]) -> Option<String> {
+pub(crate) fn unknown_field_advice(
+    name: &str,
+    fields: &[Field],
+) -> (Option<String>, Option<usize>) {
     if fields.is_empty() {
-        return None;
+        return (None, None);
     }
     let legal = fields
         .iter()
@@ -272,20 +278,22 @@ pub(crate) fn unknown_field_hint(name: &str, fields: &[Field]) -> Option<String>
         && fields.iter().any(|f| f.name == "routes")
         && fields.iter().any(|f| f.name == "cache")
     {
-        return Some(format!(
-            "operator contexts were removed from user_v1.Config; remove `{name}` from config.hcfg (legal fields: {legal})"
-        ));
+        return (
+            Some(format!(
+                "operator contexts were removed from user_v1.Config; remove `{name}` from config.hcfg (legal fields: {legal})"
+            )),
+            None,
+        );
     }
-    if let Some(suggestion) = nearest_field(name, fields) {
-        Some(format!(
-            "did you mean `{suggestion}`? legal fields: {legal}"
-        ))
-    } else {
-        Some(format!("legal fields: {legal}"))
-    }
+    let nearest = nearest_field(name, fields);
+    let hint = match nearest {
+        Some(i) => format!("did you mean `{}`? legal fields: {legal}", fields[i].name),
+        None => format!("legal fields: {legal}"),
+    };
+    (Some(hint), nearest)
 }
 
-fn nearest_field<'a>(name: &str, fields: &'a [Field]) -> Option<&'a str> {
+fn nearest_field(name: &str, fields: &[Field]) -> Option<usize> {
     if name.len() < 2 {
         return None;
     }
@@ -294,11 +302,11 @@ fn nearest_field<'a>(name: &str, fields: &'a [Field]) -> Option<&'a str> {
         5..=8 => 2,
         _ => 3,
     };
-    let mut best: Option<(&'a str, usize)> = None;
-    for field in fields {
+    let mut best: Option<(usize, usize)> = None;
+    for (i, field) in fields.iter().enumerate() {
         let dist = edit_distance(name, &field.name);
         if dist > 0 && dist <= max_distance && best.is_none_or(|(_, d)| dist < d) {
-            best = Some((field.name.as_str(), dist));
+            best = Some((i, dist));
         }
     }
     best.map(|(candidate, _)| candidate)

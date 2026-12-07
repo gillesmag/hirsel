@@ -85,8 +85,12 @@ pub fn hooked_roots(schemas: &std::path::Path) -> std::io::Result<Vec<HookedRoot
             source.push_str(&std::fs::read_to_string(schemas.join(part))?);
         }
         for &root in roots {
-            let schema = Descriptor::lower(module, &source, root)
-                .map_err(|e| std::io::Error::other(format!("{module}.{root}: {e}")))?;
+            let schema = Descriptor::lower(module, &source, root).map_err(|e| {
+                std::io::Error::other(format!(
+                    "{module}.{root}: {}",
+                    e.render(None, source.as_bytes())
+                ))
+            })?;
             if schema.hooked().is_some() {
                 hooked.push(HookedRoot {
                     module,
@@ -169,7 +173,9 @@ pub fn export(
     out: impl std::io::Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let bytes = read_bounded(std::fs::File::open(path)?)?;
-    write_projection(hirsel_data::decode(&bytes, roots, Limits::default())?, out)
+    let document = hirsel_data::decode(&bytes, roots, Limits::default())
+        .map_err(|report| std::io::Error::other(report.render(Some(path), &bytes)))?;
+    write_projection(document, out)
 }
 
 /// [`export`] for the host bootstrap exporter, which discovers the build
@@ -181,10 +187,9 @@ pub fn export_structure(
     out: impl std::io::Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let bytes = read_bounded(std::fs::File::open(path)?)?;
-    write_projection(
-        hirsel_data::structure(&bytes, roots, Limits::default())?,
-        out,
-    )
+    let document = hirsel_data::structure(&bytes, roots, Limits::default())
+        .map_err(|report| std::io::Error::other(report.render(Some(path), &bytes)))?;
+    write_projection(document, out)
 }
 
 fn write_projection(

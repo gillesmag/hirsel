@@ -69,7 +69,8 @@ pub(crate) fn secondary_to_causal(role: SecondaryRole) -> CausalRole {
     }
 }
 
-pub(crate) fn new_source_site(module: String, span: Span, bytes: Option<&[u8]>) -> SourceSite {
+/// Locate a byte span in its source for a structured diagnostic.
+pub fn new_source_site(module: String, span: Span, bytes: Option<&[u8]>) -> SourceSite {
     let (line, column, end_line, end_column, line_text) =
         bytes.map_or((None, None, None, None, None), |text| {
             let offset = (span.start as usize).min(text.len());

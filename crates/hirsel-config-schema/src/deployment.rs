@@ -30,7 +30,7 @@ pub fn lower(bytes: &[u8], settings: &Settings) -> Result<DesiredPlan, String> {
         &[pkg_v1::Package::schema(), pkg_v1::Stack::schema()],
         Limits::default(),
     )
-    .map_err(|why| why.to_string())?;
+    .map_err(|report| report.render(None, bytes))?;
     let value = &checked.value;
     let mut rows = BTreeMap::new();
     let is_stack = checked.schema.root() == "Stack";

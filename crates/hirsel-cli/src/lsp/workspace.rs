@@ -120,19 +120,6 @@ impl EditorSnapshot {
             .extend(diagnostics::syntax(path, &self.origins[path], mode));
     }
 
-    fn configuration(&mut self, path: &Path, error: impl ToString) {
-        if config::is_config(path)
-            && self
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.path() == path)
-        {
-            return;
-        }
-        self.diagnostics
-            .push(Diagnostic::configuration(path, error.to_string()));
-    }
-
     fn project_problem<'a>(
         &mut self,
         configuration: &Path,
@@ -717,9 +704,11 @@ impl EditorSession {
             &sources,
             snapshot,
         )?;
-        if let Some(refusal) = product.authority_refusal() {
-            snapshot.configuration(&workspace.members[member].manifest_path, refusal);
-        }
+        snapshot.authority_problem(
+            workspace,
+            &workspace.members[member].manifest_path,
+            &product,
+        );
         Ok(product)
     }
 

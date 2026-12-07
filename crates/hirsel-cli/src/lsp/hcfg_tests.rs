@@ -1,4 +1,6 @@
-use super::{Client, capture, cli, driver, file_uri, has_rule, manifest, point, source_manifest, write};
+use super::{
+    Client, capture, cli, driver, file_uri, has_rule, manifest, point, source_manifest, write,
+};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -160,7 +162,8 @@ fn an_authority_refusal_sits_on_the_ceiling_it_exceeds() {
     assert!(client.response(1)["result"].is_object());
     client.open(&app_manifest, &declared);
     client.open(&app, body);
-    let diagnostics = client.diagnostics(&app_manifest, Some(1));
+    let published = settled(&mut client, &app_manifest, 2);
+    let diagnostics = &published["diagnostics"];
     let [refusal] = diagnostics.as_array().unwrap().as_slice() else {
         panic!("one manifest diagnostic: {diagnostics}");
     };
@@ -175,10 +178,13 @@ fn an_authority_refusal_sits_on_the_ceiling_it_exceeds() {
         "{refusal}"
     );
     assert!(
-        refusal["message"].as_str().unwrap().contains("reaches Clock"),
+        refusal["message"]
+            .as_str()
+            .unwrap()
+            .contains("reaches Clock"),
         "{refusal}"
     );
-    client.shutdown(2);
+    client.shutdown(3);
 }
 
 // HCFG-VALIDATE-6: `hirsel data check` and the editor read a document through
@@ -240,12 +246,17 @@ fn data_check_reports_a_located_unknown_field_edit() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let path = root.join("hirsel.hcfg");
-    let valid = manifest("local/app", "main").replace("name:", "\r\n  name:");
+    let valid = manifest("local/app", "main")
+        .replace("name:", "\r\n  name:")
+        .replace(", version:", ",\r\n  version:");
     let mut text = valid.replace("name:", "nmae:");
     write(&path, &text);
     let output = cli(&driver(), root, &path, &["data", "check", "--json"], 1);
     let envelope: Value = serde_json::from_slice(&output).unwrap();
-    let diagnostic = envelope["diagnostics"].as_array().unwrap().iter()
+    let diagnostic = envelope["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
         .find(|diagnostic| diagnostic["rule"] == "data.unknown_field")
         .expect("unknown-field diagnostic");
     let site = &diagnostic["primary"];
@@ -253,12 +264,23 @@ fn data_check_reports_a_located_unknown_field_edit() {
     assert_eq!(site["column"], 3, "{diagnostic}");
     assert_eq!(site["end_line"], 2, "{diagnostic}");
     assert_eq!(site["end_column"], 7, "{diagnostic}");
-    assert!(site["line_text"].as_str().unwrap().starts_with("  nmae:"), "{diagnostic}");
+    assert!(
+        site["line_text"].as_str().unwrap().starts_with("  nmae:"),
+        "{diagnostic}"
+    );
     let fixes = diagnostic["fixes"].as_array().expect("spelling fix");
-    let [fix] = fixes.as_slice() else { panic!("one fix: {fixes:?}") };
+    let [fix] = fixes.as_slice() else {
+        panic!("one fix: {fixes:?}")
+    };
     assert_eq!(fix["applicability"], "maybe");
-    let [edit] = fix["edits"].as_array().unwrap().as_slice() else { panic!("one edit: {fix}") };
+    let [edit] = fix["edits"].as_array().unwrap().as_slice() else {
+        panic!("one edit: {fix}")
+    };
     assert_eq!(edit["module"], path.to_str().unwrap());
+    assert_eq!(edit["line"], site["line"]);
+    assert_eq!(edit["column"], site["column"]);
+    assert_eq!(edit["end_line"], site["end_line"]);
+    assert_eq!(edit["end_column"], site["end_column"]);
     let start = edit["span"]["start"].as_u64().unwrap() as usize;
     let end = edit["span"]["end"].as_u64().unwrap() as usize;
     assert_eq!(&text[start..end], edit["old"].as_str().unwrap());

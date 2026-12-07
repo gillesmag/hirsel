@@ -11,12 +11,13 @@ pub(super) struct Origin {
     pub(super) text: Text,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct Location {
     path: PathBuf,
     span: Span,
 }
 
+#[derive(PartialEq, Eq)]
 pub(super) struct Diagnostic {
     primary: Location,
     code: Option<String>,

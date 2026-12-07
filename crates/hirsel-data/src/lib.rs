@@ -101,6 +101,10 @@ impl std::fmt::Display for ReadFault {
 }
 impl std::error::Error for ReadFault {}
 impl ReadFault {
+    pub fn render(&self, path: Option<&std::path::Path>, source: &[u8]) -> String {
+        Report::from(self.clone()).render(path, source)
+    }
+
     pub fn resource(kind: ErrorKind) -> Self {
         error(kind, Span::default())
     }
