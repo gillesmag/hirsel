@@ -301,7 +301,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     "hirsel-core-ids" | "hirsel-core-net" | "hirsel-host-tools" | "hirsel-mod"
                 )
         }
-        // agent_contract::render writes receipts through the guard's patient
+        // render::emit_json writes envelopes through the guard's patient
         // streams for both hirsel-cli and hirsel-distribution; hirsel-guard is
         // a LeafUtility any layer may consume.
         _ if from == "hirsel-cli-args" => {

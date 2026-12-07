@@ -1,8 +1,9 @@
 //! Plan, submit, and verify status operations against the release and status logs.
 
+use super::super::contract::{self, Outcome, Refusal, Result};
 use super::super::{signer, wire};
 use super::{AdminOptions, Receipt, recovery_file};
-use hirsel_cli_args::agent_contract::{Refusal, Result};
+use hirsel_envelope::RefusalCode;
 use hirsel_pkg::package_content::parse_digest;
 use hirsel_pkg::package_manifest::name::{Version, scoped};
 use hirsel_pkg::package_store::PackageStore;
@@ -40,7 +41,12 @@ pub(super) fn run(verb: &str, operand: Option<&str>, opts: AdminOptions) -> Resu
         .releases
         .iter()
         .find(|release| release.id().name == name && *release.version() == version)
-        .ok_or_else(|| Refusal::refused("invalid", "no such release in the verified log"))?;
+        .ok_or_else(|| {
+            Refusal::refused(
+                RefusalCode::RegistryInvalid,
+                "no such release in the verified log",
+            )
+        })?;
     let binding = history
         .changes
         .last()
@@ -67,7 +73,7 @@ pub(super) fn run(verb: &str, operand: Option<&str>, opts: AdminOptions) -> Resu
             && opts.message.as_deref().unwrap_or("") == message;
         if !requested {
             return Err(Refusal::refused(
-                "predecessor",
+                RefusalCode::RegistryPredecessor,
                 "the release already has a different legal removal",
             ));
         }
@@ -106,20 +112,25 @@ pub(super) fn run(verb: &str, operand: Option<&str>, opts: AdminOptions) -> Resu
     let digest = super::super::hex(&Sha256::digest(
         serde_json::to_vec(&intent.value()).map_err(Refusal::internal)?,
     ));
+    let warnings = recovery_file(scope)
+        .filter(|path| path.is_file())
+        .map_or_else(Vec::new, |_| vec![contract::warning_recovery_on_disk()]);
     let mut report = json!({
-        "ok": true, "verb": verb, "origin": origin, "name": name, "version": version.to_string(),
+        "verb": verb, "origin": origin, "name": name, "version": version.to_string(),
         "root": release.root().to_string(), "scope": scope, "generation": intent.generation.to_string(),
         "intent_digest": format!("sha256:{digest}"), "dry_run": opts.dry_run,
-        "warnings": recovery_file(scope).filter(|path| path.is_file()).map_or_else(Vec::new, |_| vec!["recovery-on-disk"]),
     });
     let mut human = vec![format!("{verb} {name}@{version} on {origin}")];
-    if report["warnings"] == json!(["recovery-on-disk"]) {
-        human.push("warning: recovery-on-disk".into());
+    if !warnings.is_empty() {
+        human.push(format!(
+            "warning: {}",
+            RefusalCode::RegistryRecoveryOnDisk.as_str()
+        ));
     }
     if opts.dry_run {
         report["plan"] = json!({"intent": intent.value(), "osv": osv.as_ref().map(|(doc, _)| doc), "log": "status"});
         human.push(format!("{}", report["plan"]));
-        return Ok((report, human));
+        return Ok(Outcome::new(report, warnings, human).dry_run(true));
     }
     let signed = if legal {
         signer::sign_legal(&intent, client.route().legal_key(), opts.key)?
@@ -174,7 +185,7 @@ pub(super) fn run(verb: &str, operand: Option<&str>, opts: AdminOptions) -> Resu
     report["signer"] = signer_receipt(binding, &signed.subject, legal);
     human.push(format!("logged event {}", locator.index));
     human.push(format!("signer {}", signed.report));
-    Ok((report, human))
+    Ok(Outcome::new(report, warnings, human))
 }
 
 fn signer_receipt(binding: &ScopeBinding, subject: &Value, legal: bool) -> Value {
@@ -253,7 +264,7 @@ fn payload(
         .unwrap_or(&Disposition::Active);
     let invalid = || {
         Refusal::refused(
-            "predecessor",
+            RefusalCode::RegistryPredecessor,
             "the operation is incompatible with the current release status",
         )
     };
@@ -294,7 +305,12 @@ fn advisory(opts: &AdminOptions, status: Option<&Status>, time: u64) -> Result<O
         let id = opts.withdraw.as_deref().expect("withdraw option");
         let bytes = status
             .and_then(|status| status.advisories.get(id))
-            .ok_or_else(|| Refusal::refused("invalid", "no active advisory with that ID"))?;
+            .ok_or_else(|| {
+                Refusal::refused(
+                    RefusalCode::RegistryInvalid,
+                    "no active advisory with that ID",
+                )
+            })?;
         let mut doc: Value = serde_json::from_slice(bytes).map_err(Refusal::trust)?;
         let time = utc_timestamp(time)?;
         doc["modified"] = json!(time);

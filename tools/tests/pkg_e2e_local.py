@@ -124,14 +124,12 @@ def command_words(argv):
 
 def contract(hirsel, env, words):
     """The result contract the CLI publishes for WORDS: `hirsel WORDS --help --json` carries the
-    command's description under `result` (compiler commands) or `help` (registry commands), and its
-    output contract under that description's `result`."""
+    command's description under `result`, and its output contract under that description's `result`."""
     if words not in CONTRACTS:
         result = subprocess.run([hirsel, *words, "--help", "--json"], env=env, stdin=subprocess.DEVNULL,
                                 capture_output=True, timeout=STEP_SECONDS)
         require(result.returncode == 0, f"`hirsel {' '.join(words)} --help --json` exited {result.returncode}")
-        described = json.loads(result.stdout)
-        described = described["help"] if "help" in described else described["result"]
+        described = json.loads(result.stdout)["result"]
         require(described.get("name") == " ".join(words), f"help for {words} describes {described.get('name')}")
         require("json" in described["formats"], f"`hirsel {' '.join(words)}` publishes no json format: {described['formats']}")
         CONTRACTS[words] = described["result"]
@@ -245,9 +243,11 @@ def files(path):
 
 
 def published(report, package, version=VERSION):
-    require(report.get("ok") is True and report.get("name") == package and report.get("version") == version
-            and DIGEST.fullmatch(report.get("root", "")), f"publish of {package} did not return a release: {report}")
-    return report
+    result = report.get("result") or {}
+    require(report.get("exit") == 0 and report.get("error") is None
+            and result.get("name") == package and result.get("version") == version
+            and DIGEST.fullmatch(result.get("root", "")), f"publish of {package} did not return a release: {report}")
+    return result
 
 
 def set_version(path, version):
@@ -260,7 +260,7 @@ def set_version(path, version):
 def flow(hirsel, work, registry):
     alice = User(hirsel, work, "alice", registry)
     planned_scope = alice.run("A2 enroll --dry-run", "registry", "enroll", "--self-certified", "--dry-run")
-    enrolled = alice.run("A2 enroll", "registry", "enroll", "--self-certified", "--json")
+    enrolled = alice.run("A2 enroll", "registry", "enroll", "--self-certified", "--json")["result"]
     scope = enrolled["scope"]["name"]
     require(re.fullmatch(r"k\.hirsel\.ai/[a-z2-7]{26}", scope), f"enrolled scope is not self-certified: {scope}")
     # A self-certified scope is named by a key each enroll makes, so the plan names another scope.
@@ -270,8 +270,9 @@ def flow(hirsel, work, registry):
 
     # A1 and A2 on alpha.
     alpha_dir = alice.library("alpha", alpha)
-    human, plan = alice.both("A1 dry run", "publish", "--dry-run", cwd=alpha_dir)
-    require(plan.get("dry_run") is True and DIGEST.fullmatch(plan.get("root", "")), f"dry run planned no root: {plan}")
+    human, plan_env = alice.both("A1 dry run", "publish", "--dry-run", cwd=alpha_dir)
+    plan = plan_env["result"]
+    require(plan.get("dry_run") is True and DIGEST.fullmatch(plan.get("root", "")), f"dry run planned no root: {plan_env}")
     require(plan["root"] in human, f"the human dry run does not name its root {plan['root']}:\n{human}")
     first = published(alice.run("A2 publish", "publish", "--json", cwd=alpha_dir), alpha)
     published_at = time.monotonic()
@@ -283,7 +284,8 @@ def flow(hirsel, work, registry):
     kept = source.read_bytes()
     source.write_bytes(kept + b"\npub fn another() -> u64 {\n    43\n}\n")
     conflict = alice.run("A2 changed content", "publish", "--json", cwd=alpha_dir, status=3)
-    require(conflict.get("code") == "label-conflict", f"changed content under {VERSION} was not a label conflict: {conflict}")
+    require(conflict["error"]["code"] == "registry_label_conflict",
+            f"changed content under {VERSION} was not a label conflict: {conflict}")
 
     # A3 with a short client wait: refused while alpha is younger than AGE. This runs straight after
     # the publish, so the margin is AGE less the steps above; the human forms of those steps follow it.
@@ -292,7 +294,8 @@ def flow(hirsel, work, registry):
     early = carol.run("A3 floating add inside min_age_s", "add", f"{alpha}@1", "--json", cwd=carol_app, status=75)
     require(early["error"]["code"] == "registry_cooldown", f"early floating add was not a cooldown: {early}")
     human = alice.run("A2 changed content, human", "publish", cwd=alpha_dir, status=3)
-    require("label-conflict" in human, f"the human refusal of changed content does not name label-conflict:\n{human}")
+    require("registry_label_conflict" in human,
+            f"the human refusal of changed content does not name registry_label_conflict:\n{human}")
     source.write_bytes(kept)
     human = alice.run("A2 publish again, human", "publish", cwd=alpha_dir)
     require(first["root"] in human, f"the human re-publish does not name the release root:\n{human}")
@@ -303,9 +306,9 @@ def flow(hirsel, work, registry):
     mallory = User(hirsel, work, "mallory", registry)
     evil_dir = mallory.library("evil", evil)
     human, foreign = mallory.both("A2 foreign key", "publish", cwd=evil_dir, status=3)
-    require(foreign.get("code") == "role" and foreign.get("scope") == scope,
+    require(foreign["error"]["code"] == "registry_role" and foreign["result"].get("scope") == scope,
             f"a key the scope never granted was not refused by role: {foreign}")
-    require("role" in human and scope in human, f"the human foreign-key refusal does not name role and the scope:\n{human}")
+    require("registry_role" in human and scope in human, f"the human foreign-key refusal does not name role and the scope:\n{human}")
     grant = ("registry", "grant", scope, mallory.public_key, "--role", "publisher", "--yes")
     # The human plan prints the scope's grant set after the change, an ed25519 key as its 32 raw
     # bytes in base64 (the last 32 bytes of the ssh wire blob).
@@ -320,9 +323,9 @@ def flow(hirsel, work, registry):
     alice.run("A2 revoke", *revoke, "--json")
     set_version(evil_dir, "1.1.0")
     human, revoked = mallory.both("A2 revoked key", "publish", cwd=evil_dir, status=3)
-    require(revoked.get("code") == "role" and mallory.fingerprint in revoked.get("message", ""),
+    require(revoked["error"]["code"] == "registry_role" and mallory.fingerprint in revoked["error"].get("message", ""),
             f"a revoked grant was not refused by role: {revoked}")
-    require("role" in human and mallory.fingerprint in human, f"the human revoked-key refusal:\n{human}")
+    require("registry_role" in human and mallory.fingerprint in human, f"the human revoked-key refusal:\n{human}")
 
     # A4: beta depends on alpha.
     beta_dir = alice.library("beta", beta)

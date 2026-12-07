@@ -1,9 +1,8 @@
 //! Submit releases to the registry's authenticated release log.
 
-use hirsel_cli_args::{
-    PublishOption, Request,
-    agent_contract::{self, Refusal, Result},
-};
+use contract::{Outcome, Refusal, Result};
+use hirsel_cli_args::{PublishOption, Request};
+use hirsel_envelope::RefusalCode;
 use hirsel_pkg::package_content::Id;
 use hirsel_pkg::package_manifest::name::scoped;
 use hirsel_pkg::package_resolve::Resolution;
@@ -19,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub(crate) mod admin;
+pub(crate) mod contract;
 mod enrollment;
 pub(crate) mod keygen;
 mod plan;
@@ -91,24 +91,24 @@ fn check_refusal(error: Failure) -> Refusal {
     if error.downcast_ref::<TrustError>().is_some() {
         return trust(error);
     }
-    Refusal::refused("check-failed", error)
+    Refusal::refused(RefusalCode::RegistryCheckFailed, error)
 }
 
 fn signer_refusal(error: Failure) -> Refusal {
     match error.downcast::<Refusal>() {
         Ok(refusal) => *refusal,
-        Err(error) => Refusal::refused("authority", error),
+        Err(error) => Refusal::refused(RefusalCode::RegistryAuthority, error),
     }
 }
 
 pub(crate) fn run(
     request: Request<PublishOption>,
     check: impl Fn(&Resolution, &Id, Option<&str>, Option<&Path>) -> Result<()>,
-) -> Result<(Value, Vec<String>)> {
+) -> Result<Outcome> {
     let mut options = Options::read(request.options)?;
     let dir = Path::new(request.positional.as_deref().unwrap_or("."));
     let workspace = Workspace::discover_for(dir, !options.workspace)
-        .map_err(|error| Refusal::refused("check-failed", error))?
+        .map_err(|error| Refusal::refused(RefusalCode::RegistryCheckFailed, error))?
         .ok_or_else(|| Refusal::usage(format!("{} has no workspace manifest", dir.display())))?
         .with_library_root(options.libraries.as_deref().map(Path::new));
     let order = plan::order(&workspace, options.workspace).map_err(check_refusal)?;
@@ -126,7 +126,7 @@ pub(crate) fn run(
         let member = &workspace.members[id];
         if !scoped(&id.name) {
             return Err(Refusal::refused(
-                "check-failed",
+                RefusalCode::RegistryCheckFailed,
                 format!(
                     "{}: {id} needs a scoped package name to publish",
                     member.manifest_path.display()
@@ -135,7 +135,7 @@ pub(crate) fn run(
         }
         member
             .check_pins()
-            .map_err(|error| Refusal::refused("check-failed", error))?;
+            .map_err(|error| Refusal::refused(RefusalCode::RegistryCheckFailed, error))?;
         if options.workspace || workspace.member.as_ref() == Some(id) {
             descriptions.insert(
                 id.clone(),
@@ -174,7 +174,7 @@ pub(crate) fn run(
             let head = client.release_checkpoint(time).map_err(trust)?;
             let binding = client.scope_binding(&head, scope).map_err(trust)?;
             if binding.is_none() && options.no_recovery {
-                agent_contract::confirm(options.yes, 1, false).map_err(|error| {
+                contract::confirm(options.yes, 1, false).map_err(|error| {
                     error
                         .field("scope", json!(scope))
                         .field("generation", json!("0"))
@@ -185,6 +185,7 @@ pub(crate) fn run(
     }
 
     let mut receipts = Vec::new();
+    let mut warnings = Vec::new();
     let mut human = Vec::new();
     for (index, job) in jobs.iter().enumerate() {
         let client = store.registry(&job.id.name, None).map_err(Refusal::usage)?;
@@ -208,7 +209,7 @@ pub(crate) fn run(
             &descriptions[&job.id],
             &origin,
         );
-        let (receipt, lines) = result.map_err(|error| {
+        let member_out = result.map_err(|error| {
             let error = error
                 .field("scope", json!(scope))
                 .field("generation", json!(generation.to_string()));
@@ -221,33 +222,24 @@ pub(crate) fn run(
                 error
             }
         })?;
-        receipts.push(receipt);
-        human.extend(lines);
+        receipts.push(member_out.result);
+        warnings.extend(member_out.warnings);
+        human.extend(member_out.human);
     }
     let value = if options.workspace {
-        let warnings: BTreeSet<_> = receipts
-            .iter()
-            .flat_map(|receipt| {
-                receipt["warnings"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-            })
-            .collect();
         let origins: BTreeSet<_> = receipts
             .iter()
             .filter_map(|row| row["origin"].as_str())
             .collect();
         json!({
-            "ok":true,"verb":"publish","dry_run":options.dry_run,
+            "verb":"publish","dry_run":options.dry_run,
             "origin":if origins.len() == 1 { origins.first().copied() } else { None },
-            "warnings":warnings,"members":receipts,
+            "members":receipts,
         })
     } else {
         receipts.pop().expect("one selected package")
     };
-    Ok((value, human))
+    Ok(Outcome::new(value, warnings, human).dry_run(options.dry_run))
 }
 
 fn scope_name(id: &Id) -> &str {
@@ -269,7 +261,7 @@ fn publish_member(
     job: &plan::Job,
     description: &str,
     origin: &str,
-) -> Result<(Value, Vec<String>)> {
+) -> Result<Outcome> {
     let (scope, name) = job.id.name.rsplit_once('/').expect("scoped member");
     let options = publication.options;
     let http = publication
@@ -318,14 +310,15 @@ fn publish_member(
         .or_else(|| enrollment.as_ref().map(|plan| &plan.grants))
         .expect("current or initial grants");
     if options.dry_run {
-        let receipt = dry_plan(&intent, job, grants, enrollment.as_ref());
+        let (receipt, warnings) = dry_plan(&intent, job, grants, enrollment.as_ref());
         if let Some(enrollment) = enrollment {
             *publication.binding = Some(ScopeBinding {
                 generation: 1,
                 grants: enrollment.grants,
             });
         }
-        return Ok((receipt.clone(), vec![format!("plan {receipt}")]));
+        let human = vec![format!("plan {receipt}")];
+        return Ok(Outcome::new(receipt, warnings, human).dry_run(true));
     }
     let signed = if let Some(enrollment) = &enrollment {
         if !enrollment.visible {
@@ -378,7 +371,7 @@ fn publish_member(
             grants,
             enrollment.as_ref(),
         )?,
-        Err(error) if error.code() == "label-conflict" => {
+        Err(error) if error.code() == RefusalCode::RegistryLabelConflict => {
             receipt::resume_genesis(publication.client, job, &intent, grants)?.ok_or(error)?
         }
         Err(error) => return Err(error),
@@ -419,13 +412,10 @@ fn publish_member(
             }
         }
     }
-    for warning in confirmed.receipt["warnings"].as_array().expect("warnings") {
-        lines.push(format!(
-            "warning: {}",
-            warning.as_str().expect("warning code")
-        ));
+    for warning in &confirmed.warnings {
+        lines.push(format!("warning: {}", warning.code.as_str()));
     }
-    Ok((confirmed.receipt, lines))
+    Ok(Outcome::new(confirmed.receipt, confirmed.warnings, lines))
 }
 
 fn dry_plan(
@@ -433,15 +423,19 @@ fn dry_plan(
     job: &plan::Job,
     grants: &[Grant],
     enrollment: Option<&enrollment::Enrollment>,
-) -> Value {
+) -> (Value, Vec<hirsel_envelope::Diagnostic>) {
     let mut entries = Vec::new();
     if enrollment.is_some() {
         entries.push(json!({"entry":"scope-bind","scope":intent.scope,"generation":"1"}));
     }
     entries.push(json!({"entry":"release","identity":job.id.to_string(),
         "version":job.version.to_string(),"root":job.root.to_string()}));
-    json!({
-        "ok":true,"verb":"publish","dry_run":true,"origin":intent.origin,
+    let mut warnings = Vec::new();
+    if enrollment::Paths::for_scope(intent.scope).is_some_and(|paths| paths.recovery.is_file()) {
+        warnings.push(contract::warning_recovery_on_disk());
+    }
+    let value = json!({
+        "verb":"publish","dry_run":true,"origin":intent.origin,
         "name":job.id.name,"version":job.version.to_string(),"root":job.root.to_string(),
         "scope":{"name":intent.scope,"generation":intent.generation.to_string(),
             "grants":receipt::grants(grants, enrollment)},
@@ -454,12 +448,8 @@ fn dry_plan(
         "ceilings":job.ceilings,"entries":entries,
         "frames":job.frames.iter().map(|root| root.to_string()).collect::<Vec<_>>(),
         "child_roots":job.logged.iter().map(|root| root.to_string()).collect::<Vec<_>>(),
-        "warnings":if enrollment::Paths::for_scope(intent.scope).is_some_and(|paths| paths.recovery.is_file()) {
-            vec!["recovery-on-disk"]
-        } else {
-            Vec::new()
-        },
-    })
+    });
+    (value, warnings)
 }
 
 fn release_hint(release: &Release) -> Value {

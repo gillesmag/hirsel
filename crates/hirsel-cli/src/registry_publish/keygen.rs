@@ -1,7 +1,9 @@
 //! Create a registry owner key in the operator's key file.
+use super::contract::{self, Outcome, Refusal};
 use super::signer::{keys::mldsa65_subject, ssh::fingerprint};
 use hirsel_cli_args::{RegistryKeygenOption, Request};
 use hirsel_core_net::{key_wrap::SignAlg, sign_key};
+use hirsel_envelope::ContractMode;
 use serde_json::{Value, json};
 use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
@@ -26,48 +28,45 @@ fn create(path: &Path) -> io::Result<Value> {
     Ok(mldsa65_subject(&key.public))
 }
 
-fn refuse(code: &str, message: &str, machine: bool) {
-    if machine {
-        println!("{}", json!({"ok": false, "code": code, "message": message}));
-    } else {
-        eprintln!("registry keygen: {message}");
-    }
-}
-
-pub(crate) fn usage(message: &str, machine: bool) -> i32 {
-    refuse("usage", message, machine);
-    2
-}
-
 pub(crate) fn run(request: Request<RegistryKeygenOption>) -> i32 {
     let machine = request.options.contains(&RegistryKeygenOption::Json);
-    let Some(path) = request.positional else {
-        return usage("registry keygen requires PATH", machine);
+    let outcome = execute(request.positional);
+    contract::render(
+        "registry keygen",
+        ContractMode::Execute,
+        false,
+        machine,
+        outcome,
+    )
+}
+
+fn execute(positional: Option<String>) -> contract::Result<Outcome> {
+    let Some(path) = positional else {
+        return Err(Refusal::usage("registry keygen requires PATH"));
     };
     let subject = match create(Path::new(&path)) {
         Ok(subject) => subject,
         Err(error) => {
             let message = format!("{path}: {error}");
             if error.kind() == io::ErrorKind::AlreadyExists {
-                return usage(&message, machine);
+                return Err(Refusal::usage(message));
             }
-            refuse("internal", &message, machine);
-            return 1;
+            return Err(Refusal::internal(message));
         }
     };
     let fingerprint = fingerprint(&subject);
-    if machine {
-        println!(
-            "{}",
-            json!({
-                "path": path, "algorithm": subject[0], "fingerprint": fingerprint,
-                "public_key": subject[1], "subject": subject,
-            })
-        );
-    } else {
-        println!(
-            "path: {path}\nalgorithm: ml-dsa-65\nfingerprint: {fingerprint}\nsubject: {subject}"
-        );
-    }
-    0
+    let result = json!({
+        "path": path,
+        "algorithm": subject[0],
+        "fingerprint": fingerprint,
+        "public_key": subject[1],
+        "subject": subject,
+    });
+    let human = vec![
+        format!("path: {path}"),
+        "algorithm: ml-dsa-65".into(),
+        format!("fingerprint: {fingerprint}"),
+        format!("subject: {subject}"),
+    ];
+    Ok(Outcome::new(result, Vec::new(), human))
 }

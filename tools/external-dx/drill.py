@@ -245,7 +245,7 @@ class Drill:
         self.step("new-key", 5, "ssh-keygen", "-q", "-t", "ed25519", "-N", "",
                   "-f", ssh / "id_ed25519")
         enrolled = self.cli("enroll", 30, "registry", "enroll", "--self-certified", "--json",
-                            validate=lambda report: registry_receipt(report, "enroll"))
+                            validate=lambda report: registry_receipt(report, "enroll"))["result"]
         scope = enrolled["scope"]["name"]
         require(re.fullmatch(r"k\.hirsel\.ai/[a-z2-7]{26}", scope), "invalid enrolled scope")
         name = f"drill{uuid.uuid4().hex[:12]}"
@@ -259,7 +259,7 @@ class Drill:
                  validate=lambda report: publish_plan(report, package, version))
         try:
             published = self.cli("publish", 120, "publish", "--json", cwd=path,
-                                 validate=lambda report: published_release(report, package, version))
+                                 validate=lambda report: published_release(report, package, version))["result"]
             self.cli("whoami", 10, "registry", "whoami", "--json",
                      validate=lambda report: registry_receipt(report, "whoami"))
             self.cli("publish-again", 30, "publish", "--json", cwd=path,
@@ -267,9 +267,9 @@ class Drill:
             with (path / "lib.hirsel").open("a") as source:
                 source.write("\npub fn another_answer() -> u64 {\n    43\n}\n")
             self.cli("publish-conflict", 30, "publish", "--json", cwd=path, status=3,
-                     validate=lambda report: require(report.get("ok") is False
-                         and report.get("code") == "label-conflict",
-                         "conflicting publication did not return label-conflict"))
+                     validate=lambda report: require(report.get("exit") == 3
+                         and (report.get("error") or {}).get("code") == "registry_label_conflict",
+                         "conflicting publication did not return registry_label_conflict"))
             self.cli("add-own", 60, "add", exact, "--json", cwd=app,
                      validate=lambda report: require(
                          report["result"]["evidence"]["root"] == published["root"],
@@ -292,29 +292,33 @@ class Drill:
 
 
 def registry_receipt(report, verb):
-    require(report.get("ok") is True and report.get("verb") == verb and report.get("origin") == ORIGIN,
+    result = report.get("result") or {}
+    require(report.get("exit") == 0 and report.get("error") is None
+            and result.get("verb") == verb and result.get("origin") == ORIGIN,
             f"missing successful {verb} receipt from the public registry")
+    return result
 
 
 def published_release(report, package, version):
-    registry_receipt(report, "publish")
-    require(report["name"] == package and report["version"] == version
-            and re.fullmatch(DIGEST, report["root"]) and report["release"].isdecimal(),
+    result = registry_receipt(report, "publish")
+    require(result["name"] == package and result["version"] == version
+            and re.fullmatch(DIGEST, result["root"]) and result["release"].isdecimal(),
             "publish receipt did not identify a verified release entry")
+    return result
 
 
 def publish_plan(report, package, version):
-    registry_receipt(report, "publish")
-    require(report.get("dry_run") is True
-            and report["scope"]["name"] == package.rsplit("/", 1)[0]
+    result = registry_receipt(report, "publish")
+    require(result.get("dry_run") is True
+            and result["scope"]["name"] == package.rsplit("/", 1)[0]
             and any(row["entry"] == "release" and row["identity"] == f"{package}@1"
-                    and row["version"] == version for row in report["entries"]),
+                    and row["version"] == version for row in result["entries"]),
             "dry run did not plan the exact library release")
 
 
 def same_publication(report, published):
-    published_release(report, published["name"], published["version"])
-    require(all(report[key] == published[key] for key in ("root", "release")),
+    result = published_release(report, published["name"], published["version"])
+    require(all(result[key] == published[key] for key in ("root", "release")),
             "same label and content changed the release entry")
 
 

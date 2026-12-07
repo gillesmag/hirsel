@@ -1,8 +1,9 @@
 //! Administration of a registry through its authenticated logs.
 
+use super::contract::{self, Outcome, Refusal, Result};
 use super::signer::ssh::fingerprint;
-use hirsel_cli_args::agent_contract::{Refusal, Result};
 use hirsel_cli_args::{RegistryAdminOption, Request};
+use hirsel_envelope::RefusalCode;
 use hirsel_pkg::package_manifest::name::registry_scope;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::registry_fetch::now;
@@ -19,7 +20,7 @@ type EnrollmentEvidence = (
     Vec<serde::de::IgnoredAny>,
 );
 
-fn scope(request: Request<RegistryAdminOption>) -> Result<(Value, Vec<String>)> {
+fn scope(request: Request<RegistryAdminOption>) -> Result<Outcome> {
     let scope = request
         .positional
         .as_deref()
@@ -34,7 +35,8 @@ fn scope(request: Request<RegistryAdminOption>) -> Result<(Value, Vec<String>)> 
     let history = client.scope_history(&head, scope).map_err(Refusal::trust)?;
     let Some((initial, current)) = history.changes.first().zip(history.changes.last()) else {
         return Err(
-            Refusal::refused("authority", "the scope is unclaimed").field("scope", json!(scope))
+            Refusal::refused(RefusalCode::RegistryAuthority, "the scope is unclaimed")
+                .field("scope", json!(scope)),
         );
     };
     let evidence = initial.evidence.ok_or_else(invalid_evidence)?;
@@ -62,10 +64,10 @@ fn scope(request: Request<RegistryAdminOption>) -> Result<(Value, Vec<String>)> 
     };
     let mut warnings = Vec::new();
     if list.as_deref() == Some("login") {
-        warnings.push("login-key-proof");
+        warnings.push(contract::warning_login_key_proof());
     }
     if recovery_file(scope).is_some_and(|path| path.is_file()) {
-        warnings.push("recovery-on-disk");
+        warnings.push(contract::warning_recovery_on_disk());
     }
     if current
         .binding
@@ -73,7 +75,7 @@ fn scope(request: Request<RegistryAdminOption>) -> Result<(Value, Vec<String>)> 
         .iter()
         .any(|grant| grant.role == Role::Owner && grant.subject[0] != "ml-dsa-65")
     {
-        warnings.push("classical-owner");
+        warnings.push(contract::warning_classical_owner());
     }
     let proof = json!({
         "channel": channel,
@@ -127,14 +129,15 @@ fn scope(request: Request<RegistryAdminOption>) -> Result<(Value, Vec<String>)> 
         human.push(format!("  {package}"));
     }
     for warning in &warnings {
-        human.push(format!("warning: {warning}"));
+        human.push(format!("warning: {}", warning.code.as_str()));
     }
-    Ok((
+    Ok(Outcome::new(
         json!({
-            "ok": true, "verb": "scope", "origin": origin, "mode": mode, "warnings": warnings,
+            "verb": "scope", "origin": origin, "mode": mode,
             "scope": {"name": scope, "generation": generation, "proof": proof, "grants": grants},
             "witnesses": client.route().witnesses(), "history": history_rows, "packages": packages,
         }),
+        warnings,
         human,
     ))
 }
@@ -198,7 +201,7 @@ mod status;
 mod watch;
 mod whoami;
 
-type Receipt = (Value, Vec<String>);
+type Receipt = Outcome;
 
 #[derive(Default)]
 struct AdminOptions {

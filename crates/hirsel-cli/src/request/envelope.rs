@@ -8,6 +8,7 @@ pub(super) fn error_to_envelope(
     error: Box<dyn std::error::Error>,
 ) -> Envelope {
     let mut env = Envelope::read(command.clone());
+    env.contract = hirsel_cli_args::default_contract(&command);
     if structured_execution(args).is_some() || matches!(command.as_str(), "build" | "fix") {
         env.contract = ContractMode::Execute;
     }

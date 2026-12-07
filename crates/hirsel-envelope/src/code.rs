@@ -104,6 +104,9 @@ refusal_codes! {
     RegistryForgeUnavailable => "registry_forge_unavailable",
     RegistryTrust => "registry_trust",
     RegistryPendingProof => "registry_pending_proof",
+    RegistryRecoveryOnDisk => "registry_recovery_on_disk",
+    RegistryLoginKeyProof => "registry_login_key_proof",
+    RegistryClassicalOwner => "registry_classical_owner",
     // Operator / host / store / dev / toolchain / CLI
     InvalidInput => "invalid_input",
     InvalidName => "invalid_name",

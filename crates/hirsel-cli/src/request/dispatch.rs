@@ -1,6 +1,6 @@
 use super::output::admit_target;
 use super::*;
-use hirsel_cli_args::{ExplainOption, FmtOption, Invocation, NewOption, agent_contract};
+use hirsel_cli_args::{ExplainOption, FmtOption, Invocation, NewOption};
 #[path = "compute.rs"]
 mod compute;
 #[path = "envelope.rs"]
@@ -117,16 +117,6 @@ pub(super) fn run(
         Err(error) => {
             use hirsel_cli_args::ParseError;
             let name = hirsel_cli_args::command_path(&args);
-            if name == "registry keygen" {
-                return conclude(Outcome::Exit(crate::registry_publish::keygen::usage(
-                    &error.into_detail(),
-                    json,
-                )));
-            }
-            if agent_contract::is_command(name) {
-                let error = agent_contract::Refusal::usage(error.into_detail());
-                return conclude(Outcome::Exit(agent_contract::render(json, Err(error))));
-            }
             if matches!(name, "version" | "upgrade") {
                 return conclude(Outcome::Exit(crate::operator_cli::upgrade::invalid_parse(
                     name, &args, error, json,
@@ -170,16 +160,6 @@ pub(super) fn run(
     };
     let invocation = match action {
         hirsel_cli_args::Action::Help(help) => {
-            if json
-                && let Some(command) = help
-                && agent_contract::is_command(command.name)
-            {
-                let guide = serde_json::json!({"ok":true,"verb":command.name,"help":hirsel_cli_args::describe(command),"warnings":[]});
-                return conclude(Outcome::Exit(agent_contract::render(
-                    true,
-                    Ok((guide, Vec::new())),
-                )));
-            }
             return conclude(Outcome::Exit(operator_cli::finite::schema_help(help, json)));
         }
         hirsel_cli_args::Action::Version => {
@@ -237,16 +217,33 @@ pub(super) fn run(
         Invocation::RegistryKeygen(request) => {
             conclude(Outcome::Exit(crate::registry_publish::keygen::run(request)))
         }
-        Invocation::RegistryAdmin(request) => conclude(Outcome::Exit(agent_contract::render(
-            json,
-            crate::registry_publish::admin::run(request),
-        ))),
-        Invocation::Publish(request) => conclude(Outcome::Exit(agent_contract::render(
-            json,
-            crate::registry_publish::run(request, |resolution, id, libraries, scratch| {
-                check_registry_member(compiler, resolution, id, libraries, scratch)
-            }),
-        ))),
+        Invocation::RegistryAdmin(request) => {
+            let command_name = request.command.name;
+            let dry_run = request
+                .options
+                .contains(&hirsel_cli_args::RegistryAdminOption::RegistryDryRun);
+            conclude(Outcome::Exit(crate::registry_publish::contract::render(
+                command_name,
+                hirsel_cli_args::default_contract(command_name),
+                dry_run,
+                json,
+                crate::registry_publish::admin::run(request),
+            )))
+        }
+        Invocation::Publish(request) => {
+            let dry_run = request
+                .options
+                .contains(&hirsel_cli_args::PublishOption::RegistryDryRun);
+            conclude(Outcome::Exit(crate::registry_publish::contract::render(
+                "publish",
+                hirsel_cli_args::default_contract("publish"),
+                dry_run,
+                json,
+                crate::registry_publish::run(request, |resolution, id, libraries, scratch| {
+                    check_registry_member(compiler, resolution, id, libraries, scratch)
+                }),
+            )))
+        }
         Invocation::Add(request) => {
             conclude(Outcome::Exit(crate::package_add::run(compiler, request)?))
         }
@@ -626,9 +623,7 @@ pub fn main(compiler: hirsel_core_ids::CompilerIdentity, mut args: Vec<String>) 
         Err(e) => Err(e),
     })
     .unwrap_err();
-    if let Some((command, is_stream)) = hirsel_cli_args::render::detect_json_invocation(&args)
-        && !hirsel_cli_args::agent_contract::is_command(&command)
-    {
+    if let Some((command, is_stream)) = hirsel_cli_args::render::detect_json_invocation(&args) {
         launch::check_memory_limit(error.as_ref());
         let mut env = error_to_envelope(command.clone(), &args, error);
         let code = if is_stream {
@@ -650,12 +645,13 @@ fn check_registry_member(
     id: &hirsel_pkg::package_content::Id,
     libraries: Option<&str>,
     scratch: Option<&Path>,
-) -> agent_contract::Result<()> {
-    use agent_contract::Refusal;
+) -> crate::registry_publish::contract::Result<()> {
+    use crate::registry_publish::contract::Refusal;
+    use hirsel_envelope::RefusalCode;
     let manifest = &resolution.workspace.members[id].manifest_path;
     let refused = || {
         Refusal::refused(
-            "check-failed",
+            RefusalCode::RegistryCheckFailed,
             format!("publish: {} does not check", manifest.display()),
         )
     };
@@ -685,7 +681,7 @@ fn check_registry_member(
             true,
             hirsel_core_driver::installation::installed_packages,
         )
-        .map_err(|error| Refusal::refused("check-failed", error))?;
+        .map_err(|error| Refusal::refused(RefusalCode::RegistryCheckFailed, error))?;
     let (checked, printed) = hirsel_guard::output::capture(|| {
         match run_compiler_request(
             compiler,
@@ -703,8 +699,17 @@ fn check_registry_member(
         ) {
             Ok(outcome) => Ok(outcome),
             Err(error) => {
+                let diags = error
+                    .downcast_ref::<std::io::Error>()
+                    .and_then(|io_err| {
+                        io_err.get_ref().and_then(|c| {
+                            c.downcast_ref::<hirsel_core_driver::checked::RejectedCheck>()
+                        })
+                    })
+                    .and_then(|rejected| rejected.product.all_machine_diagnostics().ok())
+                    .unwrap_or_default();
                 report_request_error(error.as_ref());
-                Err(refused())
+                Err(refused().with_diagnostics(diags))
             }
         }
     });

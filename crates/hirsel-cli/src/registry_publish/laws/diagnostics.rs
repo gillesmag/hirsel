@@ -14,7 +14,7 @@ fn publish_preflights_missing_and_unlogged_registry_roots() {
     let base = fixture.publish("workspace/base", &["--dry-run", "--json"]);
     assert_eq!(base.0, Some(0), "{base:?}");
     let plan: Value = serde_json::from_str(&base.1).unwrap();
-    let root = Root::parse(plan["root"].as_str().unwrap()).unwrap();
+    let root = Root::parse(plan["result"]["root"].as_str().unwrap()).unwrap();
     write_registry_dependency(&fixture, &peer, root);
     let rows = [(
         Id {
@@ -83,7 +83,7 @@ fn publish_preflights_missing_and_unlogged_registry_roots() {
     let dry = fixture.publish("external", &["--dry-run", "--json"]);
     assert_eq!(dry.0, Some(0), "{dry:?}");
     let plan: Value = serde_json::from_str(&dry.1).unwrap();
-    assert_eq!(plan["child_roots"], json!([logged.to_string()]));
+    assert_eq!(plan["result"]["child_roots"], json!([logged.to_string()]));
     assert_eq!(peer.state.lock().unwrap().posts, ["base"]);
     let real = fixture.publish("external", &[]);
     assert_eq!(real.0, Some(0), "{real:?}");
@@ -100,33 +100,33 @@ fn publish_displays_bounded_single_line_422_details() {
     let cases = [
         (
             tuple.to_string(),
-            "check-failed",
+            "registry_check_failed",
             "tested root is absent".into(),
         ),
         (
             json!({"code":"invalid", "detail":"missing\r\nchild \u{202e}root"}).to_string(),
-            "invalid",
+            "registry_invalid",
             "missing child root".into(),
         ),
         (
             json!({"error":"invalid", "message":"expected a release"}).to_string(),
-            "invalid",
+            "registry_invalid",
             "expected a release".into(),
         ),
         (
             json!({"reason":"", "error":"release check refused"}).to_string(),
-            "invalid",
+            "registry_invalid",
             "release check refused".into(),
         ),
         (
             "\r\nmissing \x1bchild\t root\n".into(),
-            "invalid",
+            "registry_invalid",
             "missing child root".into(),
         ),
-        (detail, "invalid", format!("{}…", "é".repeat(254))),
+        (detail, "registry_invalid", format!("{}…", "é".repeat(254))),
         (
             String::new(),
-            "invalid",
+            "registry_invalid",
             "the submission is malformed or inconsistent".into(),
         ),
     ];

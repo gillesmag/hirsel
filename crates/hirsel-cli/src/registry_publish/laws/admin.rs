@@ -49,7 +49,7 @@ fn scope_refuses_tampered_history_and_uses_the_latest_grant() {
     let (exit, out, err) = fixture.run(".", &request);
     assert_eq!(exit, Some(6), "{out}{err}");
     let refused: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(refused["code"], "trust");
+    assert_eq!(refused["error"]["code"], "registry_trust");
     peer.state.lock().unwrap().tamper = None;
     let (exit, out, err) = fixture.run(".", &request);
     assert_eq!(exit, Some(0), "{out}{err}");
@@ -64,12 +64,12 @@ fn scope_refuses_tampered_history_and_uses_the_latest_grant() {
         )
     };
     assert_eq!(
-        receipt["scope"]["grants"],
+        receipt["result"]["scope"]["grants"],
         json!([{"role":"owner", "kind":"ed25519", "fingerprint":fingerprint(&next)}])
     );
-    assert_eq!(receipt["scope"]["generation"], "2");
+    assert_eq!(receipt["result"]["scope"]["generation"], "2");
     assert_eq!(
-        receipt["history"][0]["grants"][0]["fingerprint"],
+        receipt["result"]["history"][0]["grants"][0]["fingerprint"],
         fingerprint(&old)
     );
 }
@@ -128,13 +128,13 @@ fn status_uses_the_verified_predecessor_and_checks_the_committed_event() {
         root,
         [null, ["security", "broken example"]],
     ]);
-    assert_eq!(plan["plan"]["intent"], expected);
+    assert_eq!(plan["result"]["plan"]["intent"], expected);
     assert!(peer.state.lock().unwrap().status_rows.is_empty());
     peer.state.lock().unwrap().corrupt_status_bundle = true;
     let (exit, out, err) = fixture.run_env(".", &[&retire[..], &["--json"]].concat(), &env);
     assert_eq!(exit, Some(6), "{out}{err}");
     let refusal: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(refusal["code"], "trust");
+    assert_eq!(refusal["error"]["code"], "registry_trust");
     peer.state.lock().unwrap().corrupt_status_bundle = false;
     let predecessor = {
         let state = peer.state.lock().unwrap();
@@ -146,7 +146,7 @@ fn status_uses_the_verified_predecessor_and_checks_the_committed_event() {
     let (exit, out, err) = fixture.run_env(".", &reinstate, &env);
     assert_eq!(exit, Some(0), "{out}{err}");
     let receipt: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(receipt["event"], "1");
+    assert_eq!(receipt["result"]["event"], "1");
     let current: Value =
         serde_json::from_slice(&peer.state.lock().unwrap().status_rows[1]).unwrap();
     assert_eq!(current[2], predecessor);
@@ -232,12 +232,12 @@ fn status_uses_the_verified_predecessor_and_checks_the_committed_event() {
     let (exit, out, err) = fixture.run_env(".", &takedown, &env);
     assert_eq!(exit, Some(5), "{out}{err}");
     let refusal: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(refusal["retry_after"], 23);
+    assert_eq!(refusal["error"]["retry"]["after_seconds"], 23);
     let (exit, out, err) = fixture.run_env(".", &takedown, &env);
     assert_eq!(exit, Some(0), "{out}{err}");
     let receipt: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(receipt["event"], "4");
-    assert_eq!(receipt["signer"]["role"], "legal");
+    assert_eq!(receipt["result"]["event"], "4");
+    assert_eq!(receipt["result"]["signer"]["role"], "legal");
 }
 
 #[test]
@@ -271,14 +271,14 @@ fn grant_and_revoke_verify_each_generation_and_confirm_one_owner() {
     let (exit, out, err) = fixture.run_env(".", &grant, &env);
     assert_eq!(exit, Some(4), "{out}{err}");
     let refusal: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(refusal["code"], "needs-yes");
+    assert_eq!(refusal["error"]["code"], "needs_yes");
     let prior = peer.state.lock().unwrap().scope().unwrap();
     assert_eq!(prior, (1, vec![json!(["owner", fixture.subject()])]));
 
     let (exit, out, err) = fixture.run_env(".", &[&grant[..], &["--yes"]].concat(), &env);
     assert_eq!(exit, Some(0), "{out}{err}");
     let receipt: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(receipt["generation"], "2");
+    assert_eq!(receipt["result"]["generation"], "2");
     let mut desired = vec![
         json!(["owner", fixture.subject()]),
         json!(["publisher", secondary, ["base"], ["advise", "publish"]]),
@@ -303,7 +303,7 @@ fn grant_and_revoke_verify_each_generation_and_confirm_one_owner() {
     let (exit, out, err) = fixture.run_env(".", &revoke, &env);
     assert_eq!(exit, Some(0), "{out}{err}");
     let receipt: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(receipt["generation"], "3");
+    assert_eq!(receipt["result"]["generation"], "3");
     assert_eq!(
         peer.state.lock().unwrap().scope().unwrap(),
         (3, vec![json!(["owner", fixture.subject()])])
@@ -319,8 +319,8 @@ fn enroll_reuses_its_pending_challenge_and_commits_a_bind_without_a_release() {
     let env = [("HIRSEL_TEST_GENESIS_PEER", peer.authority.clone())];
     let args = ["registry", "enroll", "fixture.test", "--json"];
     for (flags, code) in [
-        (&["--no-recovery"][..], "needs-yes"),
-        (&[][..], "pending-proof"),
+        (&["--no-recovery"][..], "needs_yes"),
+        (&[][..], "registry_pending_proof"),
     ] {
         let (exit, out, err) = fixture.run_env(".", &[&args[..], flags].concat(), &env);
         assert_eq!(
@@ -329,17 +329,17 @@ fn enroll_reuses_its_pending_challenge_and_commits_a_bind_without_a_release() {
             "{out}{err}"
         );
         let report: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(report["code"], code);
+        assert_eq!(report["error"]["code"], code);
         assert!(peer.state.lock().unwrap().rows.is_empty());
-        if code == "pending-proof" {
-            let line = report["proof"]["line"].as_str().unwrap();
-            let store = report["store"].as_str().unwrap();
+        if code == "registry_pending_proof" {
+            let line = report["result"]["proof"]["line"].as_str().unwrap();
+            let store = report["result"]["store"].as_str().unwrap();
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(
                 fs::metadata(store).unwrap().permissions().mode() & 0o777,
                 0o600
             );
-            let other = report["grants"]
+            let other = report["result"]["grants"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -355,10 +355,17 @@ fn enroll_reuses_its_pending_challenge_and_commits_a_bind_without_a_release() {
     let (exit, out, err) = fixture.run_env(".", &args, &env);
     assert_eq!(exit, Some(0), "{out}{err}");
     let report: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(report["scope"]["name"], "fixture.test");
-    assert_eq!(report["scope"]["generation"], "1");
-    assert_eq!(report["scope"]["proof"]["channel"], "https");
-    assert_eq!(report["warnings"], json!(["recovery-on-disk"]));
+    assert_eq!(report["result"]["scope"]["name"], "fixture.test");
+    assert_eq!(report["result"]["scope"]["generation"], "1");
+    assert_eq!(report["result"]["scope"]["proof"]["channel"], "https");
+    assert!(
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["severity"] == "warning" && d["code"] == "registry_recovery_on_disk"),
+        "{report}"
+    );
     let state = peer.state.lock().unwrap();
     let [bind] = state.rows.as_slice() else {
         panic!("no release may follow the bind");
@@ -422,7 +429,7 @@ fn whoami_ignores_a_forged_directory_role_and_an_unbound_scope() {
     assert_eq!(output.0, Some(0), "{output:?}");
     let response: Value = serde_json::from_str(&output.1).unwrap();
     assert_eq!(
-        response["signers"][0]["scopes"],
+        response["result"]["signers"][0]["scopes"],
         json!([{
             "name":"fixture.test", "origin":format!("https://{}", peer.authority), "generation":"2",
             "grant":{"role":"publisher", "kind":"ed25519", "fingerprint":fingerprint, "packages":["base"], "actions":["publish"]},
@@ -478,7 +485,7 @@ fn watch_retires_an_unexpected_release_once_and_replays_its_status() {
     assert_eq!(exit, Some(0), "{out}{err}");
     let plan: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(
-        plan["scopes"][0]["retirements"][0]["plan"]["intent"][5],
+        plan["result"]["scopes"][0]["retirements"][0]["plan"]["intent"][5],
         root
     );
     assert!(!state.exists());
@@ -487,13 +494,16 @@ fn watch_retires_an_unexpected_release_once_and_replays_its_status() {
     let (exit, out, err) = fixture.run_env(".", &watch, &env);
     assert_eq!(exit, Some(0), "{out}{err}");
     let first: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(first["scopes"][0]["events"][0]["fields"]["root"], root);
-    assert_eq!(first["scopes"][0]["retirements"][0]["event"], "0");
+    assert_eq!(
+        first["result"]["scopes"][0]["events"][0]["fields"]["root"],
+        root
+    );
+    assert_eq!(first["result"]["scopes"][0]["retirements"][0]["event"], "0");
     let (exit, out, err) = fixture.run_env(".", &watch, &env);
     assert_eq!(exit, Some(0), "{out}{err}");
     let next: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(next["scopes"][0]["retirements"], json!([]));
-    let event = &next["scopes"][0]["events"][0];
+    assert_eq!(next["result"]["scopes"][0]["retirements"], json!([]));
+    let event = &next["result"]["scopes"][0]["events"][0];
     assert_eq!(event["action"], "retire");
     assert_eq!(event["fields"]["root"], root);
 }

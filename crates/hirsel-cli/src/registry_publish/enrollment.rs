@@ -1,8 +1,6 @@
+use super::contract::{Refusal, Result};
 use super::signer::{self, Intent, Signers};
-use hirsel_cli_args::{
-    Exit,
-    agent_contract::{Refusal, Result},
-};
+use hirsel_envelope::{ExitClass, RefusalCode};
 use hirsel_pkg::registry_verify::{Grant, Role};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -48,7 +46,7 @@ impl Enrollment {
     ) -> Result<Self> {
         if scope.starts_with("k.hirsel.ai/") {
             return Err(Refusal::refused(
-                "enrollment-refused",
+                RefusalCode::RegistryEnrollmentRefused,
                 "enroll a self-certifying scope before publishing",
             ));
         }
@@ -175,8 +173,8 @@ impl Enrollment {
 
     pub(super) fn pending(&self) -> Refusal {
         Refusal::new(
-            Exit::Pending,
-            "pending-proof",
+            ExitClass::Pending,
+            RefusalCode::RegistryPendingProof,
             "the scope needs the enrollment proof shown in the plan",
         )
         .field("proof", self.proof.clone())

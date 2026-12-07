@@ -75,13 +75,17 @@ fn keygen_creates_a_private_seed_file_and_reports_its_public_identity() {
     let seed = mldsa65::seed(&der).expect("RFC 9881 seed form");
     let key = parse(contents.as_bytes(), path).unwrap();
     assert!(matches!(key, Key::MlDsa65 { .. }));
-    let report: Value = serde_json::from_slice(&created.stdout).unwrap();
+    let envelope: Value = serde_json::from_slice(&created.stdout).unwrap();
+    assert_eq!(envelope["v"], 2);
+    assert_eq!(envelope["command"], "registry keygen");
+    assert_eq!(envelope["exit"], 0);
+    let report = &envelope["result"];
     let public = BASE64
         .decode(report["public_key"].as_str().unwrap())
         .unwrap();
     let fingerprint = BASE64.encode(Sha256::digest(&public));
     assert!(
-        report
+        *report
             == json!({
                 "path": path, "algorithm": "ml-dsa-65", "public_key": BASE64.encode(&public),
                 "subject": key.subject(),

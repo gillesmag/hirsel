@@ -21,7 +21,6 @@ macro_rules! eprintln {
 
 mod requests;
 pub use requests::*;
-pub mod agent_contract;
 pub mod exits;
 pub mod render;
 pub use exits::{Exit, ExitClass, Exits};
@@ -185,7 +184,7 @@ commands! {
         exits Finite [NeedsFlag];
     #[first_day]
     "publish", "publish [DIR] [--workspace] [--key PATH | --agent-key FINGERPRINT] [--json] [--dry-run] [--no-recovery --yes]", "Check, sign and publish a library to its routed registry, enrolling an unclaimed scope.";
-        Publish(PublishOption), One:
+        [RegistrySubmit] Publish(PublishOption), One:
             PublishWorkspace, SignerKey as Once, SignerAgentKey as Once, PublishSourceCommit as Once, PackageStore, Libraries, HELP,
             Json as Once, RegistryDryRun as Once, RegistryYes as Once, PublishNoRecovery as Once;
         exits Registry [];
@@ -295,46 +294,46 @@ commands! {
         Simple(NoOption), Namespace: HELP;
         exits Registry [];
     "registry scope", "registry scope SCOPE [--json]", "Show a registry scope's verified grants, proof and history.";
-        RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once;
+        [RegistryRead] RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once;
         exits Registry [];
     "registry keygen", "registry keygen PATH [--json]", "Create an ML-DSA-65 private key file and print its public identity.";
-        RegistryKeygen(RegistryKeygenOption), One: HELP, Json as Once;
+        [RegistryKeygen] RegistryKeygen(RegistryKeygenOption), One: HELP, Json as Once;
         exits Registry [];
     "registry retire", "registry retire NAME@VERSION --reason REASON [-m TEXT] [--dry-run] [--json]", "Retire a release.";
-        RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryReason as Once, RegistryMessage as Once, SignerKey as Once, SignerAgentKey as Once;
+        [RegistrySubmit] RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryReason as Once, RegistryMessage as Once, SignerKey as Once, SignerAgentKey as Once;
         exits Registry [];
     "registry reinstate", "registry reinstate NAME@VERSION [-m TEXT] [--dry-run] [--json]", "Reinstate a retired release.";
-        RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryMessage as Once, SignerKey as Once, SignerAgentKey as Once;
+        [RegistrySubmit] RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryMessage as Once, SignerKey as Once, SignerAgentKey as Once;
         exits Registry [];
     "registry advise", "registry advise NAME@VERSION (--osv FILE | --withdraw OSV-ID) [--dry-run] [--json]", "Publish or withdraw a release advisory.";
-        RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryOsv as Once, RegistryWithdraw as Once, SignerKey as Once, SignerAgentKey as Once;
+        [RegistrySubmit] RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryOsv as Once, RegistryWithdraw as Once, SignerKey as Once, SignerAgentKey as Once;
         exits Registry [];
     "registry takedown", "registry takedown NAME@VERSION --reason TEXT [-m TEXT] [--dry-run] [--json]", "Remove a release with its legal key.";
-        RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryReason as Once, RegistryMessage as Once, SignerKey as Once;
+        [RegistrySubmit] RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryReason as Once, RegistryMessage as Once, SignerKey as Once;
         exits Registry [];
     "registry ci", "registry ci <init>", "Manage registry publishing workflows.";
         Simple(NoOption), Namespace: HELP;
         exits Registry [];
     "registry enroll", "registry enroll (SCOPE | --self-certified) [--ci WORKFLOW] [--publisher KEY]... [--owner KEY]... [--no-recovery] [--wait DURATION] [--dry-run] [--yes] [--json]", "Enroll a scope without a release.";
-        RegistryAdmin(RegistryAdminOption), One: HELP, RegistryCi as Once, RegistryPublisher as Repeatable, RegistryOwner as Repeatable, PublishNoRecovery as Once, RegistryWait as Once, RegistrySelfCertified as Once, RegistryEnvironment as Once, Json as Once, RegistryDryRun as Once, RegistryYes as Once, SignerKey as Once, SignerAgentKey as Once;
+        [RegistrySubmit] RegistryAdmin(RegistryAdminOption), One: HELP, RegistryCi as Once, RegistryPublisher as Repeatable, RegistryOwner as Repeatable, PublishNoRecovery as Once, RegistryWait as Once, RegistrySelfCertified as Once, RegistryEnvironment as Once, Json as Once, RegistryDryRun as Once, RegistryYes as Once, SignerKey as Once, SignerAgentKey as Once;
         exits Registry [];
     "registry grant", "registry grant SCOPE (KEY | --agent FINGERPRINT | --ci WORKFLOW) --role ROLE [--labels A,B] [--advise] [--dry-run] [--yes] [--json]", "Add or replace a subject grant.";
-        RegistryAdmin(RegistryAdminOption), OneOrPair: HELP, RegistryAgent as Once, RegistryCi as Once, RegistryRole as Once, RegistryLabels as Once, RegistryAdvise as Once, RegistryEnvironment as Once, Json as Once, RegistryDryRun as Once, RegistryYes as Once, SignerKey as Once, SignerAgentKey as Once;
+        [RegistrySubmit] RegistryAdmin(RegistryAdminOption), OneOrPair: HELP, RegistryAgent as Once, RegistryCi as Once, RegistryRole as Once, RegistryLabels as Once, RegistryAdvise as Once, RegistryEnvironment as Once, Json as Once, RegistryDryRun as Once, RegistryYes as Once, SignerKey as Once, SignerAgentKey as Once;
         exits Registry [];
     "registry revoke", "registry revoke SCOPE FINGERPRINT|WORKFLOW [--dry-run] [--yes] [--json]", "Revoke a subject grant.";
-        RegistryAdmin(RegistryAdminOption), Pair: HELP, Json as Once, RegistryDryRun as Once, RegistryYes as Once, SignerKey as Once, SignerAgentKey as Once;
+        [RegistrySubmit] RegistryAdmin(RegistryAdminOption), Pair: HELP, Json as Once, RegistryDryRun as Once, RegistryYes as Once, SignerKey as Once, SignerAgentKey as Once;
         exits Registry [];
     "registry ci init", "registry ci init [--forge KIND] [--environment NAME] [--labels A,B] [--dry-run] [--yes] [--json]", "Install a publish workflow and grant its publisher.";
-        RegistryAdmin(RegistryAdminOption), None: HELP, RegistryForge as Once, RegistryEnvironment as Once, RegistryLabels as Once, Json as Once, RegistryDryRun as Once, RegistryYes as Once, SignerKey as Once, SignerAgentKey as Once;
+        [RegistrySubmit] RegistryAdmin(RegistryAdminOption), None: HELP, RegistryForge as Once, RegistryEnvironment as Once, RegistryLabels as Once, Json as Once, RegistryDryRun as Once, RegistryYes as Once, SignerKey as Once, SignerAgentKey as Once;
         exits Registry [];
     "registry recover", "registry recover SCOPE --code-file PATH [--revoke FINGERPRINT]... [--dry-run] [--yes] [--json]", "Use the recovery owner to grant a new owner key.";
-        RegistryAdmin(RegistryAdminOption), One: HELP, RegistryCodeFile as Once, RegistryRevoke as Repeatable, Json as Once, RegistryDryRun as Once, RegistryYes as Once;
+        [RegistrySubmit] RegistryAdmin(RegistryAdminOption), One: HELP, RegistryCodeFile as Once, RegistryRevoke as Repeatable, Json as Once, RegistryDryRun as Once, RegistryYes as Once;
         exits Registry [];
     "registry whoami", "registry whoami [--json]", "Show detected signers and their verified registry grants.";
-        RegistryAdmin(RegistryAdminOption), None: HELP, Json as Once, SignerKey as Once, SignerAgentKey as Once;
+        [RegistryRead] RegistryAdmin(RegistryAdminOption), None: HELP, Json as Once, SignerKey as Once, SignerAgentKey as Once;
         exits Registry [];
     "registry watch", "registry watch SCOPE... [--expect FINGERPRINT]... [--retire-unexpected] [--dry-run] [--json]", "Watch verified registry history for unexpected signers.";
-        RegistryAdmin(RegistryAdminOption), Many: HELP, RegistryExpect as Repeatable, RegistryRetireUnexpected as Once, RegistryDryRun as Once, Json as Once, SignerKey as Once, SignerAgentKey as Once;
+        [RegistrySubmit] RegistryAdmin(RegistryAdminOption), Many: HELP, RegistryExpect as Repeatable, RegistryRetireUnexpected as Once, RegistryDryRun as Once, Json as Once, SignerKey as Once, SignerAgentKey as Once;
         exits Registry [];
     "pack", "pack [package-dir] -o FILE [options]", "Publish a library and its dependency closure to an archive.";
         Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, Libraries, HELP, Output;
@@ -644,7 +643,7 @@ Sources:
 ";
 
 mod help_text;
-pub use help_text::{describe, help, named};
+pub use help_text::{default_contract, describe, help, named};
 pub use parsing::{command_path, parse_detailed, requires_offline};
 pub use types::ParseError;
 mod parsing;

@@ -102,6 +102,7 @@ pub(super) struct Confirmed {
     pub(super) release: Release,
     pub(super) binding: ScopeBinding,
     pub(super) receipt: Value,
+    pub(super) warnings: Vec<hirsel_envelope::Diagnostic>,
 }
 
 pub(super) fn confirm(
@@ -241,10 +242,10 @@ fn report(
     let origin = client.route().origin().to_string();
     let mut warnings = Vec::new();
     if Paths::for_scope(scope_name).is_some_and(|paths| paths.recovery.is_file()) {
-        warnings.push("recovery-on-disk");
+        warnings.push(super::contract::warning_recovery_on_disk());
     }
     if proof.as_ref().is_some_and(|proof| proof["list"] == "login") {
-        warnings.push("login-key-proof");
+        warnings.push(super::contract::warning_login_key_proof());
     }
     let card = card(client, &release)?;
     let mode = if client.route().preview() {
@@ -261,14 +262,15 @@ fn report(
         scope["proof"] = proof;
     }
     let receipt = json!({
-        "ok":true,"verb":"publish","origin":origin,"mode":mode,
+        "verb":"publish","origin":origin,"mode":mode,
         "name":job.id.name,"version":job.version.to_string(),"root":job.root.to_string(),
         "release":release.index().to_string(),"scope":scope,"signer":subject(signer),
-        "card":card,"url":url,"warnings":warnings,
+        "card":card,"url":url,
     });
     Ok(Confirmed {
         release,
         receipt,
+        warnings,
         binding: ScopeBinding {
             generation,
             grants: grants_used.to_vec(),

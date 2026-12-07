@@ -9,6 +9,36 @@ pub(super) fn find(name: &str) -> Option<&'static CommandSpec> {
     COMMANDS.iter().find(|command| command.name == name)
 }
 
+/// Default `ContractMode` declared for `command` (before mode-changing flags such as
+/// `--plan`, `--dry-run`, `--wait`, or `--check`).
+pub fn default_contract(command: &str) -> hirsel_envelope::ContractMode {
+    use super::types::ReadContract;
+    use hirsel_envelope::ContractMode;
+    match find(command).and_then(|spec| spec.contract) {
+        Some(
+            ReadContract::Upgrade
+            | ReadContract::Deploy
+            | ReadContract::Decision
+            | ReadContract::Restore
+            | ReadContract::PackageEdit
+            | ReadContract::RegistrySubmit,
+        ) => ContractMode::Submit,
+        Some(
+            ReadContract::TapeCapture
+            | ReadContract::TapeExport
+            | ReadContract::DevStream
+            | ReadContract::Execute
+            | ReadContract::Fix
+            | ReadContract::Build
+            | ReadContract::Rehearsal
+            | ReadContract::RegistryKeygen,
+        ) => ContractMode::Execute,
+        Some(ReadContract::DevWait | ReadContract::DevStop) => ContractMode::Wait,
+        Some(ReadContract::Retirement) => ContractMode::Plan,
+        _ => ContractMode::Read,
+    }
+}
+
 pub(super) fn children(
     command: &CommandSpec,
 ) -> impl Iterator<Item = (&'static str, &'static CommandSpec)> {
@@ -179,20 +209,32 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
                 false,
             ),
             ReadContract::Build => ("workspace", "local", "package built", false),
+            ReadContract::RegistryRead => {
+                ("registry", "local", "verified registry state read", false)
+            }
+            ReadContract::RegistrySubmit => (
+                "registry",
+                "signer",
+                "verified registry entry committed, planned, or refused",
+                false,
+            ),
+            ReadContract::RegistryKeygen => ("file", "local", "ML-DSA-65 owner key written", false),
         };
         let mode = match contract {
             ReadContract::Upgrade
             | ReadContract::Deploy
             | ReadContract::Decision
             | ReadContract::Restore
-            | ReadContract::PackageEdit => "submit",
+            | ReadContract::PackageEdit
+            | ReadContract::RegistrySubmit => "submit",
             ReadContract::TapeCapture
             | ReadContract::TapeExport
             | ReadContract::DevStream
             | ReadContract::Execute
             | ReadContract::Fix
             | ReadContract::Build
-            | ReadContract::Rehearsal => "execute",
+            | ReadContract::Rehearsal
+            | ReadContract::RegistryKeygen => "execute",
             ReadContract::DevWait | ReadContract::DevStop => "wait",
             ReadContract::Retirement => "plan",
             _ => "read",
@@ -250,6 +292,9 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             spec["result"]["payload"] = json!({"variants":["Planned", "Applied", "Unchanged", "AwaitDecision", "Declined", "Refused", "Invalid", "Blocked", "NeedsFlag"],
                 "fields":["change", "plan", "plan_digest", "action", "intent", "committed", "pending", "evidence", "consent"]});
         }
+        if matches!(contract, ReadContract::RegistrySubmit) {
+            spec["result"]["--dry-run"] = json!({"contract":"plan","effect":"none"});
+        }
     } else {
         spec["result"] = match command.name {
             "lsp" => json!({"type":"stream","protocol":"lsp","transport":"stdio"}),
@@ -258,10 +303,6 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             "config export" => {
                 json!({"type":"finite","contract":"read","required":["FILE","--json"],"wire":"config"})
             }
-            "publish" => json!({
-                "type":"finite","contract":"submit",
-                "--dry-run":{"contract":"plan","effect":"none"},
-            }),
             "build" => {
                 json!({"type":"finite","v":hirsel_envelope::SCHEMA_VERSION,"wire":"compiler","--emit recipe":{"type":"finite","v":hirsel_envelope::SCHEMA_VERSION,"contract":"execute"}})
             }

@@ -581,6 +581,7 @@ pub(crate) fn invalid(name: &str, detail: String, json: bool) -> i32 {
 
 pub(crate) fn invalid_parse(name: &str, error: ParseError, json: bool) -> i32 {
     let mut env = Envelope::read(name.to_owned());
+    env.contract = cli::default_contract(name);
     let failure = match error {
         ParseError::UnknownCommand(command) => {
             let (detail, suggestion) = unknown_command(&command);

@@ -279,3 +279,172 @@ fn s1_canonical_envelope_schema_law() {
         assert_eq!(doc["error"]["code"], "invalid_input");
     }
 }
+
+#[test]
+fn s2_registry_envelope_schema_law() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+
+    // 1. `--help --json` for publish & registry commands emits canonical v2 `help` envelopes.
+    for args in [
+        &["publish", "--help", "--json"][..],
+        &["registry", "keygen", "--help", "--json"],
+        &["registry", "scope", "--help", "--json"],
+        &["registry", "enroll", "--help", "--json"],
+    ] {
+        let doc = assert_envelope_law(&run_isolated(&root, args), 0, "help");
+        assert_eq!(
+            doc["result"]["result"]["v"], SCHEMA_VERSION,
+            "{args:?}: {doc}"
+        );
+    }
+
+    // 2. `registry keygen --json` success + refusal (already exists / missing operand).
+    let key_path = root.join("owner.pem");
+    let key_arg = key_path.to_str().unwrap();
+    let created = assert_envelope_law(
+        &run_isolated(&root, &["registry", "keygen", key_arg, "--json"]),
+        0,
+        "registry keygen",
+    );
+    assert_eq!(created["contract"], "execute");
+    assert_eq!(created["outcome"]["effect"], "committed");
+    assert_eq!(created["result"]["algorithm"], "ml-dsa-65");
+    assert_eq!(created["diagnostics"], serde_json::json!([]));
+
+    let duplicate = assert_envelope_law(
+        &run_isolated(&root, &["registry", "keygen", key_arg, "--json"]),
+        2,
+        "registry keygen",
+    );
+    assert_eq!(duplicate["error"]["code"], "invalid_input");
+    assert_eq!(duplicate["contract"], "execute");
+
+    // 3. Usage / invalid / authority refusals across `publish` and every `registry *` command.
+    let cases: &[(&str, &[&str], i32, &str, &str)] = &[
+        (
+            "publish",
+            &["publish", "--json"],
+            2,
+            "submit",
+            "invalid_input",
+        ),
+        (
+            "publish",
+            &["publish", "--dry-run", "--json"],
+            2,
+            "plan",
+            "invalid_input",
+        ),
+        (
+            "publish",
+            &["publish", "--json", "--unknown-flag"],
+            2,
+            "submit",
+            "invalid_input",
+        ),
+        (
+            "registry keygen",
+            &["registry", "keygen", "--json"],
+            2,
+            "execute",
+            "invalid_input",
+        ),
+        (
+            "registry scope",
+            &["registry", "scope", "--json"],
+            2,
+            "read",
+            "invalid_input",
+        ),
+        (
+            "registry scope",
+            &["registry", "scope", "not_a_scope", "--json"],
+            2,
+            "read",
+            "invalid_input",
+        ),
+        (
+            "registry whoami",
+            &["registry", "whoami", "--key", "/nonexistent", "--json"],
+            3,
+            "read",
+            "registry_authority",
+        ),
+        (
+            "registry enroll",
+            &["registry", "enroll", "--json"],
+            2,
+            "submit",
+            "invalid_input",
+        ),
+        (
+            "registry grant",
+            &["registry", "grant", "--json"],
+            2,
+            "submit",
+            "invalid_input",
+        ),
+        (
+            "registry revoke",
+            &["registry", "revoke", "--json"],
+            2,
+            "submit",
+            "invalid_input",
+        ),
+        (
+            "registry retire",
+            &["registry", "retire", "--json"],
+            2,
+            "submit",
+            "invalid_input",
+        ),
+        (
+            "registry reinstate",
+            &["registry", "reinstate", "--json"],
+            2,
+            "submit",
+            "invalid_input",
+        ),
+        (
+            "registry advise",
+            &["registry", "advise", "--json"],
+            2,
+            "submit",
+            "invalid_input",
+        ),
+        (
+            "registry takedown",
+            &["registry", "takedown", "--json"],
+            2,
+            "submit",
+            "invalid_input",
+        ),
+        (
+            "registry ci init",
+            &["registry", "ci", "init", "--json"],
+            2,
+            "submit",
+            "invalid_input",
+        ),
+        (
+            "registry recover",
+            &["registry", "recover", "--json"],
+            2,
+            "submit",
+            "invalid_input",
+        ),
+        (
+            "registry watch",
+            &["registry", "watch", "--json"],
+            2,
+            "submit",
+            "invalid_input",
+        ),
+    ];
+    for &(expected_cmd, args, expected_exit, expected_contract, expected_code) in cases {
+        let doc = assert_envelope_law(&run_isolated(&root, args), expected_exit, expected_cmd);
+        assert_eq!(doc["contract"], expected_contract, "{args:?}: {doc}");
+        assert_eq!(doc["error"]["code"], expected_code, "{args:?}: {doc}");
+    }
+}

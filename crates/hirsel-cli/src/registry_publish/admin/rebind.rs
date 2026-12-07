@@ -1,9 +1,10 @@
 //! An owner can replace one grant without taking the next generation from input.
 
+use super::super::contract::{self, Outcome, Refusal, Result};
 use super::super::{enrollment::grant_wire, hex, receipt, signer, signer_refusal, wire};
 use super::{AdminOptions, Receipt, recovery_file};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use hirsel_cli_args::agent_contract::{self, Refusal, Result};
+use hirsel_envelope::{Diagnostic, RefusalCode};
 use hirsel_pkg::package_manifest::name::identifier;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::registry_fetch::{Client, now};
@@ -53,7 +54,9 @@ pub(super) fn run(
     let binding = client
         .scope_binding(&head, scope)
         .map_err(Refusal::trust)?
-        .ok_or_else(|| Refusal::refused("authority", "the scope is unclaimed"))?;
+        .ok_or_else(|| {
+            Refusal::refused(RefusalCode::RegistryAuthority, "the scope is unclaimed")
+        })?;
     let signing_owner = signers
         .owner_for(scope, &binding.grants)
         .map_err(signer_refusal)?;
@@ -109,17 +112,19 @@ pub(super) fn apply(
     }
     let origin = client.route().origin().to_string();
     grants.sort_by_cached_key(|grant| grant.subject.to_string());
+    let warnings = warnings(scope, &grants);
     let mut report = json!({
-        "ok": true, "verb": verb, "origin": origin, "dry_run": options.dry_run,
+        "verb": verb, "origin": origin, "dry_run": options.dry_run,
         "scope": scope, "generation": binding.generation.to_string(),
         "signer": receipt::subject(&signing_owner), "grants": receipt::grants(&grants, None),
-        "warnings": warnings(scope, &grants),
     });
     let mut human = vec![format!("{verb} {scope} on {origin}")];
     if grants == binding.grants {
         report["unchanged"] = json!(true);
         human.push("the grant already matches".into());
-        return Ok((report, human));
+        return Ok(Outcome::new(report, warnings, human)
+            .dry_run(options.dry_run)
+            .unchanged(true));
     }
     let owners = grants
         .iter()
@@ -127,7 +132,7 @@ pub(super) fn apply(
         .count();
     if owners == 0 {
         return Err(Refusal::refused(
-            "no-owner",
+            RefusalCode::RegistryNoOwner,
             "the scope must keep at least one owner",
         ));
     }
@@ -136,13 +141,13 @@ pub(super) fn apply(
         .any(|grant| grant.role == Role::Owner && grant.subject[0] == "oidc")
     {
         return Err(Refusal::refused(
-            "owner-must-be-key",
+            RefusalCode::RegistryOwnerMustBeKey,
             "a CI workflow cannot be an owner",
         ));
     }
     let keeps_signer = grants.contains(&signing_owner);
     if !options.dry_run {
-        agent_contract::confirm(options.yes, owners, !keeps_signer)?;
+        contract::confirm(options.yes, owners, !keeps_signer)?;
     }
     let next = binding
         .generation
@@ -195,7 +200,7 @@ pub(super) fn apply(
         human.push(format!("generation {} to {next}", binding.generation));
         human.push(format!("signer {}", signed.report));
     }
-    Ok((report, human))
+    Ok(Outcome::new(report, warnings, human).dry_run(options.dry_run))
 }
 
 pub(super) fn fingerprint(subject: &Value) -> String {
@@ -204,16 +209,16 @@ pub(super) fn fingerprint(subject: &Value) -> String {
     fingerprint.into()
 }
 
-pub(super) fn warnings(scope: &str, grants: &[Grant]) -> Vec<&'static str> {
+pub(super) fn warnings(scope: &str, grants: &[Grant]) -> Vec<Diagnostic> {
     let mut warnings = Vec::new();
     if recovery_file(scope).is_some_and(|path| path.is_file()) {
-        warnings.push("recovery-on-disk");
+        warnings.push(contract::warning_recovery_on_disk());
     }
     if grants
         .iter()
         .any(|grant| grant.role == Role::Owner && grant.subject[0] != "ml-dsa-65")
     {
-        warnings.push("classical-owner");
+        warnings.push(contract::warning_classical_owner());
     }
     warnings
 }

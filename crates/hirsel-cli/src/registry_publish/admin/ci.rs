@@ -1,11 +1,12 @@
 //! Forge repository identity and CI workflow installation.
 
+use super::super::contract::{self, Refusal, Result};
 use super::super::{
     signer::{self, Signers},
     signer_refusal,
 };
 use super::{AdminOptions, Receipt, rebind};
-use hirsel_cli_args::agent_contract::{self, Refusal, Result};
+use hirsel_envelope::RefusalCode;
 use hirsel_pkg::package_manifest::name::scoped;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::package_workspace::Workspace;
@@ -130,7 +131,7 @@ impl Repository {
         };
         let unavailable = || {
             Refusal::retry(
-                "forge-unavailable",
+                RefusalCode::RegistryForgeUnavailable,
                 "could not read the public repository record",
                 1,
             )
@@ -146,7 +147,7 @@ impl Repository {
             .call()
             .map_err(|_| unavailable())?;
         let status = response.status().as_u16();
-        let retry = agent_contract::retry_after(
+        let retry = contract::retry_after(
             response
                 .headers()
                 .get("retry-after")
@@ -156,14 +157,14 @@ impl Repository {
             200 => {}
             403 if response.headers().contains_key("retry-after") => {
                 return Err(Refusal::retry(
-                    "rate-limited",
+                    RefusalCode::RegistryRateLimited,
                     "the forge limited repository lookups",
                     retry,
                 ));
             }
             429 => {
                 return Err(Refusal::retry(
-                    "rate-limited",
+                    RefusalCode::RegistryRateLimited,
                     "the forge limited repository lookups",
                     retry,
                 ));
@@ -328,7 +329,9 @@ pub(super) fn run(mut opts: AdminOptions) -> Result<Receipt> {
     let binding = client
         .scope_binding(&head, scope)
         .map_err(Refusal::trust)?
-        .ok_or_else(|| Refusal::refused("authority", "the scope is unclaimed"))?;
+        .ok_or_else(|| {
+            Refusal::refused(RefusalCode::RegistryAuthority, "the scope is unclaimed")
+        })?;
     let owner = signers
         .owner_for(scope, &binding.grants)
         .map_err(signer_refusal)?;
@@ -338,7 +341,7 @@ pub(super) fn run(mut opts: AdminOptions) -> Result<Receipt> {
             .iter()
             .filter(|grant| grant.role == Role::Owner)
             .count();
-        agent_contract::confirm(opts.yes, owners, false)?;
+        contract::confirm(opts.yes, owners, false)?;
     }
     let (subject, secret) = match &repo.forge {
         Forge::GitHub | Forge::GitLab => (
@@ -376,7 +379,7 @@ pub(super) fn run(mut opts: AdminOptions) -> Result<Receipt> {
     } else {
         Some(stage(&path, template.as_bytes(), 0o644)?)
     };
-    let (mut value, mut human) = rebind::apply(
+    let mut out = rebind::apply(
         "ci init",
         scope,
         rebind::Edit::Grant(grant),
@@ -388,22 +391,22 @@ pub(super) fn run(mut opts: AdminOptions) -> Result<Receipt> {
         &mut signers,
     )?;
     if let Some(file) = pending {
-        persist(file, &path).map_err(|error| error.field("grant", value.clone()))?;
+        persist(file, &path).map_err(|error| error.field("grant", out.result.clone()))?;
     }
-    value["repo_id"] = json!(id);
-    value["file"] = json!(path.display().to_string());
+    out.result["repo_id"] = json!(id);
+    out.result["file"] = json!(path.display().to_string());
     if opts.dry_run {
-        value["workflow"] = json!(template);
+        out.result["workflow"] = json!(template);
     }
     if let Some(path) = secret {
-        value["signing_key"] = json!(path.display().to_string());
-        human.push(format!(
+        out.result["signing_key"] = json!(path.display().to_string());
+        out.human.push(format!(
             "CI secret HIRSEL_SIGNING_KEY uses {}",
             path.display()
         ));
     }
-    human.push(format!("workflow {}", path.display()));
-    Ok((value, human))
+    out.human.push(format!("workflow {}", path.display()));
+    Ok(out)
 }
 
 fn ci_key(path: &Path, dry_run: bool) -> Result<Value> {

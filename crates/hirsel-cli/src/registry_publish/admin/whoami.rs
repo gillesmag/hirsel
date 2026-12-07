@@ -1,13 +1,14 @@
 //! The Directory suggests scopes. Only included release-log grants authorize a role.
 
+use super::super::contract::{self, Outcome, Refusal, Result};
 use super::super::{receipt, signer::Signers, signer_refusal};
 use super::{AdminOptions, Receipt, rebind};
-use hirsel_cli_args::agent_contract::{self, Refusal, Result};
+use hirsel_envelope::RefusalCode;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::registry_fetch::now;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::Read;
 
 #[derive(Deserialize)]
@@ -30,7 +31,7 @@ pub(super) fn run(opts: AdminOptions) -> Result<Receipt> {
         .ok_or_else(|| Refusal::usage("whoami requires network access"))?;
     let mut signers = Signers::discover(opts.key, opts.agent_key).map_err(signer_refusal)?;
     let candidates = signers.discovered(Some(agent)).map_err(signer_refusal)?;
-    let mut warnings = BTreeSet::new();
+    let mut warnings = Vec::new();
     if let Some(data) = super::super::signer::data_home()
         && let Ok(files) = std::fs::read_dir(data.join("hirsel/recovery"))
         && files.flatten().any(|entry| {
@@ -38,7 +39,7 @@ pub(super) fn run(opts: AdminOptions) -> Result<Receipt> {
                 && entry.file_type().is_ok_and(|kind| kind.is_file())
         })
     {
-        warnings.insert("recovery-on-disk");
+        warnings.push(contract::warning_recovery_on_disk());
     }
     let origins = store.registry_origins().map_err(Refusal::usage)?;
     let time = now().map_err(Refusal::internal)?;
@@ -86,9 +87,14 @@ pub(super) fn run(opts: AdminOptions) -> Result<Receipt> {
     }
     let rows = output.into_values().collect::<Vec<_>>();
     let mut human = rows.iter().map(Value::to_string).collect::<Vec<_>>();
-    human.extend(warnings.iter().map(|warning| format!("warning: {warning}")));
-    Ok((
-        json!({"ok": true, "verb": "whoami", "origin": origins.iter().map(ToString::to_string).collect::<Vec<_>>(), "signers": rows, "warnings": warnings}),
+    human.extend(
+        warnings
+            .iter()
+            .map(|warning| format!("warning: {}", warning.code.as_str())),
+    );
+    Ok(Outcome::new(
+        json!({"verb": "whoami", "origin": origins.iter().map(ToString::to_string).collect::<Vec<_>>(), "signers": rows}),
+        warnings,
         human,
     ))
 }
@@ -107,25 +113,25 @@ fn hints(
         .build()
         .header("content-type", "application/json")
         .send(json!({"fingerprint": fingerprint}).to_string())
-        .map_err(|_| Refusal::retry("busy", "the Directory lookup failed", 1))?;
+        .map_err(|_| Refusal::retry(RefusalCode::RegistryBusy, "the Directory lookup failed", 1))?;
     let status = response.status().as_u16();
     if status == 422 {
         return Err(Refusal::refused(
-            "invalid",
+            RefusalCode::RegistryInvalid,
             "the Directory could not enumerate candidate scopes for this fingerprint",
         ));
     }
     if status != 200 {
-        let retry = agent_contract::retry_after(
+        let retry = contract::retry_after(
             response
                 .headers()
                 .get("retry-after")
                 .and_then(|value| value.to_str().ok()),
         );
         let code = if status == 429 {
-            "rate-limited"
+            RefusalCode::RegistryRateLimited
         } else {
-            "busy"
+            RefusalCode::RegistryBusy
         };
         return Err(Refusal::retry(
             code,
@@ -140,7 +146,13 @@ fn hints(
         .as_reader()
         .take((LIMIT + 1) as u64)
         .read_to_end(&mut raw)
-        .map_err(|_| Refusal::retry("busy", "could not read the Directory lookup", 1))?;
+        .map_err(|_| {
+            Refusal::retry(
+                RefusalCode::RegistryBusy,
+                "could not read the Directory lookup",
+                1,
+            )
+        })?;
     if raw.len() > LIMIT {
         return Err(Refusal::trust("oversized Directory lookup reply"));
     }

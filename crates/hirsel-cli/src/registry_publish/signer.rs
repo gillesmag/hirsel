@@ -11,9 +11,10 @@ pub(super) mod ci;
 pub(super) mod keys;
 pub(super) mod ssh;
 
+use super::contract::Refusal;
 use super::{Failure, hex};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use hirsel_cli_args::agent_contract::Refusal;
+use hirsel_envelope::RefusalCode;
 use hirsel_pkg::registry_verify::{Action, Grant, Role};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -311,7 +312,7 @@ impl Signers {
             .map(|(_, grant)| grant.clone())
             .ok_or_else(|| {
                 Refusal::refused(
-                    "role",
+                    RefusalCode::RegistryRole,
                     "no available signer holds an owner grant on this scope",
                 )
                 .into()
@@ -463,7 +464,7 @@ impl Signers {
                     intent.scope, intent.action
                 )
             };
-            return Err(Refusal::refused("role", message).into());
+            return Err(Refusal::refused(RefusalCode::RegistryRole, message).into());
         };
         let candidate = &mut *candidates[index];
         let report = format!(
@@ -585,7 +586,7 @@ pub(super) fn sign_legal(
     intent: &Intent<'_>,
     pinned: [u8; 32],
     path: Option<String>,
-) -> hirsel_cli_args::agent_contract::Result<Signed> {
+) -> super::contract::Result<Signed> {
     let path = path
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HIRSEL_SIGNING_KEY").map(PathBuf::from))
@@ -594,14 +595,14 @@ pub(super) fn sign_legal(
         .map_err(|_| Refusal::usage("cannot read the offline legal key file"))?;
     let keys::Key::Ed25519(ref pair) = key else {
         return Err(Refusal::refused(
-            "authority",
+            RefusalCode::RegistryAuthority,
             "takedown requires the pinned legal Ed25519 key in PKCS#8 format",
         ));
     };
     use ring::signature::KeyPair as _;
     if pair.public_key().as_ref() != pinned {
         return Err(Refusal::refused(
-            "authority",
+            RefusalCode::RegistryAuthority,
             "the supplied key does not match the pinned legal key",
         ));
     }

@@ -245,29 +245,11 @@ pub fn bootstrap(request: &Bootstrap<'_>, authority: &Authority<'_>) -> Result<B
     })
 }
 
-pub use hirsel_cli_args::agent_contract::invocation as registry_invocation;
-
 pub fn run() -> Result<i32> {
     let published = crate::ReleaseSource::published();
     let authority = Authority::production(&published);
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let registry = registry_invocation(&args);
-    match run_with(&authority, args) {
-        Err(failure) if let Some(json) = registry => Ok(registry_failure(json, failure)),
-        outcome => outcome,
-    }
-}
-
-/// Keep startup failures in the same machine contract as the selected compiler.
-pub fn registry_failure(json: bool, failure: Failure) -> i32 {
-    use hirsel_cli_args::agent_contract::{self, Refusal};
-    let refusal = match failure.code {
-        Code::InvalidInput | Code::UnsupportedInlineToolchain => Refusal::usage(failure.detail),
-        Code::IntegrityFailure => Refusal::trust(failure.detail),
-        Code::Busy | Code::Unavailable => Refusal::retry("busy", failure.detail, 1),
-        _ => Refusal::internal(failure.detail),
-    };
-    agent_contract::render(json, Err(refusal))
+    run_with(&authority, args)
 }
 
 /// Emit a structured v2 `Envelope` (or `StreamRecord::end` for streaming commands) on startup
@@ -277,13 +259,53 @@ pub fn startup_json_failure<T: AsRef<std::ffi::OsStr>>(
     failure: &Failure,
 ) -> Option<i32> {
     let (command, stream) = hirsel_cli_args::render::detect_json_invocation(args)?;
+    let mut contract = hirsel_cli_args::default_contract(&command);
+    if contract == hirsel_envelope::ContractMode::Submit
+        && args
+            .iter()
+            .map(AsRef::as_ref)
+            .take_while(|arg| *arg != "--")
+            .any(|arg| arg == "--dry-run" || arg == "--plan")
+    {
+        contract = hirsel_envelope::ContractMode::Plan;
+    }
     let mut env: hirsel_envelope::Envelope<serde_json::Value> =
-        hirsel_envelope::Envelope::ok(command.clone(), hirsel_envelope::ContractMode::Read, None);
+        hirsel_envelope::Envelope::ok(command.clone(), contract, None);
     env.outcome = hirsel_envelope::Outcome::new("Observed", failure.effect.envelope_effect());
     if failure.code != Code::InvalidInput {
         env.target = Some(serde_json::json!(crate::host::HOST));
     }
-    let (refusal, diagnostics, next) = failure.to_envelope_parts();
+    let (mut refusal, mut diagnostics, next) = failure.to_envelope_parts();
+    if hirsel_cli_args::exits::is_registry(&command) {
+        let (code, exit_class, retry) = match failure.code {
+            Code::InvalidInput | Code::UnsupportedInlineToolchain | Code::StaleInstall => (
+                refusal.code,
+                hirsel_envelope::ExitClass::Invalid,
+                hirsel_envelope::RetryPolicy::None,
+            ),
+            Code::IntegrityFailure => (
+                hirsel_envelope::RefusalCode::RegistryTrust,
+                hirsel_envelope::ExitClass::Trust,
+                hirsel_envelope::RetryPolicy::None,
+            ),
+            Code::Busy | Code::Unavailable => (
+                hirsel_envelope::RefusalCode::RegistryBusy,
+                hirsel_envelope::ExitClass::Transient,
+                hirsel_envelope::RetryPolicy::After { after_seconds: 1 },
+            ),
+            _ => (
+                refusal.code,
+                hirsel_envelope::ExitClass::Negative,
+                hirsel_envelope::RetryPolicy::None,
+            ),
+        };
+        refusal.code = code;
+        refusal.exit_class = exit_class;
+        refusal.retry = retry;
+        if let Some(first) = diagnostics.first_mut() {
+            first.code = code;
+        }
+    }
     env.fail(refusal, diagnostics);
     env.next = next;
     let exit = if stream {
@@ -353,9 +375,7 @@ pub fn run_at(
             Ok(output::failure(command, contract, &error))
         }
         Err(error) => {
-            if registry_invocation(&raw_arguments).is_none()
-                && let Some(code) = startup_json_failure(&raw_arguments, &error)
-            {
+            if let Some(code) = startup_json_failure(&raw_arguments, &error) {
                 return Ok(code);
             }
             Err(error)

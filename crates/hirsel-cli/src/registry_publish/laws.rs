@@ -33,12 +33,17 @@ fn publish_agent_exits_without_stdin_or_a_terminal() {
         let output = fixture.run("recipe", args);
         assert_eq!(output.0, Some(exit), "{output:?}");
         let report: Value = serde_json::from_str(&output.1).expect("one JSON object on stdout");
-        assert_eq!(report["ok"], false, "{report}");
-        assert_eq!(report["code"], code, "{report}");
+        assert_eq!(report["v"], 2, "{report}");
+        assert_eq!(report["exit"], exit, "{report}");
+        assert_eq!(report["error"]["code"], code, "{report}");
     };
-    refusal(&["publish", "--json", "--generation", "1"], 2, "usage");
-    refusal(&["publish", "--json", "--key"], 2, "usage");
-    refusal(&["registry", "publish", "--json"], 2, "usage");
+    refusal(
+        &["publish", "--json", "--generation", "1"],
+        2,
+        "invalid_input",
+    );
+    refusal(&["publish", "--json", "--key"], 2, "invalid_input");
+    refusal(&["registry", "publish", "--json"], 2, "invalid_input");
 }
 
 #[test]

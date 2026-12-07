@@ -1,5 +1,6 @@
 //! Standalone enrollment and recovery with the same genesis inputs as publish.
 
+use super::super::contract::{self, Outcome, Refusal, Result};
 use super::super::{
     enrollment::{self, Enrollment, Paths},
     hex, receipt,
@@ -7,7 +8,7 @@ use super::super::{
     signer_refusal, wire,
 };
 use super::{AdminOptions, Receipt, ci, rebind, scope_operand};
-use hirsel_cli_args::agent_contract::{self, Refusal, Result};
+use hirsel_envelope::RefusalCode;
 use hirsel_pkg::package_store::PackageStore;
 use hirsel_pkg::registry_fetch::now;
 use hirsel_pkg::registry_verify::{Action, Grant, Role};
@@ -59,7 +60,7 @@ pub(super) fn enroll(operand: Option<&str>, mut opts: AdminOptions) -> Result<Re
             let subject = rebind::public_subject(path)?;
             if owner && subject[0] == "oidc" {
                 return Err(Refusal::refused(
-                    "owner-must-be-key",
+                    RefusalCode::RegistryOwnerMustBeKey,
                     "a CI workflow cannot be an owner",
                 ));
             }
@@ -96,7 +97,7 @@ pub(super) fn enroll(operand: Option<&str>, mut opts: AdminOptions) -> Result<Re
             .is_some()
         {
             return Err(Refusal::refused(
-                "stale-generation",
+                RefusalCode::RegistryStaleGeneration,
                 "the scope is already enrolled",
             ));
         }
@@ -149,19 +150,20 @@ pub(super) fn enroll(operand: Option<&str>, mut opts: AdminOptions) -> Result<Re
         .iter()
         .filter(|grant| grant.role == Role::Owner)
         .count();
+    let mut warnings = rebind::warnings(&scope, &genesis.grants);
     let mut report = json!({
-        "ok": true, "verb": "enroll", "origin": origin, "dry_run": opts.dry_run,
+        "verb": "enroll", "origin": origin, "dry_run": opts.dry_run,
         "scope": {"name": scope, "generation": "1", "proof":genesis.proof,
             "grants": receipt::grants(&genesis.grants, Some(&genesis))},
-        "intent_digest": format!("sha256:{digest}"), "warnings": rebind::warnings(&scope, &genesis.grants),
+        "intent_digest": format!("sha256:{digest}"),
     });
     let mut human = vec![format!("enroll {scope} on {origin}")];
     if opts.dry_run {
         report["plan"] = json!({"intent": intent.value(), "entry": "scope-bind", "log": "release", "needs_yes": owners == 1});
         human.push(format!("{}", report["plan"]));
-        return Ok((report, human));
+        return Ok(Outcome::new(report, warnings, human).dry_run(true));
     }
-    agent_contract::confirm(opts.yes, owners, false)?;
+    contract::confirm(opts.yes, owners, false)?;
     if !genesis.visible {
         return Err(genesis
             .pending()
@@ -196,14 +198,11 @@ pub(super) fn enroll(operand: Option<&str>, mut opts: AdminOptions) -> Result<Re
         .ok_or_else(invalid)?;
     report["signer"] = receipt::subject(grant);
     if report["scope"]["proof"]["list"] == "login" {
-        report["warnings"]
-            .as_array_mut()
-            .expect("warning list")
-            .push(json!("login-key-proof"));
+        warnings.push(contract::warning_login_key_proof());
     }
     human.push(format!("logged scope bind {}", locator.index));
     human.push(format!("signer {}", signed.report));
-    Ok((report, human))
+    Ok(Outcome::new(report, warnings, human))
 }
 
 pub(super) fn recover(operand: Option<&str>, opts: AdminOptions) -> Result<Receipt> {
@@ -238,7 +237,9 @@ pub(super) fn recover(operand: Option<&str>, opts: AdminOptions) -> Result<Recei
     let binding = client
         .scope_binding(&head, scope)
         .map_err(Refusal::trust)?
-        .ok_or_else(|| Refusal::refused("authority", "the scope is unclaimed"))?;
+        .ok_or_else(|| {
+            Refusal::refused(RefusalCode::RegistryAuthority, "the scope is unclaimed")
+        })?;
     let owner = binding
         .grants
         .iter()
@@ -273,24 +274,29 @@ pub(super) fn recover(operand: Option<&str>, opts: AdminOptions) -> Result<Recei
             }
             new_owner.install()?;
             let report = json!({
-                "ok": true, "verb": "recover", "origin": client.route().origin().to_string(),
+                "verb": "recover", "origin": client.route().origin().to_string(),
                 "scope": scope, "generation": binding.generation.to_string(), "store": paths.owner.display().to_string(),
                 "leaf": latest.index.to_string(), "dry_run": opts.dry_run,
-                "grants": receipt::grants(&binding.grants, None), "warnings": rebind::warnings(scope, &binding.grants),
+                "grants": receipt::grants(&binding.grants, None),
                 "signer": receipt::subject(&Grant { subject, role: Role::Owner }),
                 "recovered_receipt": true,
             });
-            return Ok((
+            return Ok(Outcome::new(
                 report,
+                rebind::warnings(scope, &binding.grants),
                 vec![format!(
                     "recovered {scope} at generation {}",
                     binding.generation
                 )],
-            ));
+            )
+            .dry_run(opts.dry_run));
         }
     }
     let owner = owner.ok_or_else(|| {
-        Refusal::refused("role", "the recovery code does not hold an owner grant")
+        Refusal::refused(
+            RefusalCode::RegistryRole,
+            "the recovery code does not hold an owner grant",
+        )
     })?;
     let mut grants = binding.grants.clone();
     for fingerprint in &opts.revoke {
@@ -310,14 +316,14 @@ pub(super) fn recover(operand: Option<&str>, opts: AdminOptions) -> Result<Recei
             .filter(|grant| grant.role == Role::Owner)
             .count()
             + 1;
-        agent_contract::confirm(opts.yes, owners, !grants.contains(&owner))?;
+        contract::confirm(opts.yes, owners, !grants.contains(&owner))?;
     }
     let new_owner = paths.recovery_owner(opts.dry_run)?;
     grants.push(Grant {
         subject: new_owner.key.subject(),
         role: Role::Owner,
     });
-    let (mut value, mut human) = rebind::apply(
+    let mut out = rebind::apply(
         "recover",
         scope,
         rebind::Edit::Replace(grants),
@@ -330,8 +336,9 @@ pub(super) fn recover(operand: Option<&str>, opts: AdminOptions) -> Result<Recei
     )?;
     new_owner
         .install()
-        .map_err(|error| error.field("grant", value.clone()))?;
-    value["store"] = json!(paths.owner.display().to_string());
-    human.push(format!("new owner key {}", paths.owner.display()));
-    Ok((value, human))
+        .map_err(|error| error.field("grant", out.result.clone()))?;
+    out.result["store"] = json!(paths.owner.display().to_string());
+    out.human
+        .push(format!("new owner key {}", paths.owner.display()));
+    Ok(out)
 }

@@ -28,6 +28,9 @@ pub(crate) enum ReadContract {
     Check,
     Fix,
     Build,
+    RegistryRead,
+    RegistrySubmit,
+    RegistryKeygen,
 }
 
 #[derive(Debug)]

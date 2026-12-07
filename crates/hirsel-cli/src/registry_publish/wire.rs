@@ -1,6 +1,7 @@
-use super::{Failure, METADATA_LIMIT, Result as AgentResult, decimal, hex, now, trust};
-use hirsel_cli_args::agent_contract::{self, Refusal};
+use super::contract::{self, Refusal, Result as AgentResult};
+use super::{Failure, METADATA_LIMIT, decimal, hex, now, trust};
 use hirsel_config_schema::registry::{DEFAULT_UPLOAD_FRAME_BYTES, DEFAULT_UPLOAD_TOTAL_BYTES};
+use hirsel_envelope::RefusalCode;
 use hirsel_pkg::package_content::{CONTENT_LIMIT, Id, Root};
 use hirsel_pkg::package_manifest::name::Version;
 use hirsel_pkg::package_store::PackageStore;
@@ -141,7 +142,7 @@ pub(super) fn submit_operation(
     if let Some(osv) = osv {
         if osv.len() > METADATA_LIMIT {
             return Err(Refusal::refused(
-                "too-large",
+                RefusalCode::RegistryTooLarge,
                 "the OSV document exceeds one MiB",
             ));
         }
@@ -158,7 +159,7 @@ fn metadata_frame(metadata: &Value) -> AgentResult<Vec<u8>> {
     let length = bytes.len() - 4;
     if length > METADATA_LIMIT {
         return Err(Refusal::refused(
-            "too-large",
+            RefusalCode::RegistryTooLarge,
             format!("submission metadata is {length} bytes, limit {METADATA_LIMIT} bytes"),
         ));
     }
@@ -192,13 +193,13 @@ fn send(
         .send(ureq::SendBody::from_reader(&mut body))
         .map_err(|_| {
             Refusal::retry(
-                "busy",
+                RefusalCode::RegistryBusy,
                 format!("{origin}: submit transport failed; the commit may be uncertain"),
                 1,
             )
         })?;
     let status = response.status().as_u16();
-    let retry_after = agent_contract::retry_after(
+    let retry_after = contract::retry_after(
         response
             .headers()
             .get("retry-after")
@@ -212,7 +213,7 @@ fn send(
         .read_to_end(&mut reply)
         .map_err(|_| {
             Refusal::retry(
-                "busy",
+                RefusalCode::RegistryBusy,
                 format!("{origin}: could not read submit reply (HTTP {status})"),
                 retry_after,
             )
@@ -220,7 +221,7 @@ fn send(
     // A front layer's 413 page can exceed the writer's reply bound; only its head is quoted.
     if status == 413 {
         return Err(Refusal::refused(
-            "too-large",
+            RefusalCode::RegistryTooLarge,
             size_refusal(&origin, size, &reply, proof),
         ));
     }
@@ -262,22 +263,26 @@ fn submit_refusal(
     retry_after: u64,
     proof: &str,
 ) -> Refusal {
-    let codes: &[&str] = match status {
+    let codes: &[(&str, RefusalCode)] = match status {
         403 => &[
-            "authority",
-            "role",
-            "token-reused",
-            "enrollment-refused",
-            "denied",
+            ("authority", RefusalCode::RegistryAuthority),
+            ("role", RefusalCode::RegistryRole),
+            ("token-reused", RefusalCode::RegistryTokenReused),
+            ("enrollment-refused", RefusalCode::RegistryEnrollmentRefused),
+            ("denied", RefusalCode::RegistryDenied),
         ],
-        409 => &["label-conflict", "stale-generation", "predecessor"],
+        409 => &[
+            ("label-conflict", RefusalCode::RegistryLabelConflict),
+            ("stale-generation", RefusalCode::RegistryStaleGeneration),
+            ("predecessor", RefusalCode::RegistryPredecessor),
+        ],
         422 => return invalid_refusal(origin, reply, proof),
         500 => return Refusal::internal(format!("{origin}: registry submit failed (HTTP 500)")),
         503 => {
             let (code, message) = match reply {
-                br#"["rate-limited"]"# => ("rate-limited", "registry rate limit"),
-                br#"["busy"]"# => ("busy", "registry busy"),
-                _ => ("busy", "registry unavailable"),
+                br#"["rate-limited"]"# => (RefusalCode::RegistryRateLimited, "registry rate limit"),
+                br#"["busy"]"# => (RefusalCode::RegistryBusy, "registry busy"),
+                _ => (RefusalCode::RegistryBusy, "registry unavailable"),
             };
             return Refusal::retry(
                 code,
@@ -308,16 +313,16 @@ fn submit_refusal(
                 let message = format!("{origin}: registry {budget} quota exceeded");
                 let refusal = if matches!(budget.as_str(), "attempts-subject" | "attempts-channel")
                 {
-                    Refusal::retry("quota", message, retry_after)
+                    Refusal::retry(RefusalCode::RegistryQuota, message, retry_after)
                 } else {
-                    Refusal::refused("quota", message)
+                    Refusal::refused(RefusalCode::RegistryQuota, message)
                 };
                 return refusal
                     .field("budget", budget.into())
                     .field("limit", limit.into());
             }
             return Refusal::retry(
-                "rate-limited",
+                RefusalCode::RegistryRateLimited,
                 format!("{origin}: registry rate limit"),
                 retry_after,
             );
@@ -325,7 +330,7 @@ fn submit_refusal(
         _ => return trust(format!("{origin}: unexpected submit HTTP {status}")),
     };
     if let Ok((code, message)) = serde_json::from_slice::<(String, String)>(reply)
-        && let Some(&known) = codes.iter().find(|known| **known == code)
+        && let Some(&(_, known)) = codes.iter().find(|(wire, _)| *wire == code)
     {
         let message = redact(&message, proof);
         return Refusal::refused(known, format!("{origin}: {message} (HTTP {status})"));
@@ -343,18 +348,23 @@ fn invalid_refusal(origin: &dyn std::fmt::Display, reply: &[u8], proof: &str) ->
         )
     {
         return Refusal::refused(
-            "min-hirsel",
+            RefusalCode::RegistryMinHirsel,
             format!(
                 "{origin}: the package needs Hirsel {required}, the registry runs {running} (HTTP 422)"
             ),
         );
     }
-    let codes = ["invalid", "no-owner", "owner-must-be-key", "check-failed"];
+    let codes = [
+        ("invalid", RefusalCode::RegistryInvalid),
+        ("no-owner", RefusalCode::RegistryNoOwner),
+        ("owner-must-be-key", RefusalCode::RegistryOwnerMustBeKey),
+        ("check-failed", RefusalCode::RegistryCheckFailed),
+    ];
     let known = |code: &str| {
         codes
             .into_iter()
-            .find(|&known| known == code)
-            .unwrap_or("invalid")
+            .find_map(|(wire, known)| (wire == code).then_some(known))
+            .unwrap_or(RefusalCode::RegistryInvalid)
     };
     let (code, detail) = match serde_json::from_slice::<Value>(reply) {
         Ok(Value::Array(row)) if row.len() == 2 => (
@@ -377,9 +387,9 @@ fn invalid_refusal(origin: &dyn std::fmt::Display, reply: &[u8], proof: &str) ->
                         .and_then(|text| refusal_detail(text, proof))
                 }),
         ),
-        Ok(Value::String(text)) => ("invalid", refusal_detail(&text, proof)),
+        Ok(Value::String(text)) => (RefusalCode::RegistryInvalid, refusal_detail(&text, proof)),
         Err(_) => (
-            "invalid",
+            RefusalCode::RegistryInvalid,
             std::str::from_utf8(reply).ok().and_then(|text| {
                 let text = text.trim_start();
                 if text.starts_with(['<', '{', '[', '"']) {
@@ -388,7 +398,7 @@ fn invalid_refusal(origin: &dyn std::fmt::Display, reply: &[u8], proof: &str) ->
                 refusal_detail(text, proof)
             }),
         ),
-        _ => ("invalid", None),
+        _ => (RefusalCode::RegistryInvalid, None),
     };
     let detail = detail
         .as_deref()
@@ -481,7 +491,7 @@ impl Receipt {
         }
         if head.size() < self.head_size {
             return Err(Refusal::retry(
-                "busy",
+                RefusalCode::RegistryBusy,
                 format!("{origin}: registry has not exposed the receipt's covering head"),
                 1,
             ));
@@ -516,6 +526,8 @@ impl Receipt {
 #[cfg(test)]
 mod tests {
     use super::submit_refusal;
+    use hirsel_envelope::{ExitClass, RefusalCode};
+    use serde_json::json;
 
     #[test]
     fn submit_refusal_decodes_closed_quota_budgets() {
@@ -536,26 +548,31 @@ mod tests {
         for (budget, retryable) in budgets {
             let reply = format!(r#"["quota","{budget}","7"]"#);
             let refusal = submit_refusal(&origin, 429, reply.as_bytes(), 12, "secret");
-            assert_eq!(refusal.code(), "quota", "budget {budget}");
-            let debug = format!("{refusal:?}");
-            let expected_exit = if retryable {
-                "exit: Transient"
-            } else {
-                "exit: Refused"
-            };
-            assert!(debug.contains(expected_exit), "{budget}: {debug}");
             assert_eq!(
-                debug.contains(r#""retry_after": Number(12)"#),
-                retryable,
-                "{budget}: {debug}"
+                refusal.code(),
+                RefusalCode::RegistryQuota,
+                "budget {budget}"
             );
-            assert!(
-                debug.contains(&format!(r#""budget": String("{budget}")"#)),
-                "budget field missing for {budget}: {debug}"
+            let expected_exit = if retryable {
+                ExitClass::Transient
+            } else {
+                ExitClass::Refused
+            };
+            assert_eq!(refusal.exit_class(), expected_exit, "{budget}: {refusal:?}");
+            assert_eq!(
+                refusal.retry_after(),
+                retryable.then_some(12),
+                "{budget}: {refusal:?}"
             );
-            assert!(
-                debug.contains(r#""limit": String("7")"#),
-                "limit field missing for {budget}: {debug}"
+            assert_eq!(
+                refusal.fields().get("budget"),
+                Some(&json!(budget)),
+                "budget field missing for {budget}: {refusal:?}"
+            );
+            assert_eq!(
+                refusal.fields().get("limit"),
+                Some(&json!("7")),
+                "limit field missing for {budget}: {refusal:?}"
             );
         }
         let legacy = submit_refusal(
@@ -565,6 +582,6 @@ mod tests {
             5,
             "secret",
         );
-        assert_eq!(legacy.code(), "rate-limited");
+        assert_eq!(legacy.code(), RefusalCode::RegistryRateLimited);
     }
 }

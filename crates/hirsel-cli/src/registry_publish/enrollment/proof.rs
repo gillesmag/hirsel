@@ -1,6 +1,7 @@
+use super::super::contract::{self, Refusal, Result};
 use super::super::signer::ssh;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use hirsel_cli_args::agent_contract::{Refusal, Result};
+use hirsel_envelope::RefusalCode;
 use serde_json::{Value, json};
 use std::io::Read;
 use std::time::Duration;
@@ -30,7 +31,7 @@ impl Forge {
             "forgejo" => Self::Forgejo,
             _ => {
                 return Err(Refusal::refused(
-                    "enrollment-refused",
+                    RefusalCode::RegistryEnrollmentRefused,
                     "unknown forge declaration",
                 ));
             }
@@ -101,7 +102,7 @@ impl Channel {
             let first = declaration(&a);
             if first != declaration(&b) {
                 return Err(Refusal::refused(
-                    "enrollment-refused",
+                    RefusalCode::RegistryEnrollmentRefused,
                     "DNS resolvers disagree on the forge declaration",
                 ));
             }
@@ -163,7 +164,7 @@ impl Channel {
                 let includes = |rows: &[String]| rows.iter().any(|found| found == line);
                 if includes(a) != includes(b) {
                     return Err(Refusal::refused(
-                        "enrollment-refused",
+                        RefusalCode::RegistryEnrollmentRefused,
                         "DNS resolvers disagree on the enrollment line",
                     ));
                 }
@@ -215,7 +216,7 @@ fn forge(
             let one = matching.next().unwrap_or(&Value::Null);
             if matching.next().is_some() {
                 return Err(Refusal::refused(
-                    "enrollment-refused",
+                    RefusalCode::RegistryEnrollmentRefused,
                     "the forge returned multiple matching accounts",
                 ));
             }
@@ -330,7 +331,7 @@ fn get_json(http: &ureq::Agent, url: &str, cap: u64) -> Result<Option<Value>> {
 
 fn unavailable(url: &str) -> Refusal {
     Refusal::retry(
-        "forge-unavailable",
+        RefusalCode::RegistryForgeUnavailable,
         format!("could not check enrollment proof at {url}"),
         5,
     )
@@ -372,9 +373,9 @@ fn get(http: &ureq::Agent, url: &str, accept: &str, cap: u64) -> Result<Option<V
         404 => return Ok(None),
         code if code == 429 || code == 403 && rate_limited => {
             return Err(Refusal::retry(
-                "rate-limited",
+                RefusalCode::RegistryRateLimited,
                 format!("enrollment lookup is rate-limited at {url}"),
-                hirsel_cli_args::agent_contract::retry_after(retry),
+                contract::retry_after(retry),
             ));
         }
         _ => return Err(unavailable(url)),
@@ -388,7 +389,7 @@ fn get(http: &ureq::Agent, url: &str, accept: &str, cap: u64) -> Result<Option<V
         .map_err(|_| unavailable(url))?;
     if body.len() as u64 > cap {
         return Err(Refusal::refused(
-            "enrollment-refused",
+            RefusalCode::RegistryEnrollmentRefused,
             format!("proof response exceeds {cap} bytes at {url}"),
         ));
     }

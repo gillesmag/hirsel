@@ -1,8 +1,8 @@
 //! Verify both log heads before reporting events or advancing the watch cursor.
 
+use super::super::contract::{self, Outcome, Refusal, Result};
 use super::super::{signer::Signers, signer_refusal};
 use super::{AdminOptions, Receipt, rebind, scope_operand, status};
-use hirsel_cli_args::agent_contract::{Refusal, Result};
 use hirsel_core_ids::ContentHash;
 use hirsel_pkg::package_content::{Root, parse_digest};
 use hirsel_pkg::package_store::PackageStore;
@@ -72,13 +72,13 @@ pub(super) fn run(scopes: &[String], opts: AdminOptions) -> Result<Receipt> {
     };
     let mut rows = Vec::new();
     let mut origins = BTreeSet::new();
-    let mut warnings = BTreeSet::new();
+    let mut warnings = Vec::new();
     for scope in scopes {
         let client = store.registry_scope(scope).map_err(Refusal::usage)?;
         let origin = client.route().origin().to_string();
         origins.insert(origin.clone());
         if super::recovery_file(scope).is_some_and(|path| path.is_file()) {
-            warnings.insert("recovery-on-disk");
+            warnings.push(contract::warning_recovery_on_disk());
         }
         let route = client.route().trust_digest();
         let hash = ContentHash::of_parts(
@@ -192,9 +192,9 @@ pub(super) fn run(scopes: &[String], opts: AdminOptions) -> Result<Receipt> {
                 message: Some("unexpected registry signer".into()),
                 ..AdminOptions::default()
             };
-            let (event, _) = status::run("retire", Some(&operand), flags)
+            let retired = status::run("retire", Some(&operand), flags)
                 .map_err(|error| error.field("retirements", json!(retirements)))?;
-            retirements.push(event);
+            retirements.push(retired.result);
         }
         if lock.is_some() {
             let next = Cursor {
@@ -208,10 +208,12 @@ pub(super) fn run(scopes: &[String], opts: AdminOptions) -> Result<Receipt> {
         );
     }
     let human = rows.iter().map(Value::to_string).collect();
-    Ok((
-        json!({"ok": true, "verb": "watch", "origin": origins, "scopes": rows, "warnings": warnings, "dry_run": opts.dry_run}),
+    Ok(Outcome::new(
+        json!({"verb": "watch", "origin": origins, "scopes": rows, "dry_run": opts.dry_run}),
+        warnings,
         human,
-    ))
+    )
+    .dry_run(opts.dry_run))
 }
 
 fn watched_event(

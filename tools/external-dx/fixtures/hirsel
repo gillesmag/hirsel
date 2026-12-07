@@ -21,7 +21,8 @@ def emit(**fields):
 
 
 def receipt(verb, **fields):
-    emit(ok=True, verb=verb, origin=ORIGIN, **fields)
+    emit(v=2, command=verb if verb == "publish" else f"registry {verb}", exit=0,
+         error=None, diagnostics=[], result=dict(verb=verb, origin=ORIGIN, **fields))
 
 
 def dev():
@@ -116,7 +117,10 @@ def main():
             receipt("publish", dry_run=True, scope={"name": SCOPE},
                     entries=[dict(entry="release", identity=f"{name}@1", version="1.0.0")])
         elif STATE.exists() and "another_answer" in Path("lib.hirsel").read_text():
-            emit(ok=False, code="label-conflict", message="different content at this label")
+            emit(v=2, command="publish", exit=3,
+                 error=dict(code="registry_label_conflict", exit_class="refused",
+                            message="different content at this label"),
+                 diagnostics=[], result=None)
             return 3
         else:
             STATE.write_text(name)

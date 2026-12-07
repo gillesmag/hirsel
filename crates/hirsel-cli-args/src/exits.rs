@@ -57,6 +57,11 @@ impl Exits {
     }
 }
 
+/// Whether `command` declares the registry exit contract (`Base::Registry`, exits `0..=7`).
+pub fn is_registry(command: &str) -> bool {
+    crate::help_text::find(command).is_some_and(|spec| matches!(spec.exits.base, Base::Registry))
+}
+
 /// Refuse `code` as the exit of `command` when the command's entry does not
 /// declare it. A command that forwards a program's status admits every status.
 /// A name the grammar does not know is an unknown command, which exits only

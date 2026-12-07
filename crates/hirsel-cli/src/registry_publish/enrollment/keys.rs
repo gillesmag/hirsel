@@ -1,6 +1,6 @@
+use super::super::contract::{Refusal, Result};
 use super::super::signer::keys::{self, Key};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use hirsel_cli_args::agent_contract::{Refusal, Result};
 use hirsel_core_net::mldsa65;
 use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
