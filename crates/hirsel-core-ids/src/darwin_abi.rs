@@ -1,4 +1,6 @@
-//! Darwin ABI constants the libc crate does not export, defined once.
+//! Darwin ABI constants the libc crate does not export, defined once for the
+//! runtime crates (hirsel-test-platform's confined-open probe, which stays
+//! libc-only, states `O_RESOLVE_BENEATH` itself).
 //! Values from the macOS 26.4 SDK; the shipped floor is macOS 26.0
 //! (`hirsel-core-layout` `apple_records.rs`).
 

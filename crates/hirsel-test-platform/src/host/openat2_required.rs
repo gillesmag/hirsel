@@ -43,7 +43,9 @@ fn open_beneath(directory: c_int, path: &CStr) -> c_int {
 /// A confined read-only open of `path` beneath `directory`, or -1 with errno.
 #[cfg(target_vendor = "apple")]
 fn open_beneath(directory: c_int, path: &CStr) -> c_int {
-    use hirsel_core_ids::darwin_abi::O_RESOLVE_BENEATH;
+    // macOS 26.4 SDK `sys/fcntl.h:128`; libc does not export it. This crate
+    // states the value itself rather than depend on hirsel-core-ids.
+    const O_RESOLVE_BENEATH: c_int = 0x1000;
     // SAFETY: a live directory descriptor and a pinned C pathname; `O_RDONLY` is zero.
     unsafe { libc::openat(directory, path.as_ptr(), O_RESOLVE_BENEATH) }
 }

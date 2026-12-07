@@ -13,6 +13,3 @@ doctest = false
 
 [dependencies]
 libc = { version = "0.2", default-features = false }
-
-[target.'cfg(target_vendor = "apple")'.dependencies]
-hirsel-core-ids = { path = "../hirsel-core-ids" }
