@@ -81,7 +81,8 @@ pub type ClassBound: codec + send {
     bound: u32,
     fence: Bytes,
     key_bytes: u64,
-    seed_bytes: u64
+    seed_bytes: u64,
+    front_origin: String
 }
 
 // A serving launch is a wake launch: `idle` is its nonzero idle time in milliseconds

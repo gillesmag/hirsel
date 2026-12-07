@@ -562,3 +562,160 @@ fn serving_places_enforce_host_key_and_seed_limits(
     }
     store.close(take db)
 }
+
+fn exchange_reach(reply: Bytes, mut at: u64) -> (String, String) {
+    let place = result.unwrap(string.from_utf8(option.unwrap(hub_places_field(reply, mut at))))
+    let base = result.unwrap(string.from_utf8(option.unwrap(hub_places_field(reply, mut at))))
+    (take place, take base)
+}
+
+fn exchange_public_call(
+    native_net: Net,
+    r: Random,
+    tasks: Tasks,
+    place: String,
+    base: String,
+) waits {
+    let uri = result.unwrap(std.uri.parse(base))
+    let Some(std.uri.Name(name)) = uri.host else {
+        fail("#14: Reach.base did not carry a DNS name")
+    }
+    let hostname = string.from(string.slice(base, name.start, name.end))
+    let target = string.from(string.slice(base, uri.path.start, uri.path.end))
+    let (clock, _clock_hand) = provide.clock(1000000u64, 1700000000000u64)
+    let (n, take sim_driver) = edge_law_sim_net(tasks, clock, 4096u64, 8388608u64)
+    let (take e, roots) = edge_law_setup(r)
+    let (take directory, take dir_task) = result.unwrap(front_directory(tasks, None))
+    let mut hub_front = route_law_place(
+        native_net,
+        clock,
+        tasks,
+        directory,
+        1u64,
+        Some(b"web"),
+        HolderRoute,
+    )
+    let mut child_front = route_law_place(
+        native_net,
+        clock,
+        tasks,
+        directory,
+        2u64,
+        Some(clone(string.as_bytes(place))),
+        HolderRoute,
+    )
+    let control = option.unwrap(replace(mut hub_front.control, None))
+    let (
+        take handoff,
+        take arrivals,
+    ): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(4u64)
+    let edge_dispatch = task.spawn(
+        tasks,
+        bytes 65536u64,
+        H2EdgeDispatchJob(arrivals: take arrivals, control: take control),
+        h2_edge_dispatch_loop,
+    )
+    let limits = EdgeLimits(connections_max: 4u64, handshakes_max: 4u64)
+    let (take listening, addr) = result.unwrap(host.listen(n, std.net.localhost(443u16), 4u16))
+    let server = task.spawn(
+        tasks,
+        bytes option.unwrap(edge_https_task_bytes(limits)),
+        EdgeLawHttpsJob(
+            listener: take listening,
+            edge: take e,
+            directory: share_directory(directory),
+            handoff: take handoff,
+            limits,
+            stop: None,
+            n,
+            r,
+            clock,
+            tasks,
+        ),
+        run_edge_law_https,
+    )
+    let take socket = result.unwrap(host.connect(n, addr, Never))
+    let (
+        take read_half,
+        take write_half,
+        _,
+    ) = result
+        .unwrap(tls.connect(n, take socket, hostname, Roots(clone(roots)), ["http/1.1"], Never))
+    let mut reader = take read_half
+    let mut writer = take write_half
+    let request = "GET \(target)/status HTTP/1.1\r\nHost: \(hostname)\r\n\r\n"
+    assert(edge_law_send_all(mut writer, string.as_bytes(request), Never))
+    let Open(
+        session,
+        uri: child_target,
+        route_key: Some(1u64),
+        ..,
+    ) = swap_law_receive(mut child_front.input) else {
+        fail("#14: Reach.base did not open the child's route")
+    }
+    assert(child_target == b"/hirsel/status")
+    route_law_write(mut child_front, session, route_law_ok())
+    assert(route_law_got(mut reader, route_law_ok()))
+    swap_law_send(mut child_front.output, Close(session, 0u16))
+    let _ = (take reader, take writer)
+    let _ = task.cancel_join(take server)
+    let _ = task.cancel_join(take edge_dispatch)
+    route_law_crash(take child_front)
+    route_law_crash(take hub_front)
+    let _ = task.cancel_join(take dir_task)
+    let _ = task.cancel_join(take sim_driver)
+}
+
+@test
+fn places_reach_uses_the_named_front(
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let (take opened, take class_limit, _) = exchange_hub(c, r)
+    let mut db = take opened
+    let mut binding = take class_limit
+    binding.front_origin = "https://web.test"
+    let ensure = exchange_bounded_ensure(b"r-2", b"seed")
+    let mut list_request: Bytes = b"\x03\x00"
+    list.put_word_le(mut list_request, 2u64)
+    list.put_word_le(mut list_request, 0u64)
+    list.put_word_le(mut list_request, 0u64)
+    list.put_word_le(mut list_request, 0u64)
+    let (
+        replies,
+        asked,
+    ) = exchange_registry_turn(
+        mut db,
+        n,
+        tasks,
+        binding,
+        [clone(ensure), take ensure, take list_request],
+        [b"\x00", b"\x00"],
+    )
+    assert(list.len(asked) == 2u64 && list.len(replies) == 3u64)
+    let mut at = 2u64
+    let (place, base) = exchange_reach(replies[0u64], mut at)
+    at = 2u64
+    let exists = exchange_reach(replies[1u64], mut at)
+    if base != "https://web.test/place/\(place)/hirsel"
+        || exists != (string.from(place), string.from(base))
+        || list.slice(replies[0u64], 0u64, 2u64) != b"\x00\x01"
+        || list.slice(replies[1u64], 0u64, 2u64) != b"\x00\x00" {
+        fail("#14: Created and Exists must carry the same absolute Reach.base")
+    }
+    at = 1u64
+    assert(replies[2u64][0u64] == 0u8 && hub_places_word(replies[2u64], mut at) == Some(2u64))
+    let mut listed = false
+    for _ in 0u64 .. 2u64 {
+        let key = option.unwrap(hub_places_field(replies[2u64], mut at))
+        let entry = exchange_reach(replies[2u64], mut at)
+        if key == b"r-2" {
+            listed = entry == (string.from(place), string.from(base))
+        }
+    }
+    assert(listed)
+    exchange_public_call(n, r, tasks, place, base)
+    store.close(take db)
+}

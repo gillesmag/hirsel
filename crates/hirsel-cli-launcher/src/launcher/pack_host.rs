@@ -523,6 +523,7 @@ impl Host<'_> {
                                 fence: c.fence.clone(),
                                 key_bytes: c.key_bytes,
                                 seed_bytes: c.seed_bytes,
+                                front_origin: c.front_origin.clone(),
                             }
                         })
                     })

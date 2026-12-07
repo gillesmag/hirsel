@@ -11,10 +11,11 @@ pub struct LaunchClass {
     pub fence: Vec<u8>,
     pub key_bytes: u64,
     pub seed_bytes: u64,
+    pub front_origin: String,
 }
 
 impl LaunchClass {
-    /// Appends the class's ServingFields entry: param, tag, bound, fence, key and seed byte limits.
+    /// Appends the class's ServingFields entry in Runner value-codec field order.
     pub(super) fn encode_into(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.param.to_le_bytes());
         field(out, &self.tag);
@@ -22,6 +23,7 @@ impl LaunchClass {
         field(out, &self.fence);
         out.extend_from_slice(&self.key_bytes.to_le_bytes());
         out.extend_from_slice(&self.seed_bytes.to_le_bytes());
+        field(out, self.front_origin.as_bytes());
     }
 }
 

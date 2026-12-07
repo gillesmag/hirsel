@@ -78,7 +78,8 @@ pub type PlaceClassBound: codec + shareable + send {
     bound: u32,
     fence: Bytes,
     key_bytes: u64,
-    seed_bytes: u64
+    seed_bytes: u64,
+    front_origin: String
 }
 
 pub fn place_class(param: u32, tag: Bytes, bound: u32) -> PlaceClassBound {
@@ -89,6 +90,7 @@ pub fn place_class(param: u32, tag: Bytes, bound: u32) -> PlaceClassBound {
         fence: list.new(),
         key_bytes: PLACE_KEY_BYTES_MAX,
         seed_bytes: PLACE_SEED_BYTES_MAX,
+        front_origin: "",
     )
 }
 
@@ -1017,9 +1019,9 @@ fn hub_put_bytes(mut out: Bytes, b: Bytes) {
     list.append(mut out, b)
 }
 
-fn hub_put_reach(mut out: Bytes, place: String) {
+fn hub_put_reach(mut out: Bytes, place: String, front_origin: String) {
     hub_put_bytes(mut out, string.as_bytes(place))
-    hub_put_bytes(mut out, string.as_bytes("/place/\(place)/hirsel"))
+    hub_put_bytes(mut out, string.as_bytes("\(front_origin)/place/\(place)/hirsel"))
 }
 
 fn hub_place_tag_reply(tag: u8) -> Bytes {
@@ -1321,13 +1323,13 @@ fn hub_handle_frame(
             Some(Ok(RegistryCreated(take place))) => {
                 let mut body = hub_place_tag_reply(PLACE_REPLY_OK)
                 list.push(mut body, 1u8)
-                hub_put_reach(mut body, place)
+                hub_put_reach(mut body, place, bound.front_origin)
                 take body
             },
             Some(Ok(RegistryExists(take place))) => {
                 let mut body = hub_place_tag_reply(PLACE_REPLY_OK)
                 list.push(mut body, 0u8)
-                hub_put_reach(mut body, place)
+                hub_put_reach(mut body, place, bound.front_origin)
                 take body
             },
             Some(Ok(RegistryConflict)) => hub_place_tag_reply(PLACE_REPLY_CONFLICT),
@@ -1440,7 +1442,7 @@ fn hub_handle_frame(
                 list.put_word_le(mut body, list.len(items))
                 for item in items {
                     hub_put_bytes(mut body, item.key)
-                    hub_put_reach(mut body, item.place)
+                    hub_put_reach(mut body, item.place, bound.front_origin)
                 }
                 take body
             },
