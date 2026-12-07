@@ -70,7 +70,7 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
     let all = 18446744073709551615u64
     let max_places = policy_number(input.max_places, 0, all, "host.max_places")?
     let idle_ms = policy_number(input.idle_ms, DEFAULT_IDLE_MS, all / 1000000, "host.idle_ms")?
-    let operator = match input.operator {
+    let operator_settings = match input.operator {
         Some(v) => v,
         None => OperatorSettings(
             admission_ms: None,
@@ -85,13 +85,13 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
         ),
     }
     let admission_ms = policy_number(
-        operator.admission_ms,
+        operator_settings.admission_ms,
         DEFAULT_ADMISSION_MS,
         all / 1000000,
         "host.operator.admission_ms",
     )?
     let cutover_pause_ms = policy_number(
-        operator.cutover_pause_ms,
+        operator_settings.cutover_pause_ms,
         DEFAULT_CUTOVER_PAUSE_MS,
         all / 1000000,
         "host.operator.cutover_pause_ms",
@@ -106,43 +106,43 @@ pub fn resolve(input: Settings) -> Result[Policy, String] {
     }
     let evolve_rounds = policy_number(evolve.rounds, DEFAULT_EVOLVE_ROUNDS, all, "evolve.rounds")?
     let source_bytes = policy_number(
-        operator.source_bytes,
+        operator_settings.source_bytes,
         DEFAULT_SOURCE_BYTES,
-        launcher.MAX_FRAME,
+        operator.MAX_FRAME,
         "host.operator.source_bytes",
     )?
     let manifest_bytes = policy_number(
-        operator.manifest_bytes,
+        operator_settings.manifest_bytes,
         DEFAULT_MANIFEST_BYTES,
-        launcher.MAX_FRAME,
+        operator.MAX_FRAME,
         "host.operator.manifest_bytes",
     )?
     let _ = policy_number(
-        operator.diagnostics_bytes,
+        operator_settings.diagnostics_bytes,
         DEFAULT_DIAGNOSTICS_BYTES,
-        launcher.MAX_FRAME - 28,
+        operator.MAX_DIAGNOSTICS_BYTES,
         "host.operator.diagnostics_bytes",
     )?
     let reply_bytes = policy_number(
-        operator.reply_bytes,
+        operator_settings.reply_bytes,
         DEFAULT_REPLY_BYTES,
         4294967295u64,
         "host.operator.reply_bytes",
     )?
     let workload_page = policy_number(
-        operator.workload_page,
+        operator_settings.workload_page,
         DEFAULT_WORKLOAD_PAGE,
         4294967295u64,
         "host.operator.workload_page",
     )?
     let event_retention = policy_number(
-        operator.event_retention,
+        operator_settings.event_retention,
         DEFAULT_EVENT_RETENTION,
         4294967295u64,
         "host.operator.event_retention",
     )?
     let event_page = policy_number(
-        operator.event_page,
+        operator_settings.event_page,
         DEFAULT_EVENT_PAGE,
         4294967295u64,
         "host.operator.event_page",

@@ -138,6 +138,52 @@ fn begin_source_limits(c: Clock, rnd: Random) -> Result[(), ()] waits {
     Ok(())
 }
 
+fn resolve_operator_bounds(source: u64, manifest: u64, diagnostics: u64) -> Result[Policy, String] {
+    let mut input = settings(Some(4), Some(1000))
+    input
+        .operator = Some(OperatorSettings(
+        admission_ms: None,
+        cutover_pause_ms: None,
+        source_bytes: Some(source),
+        manifest_bytes: Some(manifest),
+        diagnostics_bytes: Some(diagnostics),
+        reply_bytes: None,
+        workload_page: None,
+        event_retention: None,
+        event_page: None,
+    ))
+    resolve(input)
+}
+
+@test
+fn operator_settings_keep_socket_and_launcher_bounds_separate() -> Result[(), ()] {
+    let frame = operator.MAX_FRAME
+    let diagnostics = operator.MAX_DIAGNOSTICS_BYTES
+    let _ = result.unwrap(resolve_operator_bounds(launcher.MAX_FRAME - 1u64, 1u64, diagnostics))
+    for (
+        source,
+        manifest,
+        text,
+        want,
+    ) in [
+        (frame + 1u64, 1u64, diagnostics, "host.operator.source_bytes"),
+        (1u64, frame + 1u64, diagnostics, "host.operator.manifest_bytes"),
+        (1u64, 1u64, diagnostics + 1u64, "host.operator.diagnostics_bytes"),
+        (
+            launcher.MAX_FRAME - 1u64,
+            2u64,
+            diagnostics,
+            "host.operator.source_bytes plus host.operator.manifest_bytes exceeds launcher frame",
+        ),
+    ] {
+        let Error(field) = resolve_operator_bounds(source, manifest, text) else {
+            fail("oversize setting accepted")
+        }
+        expect(field == want, "wrong boundary refused oversize setting")
+    }
+    Ok(())
+}
+
 // A manifest whose codec length is exactly `bytes`, padded in one grant string.
 // The empty manifest is 21 bytes (five u32 fields plus one package byte); one grant
 // adds its four-byte length beside its bytes, so the pad is `bytes - 25`.
