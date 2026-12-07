@@ -424,63 +424,6 @@ fn referenced(input: &[u8]) -> std::io::Result<Referenced> {
     })
 }
 
-/// Site relocations in a GC link with `--emit-relocs`. Absolute symbols
-/// themselves survive GC even when the last reference to one was discarded.
-pub(crate) fn live_site_words(path: &std::path::Path) -> Result<BTreeSet<u64>> {
-    use object::read::elf::{ElfFile64, Sym as _};
-
-    let cache = object::read::ReadCache::new(std::fs::File::open(path).map_err(error)?);
-    let file = ElfFile64::<object::Endianness, _>::parse(&cache).map_err(error)?;
-    let symbols = file.elf_symbol_table();
-    let strings = if symbols.is_empty() {
-        object::StringTable::default()
-    } else {
-        // Read names from the ELF string table as slices. Looking up each
-        // name through ReadCache would allocate a separate copy and impose
-        // its 4096-byte limit on otherwise valid symbol names.
-        let section = file
-            .section_by_index(symbols.string_section())
-            .map_err(error)?;
-        let data = section.data().map_err(error)?;
-        object::StringTable::new(data, 0, data.len() as u64)
-    };
-    let mut live = BTreeSet::new();
-    for section in file.sections().filter(allocatable) {
-        for (_, relocation) in section.relocations() {
-            let object::RelocationTarget::Symbol(index) = relocation.target() else {
-                continue;
-            };
-            let symbol = file.symbol_by_index(index).map_err(error)?;
-            let name = symbol
-                .elf_symbol()
-                .name(file.endian(), strings)
-                .map_err(error)?;
-            if site_item_symbol(name).is_none() {
-                continue;
-            }
-            let invalid = || {
-                format!(
-                    "linked site relocation against {} is not an absolute site word",
-                    String::from_utf8_lossy(name)
-                )
-            };
-            if symbol.section() != object::SymbolSection::Absolute
-                || relocation.kind() != object::RelocationKind::Absolute
-                || relocation.has_implicit_addend()
-            {
-                return Err(invalid());
-            }
-            let site = symbol
-                .address()
-                .checked_add_signed(relocation.addend())
-                .filter(|site| (1..hirsel_core_layout::source_positions::SITE_END).contains(site))
-                .ok_or_else(invalid)?;
-            live.insert(site);
-        }
-    }
-    Ok(live)
-}
-
 /// Each item's symbol is its first site word: its file's first site plus the
 /// item's offset in that file. A Mach-O entry also defines the origin its
 /// units measure their site words from.

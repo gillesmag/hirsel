@@ -595,7 +595,7 @@ pub(super) fn pack(
                     &revision.0,
                     &build.0,
                     &revisions,
-                    (None, uses, (&members, &keys)),
+                    (false, uses, (&members, &keys)),
                 )
                 .map_err(build_error)?;
             let temp = store.scratch()?;

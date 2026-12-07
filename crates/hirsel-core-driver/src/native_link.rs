@@ -188,9 +188,9 @@ pub fn direct_link(
     output: &Path,
     optimize: bool,
     debug_lines: bool,
-    emit_relocations: bool,
+    linked_sites: bool,
 ) -> Result<(), NativeStop> {
-    let options = (optimize, debug_lines, emit_relocations);
+    let options = (optimize, debug_lines, linked_sites);
     link_editor(recipe, inputs, whole, output, options, false).map(drop)
 }
 
@@ -242,7 +242,7 @@ fn link_editor(
     inputs: &[PathBuf],
     whole: Option<&Path>,
     output: &Path,
-    (optimize, debug_lines, emit_relocations): (bool, bool, bool),
+    (optimize, debug_lines, linked_sites): (bool, bool, bool),
     report_collected: bool,
 ) -> Result<Vec<u8>, NativeStop> {
     // The editor runs under an empty environment, in an empty directory of
@@ -276,18 +276,14 @@ fn link_editor(
     }
     // Keep the table independently readable in stripped images. It shares
     // a page with the unwind metadata where the segment layout permits.
-    let sites = hirsel_core_layout::source_positions::ELF_SECTION;
     let layout = tempfile::NamedTempFile::new_in(parent)?;
     std::fs::write(
         layout.path(),
-        format!("SECTIONS {{\n{sites} : {{ *({sites}) }}\n}} INSERT AFTER .eh_frame;\n"),
+        crate::native_entry::release_points::linker_script(linked_sites),
     )?;
     process.arg("-T").arg(std::path::absolute(layout.path())?);
     if !debug_lines {
         process.arg("--strip-debug");
-    }
-    if emit_relocations {
-        process.arg("--emit-relocs");
     }
     let mut inserted = false;
     for argument in &recipe.args {
@@ -439,18 +435,19 @@ pub(super) fn emit_debug_object(
     Ok(path)
 }
 
-/// One-shot full link with no foreign archives: stream `members` into a sealed
-/// bundle while dropping their heap copies, settle mapped packs, and run lld.
+/// One-shot full link from a sealed bundle with no foreign archives.
 pub(super) fn link_bundled_once(
-    members: super::link_input::Members,
+    bundle: super::link_input::Bundle,
     mut inputs: Vec<PathBuf>,
     options: &NativeOptions,
     output: &Path,
     recipe: &crate::tool_inputs::LinkRecipe,
+    linked_sites: bool,
     recapture: impl FnOnce() -> Result<crate::tool_inputs::LinkRecipe, NativeStop>,
 ) -> Result<Option<Arc<Vec<u8>>>, NativeStop> {
-    let bundle = members.into_bundle()?;
-    crate::working_sets::settle_for_link();
+    if !linked_sites {
+        crate::working_sets::settle_for_link();
+    }
     let bundle_path = bundle.path()?;
     inputs.insert(1, bundle_path.clone());
     inputs.push(options.runtime.clone());
@@ -461,7 +458,7 @@ pub(super) fn link_bundled_once(
             &inputs,
             &bundle_path,
             output,
-            (options.optimize, options.debug_lines, false),
+            (options.optimize, options.debug_lines, linked_sites),
             None,
         )
     };

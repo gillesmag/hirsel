@@ -57,6 +57,45 @@ impl Bundle {
         drop(members);
         bundle.finish()
     }
+
+    pub(crate) fn release_points(
+        members: impl IntoIterator<Item = Arc<[u8]>>,
+        entry: &[u8],
+        sources: &hirsel_core_ir::source::SourceMap,
+        target: hirsel_core_layout::Target,
+    ) -> Result<Self, NativeStop> {
+        let mut points = crate::native_entry::release_points::Points::from_entry(entry)
+            .map_err(NativeStop::Link)?;
+        let mut bundle = BundleWriter::new(ObjectFormat::Elf)?;
+        let mut edited = Vec::new();
+        for (index, member) in members.into_iter().enumerate() {
+            edited.clear();
+            if let Some(header) = points
+                .mark(&member, &mut edited)
+                .map_err(NativeStop::Link)?
+            {
+                let header = object::pod::bytes_of(&header);
+                bundle.push_parts(&[header, &member[header.len()..], &edited])?;
+            } else {
+                bundle.push(&member)?;
+            }
+            drop(member);
+            if (index + 1).is_multiple_of(256) {
+                crate::working_sets::release_unused_pages();
+            }
+        }
+        drop(edited);
+        let architecture = match target.arch() {
+            hirsel_core_layout::Arch::X86_64 => object::Architecture::X86_64,
+            hirsel_core_layout::Arch::Aarch64 => object::Architecture::Aarch64,
+        };
+        bundle.push(
+            &points
+                .emit(sources, architecture)
+                .map_err(NativeStop::Link)?,
+        )?;
+        Ok(bundle.finish()?)
+    }
     /// Member `n`'s bytes.
     pub(crate) fn member(&self, n: usize) -> io::Result<Vec<u8>> {
         let (at, len) = self.members[n];
@@ -132,6 +171,11 @@ impl BundleWriter {
     }
     /// Append checked `bytes` as the next member.
     pub(crate) fn push(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.push_parts(&[bytes])
+    }
+
+    fn push_parts(&mut self, parts: &[&[u8]]) -> io::Result<()> {
+        let len = parts.iter().map(|bytes| bytes.len()).sum::<usize>();
         // The member's name is its index. `/` ends a GNU member name; a BSD
         // name of N bytes follows the header, NUL-padded to the alignment.
         let (name, inline) = match self.format {
@@ -154,16 +198,18 @@ impl BundleWriter {
             0,
             0,
             644,
-            inline.len() + bytes.len()
+            inline.len() + len
         );
         debug_assert_eq!(header.len(), 60);
         self.file.write_all(header.as_bytes())?;
         self.file.write_all(&inline)?;
         self.at += 60 + inline.len() as u64;
-        self.members.push((self.at, bytes.len()));
-        self.file.write_all(bytes)?;
-        self.at += bytes.len() as u64;
-        if (inline.len() + bytes.len()) % 2 == 1 {
+        self.members.push((self.at, len));
+        for bytes in parts {
+            self.file.write_all(bytes)?;
+        }
+        self.at += len as u64;
+        if (inline.len() + len) % 2 == 1 {
             self.file.write_all(b"\n")?;
             self.at += 1;
         }

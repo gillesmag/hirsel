@@ -8,6 +8,9 @@ use hirsel_rt_kernel::cause::Cause;
 #[unsafe(export_name = "hirsel_core_logical_source_table_v1")]
 pub static LOGICAL_SOURCE_TABLE_V1: u8 = source_positions::TAG;
 
+#[unsafe(export_name = "hirsel_core_linked_source_table_v1")]
+pub static LINKED_SOURCE_TABLE_V1: u8 = source_positions::TAG;
+
 use hirsel_rt_kernel::abi_sites::{SourceFile, SourceTable, SourceView};
 
 // The offset is relative to the entire file directory's byte allocation.
@@ -46,6 +49,14 @@ pub unsafe fn format_site(site: u64, sources: *const SourceTable) -> Option<Stri
     // our binder. UTF-8 was checked before source positions were assigned.
     unsafe {
         let sources = &*sources;
+        if sources.files_len == source_positions::LINKED_TABLE {
+            let base = sources.files.cast::<u8>();
+            let header = &*base.cast::<[u8; source_positions::LINKED_HEADER_BYTES]>();
+            let len = source_positions::linked_table_len(header)?;
+            let bytes = std::slice::from_raw_parts(base, len);
+            let (path, line, column) = source_positions::linked_position(bytes, site)?;
+            return Some(format!("{path}:{line}:{column}"));
+        }
         let rows = std::slice::from_raw_parts(sources.files, sources.files_len);
         let row = rows
             .partition_point(|file| file.start <= site)

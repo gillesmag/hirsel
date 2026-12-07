@@ -286,7 +286,7 @@ fn f5 = n5 g5 extern
                 &[0; 32],
                 &[],
                 (
-                    None,
+                    false,
                     crate::testing::entry::RuntimeUses::default(),
                     (&[], &[]),
                 ),

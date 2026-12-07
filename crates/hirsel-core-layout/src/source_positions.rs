@@ -11,10 +11,53 @@ pub const DIGEST_OFFSET: usize = 40;
 pub const TABLE_SYMBOL: &str = "hirsel_core_logical_source_table_v1";
 pub const ELF_SECTION: &str = ".rodata.hirsel_sites";
 pub const MACHO_SECTION: &str = "__hirsel_sites";
+/// A release ELF carries a sorted directory of independently collectible sites.
+pub const LINKED_TABLE: usize = usize::MAX;
+pub const LINKED_TABLE_SYMBOL: &str = "hirsel_core_linked_source_table_v1";
+pub const LINKED_TABLE_START: &str = "__hirsel_linked_source_points";
+pub const LINKED_POINT_PREFIX: &str = ".hirsel.site_point.";
+pub const LINKED_FILE_SECTION: &str = ".hirsel.site_file";
+pub const LINKED_HEADER_BYTES: usize = 24;
+pub const LINKED_POINT_BYTES: usize = 16;
 /// Every linked site word is below this bound, so code materialises it as a
 /// sign-extended 32-bit immediate. A word is the file's first site plus a
 /// byte offset or annex position ordinal. Zero means no site.
 pub const SITE_END: u64 = 1 << 31;
+
+pub fn linked_table_len(header: &[u8; LINKED_HEADER_BYTES]) -> Option<usize> {
+    let tag = u64::from_le_bytes(header[..8].try_into().unwrap());
+    if tag != LINKED_TABLE as u64 {
+        return None;
+    }
+    usize::try_from(u64::from_le_bytes(header[8..16].try_into().unwrap())).ok()
+}
+
+/// Read a point from the linked ELF section. Each point gives its own site,
+/// coordinates and a field-relative offset to the file data it kept alive.
+pub fn linked_position(bytes: &[u8], site: u64) -> Option<(&str, u32, u32)> {
+    let header = bytes.get(..LINKED_HEADER_BYTES)?.try_into().unwrap();
+    let bytes = bytes.get(..linked_table_len(header)?)?;
+    let end = usize::try_from(u64::from_le_bytes(header[16..24].try_into().unwrap())).ok()?;
+    let (points, remainder) = bytes
+        .get(LINKED_HEADER_BYTES..end)?
+        .as_chunks::<LINKED_POINT_BYTES>();
+    if !remainder.is_empty() {
+        return None;
+    }
+    let word = |row: &[u8], at| u32::from_le_bytes(row[at..at + 4].try_into().unwrap());
+    let site = u32::try_from(site).ok()?;
+    let index = points
+        .binary_search_by_key(&site, |row| word(row, 0))
+        .ok()?;
+    let row = &points[index];
+    let offset = LINKED_HEADER_BYTES + index * LINKED_POINT_BYTES + 12;
+    let file_at = offset.checked_add_signed(word(row, 12) as i32 as isize)?;
+    let file = bytes.get(file_at..)?;
+    let len = u32::from_le_bytes(file.get(..4)?.try_into().unwrap()) as usize;
+    // The path follows its byte length and the file's source digest.
+    let path = file.get(36..36usize.checked_add(len)?)?;
+    Some((std::str::from_utf8(path).ok()?, word(row, 4), word(row, 8)))
+}
 
 pub fn encode(text: &str) -> Vec<u8> {
     let mut output = vec![TAG];

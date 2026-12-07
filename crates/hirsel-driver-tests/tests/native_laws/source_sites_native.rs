@@ -467,7 +467,8 @@ fn failure_sites_relocated_llvm() {
 fn failure_sites_discarded_by_linker() {
     use hirsel_core_ir::source::{ItemSource, site_symbol};
     use hirsel_core_layout::source_positions::{
-        ELF_SECTION, MACHO_SECTION, POINTS_TAG, SOURCE_ROW_BYTES, TAG, point_position, position,
+        ELF_SECTION, LINKED_HEADER_BYTES, MACHO_SECTION, SOURCE_ROW_BYTES, TAG, linked_position,
+        position,
     };
     use object::{Object as _, ObjectSection as _, ObjectSymbol as _};
 
@@ -637,14 +638,14 @@ fn failure_sites_discarded_by_linker() {
         .data()
         .unwrap();
     let word = |offset| u64::from_le_bytes(data[offset..offset + 8].try_into().unwrap()) as usize;
-    assert_eq!(
-        word(0),
-        SOURCE_ROW_BYTES,
-        "the only source file is main.hirsel"
-    );
-    assert_eq!(word(32), 1);
-    let positions = &data[word(16)..word(16) + word(24)];
     if macho {
+        assert_eq!(
+            word(0),
+            SOURCE_ROW_BYTES,
+            "the only source file is main.hirsel"
+        );
+        assert_eq!(word(32), 1);
+        let positions = &data[word(16)..word(16) + word(24)];
         // ld64 does not emit the live relocations the ELF link uses to prune
         // the table, so the discarded coordinate still has a source position.
         let markers = positions.strip_prefix(&[TAG]).unwrap();
@@ -652,9 +653,17 @@ fn failure_sites_discarded_by_linker() {
         assert_eq!(position(markers, PREFIX.len()), (2, 5));
         return;
     }
-    let points = positions.strip_prefix(&[POINTS_TAG]).unwrap();
-    assert_eq!(point_position(points, 1), None);
-    assert_eq!(point_position(points, PREFIX.len()), Some((2, 5)));
+    assert_eq!(linked_position(data, 2), None);
+    assert_eq!(
+        linked_position(data, 1 + PREFIX.len() as u64),
+        Some(("app@1/main.hirsel", 2, 5))
+    );
+    assert!(word(16) >= LINKED_HEADER_BYTES);
+    assert_eq!(
+        &data[word(16) + 36..],
+        b"app@1/main.hirsel",
+        "the only retained file payload is main.hirsel"
+    );
 }
 
 // A function value's adapter is generated code, so a core callee that fails through

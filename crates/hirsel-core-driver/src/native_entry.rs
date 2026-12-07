@@ -12,7 +12,6 @@ use hirsel_core_ir::source::SourceMap;
 use hirsel_core_layout::{Fixed, Layout, Target};
 use hirsel_cranelift::unwind::Unwind;
 use serde::Serialize;
-use std::collections::BTreeSet;
 use std::os::unix::ffi::OsStrExt;
 
 mod adapter;
@@ -22,6 +21,7 @@ mod embed;
 pub use embed::APPLE_MANIFEST_SECTION;
 mod foreign;
 pub mod launch_config;
+pub(crate) mod release_points;
 mod report;
 pub mod resolver;
 mod sites;
@@ -35,8 +35,8 @@ use code::{Code, I8, I32, I64};
 pub(crate) use data::encode_module_sources;
 pub use data::source_site;
 pub(crate) use sites::{
-    Referenced, RuntimeUses, check_linked_sites, live_site_words, runtime_sources,
-    runtime_sources_checked, runtime_sources_planned,
+    Referenced, RuntimeUses, check_linked_sites, runtime_sources, runtime_sources_checked,
+    runtime_sources_planned,
 };
 type Result<T> = std::result::Result<T, String>;
 /// The link's members and their keys (`runtime_sources`).
@@ -625,7 +625,7 @@ impl<'a> Plan<'a> {
         revision: &[u8; 32],
         build: &[u8; 32],
         revisions: &[(String, [u8; 32])],
-        (live_sites, uses, (members, keys)): (Option<&BTreeSet<u64>>, RuntimeUses, Inputs<'_>),
+        (linked_sites, uses, (members, keys)): (bool, RuntimeUses, Inputs<'_>),
     ) -> Result<Vec<u8>> {
         let _timing = crate::meter::law_report::span("codegen");
         let target = Target::from_triple(target)
@@ -640,7 +640,7 @@ impl<'a> Plan<'a> {
             &self.foreign,
             &self.contained,
         )?;
-        let data = data::write(&mut object, format, self, sources, live_sites)?;
+        let data = data::write(&mut object, format, self, sources, linked_sites)?;
         let revision_data = data::bytes(
             &mut object,
             Some("hirsel_code_revision"),

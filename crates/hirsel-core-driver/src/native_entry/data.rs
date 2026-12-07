@@ -4,7 +4,6 @@ use hirsel_core_layout::{
     ObjectFormat,
     source_positions::{self, SOURCE_ROW_BYTES},
 };
-use std::collections::BTreeSet;
 use std::mem::offset_of;
 
 const SOURCE_FILES: &str = "__hirsel_source_files";
@@ -144,7 +143,7 @@ pub(super) fn write(
     format: ObjectFormat,
     plan: &Plan<'_>,
     sources: &hirsel_core_ir::source::SourceMap,
-    live_sites: Option<&BTreeSet<u64>>,
+    linked_sites: bool,
 ) -> Result<Tables> {
     let mut requirements = Vec::new();
     for p in plan.parameters {
@@ -267,24 +266,36 @@ pub(super) fn write(
         exec_rows.extend_from_slice(digest);
     }
     let exec_bindings = define(object, None, exec_rows, 8, &exec_pointers)?;
-    let (files, file_count) = source_files(sources, live_sites)?;
-    let files_id = object
-        .declare_data(SOURCE_FILES, Linkage::Local, false, false)
-        .map_err(error)?;
-    let mut files = description(files, 8);
-    files.set_custom_section(match format {
-        ObjectFormat::Elf => source_positions::ELF_SECTION,
-        ObjectFormat::MachO => "__TEXT,__hirsel_sites",
-    });
-    object.define_data(files_id, &files).map_err(error)?;
+    let (files_id, file_count, decoder_symbol) = if linked_sites {
+        let points = object
+            .declare_data(
+                source_positions::LINKED_TABLE_START,
+                Linkage::Import,
+                false,
+                false,
+            )
+            .map_err(error)?;
+        (
+            points,
+            source_positions::LINKED_TABLE,
+            source_positions::LINKED_TABLE_SYMBOL,
+        )
+    } else {
+        let (files, file_count) = source_files(sources)?;
+        let files_id = object
+            .declare_data(SOURCE_FILES, Linkage::Local, false, false)
+            .map_err(error)?;
+        let mut files = description(files, 8);
+        files.set_custom_section(match format {
+            ObjectFormat::Elf => source_positions::ELF_SECTION,
+            ObjectFormat::MachO => "__TEXT,__hirsel_sites",
+        });
+        object.define_data(files_id, &files).map_err(error)?;
+        (files_id, file_count, source_positions::TABLE_SYMBOL)
+    };
     // The decoder symbol binds the generated entry and Context ABI to the runtime.
     let decoder = object
-        .declare_data(
-            source_positions::TABLE_SYMBOL,
-            Linkage::Import,
-            false,
-            false,
-        )
+        .declare_data(decoder_symbol, Linkage::Import, false, false)
         .map_err(error)?;
     let mut table = vec![0; 24];
     table[8..16].copy_from_slice(&(file_count as u64).to_le_bytes());
@@ -325,7 +336,7 @@ pub(super) fn write(
 /// Encode a module's `SourceMap` into `.hirsel-mod` section 8 (`sites`), using
 /// the same self-contained `SourceFile` directory format as standalone binaries.
 pub(crate) fn encode_module_sources(sources: &SourceMap) -> Result<Vec<u8>> {
-    let (files, count) = source_files(sources, None)?;
+    let (files, count) = source_files(sources)?;
     if count == 0 {
         return Ok(Vec::new());
     }
@@ -336,37 +347,12 @@ pub(crate) fn encode_module_sources(sources: &SourceMap) -> Result<Vec<u8>> {
 }
 
 /// One row per retained file. File starts use the original site space.
-fn source_files(
-    sources: &SourceMap,
-    live_sites: Option<&BTreeSet<u64>>,
-) -> Result<(Vec<u8>, usize)> {
-    if live_sites.is_some_and(BTreeSet::is_empty) {
-        return Ok((Vec::new(), 0));
-    }
+fn source_files(sources: &SourceMap) -> Result<(Vec<u8>, usize)> {
     let starts = sources.site_starts()?;
-    let positions = live_sites.map(|_| sources.positions());
     let mut rows = Vec::new();
-    for (index, (file, &start)) in sources.files.iter().zip(&starts).enumerate() {
-        let positions = match (live_sites, &positions, sources.points.get(&file.path)) {
-            (Some(live), Some(positions), _) => {
-                let end = starts
-                    .get(index + 1)
-                    .copied()
-                    .unwrap_or(source_positions::SITE_END);
-                let mut points = Vec::new();
-                for &site in live.range(start..end) {
-                    let ordinal = (site - start) as u32;
-                    let point = positions
-                        .file_position(index, ordinal as usize)
-                        .ok_or_else(|| format!("linked site {site} is outside {}", file.path))?;
-                    points.push((ordinal, point));
-                }
-                if points.is_empty() {
-                    continue;
-                }
-                source_positions::encode_points(&points)
-            }
-            (_, _, Some(points)) => source_positions::encode_points(
+    for (file, &start) in sources.files.iter().zip(&starts) {
+        let positions = match sources.points.get(&file.path) {
+            Some(points) => source_positions::encode_points(
                 &points
                     .iter()
                     .copied()
@@ -403,6 +389,10 @@ pub fn source_site(binary: &std::path::Path, site: u64) -> Option<String> {
     };
     let data = image.section_by_name(section)?.data().ok()?;
     let word = |row: &[u8], at| u64::from_le_bytes(row[at..at + 8].try_into().unwrap());
+    if word(data.get(..8)?, 0) == source_positions::LINKED_TABLE as u64 {
+        let (path, line, column) = source_positions::linked_position(data, site)?;
+        return Some(format!("{path}:{line}:{column}"));
+    }
     // The first path starts immediately after the file rows.
     let rows_end = word(data.get(..SOURCE_ROW_BYTES)?, 0) as usize;
     let (rows, _) = data.get(..rows_end)?.as_chunks::<SOURCE_ROW_BYTES>();

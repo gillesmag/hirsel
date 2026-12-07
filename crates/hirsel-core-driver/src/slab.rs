@@ -314,7 +314,7 @@ pub(super) fn link(
                 &hirsel_core_ir::code_revision(address).0,
                 &build.0,
                 &revisions,
-                (None, uses, (&*members, &keys)),
+                (false, uses, (&*members, &keys)),
             )
             .map_err(|error| NativeStop::Link(format!("entry object: {error}")))?
     };

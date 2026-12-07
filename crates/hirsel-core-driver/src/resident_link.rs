@@ -122,7 +122,7 @@ pub(crate) fn full(
     incremental: Option<(ContentHash, Vec<Slot<'_>>)>,
 ) -> Result<Option<Arc<Vec<u8>>>, NativeStop> {
     let Some((frame, objects)) = incremental else {
-        let (optimize, debug_lines, relocations) = options;
+        let (optimize, debug_lines, linked_sites) = options;
         let bundle = Some(bundle);
         direct_link(
             recipe,
@@ -131,7 +131,7 @@ pub(crate) fn full(
             output,
             optimize,
             debug_lines,
-            relocations,
+            linked_sites,
         )?;
         return Ok(None);
     };
