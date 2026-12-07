@@ -554,6 +554,18 @@ Store binds this `u64` when opening a Bucket or sim journal service. Required by
 
 Store binds this `u32` when opening a Bucket or sim journal service. Required park entry count, zero or more. Each entry is charged to the service's fixed part. A full register replaces the entry parked longest ago, and an evicted Place's next open is a claim.
 
+<a id="host-journal-pool-lanes"></a>
+
+## `host.journal.pool.lanes`
+
+Store binds this `u64` when opening a Bucket or sim journal service. Required lane count of the lane pool that serves streamed seats' object links, from 2 through 64. The journal helper starts the pool's client with this many lanes, beside the lane pair `host.journal.lanes` sizes for its own requests.
+
+<a id="host-journal-pool-reserve"></a>
+
+## `host.journal.pool.reserve`
+
+Store binds this `u64` when opening a Bucket or sim journal service. Required reserve lane count, from 1 through the pool's lanes less one. Reserve lanes serve only a link the service marks urgent: a settle it asked for, or the janitor's close.
+
 <a id="host-registry-zstd-window-bytes"></a>
 
 ## `host.registry.zstd_window_bytes`

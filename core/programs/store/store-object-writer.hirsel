@@ -694,8 +694,8 @@ fn open_bucket_request(
     // A streamed plan funds no per-Place frame journal (§12.11.12), so it
     // opens only through a stream slot.
     let planned_lanes = match input.kind {
-        Bucket(lanes) => Some(lanes),
-        StreamedBucket(lanes) if option.is_some(config.stream) => Some(lanes),
+        Bucket(t) => Some(t),
+        StreamedBucket(t) if option.is_some(config.stream) => Some(t),
         _ => None,
     }
     let Some(lanes) = planned_lanes else {
@@ -704,7 +704,7 @@ fn open_bucket_request(
             authority: wrap_object_authority(take config, authority_kind),
         ))
     }
-    if !s3.matches_lanes(config.client, lanes) {
+    if !transport_matches(lanes, config.client) {
         return Error(Refusal(
             error: Missing("client_lanes"),
             authority: wrap_object_authority(take config, authority_kind),

@@ -25,7 +25,7 @@ fn stream_q4_claim(take b: Q4Claimant) -> Result[(), Error] waits {
     if attempt != Takeover {
         return stream_q4_prepublication(take client, slot, clock, r, options, attempt)
     }
-    let attached = streamed(object_authority(take client, "bucket", BUCKET_LAW_OP_MS), take slot)?
+    let attached = streamed(tasks, clock, r, take slot)?
     let mut db = open_authority_funded(tasks, take attached, clock, r, options)
         ?=> |Refusal(error: take problem, ..)| take problem
     if bucket_law_rows(mut db)? != 3 {
@@ -273,12 +273,8 @@ fn stream_q4_run(
         ?=> |Refusal(error: take problem, ..)| take problem
     let _ = bucket_law_rows_table(mut made)?
     close(take made)?
-    let slot_a = journal_slot(mut service)?
-    let client_a = stream_service_client(s, tasks, 85, "p1/", "us-east-1")?
-    let attached_a = streamed(
-        object_authority(take client_a, "bucket", BUCKET_LAW_OP_MS),
-        take slot_a,
-    )?
+    let slot_a = journal_slot(mut service, "p1/")?
+    let attached_a = streamed(tasks, s.time, r, take slot_a)?
     let mut options = bucket_order_options(true)
     options.head_poll_ms = 1000
     let mut a = open_authority_funded(tasks, take attached_a, s.time, r, options)
@@ -288,7 +284,7 @@ fn stream_q4_run(
     bucket_law_commit(mut a, 1)?
     bucket_law_commit(mut a, 2)?
     stream_service_marker(s, tasks, string.from("q4-start"))?
-    let slot_b = journal_slot(mut service)?
+    let slot_b = journal_slot(mut service, "p1/")?
     let claimant = Q4Claimant(
         endpoint: s.endpoint,
         clock: s.time,
@@ -319,12 +315,8 @@ fn stream_q4_run(
         Error(Fenced(_)) => (),
         Error(take problem) => return Error(take problem),
     }
-    let slot_c = journal_slot(mut service)?
-    let client_c = stream_service_client(s, tasks, 87, "p1/", "us-east-1")?
-    let attached_c = streamed(
-        object_authority(take client_c, "bucket", BUCKET_LAW_OP_MS),
-        take slot_c,
-    )?
+    let slot_c = journal_slot(mut service, "p1/")?
+    let attached_c = streamed(tasks, s.time, r, take slot_c)?
     let mut later = open_authority_funded(
         tasks,
         take attached_c,
@@ -417,7 +409,7 @@ fn bucket_stream_claim_reuses_grant_after_conflict(
     stream_unhold_make_place(sim, tasks, r)?
     let mut incumbent = stream_unhold_open_attached(sim, tasks, r, mut service, 85)?
     bucket_law_commit(mut incumbent, 1)?
-    let slot = journal_slot(mut service)?
+    let slot = journal_slot(mut service, "p1/")?
     let job = UnholdClaimant(
         endpoint: sim.endpoint,
         clock: sim.time,
@@ -704,7 +696,7 @@ fn fleet_closing_attempts(
     supplied.head_poll_ms = Some(500)
     supplied.claim_ms = Some(3500)
     supplied.create = Some(false)
-    let opening = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648, supplied)
+    let opening = writer_opening(Bucket(Lanes(bucket_law_lanes(0))), 2147483648, supplied)
     stream_service_marker(sim, tasks, "before-refusal")?
     let denied = stream_service_client(sim, tasks, 234, "pX/", "us-east-1")?
     match janitor_close_fleet(
@@ -787,15 +779,11 @@ fn fleet_switch_attempts(
     if standalone.live_sid != None {
         fail("the Place had already attached")
     }
-    let mut stale = journal_slot(mut destination)?
-    restrict_journal_slot(mut stale, "p1/", standalone.store, NoLivePredecessor)?
+    let mut stale = journal_slot(mut destination, "p1/")?
+    restrict_journal_slot(mut stale, standalone.store, NoLivePredecessor)?
     let mut incumbent = stream_unhold_open_attached(sim, tasks, r, mut source, 235)?
     stream_service_marker(sim, tasks, "before-refusal")?
-    let rejected = stream_service_client(sim, tasks, 236, "p1/", "us-east-1")?
-    let stale_authority = streamed(
-        object_authority(take rejected, "bucket", UNHOLD_OP_MS),
-        take stale,
-    )?
+    let stale_authority = streamed(tasks, sim.time, r, take stale)?
     match open_authority_funded(
         tasks,
         take stale_authority,
@@ -808,13 +796,9 @@ fn fleet_switch_attempts(
     }
     stream_service_marker(sim, tasks, "after-refusal")?
     bucket_law_commit(mut incumbent, 1)?
-    let mut admitted = journal_slot(mut destination)?
-    restrict_journal_slot(mut admitted, "p1/", standalone.store, Exact("streams/", sid.hi, sid.lo))?
-    let allowed = stream_service_client(sim, tasks, 237, "p1/", "us-east-1")?
-    let authorized = streamed(
-        object_authority(take allowed, "bucket", UNHOLD_OP_MS),
-        take admitted,
-    )?
+    let mut admitted = journal_slot(mut destination, "p1/")?
+    restrict_journal_slot(mut admitted, standalone.store, Exact("streams/", sid.hi, sid.lo))?
+    let authorized = streamed(tasks, sim.time, r, take admitted)?
     let mut moved = open_authority_funded(
         tasks,
         take authorized,
@@ -919,8 +903,8 @@ fn fleet_term_attempt(
         8,
         86400,
     )?
-    let mut slot = journal_slot(mut destination)?
-    restrict_journal_slot(mut slot, "p1/", id, Exact("streams/", sid.hi, sid.lo))?
+    let mut slot = journal_slot(mut destination, "p1/")?
+    restrict_journal_slot(mut slot, id, Exact("streams/", sid.hi, sid.lo))?
     let job = UnholdClaimant(
         endpoint: sim.endpoint,
         clock: sim.time,
@@ -1023,8 +1007,8 @@ fn fleet_retry_switch(
     stream_unhold_make_place(sim, tasks, r)?
     let mut incumbent = stream_unhold_open_attached(sim, tasks, r, mut source, 85)?
     bucket_law_commit(mut incumbent, 1)?
-    let mut slot = journal_slot(mut destination)?
-    restrict_journal_slot(mut slot, "p1/", identity(incumbent), Exact("streams/", sid.hi, sid.lo))?
+    let mut slot = journal_slot(mut destination, "p1/")?
+    restrict_journal_slot(mut slot, identity(incumbent), Exact("streams/", sid.hi, sid.lo))?
     let job = UnholdClaimant(
         endpoint: sim.endpoint,
         clock: sim.time,
@@ -1115,6 +1099,7 @@ fn fleet_service_under(
         journal_service(
             tasks,
             object_authority(take client, "bucket", ELECT_OP_MS),
+            stream_pool_authority(sim.endpoint, sim.time, tasks, "s3.test", ELECT_OP_MS)?,
             plan,
             stream_service_bytes(plan, ELECT_OP_MS)?,
             sim.time,
@@ -1136,11 +1121,10 @@ fn fleet_restart_roots(sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result
     close_journal_service(take sibling)?
     let mut restarted = fleet_service_under(sim, tasks, r, "g/", 178)?
     stream_service_marker(sim, tasks, "roots-ready")?
-    let handle = transfer_slot(journal_slot(mut restarted)?)
+    let handle = transfer_slot(journal_slot(mut restarted, "p1/")?)
     match host_stream.slot_grant(
         handle,
         None,
-        "p1/",
         store_key_to_rep(id),
         Exact("f/streams/", sid.hi, sid.lo),
     ) {
@@ -1151,7 +1135,6 @@ fn fleet_restart_roots(sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result
     let genesis = failure_result_from_rep(host_stream.slot_grant(
         handle,
         Some(key),
-        "p1/",
         key,
         NoLivePredecessor,
     ))?
@@ -1168,8 +1151,8 @@ fn fleet_restart_roots(sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result
     }
     failure_result_from_rep(host_stream.slot_admit(link, "p1/", key, None, true))?
     let _ = take relay
-    let mut weaker = journal_slot(mut restarted)?
-    restrict_journal_slot(mut weaker, "p1/", id, NoLivePredecessor)?
+    let mut weaker = journal_slot(mut restarted, "p1/")?
+    restrict_journal_slot(mut weaker, id, NoLivePredecessor)?
     let denied = UnholdClaimant(
         endpoint: sim.endpoint,
         clock: sim.time,
@@ -1184,8 +1167,8 @@ fn fleet_restart_roots(sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result
         Error(Conflict(reason)) if reason == "stream_predecessor" => (),
         _ => fail("the restarted opener treated a different root's live SID as absent"),
     }
-    let mut authorized = journal_slot(mut enrolled)?
-    restrict_journal_slot(mut authorized, "p1/", id, Exact("f/streams/", sid.hi, sid.lo))?
+    let mut authorized = journal_slot(mut enrolled, "p1/")?
+    restrict_journal_slot(mut authorized, id, Exact("f/streams/", sid.hi, sid.lo))?
     stream_unhold_claim_task(UnholdClaimant(
         endpoint: sim.endpoint,
         clock: sim.time,
@@ -1198,4 +1181,93 @@ fn fleet_restart_roots(sim: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result
     ))?
     close_journal_service(take restarted)?
     close_journal_service(take enrolled)
+}
+
+// S2a (STORE-SPEC §12.11.5, §12.11.12): host B's relayed claim of X, whose
+// live tail is on host A's stream, reaches A's register through B's lane
+// pool. B's claimant holds no client, so the Held row for X in
+// `s-<S_A>/reg` while B's H is held is that pool's write. A's frame
+// committed after the row is never acked (§12.11.4: its batch is above the
+// sealed cutoff), and X's head then names S_B. A link whose stream grant is
+// narrower than the stream root cannot reach A's register.
+@test
+fn bucket_stream_relayed_claim_reaches_foreign_stream(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut spec = s3.bucket.spec(30474)
+    list.push(
+        mut spec.holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: string.from("p1/head"),
+            from: 5,
+            count: 1,
+            until: Requested("GET", "s2a-release", 1),
+            then: Apply,
+        ),
+    )
+    let sim = s3.bucket.start(tasks, c, take spec)
+    let result = relayed_foreign_claim(sim, tasks, r)
+    let _ = s3.bucket.finish(take sim)
+    result
+}
+
+fn relayed_foreign_claim(
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), Error] waits {
+    let sid = stream_law_sid()
+    let mut host_a = stream_unhold_service(sim, tasks, r, 4)?
+    let mut host_b = stream_janitor_service(
+        sim,
+        tasks,
+        r,
+        103,
+        stream_janitor_sid_b(),
+        4,
+        8,
+        86400,
+    )?
+    stream_unhold_make_place(sim, tasks, r)?
+    let mut x = stream_unhold_open_attached(sim, tasks, r, mut host_a, 85)?
+    bucket_law_commit(mut x, 1)?
+    let id = identity(x)
+    let mut slot = journal_slot(mut host_b, "p1/")?
+    restrict_journal_slot(mut slot, id, Exact("streams/", sid.hi, sid.lo))?
+    let job = UnholdClaimant(
+        endpoint: sim.endpoint,
+        clock: sim.time,
+        tasks,
+        r,
+        slot: take slot,
+        seed: 243,
+        expect_rows: Some(1),
+        close_after: false,
+    )
+    let claimant = task.spawn(tasks, bytes 33554432, take job, stream_unhold_claim_task)
+    result.unwrap(s3.sim.requested(sim.endpoint, "PUT", "p1/head", 5))
+    let rows = stream_q4_rows(sim, tasks, stream_service_key(string.from("reg")))?
+    if list.len(rows) != 1 || rows[0].abandoned || rows[0].store != store_key_to_rep(id) {
+        fail("S2a: B's Held row for X was not in A's register before H")
+    }
+    let late = stream_unhold_commit_ticket(mut x, 2)?
+    stream_service_marker(sim, tasks, string.from("s2a-release"))?
+    result.unwrap(task.join(take claimant))?
+    let (
+        _,
+        take attach,
+    ) = df_head_attach_live(sim, tasks, string.from("s3.test"), 244, string.from("p1/"))?
+    let b = stream_janitor_sid_b()
+    if format.attach_live_sid(take attach) != Some((b.hi, b.lo)) {
+        fail("S2a: X's head does not name S_B after B's claim")
+    }
+    if let Ok(_) = durable(mut x, late) {
+        fail("S2a: A acked a frame committed after B's hold row")
+    }
+    let _ = take x
+    close_journal_service(take host_b)?
+    close_journal_service(take host_a)
 }

@@ -19,6 +19,7 @@ fn stream_gc_plan(max_slots: u32, max_pins: u32, index_every: u64) -> StreamPlan
         prefix: string.from(STREAM_SERVICE_ROOT),
         batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)),
         stream: take limits,
+        pool: stream_law_pool(),
     )
 }
 
@@ -38,6 +39,7 @@ fn stream_gc_service(
         journal_service(
             tasks,
             take authority,
+            stream_pool_authority(s.endpoint, s.time, tasks, "s3.test", GC_OP_MS)?,
             plan,
             stream_service_bytes(plan, GC_OP_MS)?,
             s.time,
@@ -75,9 +77,8 @@ fn stream_gc_open_attached(
     seed: u64,
     place_prefix: String,
 ) -> Result[Db, Error] waits {
-    let slot = journal_slot(mut service)?
-    let client = stream_service_client(s, tasks, seed, place_prefix, "us-east-1")?
-    let attached = streamed(object_authority(take client, "bucket", GC_OP_MS), take slot)?
+    let slot = journal_slot(mut service, place_prefix)?
+    let attached = streamed(tasks, s.time, r, take slot)?
     Ok(
         open_authority_funded(tasks, take attached, s.time, r, stream_unhold_options(false))
             ?=> |Refusal(error: take problem, ..)| take problem,
@@ -106,8 +107,7 @@ fn stream_gc_claim_task(take job: GcClaimant) -> Result[u64, Error] waits {
         place_prefix: take place_prefix,
         expect_rows,
     ) = take job
-    let client = stream_endpoint_client(endpoint, clock, tasks, seed, place_prefix, "us-east-1")?
-    let attached = streamed(object_authority(take client, "bucket", GC_OP_MS), take slot)?
+    let attached = streamed(tasks, clock, r, take slot)?
     let mut db = open_authority_funded(tasks, take attached, clock, r, stream_unhold_options(false))
         ?=> |Refusal(error: take problem, ..)| take problem
     let got = bucket_law_rows(mut db)?
@@ -195,7 +195,7 @@ fn stream_b4_retired_unchanged_run(
     durable(mut x, cut_x)? // X.live.from_seq == 10
     bucket_law_commit(mut y, 10)? // batch 10: Y only
     bucket_law_commit(mut x, 2)? // batch 11: X acked frame
-    let slot_b = journal_slot(mut svc)?
+    let slot_b = journal_slot(mut svc, "pX/")?
     let claim = GcClaimant(
         endpoint: s.endpoint,
         clock: s.time,
@@ -270,7 +270,7 @@ fn stream_b4_head_moved_run(
     durable(mut x, cut_x1)? // X.live.from_seq == 10
     bucket_law_commit(mut x, 2)? // batch 10: X
     bucket_law_commit(mut x, 3)? // batch 11: X
-    let slot_b = journal_slot(mut svc)?
+    let slot_b = journal_slot(mut svc, "pX/")?
     let claim = GcClaimant(
         endpoint: s.endpoint,
         clock: s.time,
@@ -426,7 +426,7 @@ fn stream_b4_racing_create_run(
     stream_gc_make_place(s, tasks, r, 82, string.from("pX/"))?
     let mut x = stream_gc_open_attached(s, tasks, r, mut svc, 83, string.from("pX/"))? // batch 1
     bucket_law_commit(mut x, 1)? // batch 2
-    let slot_b = journal_slot(mut svc)?
+    let slot_b = journal_slot(mut svc, "pX/")?
     // Start commit row 2 -> PUT b-1-3 is held until B's post-404 GET reg #5 arrives.
     let _t2 = stream_unhold_commit_ticket(mut x, 2)?
     let claim = GcClaimant(
@@ -468,7 +468,7 @@ fn stream_pin_limit_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[
     let mut p1 = stream_gc_open_attached(s, tasks, r, mut svc, 83, string.from("p1/"))?
     bucket_law_commit(mut p1, 1)?
     // p1 holds 1 pin; max_pins == 2 leaves 1 reserved for the janitor -> Full(Pins).
-    match journal_slot(mut svc) {
+    match journal_slot(mut svc, "p2/") {
         Error(Full(Pins(_))) => (),
         _ => fail("journal_slot did not refuse Full(Pins) at max_pins - 1"),
     }
@@ -476,7 +476,7 @@ fn stream_pin_limit_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[
     close(take p1)?
     // Wait briefly for the close ReportHead to be processed by the service.
     std.clock.sleep_ns(s.time, 50 * 1000000)
-    let _slot2 = journal_slot(mut svc)?
+    let _slot2 = journal_slot(mut svc, "p2/")?
     close_journal_service(take svc)
 }
 
@@ -808,6 +808,7 @@ fn stream_retire_doomed_service(
         journal_service(
             tasks,
             take authority,
+            stream_pool_authority(s.endpoint, s.time, tasks, "spare.test", GC_OP_MS)?,
             plan,
             stream_service_bytes(plan, GC_OP_MS)?,
             s.time,
@@ -823,9 +824,8 @@ fn stream_retire_doomed_place(
     r: Random,
     mut service: JournalService,
 ) -> Result[Db, Error] waits {
-    let slot = journal_slot(mut service)?
-    let client = df_client_host(s.endpoint, s.time, tasks, "spare.test", 93, "p1/", 0)?
-    let attached = streamed(object_authority(take client, "bucket", GC_OP_MS), take slot)?
+    let slot = journal_slot(mut service, "p1/")?
+    let attached = streamed(tasks, s.time, r, take slot)?
     Ok(
         open_authority_funded(tasks, take attached, s.time, r, stream_unhold_options(false))
             ?=> |Refusal(error: take problem, ..)| take problem,
@@ -1295,6 +1295,7 @@ fn stream_retire_size_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Resul
     let mut recovery = journal_service(
         tasks,
         object_authority(take client_r, "bucket", JANITOR_OP_MS),
+        stream_pool_authority(s.endpoint, s.time, tasks, "s3.test", JANITOR_OP_MS)?,
         plan,
         stream_service_bytes(plan, JANITOR_OP_MS)?,
         s.time,
@@ -1303,11 +1304,10 @@ fn stream_retire_size_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Resul
         ?=> |Refusal(error: take problem, ..)| take problem
     let mut small_opts = stream_unhold_options(true)
     small_opts.limits = Some(small_place_limits())
-    let slot_y = journal_slot(mut recovery)?
-    let client_y = stream_service_client(s, tasks, 103, "pY/", "us-east-1")?
+    let slot_y = journal_slot(mut recovery, "pY/")?
     let mut y = open_authority_funded(
         tasks,
-        streamed(object_authority(take client_y, "bucket", JANITOR_OP_MS), take slot_y)?,
+        streamed(tasks, s.time, r, take slot_y)?,
         s.time,
         r,
         small_opts,

@@ -27,7 +27,31 @@ fn stream_service_plan(max_slots: u32) -> StreamPlan {
         prefix: string.from(STREAM_SERVICE_ROOT),
         batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)),
         stream: take limits,
+        pool: stream_law_pool(),
     )
+}
+
+// The lane pool of these laws: eight lanes, one of them the reserve. No
+// link is urgent before the janitor's link (S2b), so the reserve serves
+// none, and a held request of one Place must leave a lane to another's.
+const STREAM_LAW_POOL_LANES: u64 = 8
+
+fn stream_law_pool() -> StreamPool {
+    StreamPool(lanes: Some(STREAM_LAW_POOL_LANES), reserve: Some(1))
+}
+
+// The pool's Authority: a second client of the service's bucket through the
+// same address, with the plan's lanes, at the service's `op_ms`, which
+// a relayed Place's Authority takes from the pool (§12.11.12).
+fn stream_pool_authority(
+    endpoint: s3.sim.Endpoint,
+    time: Clock,
+    tasks: Tasks,
+    host_name: String,
+    op_ms: u64,
+) -> Result[Authority, Error] waits {
+    let client = df_client_host(endpoint, time, tasks, host_name, 82, "", STREAM_LAW_POOL_LANES)?
+    Ok(object_authority(take client, "bucket", op_ms))
 }
 
 fn stream_service_client(
@@ -86,6 +110,7 @@ fn stream_service_start(
         journal_service(
             tasks,
             take authority,
+            stream_pool_authority(s.endpoint, s.time, tasks, "s3.test", BUCKET_LAW_OP_MS)?,
             plan,
             stream_service_bytes(plan, BUCKET_LAW_OP_MS)?,
             s.time,
@@ -260,9 +285,8 @@ fn stream_service_genesis_run(
     commits: u64,
 ) -> Result[(), Error] waits {
     let mut service = stream_service_start(s, tasks, c, r, plan)?
-    let slot = journal_slot(mut service)?
-    let client = stream_service_client(s, tasks, 85, "p1/", "us-east-1")?
-    let attached = streamed(object_authority(take client, "bucket", BUCKET_LAW_OP_MS), take slot)?
+    let slot = journal_slot(mut service, "p1/")?
+    let attached = streamed(tasks, s.time, r, take slot)?
     let mut options = bucket_order_options(true)
     options.head_poll_ms = 1000
     options.limits = Some(small_place_limits())
@@ -280,6 +304,40 @@ fn stream_service_genesis_run(
     close_journal_service(take service)
 }
 
+// Starts a service with `pool` as its pool's Authority; the refusal it must
+// meet.
+fn stream_service_pooled(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    plan: StreamPlan,
+    take pool: Authority,
+) -> Error waits {
+    let client = match stream_service_client(s, tasks, 88, "", "us-east-1") {
+        Ok(take made) => take made,
+        Error(_) => fail("the law's client did not start"),
+    }
+    let budget = match stream_service_bytes(plan, BUCKET_LAW_OP_MS) {
+        Ok(fits) => fits,
+        Error(_) => fail("the law's plan has no size"),
+    }
+    match journal_service(
+        tasks,
+        object_authority(take client, "bucket", BUCKET_LAW_OP_MS),
+        take pool,
+        plan,
+        budget,
+        s.time,
+        r,
+    ) {
+        Ok(take service) => {
+            let _ = close_journal_service(take service)
+            fail("a service started on a refused pool")
+        },
+        Error(Refusal(error: take problem, ..)) => take problem,
+    }
+}
+
 fn stream_service_refused(
     s: s3.bucket.Bucket,
     tasks: Tasks,
@@ -291,9 +349,14 @@ fn stream_service_refused(
         Ok(take made) => take made,
         Error(_) => fail("the law's client did not start"),
     }
+    let pool = match stream_pool_authority(s.endpoint, s.time, tasks, "s3.test", BUCKET_LAW_OP_MS) {
+        Ok(take made) => take made,
+        Error(_) => fail("the law's pool client did not start"),
+    }
     match journal_service(
         tasks,
         object_authority(take client, "bucket", BUCKET_LAW_OP_MS),
+        take pool,
         plan,
         budget,
         s.time,
@@ -324,6 +387,8 @@ fn stream_field_code(f: StreamField) -> u64 {
         SlotBytes => 8,
         MaxWaitMs => 9,
         PinTtlS => 10,
+        PoolLanes => 11,
+        PoolReserve => 12,
     }
 }
 
@@ -379,6 +444,21 @@ fn bucket_stream_plan_refusals(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     let mut unfundable: StreamPlan = clone(good)
     unfundable.stream.slot_bytes = Some(18446744073709551615u64)
     list.push(mut cases, (take unfundable, fits, Stream(Bound(SlotBytes))))
+    let mut one_lane: StreamPlan = clone(good)
+    one_lane.pool.lanes = Some(1)
+    list.push(mut cases, (take one_lane, fits, Stream(Bound(PoolLanes))))
+    let mut many_lanes: StreamPlan = clone(good)
+    many_lanes.pool.lanes = Some(65)
+    list.push(mut cases, (take many_lanes, fits, Stream(Bound(PoolLanes))))
+    let mut no_reserve: StreamPlan = clone(good)
+    no_reserve.pool.reserve = Some(0)
+    list.push(mut cases, (take no_reserve, fits, Stream(Bound(PoolReserve))))
+    let mut all_reserve: StreamPlan = clone(good)
+    all_reserve.pool.reserve = Some(STREAM_LAW_POOL_LANES)
+    list.push(mut cases, (take all_reserve, fits, Stream(Bound(PoolReserve))))
+    let mut no_pool: StreamPlan = clone(good)
+    no_pool.pool.lanes = None
+    list.push(mut cases, (take no_pool, fits, Missing("host.journal.pool.lanes")))
     let mut missing: StreamPlan = clone(good)
     missing.batching.max_wait_ms = None
     list.push(mut cases, (take missing, fits, Missing("host.journal.batching.max_wait_ms")))
@@ -414,11 +494,12 @@ fn bucket_stream_plan_refusals(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     Ok(())
 }
 
-// L90-P for slots and `streamed` (§12.11.1): with `max_slots` 2 one slot is
+// L90-P for slots and the pool (§12.11.1): with `max_slots` 2 one slot is
 // ordinary and the second is the janitor's, so a second `journal_slot` is
-// `Full(Slots)`; a Place prefix over the root, an empty Place prefix,
-// another region and a sim@1 grant with a weak level are refused, and none
-// of them sends a request.
+// `Full(Slots)`; a Place prefix over the root, an empty Place prefix and one
+// not ending in '/' are refused by `journal_slot`, a pool in another region
+// or under a sim@1 grant with a weak level by `journal_service`, and none of
+// them sends a request.
 @test
 fn bucket_stream_slot_refusals(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let s = s3.bucket.start(tasks, c, s3.bucket.spec(91))
@@ -427,10 +508,10 @@ fn bucket_stream_slot_refusals(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     outcome?
     for request in report.requests {
         if !string.starts_with(request.key, "streams/") {
-            fail("a refused slot or streamed call sent a request")
+            fail("a refused slot or pool sent a request")
         }
         if stream_service_is_batch(request.key) {
-            fail("a refused slot or streamed call created a batch")
+            fail("a refused slot or pool created a batch")
         }
     }
     Ok(())
@@ -449,52 +530,51 @@ fn stream_service_slot_run(
     let mut plan = stream_service_plan(2)
     plan.batching.max_batch_bytes = Some(69932u64)
     let mut service = stream_service_start(s, tasks, c, r, plan)?
-    let first = journal_slot(mut service)?
-    match journal_slot(mut service) {
+    let first = journal_slot(mut service, "p3/")?
+    match journal_slot(mut service, "p4/") {
         Error(Full(Slots(_))) => (),
         _ => fail("the janitor's slot was given out"),
     }
+    // A Place is named before its slot is counted, so each refusal holds even
+    // with every ordinary slot given out.
     let mut refused = 0u64
-    let inside = stream_service_client(s, tasks, 93, "streams/p/", "us-east-1")?
-    if let Error(
-        Stream(Overlap),
-    ) = streamed(object_authority(take inside, "bucket", BUCKET_LAW_OP_MS), take first) {
+    if let Error(Stream(Overlap)) = journal_slot(mut service, "streams/p/") {
         refused += 1
     }
-    let second = journal_slot(mut service)?
-    let whole = stream_service_client(s, tasks, 94, "", "us-east-1")?
-    if let Error(
-        Stream(Overlap),
-    ) = streamed(object_authority(take whole, "bucket", BUCKET_LAW_OP_MS), take second) {
+    if let Error(Stream(Overlap)) = journal_slot(mut service, "") {
         refused += 1
     }
-    let third = journal_slot(mut service)?
-    let other = stream_service_client(s, tasks, 95, "p1/", "eu-west-1")?
-    if let Error(
-        Foreign,
-    ) = streamed(object_authority(take other, "bucket", BUCKET_LAW_OP_MS), take third) {
+    if let Error(Foreign) = journal_slot(mut service, "p1") {
         refused += 1
     }
-    let fourth = journal_slot(mut service)?
-    let weak_client = stream_service_client(s, tasks, 96, "p2/", "us-east-1")?
+    if refused != 3 {
+        fail("journal_slot accepted a Place over the root or one not ending in '/'")
+    }
+    // The pool's Authority must reach the service's own bucket at a strong
+    // level, so a link never reaches another bucket's keys.
+    let foreign = stream_service_client(s, tasks, 95, "", "eu-west-1")?
+    match stream_service_pooled(
+        s,
+        tasks,
+        r,
+        plan,
+        object_authority(take foreign, "bucket", BUCKET_LAW_OP_MS),
+    ) {
+        Foreign => (),
+        _ => fail("a pool in another region was not refused Foreign"),
+    }
+    let weak_client = stream_service_client(s, tasks, 96, "", "us-east-1")?
     let mut world = level_world(tasks, s.time, list.new(), 65536)?
     let mut weak: List[String] = list.with_capacity(1)
     list.push(mut weak, string.from("replicated"))
     let grant = SimLevels(weak: take weak, strongest: "durable")
-    if let Error(
-        Stream(WeakLevels),
-    ) = streamed(
-        sim_authority(take weak_client, grant, level_sync(mut world)?, BUCKET_LAW_OP_MS),
-        take fourth,
-    ) {
-        refused += 1
+    let weak_pool = sim_authority(take weak_client, grant, level_sync(mut world)?, BUCKET_LAW_OP_MS)
+    match stream_service_pooled(s, tasks, r, plan, take weak_pool) {
+        Stream(WeakLevels) => (),
+        _ => fail("a pool at a weak level was not refused"),
     }
     let _ = level_log(take world)?
-    if refused != 4 {
-        fail("streamed accepted a prefix over the root, another region or a weak level")
-    }
-    let retry = journal_slot(mut service)?
-    let mut link = slot_link(retry)?
+    let mut link = slot_link(first)?
     let store = types.StoreKey(hi: 5, lo: 7)
     let mut recorded = types.LimitsRep(frame: 69713, value: 4097, meta: 4096)
     match failure_result_from_rep(host_stream.slot_attach(mut link, store, 1, "p3/", recorded)) {
@@ -533,15 +613,7 @@ fn stream_cost_place(take p: CostPlace) -> Result[(), Error] waits {
     let mut place_prefix = string.from("p")
     string.push_u64(mut place_prefix, nth)
     string.push_char(mut place_prefix, '/')
-    let client = stream_endpoint_client(
-        endpoint,
-        clock,
-        tasks,
-        200 + nth,
-        place_prefix,
-        "us-east-1",
-    )?
-    let attached = streamed(object_authority(take client, "bucket", BUCKET_LAW_OP_MS), take slot)?
+    let attached = streamed(tasks, clock, r, take slot)?
     let mut options = bucket_order_options(true)
     options.head_poll_ms = 1000
     let mut db = open_authority_funded(tasks, take attached, clock, r, options)
@@ -652,7 +724,10 @@ fn stream_cost_run(
     let mut service = stream_service_start(s, tasks, s.time, r, plan)?
     let mut places: List[Task[Result[(), Error]]] = list.with_capacity(STREAM_COST_PLACES)
     for nth in 0u64 .. STREAM_COST_PLACES {
-        let slot = journal_slot(mut service)?
+        let mut place_prefix = string.from("p")
+        string.push_u64(mut place_prefix, nth)
+        string.push_char(mut place_prefix, '/')
+        let slot = journal_slot(mut service, place_prefix)?
         let place = CostPlace(
             endpoint: s.endpoint,
             clock: s.time,
@@ -718,12 +793,8 @@ fn stream_empty_commit_fenced_run(
         ?=> |Refusal(error: take problem, ..)| take problem
     let _ = law_table(mut init_db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     close(take init_db)?
-    let slot_a = journal_slot(mut service)?
-    let client_a = stream_service_client(s, tasks, 912, "p1/", "us-east-1")?
-    let attached_a = streamed(
-        object_authority(take client_a, "bucket", BUCKET_LAW_OP_MS),
-        take slot_a,
-    )?
+    let slot_a = journal_slot(mut service, "p1/")?
+    let attached_a = streamed(tasks, s.time, r, take slot_a)?
     let mut opts_a = bucket_order_options(false)
     opts_a.head_poll_ms = 600000
     let mut a = open_authority_funded(tasks, take attached_a, s.time, r, opts_a)
@@ -784,12 +855,8 @@ fn stream_empty_commit_fenced_run(
     }
     std.sim.history.check(std.sim.history.read(mut history, req_ok, v_a, types.key_word(10u64)))
     // B claims the attached Place and commits k = 20.
-    let slot_b = journal_slot(mut service)?
-    let client_b = stream_service_client(s, tasks, 913, "p1/", "us-east-1")?
-    let attached_b = streamed(
-        object_authority(take client_b, "bucket", BUCKET_LAW_OP_MS),
-        take slot_b,
-    )?
+    let slot_b = journal_slot(mut service, "p1/")?
+    let attached_b = streamed(tasks, s.time, r, take slot_b)?
     let mut opts_b = bucket_order_options(false)
     opts_b.head_poll_ms = 600000
     let mut b = open_authority_funded(tasks, take attached_b, s.time, r, opts_b)
@@ -962,7 +1029,13 @@ fn stream_reissue_settle(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result
     close_journal_service(take service)?
     result.unwrap(task.join(take running))
     let reap_client = stream_service_client(s, tasks, 242, "", "us-east-1")?
-    failure_result_from_rep(host_stream.stream_reap_pending_settle(take reap_client, s.time, tasks))
+    let reap_pool = df_client_host(s.endpoint, s.time, tasks, "s3.test", 243, "", 2)?
+    failure_result_from_rep(host_stream.stream_reap_pending_settle(
+        take reap_client,
+        take reap_pool,
+        s.time,
+        tasks,
+    ))
 }
 
 @test
@@ -998,7 +1071,7 @@ fn fleet_hold_clear_run(
     stream_unhold_make_place(sim, tasks, r)?
     let mut incumbent = stream_unhold_open_attached(sim, tasks, r, mut service, 85)?
     bucket_law_commit(mut incumbent, 1)?
-    let slot = journal_slot(mut service)?
+    let slot = journal_slot(mut service, "p1/")?
     let job = UnholdClaimant(
         endpoint: sim.endpoint,
         clock: sim.time,

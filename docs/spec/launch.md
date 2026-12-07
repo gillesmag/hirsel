@@ -4695,8 +4695,11 @@ carries three connected Unix stream descriptors as one right, in fixed order:
 the object-link descriptor takes the place of the child's direct S3 lane socket, and the
 child receives no bucket credential, `Net` or bucket resolver. The helper owns the
 ordinary slot's data, doorbell and report clients, rings the local doorbell and serves
-the object link on its lane pool. The wire carries Store records, frame bytes and object
-link traffic. Process-local clients stay in the helper.
+the object link on its lane pool. It serves the link when it admits the slot, with two
+grants of absolute keys: every object operation but `ListUploads` under the Place's
+prefix, and `Fetch`, `FetchRange`, `PutConditional` and `PutIf` under the stream root
+([STORE-SPEC §12.11.12](../../core/programs/store/STORE-SPEC.md)). The link admits nothing else. The wire carries Store
+records, frame bytes and object link traffic. Process-local clients stay in the helper.
 
 On each helper start the catalog host supplies the enrolled bucket coordinates,
 stream plan, `host.journal.op_ms`, `host.journal.lanes` and

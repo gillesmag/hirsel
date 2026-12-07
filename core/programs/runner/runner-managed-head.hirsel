@@ -9,6 +9,14 @@ pub type BucketBacking: send {
     claim_auth: Option[store.ClaimAuth]
 }
 
+/// A Place streamed through an in-process journal service: its slot is its
+/// whole bucket Authority (§12.11.1). `claim_auth` is the embedding's own.
+pub type StreamedBacking: send {
+    slot: store.JournalSlot,
+    op_ms: u64,
+    claim_auth: Option[store.ClaimAuth]
+}
+
 /// Store settings chosen by the served group. The launch owns its namespace and rights.
 pub type SeatTuning: send {
     lanes: s3.LaneConfig,
@@ -88,7 +96,7 @@ type BackingSource: send =
     )
     | Temp(Dir, fn(Dir, mut String, store.Opening, Tasks, Clock, Random) -> OpenStore waits)
     | Bucket(BucketBacking, OpenWith[BucketBacking])
-    | StreamedBucket(BucketBacking, store.JournalSlot, OpenWith[(BucketBacking, store.JournalSlot)])
+    | StreamedBucket(StreamedBacking, OpenWith[StreamedBacking])
     | Seat(SeatTuning, SeatOpener, bool)
     | Sim(SimBacking, OpenWith[SimBacking])
 
@@ -108,14 +116,8 @@ pub fn bucket_backing(take bucket: BucketBacking) -> Backing {
     Backing(source: Bucket(take bucket, open_bucket), share: None)
 }
 
-pub fn streamed_bucket_backing(
-    take bucket: BucketBacking,
-    take journal_slot: store.JournalSlot,
-) -> Backing {
-    Backing(
-        source: StreamedBucket(take bucket, take journal_slot, open_streamed_bucket),
-        share: None,
-    )
+pub fn streamed_bucket_backing(take streamed: StreamedBacking) -> Backing {
+    Backing(source: StreamedBucket(take streamed, open_streamed_bucket), share: None)
 }
 
 pub fn seat(take tuning: SeatTuning) -> Backing {
@@ -187,17 +189,17 @@ pub fn backing_kind(backing: Backing) -> store.Kind {
         Memory(_) => Memory,
         Disk(..) => Directory,
         Temp(..) => Directory,
-        Bucket(b, _) => Bucket(b.lanes),
-        StreamedBucket(b, _, _) => StreamedBucket(b.lanes),
+        Bucket(b, _) => Bucket(Lanes(b.lanes)),
+        StreamedBucket(..) => StreamedBucket(Relayed(false)),
         Seat(
             tuning,
             Inherited(_, journal),
             _,
         ) if option.is_some(journal.frames)
             && option.is_some(journal.control)
-            && option.is_some(journal.object) => StreamedBucket(tuning.lanes),
-        Seat(tuning, ..) => Bucket(tuning.lanes),
-        Sim(b, _) => Bucket(s3.request_lanes(b.requests)),
+            && option.is_some(journal.object) => StreamedBucket(Relayed(true)),
+        Seat(tuning, ..) => Bucket(Lanes(tuning.lanes)),
+        Sim(b, _) => Bucket(Lanes(s3.request_lanes(b.requests))),
     }
 }
 
@@ -447,10 +449,9 @@ fn open_selected_for(
             open,
         ) => open(take bucket, options, tasks, clock, random, managed_auth)?,
         StreamedBucket(
-            take bucket,
-            take journal_slot,
+            take streamed,
             open,
-        ) => open((take bucket, take journal_slot), options, tasks, clock, random, managed_auth)?,
+        ) => open(take streamed, options, tasks, clock, random, managed_auth)?,
     }
     Ok((take db, None))
 }
@@ -568,7 +569,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
             opening.expect = Some(store.StoreId(hi, lo))
         }
     }
-    if option.is_some(store.bucket_lanes(opening.kind)) {
+    if option.is_some(store.bucket_transport(opening.kind)) {
         if let Some((hi, lo)) = expected_store {
             opening.expect = Some(store.StoreId(hi, lo))
         }

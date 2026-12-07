@@ -229,7 +229,11 @@ fn open_place(
 ) -> Result[store.Db, store.Error] waits {
     let client = place_client(place_at(w.fleet, place), w.tasks, clock, random)?
     let authority = store.object_authority(take client, "bucket", w.fleet.op_ms)
-    let mut opening = store.writer_opening(Bucket(w.fleet.lanes), w.fleet.share, w.fleet.sizes)
+    let mut opening = store.writer_opening(
+        Bucket(Lanes(w.fleet.lanes)),
+        w.fleet.share,
+        w.fleet.sizes,
+    )
     opening.settings.create = Some(create)
     opening.claim_auth = take auth
     Ok(

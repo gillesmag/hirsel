@@ -146,6 +146,8 @@ pub type StreamFieldRep: shareable + cross =
     | SlotBytes
     | MaxWaitMs
     | PinTtlS
+    | PoolLanes
+    | PoolReserve
 
 pub fn same(a_hi: u64, a_lo: u64, b_hi: u64, b_lo: u64) -> bool noalloc {
     a_hi == b_hi && a_lo == b_lo

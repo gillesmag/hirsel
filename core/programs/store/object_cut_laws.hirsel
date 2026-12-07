@@ -775,7 +775,7 @@ fn object_import_law(
     }
     let cold = deploy_result(bucket_law_authority(sim, tasks, "spare.test", 5))?
     let mut process = followers()
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(0)), options)
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(0))), options)
     let service = deploy_result(follower_law_service(tasks, plan, 1))?
     let owner = deploy_result(follower_owner(service))?
     let slot = deploy_result(follower_slot(owner, plan))?
@@ -1074,7 +1074,7 @@ fn object_prepared_install_law(
     deploy_result(close(take writer))?
     let read_grant = deploy_result(bucket_law_authority(sim, tasks, "s3.test", 3))?
     let mut process = followers()
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(0)), options)
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(0))), options)
     let service = deploy_result(follower_law_service(tasks, plan, 1))?
     let owner = deploy_result(follower_owner(service))?
     let slot = deploy_result(follower_slot(owner, plan))?
@@ -1411,7 +1411,7 @@ fn object_binding_law(
     let d = bucket_law_client_lanes(sim, tasks, "s3.test", 2, true, 1)?
     let mut process = followers()
     options.expect = Some(identity(writer))
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(1)), options)
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(1))), options)
     let service = follower_law_service(tasks, plan, 1)?
     let installed = follower(
         mut process,

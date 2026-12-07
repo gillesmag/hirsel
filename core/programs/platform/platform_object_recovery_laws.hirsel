@@ -121,7 +121,7 @@ fn object_adoption_trace(
 ) -> Result[(), store.Error] waits {
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
     let mut options = store.writer_opening(
-        Bucket(lanes),
+        Bucket(Lanes(lanes)),
         134217728u64,
         {
             let mut supplied_store = store.default_settings()
@@ -132,7 +132,7 @@ fn object_adoption_trace(
             take supplied_store
         },
     )
-    let plan = result.unwrap(store.follower_plan(Bucket(lanes), options))
+    let plan = result.unwrap(store.follower_plan(Bucket(Lanes(lanes)), options))
     let mut plans: List[store.FollowerPlan] = list.with_capacity(1)
     list.push(mut plans, clone(plan))
     let service = store.follower_service(tasks, option.unwrap(store.service_bytes(plans)))?
@@ -267,7 +267,7 @@ fn witness_store_options() -> store.Opening {
         supplied_store.group_commits = Some(1)
         take supplied_store
     }
-    let mut plan = store.writer_opening(Bucket(lanes), 134217728u64, limits)
+    let mut plan = store.writer_opening(Bucket(Lanes(lanes)), 134217728u64, limits)
     plan.settings.head_poll_ms = Some(600000u64)
     plan
         .claim_auth = Some(store.ClaimAuth(
@@ -345,7 +345,7 @@ fn witness_observe(
 ) -> Result[(), store.Error] waits {
     let options = witness_store_options()
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
-    let plan = result.unwrap(store.follower_plan(Bucket(lanes), options))
+    let plan = result.unwrap(store.follower_plan(Bucket(Lanes(lanes)), options))
     let mut plans: List[store.FollowerPlan] = list.with_capacity(1)
     list.push(mut plans, clone(plan))
     let service = store.follower_service(tasks, option.unwrap(store.service_bytes(plans)))?
@@ -729,7 +729,7 @@ fn recovery_read_authority(
     id: store.StoreId,
 ) -> Result[(u64, Bytes), store.Error] waits {
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
-    let plan = result.unwrap(store.follower_plan(Bucket(lanes), options))
+    let plan = result.unwrap(store.follower_plan(Bucket(Lanes(lanes)), options))
     let mut plans: List[store.FollowerPlan] = list.with_capacity(1)
     list.push(mut plans, clone(plan))
     let service = store.follower_service(tasks, option.unwrap(store.service_bytes(plans)))?

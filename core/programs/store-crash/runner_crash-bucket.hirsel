@@ -374,11 +374,11 @@ fn bucket_follow(
         .unwrap(s3.start(n, tasks, take bucket, take credential, None, System, c, r, lanes, due))
     // Leave half the fixture limit for the client and the native harness.
     let sizing = store.writer_opening(
-        Bucket(lanes),
+        Bucket(Lanes(lanes)),
         runtime.root_limit() / 2,
         store.default_settings(),
     )
-    let plan = result.unwrap(store.follower_plan(Bucket(lanes), sizing))
+    let plan = result.unwrap(store.follower_plan(Bucket(Lanes(lanes)), sizing))
     let mut plans: List[store.FollowerPlan] = list.with_capacity(1)
     list.push(mut plans, clone(plan))
     let service = result

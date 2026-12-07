@@ -29,6 +29,7 @@ fn df_plan(sid: HostStreamId, max_slots: u32, max_wait_ms: u64, op_ms: u64) -> S
             max_batch_bytes: Some(FRAME_LIMIT + 4096),
         ),
         stream: take limits,
+        pool: stream_law_pool(),
     )
 }
 
@@ -79,7 +80,15 @@ fn df_start_service_host(
     let client = df_client_host(s.endpoint, s.time, tasks, host_name, seed, "", 2)?
     let authority = object_authority(take client, "bucket", op_ms)
     Ok(
-        journal_service(tasks, take authority, plan, stream_service_bytes(plan, op_ms)?, s.time, r)
+        journal_service(
+            tasks,
+            take authority,
+            stream_pool_authority(s.endpoint, s.time, tasks, host_name, op_ms)?,
+            plan,
+            stream_service_bytes(plan, op_ms)?,
+            s.time,
+            r,
+        )
             ?=> |Refusal(error: take problem, ..)| take problem,
     )
 }
@@ -101,9 +110,8 @@ fn df_open_attached_host(
     place_prefix: String,
     create: bool,
 ) -> Result[Db, Error] waits {
-    let slot = journal_slot(mut svc)?
-    let client = df_client_host(s.endpoint, s.time, tasks, host_name, seed, place_prefix, 2)?
-    let attached = streamed(object_authority(take client, "bucket", DF_OP_MS), take slot)?
+    let slot = journal_slot(mut svc, place_prefix)?
+    let attached = streamed(tasks, s.time, r, take slot)?
     match open_authority_funded(tasks, take attached, s.time, r, df_options(create)) {
         Ok(take db) => Ok(take db),
         Error(Refusal(error: take problem, ..)) => Error(take problem),
@@ -219,7 +227,7 @@ fn bucket_stream_direct_service(c: Clock, r: Random, tasks: Tasks) -> Result[(),
 }
 
 fn df_l90_8_direct_and_missed(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let fplan = follower_law_plan(Bucket(bucket_law_lanes(2)), bucket_law_options(false))
+    let fplan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(2))), bucket_law_options(false))
     // `CompleteExpired` refuses multipart pack uploads (cuts) on "s3.test" while
     // "spare.test" is clean for services, followers, and normal cuts.
     let s = df_complete_expired_sim(tasks, c, 9081)
@@ -547,7 +555,7 @@ fn df_l90_8_cut_away_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result
 // a clean round (batches -> GET reg -> GET head) or a sealed cutoff >= `n + 1`.
 @test
 fn bucket_stream_follower_round(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let fplan = follower_law_plan(Bucket(bucket_law_lanes(2)), bucket_law_options(false))
+    let fplan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(2))), bucket_law_options(false))
     let s = df_complete_expired_sim(tasks, c, 9091)
     let fsvc = bucket_law_start_followers(tasks, fplan, 1, "L90-F followers")
     let outcome = df_l90_f_run(s, tasks, r, fsvc, fplan)
@@ -746,8 +754,7 @@ fn df_blast_reopen_only(take job: BlastReopenJob) -> Result[u64, Error] waits {
         seed,
         place_prefix: take place_prefix,
     ) = take job
-    let client = df_client_host(endpoint, time, tasks, "s3.test", seed, place_prefix, 2)?
-    let attached = streamed(object_authority(take client, "bucket", DF_OP_MS), take slot)?
+    let attached = streamed(tasks, time, r, take slot)?
     let mut db = match open_authority_funded(tasks, take attached, time, r, df_options(false)) {
         Ok(take opened) => take opened,
         Error(Refusal(error: take problem, ..)) => return Error(take problem),
@@ -873,7 +880,7 @@ fn df_l90_n_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Erro
         let mut handles: List[Task[Result[u64, Error]]] = list.with_capacity(16)
         for j in 0u64 .. 16u64 {
             let idx = round * 16 + j
-            let slot = journal_slot(mut svc2)?
+            let slot = journal_slot(mut svc2, df_place_prefix(idx))?
             let job = BlastReopenJob(
                 endpoint: s.endpoint,
                 time: s.time,

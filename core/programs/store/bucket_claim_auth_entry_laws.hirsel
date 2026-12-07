@@ -169,9 +169,8 @@ fn bucket_claim_auth_deposed_standalone_meets_attached(
 fn deposed_attached_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
     let pair_a = permit_store(s, tasks, r)?
     let mut service = stream_service_start(s, tasks, s.time, r, stream_service_plan(4))?
-    let slot = journal_slot(mut service)?
-    let client_b = stream_service_client(s, tasks, 64, "pA/", "us-east-1")?
-    let attached = streamed(object_authority(take client_b, "bucket", BUCKET_LAW_OP_MS), take slot)?
+    let slot = journal_slot(mut service, "pA/")?
+    let attached = streamed(tasks, s.time, r, take slot)?
     let mut options_b = bucket_order_options(false)
     options_b
         .claim_auth = Some(ClaimAuth(
@@ -225,12 +224,8 @@ fn deposed_attached_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[
         },
         Error(Refusal(error: take other, ..)) => return Error(take other),
     }
-    let standby_slot = journal_slot(mut service)?
-    let standby_client = stream_service_client(s, tasks, 67, "pA/", "us-east-1")?
-    let standby = streamed(
-        object_authority(take standby_client, "bucket", BUCKET_LAW_OP_MS),
-        take standby_slot,
-    )?
+    let standby_slot = journal_slot(mut service, "pA/")?
+    let standby = streamed(tasks, s.time, r, take standby_slot)?
     let rejected = open_authority_funded(
         tasks,
         take standby,

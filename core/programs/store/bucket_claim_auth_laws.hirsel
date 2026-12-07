@@ -521,12 +521,8 @@ fn race_c_janitor_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[()
         fail("race (c): svc_a did not emit JanitorOrphanHold")
     }
     // Host B moves X onto S_B with Permit(pair_a).
-    let slot_b = journal_slot(mut svc_b)?
-    let client_b = stream_service_client(s, tasks, 36, string.from("pX/"), "us-east-1")?
-    let attached_b = streamed(
-        object_authority(take client_b, "bucket", JANITOR_OP_MS),
-        take slot_b,
-    )?
+    let slot_b = journal_slot(mut svc_b, string.from("pX/"))?
+    let attached_b = streamed(tasks, s.time, r, take slot_b)?
     let mut opts_b = stream_janitor_options(false)
     let att_b = claim_law_attempt(0x50)
     opts_b

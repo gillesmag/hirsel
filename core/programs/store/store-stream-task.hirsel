@@ -4,6 +4,8 @@
 // (a)/(b)/(c)/(f) and runs the idle register and orphan-row head polls.
 type StreamServiceInput: send {
     requests: s3.Requests,
+    pool: s3.Requests,
+    link_root: String,
     clock: Clock,
     plan: ServicePlan,
     dir: String,
@@ -51,7 +53,11 @@ type ServiceSlot {
     unsent: Option[journal.SlotAck],
     asked: u64,
     // The janitor's reserved slot (§12.11.8 A5): its open is always a claim.
-    janitor: bool
+    janitor: bool,
+    // The Place its holder named, the root of its link's first grant, and
+    // the link the pool serves it (§12.11.12).
+    link_place: String,
+    link: Option[s3.LinkId]
 }
 
 // A stalled Place's outstanding tickets (§12.11.4): its slot, its (store,
@@ -125,6 +131,10 @@ type BatchEntry {
 type StreamService {
     lane: StreamLane,
     client: s3.Client,
+    // The lane pool that serves the slots' object links, and the stream root
+    // from the bucket's top, the root of each link's second grant.
+    pool: s3.LanePool,
+    link_root: String,
     clock: Clock,
     plan: ServicePlan,
     op_ms: u64,
@@ -157,6 +167,8 @@ type StreamService {
 fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits {
     let StreamServiceInput(
         requests: take requests,
+        pool: take pool_requests,
+        link_root: take link_root,
         clock,
         plan: take plan,
         dir: take dir,
@@ -171,6 +183,20 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
     ) = take input
     let mut client = s3.attach(take requests, None)
     let slot_count: u64 = int.widen(plan.limits.max_slots)
+    let pool = match s3.lane_pool(
+        s3.attach(take pool_requests, None),
+        tasks,
+        slot_count,
+        plan.limits.pool_reserve,
+    ) {
+        Ok(take made) => take made,
+        Error(take e) => {
+            let problem: types.Failure = Remote(take e)
+            let _ = channel.send(ready, Error(clone(problem)))
+            let (take returned, _) = s3.split(take client)
+            return StreamServiceEnd(requests: take returned, result: Error(take problem))
+        },
+    }
     let rows = 2 * slot_count
     let built = stream_lane(plan.sid, authority_kind, rows, holder)
     let mut lane = match take built {
@@ -216,6 +242,8 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
     let mut service = StreamService(
         lane: take lane,
         client: take client,
+        pool: take pool,
+        link_root: take link_root,
         clock,
         plan: take plan,
         op_ms,
@@ -247,7 +275,8 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
         task.cancel(mut t)
         let _ = task.join(take t)
     }
-    let StreamService(client: take back, ..) = take service
+    let StreamService(client: take back, pool: take links, ..) = take service
+    let _ = s3.finish_pool(take links)
     let (take returned, _) = s3.split(take back)
     StreamServiceEnd(requests: take returned, result: take result)
 }
@@ -309,15 +338,30 @@ fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] w
     // Unbounded: drains control messages until the channel is empty.
     loop forever {
         match channel.try_receive(s.control) {
-            Ok(NewSlot(take answers)) => {
+            Ok(NewSlot(take place, take object, take answers)) => {
                 // A slot whose Place let go is free once its lanes are read.
                 stream_service_reports(mut s)?
-                let granted = stream_new_slot(mut s, false)
-                let _ = channel.send(answers, take granted)
+                let granted = stream_new_slot(mut s, false, take place)
+                // A seat's link is served with its slot, so the seat never
+                // holds a slot without one.
+                let served = match (take granted, take object) {
+                    (Ok(take lanes), Some(take link)) => {
+                        let at: u64 = int.widen(lanes.slot)
+                        let (take input, take output) = net.split(take link)
+                        // A refused link drops the lanes, which closes the
+                        // slot; the next admission reaps it.
+                        match stream_serve_object(mut s, at, take input, take output) {
+                            Ok(()) => Ok(take lanes),
+                            Error(take problem) => Error(take problem),
+                        }
+                    },
+                    (take other, _) => take other,
+                }
+                let _ = channel.send(answers, take served)
             },
-            Ok(NewReservedSlot(take answers)) => {
+            Ok(NewReservedSlot(take place, take answers)) => {
                 stream_service_reports(mut s)?
-                let granted = stream_new_slot(mut s, true)
+                let granted = stream_new_slot(mut s, true, take place)
                 let _ = channel.send(answers, take granted)
             },
             Ok(JanitorPoll(take answers)) => {
@@ -384,7 +428,11 @@ fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] w
 // (one is the janitor's, §12.11.8). Ordinary slots refuse `Full(Pins)` once
 // active pins reach `max_pins` - 1; the reserved janitor slot uses the last
 // slot and is never refused by `max_pins` (A5).
-fn stream_new_slot(mut s: StreamService, reserved: bool) -> Result[SlotLanes, types.Failure] {
+fn stream_new_slot(
+    mut s: StreamService,
+    reserved: bool,
+    take place: String,
+) -> Result[SlotLanes, types.Failure] {
     if !reserved {
         let pins_limit: u64 = int.widen(s.plan.limits.max_pins)
         let max_ordinary_pins = pins_limit - 1
@@ -447,6 +495,8 @@ fn stream_new_slot(mut s: StreamService, reserved: bool) -> Result[SlotLanes, ty
         unsent: None,
         asked: 0,
         janitor: reserved,
+        link_place: take place,
+        link: None,
     )
     if let Some(i) = free {
         stream_retire_slot_settles(mut s, i)
@@ -752,6 +802,10 @@ fn stream_gather(
                     stream_take_frame(mut s, i, mut batch[row], width, sequence, take first)?
                 },
                 SlotMore(_) => fail("stream service: a chunk with no frame"),
+                SlotServe(
+                    take replies,
+                    take answer,
+                ) => stream_serve_local(mut s, i, take replies, take answer),
             }
         }
     }
@@ -987,4 +1041,77 @@ fn stream_serving_slot(s: StreamService, store: types.StoreKey, epoch: u64) -> O
         }
     }
     None
+}
+
+// The two grants of a slot's object link (§12.11.12): every object operation
+// the Store issues under the Place prefix, and under the stream root the GET,
+// range GET and conditional PUT a head task issues for the streams of its
+// live and sealed tails. Listing pending uploads is in neither.
+fn stream_link_terms(place: String, root: String, hold_ms: u64) -> s3.LinkTerms {
+    let mut place_ops: List[s3.Operation] = list.with_capacity(15)
+    list.push(mut place_ops, S3Fetch)
+    list.push(mut place_ops, S3FetchRange)
+    list.push(mut place_ops, S3FetchChanged)
+    list.push(mut place_ops, S3Head)
+    list.push(mut place_ops, S3Put)
+    list.push(mut place_ops, S3PutConditional)
+    list.push(mut place_ops, S3PutIf)
+    list.push(mut place_ops, S3ListObjects)
+    list.push(mut place_ops, S3Erase)
+    list.push(mut place_ops, S3EraseVersion)
+    list.push(mut place_ops, S3Upload)
+    list.push(mut place_ops, S3Part)
+    list.push(mut place_ops, S3Complete)
+    list.push(mut place_ops, S3CompleteConditional)
+    list.push(mut place_ops, S3Abort)
+    let mut stream_ops: List[s3.Operation] = list.with_capacity(4)
+    list.push(mut stream_ops, S3Fetch)
+    list.push(mut stream_ops, S3FetchRange)
+    list.push(mut stream_ops, S3PutConditional)
+    list.push(mut stream_ops, S3PutIf)
+    let mut grants: List[s3.LinkGrant] = list.with_capacity(2)
+    list.push(mut grants, s3.LinkGrant(root: string.from(place), ops: s3.link_ops(place_ops)))
+    list.push(mut grants, s3.LinkGrant(root: string.from(root), ops: s3.link_ops(stream_ops)))
+    s3.LinkTerms(grants: take grants, pin_ns: hold_ms * 1000000u64)
+}
+
+// Serves a seat's object link from the pool, at its slot's admission.
+fn stream_serve_object(
+    mut s: StreamService,
+    slot: u64,
+    take input: ReadHalf,
+    take output: WriteHalf,
+) -> Result[(), types.Failure] {
+    let terms = stream_link_terms(s.slots[slot].link_place, s.link_root, s.plan.limits.hold_ms)
+    let link = s3.serve_link_stream(mut s.pool, take terms, take input, take output)
+        ?=> |problem| Remote(problem)
+    s.slots[slot].link = Some(link)
+    Ok(())
+}
+
+// Serves an in-process Place's local link from the pool. A slot holds one
+// link.
+fn stream_serve_local(
+    mut s: StreamService,
+    slot: u64,
+    take replies: Client[s3.LinkReply],
+    take answer: Client[LinkAnswer],
+) {
+    if option.is_some(s.slots[slot].link) {
+        // try_send-drop-ok: requester-owned reply; failure means it gave up
+        let _ = conn.try_send(answer, LinkRefused(Exists(string.from("link"))))
+        return
+    }
+    let terms = stream_link_terms(s.slots[slot].link_place, s.link_root, s.plan.limits.hold_ms)
+    match s3.serve_link(mut s.pool, take terms, take replies) {
+        Ok((link, take calls)) => {
+            s.slots[slot].link = Some(link)
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
+            let _ = conn.try_send(answer, LinkServed(take calls))
+        },
+        Error(take e) => {
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
+            let _ = conn.try_send(answer, LinkRefused(Remote(take e)))
+        },
+    }
 }

@@ -873,21 +873,20 @@ fn l70_bucket_open(
     create: bool,
 ) -> Result[(Db, s3.RequestMonitor), Error] waits {
     let client = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 73, "residency/", 2)?
-    let monitor = s3.request_monitor(client)
-    let auth = if mode >= 2 {
-        sim_authority(
-            take client,
-            SimLevels(weak: list.new(), strongest: "bucket"),
-            level_sync(mut world)?,
-            DF_OP_MS,
-        )
+    let writer = if mode % 2 == 1 {
+        let _ = take client
+        streamed(tasks, sim.time, r, journal_slot(mut service, "residency/")?)?
+    } else if mode >= 2 {
+        let sim_levels = SimLevels(weak: list.new(), strongest: "bucket")
+        sim_authority(take client, sim_levels, level_sync(mut world)?, DF_OP_MS)
     } else {
         object_authority(take client, "bucket", DF_OP_MS)
     }
-    let writer = if mode % 2 == 1 {
-        streamed(take auth, journal_slot(mut service)?)?
-    } else {
-        take auth
+    // A streamed writer's requests ride its link, so its own client counts them.
+    let monitor = match writer {
+        ObjectAuthority(config) => s3.request_monitor(config.client),
+        SimAuthority(config) => s3.request_monitor(config.client),
+        LogAuthority(_, _) => fail("an L70 writer has a Bucket Authority"),
     }
     let mut opts = df_options(create)
     opts.cache_bytes = 52232192
@@ -961,7 +960,7 @@ fn l70_bucket_cycle(
     let subscription = follow(mut db, main)?
     let plan = result
         .unwrap(follower_plan_funded(
-        Bucket(bucket_law_lanes(1)),
+        Bucket(Lanes(bucket_law_lanes(1))),
         directory_cold_follower_options()?,
     ))
     let pool = follower_law_service(tasks, plan, 1)?
@@ -975,7 +974,7 @@ fn l70_bucket_cycle(
         "residency/",
         1,
     )?
-    let authority = if mode >= 2 {
+    let authority = if mode == 2 {
         sim_authority(
             take independent,
             SimLevels(weak: list.new(), strongest: "bucket"),

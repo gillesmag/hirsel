@@ -403,6 +403,8 @@ fn stream_field_to_rep(take value: StreamField) -> types.StreamFieldRep {
         SlotBytes => SlotBytes,
         MaxWaitMs => MaxWaitMs,
         PinTtlS => PinTtlS,
+        PoolLanes => PoolLanes,
+        PoolReserve => PoolReserve,
     }
 }
 
@@ -417,6 +419,8 @@ fn stream_field_from_rep(take value: types.StreamFieldRep) -> StreamField {
         SlotBytes => SlotBytes,
         MaxWaitMs => MaxWaitMs,
         PinTtlS => PinTtlS,
+        PoolLanes => PoolLanes,
+        PoolReserve => PoolReserve,
     }
 }
 

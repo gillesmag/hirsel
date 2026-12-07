@@ -29,6 +29,7 @@ fn stream_janitor_plan(
         prefix: string.from(STREAM_SERVICE_ROOT),
         batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)),
         stream: take limits,
+        pool: stream_law_pool(),
     )
 }
 
@@ -49,6 +50,7 @@ fn stream_janitor_service(
         journal_service(
             tasks,
             take authority,
+            stream_pool_authority(s.endpoint, s.time, tasks, "s3.test", JANITOR_OP_MS)?,
             plan,
             stream_service_bytes(plan, JANITOR_OP_MS)?,
             s.time,
@@ -100,9 +102,8 @@ fn stream_janitor_open_attached(
     seed: u64,
     place_prefix: String,
 ) -> Result[Db, Error] waits {
-    let slot = journal_slot(mut service)?
-    let client = stream_service_client(s, tasks, seed, place_prefix, "us-east-1")?
-    let attached = streamed(object_authority(take client, "bucket", JANITOR_OP_MS), take slot)?
+    let slot = journal_slot(mut service, place_prefix)?
+    let attached = streamed(tasks, s.time, r, take slot)?
     Ok(
         open_authority_funded(tasks, take attached, s.time, r, stream_janitor_options(false))
             ?=> |Refusal(error: take problem, ..)| take problem,
@@ -317,12 +318,8 @@ fn stream_l90c_register_full_run(
     }
     // 5th concurrent claim through svc_b (max_rows = 4) must return Full(Register)
     // with zero writes to S_A/reg or p1/head.
-    let slot_b = journal_slot(mut svc_b)?
-    let client_b = stream_service_client(s, tasks, 99, "p1/", "us-east-1")?
-    let attached_b = streamed(
-        object_authority(take client_b, "bucket", JANITOR_OP_MS),
-        take slot_b,
-    )?
+    let slot_b = journal_slot(mut svc_b, "p1/")?
+    let attached_b = streamed(tasks, s.time, r, take slot_b)?
     stream_service_marker(s, tasks, string.from("l90c1-start"))?
     match open_authority_funded(tasks, take attached_b, s.time, r, stream_janitor_options(false)) {
         Error(Refusal(error: Full(Register(_)), ..)) => (),
@@ -590,6 +587,7 @@ fn stream_l90c_paused_superseded_run(
     let mut svc_a = journal_service(
         tasks,
         object_authority(take client_a, "bucket", JANITOR_OP_MS),
+        stream_pool_authority(s.endpoint, s.time, tasks, "s3.test", JANITOR_OP_MS)?,
         plan_a,
         stream_service_bytes(plan_a, JANITOR_OP_MS)?,
         s.time,
@@ -839,7 +837,7 @@ fn stream_straggler_pin_run(
     // Drop p1 without closing so it leaves a straggler pin on S_A.
     let _ = take p1
     // Ordinary journal_slot is refused by max_pins == 2.
-    match journal_slot(mut svc) {
+    match journal_slot(mut svc, "p2/") {
         Error(Full(Pins(_))) => (),
         _ => fail("straggler pin test: expected Full(Pins) before janitor clears pin"),
     }
@@ -871,7 +869,7 @@ fn stream_straggler_pin_run(
     }
     std.clock.sleep_ns(s.time, 50 * 1000000)
     // Pin is cleared -> ordinary journal_slot succeeds again!
-    let _slot_ok = journal_slot(mut svc)?
+    let _slot_ok = journal_slot(mut svc, "p2/")?
     close_journal_service(take svc)
 }
 
@@ -895,7 +893,7 @@ fn stream_settle_opening(share: u64) -> Opening {
     supplied.head_poll_ms = Some(500)
     supplied.claim_ms = Some(3500)
     supplied.create = Some(false)
-    writer_opening(Bucket(bucket_law_lanes(0)), share, supplied)
+    writer_opening(Bucket(Lanes(bucket_law_lanes(0))), share, supplied)
 }
 
 fn stream_settle_owed_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {

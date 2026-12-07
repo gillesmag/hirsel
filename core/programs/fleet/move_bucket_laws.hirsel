@@ -50,7 +50,7 @@ type ClaimWriter: send {
 fn claim_writer(take w: ClaimWriter) -> store.Claim waits {
     let client = claim_client(w.endpoint, w.clock, w.tasks, w.node)
     let mut opening = store.writer_opening(
-        Bucket(s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)),
+        Bucket(Lanes(s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576))),
         2147483648,
         store.default_settings(),
     )

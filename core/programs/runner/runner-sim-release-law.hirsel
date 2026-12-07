@@ -31,7 +31,7 @@ fn sim_release_client(
 
 fn sim_release_options() -> store.Opening {
     let lane = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
-    let mut opts = store.writer_opening(Bucket(lane), 134217728u64, store.default_settings())
+    let mut opts = store.writer_opening(Bucket(Lanes(lane)), 134217728u64, store.default_settings())
     opts.settings.group_commits = Some(1)
     opts.settings.group_bytes = Some(65536)
     opts.settings.head_poll_ms = Some(600000)

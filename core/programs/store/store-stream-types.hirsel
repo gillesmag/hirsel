@@ -17,6 +17,8 @@ pub type StreamField: shareable + cross =
     | SlotBytes
     | MaxWaitMs
     | PinTtlS
+    | PoolLanes
+    | PoolReserve
 
 // A streamed open's configuration refusal: a sim@1 grant with a weak level, or a
 // Place prefix that overlaps the stream root, or a plan limit out of range.
@@ -47,6 +49,9 @@ pub fn stream_refusal_text(reason: StreamRefusal) -> String {
                 IndexEvery => "host.stream.index_every is 0 or over 1,048,505",
                 SlotBytes =>
                     "host.stream.slot_bytes must fund 4,096 bytes or more and fit the complete reservation in u64",
+                PoolLanes => "host.journal.pool.lanes is outside 2 to 64",
+                PoolReserve =>
+                    "host.journal.pool.reserve is outside 1 to host.journal.pool.lanes - 1",
             },
         },
     )

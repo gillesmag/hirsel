@@ -396,7 +396,7 @@ fn test_la13_bucket_stamp_rebase(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(1)), bucket_law_options(false))
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(1))), bucket_law_options(false))
     bucket_law_admitted(
         bound bytes bucket_law_fixture_bytes(plan, 1) {
             let sim = df_complete_expired_sim(tasks, c, 3471)
@@ -438,7 +438,7 @@ fn direct_bucket_law(
     let (id, collection) = blobs_identity(blobs)
     close(take db)?
     let mut writer = replication_writer(tasks, r, sim, 403, Some(id))?
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(1)), bucket_law_options(false))
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(1))), bucket_law_options(false))
     let service = bucket_law_start_followers(tasks, plan, 1, "direct pack follower")
     let mut ids = followers()
     let mut f = replication_open_follower(
@@ -821,7 +821,7 @@ fn direct_attached_law(sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result
         BlobLimits(chunk: 128, max: 4096),
     )?
     let _ = seal(mut db, take schema)?
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(2)), bucket_law_options(false))
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(2))), bucket_law_options(false))
     let service = bucket_law_start_followers(tasks, plan, 1, "attached direct follower")
     let mut ids = followers()
     let mut f = df_open_follower(

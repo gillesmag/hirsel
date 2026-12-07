@@ -221,17 +221,18 @@ fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[Seeding, Refused
             }
         },
         Some(take b) => {
-            let base = session_authority(a, b)?
             let authority = match a.journal {
+                // A streamed session's slot is its whole Authority (§12.11.1).
                 Some(mut svc) => {
-                    let slot = match store.journal_slot(mut svc) {
+                    let slot = match store.journal_slot(mut svc, string.from(b.prefix)) {
                         Ok(take s) => take s,
                         Error(Full(_)) => return Error(Full),
                         Error(
                             take e,
                         ) => return Error(Failed(store_text("session stream slot: ", take e))),
                     }
-                    match store.streamed(take base, take slot) {
+                    opening.kind = Bucket(Relayed(false))
+                    match store.streamed(a.tasks, a.clock, a.random, take slot) {
                         Ok(take attached) => take attached,
                         Error(Stream(_)) => return Error(Configuration),
                         Error(Foreign) => return Error(Configuration),
@@ -240,7 +241,7 @@ fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[Seeding, Refused
                         ) => return Error(Failed(store_text("session stream: ", take e))),
                     }
                 },
-                None => take base,
+                None => session_authority(a, b)?,
             }
             match store.open_authority(a.tasks, take authority, a.clock, a.random, take opening) {
                 Ok(take v) => take v,

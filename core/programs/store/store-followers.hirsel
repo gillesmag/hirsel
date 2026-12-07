@@ -561,7 +561,7 @@ pub fn follower(
 
 fn object_follow_transport(
     take config: ObjectAuthorityConfig,
-    lanes: s3.LaneConfig,
+    lanes: Transport,
     kind: u8,
 ) -> Result[(object_writer.FollowerTransport, Option[s3.Workers], bool, u64, u64), Error] {
     let ObjectAuthorityConfig(
@@ -574,7 +574,7 @@ fn object_follow_transport(
     if kind == 2 && !s3.simulated(client) {
         return Error(Endpoint(NotSimulator))
     }
-    if !s3.matches_lanes(client, lanes) {
+    if !transport_matches(lanes, client) {
         return Error(Missing("follower_kind"))
     }
     let deadline = s3.deadline_after_ms(client, op_ms)

@@ -24,7 +24,11 @@ fn replication_writer(
     let mut source = history.history_reader(take client, 0)
     let mut buffers = failure_result_from_rep(history.history_buffers(1024))?
     let mut options = result
-        .unwrap(bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64, default_settings()))
+        .unwrap(bind_settings(
+        Bucket(Lanes(bucket_law_lanes(1))),
+        2147483648u64,
+        default_settings(),
+    ))
     options.create = option.is_none(expected)
     options.expect = expected
     options.claim_auth = Some(bucket_law_adopt_auth())
@@ -384,7 +388,7 @@ fn replication_script_case(
     take case: std.prop.Case[std.sim.world.Script, Clock],
 ) -> Result[(), String] waits {
     let std.prop.Case(value: take script, world_seed, tasks, context: c, ..) = take case
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(1)), bucket_law_options(false))
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(1))), bucket_law_options(false))
     let outcome = bucket_law_admitted(
         bound bytes bucket_law_fixture_bytes(plan, 3) {
             let mut sim_spec = s3.bucket.spec(world_seed)

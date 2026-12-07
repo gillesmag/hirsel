@@ -1471,8 +1471,8 @@ fn bucket_scrub_repair_case(
     sim: s3.bucket.Bucket,
     lost: bool,
 ) -> Result[(), Error] waits {
-    let mut options = result
-        .unwrap(bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64, default_settings()))
+    let kind: Kind = Bucket(Lanes(bucket_law_lanes(1)))
+    let mut options = result.unwrap(bind_settings(kind, 2147483648u64, default_settings()))
     options.pack_bytes = 512
     options.create = true
     options.claim_auth = Some(bucket_law_adopt_auth())

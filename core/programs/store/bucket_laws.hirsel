@@ -147,8 +147,8 @@ fn bucket_law_adopt_auth() -> ClaimAuth {
 }
 
 fn bucket_law_options(create: bool) -> OpenPlan {
-    let mut options = result
-        .unwrap(bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64, default_settings()))
+    let kind: Kind = Bucket(Lanes(bucket_law_lanes(0)))
+    let mut options = result.unwrap(bind_settings(kind, 2147483648u64, default_settings()))
     options.create = create
     options.claim_auth = Some(bucket_law_adopt_auth())
     options
@@ -485,7 +485,7 @@ fn bucket_test_fence(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] wai
 
 fn bucket_law_capture(r: Random, tasks: Tasks, s: s3.bucket.Bucket) -> Result[(), Error] waits {
     // The successor and follower are live together, so both use the small-history sizing.
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(0)), bucket_law_options(true))
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(0))), bucket_law_options(true))
     let mut options: OpenPlan = clone(plan.options)
     options.create = true
     // A plan carries no identity options: the writer names its own ClaimAuth.
@@ -1319,8 +1319,8 @@ fn bucket_m2_law_admit(
         fail("could not publish the checkpoint fixture")
     }
     let mut incumbent = history.fixture_register(head, tag)
-    let mut requested = result
-        .unwrap(bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64, default_settings()))
+    let kind: Kind = Bucket(Lanes(bucket_law_lanes(0)))
+    let mut requested = result.unwrap(bind_settings(kind, 2147483648u64, default_settings()))
     requested.create = false
     requested.expect = Some(store_key_from_rep(head.store))
     requested.claim_auth = Some(bucket_law_adopt_auth())
@@ -1445,7 +1445,7 @@ fn bucket_test_m2_q5_matrix(
     seed_grant: Env,
 ) -> Result[(), DeployError] waits {
     let seed = bucket_law_seed(seed_grant, 541)
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(0)), bucket_order_options(false))
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(0))), bucket_order_options(false))
     let writes: Inline[Q5Operation, 3] = [GenesisWrite, ClaimWrite, ActivationWrite]
     let schedules: Inline[
         Q5Fault,
@@ -1766,7 +1766,7 @@ fn cache_fill_run(
     let mut overrides = default_settings()
     overrides.resident_limit = tiered_minimum(overrides)
     overrides.pack_bytes = Some(65536)
-    let kind: Kind = Bucket(bucket_law_lanes(0))
+    let kind: Kind = Bucket(Lanes(bucket_law_lanes(0)))
     let mut options = result.unwrap(bind_settings(kind, 2147483648, overrides))
     options.create = false
     options.claim_auth = Some(bucket_law_adopt_auth())
@@ -1927,7 +1927,7 @@ fn seq_bucket_capture(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[
     )?
     durable(mut writer, acked)?
     let acked_model: SeqModel = clone(model)
-    let plan = seq_follower_plan(Bucket(bucket_law_lanes(0)))?
+    let plan = seq_follower_plan(Bucket(Lanes(bucket_law_lanes(0))))?
     let service = follower_law_service(tasks, plan, 1)?
     let mut family = followers()
     let source = bucket_law_authority(sim, tasks, "s3.test", 3738)?
@@ -2019,7 +2019,7 @@ fn seq_attached_case(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[(
     let main = main_branch(writer)
     let acked = seq_model_one(mut writer, main, fixture.events, mut model, 61)?
     durable(mut writer, acked)?
-    let plan = seq_follower_plan(Bucket(bucket_law_lanes(2)))?
+    let plan = seq_follower_plan(Bucket(Lanes(bucket_law_lanes(2))))?
     let service = follower_law_service(tasks, plan, 1)?
     let mut family = followers()
     let mut replica = df_open_follower(

@@ -252,15 +252,31 @@ fn open_seat(
     ) = take journal
     match (take seat_frames, take seat_control, take seat_object) {
         (Some(take frames), Some(take control), Some(take object)) => {
+            // A streamed seat holds no bucket credential or Net in set 3: its slot and its
+            // end of the object link are its whole Authority.
             let (
-                take _journal_slot,
-                take _object_link,
-                take _relay,
+                take journal_slot,
+                take object_link,
+                take relay,
             ) = import_journal_slot(tasks, take frames, take control, take object)
                 ?=> backing_store_error
-            // A streamed seat holds no bucket credential or Net in set 3; its object requests
-            // ride `_object_link` once S2 binds Store's relayed client onto it.
-            Error(Start(Missing("streamed object link")))
+            let authority = store.streamed_seat(
+                tasks,
+                clock,
+                random,
+                take journal_slot,
+                take object_link,
+            )
+                ?=> backing_store_error
+            let attached = match cache {
+                Some(
+                    (dir, cache_bytes, warmup_bytes),
+                ) => store.objects_cache(take authority, dir, cache_bytes, warmup_bytes),
+                None => take authority,
+            }
+            let opening = backing_open_options(options, None, true)
+            let db = open_remote(take attached, opening, tasks, clock, random, op_ms)?
+            Ok((take db, Some(JournalGuard(take relay))))
         },
         (None, None, None) => {
             let (net, take place, take credentials) = seat_connection(clock, op_ms)?
@@ -372,21 +388,17 @@ pub fn erase_seat(
 }
 
 fn open_streamed_bucket(
-    take source: (BucketBacking, store.JournalSlot),
+    take source: StreamedBacking,
     options: store.Opening,
     tasks: Tasks,
     clock: Clock,
     random: Random,
     managed_auth: bool,
 ) -> OpenStore waits {
-    let (take bucket, take journal_slot) = take source
-    let op_ms = bucket.op_ms
-    let (
-        take authority,
-        take opening,
-    ) = bucket_authority(take bucket, options, tasks, clock, random, managed_auth)?
-    let attached = store.streamed(take authority, take journal_slot) ?=> backing_store_error
-    open_remote(take attached, opening, tasks, clock, random, op_ms)
+    let StreamedBacking(slot: take journal_slot, op_ms, claim_auth: take auth) = take source
+    let opening = backing_open_options(options, take auth, managed_auth)
+    let authority = store.streamed(tasks, clock, random, take journal_slot) ?=> backing_store_error
+    open_remote(take authority, opening, tasks, clock, random, op_ms)
 }
 
 // Auth on the backing is an embedding's own. A managed launch drops it:

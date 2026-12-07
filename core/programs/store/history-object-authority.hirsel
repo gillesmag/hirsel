@@ -4,6 +4,11 @@ pub fn history_check_endpoint(
     mut client: s3.Client,
     deadline: u64,
 ) -> Result[(), types.Failure] waits {
+    // A link exists only behind a checked endpoint: the journal service runs
+    // this check on its pool's client before it builds the pool (§12.11.1).
+    if s3.linked(client) {
+        return Ok(())
+    }
     if s3.simulated(client) {
         return Ok(())
     }

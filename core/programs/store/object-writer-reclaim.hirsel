@@ -297,13 +297,7 @@ fn history_abort_reclaimed_uploads(
     // Unbounded: pending-upload pages until the bucket reports no more.
     loop forever {
         let mut uploads: List[s3.PendingUpload] = list.new()
-        let page = match s3.pending_uploads_page(
-            mut lane.client,
-            mut uploads,
-            "p-",
-            after,
-            deadline,
-        ) {
+        let page = match list_reclaim_uploads(mut lane, after, mut uploads, deadline) {
             Ok(take marker) => take marker,
             Error(take problem) => return Error(Remote(take problem)),
         }
@@ -634,12 +628,18 @@ pub fn list_reclaim_objects(
     Ok(s3.list(mut lane.client, mut members, prefix, after, s3.LIST_PAGE_MAX, deadline) ?=> Remote)
 }
 
+// Rule 5's pending uploads (§12.6). A relayed Place's link lists none
+// (§12.11.3 rule 8), so its pass sees an empty last page and aborts nothing.
+// No owner yet aborts a streamed Place's stale uploads; S2b gives them one.
 pub fn list_reclaim_uploads(
     mut lane: ObjectJournalSession,
     after: Option[s3.UploadCursor],
     mut uploads: List[s3.PendingUpload],
     deadline: u64,
 ) -> Result[Option[s3.UploadCursor], s3.Error] waits {
+    if s3.linked(lane.client) {
+        return Ok(None)
+    }
     s3.pending_uploads_page(mut lane.client, mut uploads, "p-", after, deadline)
 }
 

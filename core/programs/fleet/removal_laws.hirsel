@@ -882,14 +882,20 @@ fn fleet_finish_erase_requires_stream_proofs(
         prefix: string.from("streams"),
         batching: store.Batching(max_wait_ms: Some(0u64), max_batch_bytes: Some(16781392u64)),
         stream: take limits,
+        pool: store.StreamPool(lanes: Some(2u64), reserve: Some(1u64)),
     )
     let service_client = result.unwrap(live.place_client(fleet, tasks, clock, random))
+    // The pool needs more lanes than its one reserve lane.
+    let mut pool_at = fleet_bucket(network, cl.port, cl.key)
+    pool_at.lanes = s3.LaneConfig(requested_lanes: 2u64, lane_bytes: 1048576u64)
+    let pool_client = result.unwrap(live.place_client(pool_at, tasks, clock, random))
     let budget = result.unwrap(store.stream_service_bytes(plan, fleet.op_ms))
     let Ok(
         take started,
     ) = store.journal_service(
         tasks,
         store.object_authority(take service_client, "bucket", fleet.op_ms),
+        store.object_authority(take pool_client, "bucket", fleet.op_ms),
         plan,
         budget,
         clock,
@@ -898,15 +904,10 @@ fn fleet_finish_erase_requires_stream_proofs(
         fail("stream service fixture")
     }
     let mut service = take started
-    let slot = result.unwrap(store.journal_slot(mut service))
     let at = live.place_at(fleet, 2)
-    let writer_client = result.unwrap(live.place_client(at, tasks, clock, random))
-    let authority = result
-        .unwrap(store.streamed(
-        store.object_authority(take writer_client, "bucket", at.op_ms),
-        take slot,
-    ))
-    let mut opening = store.writer_opening(StreamedBucket(at.lanes), at.share, at.sizes)
+    let slot = result.unwrap(store.journal_slot(mut service, at.bucket.prefix))
+    let authority = result.unwrap(store.streamed(tasks, clock, random, take slot))
+    let mut opening = store.writer_opening(StreamedBucket(Relayed(false)), at.share, at.sizes)
     opening.settings.create = Some(false)
     opening.expect = detach.store
     opening.claim_auth = Some(clone(detach.auth))

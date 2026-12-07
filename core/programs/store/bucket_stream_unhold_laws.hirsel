@@ -17,6 +17,7 @@ fn stream_unhold_plan(max_slots: u32) -> StreamPlan {
         prefix: string.from(STREAM_SERVICE_ROOT),
         batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)),
         stream: take limits,
+        pool: stream_law_pool(),
     )
 }
 
@@ -33,6 +34,7 @@ fn stream_unhold_service(
         journal_service(
             tasks,
             take authority,
+            stream_pool_authority(s.endpoint, s.time, tasks, "s3.test", UNHOLD_OP_MS)?,
             plan,
             stream_service_bytes(plan, UNHOLD_OP_MS)?,
             s.time,
@@ -74,9 +76,8 @@ fn stream_unhold_open_attached(
     mut service: JournalService,
     seed: u64,
 ) -> Result[Db, Error] waits {
-    let slot = journal_slot(mut service)?
-    let client = stream_service_client(s, tasks, seed, "p1/", "us-east-1")?
-    let attached = streamed(object_authority(take client, "bucket", UNHOLD_OP_MS), take slot)?
+    let slot = journal_slot(mut service, "p1/")?
+    let attached = streamed(tasks, s.time, r, take slot)?
     Ok(
         open_authority_funded(tasks, take attached, s.time, r, stream_unhold_options(false))
             ?=> |Refusal(error: take problem, ..)| take problem,
@@ -122,8 +123,7 @@ fn stream_unhold_claim_task(take job: UnholdClaimant) -> Result[(), Error] waits
         expect_rows,
         close_after,
     ) = take job
-    let client = stream_endpoint_client(endpoint, clock, tasks, seed, "p1/", "us-east-1")?
-    let attached = streamed(object_authority(take client, "bucket", UNHOLD_OP_MS), take slot)?
+    let attached = streamed(tasks, clock, r, take slot)?
     let mut db = open_authority_funded(tasks, take attached, clock, r, stream_unhold_options(false))
         ?=> |Refusal(error: take problem, ..)| take problem
     if let Some(want) = expect_rows {
@@ -267,7 +267,7 @@ fn stream_unhold_race_a_run(
     let mut a = stream_unhold_open_attached(s, tasks, r, mut service, 85)?
     bucket_law_commit(mut a, 1)?
     bucket_law_commit(mut a, 2)?
-    let slot_b = journal_slot(mut service)?
+    let slot_b = journal_slot(mut service, "p1/")?
     let claimant = UnholdClaimant(
         endpoint: s.endpoint,
         clock: s.time,
@@ -366,7 +366,7 @@ fn stream_unhold_race_b_run(
     stream_unhold_make_place(s, tasks, r)?
     let mut a = stream_unhold_open_attached(s, tasks, r, mut service, 85)?
     bucket_law_commit(mut a, 1)?
-    let slot_b = journal_slot(mut service)?
+    let slot_b = journal_slot(mut service, "p1/")?
     let claimant = UnholdClaimant(
         endpoint: s.endpoint,
         clock: s.time,
@@ -467,7 +467,7 @@ fn stream_unhold_pinning_run(
     let t1 = stream_unhold_commit_ticket(mut a, 2)?
     // Wait for A's first settle to apply and its removal CAS (PUT reg #4) to arrive.
     result.unwrap(s3.sim.requested(s.endpoint, "PUT", reg, 4))
-    let slot_c = journal_slot(mut service)?
+    let slot_c = journal_slot(mut service, "p1/")?
     let claimant = UnholdClaimant(
         endpoint: s.endpoint,
         clock: s.time,
@@ -568,7 +568,7 @@ fn stream_unhold_idle_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Resul
     stream_unhold_make_place(s, tasks, r)?
     let mut a = stream_unhold_open_attached(s, tasks, r, mut service, 85)?
     stream_service_marker(s, tasks, string.from("idle-start"))?
-    let slot_b = journal_slot(mut service)?
+    let slot_b = journal_slot(mut service, "p1/")?
     let claimant = UnholdClaimant(
         endpoint: s.endpoint,
         clock: s.time,
@@ -807,8 +807,7 @@ type UndecidedClaimant: send {
 
 fn stream_unhold_expect_undecided(take job: UndecidedClaimant) -> Result[(), Error] waits {
     let UndecidedClaimant(endpoint, clock, tasks, r, slot: take slot, seed) = take job
-    let client = stream_endpoint_client(endpoint, clock, tasks, seed, "p1/", "us-east-1")?
-    let attached = streamed(object_authority(take client, "bucket", UNHOLD_OP_MS), take slot)?
+    let attached = streamed(tasks, clock, r, take slot)?
     let mut options = stream_unhold_options(false)
     options.claim_ms = 6000
     match open_authority_funded(tasks, take attached, clock, r, options) {
@@ -846,7 +845,7 @@ fn stream_crash_h_undecided_dropped(c: Clock, r: Random, tasks: Tasks) -> Result
     stream_unhold_make_place(s, tasks, r)?
     let mut a = stream_unhold_open_attached(s, tasks, r, mut service, 85)?
     bucket_law_commit(mut a, 1)?
-    let slot_b = journal_slot(mut service)?
+    let slot_b = journal_slot(mut service, "p1/")?
     let job = UndecidedClaimant(
         endpoint: s.endpoint,
         clock: s.time,
@@ -895,7 +894,7 @@ fn stream_crash_h_undecided_applied(c: Clock, r: Random, tasks: Tasks) -> Result
     stream_unhold_make_place(s, tasks, r)?
     let mut a = stream_unhold_open_attached(s, tasks, r, mut service, 85)?
     bucket_law_commit(mut a, 1)?
-    let slot_b = journal_slot(mut service)?
+    let slot_b = journal_slot(mut service, "p1/")?
     let job = UndecidedClaimant(
         endpoint: s.endpoint,
         clock: s.time,
@@ -936,8 +935,7 @@ type RaceWinner: send {
 
 fn stream_unhold_race_claim(take job: RaceWinner) -> Result[bool, Error] waits {
     let RaceWinner(endpoint, clock, tasks, r, slot: take slot, seed) = take job
-    let client = stream_endpoint_client(endpoint, clock, tasks, seed, "p1/", "us-east-1")?
-    let attached = streamed(object_authority(take client, "bucket", UNHOLD_OP_MS), take slot)?
+    let attached = streamed(tasks, clock, r, take slot)?
     match open_authority_funded(tasks, take attached, clock, r, stream_unhold_options(false)) {
         Ok(take db) => {
             let mut owned = take db
@@ -977,8 +975,8 @@ fn stream_crash_concurrent_claims(c: Clock, r: Random, tasks: Tasks) -> Result[(
     stream_unhold_make_place(s, tasks, r)?
     let mut a = stream_unhold_open_attached(s, tasks, r, mut service, 85)?
     bucket_law_commit(mut a, 1)?
-    let slot_b = journal_slot(mut service)?
-    let slot_c = journal_slot(mut service)?
+    let slot_b = journal_slot(mut service, "p1/")?
+    let slot_c = journal_slot(mut service, "p1/")?
     let tb = task.spawn(
         tasks,
         bytes 33554432,
@@ -1029,7 +1027,7 @@ fn stream_workspace_options() -> OpenPlan {
     settings.limits = Some(default_limits())
     settings.resident_limit = Some(1048576u64)
     let mut options = result
-        .unwrap(bind_settings(StreamedBucket(bucket_law_lanes(1)), 268435456u64, settings))
+        .unwrap(bind_settings(StreamedBucket(Lanes(bucket_law_lanes(1))), 268435456u64, settings))
     options.create = false
     options.claim_auth = Some(bucket_law_adopt_auth())
     options.head_poll_ms = 1000
@@ -1039,8 +1037,7 @@ fn stream_workspace_options() -> OpenPlan {
 
 fn stream_workspace_head(take job: WorkspaceHead) -> Result[(), Error] waits {
     let WorkspaceHead(endpoint, clock, tasks, r, slot: take slot, asks: take asks) = take job
-    let client = stream_endpoint_client(endpoint, clock, tasks, 87, "p1/", "us-east-1")?
-    let attached = streamed(object_authority(take client, "bucket", UNHOLD_OP_MS), take slot)?
+    let attached = streamed(tasks, clock, r, take slot)?
     let mut db = open_authority_funded(tasks, take attached, clock, r, stream_workspace_options())
         ?=> |Refusal(error: take problem, ..)| take problem
     attach_workspace(mut db, take asks)?
@@ -1105,7 +1102,7 @@ fn stream_workspace_run(
 ) -> Result[(), Error] waits {
     let mut service = stream_unhold_service(s, tasks, r, 4)?
     stream_unhold_make_place(s, tasks, r)?
-    let slot = journal_slot(mut service)?
+    let slot = journal_slot(mut service, "p1/")?
     let (ask_to, asks): (Sender[WorkspaceAsk], Receiver[WorkspaceAsk]) = channel.new(1)
     let job = WorkspaceHead(
         endpoint: s.endpoint,

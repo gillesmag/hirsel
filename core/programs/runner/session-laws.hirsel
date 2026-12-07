@@ -1719,8 +1719,8 @@ fn reader_law_plan() -> store.FollowerPlan {
     settings.checkpoint_bytes = Some(65536u64)
     settings.group_bytes = Some(65536u64)
     match store.follower_plan(
-        Bucket(lane),
-        store.writer_opening(Bucket(lane), 268435456u64, take settings),
+        Bucket(Lanes(lane)),
+        store.writer_opening(Bucket(Lanes(lane)), 268435456u64, take settings),
     ) {
         Ok(take plan) => take plan,
         Error(_) => fail("B-L1: the follower plan was not funded"),

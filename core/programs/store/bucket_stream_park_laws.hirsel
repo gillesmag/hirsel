@@ -21,9 +21,8 @@ fn pk_open_continue(
     id: StoreId,
     take pair: Claim,
 ) -> Result[Db, Error] waits {
-    let slot = journal_slot(mut svc)?
-    let client = df_client_host(s.endpoint, s.time, tasks, host_name, seed, place_prefix, 2)?
-    let attached = streamed(object_authority(take client, "bucket", DF_OP_MS), take slot)?
+    let slot = journal_slot(mut svc, place_prefix)?
+    let attached = streamed(tasks, s.time, r, take slot)?
     let mut options = exit_open_opts(false, 4)
     options.expect = Some(id)
     options.claim_auth = Some(pk_continue(take pair, 0x50u8))
@@ -105,17 +104,7 @@ fn pk_fresh_mask(
 ) -> Result[u64, Error] waits {
     let sid_fresh = HostStreamId(hi: 0x5051525354555657, lo: 0x58595a5b5c5d5e5f)
     let mut svc = df_start_service_host(s, tasks, r, "s3.test", seed, sid_fresh, 10, 0, DF_OP_MS)?
-    let mut other = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut svc,
-        "s3.test",
-        seed + 1,
-        place_prefix,
-        false,
-        4,
-    )?
+    let mut other = exit_open_attached(s, tasks, r, mut svc, place_prefix, false, 4)?
     let rows = pk_rows_mask(mut other)?
     close(take other)?
     close_journal_service(take svc)?
@@ -198,17 +187,7 @@ fn bucket_stream_park_quiet_wake(c: Clock, r: Random, tasks: Tasks) -> Result[()
 
 fn pk_quiet_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
     let mut svc = df_start_service_host(s, tasks, r, "s3.test", 801, df_sid_a(), 10, 0, DF_OP_MS)?
-    let mut x = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut svc,
-        "s3.test",
-        802,
-        string.from("pk1/"),
-        true,
-        4,
-    )?
+    let mut x = exit_open_attached(s, tasks, r, mut svc, string.from("pk1/"), true, 4)?
     bucket_law_commit(mut x, 1)?
     bucket_law_commit(mut x, 2)?
     let id = x.store
@@ -319,17 +298,7 @@ fn bucket_stream_park_rival_done(c: Clock, r: Random, tasks: Tasks) -> Result[()
 
 fn pk_rival_done_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
     let mut svc = df_start_service_host(s, tasks, r, "s3.test", 821, df_sid_a(), 10, 0, DF_OP_MS)?
-    let mut x = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut svc,
-        "s3.test",
-        822,
-        string.from("pk2/"),
-        true,
-        4,
-    )?
+    let mut x = exit_open_attached(s, tasks, r, mut svc, string.from("pk2/"), true, 4)?
     bucket_law_commit(mut x, 1)?
     bucket_law_commit(mut x, 2)?
     let id = x.store
@@ -337,17 +306,7 @@ fn pk_rival_done_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(),
     park(take x)?
     let _ = pk_parked(s, tasks, 823, string.from("pk2/"), df_sid_a())?
     let mut rival = df_start_service_host(s, tasks, r, "s3.test", 824, df_sid_b(), 10, 0, DF_OP_MS)?
-    let mut b = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut rival,
-        "s3.test",
-        825,
-        string.from("pk2/"),
-        false,
-        4,
-    )?
+    let mut b = exit_open_attached(s, tasks, r, mut rival, string.from("pk2/"), false, 4)?
     bucket_law_commit(mut b, 3)?
     let pair_b = claim_of(b)?
     std.clock.sleep_ns(s.time, (DF_HOLD_MS + 4 * DF_IDLE_MS) * 1000000)
@@ -438,8 +397,7 @@ fn pk_held_open(
     take claim_auth: Option[ClaimAuth],
     id: Option[StoreId],
 ) -> Result[Db, Error] waits {
-    let client = df_client_host(endpoint, clock, tasks, "s3.test", seed, place_prefix, 2)?
-    let attached = streamed(object_authority(take client, "bucket", PK_HELD_MS), take slot)?
+    let attached = streamed(tasks, clock, r, take slot)?
     let mut options = exit_open_opts(create, 4)
     options.claim_ms = PK_HELD_MS
     options.expect = id
@@ -527,17 +485,7 @@ fn pk3_prelude(
     r: Random,
     mut svc: JournalService,
 ) -> Result[(StoreId, Claim, Bytes), Error] waits {
-    let mut x = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut svc,
-        "s3.test",
-        832,
-        string.from("pk3/"),
-        true,
-        4,
-    )?
+    let mut x = exit_open_attached(s, tasks, r, mut svc, string.from("pk3/"), true, 4)?
     bucket_law_commit(mut x, 1)?
     bucket_law_commit(mut x, 2)?
     let id = x.store
@@ -724,7 +672,7 @@ fn pk3_order_1(
     let (take svc_a, id, take pair) = pk3_start(s, tasks, r, learned)?
     let mut svc = take svc_a
     let mut rival = df_start_service_host(s, tasks, r, "s3.test", 840, df_sid_b(), 10, 0, DF_OP_MS)?
-    let slot_b = journal_slot(mut rival)?
+    let slot_b = journal_slot(mut rival, "pk3/")?
     let job = PkClaimant(
         endpoint: s.endpoint,
         clock: s.time,
@@ -786,7 +734,7 @@ fn pk3_order_late(
 ) -> Result[(), Error] waits {
     let (take svc_a, id, take pair) = pk3_start(s, tasks, r, learned)?
     let mut svc = take svc_a
-    let slot_a = journal_slot(mut svc)?
+    let slot_a = journal_slot(mut svc, "pk3/")?
     let job = PkWaker(
         endpoint: s.endpoint,
         clock: s.time,
@@ -811,17 +759,7 @@ fn pk3_order_late(
         result.unwrap(s3.sim.requested(s.endpoint, "GET", "pk3/head", learned.wake_head))
     }
     let mut rival = df_start_service_host(s, tasks, r, "s3.test", 840, df_sid_b(), 10, 0, DF_OP_MS)?
-    let mut b = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut rival,
-        "s3.test",
-        841,
-        string.from("pk3/"),
-        false,
-        4,
-    )?
+    let mut b = exit_open_attached(s, tasks, r, mut rival, string.from("pk3/"), false, 4)?
     bucket_law_commit(mut b, 3)?
     let pair_b = claim_of(b)?
     if order == 2 {
@@ -980,7 +918,7 @@ fn pk4_run(
     held: Option[String],
 ) -> Result[(), Error] waits {
     let mut svc = df_start_service_host(s, tasks, r, "s3.test", 851, df_sid_a(), 10, 0, DF_OP_MS)?
-    let slot = journal_slot(mut svc)?
+    let slot = journal_slot(mut svc, "pk4/")?
     let job = PkDrainer(endpoint: s.endpoint, clock: s.time, tasks, r, slot: take slot)
     let parking = task.spawn(tasks, bytes 33554432, take job, pk_drain_task)
     if let Some(create) = held {
@@ -1049,17 +987,7 @@ fn bucket_stream_park_incarnation(c: Clock, r: Random, tasks: Tasks) -> Result[(
 
 fn pk5_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[Claim, Error] waits {
     let mut old = df_start_service_host(s, tasks, r, "s3.test", 861, df_sid_a(), 10, 0, DF_OP_MS)?
-    let mut x = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut old,
-        "s3.test",
-        862,
-        string.from("pk5/"),
-        true,
-        4,
-    )?
+    let mut x = exit_open_attached(s, tasks, r, mut old, string.from("pk5/"), true, 4)?
     bucket_law_commit(mut x, 1)?
     bucket_law_commit(mut x, 2)?
     let id = x.store
@@ -1143,17 +1071,7 @@ fn pk6_parked_x(
     seed: u64,
     place_prefix: String,
 ) -> Result[(StoreId, Claim), Error] waits {
-    let mut x = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut svc,
-        "s3.test",
-        seed,
-        clone(place_prefix),
-        true,
-        4,
-    )?
+    let mut x = exit_open_attached(s, tasks, r, mut svc, clone(place_prefix), true, 4)?
     bucket_law_commit(mut x, 1)?
     let id = x.store
     let pair = claim_of(x)?
@@ -1444,7 +1362,7 @@ fn pk6c_run(
         close(take w1)?
         return close_journal_service(take svc1)
     }
-    let slot = journal_slot(mut svc1)?
+    let slot = journal_slot(mut svc1, "pk6c/")?
     let job = PkWaker(
         endpoint: s.endpoint,
         clock: s.time,
@@ -1498,7 +1416,7 @@ fn pk6d_run(
     if wake_head == 0 {
         return close_journal_service(take svc1)
     }
-    let slot = journal_slot(mut svc1)?
+    let slot = journal_slot(mut svc1, "pk6d/")?
     let job = PkWaker(
         endpoint: s.endpoint,
         clock: s.time,
@@ -1573,8 +1491,7 @@ fn pk_dead_claim_task(take job: PkDead) -> Result[(), Error] waits {
         slot: take slot,
         place_prefix: take place_prefix,
     ) = take job
-    let client = df_client_host(endpoint, clock, tasks, "spare.test", 931, place_prefix, 2)?
-    let attached = streamed(object_authority(take client, "bucket", DF_OP_MS), take slot)?
+    let attached = streamed(tasks, clock, r, take slot)?
     let _ = open_authority_funded(tasks, take attached, clock, r, exit_open_opts(false, 4))
     Ok(())
 }
@@ -1661,17 +1578,7 @@ fn pk7_run(
 ) -> Result[(), Error] waits {
     result.unwrap(s3.sim_node.join(s.network, pk7_node()))
     let mut svc = df_start_service_host(s, tasks, r, "s3.test", 921, df_sid_a(), 10, 0, DF_OP_MS)?
-    let mut x = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut svc,
-        "s3.test",
-        922,
-        clone(place_prefix),
-        true,
-        4,
-    )?
+    let mut x = exit_open_attached(s, tasks, r, mut svc, clone(place_prefix), true, 4)?
     bucket_law_commit(mut x, 1)?
     bucket_law_commit(mut x, 2)?
     let id = x.store
@@ -1695,7 +1602,7 @@ fn pk7_run(
         0,
         DF_OP_MS,
     )?
-    let slot_b = journal_slot(mut svc_b)?
+    let slot_b = journal_slot(mut svc_b, place_prefix)?
     let job = PkDead(
         endpoint: s.endpoint,
         clock: s.time,

@@ -18,11 +18,8 @@ pub fn bucket_backing(take bucket: runner.BucketBacking) -> runner.Backing {
     runner.bucket_backing(take bucket)
 }
 
-pub fn streamed_bucket_backing(
-    take bucket: runner.BucketBacking,
-    take journal_slot: store.JournalSlot,
-) -> runner.Backing {
-    runner.streamed_bucket_backing(take bucket, take journal_slot)
+pub fn streamed_bucket_backing(take streamed: runner.StreamedBacking) -> runner.Backing {
+    runner.streamed_bucket_backing(take streamed)
 }
 
 pub fn seat(take tuning: runner.SeatTuning) -> runner.Backing {

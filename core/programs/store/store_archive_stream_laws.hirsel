@@ -46,16 +46,7 @@ fn la8_run(
     let sid = HostStreamId(hi: 0x5152535455565758, lo: 0x595a5b5c5d5e5f60)
     let mut svc = df_start_service_host(sim, tasks, r, "spare.test", 801, sid, 10, 0, DF_OP_MS)?
     // Verify archive sink overlapping host stream root is refused with Stream(Overlap).
-    let slot_ov = journal_slot(mut svc)?
-    let cl_ov = df_client_host(
-        sim.endpoint,
-        sim.time,
-        tasks,
-        "spare.test",
-        802,
-        string.from("la8-a/"),
-        2,
-    )?
+    let slot_ov = journal_slot(mut svc, string.from("la8-a/"))?
     let sink_ov = df_client_host(
         sim.endpoint,
         sim.time,
@@ -73,34 +64,14 @@ fn la8_run(
         hold_bytes: Some(65536u64),
         task_bytes: None,
     )
-    let st_ov = streamed(object_authority(take cl_ov, "bucket", DF_OP_MS), take slot_ov)?
+    let st_ov = streamed(tasks, sim.time, r, take slot_ov)?
     match archived(take st_ov, take sink_ov, 1) {
         Error(Stream(Overlap)) => (),
         _ => fail("L-A8: archive sink overlapping stream root was not refused"),
     }
     // Open Place A (epoch 1) and Place B sharing the same JournalService.
-    let mut pA1 = exit_open_attached(
-        sim,
-        tasks,
-        r,
-        mut svc,
-        "spare.test",
-        804,
-        string.from("la8-a/"),
-        true,
-        1,
-    )?
-    let mut pB = exit_open_attached(
-        sim,
-        tasks,
-        r,
-        mut svc,
-        "spare.test",
-        805,
-        string.from("la8-b/"),
-        true,
-        1,
-    )?
+    let mut pA1 = exit_open_attached(sim, tasks, r, mut svc, string.from("la8-a/"), true, 1)?
+    let mut pB = exit_open_attached(sim, tasks, r, mut svc, string.from("la8-b/"), true, 1)?
     let _ = bucket_law_rows_table(mut pA1)?
     let _ = bucket_law_rows_table(mut pB)?
     // Commit rows to both Place A and Place B into shared stream batches.
@@ -111,31 +82,12 @@ fn la8_run(
     // Drop Place A epoch 1 (simulating crash) -> sealed tail 1 has rows 1 & 2.
     let _ = take pA1
     // Reopen Place A epoch 2 on same service -> commit row 3 -> crash -> sealed tail 2 has row 3.
-    let mut pA2 = exit_open_attached(
-        sim,
-        tasks,
-        r,
-        mut svc,
-        "spare.test",
-        806,
-        string.from("la8-a/"),
-        false,
-        1,
-    )?
+    let mut pA2 = exit_open_attached(sim, tasks, r, mut svc, string.from("la8-a/"), false, 1)?
     bucket_law_commit(mut pA2, 3)?
     bucket_law_commit(mut pB, 103)?
     let _ = take pA2
     // Reopen Place A epoch 3 with archive attached!
-    let slot_a3 = journal_slot(mut svc)?
-    let cl_a3 = df_client_host(
-        sim.endpoint,
-        sim.time,
-        tasks,
-        "spare.test",
-        807,
-        string.from("la8-a/"),
-        2,
-    )?
+    let slot_a3 = journal_slot(mut svc, string.from("la8-a/"))?
     let sink_a3 = df_client_host(
         sim.endpoint,
         sim.time,
@@ -145,11 +97,7 @@ fn la8_run(
         string.from("la8-arch/"),
         2,
     )?
-    let auth_a3 = archived(
-        streamed(object_authority(take cl_a3, "bucket", DF_OP_MS), take slot_a3)?,
-        take sink_a3,
-        1,
-    )?
+    let auth_a3 = archived(streamed(tasks, sim.time, r, take slot_a3)?, take sink_a3, 1)?
     let mut pA3 = match open_authority_funded(
         tasks,
         take auth_a3,

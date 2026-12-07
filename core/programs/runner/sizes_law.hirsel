@@ -71,9 +71,9 @@ fn derived_budgets() -> Result[(), String] {
     oversized_group.resident_limit = Some(mib)
     oversized_group.pack_bytes = Some(mib)
     oversized_group.group_bytes = Some(32 * mib)
-    let oversized = store.planned_bytes(fixed_bucket_plan(Bucket(one_lane), oversized_group))
+    let oversized = store.planned_bytes(fixed_bucket_plan(Bucket(Lanes(one_lane)), oversized_group))
     // The journal worker alone needs four group buffers, plus its scratch and task.
-    match store.planned(Bucket(one_lane), share, oversized_group) {
+    match store.planned(Bucket(Lanes(one_lane)), share, oversized_group) {
         Error(short) => {
             if short.need != oversized || short.have != share {
                 fail("L60: oversized Bucket group reservation")
@@ -81,27 +81,27 @@ fn derived_budgets() -> Result[(), String] {
         },
         _ => fail("L60: Bucket sizing admitted a journal worker larger than the share"),
     }
-    let bucket = maximal_plan(Bucket(config), share, o)
+    let bucket = maximal_plan(Bucket(Lanes(config)), share, o)
     let default_lanes = s3.LaneConfig(requested_lanes: 0, lane_bytes: mib)
-    let default_bucket = maximal_plan(Bucket(default_lanes), share, o)
+    let default_bucket = maximal_plan(Bucket(Lanes(default_lanes)), share, o)
     if default_bucket.resident_limit >= bucket.resident_limit {
         fail("L60: Bucket default lanes")
     }
     let mut opts: store.Settings = clone(o)
     opts.group_bytes = Some(2 * mib)
-    let adjusted = maximal_plan(Bucket(config), share, opts)
+    let adjusted = maximal_plan(Bucket(Lanes(config)), share, opts)
     if adjusted.resident_limit <= bucket.resident_limit || adjusted.group_bytes != 2097152u32 {
         fail("L60: Bucket group override changes entry buffers and the journal grant")
     }
     opts.resident_limit = Some(mib)
     opts.pack_bytes = Some(8 * mib)
     opts.checkpoint_bytes = opts.pack_bytes
-    let floor = store.planned_bytes(fixed_bucket_plan(Bucket(config), opts))
-    let exact = result.unwrap(store.planned(Bucket(config), floor, opts))
+    let floor = store.planned_bytes(fixed_bucket_plan(Bucket(Lanes(config)), opts))
+    let exact = result.unwrap(store.planned(Bucket(Lanes(config)), floor, opts))
     if store.planned_bytes(exact) != floor {
         fail("L60: exact Bucket floor")
     }
-    match store.planned(Bucket(config), floor - 1, opts) {
+    match store.planned(Bucket(Lanes(config)), floor - 1, opts) {
         Error(short) => {
             if short.need != floor || short.have != floor - 1 {
                 fail("L60: Bucket floor")
@@ -134,7 +134,7 @@ fn derived_budgets() -> Result[(), String] {
         fail("L60: checkpoint floor overflow")
     }
     let overflow = s3.LaneConfig(requested_lanes: 2, lane_bytes: 18446744073709551615u64)
-    if let Ok(_) = store.planned(Bucket(overflow), 18446744073709551615u64, o) {
+    if let Ok(_) = store.planned(Bucket(Lanes(overflow)), 18446744073709551615u64, o) {
         fail("L60: lane reservation overflow")
     }
     Ok(())
@@ -171,14 +171,13 @@ fn part_of(parts: List[(String, u64)], name: String) -> u64 {
     n
 }
 
-// G-81 A1, 30434 DESIGN §4: a streamed seat's idle need, less the terms the
-// gate excludes, fits the 64 KiB gate beside the S1/S2 object link (budget
-// ≈ 6,000 B). Settings are 30424's: one 1 MiB lane, `group_bytes` 64 KiB,
+// G-81 A1, 30434 DESIGN §4: a streamed seat's idle need, its relayed client
+// over the object link included, less the terms the gate excludes, fits the
+// 64 KiB gate. Settings are 30424's: one 1 MiB lane, `group_bytes` 64 KiB,
 // `group_commits` 1, `small_place_limits()`, the 1 MiB resident floor.
 // Excluded: `resident_limit`, the head directory, preparation and walk; the
 // two `group_bytes` entry buffers in `history_workspace` (2 × 65,720 at
-// 64 KiB, 30424 §1); the write room; the phase grants; and `client_lanes`,
-// which S1/S2 replace with the link. Oracle, §4's hand-summed idle table:
+// 64 KiB, 30424 §1); the write room; and the phase grants. Oracle, §4's hand-summed idle table:
 // head buffers and key 10,272, the worker's idle grant, the slot relay
 // 4,384, channels, writer state and follower ≤ 6,999. A streamed
 // worker holds no group buffers and no idle timer channel: it is priced
@@ -196,13 +195,12 @@ fn streamed_seat_idle_need() -> Result[(), String] {
     o.group_commits = Some(1u32)
     o.limits = Some(store.small_place_limits())
     o.resident_limit = Some(mib)
-    let parts = plan_parts(StreamedBucket(lanes), o)
+    let parts = plan_parts(StreamedBucket(Relayed(true)), o)
     let mut idle = 0u64
     for part in parts {
         idle = idle + part.1
     }
-    let excluded = part_of(parts, "client_lanes")
-        + part_of(parts, "resident_limit")
+    let excluded = part_of(parts, "resident_limit")
         + part_of(parts, "head_directory")
         + part_of(parts, "head_directory_preparation")
         + part_of(parts, "head_directory_walk")
@@ -210,8 +208,7 @@ fn streamed_seat_idle_need() -> Result[(), String] {
         + part_of(parts, "frames_in_flight")
         + part_of(parts, "phase_workspace")
         + 2 * 65720u64
-    let link = 6000u64
-    if idle - excluded + link > 65536u64 {
+    if idle - excluded > 65536u64 {
         fail("L60: a streamed seat's idle need passes the 64 KiB gate")
     }
     if part_of(parts, "slot_relay") != 4384u64 {
@@ -220,7 +217,7 @@ fn streamed_seat_idle_need() -> Result[(), String] {
     if part_of(parts, "slot_pump") != 8552u64 {
         fail("L60: a streamed worker's slot pump is unpriced or scales with the slot")
     }
-    let standalone = plan_parts(Bucket(lanes), o)
+    let standalone = plan_parts(Bucket(Lanes(lanes)), o)
     if part_of(standalone, "journal_timer") != 4384u64
         || part_of(standalone, "journal_worker") < 4 * 65536u64 + part_of(parts, "journal_worker") {
         fail("L60: a streamed worker keeps the group buffers")

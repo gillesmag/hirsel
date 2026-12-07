@@ -1426,7 +1426,7 @@ fn law_changes_follower(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Resul
         l96_put_bytes(mut writer, rows, k, bucket_law_value(k))?
     }
     bucket_law_commit(mut writer, 199)?
-    let plan = seq_follower_plan(Bucket(bucket_law_lanes(0)))?
+    let plan = seq_follower_plan(Bucket(Lanes(bucket_law_lanes(0))))?
     let service = follower_law_service(tasks, plan, 1)?
     let mut family = followers()
     let source = bucket_law_authority(sim, tasks, "s3.test", 3980)?

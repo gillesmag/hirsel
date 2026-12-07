@@ -8,7 +8,7 @@
 // publishes the activation commit.
 fn fate_bucket_options(create: bool) -> store.Opening {
     let mut options = store.writer_opening(
-        Bucket(s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)),
+        Bucket(Lanes(s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64))),
         2147483648u64,
         store.default_settings(),
     )

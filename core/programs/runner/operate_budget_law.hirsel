@@ -319,7 +319,7 @@ fn bucket_budget_store(config: PlaceConfig[(), (), (), ()]) -> u64 {
     // The fixture fixes resident, pack, checkpoint and group bytes. Its
     // unbounded plan therefore prices the same allocation as its floor plan.
     let plan = result
-        .unwrap(store.planned(Bucket(backing.lanes), 18446744073709551615u64, config.sizes))
+        .unwrap(store.planned(Bucket(Lanes(backing.lanes)), 18446744073709551615u64, config.sizes))
     store.planned_bytes(plan)
 }
 
@@ -792,7 +792,7 @@ fn restored_publisher_rows(
     ))
     let _ = take dst
     sizes.create = Some(false)
-    let mut options = store.writer_opening(Bucket(lanes), 2147483648u64, sizes)
+    let mut options = store.writer_opening(Bucket(Lanes(lanes)), 2147483648u64, sizes)
     options.expect = Some(child.child)
     let mounts: Inline[Option[Dir], 2] = [None, Some(d)]
     for cache in mounts {

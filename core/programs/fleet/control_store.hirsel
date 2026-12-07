@@ -542,7 +542,7 @@ fn elect_controller_checked[L](
                                 let mut attempt: Bytes = list.with_capacity(16)
                                 host.random(r, mut attempt)
                                 let mut opening = store.writer_opening(
-                                    Bucket(lanes),
+                                    Bucket(Lanes(lanes)),
                                     2147483648u64,
                                     store.default_settings(),
                                 )

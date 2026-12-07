@@ -307,7 +307,10 @@ pub type JournalStreams: send {
 pub type ExportSlot: send {
     tasks: Tasks,
     local_slot: store.JournalSlot,
-    streams: JournalStreams,
+    // The seat's frames and control sockets; the service took its object
+    // socket at the slot's admission (§12.11.12).
+    data: Socket,
+    control: Socket,
     prefix: String,
     id: store.StoreId,
     genesis: bool,
@@ -319,7 +322,8 @@ pub fn export_journal_slot(take work: ExportSlot) waits {
     let ExportSlot(
         tasks,
         local_slot: take local,
-        streams: take streams,
+        data: take frames_socket,
+        control: take control_socket,
         prefix: take prefix,
         id,
         genesis,
@@ -335,17 +339,11 @@ pub fn export_journal_slot(take work: ExportSlot) waits {
     }
     let Ok(
         take grant,
-    ) = store.host_stream.slot_grant(local_slot, genesis_store, prefix, key, predecessor) else {
+    ) = store.host_stream.slot_grant(local_slot, genesis_store, key, predecessor) else {
         return
     }
-    let JournalStreams(
-        data: take frames_socket,
-        control: take control_socket,
-        object: take object_socket,
-    ) = take streams
     let (take data, take unused) = net.split(take frames_socket)
     let (take reports, take write) = net.split(take control_socket)
-    let _object_link = take object_socket
     let mut output = take write
     let (done, ended): (Sender[()], Receiver[()]) = channel.new(1)
     let (ready, decisions): (Sender[DecisionFeed], Receiver[DecisionFeed]) = channel.new(1)
@@ -484,6 +482,9 @@ fn send_frames(take work: SendFrames) waits {
                     return
                 }
             },
+            // A seat's link is its object socket, never a local one: the
+            // dropped clients refuse the ask.
+            SlotServe(..) => (),
         }
     }
 }

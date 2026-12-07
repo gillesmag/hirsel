@@ -628,4 +628,4 @@ Accepts an `IP:PORT` at launcher startup and has no default. Binds only with an 
 
 ## `host.journal` settings
 
-`host.journal` holds a `store.StreamPlan` document for a streamed Fleet host, paired with `host.journal.op_ms` (positive milliseconds), `host.journal.lanes` (`COUNT,BYTES`, both positive), and `host.journal.janitor_share` (positive Store opening bytes). None has a default; setting any requires all four, an operator socket, and `host.bucket.cred`.
+`host.journal` holds a `store.StreamPlan` document for a streamed Fleet host, paired with `host.journal.op_ms` (positive milliseconds), `host.journal.lanes` (`COUNT,BYTES`, both positive: the helper's own client; the plan's `pool.lanes` sizes the lane pool that serves seats' object links), and `host.journal.janitor_share` (positive Store opening bytes). None has a default; setting any requires all four, an operator socket, and `host.bucket.cred`.

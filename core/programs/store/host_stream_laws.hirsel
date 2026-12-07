@@ -1,8 +1,10 @@
 fn report_law_service(
     take client: s3.Client,
+    take pool_client: s3.Client,
     c: Clock,
     tasks: Tasks,
 ) -> Result[StreamService, types.Failure] {
+    let pool = s3.lane_pool(take pool_client, tasks, 1, 1) ?=> |problem| Remote(problem)
     let holder = types.StoreKey(hi: 3134, lo: 3)
     let sid = types.HostStreamIdRep(hi: 3134, lo: 0)
     let lane = stream_lane(sid, 1, 8, holder)?
@@ -10,10 +12,12 @@ fn report_law_service(
     let (_, take control): (Sender[ServiceControl], Receiver[ServiceControl]) = channel.new(1)
     let rings: Result[(Client[u32], Inbox[u32]), Capacity] = conn.new(1, bytes 0)
     let (take bell, take ring_inbox) = types.capacity(take rings)?
-    let plan = service_plan(sid, "", 0, 1048576, 4, 16, 8000, 1000, 16, 60, 4096, 4)
+    let plan = service_plan(sid, "", 0, 1048576, 4, 16, 8000, 1000, 16, 60, 4096, 4, 2, 1)
     let service = StreamService(
         lane: take lane,
         client: take client,
+        pool: take pool,
+        link_root: string.from("stream/"),
         clock: c,
         plan: take plan,
         op_ms: 2000,
@@ -90,6 +94,8 @@ fn report_law_attach(
             unsent,
             asked: 0,
             janitor: false,
+            link_place: string.from("p/"),
+            link: None,
         ),
     )
     Ok(ReportLawSlot(
@@ -113,6 +119,13 @@ fn report_law_handle(service: StreamService, slot: ReportLawSlot) -> ServiceSlot
         aws_region: string.from("us-east-1"),
         bucket: string.from("bucket"),
         root: string.from("stream/"),
+        place: string.from("p/"),
+        link: LinkAuthority(
+            kind: 1,
+            level_name: string.from("bucket"),
+            op_ms: 2000,
+            simulated: true,
+        ),
         slot_bytes: 4096,
         max_batch_bytes: 1048576,
         max_rows: 8,
@@ -123,11 +136,12 @@ fn report_law_handle(service: StreamService, slot: ReportLawSlot) -> ServiceSlot
 
 pub fn stream_reap_pending_settle(
     take client: s3.Client,
+    take pool_client: s3.Client,
     c: Clock,
     tasks: Tasks,
 ) -> Result[(), types.Failure] {
     let store = types.StoreKey(hi: 3134, lo: 3)
-    let mut service = report_law_service(take client, c, tasks)?
+    let mut service = report_law_service(take client, take pool_client, c, tasks)?
     let ReportLawSlot(
         data: take data_client,
         answers: take answer_inbox,
@@ -156,6 +170,17 @@ fn report_law_open(
     r: Random,
     prefix: String,
 ) -> Result[s3.Client, types.Failure] waits {
+    report_law_open_lanes(endpoint, c, tasks, r, prefix, 1)
+}
+
+fn report_law_open_lanes(
+    endpoint: s3.sim.Endpoint,
+    c: Clock,
+    tasks: Tasks,
+    r: Random,
+    prefix: String,
+    lanes: u64,
+) -> Result[s3.Client, types.Failure] waits {
     let key = result
         .unwrap(secret.seal(
         string.into_bytes(string.from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")),
@@ -169,10 +194,10 @@ fn report_law_open(
         prefix: string.from(prefix),
         style: Virtual,
     )
-    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let config = s3.LaneConfig(requested_lanes: lanes, lane_bytes: 1048576)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(c), 2000)
     Ok(
-        s3.start_simulated(endpoint, tasks, take bucket, take credentials, c, r, lanes, deadline)
+        s3.start_simulated(endpoint, tasks, take bucket, take credentials, c, r, config, deadline)
             ?=> |problem| Remote(problem),
     )
 }
@@ -189,14 +214,28 @@ fn report_law_client(
     Ok((take client, take server))
 }
 
+// A service of the report laws over the law's bucket, with its lane pool.
+fn report_law_started(
+    c: Clock,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(StreamService, Task[s3.sim.Report]), types.Failure] waits {
+    let mut spec = s3.bucket.spec(3134)
+    spec.server_bytes = 4194304
+    let (endpoint, take server) = s3.bucket.serve(tasks, c, take spec)
+    let client = report_law_open(endpoint, c, tasks, r, "")?
+    let pool_client = report_law_open_lanes(endpoint, c, tasks, r, "", 2)?
+    Ok((report_law_service(take client, take pool_client, c, tasks)?, take server))
+}
+
 @test
 fn bucket_stream_ignore_overwritten_settle_report(
     c: Clock,
     tasks: Tasks,
     r: Random,
 ) -> Result[(), types.Failure] waits {
-    let (take client, take server) = report_law_client(c, tasks, r)?
-    let mut service = report_law_service(take client, c, tasks)?
+    let (take started, take server) = report_law_started(c, tasks, r)?
+    let mut service = take started
     let store = types.StoreKey(hi: 3134, lo: 1)
     let slot = report_law_attach(mut service, store, Some(SlotSettle(1, 0, 1)))?
     let token = types.StoreKey(hi: 3134, lo: 2)
@@ -234,8 +273,8 @@ fn bucket_stream_ignore_other_store_reports(
     tasks: Tasks,
     r: Random,
 ) -> Result[(), types.Failure] waits {
-    let (take client, take server) = report_law_client(c, tasks, r)?
-    let mut service = report_law_service(take client, c, tasks)?
+    let (take started, take server) = report_law_started(c, tasks, r)?
+    let mut service = take started
     // Keep malformed reports away from the provider. A stale fence must still
     // leave both slots and the in-flight settle intact.
     service.lane.latched = Some(Batch)
@@ -268,8 +307,8 @@ fn bucket_stream_full_report_inbox_keeps_settle(
     tasks: Tasks,
     r: Random,
 ) -> Result[(), types.Failure] waits {
-    let (take client, take server) = report_law_client(c, tasks, r)?
-    let mut service = report_law_service(take client, c, tasks)?
+    let (take started, take server) = report_law_started(c, tasks, r)?
+    let mut service = take started
     let store = types.StoreKey(hi: 3134, lo: 1)
     let slot = report_law_attach(mut service, store, None)?
     list.push(
@@ -321,8 +360,8 @@ fn bucket_stream_stuck_service_keeps_place_close(
     tasks: Tasks,
     r: Random,
 ) -> Result[(), types.Failure] waits {
-    let (take client, take server) = report_law_client(c, tasks, r)?
-    let mut service = report_law_service(take client, c, tasks)?
+    let (take started, take server) = report_law_started(c, tasks, r)?
+    let mut service = take started
     let store = types.StoreKey(hi: 3134, lo: 1)
     let slot = report_law_attach(mut service, store, None)?
     list.push(
@@ -422,6 +461,13 @@ fn bucket_stream_full_slot_keeps_place_send(
         aws_region: string.from("us-east-1"),
         bucket: string.from("bucket"),
         root: string.from("stream/"),
+        place: string.from("p/"),
+        link: LinkAuthority(
+            kind: 1,
+            level_name: string.from("bucket"),
+            op_ms: 2000,
+            simulated: true,
+        ),
         slot_bytes: room,
         max_batch_bytes: 1048576,
         max_rows: 8,

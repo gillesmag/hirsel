@@ -20,7 +20,7 @@ fn loopback_endpoint(port: u16) -> String {
 }
 
 fn bucket_law_options(lanes: s3.LaneConfig) -> store.Opening {
-    let mut o = store.writer_opening(Bucket(lanes), 134217728u64, store.default_settings())
+    let mut o = store.writer_opening(Bucket(Lanes(lanes)), 134217728u64, store.default_settings())
     o.settings.resident_limit = Some(1048576u64)
     o.settings.checkpoint_bytes = Some(65536u64)
     o.settings.pack_bytes = Some(65536u64)
@@ -144,6 +144,7 @@ fn run_local_bucket_law(
             prefix: string.from("streams"),
             batching: store.Batching(max_wait_ms: Some(0u64), max_batch_bytes: Some(16781392u64)),
             stream: take limits,
+            pool: store.StreamPool(lanes: Some(2u64), reserve: Some(1u64)),
         ))
     } else {
         None
@@ -457,6 +458,7 @@ fn test_local_bucket_janitor_frees_cut_place(
         prefix: string.from("streams"),
         batching: store.Batching(max_wait_ms: Some(0u64), max_batch_bytes: Some(16781392u64)),
         stream: take limits,
+        pool: store.StreamPool(lanes: Some(2u64), reserve: Some(1u64)),
     )
     let lb = local.local_bucket(spot, take creds, lanes, "bucket", 15000u64)
     let mut dir_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)

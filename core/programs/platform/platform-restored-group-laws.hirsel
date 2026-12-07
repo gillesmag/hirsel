@@ -232,7 +232,11 @@ fn open_restored_claim(
 ) -> runner.PlaceClaim waits {
     let client = restored_client(sim, tasks, 3358)
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
-    let mut opts = store.writer_opening(Bucket(lanes), 2147483648u64, store.default_settings())
+    let mut opts = store.writer_opening(
+        Bucket(Lanes(lanes)),
+        2147483648u64,
+        store.default_settings(),
+    )
     opts.expect = Some(restored.child)
     opts.activation = Some(restored.point.activation)
     opts.settings.create = Some(false)

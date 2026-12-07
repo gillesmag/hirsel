@@ -1459,6 +1459,10 @@ and bytes per lane) at helper start. Both are required for a streamed Fleet host
 The helper uses these lanes and deadline for its service client and passes the
 same deadline to `store.stream_service_bytes(plan, op_ms)` and the service's
 `store.object_authority`. Its service authority uses the level name `"bucket"`.
+The plan's `pool` ([`host.journal.pool.lanes` and `host.journal.pool.reserve`](../operator-settings.md#host-journal-pool-lanes))
+sizes a second client at the same bytes per lane, the lane pool, which the helper starts
+with `pool.lanes` lanes and hands to the service beside its own client. Each seat's
+object link rides the pool's lanes, and a link's lane frees when the link ends.
 Before any seat opens, the host funds the client and the service reservation and
 Store validates the plan, including `hold_ms / 4 >= op_ms`. Missing settings,
 an invalid plan or insufficient room refuse startup. A streamed seat holds no S3 client

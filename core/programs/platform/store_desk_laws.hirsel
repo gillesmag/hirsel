@@ -768,7 +768,7 @@ fn place_law_open_writer(
     let mut policies: List[store.format.SignedHorizonPolicy] = list.with_capacity(1)
     list.push(mut policies, place_law_sign_policy(fleet, r, 1, days, PLACE_DESK_T0))
     let mut opening = store.writer_opening(
-        Bucket(s3.LaneConfig(requested_lanes: 2, lane_bytes: 2097152)),
+        Bucket(Lanes(s3.LaneConfig(requested_lanes: 2, lane_bytes: 2097152))),
         2147483648,
         take settings,
     )

@@ -1675,6 +1675,7 @@ fn local_units_zero(
             slot_bytes: Some(65536),
             max_parked: Some(64),
         ),
+        pool: store.StreamPool(lanes: Some(2), reserve: Some(1)),
     )
     let streamed = local.Settings(
         shards: None,

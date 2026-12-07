@@ -107,7 +107,7 @@ fn l54r_open_place(
     supplied.group_bytes = Some(65536)
     supplied.group_commits = Some(1)
     supplied.head_poll_ms = Some(10000)
-    let mut options = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648, take supplied)
+    let mut options = writer_opening(Bucket(Lanes(bucket_law_lanes(0))), 2147483648, take supplied)
     if !create {
         options.claim_auth = Some(bucket_law_adopt_auth())
     }

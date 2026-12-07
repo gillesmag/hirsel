@@ -13,21 +13,17 @@ fn exit_open_opts(create: bool, group_commits: u32) -> OpenPlan {
     o
 }
 
-fn exit_open_attached_op(
+fn exit_open_attached(
     s: s3.bucket.Bucket,
     tasks: Tasks,
     r: Random,
     mut svc: JournalService,
-    host_name: String,
-    seed: u64,
     place_prefix: String,
     create: bool,
     group_commits: u32,
-    op_ms: u64,
 ) -> Result[Db, Error] waits {
-    let slot = journal_slot(mut svc)?
-    let client = df_client_host(s.endpoint, s.time, tasks, host_name, seed, place_prefix, 2)?
-    let attached = streamed(object_authority(take client, "bucket", op_ms), take slot)?
+    let slot = journal_slot(mut svc, place_prefix)?
+    let attached = streamed(tasks, s.time, r, take slot)?
     match open_authority_funded(
         tasks,
         take attached,
@@ -38,31 +34,6 @@ fn exit_open_attached_op(
         Ok(take db) => Ok(take db),
         Error(Refusal(error: take problem, ..)) => Error(take problem),
     }
-}
-
-fn exit_open_attached(
-    s: s3.bucket.Bucket,
-    tasks: Tasks,
-    r: Random,
-    mut svc: JournalService,
-    host_name: String,
-    seed: u64,
-    place_prefix: String,
-    create: bool,
-    group_commits: u32,
-) -> Result[Db, Error] waits {
-    exit_open_attached_op(
-        s,
-        tasks,
-        r,
-        mut svc,
-        host_name,
-        seed,
-        place_prefix,
-        create,
-        group_commits,
-        DF_OP_MS,
-    )
 }
 
 fn exit_backup_rows(
@@ -138,17 +109,7 @@ fn exit_l90_e_export_run(
         DF_OP_MS,
     )?
     // --- Variant 1: Export/backup with `sealed` empty settles and keeps ATTACH ---
-    let mut p1 = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut svc_clean,
-        "spare.test",
-        603,
-        string.from("p1/"),
-        true,
-        4,
-    )?
+    let mut p1 = exit_open_attached(s, tasks, r, mut svc_clean, string.from("p1/"), true, 4)?
     bucket_law_commit(mut p1, 1)?
     bucket_law_commit(mut p1, 2)?
     let dir1 = disk_test_directory(d)
@@ -180,31 +141,11 @@ fn exit_l90_e_export_run(
     }
     close(take p1)?
     // --- Variant 2a: Export with `sealed` non-empty returns cut refusal if cut refused ---
-    let mut p2_a = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut svc_clean,
-        "spare.test",
-        605,
-        string.from("p2/"),
-        true,
-        4,
-    )?
+    let mut p2_a = exit_open_attached(s, tasks, r, mut svc_clean, string.from("p2/"), true, 4)?
     bucket_law_commit(mut p2_a, 1)?
     let _ = take p2_a
     // Migrate to svc_bad on "s3.test": forced open-time cut refused -> sealed non-empty!
-    let mut p2_b = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut svc_bad,
-        "s3.test",
-        606,
-        string.from("p2/"),
-        false,
-        4,
-    )?
+    let mut p2_b = exit_open_attached(s, tasks, r, mut svc_bad, string.from("p2/"), false, 4)?
     let dir2a = disk_test_directory(d)
     let att2a = exit_attempt(2u8)
     match begin_backup(mut p2_b, dir2a, failure_result_from_rep(types.copied(att2a))?) {
@@ -217,30 +158,10 @@ fn exit_l90_e_export_run(
     // Reopen p2/ on svc_clean (epoch 3 -> cut succeeds, sealed emptied), commit row 2,
     // then migrate on SAME svc_clean (epoch 4 -> sealed has 1 entry on same sid -> no open-time cut!),
     // commit row 3, then export -> cuts, clears sealed, keeps ATTACH, exports all 3 rows!
-    let mut p2_c = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut svc_clean,
-        "spare.test",
-        607,
-        string.from("p2/"),
-        false,
-        4,
-    )?
+    let mut p2_c = exit_open_attached(s, tasks, r, mut svc_clean, string.from("p2/"), false, 4)?
     bucket_law_commit(mut p2_c, 2)?
     let _ = take p2_c
-    let mut p2_d = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut svc_clean,
-        "spare.test",
-        608,
-        string.from("p2/"),
-        false,
-        4,
-    )?
+    let mut p2_d = exit_open_attached(s, tasks, r, mut svc_clean, string.from("p2/"), false, 4)?
     bucket_law_commit(mut p2_d, 3)?
     let (_, pre_exp_attach) = df_head_attach_live(s, tasks, "spare.test", 609, string.from("p2/"))?
     let Some(pre_a) = pre_exp_attach else {
@@ -310,50 +231,21 @@ fn exit_settle_sealed(mut db: Db) -> Result[host_stream.SettleOutcome, Error] wa
 }
 
 fn exit_l90_e_crash_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
-    let mut svc = df_start_service_host(s, tasks, r, "s3.test", 701, df_sid_a(), 10, 0, DF_OP_MS)?
+    // A relayed Place's deadline is its service's (§12.11.12), so the whole
+    // case runs at epoch 3's 60 ms; the sim adds no latency.
+    let mut svc = df_start_service_host(s, tasks, r, "s3.test", 701, df_sid_a(), 10, 0, 60)?
     // Epoch 1: create table and commit rows 1 & 2 (will need 2 GROUP entries under group_commits=1).
-    let mut e1 = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut svc,
-        "s3.test",
-        702,
-        string.from("p4/"),
-        true,
-        1,
-    )?
+    let mut e1 = exit_open_attached(s, tasks, r, mut svc, string.from("p4/"), true, 1)?
     let _ = bucket_law_rows_table(mut e1)?
     bucket_law_commit(mut e1, 1)?
     bucket_law_commit(mut e1, 2)?
     let _ = take e1
     // Epoch 2 (same svc): sealed = [tail_1 (rows 1, 2)], commit row 3 -> crash.
-    let mut e2 = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut svc,
-        "s3.test",
-        703,
-        string.from("p4/"),
-        false,
-        1,
-    )?
+    let mut e2 = exit_open_attached(s, tasks, r, mut svc, string.from("p4/"), false, 1)?
     bucket_law_commit(mut e2, 3)?
     let _ = take e2
-    // Epoch 3 (same svc, short op_ms = 60): sealed = [tail_1 (rows 1, 2), tail_2 (row 3)], commit row 4 (live).
-    let mut e3 = exit_open_attached_op(
-        s,
-        tasks,
-        r,
-        mut svc,
-        "s3.test",
-        704,
-        string.from("p4/"),
-        false,
-        1,
-        60,
-    )?
+    // Epoch 3 (same svc): sealed = [tail_1 (rows 1, 2), tail_2 (row 3)], commit row 4 (live).
+    let mut e3 = exit_open_attached(s, tasks, r, mut svc, string.from("p4/"), false, 1)?
     bucket_law_commit(mut e3, 4)?
     match exit_settle_sealed(mut e3) {
         Error(_) => (),
@@ -377,19 +269,8 @@ fn exit_l90_e_crash_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[
             "L90-E(crash): sealed cursor did not advance `at` on both sealed tails after 1st GROUP entry",
         )
     }
-    // Next open (epoch 4, generous op_ms = 2000): history must hold every commit 1..4 ONCE!
-    let mut e4 = exit_open_attached_op(
-        s,
-        tasks,
-        r,
-        mut svc,
-        "s3.test",
-        706,
-        string.from("p4/"),
-        false,
-        1,
-        2000,
-    )?
+    // Next open (epoch 4): history must hold every commit 1..4 ONCE!
+    let mut e4 = exit_open_attached(s, tasks, r, mut svc, string.from("p4/"), false, 1)?
     if bucket_law_rows(mut e4)? != 4 {
         fail("L90-E(crash): next open did not recover all 4 rows cleanly after mid-rewrite crash")
     }
@@ -516,17 +397,7 @@ fn bucket_stream_window_settles_before_fold(
 fn exit_m6_window_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
     let sid = HostStreamId(hi: 0x6162636465666768, lo: 0x696a6b6c6d6e6f70)
     let mut svc = df_start_service_host(s, tasks, r, "spare.test", 621, sid, 10, 0, DF_OP_MS)?
-    let mut place = exit_open_attached(
-        s,
-        tasks,
-        r,
-        mut svc,
-        "spare.test",
-        622,
-        string.from("m6/"),
-        true,
-        1,
-    )?
+    let mut place = exit_open_attached(s, tasks, r, mut svc, string.from("m6/"), true, 1)?
     let _ = bucket_law_rows_table(mut place)?
     bucket_law_checkpoint(mut place)?
     match horizon_law_offer(place, horizon_law_one(horizon_law_p1()), None, 0) {

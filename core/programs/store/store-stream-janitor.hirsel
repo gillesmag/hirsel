@@ -120,11 +120,12 @@ fn janitor_claim(
     if !journal_janitor_still(mut service, ask)? {
         return Ok(None)
     }
-    let mut slot = journal_reserved_slot(mut service)?
+    let mut slot = journal_reserved_slot(mut service, ask.prefix)?
     if let Some(approved) = predecessor {
-        restrict_journal_slot(mut slot, ask.prefix, janitor_ask_store(ask), approved)?
+        restrict_journal_slot(mut slot, janitor_ask_store(ask), approved)?
     }
-    let attached = streamed(take authority, take slot)?
+    // The janitor keeps its own lanes until it takes a link of its own (S2b).
+    let attached = streamed_direct(take authority, take slot)?
     Ok(Some((take attached, janitor_ask_store(ask), take auth)))
 }
 

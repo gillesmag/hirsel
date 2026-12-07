@@ -89,7 +89,7 @@ fn found_incumbent(bucket: s3.bucket.Bucket, tasks: Tasks) -> Incumbent waits {
     let client = result
         .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(11)))
     let mut opening = store.writer_opening(
-        Bucket(election_lanes()),
+        Bucket(Lanes(election_lanes())),
         2147483648u64,
         store.default_settings(),
     )
@@ -551,7 +551,7 @@ fn adopt_and_read(
     let client = result
         .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(32)))
     let mut opening = store.writer_opening(
-        Bucket(election_lanes()),
+        Bucket(Lanes(election_lanes())),
         2147483648u64,
         store.default_settings(),
     )

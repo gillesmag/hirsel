@@ -199,7 +199,7 @@ fn object_writer_law(
     let _ = checkpoint(mut surviving)?
     let read_source = bucket_law_client_with(sim, tasks, "s3.test", 3, true)?
     let mut process = followers()
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(0)), options)
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(0))), options)
     let service = follower_law_service(tasks, plan, 1)?
     let follower_view = follower(
         mut process,
@@ -1108,8 +1108,11 @@ fn bucket_test_m2_retention_witness(
 ) -> Result[(), Error] waits {
     let seed = bucket_law_seed(seed_grant, 598)
     let witness_options = retention_witness_options()
-    let witness_plan = follower_law_plan(Bucket(bucket_law_lanes(1)), witness_options)
-    let case_plan = follower_law_plan(Bucket(bucket_law_lanes(0)), bucket_order_options(false))
+    let witness_plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(1))), witness_options)
+    let case_plan = follower_law_plan(
+        Bucket(Lanes(bucket_law_lanes(0))),
+        bucket_order_options(false),
+    )
     let fixture_bytes = order.max(
         bucket_law_fixture_bytes(witness_plan, 1),
         bucket_law_fixture_bytes(case_plan, 1),
@@ -1710,7 +1713,11 @@ fn retention_case_run(
 // laws hand one Place between their own writers, never by a move command.
 fn object_law_options(lanes: u64) -> OpenPlan {
     let mut options = result
-        .unwrap(bind_settings(Bucket(bucket_law_lanes(lanes)), 2147483648u64, default_settings()))
+        .unwrap(bind_settings(
+        Bucket(Lanes(bucket_law_lanes(lanes))),
+        2147483648u64,
+        default_settings(),
+    ))
     options.claim_auth = Some(bucket_law_adopt_auth())
     options
 }

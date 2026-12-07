@@ -208,15 +208,21 @@ fn journal_bytes(plan: store.StreamPlan, op_ms: u64) -> Result[u64, Refused] {
     }
 }
 
-fn open_journal_service(
+// The lane pool's client serves the streamed Places' links (§12.11.12): the
+// plan's pool lanes at the bucket's lane size.
+fn journal_pool_lanes(b: LocalBucket, plan: store.StreamPlan) -> Option[s3.LaneConfig] {
+    let lanes = plan.pool.lanes?
+    Some(s3.LaneConfig(requested_lanes: lanes, lane_bytes: b.lane_bytes))
+}
+
+fn bucket_root_client(
     tasks: Tasks,
     net: Net,
     clock: Clock,
     random: Random,
     b: LocalBucket,
-    plan: store.StreamPlan,
-) -> Result[store.JournalService, Refused] waits {
-    let budget = journal_bytes(plan, b.op_ms)?
+    lanes: s3.LaneConfig,
+) -> Result[s3.Client, Refused] waits {
     let place = s3.Bucket(
         endpoint: string.from(b.endpoint),
         aws_region: string.from(b.aws_region),
@@ -229,9 +235,8 @@ fn open_journal_service(
         secret.share(b.secret),
         string.from(b.session_token),
     )
-    let lanes = bucket_lane_config(b)
     let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), b.op_ms)
-    let client = match s3.start(
+    match s3.start(
         net,
         tasks,
         take place,
@@ -243,11 +248,36 @@ fn open_journal_service(
         lanes,
         deadline,
     ) {
-        Ok(take c) => take c,
-        Error(_) => return Error(Failed(string.from("host stream object client"))),
+        Ok(take c) => Ok(take c),
+        Error(_) => Error(Failed(string.from("host stream object client"))),
     }
+}
+
+fn open_journal_service(
+    tasks: Tasks,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    b: LocalBucket,
+    plan: store.StreamPlan,
+) -> Result[store.JournalService, Refused] waits {
+    let budget = journal_bytes(plan, b.op_ms)?
+    let Some(pool_lanes) = journal_pool_lanes(b, plan) else {
+        return Error(Configuration)
+    }
+    let client = bucket_root_client(tasks, net, clock, random, b, bucket_lane_config(b))?
+    let pool = bucket_root_client(tasks, net, clock, random, b, pool_lanes)?
     let authority = store.object_authority(take client, string.from(b.level), b.op_ms)
-    match store.journal_service(tasks, take authority, plan, budget, clock, random) {
+    let pool_authority = store.object_authority(take pool, string.from(b.level), b.op_ms)
+    match store.journal_service(
+        tasks,
+        take authority,
+        take pool_authority,
+        plan,
+        budget,
+        clock,
+        random,
+    ) {
         Ok(take svc) => Ok(take svc),
         Error(store.Refusal(error: take e, ..)) => match take e {
             Stream(_) => Error(Configuration),

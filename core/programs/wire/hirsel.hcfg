@@ -31,7 +31,7 @@ pkg_v1.Package(
                 package: "store",
                 major: 1,
                 path: "../store",
-                authority: [Dir, Clock, Random, Telemetry, Tasks, Secret],
+                authority: [Dir, Net, Clock, Random, Telemetry, Tasks, Secret],
             ),
         ),
         (

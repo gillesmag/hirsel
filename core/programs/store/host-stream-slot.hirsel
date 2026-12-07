@@ -1,11 +1,28 @@
 // What a Place sends on its slot: its attachment with its Place prefix and the
 // connection the service answers on, then each frame as its first chunk and the rest.
+// `SlotServe` asks for an in-process Place's local link; a seat's link came
+// with its slot's admission.
 pub type SlotMsg: cross =
     SlotAttach(u64, u64, u64, String, Client[journal.SlotAck])
     | SlotLease(SlotLeaseAsk, Client[journal.SlotAck], Client[SlotLeaseReply])
     | SlotAdmit(bool, Client[SlotLeaseReply])
     | SlotFrame(u64, u64, Bytes)
     | SlotMore(Bytes)
+    | SlotServe(Client[s3.LinkReply], Client[LinkAnswer])
+
+// The service's answer to a local link: the call connection its link server
+// reads, or why the pool refused it.
+pub type LinkAnswer: cross = LinkServed(Client[s3.LinkCall]) | LinkRefused(types.Failure)
+
+// What a slot's relayed Authority is, as the helper's pool Authority fixed it
+// (§12.11.1): its kind (1 objects@1, 2 sim@1), level, operation deadline and
+// whether its endpoint is the simulator.
+pub type LinkAuthority: codec + cross {
+    kind: u8,
+    level_name: String,
+    op_ms: u64,
+    simulated: bool
+}
 
 // A park wake's lease (§12.11.16 step 1): the Place, the pair (epoch, holder)
 // its ClaimAuth continues, and its key prefix.
@@ -84,8 +101,8 @@ type SlotLanes: send {
 }
 
 type ServiceControl: send =
-    NewSlot(Sender[Result[SlotLanes, types.Failure]])
-    | NewReservedSlot(Sender[Result[SlotLanes, types.Failure]])
+    NewSlot(String, Option[Socket], Sender[Result[SlotLanes, types.Failure]])
+    | NewReservedSlot(String, Sender[Result[SlotLanes, types.Failure]])
     | JanitorPoll(Sender[List[JanitorAsk]])
     | JanitorStill(JanitorAsk, Sender[bool])
     | MissingPrefixes(Sender[Result[List[types.StoreKey], types.Failure]])
@@ -136,6 +153,12 @@ pub fn stream_plan_check(plan: ServicePlan, op_ms: u64) -> Result[u64, types.Fai
     }
     if limits.max_pins < 2 {
         return Error(Stream(Bound(MaxPins)))
+    }
+    if limits.pool_lanes < 2 || limits.pool_lanes > s3.POOL_LANES_MAX {
+        return Error(Stream(Bound(PoolLanes)))
+    }
+    if limits.pool_reserve == 0 || limits.pool_reserve >= limits.pool_lanes {
+        return Error(Stream(Bound(PoolReserve)))
     }
     let Some(
         wanted,
@@ -683,6 +706,8 @@ pub opaque type ServiceSlotHandle: cross {
     aws_region: String,
     bucket: String,
     root: String,
+    place: String,
+    link: LinkAuthority,
     slot_bytes: u64,
     max_batch_bytes: u64,
     max_rows: u64,
@@ -695,6 +720,8 @@ pub opaque type ServiceHandle {
     control: Sender[ServiceControl],
     bell: Client[u32],
     workers: Option[s3.Workers],
+    pool_workers: Option[s3.Workers],
+    link: LinkAuthority,
     sid: types.HostStreamIdRep,
     endpoint: String,
     aws_region: String,
@@ -718,7 +745,9 @@ type ServiceLimits: cross {
     index_every: u64,
     pin_ttl_s: u64,
     slot_bytes: u64,
-    max_parked: u32
+    max_parked: u32,
+    pool_lanes: u64,
+    pool_reserve: u64
 }
 
 pub opaque type ServicePlan: cross {
@@ -741,6 +770,8 @@ pub fn service_plan(
     pin_ttl_s: u64,
     slot_bytes: u64,
     max_parked: u32,
+    pool_lanes: u64,
+    pool_reserve: u64,
 ) -> ServicePlan {
     ServicePlan(
         sid,
@@ -755,24 +786,25 @@ pub fn service_plan(
             pin_ttl_s,
             slot_bytes,
             max_parked,
+            pool_lanes,
+            pool_reserve,
         ),
     )
 }
 
-pub fn validate_slot(slot: ServiceSlotHandle, client: s3.Client) -> Result[(), types.Failure] {
+// The janitor's direct client against its reserved slot (§12.11.8): the
+// slot's bucket and Place. A relayed client is built from the slot, so it
+// is never compared.
+pub fn validate_direct_slot(
+    slot: ServiceSlotHandle,
+    client: s3.Client,
+) -> Result[(), types.Failure] {
     let place = s3.bucket_config(client)
     if place.endpoint != slot.endpoint
         || place.aws_region != slot.aws_region
-        || place.bucket != slot.bucket {
+        || place.bucket != slot.bucket
+        || place.prefix != slot.place {
         return Error(Foreign)
-    }
-    if let Some(binding) = slot.restriction {
-        if binding.prefix != place.prefix {
-            return Error(Foreign)
-        }
-    }
-    if stream_overlaps(place.prefix, slot.root) {
-        return Error(Stream(Overlap))
     }
     Ok(())
 }
@@ -790,7 +822,13 @@ fn stream_service_size(
         + STREAM_SLOT_CHUNKS * bytes[SlotMsg]
         + (STREAM_SLOT_STEPS + STREAM_SLOT_HEADS) * bytes[SlotReport]
         + bytes[ServiceSlot]
-    let per_slot = int.checked_add(room, slot_headers + stream_slot_chunk(room))?
+    // Each slot's object link: a local link's server and call room, the
+    // larger of the two kinds (§12.11.12).
+    let link = s3.link_reservation(false)?
+    let per_slot = int.checked_add(
+        int.checked_add(room, slot_headers + stream_slot_chunk(room))?,
+        link,
+    )?
     // One in-progress FLT-10 retirement held in `s.retiring` between orders
     // (§12.11.8): its Collecting `StreamLane` (`body` + `compare`, 2 * reg,
     // plus `dir` <= 1,024 B prefix + '/' + 36 B "s-<hex>/" rounded to 1,088 B),
@@ -811,18 +849,25 @@ fn stream_service_size(
         + int.widen(max_parked) * bytes[ParkEntry]
         + retiring
     let buffers = 3 * order.max(batch, reg)
-    int.checked_add(buffers + fixed, int.checked_mul(slots, per_slot)?)
+    // The lane pool's admission task, inbox and server list, one link a slot.
+    let pool = s3.pool_reservation(slots)?
+    int.checked_add(int.checked_add(buffers + fixed, pool)?, int.checked_mul(slots, per_slot)?)
 }
 
+// Starts the service task with its own client for batches, the register and
+// its polls, and `pool`, whose lanes the task grants to the slots' object
+// links. A refusal hands back `client` and drops `pool`.
 pub fn stream_service_start(
     tasks: Tasks,
     take client: s3.Client,
+    take pool: s3.Client,
     plan: ServicePlan,
     budget: u64,
     c: Clock,
     kind: u8,
     holder: types.StoreKey,
     op_ms: u64,
+    take link: LinkAuthority,
 ) -> Result[ServiceHandle, (s3.Client, types.Failure)] waits {
     let home = s3.bucket_config(client)
     let mut root = string.with_capacity(
@@ -845,8 +890,11 @@ pub fn stream_service_start(
         ready_receive,
     ): (Sender[Result[(), types.Failure]], Receiver[Result[(), types.Failure]]) = channel.new(1)
     let (take requests, take workers) = s3.split(take client)
+    let (take pool_requests, take pool_workers) = s3.split(take pool)
     let input = StreamServiceInput(
         requests: take requests,
+        pool: take pool_requests,
+        link_root: string.from(root),
         clock: c,
         plan: clone(plan),
         dir: stream_root_dir(plan.prefix),
@@ -886,6 +934,8 @@ pub fn stream_service_start(
         control: take control_send,
         bell: take bell,
         workers: take workers,
+        pool_workers: take pool_workers,
+        link: take link,
         sid: plan.sid,
         endpoint: string.from(home.endpoint),
         aws_region: string.from(home.aws_region),
@@ -900,7 +950,17 @@ pub fn stream_service_start(
 fn journal_slot_kind(
     mut s: ServiceHandle,
     reserved: bool,
+    place: String,
+    take object: Option[Socket],
 ) -> Result[ServiceSlotHandle, types.Failure] waits {
+    // The Place prefix is its link's grant root, so it ends in `/`, and the
+    // stream's keys are never inside it nor its keys inside the stream root.
+    if stream_overlaps(place, s.root) {
+        return Error(Stream(Overlap))
+    }
+    if !string.ends_with(place, "/") {
+        return Error(Foreign)
+    }
     let (
         reply_send,
         reply_receive,
@@ -909,9 +969,9 @@ fn journal_slot_kind(
         Receiver[Result[SlotLanes, types.Failure]],
     ) = channel.new(1)
     let req = if reserved {
-        NewReservedSlot(take reply_send)
+        NewReservedSlot(string.from(place), take reply_send)
     } else {
-        NewSlot(take reply_send)
+        NewSlot(string.from(place), take object, take reply_send)
     }
     if let Error(_) = channel.send(s.control, take req) {
         return Error(Io(Closed))
@@ -940,6 +1000,8 @@ fn journal_slot_kind(
         aws_region: string.from(s.aws_region),
         bucket: string.from(s.bucket),
         root: string.from(s.root),
+        place: string.from(place),
+        link: clone(s.link),
         slot_bytes: s.slot_bytes,
         max_batch_bytes: s.max_batch_bytes,
         max_rows: s.max_rows,
@@ -1071,6 +1133,7 @@ pub fn close_service(take s: ServiceHandle) -> Result[(), types.Failure] waits {
         control: take control,
         bell: take bell,
         workers: take workers,
+        pool_workers: take pool_workers,
         ..,
     ) = take s
     let _ = channel.send(control, StopService)
@@ -1080,6 +1143,7 @@ pub fn close_service(take s: ServiceHandle) -> Result[(), types.Failure] waits {
         Error(_) => Error(Io(Closed)),
     }
     let _ = take workers
+    let _ = take pool_workers
     take ended
 }
 
@@ -1110,14 +1174,60 @@ pub fn slot_link(slot: ServiceSlotHandle) -> Result[SlotLink, types.Failure] {
     ))
 }
 
-pub fn journal_slot(mut s: ServiceHandle) -> Result[ServiceSlotHandle, types.Failure] waits {
-    journal_slot_kind(mut s, false)
+pub fn journal_slot(
+    mut s: ServiceHandle,
+    place: String,
+    take object: Option[Socket],
+) -> Result[ServiceSlotHandle, types.Failure] waits {
+    journal_slot_kind(mut s, false, place, take object)
 }
 
 pub fn journal_reserved_slot(
     mut s: ServiceHandle,
+    place: String,
 ) -> Result[ServiceSlotHandle, types.Failure] waits {
-    journal_slot_kind(mut s, true)
+    journal_slot_kind(mut s, true, place, None)
+}
+
+// What a slot's relayed client reports (§12.11.1): the helper's bucket with
+// the Place's prefix, and the helper's simulator answer.
+pub fn slot_facts(slot: ServiceSlotHandle) -> s3.LinkFacts {
+    s3.LinkFacts(
+        endpoint: string.from(slot.endpoint),
+        aws_region: string.from(slot.aws_region),
+        bucket: string.from(slot.bucket),
+        prefix: string.from(slot.place),
+        simulated: slot.link.simulated,
+    )
+}
+
+pub fn slot_link_authority(slot: ServiceSlotHandle) -> LinkAuthority {
+    clone(slot.link)
+}
+
+// An in-process Place's link: its reply connection, made in the caller's
+// unit, and the call connection the service's link server reads.
+pub fn slot_local_link(
+    slot: ServiceSlotHandle,
+) -> Result[(Client[s3.LinkCall], Inbox[s3.LinkReply]), types.Failure] waits {
+    let (take replies, take inbox) = match s3.link_replies() {
+        Ok(take pair) => take pair,
+        Error(take e) => return Error(Remote(take e)),
+    }
+    let (
+        take answer,
+        take answered,
+    ): (Client[LinkAnswer], Inbox[LinkAnswer]) = types.capacity(conn.new(1, bytes 0))?
+    if let Error(_) = conn.send(slot.data, SlotServe(take replies, take answer)) {
+        return Error(Io(Closed))
+    }
+    // wake-only: stream_service_wake drains every ring, then rescans each slot (stream_gather)
+    let _ = conn.try_send(slot.bell, slot.slot)
+    match conn.receive(answered) {
+        Ok(LinkServed(take calls)) => Ok((take calls, take inbox)),
+        Ok(LinkRefused(take problem)) => Error(take problem),
+        Error(_) => Error(Io(Closed)),
+    }
 }
 
 pub fn slot_number(link: SlotLink) -> u32 {

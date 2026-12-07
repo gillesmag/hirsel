@@ -26,11 +26,19 @@ pub type StreamSettings: cross {
     max_parked: Option[u32],
 }
 
+pub type StreamPool: cross {
+    /// Required lane count of the lane pool that serves streamed seats' object links, from 2 through 64. The journal helper starts the pool's client with this many lanes, beside the lane pair `host.journal.lanes` sizes for its own requests.
+    lanes: Option[u64],
+    /// Required reserve lane count, from 1 through the pool's lanes less one. Reserve lanes serve only a link the service marks urgent: a settle it asked for, or the janitor's close.
+    reserve: Option[u64],
+}
+
 pub type StreamPlan: cross {
     sid: HostStreamId,
     prefix: String,
     batching: Batching,
-    stream: StreamSettings
+    stream: StreamSettings,
+    pool: StreamPool
 }
 
 pub type StreamRoot: cross {
@@ -92,6 +100,8 @@ fn resolve_stream_plan(
     let pin_ttl_s = require_stream_field(plan.stream.pin_ttl_s, "host.stream.pin_ttl_s")?
     let slot_bytes = require_stream_field(plan.stream.slot_bytes, "host.stream.slot_bytes")?
     let max_parked = require_stream_field(plan.stream.max_parked, "host.stream.max_parked")?
+    let pool_lanes = require_stream_field(plan.pool.lanes, "host.journal.pool.lanes")?
+    let pool_reserve = require_stream_field(plan.pool.reserve, "host.journal.pool.reserve")?
     let service = host_stream.service_plan(
         host_stream_id_to_rep(plan.sid),
         plan.prefix,
@@ -105,6 +115,8 @@ fn resolve_stream_plan(
         pin_ttl_s,
         slot_bytes,
         max_parked,
+        pool_lanes,
+        pool_reserve,
     )
     let wanted = failure_result_from_rep(host_stream.stream_plan_check(service, op_ms))?
     Ok((take service, wanted))
@@ -123,10 +135,13 @@ fn stream_authority_parts(a: Authority) -> Result[(u8, u64, bool), Error] {
 
 // Starts the host stream's service (§12.11.1): every refusal is decided
 // before any request; then the task creates or re-elects the stream (§12.11.7)
-// before this returns.
+// before this returns. `pool` is a second started Authority on the same
+// bucket: its client becomes the lane pool that serves each slot's object
+// link (§12.11.12). A refusal hands back `a` and drops `pool`.
 pub fn journal_service(
     tasks: Tasks,
     take a: Authority,
+    take pool: Authority,
     plan: StreamPlan,
     budget: u64,
     c: Clock,
@@ -147,6 +162,38 @@ pub fn journal_service(
             authority: take a,
         ))
     }
+    let (link_kind, link_op_ms, link_weak) = match stream_authority_parts(pool) {
+        Ok(parts) => parts,
+        Error(take e) => return Error(Refusal(error: take e, authority: take a)),
+    }
+    if link_weak {
+        return Error(Refusal(error: Stream(WeakLevels), authority: take a))
+    }
+    let pool_config = match take pool {
+        ObjectAuthority(take config) => take config,
+        SimAuthority(take config) => take config,
+        LogAuthority(_, _) => fail("journal_service: a log pool passed the check"),
+    }
+    let ObjectAuthorityConfig(
+        client: take pool_owned,
+        level_name: take link_level,
+        ..,
+    ) = take pool_config
+    let mut pool_client = take pool_owned
+    let home = match a {
+        ObjectAuthority(config) => s3.bucket_config(config.client),
+        SimAuthority(config) => s3.bucket_config(config.client),
+        LogAuthority(_, _) => fail("journal_service: a log authority passed the check"),
+    }
+    if !same_bucket(s3.bucket_config(pool_client), home) {
+        return Error(Refusal(error: Foreign, authority: take a))
+    }
+    // A link exists only behind a checked endpoint (§12.11.1).
+    let deadline = s3.deadline_after_ms(pool_client, link_op_ms)
+    if let Error(take problem) = history.history_check_endpoint(mut pool_client, deadline) {
+        return Error(Refusal(error: failure_from_rep(take problem), authority: take a))
+    }
+    let simulated = s3.simulated(pool_client)
     let holder = match failure_result_from_rep(types.capacity(types.disk_identity(r))) {
         Ok(id) => id,
         Error(take e) => return Error(Refusal(error: take e, authority: take a)),
@@ -167,15 +214,23 @@ pub fn journal_service(
         archive: take archive,
         checkpoint_sign: take signer_grant,
     ) = take config
+    let facts = host_stream.LinkAuthority(
+        kind: link_kind,
+        level_name: take link_level,
+        op_ms: link_op_ms,
+        simulated,
+    )
     match host_stream.stream_service_start(
         tasks,
         take client,
+        take pool_client,
         service_plan,
         budget,
         c,
         kind,
         holder,
         op_ms,
+        take facts,
     ) {
         Ok(take service) => Ok(JournalService(inner: take service)),
         Error(
@@ -196,6 +251,10 @@ pub fn journal_service(
             ),
         )),
     }
+}
+
+fn same_bucket(a: s3.Bucket, b: s3.Bucket) -> bool {
+    a.endpoint == b.endpoint && a.aws_region == b.aws_region && a.bucket == b.bucket
 }
 
 fn stream_rewrap(
@@ -226,17 +285,35 @@ fn stream_rewrap(
     )
 }
 
-// One Place's slot (§12.11.12): the service creates its data connection, so
-// its room is charged to the service. One slot stays the janitor's.
-pub fn journal_slot(mut s: JournalService) -> Result[JournalSlot, Error] waits {
-    let slot = failure_result_from_rep(host_stream.journal_slot(mut s.inner))?
+// One Place's slot (§12.11.12) for the Place at the bucket-level key prefix
+// `place`: the service creates its data connection, so its room is charged
+// to the service, and fixes the two grants of its object link. One slot
+// stays the janitor's.
+pub fn journal_slot(mut s: JournalService, place: String) -> Result[JournalSlot, Error] waits {
+    let slot = failure_result_from_rep(host_stream.journal_slot(mut s.inner, place, None))?
+    Ok(JournalSlot(inner: take slot))
+}
+
+// A seat's slot at the helper (§12.11.12): the service serves the helper's
+// end of the seat's object link with the slot's two grants before it gives
+// the slot out. The slot is exported, never opened here.
+pub fn journal_seat_slot(
+    mut s: JournalService,
+    place: String,
+    take object: Socket,
+) -> Result[JournalSlot, Error] waits {
+    let slot = failure_result_from_rep(host_stream.journal_slot(
+        mut s.inner,
+        place,
+        Some(take object),
+    ))?
     Ok(JournalSlot(inner: take slot))
 }
 
 // The reserved janitor slot (§12.11.8 A5): uses the reserved `max_slots`-th
 // slot and is never refused by `max_pins`.
-fn journal_reserved_slot(mut s: JournalService) -> Result[JournalSlot, Error] waits {
-    let slot = failure_result_from_rep(host_stream.journal_reserved_slot(mut s.inner))?
+fn journal_reserved_slot(mut s: JournalService, place: String) -> Result[JournalSlot, Error] waits {
+    let slot = failure_result_from_rep(host_stream.journal_reserved_slot(mut s.inner, place))?
     Ok(JournalSlot(inner: take slot))
 }
 
@@ -257,23 +334,22 @@ pub fn journal_janitor_asks(
     failure_result_from_rep(host_stream.journal_janitor_asks(mut s.inner))
 }
 
-// Attenuate a host-owned slot to the approved Place and live predecessor.
+// Attenuate a host-owned slot to the approved Store and live predecessor of
+// its Place.
 pub fn restrict_journal_slot(
     mut slot: JournalSlot,
-    prefix: String,
     store: StoreId,
     predecessor: host_stream.StreamPredecessor,
 ) -> Result[(), Error] {
     failure_result_from_rep(host_stream.restrict_slot(
         mut slot.inner,
-        prefix,
         store_key_to_rep(store),
         predecessor,
     ))
 }
 
 pub fn transfer_slot(take slot: JournalSlot) -> host_stream.ServiceSlotHandle {
-    let JournalSlot(inner: take handle) = take slot
+    let JournalSlot(inner: take handle, ..) = take slot
     take handle
 }
 
@@ -283,6 +359,9 @@ pub opaque type SeatFrames: send {
     data: Socket
 }
 
+// The seat's slot from its grant (§12.11.12). Its object link is the socket
+// whose other end the helper served at the slot's admission; the seat hands
+// it to `streamed_seat`.
 pub fn transferred_slot(
     take frames: SeatFrames,
     grant: host_stream.SlotGrant,
@@ -292,9 +371,66 @@ pub fn transferred_slot(
     Ok((take data, JournalSlot(inner: take handle), take relay))
 }
 
-// A writer Authority whose opens attach to the slot's stream (§12.11.1).
-// Its refusals are configuration errors and consume the Authority.
-pub fn streamed(take a: Authority, take slot: JournalSlot) -> Result[Authority, Error] {
+// A writer Authority whose opens attach to an in-process slot's stream
+// (§12.11.1), built from the slot alone: a relayed client over a local link
+// the slot's service serves, whose reply connection is made here, in the
+// Place's unit. The client is named with the helper's endpoint, region and
+// bucket and the Place's prefix. Refusals consume the slot.
+pub fn streamed(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    take slot: JournalSlot,
+) -> Result[Authority, Error] waits {
+    let JournalSlot(inner: take handle) = take slot
+    let (take calls, take replies) = failure_result_from_rep(host_stream.slot_local_link(handle))?
+    slot_authority(tasks, clock, random, take handle, s3.Local(take calls, take replies))
+}
+
+// A streamed seat's writer Authority (§12.11.1): `streamed` over the seat's
+// end of the object link, `object`, which the helper served with the slot's
+// two grants.
+pub fn streamed_seat(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    take slot: JournalSlot,
+    take object: Socket,
+) -> Result[Authority, Error] {
+    let JournalSlot(inner: take handle) = take slot
+    let (take input, take output) = net.split(take object)
+    slot_authority(tasks, clock, random, take handle, s3.Remote(take input, take output))
+}
+
+fn slot_authority(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    take handle: host_stream.ServiceSlotHandle,
+    take end: s3.LinkEnd,
+) -> Result[Authority, Error] {
+    let link = host_stream.slot_link_authority(handle)
+    let client = match s3.relayed(tasks, clock, random, take end, host_stream.slot_facts(handle)) {
+        Ok(take made) => take made,
+        Error(take e) => return Error(Remote(take e)),
+    }
+    let config = ObjectAuthorityConfig(
+        client: take client,
+        level_name: string.from(link.level_name),
+        op_ms: link.op_ms,
+        sim: None,
+        stream: Some(JournalSlot(inner: take handle)),
+        stream_root: None,
+        cache: None,
+        archive: None,
+        checkpoint_sign: None,
+    )
+    Ok(wrap_object_authority(take config, link.kind))
+}
+
+// The janitor's attach over its own direct client (§12.11.8), until it
+// serves itself a link: the client must name the slot's bucket and Place.
+pkg fn streamed_direct(take a: Authority, take slot: JournalSlot) -> Result[Authority, Error] {
     let (kind, _, weak) = stream_authority_parts(a)?
     if weak {
         return Error(Stream(WeakLevels))
@@ -304,15 +440,7 @@ pub fn streamed(take a: Authority, take slot: JournalSlot) -> Result[Authority, 
         SimAuthority(take config) => take config,
         LogAuthority(_, _) => return Error(Unsupported(0)),
     }
-    failure_result_from_rep(host_stream.validate_slot(slot.inner, config.client))?
-    if let Some(arch) = view config.archive {
-        if format.archive_bucket_overlaps(
-            host_stream.slot_root_bucket(slot.inner),
-            s3.bucket_config(arch.sink),
-        ) {
-            return Error(Stream(Overlap))
-        }
-    }
+    failure_result_from_rep(host_stream.validate_direct_slot(slot.inner, config.client))?
     config.stream = Some(take slot)
     config.stream_root = None
     Ok(wrap_object_authority(take config, kind))

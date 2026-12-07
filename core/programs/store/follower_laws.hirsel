@@ -316,7 +316,7 @@ fn bucket_test_m2_follower_steps(
     tasks: Tasks,
     seed_grant: Env,
 ) -> Result[(), Error] waits {
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(1)), bucket_law_options(true))
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(1))), bucket_law_options(true))
     let outcome = bucket_law_admitted(
         bound bytes bucket_law_fixture_bytes(plan, 2) {
             let sim = s3.bucket.start(tasks, c, s3.bucket.spec(bucket_law_seed(seed_grant, 258)))
@@ -484,7 +484,7 @@ fn follower_overlap_law(
         fail("L85: the first row was refused")
     }
     let _ = checkpoint(mut writer)?
-    let mut plan = follower_law_plan(Bucket(bucket_law_lanes(0)), options)
+    let mut plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(0))), options)
     // The table's two AP15 records take 134 and 126 bytes. Its one
     // row takes 94. Use the law's ceiling below the public sizing floor.
     plan.options.resident_limit = 707
@@ -959,7 +959,7 @@ fn follower_refusal_retry(
     let rows = bucket_law_rows_table(mut writer)?
     let _ = checkpoint(mut writer)?
     let lanes = bucket_law_lanes(1)
-    let mut plan = follower_law_plan(Bucket(lanes), options)
+    let mut plan = follower_law_plan(Bucket(Lanes(lanes)), options)
     // Fund both fixed read windows and checkpoint metadata. A 256 KiB
     // body cannot fit under this limit even with every scratch block free.
     plan.root = 2 * 65536 + 32768

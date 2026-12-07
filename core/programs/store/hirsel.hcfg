@@ -721,6 +721,10 @@ pkg_v1.Package(
                 "store@1/store/fleet_stream_rechecks_hold_and_head_conflicts",
                 TestRun(root_limit: Some(536870912)),
             ),
+            (
+                "store@1/store/bucket_stream_relayed_claim_reaches_foreign_stream",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/terminal_retry_switch", TestRun(root_limit: Some(536870912))),
             (
                 "store@1/store/fleet_stream_terms_only_the_admitted_head",

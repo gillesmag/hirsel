@@ -41,7 +41,8 @@ fn shard_policy(
 type LaunchBacking: cross =
     LaunchDisk(Dir)
     | LaunchBucket(LocalBucket)
-    | LaunchStreamedBucket(LocalBucket, store.JournalSlot)
+    // A streamed Place's slot is its whole bucket Authority, with its op_ms.
+    | LaunchStreamedBucket(store.JournalSlot, u64)
 
 type Launch: cross {
     job: u64,
@@ -746,9 +747,14 @@ fn start_made[G: send, H: shareable + inert + send, S: send, A: shareable + send
         LaunchDisk(dir) => runner.disk_backing(dir),
         LaunchBucket(take b) => runner.bucket_backing(runner_bucket(take b, net, take claim)),
         LaunchStreamedBucket(
-            take b,
             take slot,
-        ) => runner.streamed_bucket_backing(runner_bucket(take b, net, take claim), take slot),
+            op_ms,
+        ) => runner
+            .streamed_bucket_backing(runner.StreamedBacking(
+            slot: take slot,
+            op_ms,
+            claim_auth: take claim,
+        )),
     }
     config.sizes = sizing.sizes
     config.selection = Current(version)

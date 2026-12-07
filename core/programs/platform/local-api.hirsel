@@ -78,7 +78,8 @@ fn partition_bytes(options: store.Opening, partition: Partition) -> Result[u64, 
     let catalog_plan = store.writer_plan(Directory, catalog) ?=> |_| Full
     let session_kind: store.Kind = match partition.backing {
         DiskBacking => Directory,
-        BucketBacking(b) => Bucket(bucket_lane_config(b)),
+        BucketBacking(_) if option.is_some(partition.journal) => Bucket(Relayed(false)),
+        BucketBacking(b) => Bucket(Lanes(bucket_lane_config(b))),
     }
     let session_plan = store.writer_plan(session_kind, options) ?=> |_| Full
     let Some(maps) = session_maps_bytes(max_places) else {
@@ -92,7 +93,16 @@ fn partition_bytes(options: store.Opening, partition: Partition) -> Result[u64, 
     let mut stream_extra = 0u64
     if let BucketBacking(b) = partition.backing {
         if let Some(plan) = partition.journal {
-            let Some(lanes) = s3.lane_reservation(bucket_lane_config(b), false) else {
+            let Some(own_lanes) = s3.lane_reservation(bucket_lane_config(b), false) else {
+                return Error(Full)
+            }
+            let Some(pool) = journal_pool_lanes(b, plan) else {
+                return Error(Configuration)
+            }
+            let Some(pool_lanes) = s3.lane_reservation(pool, false) else {
+                return Error(Full)
+            }
+            let Some(lanes) = int.checked_add(own_lanes, pool_lanes) else {
                 return Error(Full)
             }
             let service = journal_bytes(plan, b.op_ms)?

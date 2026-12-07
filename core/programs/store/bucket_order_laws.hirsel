@@ -771,7 +771,11 @@ fn bucket_m2_law_follow(
         sim.time,
         r,
         result
-            .unwrap(bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64, default_settings())),
+            .unwrap(bind_settings(
+            Bucket(Lanes(bucket_law_lanes(0))),
+            2147483648u64,
+            default_settings(),
+        )),
         "bucket",
         mut workspace,
         BUCKET_LAW_OP_MS,
@@ -779,12 +783,16 @@ fn bucket_m2_law_follow(
     let mut held = take opened
     let mut source = followers()
     let mut settings = result
-        .unwrap(bind_settings(Bucket(bucket_law_lanes(0)), 2147483648u64, default_settings()))
+        .unwrap(bind_settings(
+        Bucket(Lanes(bucket_law_lanes(0))),
+        2147483648u64,
+        default_settings(),
+    ))
     settings.expect = Some(store_key_from_rep(history.register_head(held).store))
     // Writer selection never constrains a read-only follower.
     settings.activation = Some(17)
     settings.binding = Some(list.new())
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(0)), settings)
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(0))), settings)
     let service = follower_law_service(tasks, plan, 1)?
     let mut followed = follower(
         mut source,
@@ -1214,7 +1222,7 @@ fn parked_removal_write(
     supplied.create = Some(true)
     supplied.group_bytes = Some(65536)
     supplied.group_commits = Some(1)
-    let mut options = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648, take supplied)
+    let mut options = writer_opening(Bucket(Lanes(bucket_law_lanes(0))), 2147483648, take supplied)
     options.claim_auth = Some(bucket_law_adopt_auth())
     let opened = open_authority(tasks, take grant, sim.time, r, options)
     match take opened {

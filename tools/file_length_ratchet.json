@@ -10,9 +10,9 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/platform/local-laws.hirsel": {
-    "lines": 2114,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+    "lines": 2115,
+    "raise_revision": 2,
+    "reason": "30474: a StreamPlan names its lane pool"
   },
   "core/programs/platform/platform_laws.hirsel": {
     "lines": 2225,

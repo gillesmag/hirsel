@@ -21,17 +21,22 @@ pub type SlotGrant: codec + cross {
     max_batch_bytes: u64,
     max_rows: u64,
     genesis: Option[types.StoreKey],
-    restriction: FleetSlotRestriction
+    restriction: FleetSlotRestriction,
+    authority_kind: u8,
+    level_name: String,
+    op_ms: u64,
+    simulated: bool
 }
 
 pub fn slot_genesis(link: SlotLink) -> Option[types.StoreKey] {
     link.genesis
 }
 
+// The restriction's prefix is the slot's Place, the root of its link's first
+// grant (§12.11.12).
 fn fleet_restriction(
     slot: ServiceSlotHandle,
     genesis: Option[types.StoreKey],
-    prefix: String,
     store: types.StoreKey,
     predecessor: StreamPredecessor,
 ) -> Result[FleetSlotRestriction, types.Failure] {
@@ -44,13 +49,10 @@ fn fleet_restriction(
             Some((hi, lo))
         },
     }
-    let restriction = FleetSlotRestriction(prefix: string.from(prefix), store, live_sid)
+    let restriction = FleetSlotRestriction(prefix: string.from(slot.place), store, live_sid)
     validate_restriction(restriction, slot.root, genesis)?
     if let Some(prior) = slot.restriction {
-        if prior.store != store
-            || prior.prefix != prefix
-            || prior.live_sid != live_sid
-            || slot.genesis != genesis {
+        if prior.store != store || prior.live_sid != live_sid || slot.genesis != genesis {
             return Error(Foreign)
         }
     }
@@ -76,11 +78,10 @@ fn validate_restriction(
 pub fn slot_grant(
     slot: ServiceSlotHandle,
     genesis: Option[types.StoreKey],
-    prefix: String,
     store: types.StoreKey,
     predecessor: StreamPredecessor,
 ) -> Result[SlotGrant, types.Failure] {
-    let restriction = fleet_restriction(slot, genesis, prefix, store, predecessor)?
+    let restriction = fleet_restriction(slot, genesis, store, predecessor)?
     Ok(SlotGrant(
         slot: slot.slot,
         sid_hi: slot.sid.hi,
@@ -94,16 +95,19 @@ pub fn slot_grant(
         max_rows: slot.max_rows,
         genesis,
         restriction: take restriction,
+        authority_kind: slot.link.kind,
+        level_name: string.from(slot.link.level_name),
+        op_ms: slot.link.op_ms,
+        simulated: slot.link.simulated,
     ))
 }
 
 pkg fn restrict_slot(
     mut slot: ServiceSlotHandle,
-    prefix: String,
     store: types.StoreKey,
     predecessor: StreamPredecessor,
 ) -> Result[(), types.Failure] {
-    let restricted = fleet_restriction(slot, slot.genesis, prefix, store, predecessor)?
+    let restricted = fleet_restriction(slot, slot.genesis, store, predecessor)?
     slot.restriction = Some(take restricted)
     Ok(())
 }
@@ -150,7 +154,9 @@ pub type SlotRelay: send {
 
 pkg fn import_slot(grant: SlotGrant) -> Result[(ServiceSlotHandle, SlotRelay), types.Failure] {
     validate_restriction(grant.restriction, grant.root, grant.genesis)?
-    if grant.max_rows < 2
+    if (grant.authority_kind != 1 && grant.authority_kind != 2)
+        || !string.ends_with(grant.restriction.prefix, "/")
+        || grant.max_rows < 2
         || grant.max_rows > HOLD_REGISTER_ROWS
         || grant.max_rows % 2 != 0
         || int.widen(grant.slot) >= grant.max_rows / 2
@@ -193,6 +199,13 @@ pkg fn import_slot(grant: SlotGrant) -> Result[(ServiceSlotHandle, SlotRelay), t
         aws_region: string.from(grant.aws_region),
         bucket: string.from(grant.bucket),
         root: string.from(grant.root),
+        place: string.from(grant.restriction.prefix),
+        link: LinkAuthority(
+            kind: grant.authority_kind,
+            level_name: string.from(grant.level_name),
+            op_ms: grant.op_ms,
+            simulated: grant.simulated,
+        ),
         slot_bytes: grant.slot_bytes,
         max_batch_bytes: grant.max_batch_bytes,
         max_rows: grant.max_rows,
@@ -222,6 +235,8 @@ pub fn share_slot(slot: ServiceSlotHandle) -> ServiceSlotHandle {
         aws_region: string.from(slot.aws_region),
         bucket: string.from(slot.bucket),
         root: string.from(slot.root),
+        place: string.from(slot.place),
+        link: clone(slot.link),
         slot_bytes: slot.slot_bytes,
         max_batch_bytes: slot.max_batch_bytes,
         max_rows: slot.max_rows,

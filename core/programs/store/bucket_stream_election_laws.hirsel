@@ -16,6 +16,7 @@ fn stream_elect_plan(max_slots: u32) -> StreamPlan {
         prefix: string.from(STREAM_SERVICE_ROOT),
         batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(FRAME_LIMIT + 4096)),
         stream: take limits,
+        pool: stream_law_pool(),
     )
 }
 
@@ -33,6 +34,7 @@ fn stream_elect_service(
         journal_service(
             tasks,
             take authority,
+            stream_pool_authority(s.endpoint, s.time, tasks, "s3.test", ELECT_OP_MS)?,
             plan,
             stream_service_bytes(plan, ELECT_OP_MS)?,
             s.time,

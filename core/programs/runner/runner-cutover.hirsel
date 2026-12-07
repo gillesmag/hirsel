@@ -618,7 +618,7 @@ pub fn open_group_store(
     random: Random,
 ) -> Result[store.Db, (HostReply, store.Error)] waits {
     let kind = backing_kind(target)
-    let objects = option.is_some(store.bucket_lanes(kind))
+    let objects = option.is_some(store.bucket_transport(kind))
     let mut opening = store.writer_opening(kind, selected.allowance, store.default_settings())
     opening.settings.create = Some(false)
     opening.expect = Some(store.StoreId(hi: selected.store_id.0, lo: selected.store_id.1))

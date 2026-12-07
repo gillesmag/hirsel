@@ -139,6 +139,7 @@ def store_reference():
     service_open = "when opening a Bucket or sim journal service"
     fields("Batching", "host.journal.batching", service_open, declarations=stream)
     fields("StreamSettings", "host.stream", service_open, declarations=stream)
+    fields("StreamPool", "host.journal.pool", service_open, declarations=stream)
     registry = declaration("core/programs/registry_policy/policy-schema.hirsel")
     constants.update(re.findall(r"^pub const (\w+): u64 = (\d+)$", registry, re.M))
     fields("Registry", "host.registry", "at registry startup",

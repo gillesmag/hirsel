@@ -217,12 +217,8 @@ fn restore_bucket_law(
         0,
         DF_OP_MS,
     ))?
-    let slot = deploy_result(journal_slot(mut svc))?
-    let client = deploy_result(arch_law_sink_client(sim, tasks, 850, "bucket-child/"))?
-    let auth = deploy_result(streamed(
-        object_authority(take client, "bucket", DF_OP_MS),
-        take slot,
-    ))?
+    let slot = deploy_result(journal_slot(mut svc, "bucket-child/"))?
+    let auth = deploy_result(streamed(tasks, sim.time, r, take slot))?
     let mut attached = match open_authority_funded(tasks, take auth, sim.time, r, open_opts) {
         Ok(take accepted) => take accepted,
         Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
@@ -851,7 +847,7 @@ fn restored_bucket_follower(
     settings.group_commits = Some(1u32)
     settings.retained_checkpoints = Some(2u8)
     settings.snapshot = Some(SnapshotSettings(lease_ms: Some(10u64), lease_generations: Some(2u64)))
-    let mut opts = writer_opening(Bucket(bucket_law_lanes(1)), 2147483648u64, settings)
+    let mut opts = writer_opening(Bucket(Lanes(bucket_law_lanes(1))), 2147483648u64, settings)
     opts.expect = Some(child.child)
     opts.claim_auth = Some(bucket_law_adopt_auth())
     let (lease_time, take hand) = provide.clock(0, 1369353600000)
@@ -953,7 +949,7 @@ fn restored_bucket_follower(
             fail("third leased generation evicted a newer capture")
         }
     }
-    let plan = result.unwrap(follower_plan_funded(Bucket(bucket_law_lanes(1)), options))
+    let plan = result.unwrap(follower_plan_funded(Bucket(Lanes(bucket_law_lanes(1))), options))
     let service = deploy_result(follower_law_service(tasks, plan, 1))?
     let mut ids = followers()
     let client = deploy_result(df_client_host(
@@ -1248,7 +1244,7 @@ fn restored_bucket_image(
     let fixture = deploy_result(mixed_fixture(mut db, Open))?
     let plan = result
         .unwrap(follower_plan_funded(
-        Bucket(bucket_law_lanes(1)),
+        Bucket(Lanes(bucket_law_lanes(1))),
         deploy_result(directory_cold_follower_options())?,
     ))
     let service = deploy_result(follower_law_service(tasks, plan, 1))?
@@ -1364,7 +1360,7 @@ fn restored_bucket_first_cold(
         fail("journal row did not commit")
     }
     deploy_result(durable(mut db, done.ticket))?
-    let kind: Kind = Bucket(bucket_law_lanes(1))
+    let kind: Kind = Bucket(Lanes(bucket_law_lanes(1)))
     let full = result.unwrap(follower_plan_funded(kind, options))
     let short = result
         .unwrap(follower_from_options(

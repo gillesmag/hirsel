@@ -663,7 +663,7 @@ fn create_with_limits(take creator: GenesisLimitCreator) -> Result[StoreLimits, 
     supplied.head_poll_ms = Some(600000)
     supplied.limits = creator.limits
     supplied.streams_max = creator.streams
-    let mut options = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648, supplied)
+    let mut options = writer_opening(Bucket(Lanes(bucket_law_lanes(0))), 2147483648, supplied)
     options.claim_auth = Some(bucket_law_adopt_auth())
     let db = open_authority(
         creator.tasks,

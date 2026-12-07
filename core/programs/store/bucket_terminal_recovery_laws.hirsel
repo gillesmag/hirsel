@@ -126,7 +126,7 @@ fn terminal_clear_fences_hold(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
 
 @test
 fn terminal_sealed_only(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(2)), bucket_law_options(false))
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(2))), bucket_law_options(false))
     let sim = df_complete_expired_sim(tasks, c, 30232)
     let followers_service = bucket_law_start_followers(tasks, plan, 1, "sealed removal")
     let outcome = df_l90_8_run(sim, tasks, r, followers_service, plan, true)

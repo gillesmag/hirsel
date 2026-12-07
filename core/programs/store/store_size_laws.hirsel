@@ -285,7 +285,7 @@ fn bucket_law_writer_floor(kind: Kind, settings: Settings) -> u64 {
 @test
 fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let lanes = bucket_law_lanes(1)
-    let kind: Kind = Bucket(lanes)
+    let kind: Kind = Bucket(Lanes(lanes))
     let mut o = group_override(65536)
     o.pack_bytes = Some(65536)
     let writer_need = bucket_law_writer_floor(kind, o)
@@ -364,7 +364,7 @@ fn bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), E
 @test
 fn small_bucket_place_plan_at_floor(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let lanes = bucket_law_lanes(1)
-    let kind: Kind = Bucket(lanes)
+    let kind: Kind = Bucket(Lanes(lanes))
     let mut o = group_override(65536)
     o.pack_bytes = Some(65536)
     o.limits = Some(small_place_limits())
@@ -546,7 +546,7 @@ fn store_settings_removed_keys_refuse() -> Result[(), ()] {
         }
     }
     let partial =
-        b"store.StreamPlan(sid: HostStreamId(hi: 1, lo: 2), prefix: \"journal\", batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(69932)), stream: StreamSettings())"
+        b"store.StreamPlan(sid: HostStreamId(hi: 1, lo: 2), prefix: \"journal\", batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(69932)), stream: StreamSettings(), pool: StreamPool())"
     let Ok(plan) = read_stream_plan(partial, budget) else {
         fail("stream settings did not decode")
     }
@@ -581,7 +581,7 @@ fn store_setting_refusals() -> Result[(), ()] {
     )
     let directory_kind: Kind = Directory
     let memory_kind: Kind = Memory
-    let bucket_kind: Kind = Bucket(lanes)
+    let bucket_kind: Kind = Bucket(Lanes(lanes))
     for (
         kind,
         field,
@@ -1251,7 +1251,7 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
             )
         }
         let dir_kind: Kind = Directory
-        let remote_kind: Kind = Bucket(bucket_law_lanes(1))
+        let remote_kind: Kind = Bucket(Lanes(bucket_law_lanes(1)))
         for kind in [dir_kind, remote_kind] {
             let mut with_worker: Settings = clone(o)
             with_worker.resident_limit = Some(512 * mib)

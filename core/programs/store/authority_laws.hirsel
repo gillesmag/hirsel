@@ -226,7 +226,7 @@ fn object_branch_position_law(
     let expected = Position(store: identity(writer), branch: 1, version: 2)
     let mut ids = followers()
     let early = bucket_law_client_lanes(sim, tasks, "s3.test", 702, true, 1)?
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(1)), options)
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(1))), options)
     let service = follower_law_service(tasks, plan, 1)?
     let owner = follower_owner(service)?
     let mut observed = follower(
@@ -755,7 +755,7 @@ fn bucket_test_m2_sim_levels(
     seed_grant: Env,
 ) -> Result[(), Error] waits {
     let seed = bucket_law_seed(seed_grant, 553)
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(0)), bucket_order_options(false))
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(0))), bucket_order_options(false))
     let outcome = bucket_law_admitted(
         bound bytes bucket_law_fixture_bytes(plan, 1) {
             sim_law_weak_ahead(tasks, c, r, seed, false, plan)?
@@ -1101,7 +1101,7 @@ fn test_empty_commit_follower_and_weak_level(
     if pos.branch != 0u32 || pos.version != v_w1 {
         fail("L91 E5: position(r1.ticket) did not match W1")
     }
-    let plan = follower_law_plan(Bucket(bucket_law_lanes(0)), bucket_order_options(false))
+    let plan = follower_law_plan(Bucket(Lanes(bucket_law_lanes(0))), bucket_order_options(false))
     let service = follower_law_service(tasks, plan, 1)?
     let mut ids = followers()
     let follow_client = bucket_law_client_with(sim, tasks, "s3.test", 693, true)?

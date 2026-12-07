@@ -9,10 +9,10 @@ pub fn import_authority(
         let ObjectAuthority(config) = view authority else {
             return Error(Unsupported(0))
         }
-        let Bucket(lanes) = input.kind else {
+        let Bucket(t) = input.kind else {
             return Error(Unsupported(1))
         }
-        if !s3.matches_lanes(config.client, lanes) {
+        if !transport_matches(t, config.client) {
             return Error(Missing("client_lanes"))
         }
     }

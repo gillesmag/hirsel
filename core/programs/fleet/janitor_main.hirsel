@@ -173,7 +173,11 @@ fn cleanup(mut h: Host) -> Result[(), ()] waits {
                     )
                     let mut settings = store.default_settings()
                     settings.create = Some(false)
-                    let opening = store.writer_opening(StreamedBucket(h.lanes), h.share, settings)
+                    let opening = store.writer_opening(
+                        StreamedBucket(Lanes(h.lanes)),
+                        h.share,
+                        settings,
+                    )
                     if let Error(
                         e,
                     ) = store.janitor_close_fleet(
@@ -247,7 +251,14 @@ fn give(
     if verified != prefix {
         return Error("catalog bound a different Place prefix")
     }
-    let ordinary = store.journal_slot(mut h.service)
+    // The service serves the seat's object link with the slot's two grants
+    // before it gives the slot out (§12.11.12).
+    let runner.JournalStreams(
+        data: take data,
+        control: take control,
+        object: take object_link,
+    ) = take streams
+    let ordinary = store.journal_seat_slot(mut h.service, verified, take object_link)
         ?=> |problem| match problem {
             Full(cause) => store.full_refusal(cause),
             _ => "journal slot refused",
@@ -256,7 +267,8 @@ fn give(
     let work = runner.ExportSlot(
         tasks: h.tasks,
         local_slot: take ordinary,
-        streams: take streams,
+        data: take data,
+        control: take control,
         prefix: take verified,
         id,
         genesis,
@@ -391,6 +403,13 @@ pub fn serve(
     let lanes = s3.LaneConfig(requested_lanes: count, lane_bytes)
     let mut object = client(tasks, c, r, endpoint_net, home, home.prefix, credential, lanes, op_ms)
         ?=> |_| Exit(status: 74)
+    // The lane pool's client: the seats' object links ride its lanes.
+    let Some(pool_count) = plan.pool.lanes else {
+        return Error(Exit(status: 64))
+    }
+    let pool_lanes = s3.LaneConfig(requested_lanes: pool_count, lane_bytes)
+    let pool = client(tasks, c, r, endpoint_net, home, home.prefix, credential, pool_lanes, op_ms)
+        ?=> |_| Exit(status: 74)
     let stream_root = string.from(plan.prefix)
     let (stream_hi, stream_lo) = (plan.sid.hi, plan.sid.lo)
     // A host whose seat credential may purge versions does not start as a bucket host.
@@ -405,6 +424,7 @@ pub fn serve(
     let svc = store.journal_service(
         tasks,
         store.object_authority(take object, "bucket", op_ms),
+        store.object_authority(take pool, "bucket", op_ms),
         plan,
         budget,
         c,

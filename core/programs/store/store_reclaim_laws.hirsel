@@ -45,7 +45,11 @@ fn reclaim_preview_setup(
     Error,
 ] waits {
     let mut options = result
-        .unwrap(bind_settings(Bucket(bucket_law_lanes(1)), 2147483648u64, default_settings()))
+        .unwrap(bind_settings(
+        Bucket(Lanes(bucket_law_lanes(1))),
+        2147483648u64,
+        default_settings(),
+    ))
     options.group_bytes = 65536
     options.head_poll_ms = 10000
     options.retain = 1
@@ -568,7 +572,11 @@ fn reader_hold_law_open(
     settings.reader_hold_bytes = Some(budget)
     settings.compact_permille = Some(0u64)
     settings.create = Some(create)
-    let mut opening = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648u64, take settings)
+    let mut opening = writer_opening(
+        Bucket(Lanes(bucket_law_lanes(0))),
+        2147483648u64,
+        take settings,
+    )
     opening.claim_auth = Some(bucket_law_adopt_auth())
     let authority = bucket_law_authority(sim, tasks, "s3.test", seed)?
     Ok(
@@ -624,7 +632,7 @@ fn reader_hold_law(
     bucket_law_checkpoint(mut writer)?
     let a = reader_hold_law_mark(mut observer)?
     let first_version = main_commit_version(writer)
-    let plan = seq_follower_plan(Bucket(bucket_law_lanes(1)))?
+    let plan = seq_follower_plan(Bucket(Lanes(bucket_law_lanes(1))))?
     let service = follower_law_service(tasks, plan, 2u64)?
     let owner = follower_owner(service)?
     let mut ids = followers()
@@ -1137,7 +1145,11 @@ fn horizon_law_open_on(
     settings.retained_checkpoints = Some(retained)
     settings.compact_permille = Some(0u64)
     settings.create = Some(create)
-    let mut opening = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648u64, take settings)
+    let mut opening = writer_opening(
+        Bucket(Lanes(bucket_law_lanes(0))),
+        2147483648u64,
+        take settings,
+    )
     opening.claim_auth = Some(bucket_law_adopt_auth())
     let authority = bucket_law_authority(sim, tasks, host, seed)?
     Ok(
@@ -1817,7 +1829,11 @@ fn horizon_law_open_plan(create: bool, take horizon: Option[HorizonOpen]) -> Ope
     let mut settings = default_settings()
     settings.compact_permille = Some(0u64)
     settings.create = Some(create)
-    let mut opening = writer_opening(Bucket(bucket_law_lanes(0)), 2147483648u64, take settings)
+    let mut opening = writer_opening(
+        Bucket(Lanes(bucket_law_lanes(0))),
+        2147483648u64,
+        take settings,
+    )
     opening.claim_auth = Some(bucket_law_adopt_auth())
     opening.horizon = take horizon
     take opening
