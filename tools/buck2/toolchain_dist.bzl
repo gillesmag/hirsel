@@ -37,7 +37,7 @@ def _product_execution(default):
     return default
 
 def _dist_environment(ctx, jobs):
-    env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": str(jobs)}
+    env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": str(jobs), "HIRSEL_NO_RESIDENT": "1"}
     if ctx.attrs.run_sysroot:
         env["QEMU_LD_PREFIX"] = cmd_args(ctx.attrs.run_sysroot[DefaultInfo].default_outputs[0])
     return env
@@ -61,7 +61,7 @@ def _product_rule(product, category, dist = False, **kwargs):
     )
 
 def _product_env(ctx):
-    return {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": str(ctx.attrs.product_jobs)}
+    return {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": str(ctx.attrs.product_jobs), "HIRSEL_NO_RESIDENT": "1"}
 
 def _core_image_impl(ctx):
     sources = ctx.actions.symlinked_dir("sources", {f.short_path: f for f in ctx.attrs.srcs})
@@ -122,7 +122,7 @@ def _toolchain_package_impl(ctx):
                  cmd_args(sources, format = "{}/programs"), archive.as_output(), ctx.attrs.package,
                  [installed[name] for name in sorted(installed)],
                  hidden = [ctx.attrs._hcfg] + ctx.attrs._hcfg_lib + ctx.attrs.llvm_libraries[DefaultInfo].default_outputs),
-        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1", "HIRSEL_NO_RESIDENT": "1"},
         category = "toolchain_packages",
         identifier = ctx.attrs.package,
     )
@@ -583,7 +583,7 @@ def _store_retain_impl(ctx):
                  cmd_args(ctx.attrs._llvm[DefaultInfo].default_outputs[0], format = "{}/bin/llvm-ar"),
                  output.as_output(), target,
                  hidden = [ctx.attrs._hcfg, ctx.attrs._link, ctx.attrs._programs] + ctx.attrs._hcfg_lib + ctx.attrs.llvm_libraries[DefaultInfo].default_outputs),
-        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1", "HIRSEL_NO_RESIDENT": "1"},
         category = "store_retain_link",
     )
     return [DefaultInfo(default_output = output)]
@@ -634,7 +634,7 @@ def _store_retain_darwin_program_impl(ctx):
                  libraries, llvm, ctx.attrs._parts, ctx.attrs.runtime[DefaultInfo].default_outputs[0],
                  output.as_output(), APPLE_TARGETS["macos"]["triple"],
                  hidden = [ctx.attrs._hcfg, ctx.attrs._programs] + ctx.attrs._hcfg_lib + ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
-        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1"},
+        env = {"HIRSEL_MEMORY_LIMIT": PRODUCT_MEMORY_LIMIT, "HIRSEL_JOBS": "1", "HIRSEL_NO_RESIDENT": "1"},
         category = "store_retain_darwin_program",
     )
     return [DefaultInfo(default_output = output)]

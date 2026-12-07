@@ -598,7 +598,6 @@ pub enum CompilerOption {
     FailFast,
     FailEach(String),
     ListTests,
-    Resident,
     Workspace,
     Runtime(String),
     SeedBase(String),

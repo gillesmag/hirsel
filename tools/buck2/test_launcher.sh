@@ -168,7 +168,9 @@ export XDG_CONFIG_HOME="$action_scratch/config"
 export XDG_STATE_HOME="$action_scratch/state"
 export XDG_CACHE_HOME="$cache_scratch/cache"
 export XDG_DATA_HOME="$cache_scratch/data"
-mkdir -m 700 "$TMPDIR" "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+export XDG_RUNTIME_DIR="$action_scratch/runtime"
+export HIRSEL_NO_RESIDENT="${HIRSEL_NO_RESIDENT:-1}"
+mkdir -m 700 "$TMPDIR" "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
 if [ -n "${LLVM_SYS_231_PREFIX:-}" ]; then
   LLVM_SYS_231_PREFIX="$(cd "$LLVM_SYS_231_PREFIX" && pwd)"
   export LLVM_SYS_231_PREFIX

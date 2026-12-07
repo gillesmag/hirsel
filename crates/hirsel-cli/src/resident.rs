@@ -1,7 +1,8 @@
 //! The resident compiler (`hirsel serve`): one long-lived process per user
-//! and toolchain that serves `build`, `run` and `test` requests from every
-//! directory, so the state a request derives from unchanged inputs stays in
-//! memory between edits and is shared by working copies of one source.
+//! and toolchain that serves `check`, `build`, `run` and `test` requests from
+//! every directory by default, so the state a request derives from unchanged
+//! inputs stays in memory between edits and is shared by working copies of one
+//! source.
 //!
 //! A request runs in the server exactly as it runs one-shot: for the request
 //! the server takes the client's standard descriptors, working directory,
@@ -9,8 +10,8 @@
 //! client's arguments, and answers with the request's [`Outcome`]; then it
 //! restores its own. Only the variables a process reads once, when it starts
 //! ([`STARTUP_VARIABLES`]), cannot be taken per request: a client whose
-//! digest of them differs from the server's, or that runs another toolchain,
-//! is refused and runs the request itself. A refusal never stops the server.
+//! digest of them differs from the server's receives `Answer::StartupMismatch`
+//! and runs in its own process while the server keeps serving.
 //!
 //! The server listens on `<toolchain>.sock` in the user's runtime directory
 //! (see [`hirsel_host_tools::runtime_directory`]), named by the content
@@ -36,10 +37,11 @@
 //! folds coverage when the client finishes. Hanging up drops
 //! the session.
 //!
-//! No request holds the server: [`budget`] refuses a client that waited
-//! behind a running request for [`budget::PATIENCE`] (it compiles itself),
-//! and stops a request that passes its CPU budget, answering its client and
-//! restarting the server in place on the same socket.
+//! Concurrent clients queue in FIFO order behind the running request and are
+//! never silently fallen back to one-shot. [`budget`] prunes disconnected
+//! waiters, recycles the server in place if an unanswered non-test client
+//! disconnects or passes an explicit `HIRSEL_RESIDENT_CPU_SECONDS` cap, and
+//! answers `serve --stop` at once. Set `HIRSEL_NO_RESIDENT=1` to opt out.
 use crate::request::Outcome;
 use hirsel_core_ids::ContentHash;
 use serde::{Deserialize, Serialize};
@@ -52,12 +54,17 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod budget;
+mod route;
 mod session;
 use hirsel_core_driver::working_sets as memo;
+pub(crate) use route::NO_RESIDENT_VARIABLE;
+#[cfg(test)]
+use route::parse_mode;
+use route::{Mode, Route, mode, route};
 pub(crate) mod wire;
 use wire::{read_message, write_message};
 
-const PROTOCOL: u32 = 5;
+const PROTOCOL: u32 = 6;
 /// The variables a compiler reads once, when it starts, so that a server
 /// keeps its own: the memory limit and the guard's oracle switch (read at the
 /// first allocation), and the LLVM engine's facts switch, partition bound and
@@ -176,8 +183,15 @@ enum Answer {
         argv: Vec<Vec<u8>>,
         env: Vec<(Vec<u8>, Vec<u8>)>,
     },
+    /// The client's startup variables differ from the running server's: the
+    /// client compiles in its own process while the server keeps serving.
+    StartupMismatch(String),
+    /// The server is restarting in place on the same socket and lock.
+    Recycling,
+    /// The server's executable on disk changed and this server is exiting.
+    Replaced,
     Refused(String),
-    /// The request passed its CPU budget: why, for the client to report.
+    /// The request passed its explicit CPU budget: why, for the client to report.
     Exceeded(String),
     /// A `test` request's session: how its units' launches may overlap.
     Session(hirsel_test_runner::test_run::Plan),
@@ -201,76 +215,26 @@ enum Step {
     Finish,
 }
 
-struct Route {
-    resident: bool,
-    retryable: bool,
-    input: memo::Input,
-}
-
-/// Route a request to the resident compiler of its toolchain.
-fn route(args: &[String]) -> Option<Route> {
-    use hirsel_cli_args::CompilerOption as Opt;
-    let hirsel_cli_args::Action::Invoke(hirsel_cli_args::Invocation::Compiler(invocation)) =
-        hirsel_cli_args::parse(args.iter().cloned()).ok()?
-    else {
-        return None;
-    };
-    if !matches!(invocation.command.name, "build" | "run" | "test") {
-        return None;
-    }
-    let mut resident = false;
-    // A test session's launches may already have had effects.
-    let mut retryable = invocation.command.name != "test";
-    let mut manifest = None;
-    let mut recipe = None;
-    let mut entry = None;
-    for option in &invocation.options {
-        match option {
-            Opt::Resident => resident = true,
-            // A workspace session runs its members in its own process.
-            Opt::Workspace => return None,
-            Opt::Inputs(value) => manifest = Some(PathBuf::from(value)),
-            Opt::Recipe(value) => recipe = Some(value.clone()),
-            Opt::Entry(value) => entry = Some(value.clone()),
-            // Ordinary compiler stores publish by content. A durable code
-            // store also refreshes publication times. A custom linker can
-            // have its own effects. Never repeat either after a lost reply.
-            Opt::TestRemote(_) | Opt::TestFixture(_) => return None,
-            Opt::CodeStore(_) | Opt::Cc(_) => retryable = false,
-            Opt::Grant(value)
-                if invocation.command.name == "run" && value.starts_with("Foreign=") =>
-            {
-                retryable = false;
-            }
-            _ => {}
-        }
-    }
-    let input = if let Some(recipe) = recipe {
-        memo::Input::Recipe(recipe)
-    } else if let Some(manifest) = manifest {
-        memo::Input::Manifest(manifest, entry)
-    } else {
-        let package = PathBuf::from(invocation.positional.as_deref().unwrap_or("."));
-        memo::Input::Package(package, entry)
-    };
-    Some(Route {
-        resident,
-        retryable,
-        input,
-    })
-}
-
-/// Submit a `build`, `run` or `test` request to the resident compiler of its
-/// toolchain, starting one first under `--resident`. The request's exit
-/// status when a server answered it; None when the caller runs it itself.
+/// Submit a `check`, `build`, `run` or `test` request to the resident compiler
+/// of its toolchain, starting one when none runs (unless opted out via
+/// `HIRSEL_NO_RESIDENT=1` or auto-start is suppressed in a Buck2/CI/sandbox
+/// environment). Returns the exit status when answered, or None to run locally.
 pub fn submit(args: &[String]) -> Option<i32> {
     let route = route(args)?;
+    let mode = match mode() {
+        Ok(Mode::Disabled) => return None,
+        Ok(mode) => mode,
+        Err(error) => {
+            eprintln!("hirsel: {error}");
+            return Some(2);
+        }
+    };
     let budget = std::env::var_os(budget::CPU_VARIABLE);
     if let Err(error) = budget::cpu_seconds(budget.as_ref().map(|v| v.as_bytes())) {
         eprintln!("hirsel: {error}");
         return Some(2);
     }
-    match try_submit(&route, args) {
+    match try_submit(&route, mode, args) {
         Ok(answer) => answer,
         Err(error) => {
             eprintln!("hirsel: resident compiler: {error}");
@@ -286,12 +250,13 @@ fn connect(toolchain: Toolchain) -> io::Result<UnixStream> {
     })
 }
 
-fn try_submit(route: &Route, args: &[String]) -> io::Result<Option<i32>> {
-    let (resident, retryable) = (route.resident, route.retryable);
+fn try_submit(route: &Route, mode: Mode, args: &[String]) -> io::Result<Option<i32>> {
+    let auto_start = mode == Mode::AutoStart;
+    let retryable = route.retryable;
     let toolchain = Toolchain::loaded()?;
     let mut stream = match connect(toolchain) {
         Ok(stream) => stream,
-        Err(_) if resident => start(toolchain)?,
+        Err(_) if auto_start => start(toolchain)?,
         Err(_) => return Ok(None),
     };
     let request = Request {
@@ -307,9 +272,7 @@ fn try_submit(route: &Route, args: &[String]) -> io::Result<Option<i32>> {
     let mut retried = false;
     // A killed attempt can have printed a complete JSON result before it
     // sent its reply. Only forward stdout from the attempt that answered.
-    let mut output = (resident && retryable)
-        .then(tempfile::tempfile)
-        .transpose()?;
+    let mut output = retryable.then(tempfile::tempfile).transpose()?;
     loop {
         let stdout = if let Some(output) = &mut output {
             output.set_len(0)?;
@@ -322,13 +285,20 @@ fn try_submit(route: &Route, args: &[String]) -> io::Result<Option<i32>> {
             .and_then(|()| read_message(&mut stream))
         {
             Ok(answer) => answer,
-            Err(error) if connection_lost(&error) && retryable && resident && !retried => {
+            Err(error) if connection_lost(&error) && retryable && !retried => {
                 drop(stream);
-                stream = start(toolchain)?;
+                stream = match connect(toolchain) {
+                    Ok(stream) => stream,
+                    Err(_) if auto_start => start(toolchain)?,
+                    Err(connect_error) => {
+                        return Err(io::Error::other(format!(
+                            "the server ended without an answer: {connect_error}"
+                        )));
+                    }
+                };
                 retried = true;
                 continue;
             }
-            Err(error) if connection_lost(&error) && retryable && !resident => return Ok(None),
             Err(error) => {
                 return Err(io::Error::other(format!(
                     "the server ended without an answer: {error}"
@@ -336,8 +306,14 @@ fn try_submit(route: &Route, args: &[String]) -> io::Result<Option<i32>> {
             }
         };
         let answer = serde_json::from_slice::<Answer>(&answer)?;
-        if !matches!(answer, Answer::Refused(_) | Answer::Exceeded(_))
-            && let Some(output) = &mut output
+        if !matches!(
+            answer,
+            Answer::StartupMismatch(_)
+                | Answer::Recycling
+                | Answer::Replaced
+                | Answer::Refused(_)
+                | Answer::Exceeded(_)
+        ) && let Some(output) = &mut output
         {
             output.rewind()?;
             let mut stdout = hirsel_guard::output::stdout().lock();
@@ -367,8 +343,40 @@ fn try_submit(route: &Route, args: &[String]) -> io::Result<Option<i32>> {
                 drop(stream);
                 code.map(Some)
             }
-            // The server serves other clients; this one compiles itself.
-            Answer::Refused(_) => Ok(None),
+            // Startup variables are process-wide; this client compiles in its
+            // own process while the server keeps serving.
+            Answer::StartupMismatch(_) => Ok(None),
+            // `Recycling` and `Replaced` are only sent before a request starts
+            // executing, so reconnecting once is side-effect-free for every verb.
+            Answer::Recycling if !retried => {
+                drop(stream);
+                stream = match connect(toolchain) {
+                    Ok(stream) => stream,
+                    Err(_) if auto_start => start(toolchain)?,
+                    Err(error) => {
+                        return Err(io::Error::other(format!(
+                            "the server restarted and could not be reached: {error}"
+                        )));
+                    }
+                };
+                retried = true;
+                continue;
+            }
+            Answer::Replaced if !retried => {
+                drop(stream);
+                wait_gone(toolchain);
+                stream = if auto_start {
+                    start(toolchain)?
+                } else {
+                    connect(toolchain)?
+                };
+                retried = true;
+                continue;
+            }
+            Answer::Recycling | Answer::Replaced => {
+                Err(io::Error::other("the server restarted before answering"))
+            }
+            Answer::Refused(reason) => Err(io::Error::other(reason)),
             Answer::Exceeded(why) => Ok(Some(exceeded(&why))),
             // A test request is not retryable, so its output is not held.
             Answer::Session(plan) => session::drive(&mut stream, &plan).map(Some),
@@ -699,14 +707,23 @@ fn serve_requests(
         let (mut stream, bytes, fds) = match held.pop_front() {
             Some(budget::Held {
                 stream, bytes, fds, ..
-            }) => (stream, bytes, fds),
+            }) => {
+                if budget::is_peer_closed(&stream) {
+                    continue;
+                }
+                (stream, bytes, fds)
+            }
             None => {
                 let Some(mut stream) = accept(listener, &mut launched, budget)? else {
                     break;
                 };
+                let _ = hirsel_host_tools::socket_option(
+                    stream.set_read_timeout(Some(budget::IO_PATIENCE)),
+                );
                 let Ok((bytes, fds)) = read_message(&mut stream) else {
                     continue;
                 };
+                let _ = hirsel_host_tools::socket_option(stream.set_read_timeout(None));
                 (stream, bytes, fds)
             }
         };
@@ -714,28 +731,39 @@ fn serve_requests(
             let _ = refuse(&mut stream, "the request does not decode");
             continue;
         };
-        let replaced = Toolchain::on_disk().ok() != Some(toolchain);
-        let route = route(&request.args);
-        let refusal = if request.stop {
-            Some("stopped")
-        } else if request.protocol != PROTOCOL || request.toolchain != toolchain || replaced {
-            Some("the client runs another toolchain")
-        } else if startup_digest(&request.env) != startup {
-            Some("the client's startup variables differ from the server's")
-        } else if fds.len() != 3 {
-            Some("the request is not one a resident compiler serves")
-        } else {
-            None
-        };
-        let (Some(route), None) = (route, refusal) else {
-            let reason = refusal.unwrap_or("the request is not one a resident compiler serves");
-            let _ = refuse(&mut stream, reason);
-            if request.stop || replaced {
-                for mut waiting in held {
-                    let _ = refuse(&mut waiting.stream, reason);
-                }
-                return Ok(0);
+        if request.stop {
+            let _ = refuse(&mut stream, "stopped");
+            for mut waiting in held {
+                let _ = refuse(&mut waiting.stream, "stopped");
             }
+            return Ok(0);
+        }
+        let replaced = Toolchain::on_disk().ok() != Some(toolchain);
+        if replaced {
+            let _ = send_answer(&mut stream, &Answer::Replaced);
+            for mut waiting in held {
+                let _ = send_answer(&mut waiting.stream, &Answer::Replaced);
+            }
+            return Ok(0);
+        }
+        if request.protocol != PROTOCOL || request.toolchain != toolchain {
+            let _ = refuse(&mut stream, "the client runs another toolchain");
+            continue;
+        }
+        if startup_digest(&request.env) != startup {
+            let _ = send_answer(
+                &mut stream,
+                &Answer::StartupMismatch(
+                    "the client's startup variables differ from the server's".into(),
+                ),
+            );
+            continue;
+        }
+        let Some(route) = (fds.len() == 3).then(|| route(&request.args)).flatten() else {
+            let _ = refuse(
+                &mut stream,
+                "the request is not one a resident compiler serves",
+            );
             continue;
         };
         let seconds = budget::request_cpu_seconds(&request.env);
@@ -752,6 +780,7 @@ fn serve_requests(
             std::mem::take(&mut held),
             stream.try_clone().ok(),
             seconds,
+            !route.is_test,
             recycle,
         )?;
         Own::take(&fds, &request.env, request.umask);
@@ -774,6 +803,11 @@ fn serve_requests(
                 #[cfg(test)]
                 if std::env::var_os("HIRSEL_RESIDENT_LAW_PANIC").is_some() {
                     panic!("the law's request panics");
+                }
+                #[cfg(test)]
+                if let Some(ms) = std::env::var_os("HIRSEL_RESIDENT_LAW_DELAY_MS") {
+                    let ms = ms.to_str().unwrap().parse().unwrap();
+                    std::thread::sleep(Duration::from_millis(ms));
                 }
                 #[cfg(test)]
                 if let Some(seconds) = std::env::var_os("HIRSEL_RESIDENT_LAW_SPIN") {
@@ -824,12 +858,16 @@ fn serve_requests(
     Ok(0)
 }
 
+fn send_answer(stream: &mut UnixStream, answer: &Answer) -> io::Result<()> {
+    write_message(stream, &serde_json::to_vec(answer)?, &[])
+}
+
 fn refuse(stream: &mut UnixStream, reason: &str) -> io::Result<()> {
-    write_message(
-        stream,
-        &serde_json::to_vec(&Answer::Refused(reason.to_owned()))?,
-        &[],
-    )
+    send_answer(stream, &Answer::Refused(reason.to_owned()))
+}
+
+fn recycling(stream: &mut UnixStream) -> io::Result<()> {
+    send_answer(stream, &Answer::Recycling)
 }
 
 /// The next connection, releasing each launched program's scratch once its

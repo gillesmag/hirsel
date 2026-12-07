@@ -288,9 +288,7 @@ impl Fixture {
             .args(&self.args)
             .arg("-o")
             .arg(output);
-        if resident {
-            command.arg("--resident");
-        }
+        command.env("HIRSEL_NO_RESIDENT", if resident { "0" } else { "1" });
         passed(&mut command);
         let magic = fs::read(output).unwrap();
         let expected = if kind == "exe" {

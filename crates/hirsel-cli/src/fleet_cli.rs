@@ -103,7 +103,7 @@ pub(crate) fn controller(
     invocation: Request<FleetOption>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     if hirsel_core_driver::working_sets::serving() {
-        return Err("a resident compiler serves build and run requests only".into());
+        return Err("a resident compiler serves check, build, run and test requests only".into());
     }
     let name = invocation.command.name;
     let (mut state, mut listen, mut wait, mut json) = (None, None, None, false);

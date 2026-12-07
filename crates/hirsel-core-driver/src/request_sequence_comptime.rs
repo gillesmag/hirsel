@@ -51,6 +51,7 @@ fn constant_call_unrelated_body_is_fast_without_evaluations() {
         command
             .env("XDG_RUNTIME_DIR", &runtime)
             .env("XDG_CACHE_HOME", root.join("cache"))
+            .env("HIRSEL_NO_RESIDENT", "0")
             .env("HIRSEL_TRACE_REQUEST_PHASES", "1");
     };
     let server = start_resident(&runtime, root, shared);

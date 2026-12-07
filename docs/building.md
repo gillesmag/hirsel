@@ -395,7 +395,7 @@ package meaning.
 Additional CLI commands cover package workflows (`add`, `update`, `audit`, `lock`, `fetch`,
 `pack`, `publish`<!-- doc-ref: planned -->, `--locked`, `--offline`, `--frozen`; [Packages](spec/packages.md)), inspection and
 profiling (`inspect`, `prof`, `explain primer`; [Profiling](spec/profiling.md)), resident builds
-(`serve`, `--resident`), SDK generation and RPC calls (`sdk ts`, `sdk json`, `sdk swift`,
+(`serve`, `HIRSEL_NO_RESIDENT`), SDK generation and RPC calls (`sdk ts`, `sdk json`, `sdk swift`,
 `call`), and platform hosting (`up`, `launcher`, `deploy`, `op decide`,
 `manifest show`; [Launch](spec/launch.md), [CLI](spec/cli.md)).
 

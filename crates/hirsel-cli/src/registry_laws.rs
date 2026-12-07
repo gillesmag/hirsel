@@ -573,7 +573,7 @@ fn builds(server: &Server, dir: &Path, target: Root, child: Root, target_c: &[u8
             .env("XDG_CACHE_HOME", dir.join("cache"))
             .env("XDG_RUNTIME_DIR", runtime.path());
     };
-    let run = |args: &[&str], packages: &Path| {
+    let run_with = |args: &[&str], packages: &Path, no_resident: &str| {
         let mut args = args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         args.extend(["--package-store".into(), packages.display().to_string()]);
         if args[0] == "build" {
@@ -588,9 +588,11 @@ fn builds(server: &Server, dir: &Path, target: Root, child: Root, target_c: &[u8
         }
         let mut cmd = process::request_command_at(&std::env::current_exe().unwrap(), &args, dir);
         environment(&mut cmd);
+        cmd.env("HIRSEL_NO_RESIDENT", no_resident);
         cmd.env("HIRSEL_TRACE_REQUEST_PHASES", "1");
         process::tape_request_output(cmd)
     };
+    let run = |args: &[&str], packages: &Path| run_with(args, packages, "1");
     let first = compress(target_c, 1, false);
     let second = compress(target_c, 9, true);
     assert_ne!(first, second);
@@ -703,7 +705,11 @@ fn builds(server: &Server, dir: &Path, target: Root, child: Root, target_c: &[u8
             "oneshot-output"
         };
         for (cache, code) in [(&store, 0), (&empty, 2)] {
-            let (status, _, error) = run(&["build", "app", "--frozen", "-o", output], cache);
+            let (status, _, error) = run_with(
+                &["build", "app", "--frozen", "-o", output],
+                cache,
+                if resident { "0" } else { "1" },
+            );
             assert_eq!(status, Some(code), "{error}");
             assert_eq!(error.contains("hirsel-request-phases"), resident, "{error}");
             if code != 0 {

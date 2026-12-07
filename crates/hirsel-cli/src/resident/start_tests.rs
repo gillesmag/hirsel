@@ -125,3 +125,68 @@ fn start_kills_and_reaps_unresponsive_child_on_timeout_and_keeps_healthy_daemon(
         "disarmed healthy daemon (pid {pid2}) should still be running, got {still_alive:?}"
     );
 }
+
+#[test]
+fn mode_and_routing_follow_t4_contract() {
+    // Normal interactive host with a private runtime root auto-starts.
+    assert_eq!(
+        parse_mode(None, None, None, None, true),
+        Ok(Mode::AutoStart)
+    );
+    // Explicit opt-out disables resident completely.
+    assert_eq!(
+        parse_mode(Some(b"1"), None, None, None, true),
+        Ok(Mode::Disabled)
+    );
+    // Explicit 0 forces auto-start even under Buck2, CI, or minimal sandboxes.
+    assert_eq!(
+        parse_mode(
+            Some(b"0"),
+            Some(b"/scratch"),
+            Some(b"/cwd"),
+            Some(b"true"),
+            false
+        ),
+        Ok(Mode::AutoStart)
+    );
+    // Invalid values refuse explicitly.
+    for bogus in [&b""[..], b"true", b"false", b"yes", b"2"] {
+        assert!(parse_mode(Some(bogus), None, None, None, true).is_err());
+    }
+    // Buck2 actions, CI, and sandboxes without a private runtime root suppress auto-start.
+    assert_eq!(
+        parse_mode(None, Some(b"/buck/scratch"), None, None, true),
+        Ok(Mode::AutoConnectOnly)
+    );
+    assert_eq!(
+        parse_mode(None, None, Some(b"/test/cwd"), None, true),
+        Ok(Mode::AutoConnectOnly)
+    );
+    assert_eq!(
+        parse_mode(None, None, None, Some(b"true"), true),
+        Ok(Mode::AutoConnectOnly)
+    );
+    assert_eq!(
+        parse_mode(None, None, None, Some(b"false"), true),
+        Ok(Mode::AutoStart)
+    );
+    assert_eq!(
+        parse_mode(None, None, None, None, false),
+        Ok(Mode::AutoConnectOnly)
+    );
+
+    // Routing: check, build, run, test (including --fixture) route; --workspace and --remote do not.
+    let s = |xs: &[&str]| xs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert!(route(&s(&["check", "app"])).is_some_and(|r| r.retryable && !r.is_test));
+    assert!(route(&s(&["build", "app"])).is_some_and(|r| r.retryable && !r.is_test));
+    assert!(route(&s(&["run", "app"])).is_some_and(|r| r.retryable && !r.is_test));
+    assert!(route(&s(&["test", "app"])).is_some_and(|r| !r.retryable && r.is_test));
+    assert!(
+        route(&s(&["test", "app", "--fixture", "data=fixtures"]))
+            .is_some_and(|r| !r.retryable && r.is_test)
+    );
+    assert!(route(&s(&["check", "--workspace", "."])).is_none());
+    assert!(route(&s(&["build", "--workspace", "."])).is_none());
+    assert!(route(&s(&["test", "--workspace", "."])).is_none());
+    assert!(route(&s(&["test", "app", "--remote", "https://runner.test"])).is_none());
+}

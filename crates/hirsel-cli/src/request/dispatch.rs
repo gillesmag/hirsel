@@ -267,7 +267,9 @@ pub(super) fn run(
         Invocation::Launcher(request) => match crate::launcher::run(compiler, request)? {},
         Invocation::Serve(request) => {
             if hirsel_core_driver::working_sets::serving() {
-                return Err("a resident compiler serves build and run requests only".into());
+                return Err(
+                    "a resident compiler serves check, build, run and test requests only".into(),
+                );
             }
             let serve = crate::resident::Serve::read(request)?;
             conclude(Outcome::Exit(crate::resident::run(compiler, serve)?))
@@ -749,9 +751,6 @@ pub(in crate::request) fn run_compiler(
     let structured = matches!(invocation.command.name, "run" | "prof run")
         && invocation.options.contains(&Opt::Json);
     let streams = if structured {
-        if invocation.options.contains(&Opt::Resident) {
-            return Err("structured execution requires the caller's guest descriptors and refuses --resident".into());
-        }
         match launch::guest_streams() {
             Ok(streams) => Some(streams),
             Err(error) => {

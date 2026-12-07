@@ -89,9 +89,13 @@ fn error() -> Result[(), ()] { Error(()) }
             .env("XDG_RUNTIME_DIR", &runtime)
             .env("HIRSEL_TRACE_REQUEST_PHASES", "1");
     };
-    let run = || {
+    let run = |resident: bool| {
         let mut request = hirsel_native_fixtures::process::tape_request_command(&args, &client);
-        shared(request.env("PWD", &client));
+        shared(
+            request
+                .env("PWD", &client)
+                .env("HIRSEL_NO_RESIDENT", if resident { "0" } else { "1" }),
+        );
         let (status, stdout, stderr) =
             hirsel_native_fixtures::process::tape_request_output(request);
         let mut report = serde_json::from_str::<serde_json::Value>(&stdout)
@@ -102,7 +106,7 @@ fn error() -> Result[(), ()] { Error(()) }
         }
         (status, report, stderr)
     };
-    let one_shot = run();
+    let one_shot = run(false);
     let rows = one_shot.1["tests"].as_array().unwrap();
     let row = |name: &str| rows.iter().find(|row| row["definition"] == name).unwrap();
     assert_eq!(one_shot.0, Some(1), "{}", one_shot.2);
@@ -121,7 +125,7 @@ fn error() -> Result[(), ()] { Error(()) }
             .unwrap();
         assert_eq!(determined["source"], "cached");
     };
-    cached(&run().1);
+    cached(&run(false).1);
     assert!(
         !one_shot.2.contains("hirsel-request-phases"),
         "{}",
@@ -130,8 +134,8 @@ fn error() -> Result[(), ()] { Error(()) }
     std::fs::remove_dir_all(&store).unwrap();
 
     let server = start_resident(&runtime, &elsewhere, shared);
-    let served = run();
-    cached(&run().1);
+    let served = run(true);
+    cached(&run(true).1);
     stop_resident(&runtime, &client, server);
     assert!(
         served.2.contains("hirsel-request-phases"),
@@ -189,13 +193,14 @@ fn resident_server_answers_every_directory_and_contains_a_panic() {
             .env("XDG_CACHE_HOME", law.path("cache"))
             .env("XDG_RUNTIME_DIR", &runtime);
     };
-    let build = |side: &str, panic: bool| {
+    let build = |side: &str, panic: bool, resident: bool| {
         let directory = law.path(side);
         let _ = std::fs::remove_file(directory.join("program"));
         let mut request = hirsel_native_fixtures::process::tape_request_command(&args, &directory);
         shared(&mut request);
         request
             .env("PWD", &directory)
+            .env("HIRSEL_NO_RESIDENT", if resident { "0" } else { "1" })
             .env("HIRSEL_TRACE_REQUEST_PHASES", "1");
         if panic {
             request.env("HIRSEL_RESIDENT_LAW_PANIC", "1");
@@ -208,7 +213,7 @@ fn resident_server_answers_every_directory_and_contains_a_panic() {
         let ran = program.map(|run| (run.status.code(), run.stdout));
         ((status, stdout, ran), stderr)
     };
-    let one_shot = [build("one", false), build("two", false)];
+    let one_shot = [build("one", false, false), build("two", false, false)];
     for (side, (answer, stderr)) in ["one", "two"].iter().zip(&one_shot) {
         assert_eq!(answer.0, Some(0), "{stderr}");
         assert_eq!(
@@ -223,20 +228,20 @@ fn resident_server_answers_every_directory_and_contains_a_panic() {
     std::fs::create_dir(&elsewhere).unwrap();
     let mut server = start_resident(&runtime, &elsewhere, shared);
     for (n, side) in ["one", "two"].into_iter().enumerate() {
-        let (answer, stderr) = build(side, false);
+        let (answer, stderr) = build(side, false, true);
         assert!(
             stderr.contains("hirsel-request-phases"),
             "{side} was not served: {stderr}"
         );
         assert_eq!(answer, one_shot[n].0, "{side}: {stderr}");
     }
-    let (panicked, stderr) = build("two", true);
+    let (panicked, stderr) = build("two", true, true);
     assert_eq!(panicked.0, Some(101), "{stderr}");
     assert!(
         server.try_wait().unwrap().is_none(),
         "the panic ended the server"
     );
-    let (answer, stderr) = build("one", false);
+    let (answer, stderr) = build("one", false, true);
     assert!(
         stderr.contains("hirsel-request-phases"),
         "one was not served after the panic: {stderr}"
@@ -245,17 +250,10 @@ fn resident_server_answers_every_directory_and_contains_a_panic() {
     stop_resident(&runtime, &elsewhere, server);
 }
 
-/// Bug law (3204): one request cannot hold the resident compiler. A request
-/// that computes past its CPU budget (its client sets
-/// `HIRSEL_RESIDENT_CPU_SECONDS=10`; the law's request spins for 120 s before
-/// it builds) is stopped, and its client exits 71 naming the budget. A small
-/// build sent while it runs finishes, with the program it builds running,
-/// before the slow request is stopped: it waits at most two seconds behind
-/// that request, then compiles in its own process. The server that stopped
-/// the request keeps its socket and process and serves the next request
-/// (that answer carries the phase trace only a serving server adds). Red
-/// without a budget (the slow request builds after 120 s and exits 0, and the
-/// small one waits behind it), and where stopping a request ends the server.
+/// Bug law (3204 / T4): an explicit `HIRSEL_RESIDENT_CPU_SECONDS` cap stops a
+/// request that computes past it (exiting 71 naming the budget), recycles the
+/// server in place, and serves queued clients on the restarted server without
+/// falling back silently to one-shot.
 #[test]
 fn resident_server_stops_a_request_over_its_budget_and_serves_the_others() {
     let law = PackageLaw::new();
@@ -299,6 +297,7 @@ fn resident_server_stops_a_request_over_its_budget_and_serves_the_others() {
         shared(&mut request);
         request
             .env("PWD", law.dir.path())
+            .env("HIRSEL_NO_RESIDENT", "0")
             .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
             .envs(env.iter().copied());
         request
@@ -313,26 +312,28 @@ fn resident_server_stops_a_request_over_its_budget_and_serves_the_others() {
     std::fs::create_dir(&elsewhere).unwrap();
     let mut server = start_resident(&runtime, &elsewhere, shared);
 
-    let mut slow = request(
+    let slow = request(
         "slow",
         &[
             ("HIRSEL_RESIDENT_LAW_SPIN", "120"),
-            ("HIRSEL_RESIDENT_CPU_SECONDS", "10"),
+            ("HIRSEL_RESIDENT_CPU_SECONDS", "2"),
         ],
     )
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::piped())
     .spawn()
     .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    // Queued behind `slow`; when `slow` exceeds its explicit 2 s cap and the
+    // server recycles in place, `small` reconnects and is served by the resident.
     let (status, stdout, stderr) =
         hirsel_native_fixtures::process::tape_request_output(request("small", &[]));
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-    assert_eq!(ran("small"), (Some(0), b"small\n".to_vec()));
     assert!(
-        slow.try_wait().unwrap().is_none(),
-        "the small build waited until the slow request ended"
+        stderr.contains("hirsel-request-phases"),
+        "queued build fell back to one-shot instead of reconnecting to recycled server: {stderr}"
     );
+    assert_eq!(ran("small"), (Some(0), b"small\n".to_vec()));
 
     let slow = slow.wait_with_output().unwrap();
     let slow_stderr = String::from_utf8_lossy(&slow.stderr);
@@ -342,7 +343,7 @@ fn resident_server_stops_a_request_over_its_budget_and_serves_the_others() {
         "{slow_stderr}"
     );
     assert!(
-        slow_stderr.contains("passed its budget of 10 CPU seconds"),
+        slow_stderr.contains("passed its budget of 2 CPU seconds"),
         "{slow_stderr}"
     );
     assert!(
@@ -362,6 +363,160 @@ fn resident_server_stops_a_request_over_its_budget_and_serves_the_others() {
         "the server did not serve after it stopped a request: {stderr}"
     );
     assert_eq!(ran("after"), (Some(0), b"small\n".to_vec()));
+    stop_resident(&runtime, &elsewhere, server);
+}
+
+/// T4 concurrency law: two concurrent compile requests (the first taking longer
+/// than the old 2 s patience limit) both complete through the resident compiler
+/// in FIFO order on the same server PID without falling back to one-shot.
+#[test]
+fn two_concurrent_compile_requests_both_complete_through_the_resident() {
+    let law = PackageLaw::new();
+    law.manifest("app", "local/app", "1.0.0", "sources: [(\"main.hirsel\", \"main\")], dependencies: [], program: Some(Program(grants: Some([Stdout]))),");
+    law.write(
+        "app/main.hirsel",
+        "pub fn main(out: Stdout) -> Result[(), Exit] waits {\n    result.unwrap(stdout.write(out, \"ok\\n\"))\n    Ok(())\n}\n",
+    );
+    let options = native_options(
+        hirsel_compiler_id::IDENTITY,
+        Backend::Cranelift,
+        law.dir.path(),
+    );
+    let Link::Driver(cc) = options.link else {
+        unreachable!()
+    };
+    let path = |path: PathBuf| path.canonicalize().unwrap().to_str().unwrap().to_owned();
+    let runtime = law.path("runtime");
+    let shared = |command: &mut std::process::Command| {
+        command
+            .env("XDG_CACHE_HOME", law.path("cache"))
+            .env("XDG_RUNTIME_DIR", &runtime);
+    };
+    let make_cmd = |output: &str, delay_ms: Option<&str>| {
+        let args: Vec<String> = vec![
+            "build".into(),
+            "app".into(),
+            "--output".into(),
+            output.into(),
+            "--libraries".into(),
+            law.libraries.to_str().unwrap().into(),
+            "--runtime".into(),
+            path(options.runtime.clone()),
+            "--cc".into(),
+            path(cc.clone()),
+        ];
+        let mut request =
+            hirsel_native_fixtures::process::tape_request_command(&args, law.dir.path());
+        shared(&mut request);
+        request
+            .env("PWD", law.dir.path())
+            .env("HIRSEL_NO_RESIDENT", "0")
+            .env("HIRSEL_TRACE_REQUEST_PHASES", "1");
+        if let Some(ms) = delay_ms {
+            request.env("HIRSEL_RESIDENT_LAW_DELAY_MS", ms);
+        }
+        request
+    };
+    let elsewhere = law.path("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let server = start_resident(&runtime, &elsewhere, shared);
+
+    let first_cmd = make_cmd("first", Some("2500"));
+    let second_cmd = make_cmd("second", None);
+    let first =
+        std::thread::spawn(move || hirsel_native_fixtures::process::tape_request_output(first_cmd));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let second = hirsel_native_fixtures::process::tape_request_output(second_cmd);
+    let first = first.join().unwrap();
+    stop_resident(&runtime, &elsewhere, server);
+
+    let trace_pid = |stderr: &str| -> u64 {
+        let line = stderr
+            .lines()
+            .find_map(|l| l.strip_prefix("hirsel-request-phases "))
+            .unwrap_or_else(|| panic!("request was not served by resident: {stderr}"));
+        let value: serde_json::Value = serde_json::from_str(line).unwrap();
+        value["pid"].as_u64().unwrap()
+    };
+    assert_eq!(first.0, Some(0), "{}\n{}", first.1, first.2);
+    assert_eq!(second.0, Some(0), "{}\n{}", second.1, second.2);
+    assert_eq!(
+        trace_pid(&first.2),
+        trace_pid(&second.2),
+        "both concurrent requests must be served by the same resident server"
+    );
+    for out in ["first", "second"] {
+        let ran = std::process::Command::new(law.path(out)).output().unwrap();
+        assert_eq!((ran.status.code(), ran.stdout), (Some(0), b"ok\n".to_vec()));
+    }
+}
+
+/// T4 opt-out & check-routing law: `HIRSEL_NO_RESIDENT=1` spawns no daemon and
+/// runs in-process even when a server is absent or running; invalid values fail
+/// with status 2; `hirsel check` routes through the resident when enabled.
+#[test]
+fn resident_opt_out_spawns_no_daemon_and_check_routes_through_resident() {
+    let law = PackageLaw::new();
+    law.manifest(
+        "app",
+        "local/app",
+        "1.0.0",
+        "sources: [(\"main.hirsel\", \"main\")], dependencies: [],",
+    );
+    law.write("app/main.hirsel", "pub fn answer() -> u64 { 42u64 }\n");
+    let runtime = law.path("runtime");
+    let shared = |command: &mut std::process::Command| {
+        command
+            .env("XDG_CACHE_HOME", law.path("cache"))
+            .env("XDG_RUNTIME_DIR", &runtime);
+    };
+    let check_cmd = |no_resident: &str| {
+        let args: Vec<String> = vec![
+            "check".into(),
+            "app".into(),
+            "--libraries".into(),
+            law.libraries.to_str().unwrap().into(),
+        ];
+        let mut request =
+            hirsel_native_fixtures::process::tape_request_command(&args, law.dir.path());
+        shared(&mut request);
+        request
+            .env("PWD", law.dir.path())
+            .env("HIRSEL_NO_RESIDENT", no_resident)
+            .env("HIRSEL_TRACE_REQUEST_PHASES", "1");
+        hirsel_native_fixtures::process::tape_request_output(request)
+    };
+
+    // Opt-out runs in-process and leaves no runtime socket or lock behind.
+    let (status, stdout, stderr) = check_cmd("1");
+    assert_eq!(status, Some(0), "{stdout}\n{stderr}");
+    assert!(!stderr.contains("hirsel-request-phases"), "{stderr}");
+    assert!(
+        !runtime.join("hirsel").exists(),
+        "HIRSEL_NO_RESIDENT=1 must not create a resident runtime directory or spawn a daemon"
+    );
+
+    // Invalid value refuses with exit status 2.
+    let (status, _stdout, stderr) = check_cmd("bogus");
+    assert_eq!(status, Some(2), "{stderr}");
+    assert!(stderr.contains("HIRSEL_NO_RESIDENT"), "{stderr}");
+
+    // With a resident running, `check` routes through it when enabled and bypasses it under opt-out.
+    let elsewhere = law.path("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let server = start_resident(&runtime, &elsewhere, shared);
+    let (status, stdout, stderr) = check_cmd("0");
+    assert_eq!(status, Some(0), "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains("hirsel-request-phases"),
+        "hirsel check must route through the resident compiler: {stderr}"
+    );
+    let (status, stdout, stderr) = check_cmd("1");
+    assert_eq!(status, Some(0), "{stdout}\n{stderr}");
+    assert!(
+        !stderr.contains("hirsel-request-phases"),
+        "HIRSEL_NO_RESIDENT=1 must bypass an existing resident compiler: {stderr}"
+    );
     stop_resident(&runtime, &elsewhere, server);
 }
 
@@ -422,7 +577,7 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {{
     };
     let directory = law.dir.path();
     let output = law.path("program");
-    let build = |runtime: &Path, store: &str| {
+    let build = |runtime: &Path, store: &str, resident: bool| {
         let _ = std::fs::remove_file(&output);
         let mut args = args.clone();
         args.extend(["--store".into(), law.path(store).to_str().unwrap().into()]);
@@ -431,6 +586,7 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {{
         request
             .env("XDG_RUNTIME_DIR", runtime)
             .env("PWD", directory)
+            .env("HIRSEL_NO_RESIDENT", if resident { "0" } else { "1" })
             .env("HIRSEL_TRACE_REQUEST_PHASES", "1");
         let (status, stdout, stderr) =
             hirsel_native_fixtures::process::tape_request_output(request);
@@ -462,7 +618,7 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {{
         ("ten", "yellow", "patch", None),
     ] {
         source(left, right);
-        let (report, work, image, ran, stderr) = build(&runtime, "resident-store");
+        let (report, work, image, ran, stderr) = build(&runtime, "resident-store", true);
         let edit = format!("{left}/{right}");
         assert!(stderr.contains("hirsel-request-phases"), "{edit}: {stderr}");
         assert_eq!(work["link_route"], route, "{edit}: {stderr}");
@@ -474,7 +630,7 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {{
         );
         let expected = format!("{left}\n{right}\n").into_bytes();
         assert_eq!(ran, expected, "{edit}");
-        let (_, clean_work, clean, ran, stderr) = build(&one_shot_runtime, "one-shot-store");
+        let (_, clean_work, clean, ran, stderr) = build(&one_shot_runtime, "one-shot-store", false);
         assert!(
             !stderr.contains("hirsel-request-phases"),
             "{edit}: {stderr}"
@@ -568,6 +724,7 @@ fn resident_server_peak_over_distinct_packages_is_the_largest_alone() {
         }
         request
             .env("PWD", &directory)
+            .env("HIRSEL_NO_RESIDENT", if served { "0" } else { "1" })
             .env("HIRSEL_TRACE_REQUEST_PHASES", "1");
         let (status, stdout, stderr) =
             hirsel_native_fixtures::process::tape_request_output(request);

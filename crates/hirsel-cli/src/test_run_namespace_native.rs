@@ -102,6 +102,7 @@ fn package_l42_frozen_makes_no_connection() {
         command
             .env("XDG_CACHE_HOME", law.path(&format!("cache-{name}")))
             .env("XDG_CONFIG_HOME", law.path(config))
+            .env("HIRSEL_NO_RESIDENT", if resident { "0" } else { "1" })
             .env("HIRSEL_TRACE_REQUEST_PHASES", "1")
             // A numeric proxy makes the attempt observable without working DNS.
             .env_remove("https_proxy")

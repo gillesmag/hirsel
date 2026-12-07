@@ -427,15 +427,11 @@ fn command_schemas_keep_documented_flag_ownership_and_defaults() {
         );
     }
 
-    let Action::Invoke(Invocation::Compiler(build)) =
-        parse(&["build", "--resident", "example"]).unwrap()
-    else {
-        panic!("expected the build request");
-    };
-    assert_eq!(build.options, [CompilerOption::Resident]);
-    assert_eq!(build.positional.as_deref(), Some("example"));
-
     for (args, expected) in [
+        (
+            &["build", "--resident", "example"][..],
+            "unknown option `--resident` for build; use help build",
+        ),
         (
             &["build", "--stop"][..],
             "unknown option `--stop` for build; use help build",

@@ -80,6 +80,19 @@ fn check_runtime_directory(path: &Path, uid: libc::uid_t) -> io::Result<()> {
     ))
 }
 
+/// True when a private per-user runtime root is available (`XDG_RUNTIME_DIR`
+/// or the host OS's private per-user runtime directory), without falling back
+/// to `/tmp`.
+pub fn has_private_runtime_directory() -> bool {
+    // SAFETY: geteuid does not borrow any memory and cannot fail.
+    let uid = unsafe { libc::geteuid() };
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .is_some()
+        || runtime_root(uid).is_some_and(|path| check_runtime_directory(&path, uid).is_ok())
+}
+
 /// Resolve and create a private runtime directory for a Hirsel service.
 /// A relative override is ignored so the result never depends on the cwd.
 pub fn runtime_directory(name: &str) -> io::Result<PathBuf> {

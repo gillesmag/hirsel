@@ -156,7 +156,7 @@ commands! {
     "test", "test [package-dir | --workspace [DIR]] [options]", "Run each discovered @test in an independent process. When hirsel.hcfg declares tests, set limit, dirs and grants there.";
         [Test] Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Offline, Frozen, Replay, Tape, ExpectVerdict, Laws, TestDebug, HELP,
-            Resident, Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, Entry as Repeatable, TestJobs,
+            Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, Entry as Repeatable, TestJobs,
             LinkOnly, TestTimeout, Rerun, TestFailed, TestRemote as Once, TestFixture as Repeatable, FailFast, FailEach, ListTests, TestCache, NoCacheWrite, TestOutputs, ExplainTests, TestSince, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,
             DebugLines, TestBackend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Output,
             Libraries, Store, Inputs, Metrics, Image, Coverage, CoverageOut, CoverageBase, CoverageTargets,
@@ -165,7 +165,7 @@ commands! {
     #[first_day]
     "run", "run [package-dir] [options] [-- arguments...]", "Build and run a native executable.";
         [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable, SettingsFile as Once,
-            PackageStore, Locked, Offline, Frozen, Record, HELP, Resident, Json, SourceCore, SourceStd, CoreProduct,
+            PackageStore, Locked, Offline, Frozen, Record, HELP, Json, SourceCore, SourceStd, CoreProduct,
             Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator,
             Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
         exits Finite [] forwards;
@@ -346,7 +346,7 @@ commands! {
     "build", "build [package-dir | --workspace [DIR] | --recipe HASH] [options]", "Build native or freestanding Wasm output, or publish a release recipe.";
         [Build] Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Offline, Frozen, Recipe, CodeStore, ReleaseManifest,
-            HELP, Resident, Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
+            HELP, Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Output, Entry, Libraries,
             Store, Inputs, Metrics, ProfileFront, Image, Emit, ComputeState;
     "manifest", "manifest <show>", "Read a release manifest.";
@@ -500,7 +500,7 @@ commands! {
         Compiler(CompilerOption), One: Setting as Repeatable,
             HELP, Json, FleetScript, FleetHosts, FleetRounds, FleetPlaces, FleetPartitions, FleetPlacement,
             Release, Backend, Runtime, Libraries, Store, REFUSE_SEED;
-    "serve", "serve [--settings FILE] [--set KEY=VALUE] [--stop]", "Serve this toolchain's build, run and test requests from every directory.";
+    "serve", "serve [--settings FILE] [--set KEY=VALUE] [--stop]", "Serve this toolchain's check, build, run and test requests from every directory.";
         Serve(ServeOption), One: HELP, Setting as Repeatable, SettingsFile as Once, Stop;
     "prof", "prof <command>", "Capture or inspect a CPU profile or symbolize a panic.";
         Simple(NoOption), Namespace: HELP;
@@ -510,7 +510,7 @@ commands! {
         Lean(LeanOption), Tail: HELP, Output as Once, Store as Once, Inputs as Once;
     "prof run", "prof run [package-dir] [build-opts] [--tasks] [--mem[=sampled]] [--out FILE.hprof] [--set KEY=VALUE] [--pmu LIST] [--kernel] [-- args...]", "Build and sample a native executable from exec until exit.";
         [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable,
-            PackageStore, Locked, Offline, Frozen, Record, HELP, Resident, ProfTasks, ProfMem, ProfOut,
+            PackageStore, Locked, Offline, Frozen, Record, HELP, ProfTasks, ProfMem, ProfOut,
             ProfPmu, ProfKernel, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Entry,
             Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;

@@ -53,18 +53,19 @@ fn reads_env(e: Env, out: Stdout) -> Result[(), ()] waits {
         cc.canonicalize().unwrap().to_str().unwrap().into(),
         "--json".into(),
     ];
-    let request = || {
+    let request = |no_resident: &str| {
         let mut request =
             hirsel_native_fixtures::process::tape_request_command(&args, law.dir.path());
         request
             .env("XDG_CACHE_HOME", law.path("cache"))
             .env("XDG_RUNTIME_DIR", law.path("runtime"))
+            .env("HIRSEL_NO_RESIDENT", no_resident)
             .env("APPENV_TEST_FIXTURE", "visible");
         request
     };
     let run = || {
         let stdout = PackageLaw::pass(hirsel_native_fixtures::process::tape_request_output(
-            request(),
+            request("1"),
         ));
         let result = serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].take();
         assert_eq!(result["tests"][0]["source"], "executed");
@@ -94,7 +95,8 @@ fn reads_env(e: Env, out: Stdout) -> Result[(), ()] waits {
         let request = crate::resident::read_test_request(&mut client);
         assert_eq!(request["args"][0], "test");
     });
-    let (status, stdout, stderr) = hirsel_native_fixtures::process::tape_request_output(request());
+    let (status, stdout, stderr) =
+        hirsel_native_fixtures::process::tape_request_output(request("0"));
     assert_eq!(status, Some(2), "{stdout}\n{stderr}");
     assert!(stdout.is_empty(), "{stdout}");
     assert!(

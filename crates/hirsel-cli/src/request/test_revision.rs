@@ -69,7 +69,7 @@ fn revision(
     inputs.request.options.retain(|opt| {
         !matches!(
             opt,
-            Opt::TestSince(_) | Opt::Resident | Opt::Store(_) | Opt::Output(_) | Opt::Metrics(_)
+            Opt::TestSince(_) | Opt::Store(_) | Opt::Output(_) | Opt::Metrics(_)
         )
     });
     let _captured = captured(base, &mut inputs.request)?;

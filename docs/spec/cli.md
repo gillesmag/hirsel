@@ -932,7 +932,7 @@ and standard error follow the workspace rules above.
 Workspace JSON is available for tests. It cannot be combined with
 `--explain` or `--link-only`. `--workspace` refuses
 `-o`, `--entry`, `--recipe`, `--inputs`, `--against`, `--emit`,
-`--resident`, `--metrics`, `--manifest`,
+`--metrics`, `--manifest`,
 `--logical-charge-report` and `--coverage-out`, which
 name one package or one output.
 
@@ -1290,7 +1290,7 @@ in any other request.
 ## Resident compiler
 
 `hirsel serve` keeps one compiler process per user and toolchain. That
-process answers `build`, `run` and `test` requests from every directory and
+process answers `check`, `build`, `run` and `test` requests from every directory and
 store, and keeps in memory the state those requests derive from unchanged
 inputs, shared between working copies of the same sources. A toolchain is
 named by the linker identity and physical path of its compiler executable.
@@ -1301,14 +1301,26 @@ the host's private per-user runtime directory when available. Linux uses
 `/run/user/<uid>` and macOS uses the system's per-user temporary directory.
 If neither root is available, it uses `/tmp/hirsel-<uid>`.
 
-`hirsel build`, `hirsel run` and `hirsel test` send their request to their
-toolchain's resident compiler when one is running, and otherwise compile in
-their own process. `--resident` also starts a resident compiler when none
-runs. A resident compiler runs the request on the same path a one-shot
-compiler takes, with the client's arguments, working directory, environment,
-umask and standard streams, and then restores its own. Its output is
-byte-identical to a one-shot build. A `run` request's program runs in the
-client process, under the client's terminal and signals.
+`hirsel check`, `hirsel build`, `hirsel run` and `hirsel test` send their
+request to their toolchain's resident compiler by default, starting one when
+none runs. `--workspace` runs its members in its own workspace session,
+`test --remote` dispatches to a remote runner without local compilation, and
+structured `run --json` runs in the client process for its guest descriptors;
+`test --fixture` routes through the resident as an ordinary `test` session.
+Routing `check` through the resident does not change the received-image rule:
+`check` reads no received package images. A resident compiler runs the request
+on the same path a one-shot compiler takes, with the client's arguments,
+working directory, environment, umask and standard streams, and then restores
+its own. Its output is byte-identical to a one-shot build. A `run` request's
+program runs in the client process, under the client's terminal and signals.
+
+Set `HIRSEL_NO_RESIDENT=1` to compile in-process without contacting or
+starting a resident compiler, or `HIRSEL_NO_RESIDENT=0` to require the
+resident compiler (starting one if needed) even in detected automation or
+sandbox environments; any other value fails the request with status 2. When
+`HIRSEL_NO_RESIDENT` is unset, Buck2 actions (`BUCK_SCRATCH_PATH` or
+`HIRSEL_TEST_CWD`), CI environments (`CI`) and ephemeral sandboxes without a
+private per-user runtime root do not auto-start a daemon.
 
 A `test` request is a session on its connection. The compiler checks and plans the
 request under [PROG-4](programs.md#prog-4-tests), reads recorded passes, and hands
@@ -1318,11 +1330,14 @@ The compiler publishes complete passes under the execution lock, reports rows in
 ends. A one-shot `test` uses the same planner and runner. Closing the connection drops
 the session.
 
-If the connection ends before the compiler answers, `--resident`
-reconnects to a resident compiler, starting one if needed, and retries
-compilation once. A `test` request or a request that can publish to a
-durable code store or invoke a custom linker reports the lost answer. The
-client starts a `run` program after receiving the complete launch answer.
+If the connection ends before the compiler answers, or if the server restarts
+in place or exits because its executable was replaced on disk, a retryable
+routed request (`check`, `build`, or `run` without `--code-store`, `--cc`, or
+`--grant Foreign=...`) reconnects to the resident compiler, starting one if
+needed, and retries compilation once without falling back to one-shot. A `test`
+request or a request that can publish to a durable code store or invoke a
+custom linker reports the lost answer. The client starts a `run` program after
+receiving the complete launch answer.
 
 A compiler reads a few variables once, when it starts:
 `HIRSEL_MEMORY_LIMIT`, `HIRSEL_GUARD_ORACLE`, `HIRSEL_LLVM_NO_FACTS` and
@@ -1367,24 +1382,29 @@ without a request. It exits after [`host.compiler.resident.idle_exit`](../launch
 without a request once all launched clients disconnect. `hirsel serve --stop`
 stops the toolchain's server.
 
-No request holds the server. The server serves one request at a time, and
-a client that has waited two seconds behind a running request is refused
-and compiles in its own process, so a long request never queues a short
-one longer than that; `hirsel serve --stop` is answered at once and stops
-the server once the running request ends. Each request has a CPU budget:
-the process CPU time the server spends on it, every thread's, 300 seconds
-unless the client sets `HIRSEL_RESIDENT_CPU_SECONDS` to another positive
-whole number of seconds (any other value fails the request with status 2).
-Time a request spends waiting, on its client, a test launch or a linker,
-does not count. A request that passes its budget before it is answered is
-stopped: its client reports the budget on its standard error and exits
-with status 71, the memory limit's status, and is not retried. The server
-then refuses the clients it holds, which compile in their own processes,
-and restarts in place: it executes its own compiler again in the same
-process, which keeps its socket, its lock and its launched clients and
-drops every remembered derivation, as after a panic. Clients still waiting
-to be accepted are served by the restarted server. A one-shot compile has
-no CPU budget: it runs in the client's own process, under its terminal.
+The server serves one request at a time and queues concurrent clients in
+arrival order until the running request ends; queued clients are not refused
+for waiting and do not fall back silently to one-shot. Clients that disconnect
+while waiting are dropped from the queue. `hirsel serve --stop` is answered at
+once and stops the server once the running request ends.
+
+Neither a one-shot compile nor a resident compile imposes a default CPU-time
+kill, so long `test` and `build --release` runs complete identically under
+`HIRSEL_MEMORY_LIMIT` and `--test-timeout`. A client may set
+`HIRSEL_RESIDENT_CPU_SECONDS` to a positive whole number of seconds to bound
+one request's process CPU time, every thread's (any other value fails the
+request with status 2). Time a request spends waiting, on its client, a test
+launch or a linker, does not count. A request that passes its explicit budget
+before it is answered is stopped: its client reports the budget on its standard
+error and exits with status 71, the memory limit's status, and is not retried.
+The server also drops a newly accepted connection that sends no request within
+one second, drops a `test` session if its client disconnects, and recycles in
+place if a non-test client disconnects before its request is answered. When
+recycling in place, the server notifies queued clients to reconnect and
+executes its own compiler again in the same process, keeping its socket, its
+lock and its launched clients and dropping every remembered derivation, as
+after a panic. Clients waiting to reconnect or be accepted are served by the
+restarted server.
 
 A resident compiler takes each request's transport permission from that request
 ([packages §8](packages.md#8-hirsellock)). While it serves an `--offline` or `--frozen` request it makes no

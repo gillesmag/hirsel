@@ -223,7 +223,11 @@ fn terminal_diagnostics_resolve_the_served_request_file() {
     let run = |args: &[&str], setting, resident: bool| {
         let mut request = command(args, setting);
         if resident {
-            request.env("HIRSEL_TRACE_REQUEST_PHASES", "1");
+            request
+                .env("HIRSEL_NO_RESIDENT", "0")
+                .env("HIRSEL_TRACE_REQUEST_PHASES", "1");
+        } else {
+            request.env("HIRSEL_NO_RESIDENT", "1");
         }
         let output = request.output().unwrap();
         let text = stderr(&output);
@@ -236,11 +240,17 @@ fn terminal_diagnostics_resolve_the_served_request_file() {
         assert_site(action, &run(&args, None, false), relative);
         assert_site(action, &run(&args, Some("absolute"), false), &source);
     }
-    let resident = ["build", "app", "--resident"];
-    let default = run(&resident, None, true);
-    let absolute = run(&resident, Some("absolute"), true);
-    let next_default = run(&resident, None, true);
-    let stop = command(&["serve", "--stop"], None).output().unwrap();
+    assert!(
+        !root.join("run/hirsel").exists(),
+        "HIRSEL_NO_RESIDENT=1 must not spawn a resident daemon"
+    );
+    let default = run(&["check", "app"], None, true);
+    let absolute = run(&["build", "app"], Some("absolute"), true);
+    let next_default = run(&["build", "app"], None, true);
+    let stop = command(&["serve", "--stop"], None)
+        .env("HIRSEL_NO_RESIDENT", "0")
+        .output()
+        .unwrap();
     assert!(stop.status.success(), "{}", stderr(&stop));
     let traces: Vec<Value> = [&default, &absolute, &next_default]
         .into_iter()

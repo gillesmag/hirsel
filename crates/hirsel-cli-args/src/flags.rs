@@ -131,7 +131,6 @@ flags! {
     LinkKit ["--link-kit"] "DIRECTORY" => "Install the pinned link kit alongside the host runtime.";
     ConsumerLlvm ["--consumer-llvm"] "FILE" => "Key a distribution release-std prebuild for the pinned LLVM engine the installation uses.";
     Workspace ["--workspace"] => "Run the request across the members of package-dir. With test, --json reports member verdicts and --list reports selected instances.";
-    Resident ["--resident"] => "Serve the request from this toolchain's resident compiler, starting one if none runs.";
     Stop ["--stop"] => "Stop this toolchain's resident compiler.";
     ProfTasks ["--tasks"] => "Capture runtime task, wake, host-stack and I/O observations.";
     ProfMem ["--mem"] "[exact|sampled]" => "Capture memory; replay also captures budgets. A bare --mem selects sampled mode, the only live mode.";

@@ -88,7 +88,7 @@ fn run(
     if !member_options(&invocation) {
         return Err(
             "--workspace runs every member and refuses -o, --entry, --recipe, --inputs, --against, \
-                    --emit, --resident, --metrics, --manifest, \
+                    --emit, --metrics, --manifest, \
                     --logical-charge-report and --coverage-out."
                 .into(),
         );
@@ -141,7 +141,6 @@ fn member_options(invocation: &Request<Opt>) -> bool {
                 | Opt::Inputs(_)
                 | Opt::CheckAgainst(_)
                 | Opt::Emit(_)
-                | Opt::Resident
                 | Opt::Metrics(_)
                 | Opt::ReleaseManifest(_)
                 | Opt::LogicalChargeReport(_)
