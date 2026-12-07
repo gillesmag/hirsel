@@ -995,8 +995,8 @@ fn placed(
         place_horizon_time_ask(mut h, c, name, ask, mut out)
         return
     }
-    if let PlaceChild(place_key, child_reply) = reply {
-        place_child_answered(mut h, c, place_key, clone(child_reply), now, mut out)
+    if let PlaceChild(place_key, ask, child_reply) = reply {
+        place_child_answered(mut h, c, place_key, ask, clone(child_reply), now, mut out)
         return
     }
     if let Some(fence) = g.capture_gen {
@@ -1341,7 +1341,7 @@ fn cut_or_run_placed(
                         if let Ready(_) = run.phase {
                             ()
                         } else {
-                            dispatch_hub_sought_lookups(mut h, name, c, mut out)
+                            dispatch_hub_sought_lookups(mut h, name, c, now, mut out)
                             capture_ready(mut h, name, gen, now, mut out)
                             record_event(
                                 mut h,

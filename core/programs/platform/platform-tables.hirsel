@@ -370,6 +370,7 @@ fn open_reserved(
         bucket_log: bucket_log("hirsel platform"),
         catalog_instance: list.new(),
         sought_lookups: map.new(),
+        lookup_asks: 0u64,
     )
     let (take node, take seed, take instance) = decided(mut h, take made)?
     h.node = take node

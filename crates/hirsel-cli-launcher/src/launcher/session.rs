@@ -118,8 +118,9 @@ pub enum HostCommand {
     Rows(Vec<u8>),
     /// Keep the serving head up for this deploy attempt (RUNNER-SPEC §14.4 "The deploy hold").
     Hold(Vec<u8>),
-    /// Look up a class child by PlaceKey and the asking Catalog's 16-byte instance.
-    Child(String, Vec<u8>),
+    /// Look up a class child by PlaceKey, the attempt number its answer echoes, and the
+    /// asking Catalog's 16-byte instance.
+    Child(String, u64, Vec<u8>),
     /// Answer to `HostReply::HorizonTimeAsk` with the same ask number (9431 §4.2).
     HorizonTime(u64, HorizonTimeAnswer),
     SettleForFork(u64, u64, [u8; 16]),
@@ -222,8 +223,8 @@ pub enum HostReply {
     /// Unasked: the codec of the serving Store's `List[store.Owed]`, sent on each change;
     /// the launcher keeps the last one and replays it after an inventory (RUNNER-SPEC §12.5).
     Owed(Vec<u8>),
-    /// The Hub's answer to `Child` for this PlaceKey.
-    Child(String, ChildAnswer),
+    /// The Hub's answer to `Child` for this PlaceKey and attempt number.
+    Child(String, u64, ChildAnswer),
     /// Why a Place stayed awake when its idle deadline expired (RUNNER-SPEC §14.4).
     Awake(AwakeWhy),
     /// Ask the host for a fresh Fleet HorizonTime proof for this Place's scope (9431 §4.2).

@@ -131,20 +131,12 @@ fn seek_via_hub(
 ) -> Option[launcher.Finding] waits {
     let from = list.len(r.asked)
     let first = sought_as(mut r, place)
-    let mut lookup: Option[Bytes] = None
-    for i in from .. list.len(r.asked) {
-        if let Command(c, HostChild(k, inst)) = r.asked[i] {
-            if launcher.same_child(c, hub) && k == place {
-                lookup = Some(clone(inst))
-            }
-        }
-    }
-    let Some(inst) = take lookup else {
+    let Some((ask, inst)) = asked_lookup(r, from, hub, place) else {
         return first
     }
     let child_reply = result.unwrap(runner.place_registry_host_child(mut hub_db, place, inst))
     let reply_from = list.len(r.asked)
-    feed(mut r, [Placed(clone(hub), PlaceChild(string.from(place), take child_reply))])
+    feed(mut r, [Placed(clone(hub), PlaceChild(string.from(place), ask, take child_reply))])
     let mut found: Option[launcher.Finding] = first
     for i in reply_from .. list.len(r.asked) {
         if let PlaceFound(k, f) = r.asked[i] {
@@ -1465,22 +1457,14 @@ fn class_key_routes_stay_the_childs(c: Clock, rnd: Random) -> Result[(), ()] wai
     )
     let from = list.len(r.asked)
     expect(found_waking(sought_as(mut r, PLACE_R1)), "#3: the arrival started no lookup")
-    let mut lookup: Option[Bytes] = None
-    for i in from .. list.len(r.asked) {
-        if let Command(to, HostChild(k, inst)) = r.asked[i] {
-            if launcher.same_child(to, hub) && k == PLACE_R1 {
-                lookup = Some(clone(inst))
-            }
-        }
-    }
-    let Some(inst) = take lookup else {
+    let Some((ask, inst)) = asked_lookup(r, from, hub, PLACE_R1) else {
         fail("#3: the arrival asked the Hub nothing")
     }
     add(mut r, "plain", "ci")
     plant_group_row(mut r, "plain", PLACE_R1)
     let child_reply = result.unwrap(runner.place_registry_host_child(mut hub_db, PLACE_R1, inst))
     let reply_from = list.len(r.asked)
-    feed(mut r, [Placed(clone(hub), PlaceChild(PLACE_R1, take child_reply))])
+    feed(mut r, [Placed(clone(hub), PlaceChild(PLACE_R1, ask, take child_reply))])
     expect(
         list.len(gens(r, PLACE_R1)) == 0u64 && !asked_route(r, reply_from, PLACE_R1, false),
         "#3: the fill reused another group's row under the PlaceKey",

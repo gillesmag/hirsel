@@ -759,9 +759,17 @@ fn sought_class_key(
         Ok(_) => return Unregistered,
         Error(_) => return Unwakeable,
     }
-    if map.contains(h.sought_lookups, key) {
+    let in_flight = match map.get(h.sought_lookups, key) {
+        Some(SoughtLookup(asked: Some(a), ..)) => a.expires_ns > now.mono_ns,
+        Some(_) => true,
+        None => false,
+    }
+    if in_flight {
         return Waking
     }
+    // An attempt left unanswered past its time is abandoned: this arrival asks again, and a
+    // late reply to the abandoned attempt answers nothing.
+    let _ = map.remove(mut h.sought_lookups, key)
     let hub_vol = vol_read(h, class.hub)
     let hub_ready: Option[u64] = match view hub_vol.run {
         Some(Run(gen, phase: Ready(_), ..)) => Some(gen),
@@ -769,14 +777,11 @@ fn sought_class_key(
     }
     if let Some(gen) = hub_ready {
         let hub_child = child_of(class.hub, hub_row.incarnation, gen)
+        let attempt = ask_hub_lookup(mut h, key, hub_child, now.mono_ns, mut out)
         map.insert(
             mut h.sought_lookups,
             string.from(key),
-            SoughtLookup(class: clone(class), asked: Some(clone(hub_child))),
-        )
-        list.push(
-            mut out,
-            Command(take hub_child, HostChild(string.from(key), clone(h.catalog_instance))),
+            SoughtLookup(class: clone(class), asked: Some(take attempt)),
         )
         return Waking
     }
@@ -800,11 +805,73 @@ fn sought_class_key(
     }
 }
 
+// How long a `HostChild` attempt waits for its `PlaceChild`. One Hub Store transaction
+// answers it, so a reply missing this long was lost, and the attempt is abandoned.
+const LOOKUP_ANSWER_NS: u64 = 10000000000u64
+
+// Sends `HostChild` for `key` to the serving Hub child `c` as a fresh attempt.
+fn ask_hub_lookup(
+    mut h: Host,
+    key: String,
+    c: launcher.Child,
+    now_ns: u64,
+    mut out: List[launcher.Request],
+) -> LookupAsk {
+    h.lookup_asks += 1u64
+    list.push(
+        mut out,
+        Command(clone(c), HostChild(string.from(key), h.lookup_asks, clone(h.catalog_instance))),
+    )
+    LookupAsk(child: clone(c), ask: h.lookup_asks, expires_ns: now_ns + LOOKUP_ANSWER_NS)
+}
+
+// The earliest time an in-flight `HostChild` attempt is abandoned.
+fn lookup_timer(h: Host, mono: Option[u64]) -> Option[u64] {
+    let mut at = mono
+    for (_, lookup) in h.sought_lookups {
+        if let Some(a) = lookup.asked {
+            at = Some(
+                match at {
+                    Some(t) => order.min(t, a.expires_ns),
+                    None => a.expires_ns,
+                },
+            )
+        }
+    }
+    at
+}
+
+// Abandons the `HostChild` attempts left unanswered past their time and releases their
+// arrivals with the retryable `Unwakeable`; the next arrival asks again.
+fn expire_lookups(mut h: Host, now_ns: u64, mut out: List[launcher.Request]) {
+    let mut expired: List[String] = list.new()
+    for (k, lookup) in h.sought_lookups {
+        if let Some(a) = lookup.asked {
+            if a.expires_ns <= now_ns {
+                list.push(mut expired, string.from(k))
+            }
+        }
+    }
+    for k in expired {
+        let _ = map.remove(mut h.sought_lookups, k)
+        list.push(mut out, PlaceFound(string.from(k), Unwakeable))
+    }
+}
+
+// Ends the lookup of `place` once its child is retired: a reply still in flight answers
+// nothing, and the waiting arrivals learn the key is unregistered.
+fn retire_lookup(mut h: Host, place: String, mut out: List[launcher.Request]) {
+    if let Some(_) = map.remove(mut h.sought_lookups, place) {
+        list.push(mut out, PlaceFound(string.from(place), Unregistered))
+    }
+}
+
 // Dispatches queued `sought_lookups` once their Hub's serving generation reaches Ready.
 fn dispatch_hub_sought_lookups(
     mut h: Host,
     hub: String,
     c: launcher.Child,
+    now: Now,
     mut out: List[launcher.Request],
 ) {
     let mut keys: List[String] = list.new()
@@ -816,12 +883,8 @@ fn dispatch_hub_sought_lookups(
     for k in keys {
         if let Some(take existing) = map.remove(mut h.sought_lookups, k) {
             let mut next = take existing
-            next.asked = Some(clone(c))
+            next.asked = Some(ask_hub_lookup(mut h, k, c, now.mono_ns, mut out))
             map.insert(mut h.sought_lookups, string.from(k), take next)
-            list.push(
-                mut out,
-                Command(clone(c), HostChild(string.from(k), clone(h.catalog_instance))),
-            )
         }
     }
 }
@@ -834,7 +897,7 @@ fn hub_lookups_ended(mut h: Host, hub: String, c: launcher.Child, mut out: List[
             continue
         }
         let matches = match view lookup.asked {
-            Some(asked_child) => launcher.same_child(asked_child, c),
+            Some(a) => launcher.same_child(a.child, c),
             None => option.is_none(run_gen(h, hub)) && option.is_none(queued_at(h, hub)),
         }
         if matches {
@@ -985,15 +1048,21 @@ fn place_child_answered(
     mut h: Host,
     c: launcher.Child,
     place_key: String,
+    ask: u64,
     take child_reply: runner.ChildAnswer,
     now: Now,
     mut out: List[launcher.Request],
 ) waits {
-    let Some(take lookup) = map.remove(mut h.sought_lookups, place_key) else {
+    // Only the reply to the live attempt, from the Hub child it went to, answers the lookup:
+    // a reply to an abandoned attempt, or to one a retirement ended, answers nothing.
+    let answers = match map.get(h.sought_lookups, place_key) {
+        Some(SoughtLookup(asked: Some(a), ..)) => a.ask == ask && launcher.same_child(a.child, c),
+        _ => false,
+    }
+    if !answers {
         return
     }
-    if lookup.class.hub != c.group.name {
-        map.insert(mut h.sought_lookups, string.from(place_key), take lookup)
+    let Some(take lookup) = map.remove(mut h.sought_lookups, place_key) else {
         return
     }
     match take child_reply {
@@ -1116,6 +1185,7 @@ fn place_retire(
     }
     match decided(mut h, take made) {
         Ok((outcome, Some((g, gone, due_reg)))) => {
+            retire_lookup(mut h, place, mut out)
             if due_reg {
                 due_register_added(mut h, place)
             }
@@ -1124,7 +1194,10 @@ fn place_retire(
             }
             retire_reply(outcome)
         },
-        Ok((outcome, None)) => retire_reply(outcome),
+        Ok((outcome, None)) => {
+            retire_lookup(mut h, place, mut out)
+            retire_reply(outcome)
+        },
         Error(_) => place_unavailable(),
     }
 }

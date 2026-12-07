@@ -274,9 +274,10 @@ impl Wire for HostCommand {
                 w.u32(15);
                 w.bytes(attempt);
             }
-            Self::Child(place_key, instance) => {
+            Self::Child(place_key, ask, instance) => {
                 w.u32(16);
                 w.bytes(place_key.as_bytes());
+                w.u64(*ask);
                 w.bytes(instance);
             }
             Self::HorizonTime(ask, answer) => {
@@ -358,7 +359,7 @@ impl Wire for HostCommand {
             12 => Self::Drain,
             14 => Self::Rows(r.bytes()?),
             15 => Self::Hold(r.bytes()?),
-            16 => Self::Child(r.string()?, r.bytes()?),
+            16 => Self::Child(r.string()?, r.u64()?, r.bytes()?),
             17 => Self::HorizonTime(r.u64()?, HorizonTimeAnswer::get(r)?),
             18 => Self::SettleForFork(r.u64()?, r.u64()?, fork_attempt(r)?),
             19 => Self::CaptureForkDirectory(r.u64()?, r.u64()?, fork_attempt(r)?, r.u64()?),
@@ -603,9 +604,10 @@ impl Wire for HostReply {
                 w.bool(*held);
             }
             Self::Owed(bytes) => (w.u32(24), w.bytes(bytes)).1,
-            Self::Child(place_key, answer) => {
+            Self::Child(place_key, ask, answer) => {
                 w.u32(25);
                 w.bytes(place_key.as_bytes());
+                w.u64(*ask);
                 answer.put(w);
             }
             Self::Awake(why) => {
@@ -690,7 +692,7 @@ impl Wire for HostReply {
             22 => Self::Published,
             23 => Self::Held(r.bool()?),
             24 => Self::Owed(r.bytes()?),
-            25 => Self::Child(r.string()?, ChildAnswer::get(r)?),
+            25 => Self::Child(r.string()?, r.u64()?, ChildAnswer::get(r)?),
             26 => Self::Awake(AwakeWhy::get(r)?),
             27 => Self::HorizonTimeAsk(r.u64()?),
             28 => {

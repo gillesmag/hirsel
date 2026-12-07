@@ -695,7 +695,7 @@ fn host_reader(take reader: HostReader) -> () waits {
                 }
                 PlaceAborted
             },
-            HostChild(key, instance) => {
+            HostChild(key, ask, instance) => {
                 let found = host_head(
                     head,
                     scoped fn(take done: Sender[ChildAnswer]) -> Result[HeadInput, Capacity] {
@@ -711,7 +711,7 @@ fn host_reader(take reader: HostReader) -> () waits {
                     Some(take a) => take a,
                     None => ChildUnavailable,
                 }
-                PlaceChild(take key, take child_answer)
+                PlaceChild(take key, ask, take child_answer)
             },
             HostHorizonTime(_, _) => PlaceRefused("HorizonTime"),
         }
@@ -970,8 +970,9 @@ pub type HostCommand: codec + send =
     | HostRows(Bytes)
     // Keep the serving head up for this deploy attempt (RUNNER-SPEC §14.4 "The deploy hold").
     | HostHold(Bytes)
-    // Look up a class child by PlaceKey and the asking Catalog's 16-byte instance.
-    | HostChild(String, Bytes)
+    // Look up a class child by PlaceKey, the attempt number its answer echoes, and the asking
+    // Catalog's 16-byte instance.
+    | HostChild(String, u64, Bytes)
     // Answer to PlaceHorizonTimeAsk with the same ask number (9431 §4.2).
     | HostHorizonTime(u64, HorizonTimeAnswer)
     // The launcher binds the lifecycle stream to the selected incarnation.
@@ -1138,8 +1139,8 @@ pub type HostReply: codec + send =
     // Unasked: the codec of `List[store.Owed]`, the serving Store's owed work, sent on each
     // change (§12.5 "Owed work to the host").
     | PlaceOwed(Bytes)
-    // The Hub's answer to HostChild for this PlaceKey.
-    | PlaceChild(String, ChildAnswer)
+    // The Hub's answer to HostChild for this PlaceKey and attempt number.
+    | PlaceChild(String, u64, ChildAnswer)
     // Why a Place stayed awake when its idle deadline expired (RUNNER-SPEC §14.4).
     | PlaceAwake(AwakeWhy)
     // Ask the host for a fresh Fleet HorizonTime proof for this Place's scope (9431 §4.2).

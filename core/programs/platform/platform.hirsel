@@ -380,10 +380,19 @@ type HorizonTimeState {
 
 // One in-flight class child lookup caused by Front `sought` (9424 §11.3): at most one
 // lookup per PlaceKey is in flight at a time. `asked` is None while waiting for a cold Hub
-// to reach `Ready`, and `Some(hub_child)` once `HostChild` was sent.
+// to reach `Ready`, and the attempt once `HostChild` was sent.
 type SoughtLookup {
     class: ClassId,
-    asked: Option[launcher.Child]
+    asked: Option[LookupAsk]
+}
+
+// One `HostChild` attempt: the serving Hub child it went to, its number, which the Hub's
+// `PlaceChild` echoes, and the monotonic time after which it is abandoned unanswered. Only
+// the reply from that child with that number answers the lookup.
+type LookupAsk {
+    child: launcher.Child,
+    ask: u64,
+    expires_ns: u64
 }
 
 pub opaque type Host {
@@ -457,6 +466,8 @@ pub opaque type Host {
     catalog_instance: Bytes,
     // In-flight HostChild lookups for unknown PlaceKeys matching a class tag (9424 §11.3).
     sought_lookups: Map[String, SoughtLookup],
+    // The last `HostChild` attempt number this host issued.
+    lookup_asks: u64,
 }
 
 // The host's tables, declared into the caller's declaration: one store may hold the host
@@ -1773,6 +1784,7 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
         retry_launch(mut h, name, now.mono_ns, mut out)
     }
     link_due(mut h, now.mono_ns, mut out)
+    expire_lookups(mut h, now.mono_ns, mut out)
     expire_admissions(mut h, now.wall_ms, mut out)
     publish_expire(mut h, now.wall_ms, mut out)
     due_wakes(mut h, now, mut out)

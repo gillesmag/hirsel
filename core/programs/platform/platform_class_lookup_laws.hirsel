@@ -2,13 +2,14 @@
 // #4 #5 #6): a lookup answers only the arrival it was asked for, an unanswered one is retried,
 // and a failed exchange is never an unregistered key.
 
-// The `HostChild` instance the host sent the Hub `hub` for `place` at or after `from`.
-fn asked_lookup(r: Rig, from: u64, hub: launcher.Child, place: String) -> Option[Bytes] {
-    let mut lookup: Option[Bytes] = None
+// The last `HostChild` attempt number and instance the host sent the Hub `hub` for `place`
+// at or after `from`.
+fn asked_lookup(r: Rig, from: u64, hub: launcher.Child, place: String) -> Option[(u64, Bytes)] {
+    let mut lookup: Option[(u64, Bytes)] = None
     for i in from .. list.len(r.asked) {
-        if let Command(to, HostChild(k, inst)) = r.asked[i] {
+        if let Command(to, HostChild(k, ask, inst)) = r.asked[i] {
             if launcher.same_child(to, hub) && k == place {
-                lookup = Some(clone(inst))
+                lookup = Some((ask, clone(inst)))
             }
         }
     }
@@ -64,22 +65,185 @@ fn unavailable_lookup_is_retryable_not_unregistered(c: Clock, rnd: Random) -> Re
     let mut hub_db = take db_made
     let from = list.len(r.asked)
     expect(found_waking(sought_as(mut r, PLACE_R1)), "#6: the arrival started no lookup")
-    let Some(_) = asked_lookup(r, from, hub, PLACE_R1) else {
+    let Some((ask, _)) = asked_lookup(r, from, hub, PLACE_R1) else {
         fail("#6: the arrival asked the Hub nothing")
     }
     let failed_from = list.len(r.asked)
-    feed(mut r, [Placed(clone(hub), PlaceChild(PLACE_R1, ChildUnavailable))])
+    feed(mut r, [Placed(clone(hub), PlaceChild(PLACE_R1, ask, ChildUnavailable))])
     expect(
         found_unwakeable(found_since(r, failed_from, PLACE_R1)) && !has_group(r, PLACE_R1),
         "#6: an unanswered lookup must be retryable, not an unregistered key",
     )
     let again = list.len(r.asked)
     expect(found_waking(sought_as(mut r, PLACE_R1)), "#6: the next arrival was not taken")
-    let Some(inst) = asked_lookup(r, again, hub, PLACE_R1) else {
+    let Some((retry, inst)) = asked_lookup(r, again, hub, PLACE_R1) else {
         fail("#6: the next arrival did not ask the Hub again")
     }
     let child_reply = result.unwrap(runner.place_registry_host_child(mut hub_db, PLACE_R1, inst))
-    feed(mut r, [Placed(clone(hub), PlaceChild(PLACE_R1, take child_reply))])
+    feed(mut r, [Placed(clone(hub), PlaceChild(PLACE_R1, retry, take child_reply))])
     expect(has_group(r, PLACE_R1), "#6: the retried lookup did not fill the child")
+    Ok(())
+}
+
+// G-96 #5: the Hub records the first handoff and its `PlaceChild` is lost while both the Hub
+// and the Catalog stay live. The attempt is abandoned at its time, which releases the arrival
+// with the retryable `Unwakeable`; the next arrival asks again, gets `Same`, and the child
+// starts once and serves. The lost reply, delivered late, changes nothing.
+@test
+fn lost_lookup_reply_is_retried_once(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let (take rig_made, take db_made, hub) = lookup_rig(c, rnd)
+    let mut r = take rig_made
+    let mut hub_db = take db_made
+    let from = list.len(r.asked)
+    expect(found_waking(sought_as(mut r, PLACE_R1)), "#5: the arrival started no lookup")
+    let Some((lost, inst)) = asked_lookup(r, from, hub, PLACE_R1) else {
+        fail("#5: the arrival asked the Hub nothing")
+    }
+    let lost_reply = result.unwrap(runner.place_registry_host_child(mut hub_db, PLACE_R1, inst))
+    let ChildLive(runner.ChildFill(handed: First, ..)) = view lost_reply else {
+        fail("#5: the Hub did not record the first handoff")
+    }
+    let expired_from = list.len(r.asked)
+    expect(
+        timers(r.h).mono_ns == Some(r.now.mono_ns + LOOKUP_ANSWER_NS),
+        "#5: the unanswered attempt set no timer",
+    )
+    at_mono(mut r, r.now.mono_ns + LOOKUP_ANSWER_NS)
+    expect(
+        found_unwakeable(found_since(r, expired_from, PLACE_R1)) && !has_group(r, PLACE_R1),
+        "#5: the unanswered attempt did not release its arrival as retryable",
+    )
+    let again = list.len(r.asked)
+    expect(found_waking(sought_as(mut r, PLACE_R1)), "#5: the next arrival was not taken")
+    let Some((retry, inst_again)) = asked_lookup(r, again, hub, PLACE_R1) else {
+        fail("#5: the next arrival did not ask the Hub again")
+    }
+    expect(retry != lost, "#5: the retry reused the abandoned attempt")
+    let retry_reply = result
+        .unwrap(runner.place_registry_host_child(mut hub_db, PLACE_R1, inst_again))
+    let ChildLive(runner.ChildFill(handed: Same, ..)) = view retry_reply else {
+        fail("#5: the retried lookup did not answer Same")
+    }
+    feed(mut r, [Placed(clone(hub), PlaceChild(PLACE_R1, retry, take retry_reply))])
+    expect(
+        has_group(r, PLACE_R1) && launches(r, PLACE_R1) == 1u64,
+        "#5: the retried lookup did not start the child once",
+    )
+    answer_opened(mut r, PLACE_R1, 1u64)
+    feed(mut r, [Placed(clone(hub), PlaceChild(PLACE_R1, lost, take lost_reply))])
+    expect(
+        launches(r, PLACE_R1) == 1u64 && is_dirty(r, PLACE_R1, 1u64),
+        "#5: the child did not serve once after the retry",
+    )
+    Ok(())
+}
+
+// The horizon scope of a child of the class `repos` under the Hub `hub`, read from the Hub's
+// and the class's rows alone: a late Order needs no row of the child.
+fn repos_child_scope(h: Host) -> Bytes waits {
+    let hub = option.unwrap(must(group_row(h, "hub"), "scope: Hub row"))
+    let line = option.unwrap(must(class_catalog_row(h, repos()), "scope: class row"))
+    operator
+        .encode_horizon_scope(HorizonClassScope("hub", hub.incarnation, "repos", line.incarnation))
+}
+
+// G-96 #4: the Hub's `ChildLive(First)` for an arrival is held while the Hub removes the child
+// and its `KeyRetire` completes `Done`. The retirement ends the lookup, answering its arrival
+// `Unregistered`; the held reply, delivered before and after another arrival asks, answers
+// nothing: no group, no route, no Fleet want, and a late Order for the child is refused.
+@test
+fn retired_child_ignores_its_held_lookup_reply(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = fleet_class_rig(c, rnd)
+    let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
+    let RegistryCreated(
+        _,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        runner.place_class(0u32, repos_tag(), 4u32),
+        b"r-1",
+        b"seed",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("#4: the Hub did not create r-1")
+    }
+    let hub_conn = order_place(mut r, rnd, "hub", 99u64)
+    expect(option.is_none(error_on(r, hub_conn)), "#4: seat hub")
+    answer_opened(mut r, "hub", 1u64)
+    let hub = last(r, "hub")
+    let from = list.len(r.asked)
+    expect(found_waking(sought_as(mut r, PLACE_R1)), "#4: the arrival started no lookup")
+    let Some((held_ask, inst)) = asked_lookup(r, from, hub, PLACE_R1) else {
+        fail("#4: the arrival asked the Hub nothing")
+    }
+    let held = result.unwrap(runner.place_registry_host_child(mut hub_db, PLACE_R1, inst))
+    let RemovedChild(
+        _,
+        handed,
+    ) = result
+        .unwrap(runner.place_registry_remove(
+        mut hub_db,
+        runner.place_class(0u32, repos_tag(), 0u32),
+        b"r-1",
+    )) else {
+        fail("#4: the Hub did not remove r-1")
+    }
+    let retired_from = list.len(r.asked)
+    expect(retire_child_on(mut r, PLACE_R1, handed) == Done, "#4: the retire was not Done")
+    expect(
+        found_unregistered(found_since(r, retired_from, PLACE_R1)),
+        "#4: the retirement did not answer the waiting arrival Unregistered",
+    )
+    feed(mut r, [Placed(clone(hub), PlaceChild(PLACE_R1, held_ask, clone(held)))])
+    expect(
+        !has_group(r, PLACE_R1)
+            && !asked_route(r, retired_from, PLACE_R1, false)
+            && option.is_none(place_need_of(mut r, 0u64)),
+        "#4: the held reply filled a retired child",
+    )
+    let again = list.len(r.asked)
+    expect(found_waking(sought_as(mut r, PLACE_R1)), "#4: the next arrival asked nothing")
+    let Some((ask, inst_again)) = asked_lookup(r, again, hub, PLACE_R1) else {
+        fail("#4: the next arrival did not ask the Hub")
+    }
+    feed(mut r, [Placed(clone(hub), PlaceChild(PLACE_R1, held_ask, take held))])
+    expect(
+        !has_group(r, PLACE_R1)
+            && !asked_route(r, retired_from, PLACE_R1, false)
+            && option.is_none(place_need_of(mut r, 0u64)),
+        "#4: the held reply answered the next arrival's lookup",
+    )
+    let gone_answer = result
+        .unwrap(runner.place_registry_host_child(mut hub_db, PLACE_R1, inst_again))
+    let answered_from = list.len(r.asked)
+    feed(mut r, [Placed(clone(hub), PlaceChild(PLACE_R1, ask, take gone_answer))])
+    expect(
+        found_unregistered(found_since(r, answered_from, PLACE_R1)) && !has_group(r, PLACE_R1),
+        "#4: the removed key did not answer Unregistered",
+    )
+    let conn = 1000u64 + list.len(r.got)
+    let order = Assignment(
+        group: PLACE_R1,
+        place: R1_PLACE_0,
+        node: 7u64,
+        incarnation: 1u64,
+        generation: 1u64,
+        scope: repos_child_scope(r.h),
+    )
+    let signature = fleet_signed_by_key(rnd, assignment_message(order))
+    link_send(
+        mut r,
+        conn,
+        AssignAsk(PLACE_R1, R1_PLACE_0, 7u64, 1u64, 1u64, clone(order.scope), take signature),
+    )
+    expect(
+        option.is_some(error_on(r, conn))
+            && must(group_place(r.h, PLACE_R1), "seat") == None
+            && launches(r, PLACE_R1) == 0u64,
+        "#4: a late Order seated the retired child",
+    )
+    let _ = result.unwrap(store.close(take hub_db))
     Ok(())
 }
