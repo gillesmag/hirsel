@@ -11,11 +11,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path.insert(0, str(ROOT / 'core/tools'))
+sys.path[:0] = [str(ROOT), str(ROOT / 'core/tools')]
 import store_tests  # noqa: E402
+from tools.lib.verdict import Verdict, file_hash, key  # noqa: E402
 
 TARGETS = {
     'Triggers': (
@@ -44,7 +46,9 @@ TARGETS = {
 
 
 def run(*args, directory, timeout=300, stdin=None, check=True):
-    result = subprocess.run(args, cwd=directory, env=dict(os.environ, TMPDIR=str(directory)),
+    env = {name: value for name, value in os.environ.items()
+           if not name.startswith(('LEAN_', 'LAKE_')) and name != 'ELAN_TOOLCHAIN'}
+    result = subprocess.run(args, cwd=directory, env=dict(env, TMPDIR=str(directory)),
                             input=stdin, text=True, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, timeout=timeout)
     if check and result.returncode:
@@ -76,12 +80,15 @@ def check_axioms(output):
         code = re.sub(r'--[^\n]*', '', code)
         if forbidden.search(code):
             raise RuntimeError(f'{source.name} uses a forbidden proof or execution primitive')
+    axioms = set()
     for line in output.splitlines():
         if "declaration uses 'sorry'" in line:
             raise RuntimeError(line)
         match = re.search(r"\bdepends on axioms: \[([^\]]*)\]", line)
-        if match and set(match[1].split(', ')) - {'propext', 'Classical.choice', 'Quot.sound'}:
-            raise RuntimeError(line)
+        if match and match[1]:
+            axioms.update(match[1].split(', '))
+            if axioms - {'propext', 'Classical.choice', 'Quot.sound'}:
+                raise RuntimeError(line)
         if 'depends on axioms' in line or 'does not depend on any axioms' in line:
             print(line)
     for theorem in ('terminal_never_changes', 'start_issues_next', 'snapshot_history',
@@ -89,6 +96,7 @@ def check_axioms(output):
         if not re.search(rf"'[\w.]*\b{theorem}' (depends on axioms|does not depend on any axioms)",
                          output):
             raise RuntimeError(f'no axiom audit for {theorem}')
+    return sorted(axioms)
 
 
 def write_if_changed(dst, data):
@@ -249,38 +257,57 @@ def differential(evaluator, inputs, work, project):
     return not errors
 
 
+def verification_key(hirsel, evaluator, inputs, versions, sources):
+    corpus = copy.deepcopy(inputs)
+    for package in corpus['packages']:
+        for source in package['sources']:
+            source['file'] = file_hash(source['file'])
+    files = [*sources, *sorted((HERE / 'diff').glob('*.hirsel')), HERE / 'check.py']
+    return key('hirsel.verify.lean-extract-check.v1', versions, file_hash(hirsel), file_hash(evaluator),
+               corpus, [(str(path.relative_to(HERE)), file_hash(path)) for path in files])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--hirsel', type=lambda x: Path(x).resolve(), required=True)
     parser.add_argument('--evaluator', type=lambda x: Path(x).resolve(), required=True)
     parser.add_argument('--scratch', type=Path, default=Path.home() / '.cache/hirsel/lean')
     args = parser.parse_args()
-    lake = shutil.which('lake')
-    if not lake or not shutil.which('lean'):
+    lake, lean = shutil.which('lake'), shutil.which('lean')
+    if not lake or not lean:
         parser.error('install Lean and Lake for the version in tools/lean/lean-toolchain')
     scratch = args.scratch.resolve()
     if scratch.is_relative_to(ROOT):
-        parser.error('the Lake cache must be outside the repository')
+        parser.error('Lean scratch must be outside the repository')
     scratch.mkdir(parents=True, exist_ok=True)
-    project = scratch / 'proofs'
-    (project / 'Generated').mkdir(parents=True, exist_ok=True)
-    sources = [*HERE.glob('*.lean'), HERE / 'lean-toolchain', HERE / 'lakefile.toml']
-    source_names = {source.name for source in sources}
-    for source in sources:
-        write_if_changed(project / source.name, source.read_bytes())
-    for stale in project.glob('*.lean'):
-        if stale.name not in source_names:
-            stale.unlink()
+    sources = [*sorted(HERE.glob('*.lean')), HERE / 'lean-toolchain', HERE / 'lakefile.toml']
+    if (HERE / 'lake-manifest.json').is_file():
+        sources.append(HERE / 'lake-manifest.json')
+    versions = [run(tool, '--version', directory=HERE).stdout for tool in (lean, lake, shutil.which('elan')) if tool]
+    inputs = store_tests.inputs(ROOT, package='runner')
+    digest = verification_key(args.hirsel, args.evaluator, inputs, versions, sources)
+    verdict = Verdict(args.hirsel, 'tool:lean-v1', digest)
+    outcome = verdict.get()
+    if isinstance(outcome, dict) and 'Proved' in outcome:
+        print('KC1–KC4 PASS (cached Lean verification verdict)', flush=True)
+        return
+
+    started = time.monotonic()
     with tempfile.TemporaryDirectory(dir=scratch) as directory:
         work = Path(directory)
-        inputs = store_tests.inputs(ROOT, package='runner')
+        # A miss needs a fresh axiom audit, not Lake's replay of old build artifacts.
+        project = work / 'proofs'
+        (project / 'Generated').mkdir(parents=True)
+        for source in sources:
+            shutil.copyfile(source, project / source.name)
         verify_extractions(args.hirsel, inputs, work, project)
         proofs = run(lake, 'build', directory=project, timeout=600)
-        check_axioms(proofs.stdout)
+        axioms = check_axioms(proofs.stdout)
         print('KC2 PASS', flush=True)
         sensitivity(args.hirsel, inputs, work, project, lake)
         if not differential(args.evaluator, inputs, work, project):
             raise SystemExit(1)
+    verdict.put({'Proved': {'axioms': axioms}}, started)
 
 
 if __name__ == '__main__':
