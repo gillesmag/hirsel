@@ -6451,6 +6451,7 @@ The case uses a log@1 store with two tables, one of them with a `Many` index. It
 | Remove the last object's files. Shorten the last body by one byte. Remove the last row of `OBJECTS` with its object's files | the read takes objects until a file is absent | `Backup(Damaged)` each time (V3, V4) |
 | Exchange the files of ordinals 0 and 1 | the expected header is read from the object's own header | `Backup(Damaged)` (V4) |
 | Seal A and B from one anchor value. Step A, step B, step A again. Seal under an epoch below the anchor's | the step installs any higher sequence, or ignores `previous` or `epoch` | A, then `Moved` with the anchor still A, then A. `Backup(Epoch)` and a target with no `BACKUP` (§15.1 "The anchor") |
+| Back up one Store under epoch 1, then under epoch 2. In the second backup's `o-00000001.h`, put the first backup's recipient header and MAC after the unchanged header | V4 compares the header digest and the root, and not the recipient digest | `Backup(Damaged)` and no charge in the ledger (V4, mixed epoch) |
 | Place 1,024 charges for object 1's D, then restore | the read does not count charges | `Backup(Spent)` (V6) |
 | Crash after each staged file and at each of R3 to R5, then retry with the same attempt | staging is written inside the destination, or outlives R5 | only an absent destination, a fenced one or the verified child. The retry returns that child, and `staging` is empty (§15.3 "Staging") |
 
