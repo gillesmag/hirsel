@@ -108,8 +108,13 @@ b0(v0: f64, v1: f64, v2: f64):
         kit.directory().join("compute-rt.json"),
         compute.join("compute-rt.json"),
     )?;
-    // An empty ar archive lets the true linker diagnose a reached, absent symbol.
-    std::fs::write(compute.join("compute-rt.a"), b"!<arch>\n")?;
+    // Drop `float.o` (and the symbol index) from `compute-rt.a` so `runtime.o`
+    // supplies the `hc_*` ABI exports while `ld.lld` diagnoses the absent `fma`.
+    let archive = std::fs::read(kit.directory().join("compute-rt.a"))?;
+    std::fs::write(
+        compute.join("compute-rt.a"),
+        archive_without(&archive, "float.o")?,
+    )?;
     let broken = ComputeKit::open(&compute)?;
     let error = link(&module, &roots, &broken, PROFILE)
         .expect_err("linked a missing FMA runtime")
@@ -117,4 +122,35 @@ b0(v0: f64, v1: f64, v2: f64):
     assert!(error.contains("undefined symbol: fma"), "{error}");
     println!("unresolved fma refused");
     Ok(())
+}
+
+/// Copies a standard `ar` archive without `drop_member` and without its symbol
+/// index, so `ld.lld` scans the remaining members directly.
+fn archive_without(data: &[u8], drop_member: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+    const MAGIC: &[u8] = b"!<arch>\n";
+    if !data.starts_with(MAGIC) {
+        return Err("compute-rt.a: not an ar archive".into());
+    }
+    let mut out = MAGIC.to_vec();
+    let mut at = MAGIC.len();
+    let mut removed = false;
+    while at < data.len() {
+        let header = data.get(at..at + 60).ok_or("truncated archive header")?;
+        let name = std::str::from_utf8(&header[..16])?
+            .trim()
+            .trim_end_matches('/');
+        let size: usize = std::str::from_utf8(&header[48..58])?.trim().parse()?;
+        let end = at + 60 + size + (size & 1);
+        let entry = data.get(at..end).ok_or("truncated archive member")?;
+        if name == drop_member {
+            removed = true;
+        } else if !name.is_empty() {
+            out.extend_from_slice(entry);
+        }
+        at = end;
+    }
+    if !removed {
+        return Err(format!("compute-rt.a has no {drop_member} member").into());
+    }
+    Ok(out)
 }
