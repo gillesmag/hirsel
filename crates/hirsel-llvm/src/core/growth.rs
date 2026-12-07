@@ -356,7 +356,7 @@ impl FunctionEmitter<'_> {
         let (block, room) = self.grow_buffer(
             edge, &at, &old, &charge, &size, align, overflow, &capacity, &moved, &refund,
         );
-        self.zero_block(&block, Some(&moved), &size, false);
+        self.zero_block(&block, Some(&moved), &size, true);
         (block, room)
     }
 
@@ -364,17 +364,12 @@ impl FunctionEmitter<'_> {
     pub(super) fn zero_allocated(
         &mut self,
         kind: &AllocKind,
-        place: AllocPlace,
+        extent: AllocSize,
         block: &Value,
         bytes: &Value,
     ) {
         if !matches!(kind, AllocKind::Own { edge } if **edge == FieldTy::FrozenBytes) {
-            self.zero_block(
-                block,
-                None,
-                bytes,
-                matches!(place, AllocPlace::FileBuffer | AllocPlace::FilePartner(_)),
-            );
+            self.zero_block(block, None, bytes, matches!(extent, AllocSize::Capacity(_)));
         }
     }
 
@@ -393,14 +388,27 @@ impl FunctionEmitter<'_> {
             None => (at.clone(), bytes.clone()),
         };
         if sparse {
+            let large = self.cmp(
+                Predicate::Uge,
+                &Type::I64,
+                &bytes,
+                &int(SPARSE_ZERO_MIN_BYTES),
+            );
+            let (pages, short) = (
+                Label::new("zero_fill_pages", n),
+                Label::new("zero_fill_short", n),
+            );
+            self.cond(&large, pages, short);
+            self.block(pages);
             self.native_call(
                 native_import::hirsel_core_zero_bytes,
                 &[],
-                &[ptr(at.clone()), ptr(to), word(bytes)],
+                &[ptr(at.clone()), ptr(to.clone()), word(bytes.clone())],
             );
-        } else {
-            self.zero(&to, &bytes);
+            self.br(done);
+            self.block(short);
         }
+        self.zero(&to, &bytes);
         self.br(done);
         self.block(done);
     }

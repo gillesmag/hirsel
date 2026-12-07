@@ -274,3 +274,7 @@ pub const GROW_CALL_MIN_PAYLOAD_BYTES: u64 = 2048;
 
 /// Above this new payload size, growth cannot reuse a small slab slot.
 pub const GROW_SLAB_MAX_PAYLOAD_BYTES: u64 = 64;
+
+/// Native carrier initialization uses page-aware zeroing at the half-slab
+/// boundary, where an allocation with its payer prefix needs a dedicated page.
+pub const SPARSE_ZERO_MIN_BYTES: u64 = 32 << 10;

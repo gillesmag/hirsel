@@ -716,7 +716,7 @@ impl FunctionEmitter<'_> {
                 place,
                 charge,
                 overflow,
-                size,
+                size: extent,
                 align,
             } => {
                 let payer = match place {
@@ -728,7 +728,7 @@ impl FunctionEmitter<'_> {
                     AllocPlace::Region(r) => Payer::Region(self.numeric(r)),
                     _ => Payer::Current,
                 };
-                let (charge, size) = (self.numeric(charge), self.alloc_bytes(kind, size));
+                let (charge, size) = (self.numeric(charge), self.alloc_bytes(kind, extent));
                 let (block, room) = if let AllocPlace::LentFrame(frame) = place {
                     let frame = self.numeric(frame);
                     let overflow = overflow.map_or(FALSE, |v| {
@@ -788,7 +788,7 @@ impl FunctionEmitter<'_> {
                     ));
                     self.put(token, &entry);
                 }
-                self.zero_allocated(kind, place, &block, &size);
+                self.zero_allocated(kind, extent, &block, &size);
                 self.put(result, &block);
                 self.put(available, &room);
                 if let Some(counted) = kind.counted() {

@@ -87,15 +87,25 @@ impl Function<'_, '_, '_> {
             None => (at, bytes),
         };
         if sparse {
+            let pages = self.b.create_block();
+            let short = self.b.create_block();
+            let large = self.b.ins().icmp_imm(
+                IntCC::UnsignedGreaterThanOrEqual,
+                bytes,
+                memory_layout::SPARSE_ZERO_MIN_BYTES as i64,
+            );
+            self.b.ins().brif(large, pages, &[], short, &[]);
+            self.b.switch_to_block(pages);
             self.c_call(
                 native_import::hirsel_core_zero_bytes,
                 &[Ty::Ptr, Ty::Ptr, Ty::Scalar(Scalar::U64)],
                 &[],
                 &[at, to, bytes],
             )?;
-        } else {
-            self.zero(to, bytes)?;
+            self.b.ins().jump(done, &[]);
+            self.b.switch_to_block(short);
         }
+        self.zero(to, bytes)?;
         self.b.ins().jump(done, &[]);
         self.b.switch_to_block(done);
         Ok(())
