@@ -750,6 +750,7 @@ fn joined_host_retries_enroll_after_a_read_timeout() {
             wanted_bytes: 0,
             capacity_bytes: 0,
             awake: vec![],
+            journal_ready: false,
         })
         .encode();
         retry

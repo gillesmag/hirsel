@@ -488,6 +488,7 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
         capacity_bytes: h.policy.capacity_bytes,
         awake: awake_counts(h),
         owed_count: node_owed_count(h),
+        journal_ready: option.is_some(h.journal.plan),
     )))
 }
 

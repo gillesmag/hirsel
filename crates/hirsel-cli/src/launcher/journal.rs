@@ -23,6 +23,8 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
 
+pub(super) const SOCKET: &str = "fleet-journal.sock";
+
 #[derive(Clone, Debug)]
 pub(super) struct Config {
     plan: String,
@@ -32,6 +34,33 @@ pub(super) struct Config {
 }
 
 impl Config {
+    pub(super) fn local(max_places: u64) -> io::Result<Self> {
+        let root = crate::fleet_dev::JOURNAL_PREFIX.trim_end_matches('/');
+        // This is node 1's only stream in its private bucket. Identity and prefix do not
+        // change across host incarnations; the journal arbitrates their ownership.
+        // The Store stream register fits 10,698 slots, one of which is the janitor.
+        let slots = max_places
+            .checked_add(1)
+            .filter(|slots| *slots <= 10_698)
+            .ok_or_else(|| {
+                io::Error::other("host.max_places exceeds the local journal slot limit")
+            })?;
+        let plan = format!(
+            "store.StreamPlan(sid: HostStreamId(hi: 1, lo: 1), prefix: \"{root}\", \
+             batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(16781392)), \
+             stream: StreamSettings(max_slots: Some({slots}), max_pins: Some({slots}), \
+             hold_ms: Some(20000), idle_poll_ms: Some(250), index_every: Some(10000), \
+             pin_ttl_s: Some(0), slot_bytes: Some(131072), max_parked: Some({max_places})), \
+             pool: StreamPool(lanes: Some(2), reserve: Some(1)))"
+        );
+        Ok(Self {
+            plan,
+            op_ms: 5000,
+            lanes: (1, 1048576),
+            janitor_share: 2147483648,
+        })
+    }
+
     #[cfg(test)]
     pub(super) fn fixture() -> Self {
         Self {
@@ -374,7 +403,7 @@ impl Journal {
             .program
             .as_ref()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no installed fleet_janitor"))?;
-        let mut catalog = UnixStream::connect(self.cwd.join("fleet-journal.sock"))?;
+        let mut catalog = UnixStream::connect(self.cwd.join(SOCKET))?;
         catalog.write_all(&session.to_le_bytes())?;
         let (mut start, rights) = IngressStart::pair()?;
         let mut command = command(program)?;
@@ -810,7 +839,7 @@ mod tests {
         let helper = dir.path().join("janitor");
         std::fs::write(&helper, "#!/bin/sh\nexec sleep 30\n").unwrap();
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let _sock = UnixListener::bind(dir.path().join("fleet-journal.sock")).unwrap();
+        let _sock = UnixListener::bind(dir.path().join(SOCKET)).unwrap();
 
         let config = Config {
             plan: String::new(),

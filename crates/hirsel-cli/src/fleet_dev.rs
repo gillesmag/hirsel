@@ -17,9 +17,9 @@ use crate::launcher::runtime_stamp::{live_owner, wait_for_owner_exit};
 use hirsel_cli_args::{FleetOption, Request};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -41,6 +41,7 @@ pub(crate) const RPC_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) const DEFAULT_NODES: u64 = 2;
 pub(crate) const DEFAULT_BUCKET_NAME: &str = "fleet-dev";
+pub(crate) const JOURNAL_PREFIX: &str = "journals/";
 pub(crate) const DEFAULT_REGION: &str = "us-east-1";
 pub(crate) const DEFAULT_RECOVER_DAYS: u32 = 7;
 pub(crate) const DEFAULT_PLACE_HOST_MAX: u64 = 256;
@@ -104,7 +105,7 @@ pub(crate) struct RoleGrant {
 }
 
 /// One static local Fleet role principal (`control`, `worker`, `restore`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleCredential {
     pub(crate) role: String,
@@ -114,7 +115,7 @@ pub(crate) struct RoleCredential {
 }
 
 /// Distinct two-table prefix credentials provisioned once per `STATE` root.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FleetDevCredentials {
     pub(crate) control: RoleCredential,
@@ -173,9 +174,18 @@ impl FleetDevCredentials {
                     },
                     RoleGrant {
                         bucket: bucket.to_owned(),
+                        prefix: JOURNAL_PREFIX.to_owned(),
+                        read: true,
+                        write: true,
+                        delete: true,
+                        delete_version: false,
+                        inspect: false,
+                    },
+                    RoleGrant {
+                        bucket: bucket.to_owned(),
                         prefix: "code/".to_owned(),
                         read: true,
-                        write: false,
+                        write: true,
                         delete: false,
                         delete_version: false,
                         inspect: false,
@@ -213,15 +223,14 @@ impl FleetDevCredentials {
     }
 
     pub(crate) fn validate(&self) -> Result<(), Error> {
-        let keys = [
-            &self.control.access_key_id,
-            &self.worker.access_key_id,
-            &self.restore.access_key_id,
-        ];
-        if keys[0] == keys[1] || keys[0] == keys[2] || keys[1] == keys[2] {
-            return Err(
-                "Fleet dev roles (control, worker, restore) must use distinct access keys".into(),
-            );
+        let [control, worker, restore] = self.all();
+        for (a, b) in [(control, worker), (control, restore), (worker, restore)] {
+            if a.access_key_id == b.access_key_id || a.secret_access_key == b.secret_access_key {
+                return Err(
+                    "Fleet dev roles (control, worker, restore) must use distinct credentials"
+                        .into(),
+                );
+            }
         }
         if self
             .worker
@@ -495,7 +504,7 @@ pub(crate) fn prepare_node_layout(
     Ok(configs)
 }
 
-fn find_local_bucket_binary() -> Result<PathBuf, Error> {
+pub(crate) fn find_local_bucket_binary() -> Result<PathBuf, Error> {
     if let Ok(raw) = std::env::var(LOCAL_BUCKET_BIN_ENV)
         && !raw.is_empty()
     {

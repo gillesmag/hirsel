@@ -146,6 +146,7 @@ pub(super) fn command(
     state: &Path,
     listen: &str,
     shared: Option<(&crate::operator_cli::control_bucket::Bootstrap, bool)>,
+    local: Option<&super::loopback::Bucket>,
     resolver: &mut hirsel_launch::resolver::Ceiling,
 ) -> Result<(Command, Vec<SecretRight>), Error> {
     let mut cmd = crate::child_env::command(helper, crate::child_env::Kind::Helper);
@@ -164,12 +165,17 @@ pub(super) fn command(
     cmd.arg(crate::operator_cli::fleet_bucket::control_cold_heads_per_s()?.to_string());
     cmd.arg(crate::operator_cli::fleet_bucket::horizon_time_reserve_ms()?.to_string());
     cmd.arg(crate::operator_cli::fleet_bucket::place_host_retained_max()?.to_string());
-    if let Some((shared, serves_founder)) = shared {
-        cmd.arg(if serves_founder { "1" } else { "0" });
-        rights.push(shared.configure(&mut cmd, state)?);
+    if let Some(local) = local {
+        cmd.arg("single");
+        rights.extend(local.control_rights(resolver)?);
+    } else {
+        if let Some((shared, serves_founder)) = shared {
+            cmd.arg(if serves_founder { "1" } else { "0" });
+            rights.push(shared.configure(&mut cmd, state)?);
+        }
+        rights.extend(super::seat::controller_rights(state, resolver)?);
     }
     cmd.arg(crate::operator_cli::fleet_bucket::recover_days()?.to_string());
-    rights.extend(super::seat::controller_rights(state, resolver)?);
     Ok((cmd, rights))
 }
 
@@ -179,15 +185,16 @@ impl Controller {
         state: &Path,
         listen: &str,
         serves_founder: bool,
+        local: Option<&super::loopback::Bucket>,
     ) -> Result<Self, Error> {
         let bootstrap = controller_lock(state)?;
         identity(state)?;
         let shared = crate::operator_cli::control_bucket::Bootstrap::read(state)?;
-        if shared.is_none() {
+        if shared.is_none() && local.is_none() {
             super::private_dir(state.join("store"))?;
         }
         prepare_sockets(state)?;
-        let helper = installed(if shared.is_some() {
+        let helper = installed(if shared.is_some() || local.is_some() {
             "fleet_control_ha"
         } else {
             "fleet_control"
@@ -198,6 +205,7 @@ impl Controller {
             state,
             listen,
             shared.as_ref().map(|shared| (shared, serves_founder)),
+            local,
             &mut services.resolver,
         )?;
         let vault = crate::sealed_store::Vault::at(state);
@@ -319,7 +327,7 @@ pub(crate) fn serve_founder(state: &Path, listen: &str) -> Result<(), Error> {
 
 fn serve_with(state: &Path, listen: &str, serves_founder: bool) -> Result<(), Error> {
     let poll = Readiness::new()?;
-    let mut controller = Controller::start(&poll, state, listen, serves_founder)?;
+    let mut controller = Controller::start(&poll, state, listen, serves_founder, None)?;
     let mut events = [super::ready::ReadyEvent::EMPTY; 8];
     loop {
         let count = poll.wait(None, &mut events)?;

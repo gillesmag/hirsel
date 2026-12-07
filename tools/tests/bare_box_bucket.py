@@ -50,20 +50,23 @@ def restart_catalog():
         return [int(pid) for pid in Path(f'/proc/{launcher}/task/{launcher}/children').read_text().split()]
     def matching(arg):
         return [pid for pid in children() if arg in Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0')]
-    controller, = matching(b'fleet_control') or [
-        p for p in children() if Path(f'/proc/{p}/exe').resolve().name == 'fleet_control']
+    def controller_pid():
+        return int(run('systemctl', 'show', '-p', 'MainPID', '--value', 'hirsel-fleet-control.service'))
+    controller = controller_pid()
+    assert controller > 1
     catalog, = matching(b'ctl')
     assert Path(f'/proc/{catalog}/cwd').resolve() == STATE
     assert run('ps', '-o', 'comm=', '-p', str(catalog)) in ('platform_main',)
     os.kill(catalog, signal.SIGTERM)
     until('founder failed to restart its Catalog', lambda: set(matching(b'ctl')) - {catalog})
-    assert controller in children()
+    assert controller_pid() == controller
 
 
 def exercise(hirsel, prepared):
     if os.getuid() != 0 or STATE.exists() or (UNITS / 'hirsel.service').exists():
         raise ValueError('run as root on a fresh systemd VM with an installed Hirsel release')
-    run(hirsel, 'up')
+    # Exercise the bucketless Fleet conversion, not the single-box Bucket genesis.
+    run(hirsel, 'up', '--fleet-listen', address())
     account = pwd.getpwnam('hirsel')
     work = STATE / 'bucket-law'
     work.mkdir(mode=0o700)

@@ -136,14 +136,14 @@ def erase_claim(designation=1, step=0, pinned_holder=None):
     )
 
 
-def fetch_object(endpoint, key):
-    from store_object_server import KEYS
-
+def fetch_object(endpoint, key, *, bucket="drill", access="reader", secret=None,
+                 region="us-east-1", stamp="20260101T000000Z"):
+    if secret is None:
+        from store_object_server import KEYS
+        secret = KEYS[access]
     parsed = urlsplit(endpoint)
-    path = f"/drill/{key}"
-    date, stamp, region, service, last = (
-        "20260101", "20260101T000000Z", "us-east-1", "s3", "aws4_request",
-    )
+    path = f"/{bucket}/{key}"
+    date, service, last = stamp[:8], "s3", "aws4_request"
     payload = "UNSIGNED-PAYLOAD"
     headers = {
         "host": parsed.netloc,
@@ -157,12 +157,12 @@ def fetch_object(endpoint, key):
     msg = "\n".join([
         "AWS4-HMAC-SHA256", stamp, scope, sha256(canonical.encode()).hexdigest(),
     ])
-    signing = b"AWS4" + KEYS["reader"]
+    signing = b"AWS4" + secret
     for part in [date, region, service, last]:
         signing = digest(signing, part.encode(), "sha256")
     sig = digest(signing, msg.encode(), "sha256").hex()
     auth = (
-        f"AWS4-HMAC-SHA256 Credential=reader/{scope}, "
+        f"AWS4-HMAC-SHA256 Credential={access}/{scope}, "
         f"SignedHeaders={names}, Signature={sig}"
     )
     req = Request(

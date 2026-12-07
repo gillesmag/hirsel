@@ -148,6 +148,19 @@ pub(crate) fn run(
     } else {
         None
     };
+    let single_box = service && !joined && !external_controller;
+    let local_profile = if single_box
+        && bucket.is_none()
+        && crate::operator_cli::control_bucket::Bootstrap::read(&state_arg)?.is_none()
+        && crate::operator_cli::fleet_bucket::controller_bucket(&state_arg)?.is_none()
+    {
+        Some(super::loopback::profile(&mut settings)?)
+    } else {
+        if state_arg.join("bucket/port.json").try_exists()? {
+            return Err("this host is already founded on local_bucket".into());
+        }
+        None
+    };
     let controller_listen = if service {
         settings::merge(
             "host.control_listen",
@@ -172,14 +185,23 @@ pub(crate) fn run(
         )
         .into());
     }
-    let journal_config = super::journal::Config::resolve(
+    let specified_journal = super::journal::Config::resolve(
         &mut settings,
         file.as_mut().and_then(|host| host.journal.take()),
         production,
     )?;
-    if journal_config.is_some() && bucket.is_none() {
-        return Err("host.journal requires host.bucket.cred".into());
-    }
+    let journal_config = if local_profile.is_some() {
+        if specified_journal.is_some() {
+            return Err("local_bucket supplies the host journal plan".into());
+        }
+        let (_, _, max_places, _) = bootstrap_spec.as_ref().ok_or("no single-box Catalog")?;
+        Some(super::journal::Config::local(*max_places)?)
+    } else {
+        if specified_journal.is_some() && bucket.is_none() {
+            return Err("host.journal requires host.bucket.cred".into());
+        }
+        specified_journal
+    };
     let waiters = super::ingress::wake_waiters(file.as_ref().and_then(|host| host.wake.as_ref()))?;
     settings.finish()?;
     let state = private_dir(state_arg)?;
@@ -254,7 +276,13 @@ pub(crate) fn run(
             Ok(root)
         },
     )?;
-    launcher.supervisor.bucket = bucket;
+    launcher.supervisor.bucket = if let Some(profile) = &local_profile {
+        let (bucket, worker) = super::loopback::Bucket::start(&launcher.poll, &state, profile)?;
+        launcher.local_bucket = Some(bucket);
+        Some(worker)
+    } else {
+        bucket
+    };
     launcher.supervisor.flight = super::flight::Recorder::from_host(
         file.as_ref()
             .and_then(|host| host.registry_readiness.as_ref()),
@@ -399,13 +427,14 @@ pub(crate) fn run(
             launcher.sinks(),
         ));
     }
-    if service && !joined && !external_controller {
+    if single_box {
         let listen = controller_listen.as_deref().unwrap_or("127.0.0.1:7443");
         launcher.controller = Some(super::found::Controller::start(
             &launcher.poll,
             &state,
             listen,
             true,
+            launcher.local_bucket.as_ref(),
         )?);
     }
     loop {

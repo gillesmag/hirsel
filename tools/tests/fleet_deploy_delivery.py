@@ -200,13 +200,14 @@ def enroll_host(worker, receipt):
     assert answer[:4] == struct.pack("<I", 16), "Fleet enrollment failed"
 
 
-def place_host(control, catalog, group, place, expected="taken"):
+def place_host(control, catalog, group, place, expected="taken", *, target=2):
     """Read the recorded host delivery after the controlling catalog accepts placement."""
     operator = control / "operator.sock"
     def request():
         request_id = uuid4().bytes
+        # The Catalog replaces this empty horizon scope with the group's own scope.
         body = (struct.pack("<I", 32) + field(request_id) + field(group.encode())
-                + struct.pack("<QIIQ?", place, 1, 1, 2, False))
+                + struct.pack("<QIIQ?", place, 1, 1, target, False) + field(b""))
         pinned = struct.pack("<I", 11) + catalog + field(body)
         for unauthorized in (body, pinned):
             denied = exchange(control / "fleet-link.sock", unauthorized)
@@ -221,7 +222,7 @@ def place_host(control, catalog, group, place, expected="taken"):
             return None
         assert exchange(operator, pinned) == answer
         kind, node, incarnation = struct.unpack("<IQQ", result)
-        assert kind == 0 and node == 2
+        assert kind == 0 and node == target
         return node, incarnation
     node, incarnation = until("the controller could not place the group", request)
 
@@ -236,6 +237,8 @@ def place_host(control, catalog, group, place, expected="taken"):
                      incarnation=number("<Q"), generation=number("<Q"))
         assert (order["group"], order["place"], order["host"], order["incarnation"]) == (
             group, place, node, incarnation), order
+        scope_len = number("<I")
+        assert scope_len and len(reply.read(scope_len)) == scope_len, 'no signed horizon scope'
         if number("<I") == 0:
             return None
         if number("<I") == 0:

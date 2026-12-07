@@ -273,7 +273,7 @@ def build_driver(destination, inputs):
                           HIRSEL_LINK_KIT=str(kit))
         place_test_install(compiler, inputs, install, helper_env, pack_host)
         for name, folder in (("platform_main", "platform-host"), ("supervisor", "supervisor"),
-                             ("store_desk", "store_desk")):
+                             ("store_desk", "store_desk"), ("local_bucket", "local_bucket")):
             subprocess.run(
                 ["python3", ROOT / "tools/toolchain-dist/toolchain_programs.py", "helper",
                  ROOT / "tools/toolchain-dist/product.hcfg", install,
@@ -422,12 +422,14 @@ def run_driver(source, inputs, shard=0, shards=1):
         install = Path(cache) / "place-install"
         env["HIRSEL_PLACE_TEST_INSTALL"] = str(install)
         uses_place_install = any(case.startswith((PLACE_STARTER, "launcher::spawn::tests::"))
-                                 or case == "launcher::laws::assembly_with_a_place_module_is_served_by_the_pack_host"
-                                 for case, _, _ in cases)
+                                 or case in (
+                                     "launcher::laws::assembly_with_a_place_module_is_served_by_the_pack_host",
+                                     "fleet_dev::laws::installed_local_bucket_reopens_named_snapshot",
+                                 ) for case, _, _ in cases)
         if package_dev or uses_place_install:
             place_test_install(source / "compiler", inputs, install, env, source / "pack_host")
             libexec = install / "libexec/hirsel"
-            for helper in ("supervisor", "store_desk"):
+            for helper in ("supervisor", "store_desk", "local_bucket"):
                 shutil.copy2(source / helper / helper, libexec / helper)
         failures = 0
         # Some tests launch the driver or mutate process state. Give each

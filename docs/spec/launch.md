@@ -1856,12 +1856,19 @@ Without that metadata, it binds the configured public ports on the same dual-sta
 wildcard address. Both modes pass the listeners to ingress. Startup exercises managed
 child creation in the delegated cgroup under the
 service account's security profile. A failed probe identifies the operation that failed.
+For a single-box install without an external bucket or controller, the launcher starts
+`local_bucket` over `STATE/bucket`. It reuses the persisted loopback port and distinct
+control, worker, and restore credentials. The controller keeps its Store in the bucket;
+`platform.db` remains local. Fleet Places open through the journal, with no object cache
+or warmup budget against the loopback bucket.
+
 Systemd completes startup after `hirsel host ready` observes answers from both the catalog
-and the local Fleet controller (failing immediately if `$MAINPID` exits early).
+and the local Fleet controller (failing immediately if `$MAINPID` exits early). For the
+loopback install it also waits for founder enrollment and the journal plan.
 Run [`bare_box_up.py`](../../tools/tests/bare_box_up.py) as root on a fresh Linux systemd VM
 with an installed `hirsel` binary as its argument to verify occupied-port refusal, socket
-activation, single-node startup, repeated install, service restart recovery, the stop
-transaction and HTTP service without activation.
+activation, streamed single-node startup, repeated install, acknowledged-row recovery, the
+stop transaction, and HTTP service without activation.
 
 On a dedicated Linux test machine, `sudo hirsel up --role runner` starts the
 target-native test supervisor from a root-owned toolchain. It refuses installed

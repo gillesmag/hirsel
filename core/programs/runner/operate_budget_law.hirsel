@@ -705,6 +705,33 @@ fn cold_budget_backing(
     take selected
 }
 
+@test
+fn loopback_seat_refuses_release_cache(dir: Dir) -> Result[(), String] {
+    let endpoints = [
+        "http://127.0.0.1:9000",
+        "https://127.2.3.4",
+        "http://[::1]:19000",
+        "http://LOCALHOST",
+    ]
+    for endpoint in endpoints {
+        if let Ok(None) = seat_objects_cache(endpoint, Some((dir, 0, 0))) {} else {
+            return Error("a zero-budget cache must leave the seat uncached")
+        }
+        for cache in [(dir, 1u64, 0u64), (dir, 0u64, 1u64)] {
+            if let Error(Start(Missing(_))) = seat_objects_cache(endpoint, Some(cache)) {} else {
+                return Error("a loopback seat admitted a nonzero cache budget")
+            }
+        }
+    }
+    if let Ok(
+        Some((_, 1, 0)),
+    ) = seat_objects_cache("https://localhost.example", Some((dir, 1, 0))) {
+        Ok(())
+    } else {
+        Error("a non-loopback seat lost its cache")
+    }
+}
+
 // Keep the floor plan's pager partitions and fund the seeded catalog and rows
 // during first live promotion (STORE-SPEC §1.1). Reopen at the original floor.
 fn tiered_fixture_source(opening: store.Opening) -> store.Opening {

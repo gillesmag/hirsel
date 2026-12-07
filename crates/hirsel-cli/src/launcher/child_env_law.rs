@@ -443,6 +443,7 @@ fn children_inherit_only_their_allowlist() {
         &state,
         "127.0.0.1:0",
         None,
+        None,
         &mut Default::default(),
     )
     .unwrap();

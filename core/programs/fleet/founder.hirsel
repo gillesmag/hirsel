@@ -2,13 +2,14 @@
 // socket. It proves its own identity using the same signed enrollment as a worker.
 fn local_catalog(
     c: Control,
+    net: Net,
     ask: platform.operator.Ask,
 ) -> Result[platform.operator.Answer, MoveError] waits {
     let Some(src) = view c.source else {
         return Error(NoHead)
     }
     let due = At(src.clock, std.clock.deadline_after_ms(host.mono_ns(src.clock), HEAD_OP_MS))
-    match platform.operator.exchange(src.at.net, "fleet", "operator.sock", ask, 1048576u64, due) {
+    match platform.operator.exchange(net, "fleet", "operator.sock", ask, 1048576u64, due) {
         Some(take reply) => Ok(take reply),
         None => Error(TargetUnhealthy),
     }
@@ -21,7 +22,7 @@ fn founder_enroll(
     hub: host_links.HostLinks,
 ) -> Result[(u64, u64), MoveError] waits {
     c.founder = None
-    if let None = d.local_catalog_net {
+    let Some(catalog_net) = d.local_catalog_net else {
         return Error(TargetNotServing)
     }
     let Some(own) = host_links.member(hub, c.me) else {
@@ -30,14 +31,14 @@ fn founder_enroll(
     if own.status != Serving || c.bucket == None {
         return Error(TargetNotServing)
     }
-    let CatalogAttestationAnswer(key) = local_catalog(c, CatalogAttestationAsk)? else {
+    let CatalogAttestationAnswer(key) = local_catalog(c, catalog_net, CatalogAttestationAsk)? else {
         return Error(TargetUnhealthy)
     }
     if list.len(key) != 32 {
         return Error(PlacementConflict)
     }
     let candidate = join_seed(c, d, own)
-    let NodeAnswer(current) = local_catalog(c, NodeAsk)? else {
+    let NodeAnswer(current) = local_catalog(c, catalog_net, NodeAsk)? else {
         return Error(TargetUnhealthy)
     }
     let seed = match current.seed {
@@ -82,7 +83,11 @@ fn founder_enroll(
     store.durable(mut db, done.ticket) ?=> |_| Storage
     let NodeAnswer(
         node,
-    ) = local_catalog(c, EnrollAsk(own.node, clone(seed), take held, take signature))? else {
+    ) = local_catalog(
+        c,
+        catalog_net,
+        EnrollAsk(own.node, clone(seed), take held, take signature),
+    )? else {
         return Error(PlacementConflict)
     }
     if node.enrolled != Some(own.node) || node.seed != Some(seed) {

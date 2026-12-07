@@ -1,6 +1,5 @@
-//! The thin launcher: the one local process that holds the groups' listeners and starts
-//! their children for the platform host (docs/spec/launch.md "The launcher", RUNNER-SPEC
-//! §14.3-§14.5).
+//! The launcher holds the groups' listeners and starts their children for the platform host
+//! (docs/spec/launch.md "The launcher", RUNNER-SPEC §14.3–§14.5).
 //!
 //! Everything runs in one state loop ([`Launcher::wait_turn`]). The host talks to it over one
 //! control session at a time; each request is answered, and each child end, arrival and
@@ -35,6 +34,7 @@ mod journal;
 mod laws;
 mod lifecycle;
 mod link;
+pub(crate) mod loopback;
 pub(crate) mod objects;
 mod operator_remote;
 pub(crate) mod pack_host;
@@ -258,6 +258,7 @@ pub(crate) struct Launcher<I> {
     /// The Telemetry Unit, when `host.telemetry` assigns an endpoint.
     telemetry: Option<telemetry::Unit>,
     remote_operator: Option<operator_remote::Remote>,
+    local_bucket: Option<loopback::Bucket>,
     _stamp: runtime_stamp::RuntimeStampGuard,
     _lock: File,
 }
@@ -374,6 +375,7 @@ impl<I: Images> Launcher<I> {
             bootstrap: None,
             telemetry: None,
             remote_operator: None,
+            local_bucket: None,
             _stamp: stamp,
             _lock: lock,
         })
@@ -929,6 +931,9 @@ impl<I: Images> Launcher<I> {
         self.supervisor.check_control(&[])?;
         let count = self.poll.wait(timeout, &mut events)?;
         let events = &events[..count];
+        if let Some(bucket) = &self.local_bucket {
+            bucket.turn(events)?;
+        }
         if let Some(controller) = &mut self.controller {
             controller.turn(&self.poll, events)?;
         }

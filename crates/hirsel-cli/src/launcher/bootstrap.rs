@@ -187,10 +187,13 @@ impl Bootstrap {
 
     fn start(&mut self, poll: &Readiness) -> io::Result<()> {
         use std::os::unix::fs::FileTypeExt;
-        // No host runs here, so a link socket node is the last host's and has no listener.
-        let link = self.cwd.join(LINK_SOCKET);
-        if std::fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_socket()) {
-            std::fs::remove_file(&link)?;
+        // These listeners belong to the Catalog. A dead Catalog leaves their
+        // socket nodes behind, even when this launcher is itself a replacement.
+        for name in [LINK_SOCKET, super::journal::SOCKET] {
+            let path = self.cwd.join(name);
+            if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_socket()) {
+                std::fs::remove_file(path)?;
+            }
         }
         let mut command = command(&self.program, self.uid);
         command.args(&self.args);

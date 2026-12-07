@@ -860,7 +860,9 @@ pub type Node: codec + send {
     capacity_bytes: u64,
     awake: List[(runner.AwakeWhy, u64)],
     // Owed duties across all serving generations and the host stream.
-    owed_count: u64
+    owed_count: u64,
+    // The host's journal helper has published its recovered stream plan.
+    journal_ready: bool
 }
 
 // One duty a Store owes (STORE-SPEC §1.16) and its cause. `for_ms` is the time since the

@@ -1,7 +1,8 @@
 //! Local Fleet dev daemon, Unix control socket RPC, and pure-Hirsel `local_bucket` supervisor.
 use super::{
     CONTROL_SOCKET, ClusterStatus, Error, FleetDevCredentials, LocalFleetProfile, NodeConfig,
-    RPC_TIMEOUT, load_or_create_credentials, prepare_node_layout,
+    RPC_TIMEOUT, load_or_create_credentials, prepare_node_layout, validate_profile,
+    write_json_durable,
 };
 use crate::launcher::runtime_stamp::{
     self, RuntimeStampGuard, StartOrReuse, live_owner, wait_for_owner_exit,
@@ -9,6 +10,7 @@ use crate::launcher::runtime_stamp::{
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -17,35 +19,86 @@ use std::time::Duration;
 
 /// Running pure-Hirsel `local_bucket` child process controlled over private stdin/stdout pipes.
 pub(crate) struct LocalBucketProcess {
-    child: Child,
+    child: BucketChild,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     pub(crate) port: u16,
     pub(crate) endpoint: String,
 }
 
+struct BucketChild(Child);
+
+impl Drop for BucketChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 impl LocalBucketProcess {
-    pub(crate) fn spawn(
+    /// Starts the one loopback authority for `state`. The caller owns the state lock.
+    /// Refuse an incompatible profile before writing credentials or starting the helper.
+    pub(crate) fn start(
+        state: &Path,
+        profile: &LocalFleetProfile,
+        bin: &Path,
+    ) -> Result<(Self, FleetDevCredentials), Error> {
+        validate_profile(profile, "http://127.0.0.1", None, None)?;
+        let credentials = load_or_create_credentials(state, &profile.bucket_name)?;
+        let process = Self::spawn(bin, &state.join("bucket"), profile, &credentials)?;
+        Ok((process, credentials))
+    }
+
+    fn spawn(
         bin: &Path,
         bucket_dir: &Path,
         profile: &LocalFleetProfile,
         creds: &FleetDevCredentials,
     ) -> Result<Self, Error> {
         fs::create_dir_all(bucket_dir)?;
-        let mut cmd = crate::child_env::command(bin, crate::child_env::Kind::Helper);
+        // The Catalog pins the endpoint in its enrollment seed. A restart must
+        // bind the same address, not silently pick a new port if it is busy.
+        let port_path = bucket_dir.join("port.json");
+        let persisted: Option<u16> = match fs::read(&port_path) {
+            Ok(bytes) => {
+                let port = serde_json::from_slice(&bytes)?;
+                if port == 0 {
+                    return Err("local_bucket persisted port must not be zero".into());
+                }
+                Some(port)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        if let Some(port) = persisted
+            && profile.port != 0
+            && profile.port != port
+        {
+            return Err(format!(
+                "local_bucket uses persisted port {port}; requested {}",
+                profile.port
+            )
+            .into());
+        }
+        let requested = persisted.unwrap_or(profile.port);
+        let bin = std::path::absolute(bin)?;
+        let mut cmd = crate::child_env::command(&bin, crate::child_env::Kind::Helper);
         cmd.current_dir(bucket_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
         crate::host::kill_with_parent(&mut cmd);
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("failed to spawn local_bucket {}: {e}", bin.display()))?;
+        let mut child = BucketChild(
+            cmd.spawn()
+                .map_err(|e| format!("failed to spawn local_bucket {}: {e}", bin.display()))?,
+        );
         let mut stdin = child
+            .0
             .stdin
             .take()
             .ok_or("local_bucket missing stdin pipe")?;
         let stdout_raw = child
+            .0
             .stdout
             .take()
             .ok_or("local_bucket missing stdout pipe")?;
@@ -53,7 +106,7 @@ impl LocalBucketProcess {
 
         writeln!(stdin, "bucket {}", profile.bucket_name)?;
         writeln!(stdin, "region {}", profile.aws_region)?;
-        writeln!(stdin, "port {}", profile.port)?;
+        writeln!(stdin, "port {requested}")?;
         writeln!(stdin, "fsync {}", if profile.fsync { 1 } else { 0 })?;
         writeln!(stdin, "recover_days {}", profile.recover_days)?;
         for role in creds.all() {
@@ -86,30 +139,35 @@ impl LocalBucketProcess {
         stdin.flush()?;
 
         let mut line = String::new();
-        let n = stdout.read_line(&mut line)?;
-        if n == 0 {
-            let status = child.wait()?;
-            return Err(format!("local_bucket exited before READY ({status})").into());
+        if stdout.read_line(&mut line)? == 0 {
+            return Err("local_bucket closed its control pipe before READY".into());
         }
         let trimmed = line.trim();
         let Some(rest) = trimmed.strip_prefix("READY ") else {
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(format!("local_bucket startup failed: {trimmed}").into());
         };
         let Some((port_s, ep)) = rest.split_once(' ') else {
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(format!("malformed READY line from local_bucket: {trimmed}").into());
         };
         let port: u16 = port_s.parse()?;
+        let endpoint = format!("http://127.0.0.1:{port}");
+        if port == 0 || (requested != 0 && requested != port) || ep != endpoint {
+            return Err(format!("unexpected local_bucket endpoint in {trimmed}").into());
+        }
+        if persisted.is_none() {
+            write_json_durable(&port_path, &port, 0o600)?;
+        }
         Ok(Self {
             child,
             stdin,
             stdout,
             port,
-            endpoint: ep.to_owned(),
+            endpoint,
         })
+    }
+
+    pub(crate) fn stdout_fd(&self) -> RawFd {
+        self.stdout.get_ref().as_raw_fd()
     }
 
     pub(crate) fn command(&mut self, line: &str) -> Result<String, Error> {
@@ -133,7 +191,7 @@ impl LocalBucketProcess {
         let mut reply = String::new();
         let _ = self.stdout.read_line(&mut reply);
         drop(self.stdin);
-        let status = self.child.wait()?;
+        let status = self.child.0.wait()?;
         if !status.success() {
             return Err(format!("local_bucket exited with {status}").into());
         }
@@ -337,16 +395,8 @@ impl FleetDevDaemon {
         };
 
         let lock = daemon_lock(&canonical)?;
-        let creds = load_or_create_credentials(&canonical, &profile.bucket_name)?;
-        let bucket_dir = canonical.join("bucket");
-        let bucket = LocalBucketProcess::spawn(local_bucket_bin, &bucket_dir, &profile, &creds)?;
-        let nodes = match prepare_node_layout(&canonical, &profile, &creds, &bucket.endpoint) {
-            Ok(n) => n,
-            Err(e) => {
-                let _ = bucket.shutdown();
-                return Err(e);
-            }
-        };
+        let (bucket, creds) = LocalBucketProcess::start(&canonical, &profile, local_bucket_bin)?;
+        let nodes = prepare_node_layout(&canonical, &profile, &creds, &bucket.endpoint)?;
 
         let mut node_stamps = Vec::with_capacity(nodes.len());
         for node in &nodes {

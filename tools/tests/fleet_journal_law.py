@@ -85,24 +85,30 @@ def serving_pids(host):
     return [pid for pid, argv in descendants(host.pid) if argv and argv[0].endswith("/pack_host")]
 
 
-def build_cell_place(hirsel, work, env):
+def build_cell_place(hirsel, work, env, **kwargs):
     code, package = work / "code", work / "release"
-    shutil.copytree("tools/tests/fixtures/fleet-journal", package)
+    shutil.copytree("tools/tests/fixtures/fleet-journal", package, ignore=shutil.ignore_patterns("hirsel.lock"))
+    if "user" in kwargs:
+        for path in [package, *package.rglob("*")]:
+            os.chown(path, kwargs["user"], kwargs["group"])
     build = [hirsel, "build", package, "--entry", "hirsel.ai/fleet_journal_law@1/main/main",
-             "--emit", "recipe", "--backend", "cranelift", "--code-store", code, "--dir", ".",
+             "--emit", "recipe", "--backend", "cranelift", "--code-store", code,
              "--set", "build.root_limit=2147483648", "--set", "place.n_place=1048576"]
-    for grant in ["Net=Listen 127.0.0.0/8 0-65535", "Clock", "Random", "Telemetry", "Tasks", "Process", "Stderr"]:
+    # The fixture calls runner.seat to consume inherited journal descriptors, a
+    # dedicated launch import. Stdin selects a dedicated executor without a Dir grant.
+    for grant in ["Net=Listen 127.0.0.0/8 0-65535", "Clock", "Random", "Telemetry",
+                  "Tasks", "Process", "Stderr", "Stdin"]:
         build.extend(["--grant", grant])
-    recipe = subprocess.check_output(build, env=env, cwd=work, text=True).strip()
+    recipe = subprocess.check_output(build, env=env, cwd=work, text=True, **kwargs).strip()
     return recipe, code
 
 
-def swap(hirsel, env, state, addr, value):
+def swap(hirsel, env, state, addr, value, **kwargs):
     with urlopen(f"http://{addr}/hirsel/status", timeout=60) as response:
         image = release_artifact(state, json.load(response)["digest"])
     reply = json.loads(subprocess.check_output(
         [hirsel, "call", image, "--url", f"ws://{addr}/hirsel", "--set", "place.n_place=1048576",
-         "--", "main/swap", "--arg", str(value)], env=env))
+         "--", "main/swap", "--arg", str(value)], env=env, **kwargs))
     assert reply["tag"] == "Returned" and reply["value"]["tag"] == "Ok", reply
     return int(reply["value"]["value"])
 

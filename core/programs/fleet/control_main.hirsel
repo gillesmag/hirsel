@@ -489,12 +489,11 @@ fn run_controller(
         ))
     }
     let beat_ms = match authority {
-        LocalControl(..) => None,
+        LocalControl(..) | SingleControl(..) => None,
         BucketControl(cfg, _) => Some(cfg.beat_ms),
     }
     let recover_days = match authority {
-        LocalControl(_, days) => days,
-        BucketControl(_, days) => days,
+        LocalControl(_, days) | BucketControl(_, days) | SingleControl(_, days) => days,
     }
     // Every controller with a Fleet bucket checks that it keeps versions over the Fleet
     // prefix (G-82, SPEC 9424 §12.2) before opening or electing, and hourly after.
@@ -508,9 +507,10 @@ fn run_controller(
         )),
         None => match authority {
             LocalControl(..) => None,
-            BucketControl(
-                ..,
-            ) => return Error(refuse(
+            BucketControl(..)
+                | SingleControl(
+                    ..,
+                ) => return Error(refuse(
                 err,
                 "control",
                 "a restricted controller needs the Fleet bucket (fleet.bucket.*)",
@@ -528,6 +528,18 @@ fn run_controller(
         ) => match open_local_checked(d, places, local_bucket_client, guard, n, tasks, c, r) {
             Ok((take owner, take inspector)) => Ok((take owner, None, take inspector)),
             Error(take problem) => Error(take problem),
+        },
+        SingleControl(credential, _) => {
+            let Some(fleet) = view places else {
+                fail("a single Bucket controller without its bucket")
+            }
+            let Some(g) = view guard else {
+                fail("a single Bucket controller without its bucket guard")
+            }
+            match open_single_control(fleet, credential, g, tasks, c, r) {
+                Ok((take owner, take inspector)) => Ok((take owner, None, Some(take inspector))),
+                Error(take problem) => Error(take problem),
+            }
         },
         BucketControl(take cfg, _) => match guard {
             Some(g) => match open_shared_control(cfg, g, n, tasks, c, r) {

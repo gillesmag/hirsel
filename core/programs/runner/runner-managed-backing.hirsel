@@ -235,6 +235,39 @@ fn open_bucket(
     open_remote(take authority, opening, tasks, clock, random, op_ms)
 }
 
+// The launcher validates its own settings, but the release also supplies a
+// SeatTuning. Check that at the shared seat opener, before enabling any cache.
+fn loopback_seat(endpoint: String) -> bool noalloc {
+    let Ok(uri) = std.uri.parse(endpoint) else {
+        return false
+    }
+    let span = match uri.host {
+        Some(Name(s)) | Some(Ip6(s)) => s,
+        None => return false,
+    }
+    let name = string.slice(endpoint, span.start, span.end)
+    std.http1.equal_ascii(string.as_bytes(name), string.as_bytes("localhost"))
+        || match std.net.parse_ip(name) {
+            Ok(V4(127, _, _, _)) | Ok(V6(0, 0, 0, 0, 0, 0, 0, 1)) => true,
+            _ => false,
+        }
+}
+
+fn seat_objects_cache(
+    endpoint: String,
+    cache: Option[(Dir, u64, u64)],
+) -> Result[Option[(Dir, u64, u64)], BackingOpenError] {
+    if !loopback_seat(endpoint) {
+        return Ok(cache)
+    }
+    match cache {
+        None | Some((_, 0, 0)) => Ok(None),
+        Some(
+            _,
+        ) => Error(Start(Missing("objects-cache=0: a loopback Fleet seat cannot cache objects"))),
+    }
+}
+
 fn open_seat(
     take tuning: SeatTuning,
     take journal: SeatJournal,
@@ -244,7 +277,8 @@ fn open_seat(
     random: Random,
     _managed_auth: bool,
 ) -> OpenedSeat waits {
-    let SeatTuning(lanes, level: take level, op_ms, cache) = take tuning
+    let SeatTuning(lanes, level: take level, op_ms, cache: configured_cache) = take tuning
+    let cache = seat_objects_cache(seat_text(0), configured_cache)?
     let SeatJournal(
         frames: take seat_frames,
         control: take seat_control,

@@ -397,6 +397,10 @@ fn publish_refusal(e: platform.PublishFailed) -> String {
         Bucket(_, NotFound) => string.from("the bucket answered NotFound\n"),
         Bucket(_, Precondition) => string.from("the bucket refused a precondition\n"),
         Bucket(_, TooLarge) => string.from("the bucket refused an object as too large\n"),
-        Bucket(_, _) => string.from("a bucket request failed\n"),
+        Bucket(_, Fatal(Status(status, _))) => "the bucket answered HTTP \(status)\n",
+        Bucket(_, Fatal(_)) => string.from("the bucket request failed permanently\n"),
+        Bucket(_, Retriable(Deadline)) => string.from("the bucket request passed its deadline\n"),
+        Bucket(_, Retriable(_)) => string.from("the bucket request failed transiently\n"),
+        Bucket(_, Uncertain(_)) => string.from("the bucket did not confirm the write\n"),
     }
 }

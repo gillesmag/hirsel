@@ -262,11 +262,20 @@ fn two_node_layout_distinct_role_credentials_and_place_incarnation_dirs() {
     creds.validate().unwrap();
     // Restart reloads the exact same credentials from `STATE/credentials.json`.
     let creds2 = load_or_create_credentials(&state, &profile.bucket_name).unwrap();
-    assert_eq!(creds, creds2);
+    assert!(creds == creds2, "the persisted credentials changed");
 
     // Distinct role credentials: control != worker != restore, and permissions match FLT-6 L1 / §12.3.
     assert_ne!(creds.control.access_key_id, creds.worker.access_key_id);
     assert_ne!(creds.worker.access_key_id, creds.restore.access_key_id);
+    let mut shared = creds.clone();
+    shared.restore.secret_access_key = shared.worker.secret_access_key.clone();
+    assert!(
+        shared
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("distinct credentials")
+    );
     assert_ne!(creds.control.access_key_id, creds.restore.access_key_id);
     assert!(creds.control.grants.iter().any(|g| g.inspect));
     assert!(
@@ -314,6 +323,62 @@ fn two_node_layout_distinct_role_credentials_and_place_incarnation_dirs() {
     assert!(!state.join("nodes").exists());
     assert!(!state.join("control").exists());
     assert!(!state.join("credentials.json").exists());
+}
+
+#[test]
+fn installed_local_bucket_reopens_named_snapshot() {
+    let state = tempfile::tempdir().unwrap();
+    let root = state.path().join("bucket");
+    let Some(install) = std::env::var_os("HIRSEL_PLACE_TEST_INSTALL") else {
+        panic!("the local_bucket law requires the test toolchain installation");
+    };
+    let bin = PathBuf::from(install).join("libexec/hirsel/local_bucket");
+    let profile = LocalFleetProfile::default();
+    let mut invalid = profile.clone();
+    invalid.objects_cache_bytes = 1;
+    match LocalBucketProcess::start(state.path(), &invalid, &bin) {
+        Err(error) => assert!(error.to_string().contains("objects-cache=0"), "{error}"),
+        Ok((bucket, _)) => {
+            bucket.shutdown().unwrap();
+            panic!("local_bucket started with an object cache");
+        }
+    }
+    assert!(!root.exists());
+    assert!(!state.path().join("credentials.json").exists());
+
+    let (mut bucket, credentials) =
+        LocalBucketProcess::start(state.path(), &profile, &bin).unwrap();
+    let endpoint = bucket.endpoint.clone();
+    let port = bucket.port;
+    assert_eq!(endpoint, format!("http://127.0.0.1:{port}"));
+    assert_eq!(bucket.command("SNAPSHOT before-restart").unwrap(), "OK");
+    bucket.shutdown().unwrap();
+
+    // Catalog enrollment pins the complete endpoint. Refuse an explicit change
+    // rather than opening the same bucket under a different identity.
+    let wrong = LocalFleetProfile {
+        port: if port == 65535 { 65534 } else { port + 1 },
+        ..profile.clone()
+    };
+    match LocalBucketProcess::start(state.path(), &wrong, &bin) {
+        Err(error) => assert!(error.to_string().contains("persisted port"), "{error}"),
+        Ok((bucket, _)) => {
+            bucket.shutdown().unwrap();
+            panic!("local_bucket accepted an endpoint change");
+        }
+    }
+
+    let (mut bucket, reopened) = LocalBucketProcess::start(state.path(), &profile, &bin).unwrap();
+    assert!(
+        credentials == reopened,
+        "the loopback role credentials changed"
+    );
+    assert_eq!(bucket.endpoint, endpoint);
+    let missing = bucket.command("REWIND never-created");
+    let restored = bucket.command("REWIND before-restart");
+    bucket.shutdown().unwrap();
+    assert!(missing.is_err());
+    assert_eq!(restored.unwrap(), "OK");
 }
 
 #[test]

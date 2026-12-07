@@ -358,10 +358,12 @@ fn node(context: Option<&str>, env: &mut Envelope) -> Result<(), Failure> {
         })).collect::<Vec<_>>(),
         "assignments":node.assignments.iter().map(|a| json!({
             "group":a.group,
+            "place":a.place.to_string(),
             "incarnation":a.incarnation.to_string(),
             "generation":a.generation.to_string(),
             "current":a.incarnation == node.incarnation
         })).collect::<Vec<_>>(),
+        "journal_ready":node.journal_ready,
         "stream_owed":node.stream_owed.iter().map(owing_json).collect::<Vec<_>>(),
         "owed_count":node.owed_count
     }));

@@ -9,9 +9,13 @@ type SharedControl {
     jitter_ms: u64
 }
 
-// Both controller modes carry `fleet.bucket.recover_days`, used whenever the controller
-// runs with a Fleet bucket.
-type ControlStore = LocalControl(Dir, u64) | BucketControl(SharedControl, u64)
+// Each controller mode carries `fleet.bucket.recover_days`, used whenever the controller
+// runs with a Fleet bucket. A single writer has the launcher's controller lock; unlike a
+// shared writer it can create its own Store and does not run a takeover election.
+type ControlStore =
+    LocalControl(Dir, u64)
+    | BucketControl(SharedControl, u64)
+    | SingleControl(Cred, u64)
 
 // The restricted controller's election timing.
 const BEAT_MS: u64 = 1000u64
@@ -50,7 +54,8 @@ fn shared_control(argv: Args, at: u64, credential: Cred) -> Option[SharedControl
 }
 
 fn control_client(
-    cfg: SharedControl,
+    root: s3.Bucket,
+    credential: Cred,
     n: Net,
     tasks: Tasks,
     c: Clock,
@@ -58,7 +63,7 @@ fn control_client(
     lanes: s3.LaneConfig,
 ) -> Result[s3.Client, store.Error] waits {
     let until = std.clock.deadline_after_ms(host.mono_ns(c), 5000)
-    let keys = std.cred.credentials(cfg.credential, At(c, until))
+    let keys = std.cred.credentials(credential, At(c, until))
         ?=> |reason| match reason {
             Malformed => Missing("malformed sealed Fleet control credential"),
             Invalid => Missing("invalid Fleet control credential grant"),
@@ -69,14 +74,14 @@ fn control_client(
     } else {
         Some(
             std.cred.refresh_source(
-                cfg.credential,
+                credential,
                 std.cred.RefreshSettings(refresh_lead_s: None, retry_initial_ms: None),
             )
                 ?=> |_| Missing("Fleet control credential"),
         )
     }
     Ok(
-        s3.start(n, tasks, clone(cfg.root), take keys, take renewal, System, c, r, lanes, until)
+        s3.start(n, tasks, clone(root), take keys, take renewal, System, c, r, lanes, until)
             ?=> |problem| Remote(take problem),
     )
 }
@@ -110,7 +115,7 @@ fn shared_client(
     c: Clock,
     r: Random,
 ) -> Result[s3.Client, store.Error] waits {
-    control_client(cfg, n, tasks, c, r, election_lanes())
+    control_client(cfg.root, cfg.credential, n, tasks, c, r, election_lanes())
 }
 
 fn open_shared_control(
@@ -338,6 +343,52 @@ fn local_bucket_client(
         )
             ?=> |problem| Remote(take problem),
     )
+}
+
+// A single-box controller's launcher already owns STATE exclusively. Open the
+// control prefix directly: initial genesis and every reopen use Store's head CAS.
+fn open_single_control(
+    fleet: live.FleetBucket,
+    credential: Cred,
+    guard: BucketGuard,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(store.Db, s3.Client), ControlOpen] waits {
+    let lanes = election_lanes()
+    let mut inspector = local_bucket_client(fleet, fleet.net, tasks, c, r)
+        ?=> |reason| Unopened(take reason)
+    check_bucket(mut inspector, guard, 5000) ?=> |why| Unsafe(take why)
+    let mut root = clone(fleet.bucket)
+    string.push(mut root.prefix, "control/")
+    let writer = control_client(take root, credential, fleet.net, tasks, c, r, lanes)
+        ?=> |reason| Unopened(take reason)
+    let mut opening = store.writer_opening(
+        Bucket(Lanes(lanes)),
+        2147483648u64,
+        store.default_settings(),
+    )
+    let mut attempt: Bytes = list.with_capacity(16)
+    host.random(r, mut attempt)
+    opening
+        .claim_auth = Some(store.ClaimAuth(
+        expect: None,
+        expect_progress: None,
+        attempt: take attempt,
+        class: Adopt,
+    ))
+    let db = store.open_authority(
+        tasks,
+        store.object_authority(take writer, "bucket", 5000),
+        c,
+        r,
+        opening,
+    )
+        ?=> |failed| {
+            let store.Refusal(error: take reason, ..) = take failed
+            Unopened(take reason)
+        }
+    Ok((take db, take inspector))
 }
 
 // A Directory controller with a Fleet bucket checks §12.2 before opening its local Store
@@ -624,9 +675,26 @@ pub fn shared_main(
     // LISTEN, the DNS steering, the recovery recipient, `fleet.place.host_max`,
     // `fleet.place.batch`, `fleet.control.head_clients`, `fleet.control.background`,
     // `fleet.control.cold_heads_per_s`, `fleet.horizon.time_reserve_ms`,
-    // `fleet.place.host_retained_max` and the founder flag come first, then the six control
-    // Store bootstrap words and `fleet.bucket.recover_days`.
+    // `fleet.place.host_retained_max` and the founder flag come first. Shared controllers
+    // then take six control Store bootstrap words. Both modes take `fleet.bucket.recover_days`.
     let founder = args.get(argv, 10u64)
+    if founder == Some("single") && args.len(argv) == 12u64 {
+        let Some(days) = recover_days_arg(argv, 11u64) else {
+            return Error(refuse(err, "control", "invalid fleet.bucket.recover_days", 64u8))
+        }
+        return run_controller(
+            SingleControl(credential, days),
+            keys,
+            c,
+            r,
+            tasks,
+            n,
+            argv,
+            err,
+            input,
+            sealer_out,
+        )
+    }
     if args.len(argv) != 18u64 || !(founder == Some("0") || founder == Some("1")) {
         return Error(refuse(err, "control", "invalid restricted controller bootstrap", 64u8))
     }
@@ -700,7 +768,7 @@ pub fn publish_main(
         recover_days: days,
     )
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
-    let mut dst = control_client(cfg, n, tasks, c, r, lanes)
+    let mut dst = control_client(cfg.root, cfg.credential, n, tasks, c, r, lanes)
         ?=> |_| refuse(err, "bucket", "cannot open the restricted control prefix", 74)
     let mut op = store.writer_opening(Directory, 2147483648u64, store.default_settings())
     op.settings.create = Some(false)

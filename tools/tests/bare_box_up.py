@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import struct
 import subprocess
 import sys
 
@@ -72,6 +73,97 @@ def detached_http(hirsel):
         run('systemctl', 'stop', unit)
 
 
+def loopback_case(hirsel):
+    """Send an admitted release through the founder, then inspect a streamed bucket head."""
+    from datetime import datetime, timezone
+    import pwd
+    import shutil
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from fleet_deploy_delivery import address, deploy_fixture, submit_fixture, until
+    from fleet_host_erase import fetch_object
+    from fleet_journal_law import build_cell_place, head_frames, swap
+    from scratch_xdg import scratch_xdg
+
+    account = pwd.getpwnam('hirsel')
+    user = dict(user=account.pw_uid, group=account.pw_gid, extra_groups=[])
+    work = STATE / 'loopback-law'
+    work.mkdir(mode=0o700)
+    shutil.chown(work, user=account.pw_uid, group=account.pw_gid)
+    env = dict(os.environ, HOME=str(work), TMPDIR=str(work),
+               XDG_CONFIG_HOME='/var/lib/hirsel-credentials',
+               **scratch_xdg(work / 'operator-cache', work / 'operator'))
+    pin = work / 'context.hcfg'
+    identity = run(sys.executable, Path(__file__).resolve(), '--pin', pin, env=env, **user)
+
+    def operator(*args):
+        return json.loads(run(hirsel, *args, '--context', pin, '--json', env=env, cwd=work, **user))['result']
+
+    node = operator('host', 'show')
+    assert node['node'] == '1' and node['bucket'] and node['journal_ready'], node
+    bucket = node['bucket']
+    endpoint = bucket['endpoint']
+    bucket_dir = STATE / 'bucket'
+    port = (bucket_dir / 'port.json').read_bytes()
+    assert endpoint == f'http://127.0.0.1:{json.loads(port)}', bucket
+    assert (bucket_dir / 'index').is_dir()
+    credential_file = STATE / 'credentials.json'
+    assert credential_file.stat().st_mode & 0o777 == 0o600
+    credentials = credential_file.read_bytes()
+    roles = json.loads(credentials)
+    assert set(roles) == {'control', 'worker', 'restore'}
+    for field in ('access_key_id', 'secret_access_key'):
+        assert len({r[field] for r in roles.values()}) == 3, f'role {field} reused'
+
+    # The CLI runs the same managed launcher as the unit. It must refuse before
+    # delegating a child, persisting credentials, or spawning the bucket helper.
+    bad_state = work / 'nonzero-cache'
+    refused = subprocess.run(
+        [hirsel, 'host', 'run', '--state', bad_state, '--ports', address().rsplit(':', 1)[1],
+         '--set', 'host.objects_cache_bytes=1'], env=env, cwd=work, **user,
+        capture_output=True, text=True, timeout=10,
+    )
+    assert refused.returncode and 'objects-cache=0' in refused.stderr, refused
+    assert not (bad_state / 'bucket').exists()
+
+    recipe, code = build_cell_place(hirsel, work, env, **user)
+    addr = address()
+    binding = deploy_fixture(work / 'manifest', 'loopback', addr)
+    submit_fixture([str(hirsel), 'deploy', '--recipe', recipe, '--code-store', str(code),
+                    '--context', str(pin), *binding, '--wait', '--json'],
+                   env=env, cwd=work, placed=False, **user)
+    # An ordinary deploy registers the group without its Store; ask the controller
+    # to assign it to the founder so the real signed delivery admits the journal slot.
+    run(sys.executable, Path(__file__).resolve(), '--place', identity, env=env, **user)
+
+    def status():
+        return operator('status', '--group', 'loopback')
+
+    def served():
+        return (row := status())['health'] == 'Serving' and row
+
+    installed = until('the founder did not seat its first Place', served)
+    assert installed['store_id'], installed
+    assignment, = [a for a in operator('host', 'show')['assignments']
+                   if a['group'] == 'loopback' and a['current']]
+    assert swap(hirsel, env, STATE, addr, 9441, **user) == 0
+    restore = roles['restore']
+    head = fetch_object(endpoint, f"{bucket['prefix']}place/{assignment['place']}/head", bucket=bucket['name'],
+                        access=restore['access_key_id'], secret=restore['secret_access_key'].encode(),
+                        region=bucket['aws_region'], stamp=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ'))
+    assert 0x0100 in head_frames(head), 'the Fleet Place head has no streamed attachment'
+
+    def check_restart():
+        assert (bucket_dir / 'port.json').read_bytes() == port
+        assert credential_file.read_bytes() == credentials
+        assert operator('host', 'show')['bucket'] == bucket
+        recovered = until('the founder did not reseat its Place after restart', served)
+        assert recovered['store_id'] == installed['store_id']
+        assert swap(hirsel, env, STATE, addr, 9442, **user) == 9441
+
+    return check_restart
+
+
 def exercise(hirsel):
     if STATE.exists() or any(UNITS.glob('hirsel*.socket')) or (UNITS / 'hirsel.service').exists():
         raise ValueError('this law needs a fresh systemd VM')
@@ -114,6 +206,7 @@ def exercise(hirsel):
         assert [(node['node'], node['state']) for node in status['nodes']] == [(1, 'serving')], status
         return keys, status['controller_incarnation']
 
+    check_restart = loopback_case(hirsel)
     keys, epoch = snapshot()
     pid = run('systemctl', 'show', '-p', 'MainPID', '--value', 'hirsel.service')
     assert int(pid) > 1
@@ -125,15 +218,27 @@ def exercise(hirsel):
     run('systemctl', 'restart', 'hirsel.service')
     recovered, new_epoch = snapshot()
     assert recovered == keys and new_epoch == epoch + 1
+    check_restart()
     assert public_sockets(run('systemctl', 'show', '-p', 'MainPID', '--value', 'hirsel.service')) == listeners
     run('systemctl', 'stop', HTTP_SOCKET)
     for name in ('hirsel.service', *PUBLIC_SOCKETS):
         state = run('systemctl', 'show', '-p', 'ActiveState,Result', name)
         assert set(state.splitlines()) == {'ActiveState=inactive', 'Result=success'}, (name, state)
     detached_http(hirsel)
-    print('passed occupied-port refusal, activation, one-node Directory startup, repeated install, '
+    print('passed occupied-port refusal, activation, streamed loopback startup, repeated install, '
           'recovery, default stop transaction, and detached HTTP')
 
 
 if __name__ == '__main__':
-    exercise(Path(sys.argv[1]).resolve())
+    if sys.argv[1] == '--pin':
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'core/tools'))
+        from operator_fixture import pin_host
+        print(pin_host(STATE, Path(sys.argv[2])))
+    elif sys.argv[1] == '--place':
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        from fleet_deploy_delivery import place_host
+        identity = sys.argv[2]
+        catalog = struct.pack('<QQ', int(identity[:16], 16), int(identity[16:], 16))
+        place_host(STATE, catalog, 'loopback', 1, target=1)
+    else:
+        exercise(Path(sys.argv[1]).resolve())

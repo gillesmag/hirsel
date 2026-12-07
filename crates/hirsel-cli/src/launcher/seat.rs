@@ -1,13 +1,19 @@
 //! The host's bucket credential source and the private rights of one serving launch.
-use super::session::{Launch, Mode, Wire};
+use super::session::{Launch, Seat};
 use crate::sealed_store::{FLEET_WORKER, Vault};
 use hirsel_core_net::{CredSource, secret_rights::*};
 use hirsel_launch::resolver::Ceiling;
 use std::{io, path::Path};
 
-pub(super) struct Credentials {
-    name: String,
+pub(super) enum Credentials {
+    Sealed(String),
+    Local {
+        root: Seat,
+        material: hirsel_core_net::host_envelope::PrivateBytes,
+    },
 }
+
+const LOCAL_WORKER_CREDENTIAL: &str = "local_bucket_worker";
 
 impl Credentials {
     pub(super) fn attach(
@@ -15,13 +21,11 @@ impl Credentials {
         envelope: &[u8],
         current: Option<&Self>,
     ) -> io::Result<Self> {
-        if current.is_some_and(|seat| seat.name != FLEET_WORKER) {
+        if current.is_some_and(|seat| !matches!(seat, Self::Sealed(name) if name == FLEET_WORKER)) {
             return Err(io::Error::other("CredentialSourceConflict"));
         }
         Vault::at(state).attach_worker(envelope)?;
-        Ok(Self {
-            name: FLEET_WORKER.into(),
-        })
+        Ok(Self::Sealed(FLEET_WORKER.into()))
     }
 
     pub(super) fn resolve(
@@ -52,11 +56,15 @@ impl Credentials {
         // Open the agreed envelope before admission. Serving resolves it again
         // so the next process uses the current generation after rotation.
         vault.resolve(&name)?;
-        Ok(Some(Self { name }))
+        Ok(Some(Self::Sealed(name)))
     }
 
     pub(super) fn preview(&self) -> String {
-        format!("Fleet seat Cred sealed:{} kdf", self.name)
+        let name = match self {
+            Self::Sealed(name) => name,
+            Self::Local { .. } => LOCAL_WORKER_CREDENTIAL,
+        };
+        format!("Fleet seat Cred sealed:{name} kdf")
     }
 }
 
@@ -103,10 +111,24 @@ pub(super) fn bucket_rights(
     state: &Path,
 ) -> io::Result<Vec<SecretRight>> {
     let credentials = credentials.ok_or_else(|| io::Error::other("NoCredentials"))?;
+    let (name, material) = match credentials {
+        Credentials::Sealed(name) => (name.as_str(), Vault::at(state).resolve(name)?),
+        Credentials::Local { root, material }
+            if seat.endpoint == root.endpoint
+                && seat.bucket == root.bucket
+                && seat.region == root.region
+                && seat.prefix.starts_with(&root.prefix) =>
+        {
+            (LOCAL_WORKER_CREDENTIAL, material.clone())
+        }
+        Credentials::Local { .. } => {
+            return Err(io::Error::other("seat is outside the host's local_bucket"));
+        }
+    };
     seat_records(
         [&seat.endpoint, &seat.region, &seat.bucket, &seat.prefix],
-        &credentials.name,
-        crate::sealed_store::Vault::at(state).resolve(&credentials.name)?,
+        name,
+        material,
         resolver,
     )
 }

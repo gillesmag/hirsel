@@ -29,6 +29,7 @@ fn link_mock_node() -> platform.operator.Node {
         capacity_bytes: 0,
         awake: list.new(),
         owed_count: 0,
+        journal_ready: true,
     )
 }
 

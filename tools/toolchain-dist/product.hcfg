@@ -427,6 +427,24 @@ product_v1.Product(
                 root_limit: Some(4294967296),
             ),
         ),
+        (
+            "local_bucket",
+            Helper(
+                package: Some("local_bucket"),
+                entry: "local_bucket_main/main",
+                grants: [
+                    Dir("{cwd}"),
+                    Clock,
+                    Random,
+                    Tasks,
+                    Stdin,
+                    Stdout,
+                    Stderr,
+                    Net(Listen(cidr: "127.0.0.1/32", first_port: 0, last_port: 65535)),
+                ],
+                source_workspace: Some(["claim_rule", "local_bucket", "store"]),
+            ),
+        ),
         ("store_erase", Helper(entry: "store_tool/erase_seat", grants: [Clock, Random, Tasks])),
         (
             "code_publish",

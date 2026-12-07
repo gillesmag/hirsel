@@ -157,6 +157,14 @@ pub(super) fn ready_loop(
                         return Err(err);
                     }
                 }
+            } else if state.join("bucket/port.json").try_exists()? {
+                if conn.send(&Ask::Node).is_ok()
+                    && matches!(conn.recv(), Ok(Some(Answer::Node(node)))
+                        if node.enrolled == Some(1) && node.journal_ready)
+                    && fleet_ready(state)?
+                {
+                    return Ok(());
+                }
             } else if conn.send(&Ask::Identify).is_ok()
                 && matches!(conn.recv(), Ok(Some(Answer::Catalog(..))))
                 && fleet_ready(state)?

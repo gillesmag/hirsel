@@ -22,7 +22,6 @@ fn place(mut reg: runner.Registry[(), store.Cell[u64]]) -> Result[(), runner.Reg
 
 pub fn main(
     n: Net,
-    cache: Dir,
     c: Clock,
     r: Random,
     tasks: Tasks,
@@ -30,6 +29,7 @@ pub fn main(
     process: Process,
     errors: Stderr,
     telemetry: Telemetry,
+    _input: Stdin,
 ) -> Result[(), Exit] waits {
     let Some(
         _,
@@ -46,14 +46,13 @@ pub fn main(
         errors,
         tasks,
         scoped fn() -> Result[runner.PlaceSetup[(), store.Cell[u64], ()], runner.MainError] {
-            configuration(n, cache, c, r, tasks, a, telemetry)
+            configuration(n, c, r, tasks, a, telemetry)
         },
     )
 }
 
 fn serve(
     n: Net,
-    cache: Dir,
     c: Clock,
     r: Random,
     tasks: Tasks,
@@ -61,13 +60,14 @@ fn serve(
     process: Process,
     errors: Stderr,
     telemetry: Telemetry,
+    _input: Stdin,
 ) -> Result[(), Exit] waits {
     runner.serve_main(
         process,
         errors,
         tasks,
         scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
-            let config = configuration(n, cache, c, r, tasks, a, telemetry)?
+            let config = configuration(n, c, r, tasks, a, telemetry)?
             let served: runner.PlaceConfig[
                 (),
                 store.Cell[u64],
@@ -90,7 +90,6 @@ fn serve(
 
 fn configuration(
     n: Net,
-    cache: Dir,
     c: Clock,
     r: Random,
     tasks: Tasks,
@@ -103,7 +102,7 @@ fn configuration(
         lanes: s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576),
         level: "primary-copy",
         op_ms: 3750,
-        cache: Some((cache, 8388608u64, 0u64)),
+        cache: None,
     ))
     Ok(runner.PlaceSetup(
         startup: None,
