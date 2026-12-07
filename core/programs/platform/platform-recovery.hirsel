@@ -1182,8 +1182,16 @@ fn placed_rest(
         if !p.control && p.old == gen {
             if is_holding(p) {
                 // A woken or relaunched OLD's open is its run's first: applied as such, then
-                // the hold is asked for (RUNNER-SPEC §14.3 "The hold").
-                cut_or_run_placed(mut h, c, g, name, gen, clone(reply), now, mut out)
+                // the hold is asked for (RUNNER-SPEC §14.3 "The hold"). A reply to `HostHold`
+                // itself is not a run-open refusal.
+                let hold_reply = p.hold_asked
+                    && match reply {
+                        PlaceHeld(_) | PlaceRefused(_) => true,
+                        _ => false,
+                    }
+                if !hold_reply {
+                    cut_or_run_placed(mut h, c, g, name, gen, clone(reply), now, mut out)
+                }
                 hold_placed(mut h, name, reply, mut out)
                 return
             }

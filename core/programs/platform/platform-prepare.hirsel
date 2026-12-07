@@ -372,8 +372,8 @@ fn is_holding(p: Prep) -> bool noalloc {
 
 // OLD's reply while a deploy waits for its hold (RUNNER-SPEC §14.3 "The hold"). The open of
 // a woken or relaunched OLD has been applied to its run first, so its `HostStoreAccepted`
-// is already out. `PlaceHeld(false)` and a refusal (no live endpoint) wait for OLD's end,
-// which relaunches it.
+// is already out. `PlaceHeld(false)` and the launcher's missing-endpoint refusal wait for
+// OLD's end, which relaunches it; any other refusal from a live OLD fails the deploy.
 fn hold_placed(
     mut h: Host,
     name: String,
@@ -424,8 +424,12 @@ fn hold_placed(
         PlaceHeld(false) => {
             p.hold_asked = false
         },
-        PlaceRefused(_) => {
+        PlaceRefused(why) => if p.hold_asked {
             p.hold_asked = false
+            if why != "the child has no live endpoint" {
+                prep_fail(mut h, name, take p, "hold: \(why)", false, mut out)
+                return
+            }
         },
         PlaceOpened(_) => if !p.hold_asked && serves_ready(h, name, p.old) {
             list.push(

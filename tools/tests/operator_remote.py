@@ -83,7 +83,7 @@ def law(driver, root):
         reservation.bind(("127.0.0.1", 0))
         address = f"127.0.0.1:{reservation.getsockname()[1]}"
     settings = root / "host.hcfg"
-    settings.write_text(f'host_v1.Host(operator_listen: Some("{address}"), max_places: Some(4))\n')
+    settings.write_text(f'host_v1.Host(operator_listen: Some("{address}"), max_places: Some(4), idle_ms: Some(1500))\n')
     command = [driver, "dev", "launcher", "--state", state, "--control", state / "launcher.sock",
                "--operator-listen", state / "operator.sock", "--settings", settings]
     with running(command, root / "host.log", root, local) as host:

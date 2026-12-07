@@ -311,9 +311,201 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
             && gens(pv, "g") == one(1u64),
         "L44 preview mismatch: OLD's abort answer did not fail the deploy",
     )
+    holding_loss_cases(c, rnd)
     release_recovery_traces(c, rnd)
     bucket_absent_witness(c, rnd)
     Ok(())
+}
+
+// L44 recovery across the cold-Begin and `Holding` relaunch windows (30409 Q3 table).
+fn holding_loss_cases(c: Clock, rnd: Random) waits {
+    // 1) Host lost before the cold-Begin transaction: no deploy row, row stays Clean, and
+    // re-driving the request admits again, wakes the cold group, and commits.
+    let due1 = T0 + 60000u64
+    let mut r1 = rig(c, rnd, 4u64)
+    add(mut r1, "g", "t")
+    op_wake(mut r1, "g")
+    answer_opened(mut r1, "g", 1u64)
+    admit_new(mut r1, summary_of(1u64, 1u64, launcher.no_grants()), "")
+    idle_stop(mut r1, "g", Some(due1))
+    expect(is_clean(r1, "g"), "L44 Q3.1: group did not go cold")
+    let req1 = clone(r1.req)
+    let mut b1 = restart(take r1, 4u64)
+    expect(
+        option.is_none(deploy_outcome(b1.h, "g")),
+        "L44 Q3.1: before cold-Begin, found a deploy row",
+    )
+    expect(is_clean(b1, "g"), "L44 Q3.1: before cold-Begin, row was not Clean")
+    expect(timers(b1.h).wall_ms == Some(due1), "L44 Q3.1: before cold-Begin, due timer changed")
+    expect(list.len(gens(b1, "g")) == 0u64, "L44 Q3.1: before cold-Begin, unexpected launch")
+    let _ = begin_with(mut b1, clone(req1), AttestedInput(image_two()))
+    expect(admits(b1) == 1u64, "L44 Q3.1: re-driving the request did not admit")
+    let mut ev1: List[launcher.Event] = list.new()
+    list.push(
+        mut ev1,
+        Admitted(b1.a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), ""),
+    )
+    feed(mut b1, take ev1)
+    assembled_new(mut b1)
+    expect(
+        is_dirty(b1, "g", 2u64) && gens(b1, "g") == one(2u64) && still_preparing(b1),
+        "L44 Q3.1: re-driven Begin did not wake the cold group at gen 2",
+    )
+    answer_opened(mut b1, "g", 1u64)
+    let old_b1 = last(b1, "g")
+    commits_from_hold(mut b1, old_b1)
+    expect(
+        is_dirty(b1, "g", 3u64) && committed_once(b1),
+        "L44 Q3.1: re-driven cold deploy did not commit once",
+    )
+    close_rig(take b1)
+
+    // 2) Host lost after the cold-Begin transaction, before the Start reaches the launcher:
+    // Preparing old = g + 1, Dirty(g + 1), no child -> failed "interrupted", row probed, and
+    // that probe's clean stop writes Clean(next_due).
+    let due2 = T0 + 60000u64
+    let next_due2 = T0 + 120000u64
+    let mut r2 = rig(c, rnd, 4u64)
+    add(mut r2, "g", "t")
+    op_wake(mut r2, "g")
+    answer_opened(mut r2, "g", 1u64)
+    admit_new(mut r2, summary_of(1u64, 1u64, launcher.no_grants()), "")
+    idle_stop(mut r2, "g", Some(due2))
+    expect(is_clean(r2, "g"), "L44 Q3.2: group did not go cold before cold-Begin")
+    let a2 = r2.a
+    let lost_start = apply(mut r2, Got(Assembled(a2, image_two(), image_two(), 5u64, 6u64)))
+    let _ = take lost_start
+    let (old_gen2, kept_due2) = deploy_old(r2)
+    expect(
+        old_gen2 == 2u64 && !kept_due2 && is_dirty(r2, "g", 2u64) && still_preparing(r2),
+        "L44 Q3.2: cold-Begin did not commit Preparing(old=2) and Dirty(2)",
+    )
+    let mut b2 = restart(take r2, 4u64)
+    expect(
+        failed_with(b2, "interrupted before the cutover")
+            && asked_of(b2, 3u64) == 0u64
+            && is_dirty(b2, "g", 3u64)
+            && gens(b2, "g") == one(3u64)
+            && b2.h.probes == 1u64
+            && collection_keeps(mut b2, false, true),
+        "L44 Q3.2: after cold-Begin before Start, restart did not fail interrupted and probe gen 3",
+    )
+    let probed2 = last(b2, "g")
+    answer_opened(mut b2, "g", 1u64)
+    finish(mut b2, probed2, Code(0i32), Some(Some(next_due2)))
+    expect(
+        is_clean(b2, "g") && timers(b2.h).wall_ms == Some(next_due2),
+        "L44 Q3.2: the probe's clean stop did not write Clean(next_due)",
+    )
+    close_rig(take b2)
+
+    // 3) Host lost before the rewake transaction: Preparing old = g, End(g) still in the
+    // launcher's inventory -> deploy fails interrupted and End(g) applies to Clean(due).
+    let due3 = T0 + 90000u64
+    let (base3, old3) = held_rig(c, rnd)
+    let mut r3 = take base3
+    let _ = launcher.end(mut r3.f, old3, Code(0i32), Some(Some(due3)))
+    let mut b3 = restart(take r3, 4u64)
+    expect(
+        failed_with(b3, "interrupted before the cutover")
+            && asked_of(b3, 3u64) == 0u64
+            && is_clean(b3, "g")
+            && timers(b3.h).wall_ms == Some(due3)
+            && list.len(gens(b3, "g")) == 0u64
+            && b3.h.probes == 0u64
+            && collection_keeps(mut b3, false, true),
+        "L44 Q3.3: before rewake, restart did not fail interrupted and apply End(1) to Clean(due)",
+    )
+    close_rig(take b3)
+
+    // 4) Host lost after the rewake transaction, before Start or End acknowledgement:
+    // Preparing old = g + 1, Dirty(g + 1), End(g) repeated -> End(g) is fenced (§14.4),
+    // deploy fails interrupted, and the row is probed.
+    let due4 = T0 + 90000u64
+    let next_due4 = T0 + 180000u64
+    let (base4, old4) = held_rig(c, rnd)
+    let mut r4 = take base4
+    let end_ev4 = launcher.end(mut r4.f, old4, Code(0i32), Some(Some(due4)))
+    let lost_rewake = apply(mut r4, Got(clone(end_ev4[0u64])))
+    let _ = take lost_rewake
+    let (old_gen4, _) = deploy_old(r4)
+    expect(
+        old_gen4 == 2u64 && is_dirty(r4, "g", 2u64) && still_preparing(r4),
+        "L44 Q3.4: rewake transaction did not commit Preparing(old=2) and Dirty(2)",
+    )
+    let mut b4 = restart(take r4, 4u64)
+    let mut acked_old4 = false
+    for req in b4.asked {
+        if let Acknowledge(child) = req {
+            if launcher.same_child(child, old4) {
+                acked_old4 = true
+            }
+        }
+    }
+    expect(
+        acked_old4
+            && failed_with(b4, "interrupted before the cutover")
+            && asked_of(b4, 3u64) == 0u64
+            && is_dirty(b4, "g", 3u64)
+            && gens(b4, "g") == one(3u64)
+            && b4.h.probes == 1u64
+            && collection_keeps(mut b4, false, true),
+        "L44 Q3.4: repeated End(1) was not fenced, or restart did not fail interrupted and probe gen 3",
+    )
+    let probed4 = last(b4, "g")
+    answer_opened(mut b4, "g", 1u64)
+    finish(mut b4, probed4, Code(0i32), Some(Some(next_due4)))
+    expect(
+        is_clean(b4, "g") && timers(b4.h).wall_ms == Some(next_due4),
+        "L44 Q3.4: the probe's clean stop did not write Clean(next_due)",
+    )
+    close_rig(take b4)
+
+    // 5) Host lost after Start of g + 1, before (0: before PlaceOpened, 1: before PlaceHeld)
+    // and after (2: after PlaceHeld(true)) the hold grant: child g + 1 is adopted, sent
+    // HostAbort, and failure is recorded only on PlaceAborted.
+    for phase in [0u64, 1u64, 2u64] {
+        let (base5, old5) = held_rig(c, rnd)
+        let mut r5 = take base5
+        finish(mut r5, old5, Code(0i32), Some(None))
+        let woken5 = last(r5, "g")
+        expect(
+            is_dirty(r5, "g", 2u64) && still_preparing(r5),
+            "L44 Q3.5: rewake did not start gen 2",
+        )
+        if phase >= 1u64 {
+            answer_opened(mut r5, "g", 1u64)
+        }
+        if phase >= 2u64 {
+            old_says(mut r5, woken5, PlaceHeld(true))
+            expect(describes(r5) == 1u64, "L44 Q3.5: PlaceHeld(true) did not start describe")
+        }
+        let mut b5 = restart(take r5, 4u64)
+        expect(
+            list.len(gens(b5, "g")) == 0u64
+                && asked_of(b5, 2u64) == 0u64
+                && asked_of(b5, 3u64) == 1u64
+                && still_preparing(b5)
+                && is_dirty(b5, "g", 2u64)
+                && collection_keeps(
+                    mut b5,
+                    true,
+                    true,
+                ), "L44 Q3.5 \(phase): adopted gen 2 did not receive HostAbort or decided before PlaceAborted",
+        )
+        old_says(mut b5, woken5, PlaceAborted)
+        expect(
+            failed_with(b5, "interrupted before the cutover")
+                && is_dirty(b5, "g", 2u64)
+                && rooted_at(b5, image(), 1u64)
+                && collection_keeps(
+                    mut b5,
+                    false,
+                    true,
+                ), "L44 Q3.5 \(phase): PlaceAborted did not fail the deploy and drop NEW's root",
+        )
+        close_rig(take b5)
+    }
 }
 
 type Pair {
@@ -1383,6 +1575,20 @@ fn preparing_end_by_stage(c: Clock, rnd: Random) -> Result[(), ()] waits {
         )
         close_rig(take r)
     }
+    // A Refused HostHold from a live OLD fails the deploy without waiting for an end or
+    // sending HostAbort.
+    let (declined_base, live_old) = held_rig(c, rnd)
+    let mut declined = take declined_base
+    old_says(mut declined, live_old, PlaceRefused("Store acceptance required"))
+    expect(
+        failed_with(declined, "hold: Store acceptance required")
+            && asked_of(declined, 3u64) == 0u64
+            && describes(declined) == 0u64
+            && is_dirty(declined, "g", 1u64)
+            && launches(declined, "g") == 1u64,
+        "holding: a live OLD's Refused HostHold did not fail the deploy immediately without HostAbort",
+    )
+    close_rig(take declined)
     // A retiring group's OLD is not relaunched: its clean end before the grant fails the
     // deploy instead of leaving it waiting for a hold.
     let (leaving, stopped) = held_rig(c, rnd)

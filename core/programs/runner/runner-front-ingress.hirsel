@@ -1580,6 +1580,7 @@ fn run_front_group(
     // An arrival accepted while readiness was deferred. It is admitted after that readiness,
     // for the ordering `AcceptedClient` keeps.
     let mut held_arrival: Option[(FrontArrival, u64)] = None
+    let mut place_closed = false
     loop {
         if !front_drain_outbound(mut group, out) {
             break
@@ -1917,7 +1918,10 @@ fn run_front_group(
                 unlistened = true
                 true
             },
-            PlaceDisconnected => false,
+            PlaceDisconnected => {
+                place_closed = true
+                false
+            },
         }
         if !healthy {
             break
@@ -1968,7 +1972,9 @@ fn run_front_group(
     close_front_inbox(take inbox)
     front_flush_pending_sends_closing(mut group)
     release_front_legs(take away)
-    if released && list.len(ids) == 0u64 {
+    let stopped_accepting = place_closed
+        && ((parked && !needs_ack) || option.is_some(admission_cut))
+    if (released || stopped_accepting) && list.len(ids) == 0u64 {
         Ok(())
     } else {
         Error(Reset)

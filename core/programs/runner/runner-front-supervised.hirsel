@@ -92,7 +92,7 @@ const INGRESS_ROWS_REFUSED: u8 = 7u8
 type IngressEvent: send =
     IngressOrder(Bytes)
     | IngressLost
-    | IngressEnded(u64)
+    | IngressEnded(u64, bool)
     | IngressEdge(EdgeArrival)
     | IngressH2Event(FrontEvent)
     | IngressSought(Bytes)
@@ -186,7 +186,7 @@ fn run_ingress_group(take job: IngressGroup) waits {
     ) = take job
     let mut config = std.http.defaults()
     config.sockets_max = sockets_max
-    let _ = serve_front_group(
+    let clean = match serve_front_group(
         take listener,
         take place,
         tasks,
@@ -196,8 +196,11 @@ fn run_ingress_group(take job: IngressGroup) waits {
         funding,
         take commands,
         take routing,
-    )
-    let _ = channel.send(events, IngressEnded(transfer))
+    ) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+    let _ = channel.send(events, IngressEnded(transfer, clean))
 }
 
 type IngressGroups {
@@ -1137,15 +1140,23 @@ fn supervise_ingress_loop(
                 }
                 continue
             },
-            IngressEnded(ended) => {
-                let _ = map.remove(mut groups.controls, ended)
+            IngressEnded(ended, clean) => {
+                let was_active = option.is_some(map.remove(mut groups.controls, ended))
                 if let Some((take group, debit)) = map.remove(mut groups.running, ended) {
                     let _ = task.join(take group)
                     if let Some(available) = groups.room {
                         groups.room = Some(available + debit)
                     }
                 }
-                (INGRESS_ENDED, ended)
+                // A Place that stopped accepting (idle park or drain) and closed its Front
+                // stream cleanly is no longer accepting, so the launcher withdraws it without
+                // SIGTERM (docs/spec/launch.md "Ingress rights").
+                let notice = if clean && was_active {
+                    INGRESS_WITHDRAWN
+                } else {
+                    INGRESS_ENDED
+                }
+                (notice, ended)
             },
             IngressOrder(take order) => {
                 let mut at = 0u64
