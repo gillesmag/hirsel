@@ -13,6 +13,8 @@ mod numeric;
 mod scale;
 #[path = "wasm_compute/simd.rs"]
 mod simd;
+#[path = "wasm_compute/steps.rs"]
+mod steps;
 use hirsel_core_contained::wasmtime::{Config, Engine};
 use hirsel_core_driver::{
     CheckRequest, Driver, Meter,
@@ -83,6 +85,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     if selector == ["bounds"] {
         return bounds::check(&kit);
     }
+    if selector == ["steps"] {
+        return steps::check(&kit);
+    }
     if selector == ["digests"] {
         return digests::check(&checkout, &kit);
     }
@@ -104,7 +109,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if !selector.is_empty() {
         return Err(
-            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, bounds, digests, matrix-eval, matrix-doc-eval LIBRARIES, status, scale UNITS, matrix ARTIFACT FIXTURES, or payer-scopes OUTPUT"
+            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, bounds, steps, digests, matrix-eval, matrix-doc-eval LIBRARIES, status, scale UNITS, matrix ARTIFACT FIXTURES, or payer-scopes OUTPUT"
                 .into(),
         );
     }
@@ -150,6 +155,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if let Err(e) = bounds::check(&kit) {
         failures.push(format!("bounds runs: {e}"));
+    }
+    if let Err(e) = steps::check(&kit) {
+        failures.push(format!("step budgets: {e}"));
     }
     if let Err(e) = digests::check(&checkout, &kit) {
         failures.push(format!("digests: {e}"));

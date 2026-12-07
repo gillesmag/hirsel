@@ -70,6 +70,45 @@ fn transfer_cells(module: &Module, f: FuncId) -> (Vec<u64>, Vec<u64>, u64) {
     (params, results, p.max(r))
 }
 
+/// Whether `inst` runs the drop worklist, which can run finalizers and hooks
+/// and so spend steps: a drop or release of a type that needs one.
+pub(super) fn drops(module: &Module, recipes: &[RecipeRow], inst: &Inst) -> bool {
+    matches!(*inst, Inst::Drop { ty, .. } | Inst::Release { ty, .. } if needs_drop(module, recipes, ty))
+}
+
+/// W8.4: the step-neutral functions, native's fixpoint with Wasm32's entries.
+/// A runtime operation native counts neutral lowers to an entry
+/// `compute-rt.json` marks neutral, but `hirsel_rt_drop` and
+/// `hirsel_rt_release` are not, and neither is an F function, whose transfers
+/// leave the window.
+fn neutral(
+    module: &Module,
+    recipes: &[RecipeRow],
+    classes: &classify::Classification,
+) -> Vec<bool> {
+    let mut neutral = vec![false; module.functions.len()];
+    loop {
+        let mut changed = false;
+        for (i, f) in module.functions.iter().enumerate() {
+            if !neutral[i]
+                && classes.form(FuncId(i as u32)) != Some(classify::Form::F)
+                && f.body.as_ref().is_some_and(|b| {
+                    b.insts.iter().all(|inst| {
+                        crate::core::steps::neutral_inst(module, b, inst, &neutral)
+                            && !drops(module, recipes, inst)
+                    })
+                })
+            {
+                neutral[i] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            return neutral;
+        }
+    }
+}
+
 /// What lowering a module reads from its classification (W2), and each
 /// function's names (P2, P4).
 pub(in crate::core::compute) struct Plan {
@@ -77,6 +116,8 @@ pub(in crate::core::compute) struct Plan {
     /// The most a frame writes past its own end before a transfer (W4.7): any
     /// callee's header and cells, or the drop step's.
     pub max_transfer: u64,
+    /// W8.4: whether each function is step-neutral on Wasm32.
+    pub neutral: Vec<bool>,
     /// Each function's link symbol: its D function's name, and the root of
     /// its step entry's and descriptor's, so no edit elsewhere renames them.
     pub symbols: Vec<String>,
@@ -86,8 +127,9 @@ pub(in crate::core::compute) struct Plan {
 }
 
 impl Plan {
-    pub fn new(module: &Module) -> Self {
+    pub fn new(module: &Module, recipes: &[RecipeRow]) -> Self {
         let classes = classify::classify(module, g0_options());
+        let neutral = neutral(module, recipes, &classes);
         let max_transfer = (0..module.functions.len())
             .map(|i| FuncId(i as u32))
             .filter(|&f| module.functions[f.index()].body.is_some())
@@ -97,6 +139,7 @@ impl Plan {
         Self {
             classes,
             max_transfer,
+            neutral,
             shared: vec![false; symbols.len()],
             symbols,
         }
@@ -189,7 +232,7 @@ fn emit_at(sink: &mut dyn Sink, local: Local, base: &Value, offset: u64) {
 
 impl Dfn<'_, '_> {
     /// Whether instruction `i`, `inst`, leaves the step function (W4.3, W6.2).
-    fn transfers(&self, i: usize, inst: &Inst) -> bool {
+    pub(super) fn transfers(&self, i: usize, inst: &Inst) -> bool {
         let classes = &self.plan.classes;
         match *inst {
             Inst::Call { call } => {
@@ -558,12 +601,14 @@ impl Dfn<'_, '_> {
         let callee = self.code.coerce(&pointer, &pt, &Type::Ptr);
         let attrs = CallAttrs::default();
         let op = Operation::Call(&sig, &callee, &values, &attrs);
+        self.flush_steps();
         let r = if sig.result.is_void() {
             self.effect(op);
             None
         } else {
             Some(self.emit(op))
         };
+        self.reload_steps();
         self.stop_test();
         self.failed_test(call.fail);
         for (k, &v) in results.iter().enumerate() {

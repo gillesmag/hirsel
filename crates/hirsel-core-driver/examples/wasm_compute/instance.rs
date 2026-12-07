@@ -63,7 +63,7 @@ impl Raw {
         Ok(u32::from_le_bytes(word))
     }
 
-    fn u64_at(&self, at: u32) -> Result<u64, Box<dyn Error>> {
+    pub(super) fn u64_at(&self, at: u32) -> Result<u64, Box<dyn Error>> {
         let mut word = [0u8; 8];
         self.memory.read(&self.store, at as usize, &mut word)?;
         Ok(u64::from_le_bytes(word))

@@ -35,22 +35,25 @@ impl Dfn<'_, '_> {
         Ok(())
     }
 
-    pub(super) fn edge(&mut self, from: usize, e: EdgeId) -> Label {
+    /// Where edge `e` jumps: its target, or the block of its copy when it
+    /// has arguments. Each lowering of an edge gets its own block, since a
+    /// step region lowers its blocks twice (W8).
+    pub(super) fn edge(&mut self, e: EdgeId) -> Label {
         let edge = &self.body.edges[e.index()];
         if edge.args.len == 0 {
-            Label::block(edge.target.0)
+            self.target(edge.target.index())
         } else {
-            Label::edge(from, e.0)
+            Label::edge(self.code.counter(), e.0)
         }
     }
-    /// The parallel copy of an edge with arguments, in its own block.
-    pub(super) fn edge_block(&mut self, from: usize, e: EdgeId) {
+    /// The parallel copy of an edge with arguments, in its own block `at`.
+    pub(super) fn edge_block(&mut self, at: Label, e: EdgeId) {
         let body = self.body;
         let edge = &body.edges[e.index()];
         if edge.args.len == 0 {
             return;
         }
-        self.block(Label::edge(from, e.0));
+        self.block(at);
         let args = edge.args.get(&body.pools.values).unwrap();
         let params = body.blocks[edge.target.index()]
             .params
@@ -60,24 +63,25 @@ impl Dfn<'_, '_> {
         for (&p, x) in params.iter().zip(&values) {
             self.put(p, x);
         }
-        self.br(Label::block(edge.target.0));
+        let to = self.target(edge.target.index());
+        self.br(to);
     }
 
     pub(super) fn terminator(&mut self, bi: usize) -> Lower<()> {
         let body = self.body;
         match body.terminators[bi] {
             Terminator::Jump(e) => {
-                let to = self.edge(bi, e);
+                let to = self.edge(e);
                 self.br(to);
-                self.edge_block(bi, e);
+                self.edge_block(to, e);
             }
             Terminator::Branch { condition, yes, no } => {
                 let (c, t) = self.typed(condition);
                 let c = self.cmp(Predicate::Ne, &t, &c, &int(0));
-                let (y, n) = (self.edge(bi, yes), self.edge(bi, no));
+                let (y, n) = (self.edge(yes), self.edge(no));
                 self.cond(&c, y, n);
-                self.edge_block(bi, yes);
-                self.edge_block(bi, no);
+                self.edge_block(y, yes);
+                self.edge_block(n, no);
             }
             Terminator::Switch {
                 value,
@@ -88,14 +92,14 @@ impl Dfn<'_, '_> {
                 let arms = arms.get(&body.pools.arms).unwrap();
                 let cases: Vec<(i128, Label)> = arms
                     .iter()
-                    .map(|arm| (i128::from(arm.value), self.edge(bi, arm.edge)))
+                    .map(|arm| (i128::from(arm.value), self.edge(arm.edge)))
                     .collect();
-                let default = self.edge(bi, otherwise);
+                let default = self.edge(otherwise);
                 self.effect(Operation::Switch(&t, &x, default, &cases));
-                for arm in arms {
-                    self.edge_block(bi, arm.edge);
+                for (arm, &(_, at)) in arms.iter().zip(&cases) {
+                    self.edge_block(at, arm.edge);
                 }
-                self.edge_block(bi, otherwise);
+                self.edge_block(default, otherwise);
             }
             Terminator::Return(values) => {
                 let values = values.get(&body.pools.values).unwrap();

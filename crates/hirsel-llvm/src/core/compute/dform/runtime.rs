@@ -1,4 +1,4 @@
-//! Steps (W8), allocation, and calls: of D functions (W3) and of runtime entries (R4).
+//! Allocation and calls: of D functions (W3) and of runtime entries (R4).
 
 use super::*;
 use hirsel_core_ir::HostOp;
@@ -62,22 +62,6 @@ impl Dfn<'_, '_> {
     }
     pub(super) fn charge_slot(&mut self, storage: AddressId) -> (Value, Type) {
         (Local::FrameCharge(storage.index()).into(), Type::Ptr)
-    }
-
-    /// W8 per step: one step from the account, or OutOfTime at the site.
-    pub(super) fn step(&mut self, fail: Option<BlockId>) {
-        let now = Value::global(compute_rt::STEPS_NOW);
-        let c = self.load(&Type::I64, &now, 8);
-        let out = self.cmp(Predicate::Eq, &Type::I64, &c, &int(0));
-        let (spent, ok) = (self.label("spent"), self.label("step"));
-        self.cond(&out, spent, ok);
-        self.block(spent);
-        let site = self.site.clone();
-        self.rt("hirsel_rt_steps_out", &[(site, Type::I64)]);
-        self.propagate_to(fail);
-        self.block(ok);
-        let left = self.bin(Binary::Sub, &Type::I64, &c, &int(1));
-        self.store(&Type::I64, &left, &now, 8);
     }
 
     pub(super) fn alloc(&mut self, inst: &Inst) -> Lower<()> {
@@ -241,9 +225,16 @@ impl Dfn<'_, '_> {
         if site {
             values.push(self.site.clone());
         }
+        let spends = !self.plan.neutral[g.index()];
+        if spends {
+            self.flush_steps();
+        }
         let r = self
             .code
             .call_named(&self.plan.name(g), sig.clone(), &values);
+        if spends {
+            self.reload_steps();
+        }
         self.stop_test();
         if !self.input.failures.call_is_infallible(Callee::Direct(g)) {
             let p = self.code.invocation(compute_rt::INVOCATION_FAILED);

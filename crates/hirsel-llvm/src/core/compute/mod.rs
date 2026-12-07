@@ -284,7 +284,7 @@ fn live(input: &Input<'_>, classes: &classify::Classification) -> BTreeSet<FuncI
 
 /// The functions [`lower`] emits for `input`, which the drop plan covers.
 pub fn lowered(input: &Input<'_>) -> BTreeSet<FuncId> {
-    live(input, &dform::Plan::new(input.module).classes)
+    live(input, &classify::classify(input.module, g0_options()))
 }
 
 /// Every non-core source site, numbered from 1 (W1.5: sites are words). The
@@ -335,7 +335,7 @@ impl ModulePlan {
 /// unshared until the cut is known.
 pub(in crate::core) fn plan(input: &Input<'_>) -> Lower<ModulePlan> {
     let module = input.module;
-    let frame = dform::Plan::new(module);
+    let frame = dform::Plan::new(module, input.recipes);
     let live = live(input, &frame.classes);
     close::unbound(input)?;
     let mut by_symbol = BTreeMap::new();

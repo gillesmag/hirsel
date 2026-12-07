@@ -126,7 +126,7 @@ impl FunctionEmitter<'_> {
 pub(super) struct Group {
     pub start: usize,
     pub end: usize,
-    cost: u64,
+    pub(in crate::core) cost: u64,
 }
 pub(super) fn groups(
     module: &Module,

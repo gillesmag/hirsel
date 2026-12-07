@@ -4,7 +4,7 @@
 //! an `i64` byte offset checked as W9 says, once per run of constant-offset
 //! accesses: a failed test stops the invocation (status 2) and every frame
 //! returns. Steps are
-//! taken one at a time from `hirsel_steps_now` (W8 with no local window).
+//! batched as native batches them, over a local window (W8, `window.rs`).
 //! A callee's failure comes back in `hirsel_invocation.failed`, its stop in
 //! `hirsel_invocation.status`, both tested after each call.
 
@@ -15,6 +15,7 @@ mod frame;
 mod runtime;
 mod scalars;
 mod simd;
+mod window;
 use simd::{HIGH_HALF, out_slots, wide};
 
 pub(super) use frame::{ENTRY_STRIDE, Plan};
@@ -251,13 +252,19 @@ struct Dfn<'a, 's> {
     params: usize,
     /// W9: the bounds tests the body's runs cover.
     runs: address::Runs,
+    /// W8: the step window.
+    window: window::Window,
 }
 
 impl Build for Dfn<'_, '_> {
     fn emit(&mut self, op: Operation<'_>) -> Value {
         self.code.emit(op)
     }
+    /// Every way out of the body writes the window back (W8.4).
     fn effect(&mut self, op: Operation<'_>) {
+        if matches!(op, Operation::Return(_) | Operation::Unreachable) {
+            self.flush_steps();
+        }
         self.code.effect(op)
     }
     fn load_with(&mut self, t: &Type, p: &Value, m: &Memory) -> Value {
@@ -331,6 +338,7 @@ pub(super) fn function(
         result: llvm.result.clone(),
         params,
         runs: address::Runs::default(),
+        window: window::Window::default(),
     };
     let lowered = if step {
         d.layout().map(|layout| d.frame = Some(layout))
@@ -388,6 +396,7 @@ pub(super) fn frame_bytes(input: &Input<'_>, plan: &Plan, live: &BTreeSet<FuncId
             result: Type::Void,
             params: 0,
             runs: address::Runs::default(),
+            window: window::Window::default(),
         };
         let stride = d.layout().map_err(|e| located(module, f, e))?.stride;
         minimum = minimum.max(stride);
@@ -440,8 +449,18 @@ impl Dfn<'_, '_> {
     fn addr(&mut self, a: AddressId) -> Value {
         self.load(&Type::I64, &Local::Address(a.index()).into(), 0)
     }
+    /// Calls runtime entry `name`, with the window in the account around an
+    /// entry that can spend steps (W8.4).
     fn rt(&mut self, name: &str, args: &[(Value, Type)]) -> Option<Value> {
-        self.code.rt(name, args)
+        let spends = Self::spends(name);
+        if spends {
+            self.flush_steps();
+        }
+        let r = self.code.rt(name, args);
+        if spends {
+            self.reload_steps();
+        }
+        r
     }
 
     fn lower(&mut self) -> Lower<()> {
@@ -476,6 +495,7 @@ impl Dfn<'_, '_> {
         }) {
             self.code.sink.alloca(HIGH_HALF, &Type::bytes(16), 16);
         }
+        self.open_window();
         if self.frame.is_some() {
             self.step_prologue();
         } else {
@@ -483,16 +503,17 @@ impl Dfn<'_, '_> {
         }
         self.runs = self.runs();
 
-        for (bi, block) in body.blocks.iter().enumerate() {
+        let (regions, groups) = self.batch();
+        for (bi, groups) in groups.iter().enumerate() {
             self.block(Label::block(bi));
-            for (j, inst) in block.insts.get(&body.insts).unwrap().iter().enumerate() {
-                let i = block.insts.start as usize + j;
-                self.at = i;
-                self.site = self.site_of(body.inst_anchors[i]);
-                self.inst(inst)?;
+            if let Some((number, region)) = regions.iter().enumerate().find(|(_, r)| r.header == bi)
+            {
+                self.region_dispatch(region, number);
             }
-            self.site = self.site_of(block.anchor);
-            self.terminator(bi)?;
+            self.block_body(bi, groups)?;
+        }
+        for (number, region) in regions.iter().enumerate() {
+            self.region_copy(region, number)?;
         }
 
         if self.frame.is_some() {

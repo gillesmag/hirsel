@@ -3,9 +3,9 @@ use super::*;
 
 pub(crate) struct Region {
     pub(crate) header: usize,
-    nodes: BTreeSet<usize>,
+    pub(in crate::core) nodes: BTreeSet<usize>,
     exits: BTreeSet<usize>,
-    cost: u64,
+    pub(in crate::core) cost: u64,
 }
 
 impl Region {
