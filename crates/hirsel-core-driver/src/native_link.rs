@@ -61,7 +61,7 @@ pub(super) fn deliver(
         address,
         recipe: assembly.map(|identity| identity.recipe),
         assembly: assembly.map(|identity| {
-            super::recipe_build::AssemblyRecord::new(
+            super::recipe_build::AssemblyRecord::with_digest(
                 ObjectRef {
                     hash: identity.recipe,
                     len: identity.recipe_len,
@@ -69,7 +69,9 @@ pub(super) fn deliver(
                 identity.toolchain,
                 identity.link_closure,
                 identity.decoded_bytes,
-                &binary.bytes,
+                binary.assembly_digest.unwrap_or_else(|| {
+                    hirsel_native_link::native_debug::ImageDigest::Assembly.hash(&binary.bytes)
+                }),
                 options.recording,
             )
         }),
@@ -484,6 +486,7 @@ pub(super) fn link_bundled_once(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn finalize_image<'a>(
     strip_elf: bool,
+    assembling: bool,
     bytes: Arc<Vec<u8>>,
     rows: impl IntoIterator<Item = &'a Arc<hirsel_core_ir::source::NativeDebug>>,
     sources: &hirsel_core_ir::source::SourceMap,
@@ -504,55 +507,17 @@ pub(super) fn finalize_image<'a>(
         )
         .map_err(|error| NativeStop::Link(format!("native debug binding: {error}")))?
     };
-    let bytes = if strip_elf {
+    let (bytes, assembly_digest) = if strip_elf {
         let stripped = Arc::new(strip_elf_symtab(&bytes)?);
-        retarget_detached_digest(&mut debug, &stripped)?;
-        stripped
+        let assembly_digest =
+            crate::native_debug::detached::retarget_digest(&mut debug, &stripped, assembling)?;
+        (stripped, assembly_digest)
     } else {
-        bytes
+        (bytes, None)
     };
-    Ok(NativeImage::new(bytes, debug, private_variants))
-}
-
-/// If the detached debug object identifies the image by exact byte digest
-/// (no GNU build ID), update its `.note.hirsel.image-digest` payload in place
-/// to match `stripped`.
-fn retarget_detached_digest(debug: &mut [u8], stripped: &[u8]) -> Result<(), NativeStop> {
-    use object::{Object as _, ObjectSection as _};
-
-    const IMAGE_NOTE: &str = ".note.hirsel.image-digest";
-    const HEADER_LEN: usize = 20; // 12-byte Nhdr + b"Hirsel\0" padded to 4 bytes
-
-    let range = {
-        let parsed = object::File::parse(&*debug)
-            .map_err(|error| NativeStop::Link(format!("parse detached debug: {error}")))?;
-        let Some(section) = parsed.section_by_name(IMAGE_NOTE) else {
-            return Ok(());
-        };
-        let Some((offset, size)) = section.file_range() else {
-            return Ok(());
-        };
-        let start = usize::try_from(offset)
-            .ok()
-            .and_then(|o| o.checked_add(HEADER_LEN))
-            .ok_or_else(|| NativeStop::Link("detached image-digest note offset overflow".into()))?;
-        let end = start
-            .checked_add(32)
-            .ok_or_else(|| NativeStop::Link("detached image-digest note end overflow".into()))?;
-        if usize::try_from(size)
-            .ok()
-            .is_none_or(|s| s < HEADER_LEN + 32)
-            || end > debug.len()
-        {
-            return Err(NativeStop::Link(
-                "detached image-digest note is truncated".into(),
-            ));
-        }
-        start..end
-    };
-    let digest = hirsel_native_link::native_debug::ImageDigest::Detached.hash(stripped);
-    debug[range].copy_from_slice(&digest.0);
-    Ok(())
+    let mut image = NativeImage::new(bytes, debug, private_variants);
+    image.assembly_digest = assembly_digest;
+    Ok(image)
 }
 
 /// Strip `.symtab` (and its linked non-allocatable `.strtab` / `SHT_SYMTAB_SHNDX`)
@@ -940,6 +905,7 @@ mod tests {
 
             let binary = finalize_image(
                 true,
+                true,
                 Arc::new(unstripped.clone()),
                 [&debug],
                 &map,
@@ -969,6 +935,12 @@ mod tests {
                 parsed.build_id().unwrap(),
                 parsed_before.build_id().unwrap(),
                 "GNU build ID must survive stripping"
+            );
+            use hirsel_native_link::native_debug::ImageDigest;
+            assert_eq!(
+                binary.assembly_digest,
+                (style == "--build-id=none").then(|| ImageDigest::Assembly.hash(&binary.bytes)),
+                "the fused digest must cover the delivered bytes"
             );
 
             binary.deliver(&image).unwrap();

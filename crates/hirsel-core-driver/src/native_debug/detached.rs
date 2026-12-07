@@ -233,6 +233,8 @@ pub(crate) struct NativeImage {
     pub(crate) private_variants: usize,
     pub(crate) bytes: Arc<Vec<u8>>,
     pub(crate) debug: Vec<u8>,
+    /// Raw SHA-256 computed with the detached digest on a fresh ELF assembly.
+    pub(crate) assembly_digest: Option<ContentHash>,
     /// The slot files the checked bytes were read from or written to, which
     /// delivery reflinks: whatever later evicts the slot, these descriptors
     /// hold those bytes. None for an image no slot holds.
@@ -322,6 +324,7 @@ pub(crate) mod slots {
             bytes: Arc::new(bytes),
             debug,
             private_variants,
+            assembly_digest: None,
             blobs: Some([image, detached]),
         }))
     }
@@ -435,6 +438,7 @@ impl NativeImage {
             bytes,
             debug,
             private_variants,
+            assembly_digest: None,
             blobs: None,
         }
     }
@@ -451,4 +455,56 @@ impl NativeImage {
         }
         crate::executable::deliver(path, &self.bytes, image)
     }
+}
+
+/// If the detached debug object identifies the image by exact byte digest
+/// (no GNU build ID), update its `.note.hirsel.image-digest` payload in place
+/// to match `stripped`.
+pub(crate) fn retarget_digest(
+    debug: &mut [u8],
+    stripped: &[u8],
+    assembling: bool,
+) -> Result<Option<ContentHash>, crate::native::NativeStop> {
+    use crate::native::NativeStop;
+    use hirsel_native_link::native_debug::ImageDigest;
+    use object::{Object as _, ObjectSection as _};
+
+    const IMAGE_NOTE: &str = ".note.hirsel.image-digest";
+    const HEADER_LEN: usize = 20; // 12-byte Nhdr + b"Hirsel\0" padded to 4 bytes
+
+    let range = {
+        let parsed = object::File::parse(&*debug)
+            .map_err(|error| NativeStop::Link(format!("parse detached debug: {error}")))?;
+        let Some(section) = parsed.section_by_name(IMAGE_NOTE) else {
+            return Ok(None);
+        };
+        let Some((offset, size)) = section.file_range() else {
+            return Ok(None);
+        };
+        let start = usize::try_from(offset)
+            .ok()
+            .and_then(|o| o.checked_add(HEADER_LEN))
+            .ok_or_else(|| NativeStop::Link("detached image-digest note offset overflow".into()))?;
+        let end = start
+            .checked_add(32)
+            .ok_or_else(|| NativeStop::Link("detached image-digest note end overflow".into()))?;
+        if usize::try_from(size)
+            .ok()
+            .is_none_or(|s| s < HEADER_LEN + 32)
+            || end > debug.len()
+        {
+            return Err(NativeStop::Link(
+                "detached image-digest note is truncated".into(),
+            ));
+        }
+        start..end
+    };
+    let (digest, assembly) = if assembling {
+        let (detached, assembly) = ImageDigest::hash_pair(stripped);
+        (detached, Some(assembly))
+    } else {
+        (ImageDigest::Detached.hash(stripped), None)
+    };
+    debug[range].copy_from_slice(&digest.0);
+    Ok(assembly)
 }

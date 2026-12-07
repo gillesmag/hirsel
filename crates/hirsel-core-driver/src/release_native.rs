@@ -654,6 +654,33 @@ fn prepare_release_unit(
 mod tests {
     use super::*;
     #[test]
+    fn streamed_release_unit_key_matches_encoded_record() {
+        use hirsel_core_ir::roles::{BodyFacts, ParamFacts};
+        use sha2::{Digest, Sha256};
+
+        let inputs = vec![b"literal release input".to_vec(); 1024];
+        let consumed = [BodyFacts {
+            code: ContentHash([7; 32]),
+            params: vec![ParamFacts {
+                sealed: true,
+                place_blind: false,
+            }],
+        }];
+        let consumed = [consumed.as_slice(), &[]];
+        let encoded = encoding::encode_fixed(&(
+            hirsel_core_ir::roles::FACTS_SCHEMA,
+            consumed.as_slice(),
+            &inputs,
+        ))
+        .unwrap();
+        let digest = Sha256::digest(encoded);
+        assert_eq!(
+            unit_key(&inputs, &consumed).unwrap(),
+            ContentHash::of_parts("hirsel.core-release-unit.v8", [digest.as_slice()])
+        );
+    }
+
+    #[test]
     fn consumed_role_facts_invalidate_the_release_unit_key() {
         use hirsel_core_ir::roles::{BodyFacts, ParamFacts};
         let original = vec![BodyFacts {

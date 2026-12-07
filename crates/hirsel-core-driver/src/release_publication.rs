@@ -86,6 +86,24 @@ impl AssemblyRecord {
         recording: bool,
     ) -> Self {
         let digest = hirsel_native_link::native_debug::ImageDigest::Assembly.hash(bytes);
+        Self::with_digest(
+            recipe,
+            toolchain,
+            link_closure,
+            decoded_bytes,
+            digest,
+            recording,
+        )
+    }
+
+    pub(crate) fn with_digest(
+        recipe: ObjectRef,
+        toolchain: ContentHash,
+        link_closure: ContentHash,
+        decoded_bytes: u64,
+        digest: ContentHash,
+        recording: bool,
+    ) -> Self {
         let mut record = Self {
             identity: ContentHash([0; 32]),
             recipe: recipe.hash,

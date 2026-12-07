@@ -19,6 +19,27 @@ pub enum ImageDigest {
 
 impl ImageDigest {
     pub fn hash(self, image: &[u8]) -> ContentHash {
+        let mut sha = self.start(image.len());
+        sha.update(image);
+        ContentHash(sha.finalize().into())
+    }
+
+    /// The detached and assembly digests, in that order. Feed each chunk to
+    /// both SHA-256 states while the chunk is still in cache.
+    pub fn hash_pair(image: &[u8]) -> (ContentHash, ContentHash) {
+        let mut detached = Self::Detached.start(image.len());
+        let mut assembly = Self::Assembly.start(image.len());
+        for chunk in image.chunks(16 * 1024) {
+            detached.update(chunk);
+            assembly.update(chunk);
+        }
+        (
+            ContentHash(detached.finalize().into()),
+            ContentHash(assembly.finalize().into()),
+        )
+    }
+
+    fn start(self, len: usize) -> Sha256 {
         let mut sha = Sha256::new();
         if matches!(self, Self::Detached) {
             // Match the existing ContentHash::of_bytes framing. Assembly
@@ -26,10 +47,27 @@ impl ImageDigest {
             let domain = b"hirsel.text.v1";
             sha.update((domain.len() as u64).to_le_bytes());
             sha.update(domain);
-            sha.update((image.len() as u64).to_le_bytes());
+            sha.update((len as u64).to_le_bytes());
         }
-        sha.update(image);
-        ContentHash(sha.finalize().into())
+        sha
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paired_image_hashes_match_their_wire_domains() {
+        for len in [0, 1, 55, 56, 63, 64, 65, 16_383, 16_384, 16_385, 98_317] {
+            let image: Vec<_> = (0..len).map(|i| (i % 251) as u8).collect();
+            let (detached, assembly) = ImageDigest::hash_pair(&image);
+            assert_eq!(
+                detached,
+                ContentHash::of_parts("hirsel.text.v1", [image.as_slice()])
+            );
+            assert_eq!(assembly, ContentHash(Sha256::digest(&image).into()));
+        }
     }
 }
 
