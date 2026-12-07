@@ -18,7 +18,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,6 +25,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import formal_tools  # noqa: E402
+from lean_check import fleet_veil  # noqa: E402
+from tlc import Expect, run_tlc  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 TRACE_TEST = "hirsel.ai/fleet@1/laws/sim_sm1_trace_export_ndjson_and_itf"
@@ -48,33 +49,20 @@ TLC_MODULES = {
 def check_tlc(module):
     witness, negative = TLC_MODULES[module]
     with tempfile.TemporaryDirectory(prefix="tlc-fleet-") as meta:
-        command = ["java", "-Xmx1g", "-XX:+UseParallelGC", "-cp", formal_tools.tlc_classpath(),
-                   "tlc2.TLC", "-noGenerateSpecTE", "-deadlock"]
-        run([*command, "-workers", "4", "-metadir", f"{meta}/{module}",
-             "-config", f"{module}.cfg", f"{module}.tla"], cwd=HERE)
-        print(f"PASS {module} bounded exploration", flush=True)
-        expect_invariant(command, meta, module, "Witness", witness)
-        expect_invariant(command, meta, module, "Negative", negative, exhaustive=True)
-
-
-def expect_invariant(command, meta, module, config, invariant, exhaustive=False):
-    options = ["-continue"] if exhaustive else []
-    result = subprocess.run(
-        [*command, *options, "-workers", "1", "-metadir", f"{meta}/{module}{config}",
-         "-config", f"{module}{config}.cfg", f"{module}.tla"],
-        cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-    )
-    output = result.stdout
-    errors = set(re.findall(r"^Error: (.+)$", output, re.MULTILINE))
-    errors.discard("The behavior up to this point is:")
-    complete = re.search(r"^\d+ states generated, \d+ distinct states found, 0 states left on queue\.$",
-                         output, re.MULTILINE)
-    # TLC exits 12 on the first invariant failure, or 0 after exhausting -continue.
-    status = result.returncode == 0 and complete if exhaustive else result.returncode == 12
-    if not status or errors != {f"Invariant {invariant} is violated."}:
-        print(output, file=sys.stderr)
-        raise SystemExit(f"{module}{config}: expected exactly the {invariant} violation")
-    print(f"PASS {module}{config}: TLC reached {invariant}", flush=True)
+        model = HERE / f'{module}.tla'
+        for suffix, expect in (('', Expect()), ('Witness', Expect(violation=witness, witness=True)),
+                               ('Negative', Expect(violation=negative, continue_after_violation=True))):
+            name = module + suffix
+            result, outcome = run_tlc(model, HERE / f'{name}.cfg', Path(meta) / name, heap='1g',
+                                      workers=1 if suffix else os.environ.get('TLC_WORKERS', '4'), expect=expect)
+            if outcome is None:
+                print(result.stdout + result.stderr, file=sys.stderr)
+                raise SystemExit(f'{name}: TLC did not produce the expected verdict ({expect})')
+            if expect.violation:
+                print(f'PASS {name}: TLC reached {expect.violation}', flush=True)
+            else:
+                print(result.stdout, end='', flush=True)
+                print(f'PASS {name} bounded exploration', flush=True)
 
 
 def trace_from_tests(report):
@@ -138,19 +126,14 @@ def normalize_trace(trace):
     return places
 
 
-def replay_place(place, rows, cp, work):
+def replay_place(place, rows, work):
     path = work / f"place-{place}.ndjson"
     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
-    result = subprocess.run(
-        ["java", "-Xmx1g", "-XX:+UseParallelGC", "-cp", cp, "tlc2.TLC",
-         "-noGenerateSpecTE", "-workers", "1", "-metadir", str(work / f"meta-{place}"),
-         "-config", "TraceFleetMove.cfg", "TraceFleetMove.tla"],
-        cwd=HERE, env={**os.environ, "TRACE_FILE": str(path)}, capture_output=True, text=True,
-    )
-    output = result.stdout + result.stderr
-    depth = re.search(r"depth of the complete state graph search is (\d+)", output)
-    if result.returncode == 0 and depth and int(depth[1]) == len(rows) + 1:
+    result, outcome = run_tlc(HERE / 'TraceFleetMove.tla', HERE / 'TraceFleetMove.cfg', work / f'meta-{place}',
+                              workers=1, heap='1g', deadlock=True, trace=path, expect=Expect(depths=(len(rows) + 1,)))
+    if outcome is not None:
         return None
+    output = result.stdout + result.stderr
     cursors = re.findall(r"^(?:/\\ )?l = (\d+)$", output, re.MULTILINE)
     invariant = re.search(r"Invariant (\w+) is violated", output)
     if cursors and (invariant or "Deadlock reached" in output):
@@ -169,9 +152,8 @@ def replay_place(place, rows, cp, work):
 def check_trace(trace, report):
     try:
         places = normalize_trace(trace_from_tests(report) if report else trace.read_text())
-        cp = formal_tools.tlc_classpath()
         with tempfile.TemporaryDirectory(prefix="tlc-fleet-trace-") as work:
-            failures = [replay_place(place, rows, cp, Path(work)) for place, rows in places.items()]
+            failures = [replay_place(place, rows, Path(work)) for place, rows in places.items()]
         first = min((failure for failure in failures if failure is not None), default=None)
         if first:
             index, reason = first
@@ -198,13 +180,6 @@ def check_quint():
         )
 
 
-def check_veil():
-    veil = formal_tools.veil()
-    target = veil / "Examples" / "FleetMoveVeil.lean"
-    shutil.copy2(HERE / "FleetMoveVeil.lean", target)
-    run(["lake", "build", "Examples.FleetMoveVeil"], cwd=veil)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     trace = parser.add_mutually_exclusive_group()
@@ -226,7 +201,7 @@ def main():
     if checks.want("Quint", "quint/fleet_move.qnt"):
         check_quint()
     if checks.want("Veil", "veil/FleetMoveVeil.lean"):
-        check_veil()
+        fleet_veil()
     # Each check exits on its first red, so reaching here means every selected check passed.
     return checks.finish([], started)
 

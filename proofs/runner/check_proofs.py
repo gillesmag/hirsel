@@ -31,16 +31,16 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from formal_tools import Checks, tlc_classpath  # noqa: E402
+from formal_tools import Checks  # noqa: E402
+from tlc import Expect, run_tlc  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-WORKERS = str(min(8, os.cpu_count() or 1))
+WORKERS = os.environ.get('TLC_WORKERS') or str(min(8, os.cpu_count() or 1))
 
 # Two streams of two positions, six client sends and one crash: both streams
 # can commit, join, resend a duplicate and cross a reopen in one behaviour.
@@ -69,29 +69,25 @@ COVERS = [("NoJoinReleased", "RunnerGate", "gate"), ("NoCommitlessHeld", "Runner
           ("NoTimer", "RunnerCredit", "credit")]
 
 
-def tlc(module, mutant, bounds, checks, tmp):
+def tlc(module, mutant, bounds, checks, tmp, violation=None, *, witness=False):
     tag = f"{module}-{mutant}-{bounds}-{'-'.join(checks) if len(checks) == 1 else 'all'}"
     cfg = Path(tmp) / f"{tag}.cfg"
     lines = ["SPECIFICATION Spec", "CONSTANTS"]
     lines += [f"    {k} {v}" if v.startswith("<-") else f"    {k} = {v}" for k, v in BOUNDS[bounds].items()]
     lines += [f'    Mutant = "{mutant}"', "INVARIANTS"]
     lines += [f"    {i}" for i in checks if i not in PROPERTIES[module]]
-    properties = [f"    {i}" for i in checks if i in PROPERTIES[module]]
-    lines += ["PROPERTIES"] + properties if properties else []
+    properties = [i for i in checks if i in PROPERTIES[module]]
+    if properties:
+        lines += ["PROPERTIES"] + [f"    {i}" for i in properties]
     cfg.write_text("\n".join(lines) + "\n")
-    cmd = ["java", "-Xmx2g", "-XX:+UseParallelGC", "-cp", tlc_classpath(), "tlc2.TLC", "-noGenerateSpecTE",
-           "-deadlock", "-workers", WORKERS, "-metadir", str(Path(tmp) / f"meta-{tag}"),
-           "-config", str(cfg), f"{module}.tla"]
     t0 = time.monotonic()
-    res = subprocess.run(cmd, cwd=HERE, capture_output=True, text=True)
+    res, outcome = run_tlc(HERE / f'{module}.tla', cfg, Path(tmp) / f'meta-{tag}', workers=WORKERS,
+                           expect=Expect(violation=violation, temporal=violation in properties, witness=witness))
     out = res.stdout + res.stderr
     m = re.search(r"([\d,]+) states generated, ([\d,]+) distinct states found", out)
     stats = (f"{m.group(1)} generated, {m.group(2)} distinct" if m else "no state count") + \
         f", {time.monotonic() - t0:.1f}s"
-    violated = re.findall(r"(?:Invariant|Temporal property) (\w+) (?:is|was) violated", out)
-    if "Temporal properties were violated" in out:
-        violated += [i for i in checks if i in PROPERTIES[module]]
-    return "No error has been found" in out, violated, stats, out
+    return outcome is not None, stats, out
 
 
 TRACE_GREEN = HERE / "traces" / "runner-gate-trace-green.ndjson"
@@ -137,7 +133,7 @@ def trace_shape(rows):
     return gaps
 
 
-def trace_tlc(path, tmp, locate=True):
+def trace_tlc(path, tmp, locate=True, mutant=None):
     """(conforms, first unmatched row or None, rows, stats) for one gate trace."""
     rows = load_trace(path)
     streams = max(r["s"] for r in rows if "s" in r)
@@ -152,21 +148,22 @@ def trace_tlc(path, tmp, locate=True):
     cfg.write_text("SPECIFICATION TraceSpec\nCONSTANTS\n" +
                    "".join(f"    {k} = {v}\n" for k, v in consts.items()) +
                    "INVARIANTS\n    TraceUnfinished\n")
-    cmd = ["java", "-Xmx1g", "-XX:+UseParallelGC", "-cp", tlc_classpath(), "tlc2.TLC", "-noGenerateSpecTE",
-           "-deadlock", "-workers", "1", "-metadir", str(Path(tmp) / f"meta-{tag}"),
-           "-config", str(cfg), "TraceRunnerGate.tla"]
+    expect = (Expect(rejected_trace=mutant) if mutant else
+              Expect(violation='TraceUnfinished', witness=True, closed_also=not locate))
     t0 = time.monotonic()
-    res = subprocess.run(cmd, cwd=HERE, capture_output=True, text=True,
-                         env={**os.environ, "TRACE_FILE": str(Path(path).resolve())})
+    res, outcome = run_tlc(HERE / 'TraceRunnerGate.tla', cfg, Path(tmp) / f'meta-{tag}',
+                           workers=1, heap='1g', trace=Path(path), expect=expect)
     out = res.stdout + res.stderr
     m = re.search(r"([\d,]+) distinct states found", out)
     stats = f"{len(rows)} rows, {m.group(1) if m else '?'} distinct states, {time.monotonic() - t0:.1f}s"
-    if "Invariant TraceUnfinished is violated" in out:
+    if outcome == 'Passed':
         return True, None, rows, stats
-    if "No error has been found" not in out:
-        print(out[-4000:], file=sys.stderr)
-        return False, None, rows, f"TLC did not finish, {stats}"
-    return False, first_unmatched(path, rows, tmp) if locate else None, rows, stats
+    if outcome is not None or Expect().outcome(res):
+        return False, first_unmatched(path, rows, tmp) if locate else None, rows, stats
+    print(out[-4000:], file=sys.stderr)
+    if not locate:
+        raise SystemExit('TLC could not decide a trace prefix')
+    return False, None, rows, f"TLC did not reach its expected verdict, {stats}"
 
 
 def first_unmatched(path, rows, tmp):
@@ -234,12 +231,12 @@ def check_traces(green, tmp, failures):
     heads = head_mutants()
     refused = 0
     for mutant, path in heads:
-        ok, stuck, rows, stats = trace_tlc(path, tmp)
-        refused += not ok
-        print(f"  {'REFUSED' if not ok else 'ADMITTED'}  head mutant {mutant} ({path.name}): {stats}", flush=True)
+        _, stuck, rows, stats = trace_tlc(path, tmp, mutant=mutant)
+        refused += stuck is not None
+        print(f"  {'REFUSED' if stuck else 'FAIL'}  head mutant {mutant} ({path.name}): {stats}", flush=True)
         if stuck:
             print(f"        no RunnerGate action admits {row_name(rows, stuck)}", flush=True)
-        if ok:
+        else:
             failures.append(f"trace/{mutant}")
     print(f"  {refused}/{len(heads)} head mutants refused", flush=True)
 
@@ -267,7 +264,7 @@ def main():
         for name, module, bounds, props in BASELINES:
             if not checks.want(module, f"baseline/{name}"):
                 continue
-            ok, _, stats, out = tlc(module, "none", bounds, INVARIANTS[module] + props, tmp)
+            ok, stats, out = tlc(module, "none", bounds, INVARIANTS[module] + props, tmp)
             print(f"  {'PASS' if ok else 'FAIL'}  {name}: {stats}", flush=True)
             if not ok:
                 failures.append(name)
@@ -282,8 +279,7 @@ def main():
             if not checks.want(module, f"mutant/{mutant}"):
                 continue
             seeded += 1
-            _, violated, stats, _ = tlc(module, mutant, bounds, [inv], tmp)
-            hit = inv in violated
+            hit, stats, _ = tlc(module, mutant, bounds, [inv], tmp, violation=inv)
             caught += hit
             print(f"  {'CAUGHT' if hit else 'SURVIVED'}  {module}/{mutant} by {inv}; {stats}", flush=True)
             if not hit:
@@ -294,8 +290,7 @@ def main():
         for inv, module, bounds in COVERS:
             if not checks.want(module, f"cover/{inv}"):
                 continue
-            _, violated, stats, _ = tlc(module, "none", bounds, [inv], tmp)
-            hit = inv in violated
+            hit, stats, _ = tlc(module, "none", bounds, [inv], tmp, violation=inv, witness=True)
             print(f"  {'REACHED' if hit else 'UNREACHED'}  {inv}; {stats}", flush=True)
             if not hit:
                 failures.append(f"cover/{inv}")

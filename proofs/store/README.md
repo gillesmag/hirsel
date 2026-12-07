@@ -15,10 +15,10 @@ TLC is the TLA+ v1.8.0 `tla2tools.jar` plus `CommunityModules-deps.jar` under `~
 (or `$FORMAL_TOOLS`), as for `proofs/fleet`; nothing is vendored here. `proofs/formal_tools.py` pins
 both by sha256 and the runner refuses any other jar; `python3 proofs/formal_tools.py --fetch`
 downloads them from their releases. `--module M` runs one module's checks and `--list` names them
-all. Hosted CI runs each module as its own `proofs-tla` cell (`proofs/cells.py`,
-`.github/workflows/formal-proofs.yml`): Linux CI runs every Store cell when `proofs/store/**`,
-`core/programs/store/**` or the shared proof tooling changes since the tested base, and Linux full
-runs every cell nightly. The four largest StoreRetention baselines are cells of their own
+all. Set `HIRSEL_VERDICT_CLI` to reuse trusted verdicts for identical TLC inputs.
+Linux CI runs each `proofs-tla` cell (`proofs/cells.py`) when its verification inputs
+change since the tested base; Linux full runs all cells nightly. The four largest
+StoreRetention baselines are cells of their own
 (`StoreRetention-count3157`, `-v2164`, `-build`, `-tail`, `OWN_CELL` in `check_proofs.py`), so no
 Linux CI cell runs past the 34 min of count3157. The `--deep` baselines are the cells
 `StoreRetention-deep` (360 min timeout) and `StoreStreamPark-deep` (240 min), which only Linux full runs. A surviving mutant or an

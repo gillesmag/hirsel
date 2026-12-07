@@ -11,9 +11,9 @@ python3 proofs/runner/check_proofs.py   # about 8 minutes on 8 workers
 TLC is the TLA+ v1.8.0 `tla2tools.jar` plus `CommunityModules-deps.jar` under `~/.local/opt/fleet-formal`
 (or `$FORMAL_TOOLS`), as for `proofs/store`; nothing is vendored here. `proofs/formal_tools.py` pins
 both by sha256 (`--fetch` downloads them). `--module RunnerGate` or `--module RunnerCredit` runs one
-module's checks. Hosted CI runs each as its own `proofs-tla` cell (`proofs/cells.py`,
-`.github/workflows/formal-proofs.yml`): Linux CI when `proofs/runner/**`, `core/programs/runner/**`
-or the shared proof tooling changes since the tested base, and Linux full nightly.
+module's checks. Set `HIRSEL_VERDICT_CLI` to reuse trusted verdicts for identical TLC
+inputs. Linux CI runs each `proofs-tla` cell (`proofs/cells.py`) when its verification
+inputs change since the tested base; Linux full runs all cells nightly.
 
 **Standing rule.** A RUNNER-SPEC revision that touches the head's groups, the seal, the release of
 a group or the delivery of a commitless answer updates `RunnerGate.tla` to the new text and passes

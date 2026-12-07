@@ -2,6 +2,10 @@ module
 
 public import Veil
 
+set_option warningAsError true
+set_option veil.violationIsError true
+set_option veil.smt.trust false
+
 /-!
 # FleetMoveVeil: All-N Inductive Fencing Proof for Hirsel Fleet Move Authorization
 
@@ -219,5 +223,23 @@ invariant [inv_consumed_lt_head]
 #gen_spec
 
 #check_invariants
+#gen_theorems
+
+-- Audit the reconstructed VC theorems, not just the solver's verdicts.
+open Lean in
+run_cmd do
+  let allowed := #[`propext, `Classical.choice, `Quot.sound]
+  let mut seen : Array Name := #[]
+  let env ← getEnv
+  for (name, info) in env.constants.toList do
+    if !(`FleetMoveVeil).isPrefixOf name then continue
+    if let .thmInfo _ := info then
+      for axiomName in ← collectAxioms name do
+        unless allowed.contains axiomName do
+          throwError "{name} depends on unexpected axiom {axiomName}"
+        unless seen.contains axiomName do
+          seen := seen.push axiomName
+  unless allowed.all seen.contains do
+    throwError "FleetMoveVeil's audited axiom set changed: {seen}"
 
 end FleetMoveVeil

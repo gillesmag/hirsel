@@ -14,30 +14,26 @@ hole, mutant, witness, trace replay and model lands in exactly one cell.
 EXTENDS or INSTANCEs, nor that cell's trace wrapper `Trace<Module>`. A new model cannot escape the
 matrix that way.
 
-Tier N (linux-full.yml) plans every cell. Tier M (linux-ci.yml) plans the cells of each area that
-`git diff BASE..HEAD` touches (AREA_PATHS, or SHARED for all areas), except the NIGHTLY cells; an
-empty BASE plans every tier M cell. The models of an area EXTEND one another, so gating is by area,
-not by file.
+Tier N (linux-full.yml) plans every cell. With a base, Tier M (linux-ci.yml) plans
+only cells with changed verification inputs, including transitive TLA+ imports.
+Each TLC invocation can then reuse a trusted verdict for its exact inputs.
 """
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import time
 
+from tlc import local_closure
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 AREAS = ("store", "runner", "fleet")
-# Paths whose change runs an area's cells in tier M, besides proofs/<area>/.
-AREA_PATHS = {
-    "store": ["core/programs/store"],
-    "runner": ["core/programs/runner"],
-    "fleet": ["core/programs/fleet", "docs/spec/fleet.md"],
-}
-SHARED = ["proofs/formal_tools.py", "proofs/cells.py", ".github/workflows/formal-proofs.yml"]
+SHARED = {"proofs/formal_tools.py", "proofs/cells.py", "tools/lib/verdict.py", ".github/workflows/formal-proofs.yml"}
 # The tools a cell installs besides Java and the TLC jars.
 TOOLS = {"Quint": "quint", "Veil": "veil", "python": "none"}
 # Cells only tier N runs, and their job timeout in minutes (others take TIMEOUT). The deep Store
@@ -73,40 +69,60 @@ def cells():
     return out
 
 
+def model_files(cell, removed=()):
+    area = HERE / cell["area"]
+    name = cell["module"].split("-", 1)[0]
+    roots = [area / f"{name}.tla"]
+    if name == cell["module"]:
+        roots.append(area / f"Trace{name}.tla")
+    files = {path for root in roots if root.is_file() or root in removed for path in local_closure(root, removed)}
+    return files, roots
+
+
 def uncovered(all_cells):
-    """Each .tla no cell runs: not a cell module, not referenced by one, not its trace wrapper."""
-    problems = []
-    for area in AREAS:
-        modules = {c["module"] for c in all_cells if c["area"] == area}
-        reached, frontier = set(modules), list(modules)
-        while frontier:
-            path = HERE / area / f"{frontier.pop()}.tla"
-            if not path.is_file():
-                continue
-            text = path.read_text()
-            names = [n.strip() for m in re.finditer(r"^\s*EXTENDS\s+(.+)$", text, re.MULTILINE) for n in m.group(1).split(",")]
-            names += re.findall(r"\bINSTANCE\s+(\w+)", text)
-            for name in names:
-                if name not in reached and (HERE / area / f"{name}.tla").is_file():
-                    reached.add(name)
-                    frontier.append(name)
-        for path in sorted((HERE / area).glob("*.tla")):
-            name = path.stem
-            if name not in reached and name.removeprefix("Trace") not in modules:
-                problems.append(f"proofs/{area}/{path.name} is run by no cell; give its checks to check_proofs.py")
-    return problems
+    reached = {path for cell in all_cells for path in model_files(cell)[0]}
+    return [f"{path.relative_to(ROOT)} is run by no cell; give its checks to check_proofs.py"
+            for area in AREAS for path in sorted((HERE / area).glob("*.tla")) if path not in reached]
 
 
-def touched(base):
-    """Areas whose models, code or shared tooling changed in BASE..HEAD; every area for no BASE."""
-    if not base:
-        return set(AREAS)
-    changed = subprocess.run(["git", "diff", "--name-only", base, "HEAD"], cwd=ROOT, capture_output=True,
-                             text=True, check=True).stdout.split()
-    hit = lambda prefix: any(f == prefix or f.startswith(prefix.rstrip("/") + "/") for f in changed)
-    if any(hit(p) for p in SHARED):
-        return set(AREAS)
-    return {area for area in AREAS if hit(f"proofs/{area}") or any(hit(p) for p in AREA_PATHS[area])}
+def mutated_modules(base):
+    """Affected check modules from both sides of each edited mutant list."""
+    modules = set()
+    for area in ("store", "runner"):
+        diff = subprocess.run(["git", "diff", "--no-ext-diff", "--unified=0", base, "HEAD", "--",
+                               f"proofs/{area}/mutants.txt"], cwd=ROOT,
+                              capture_output=True, text=True, check=True).stdout
+        for line in diff.splitlines():
+            if line[:1] in ("+", "-") and not line.startswith(("+++", "---")):
+                fields = line[1:].split()
+                if fields and not fields[0].startswith("#"):
+                    modules.add((area, fields[0].removeprefix("Trace")))
+    return modules
+
+
+def selected(cell, changed, mutants):
+    area, name = cell["area"], cell["module"].split("-", 1)[0]
+    prefix = f"proofs/{area}/"
+    if changed & SHARED or f"{prefix}check_proofs.py" in changed or (area, name) in mutants:
+        return True
+    inputs = [path.removeprefix(prefix) for path in changed if path.startswith(prefix)]
+    if name == "python":
+        return any(path.startswith("python/") for path in inputs)
+    if name == "Quint":
+        return "fleet_move.qnt" in inputs
+    if name == "Veil":
+        return "FleetMoveVeil.lean" in inputs or "proofs/lean_check.py" in changed
+    if "proofs/tlc.py" in changed:
+        return True
+    models, roots = model_files(cell, {HERE / area / path for path in inputs if path.endswith(".tla")})
+    if any(str(path.relative_to(ROOT)) in changed for path in models):
+        return True
+    if any(path.endswith(".cfg") and any(path.startswith(root.stem) for root in roots) for path in inputs):
+        return True
+    if len(roots) == 1 or not roots[1].is_file():
+        return False
+    return any(path.startswith("traces/") and path.endswith(".ndjson") or path == "sample_trace.ndjson"
+               for path in inputs)
 
 
 def plan(args):
@@ -116,11 +132,14 @@ def plan(args):
         print(f"cells: {problem}", file=sys.stderr)
     if problems:
         return 1
-    if args.tier == "N":
-        print(json.dumps(all_cells))
-        return 0
-    areas = touched(args.base)
-    print(json.dumps([c for c in all_cells if c["area"] in areas and c["cell"] not in NIGHTLY]))
+    if args.tier == "M":
+        all_cells = [cell for cell in all_cells if cell["cell"] not in NIGHTLY]
+        if args.base:
+            changed = set(subprocess.run(["git", "diff", "--no-renames", "--name-only", "-z", args.base, "HEAD"],
+                                         cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\0"))
+            mutants = mutated_modules(args.base)
+            all_cells = [cell for cell in all_cells if selected(cell, changed, mutants)]
+    print(json.dumps(all_cells))
     return 0
 
 
@@ -129,8 +148,11 @@ def run(args):
     if cell is None:
         raise SystemExit(f"cells: no cell {args.cell}")
     started = time.monotonic()
+    env = dict(os.environ)
+    if args.hirsel:
+        env["HIRSEL_VERDICT_CLI"] = str(args.hirsel.resolve(strict=True))
     proc = subprocess.Popen([sys.executable, str(checker(cell["area"])), "--module", cell["module"]], cwd=ROOT,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
     lines = []
     for line in proc.stdout:
         sys.stdout.write(line)
@@ -189,6 +211,7 @@ def main():
     r = sub.add_parser("run")
     r.add_argument("cell")
     r.add_argument("--report", required=True)
+    r.add_argument("--hirsel", type=Path, help="Hirsel with cache verdict get/put (or HIRSEL_VERDICT_CLI)")
     r.set_defaults(func=run)
     v = sub.add_parser("verdict")
     v.add_argument("plan")

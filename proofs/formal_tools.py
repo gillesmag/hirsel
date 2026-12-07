@@ -100,7 +100,7 @@ def fetch_tlc():
 
 @functools.cache
 def tlc_classpath():
-    return f"{pinned_file(*TLC)}:{pinned_file(*COMMUNITY)}"
+    return os.pathsep.join(str(pinned_file(*pin).resolve()) for pin in (TLC, COMMUNITY))
 
 
 def quint():

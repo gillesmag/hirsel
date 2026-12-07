@@ -41,10 +41,13 @@ permit set and checks fencing without relying on that cap.
 External tools live outside the repository (`~/.local/opt/fleet-formal` for TLC/CommunityModules/Quint
 and `/tmp/ref-veil` or `$VEIL_DIR` for Veil). `proofs/formal_tools.py` pins each: the TLC and
 CommunityModules jars by sha256, Quint by version and npm integrity, Veil by commit, and
-`--fetch tlc quint veil` installs them. Hosted CI runs each module as its own `proofs-tla` cell
-(`proofs/cells.py`, `.github/workflows/formal-proofs.yml`): Linux CI when `proofs/fleet/**`,
-`core/programs/fleet/**`, `docs/spec/fleet.md` or the shared proof tooling changes since the
-tested base, and Linux full nightly.
+`--fetch tlc quint veil` installs them. Building Veil from source on Linux
+also needs Clang and libc++ headers. Set `HIRSEL_VERDICT_CLI` to a verdict-capable
+Hirsel executable to reuse matching TLC and Lean verdicts; `proofs/cells.py run`
+also accepts `--hirsel`. Without a configured CLI, the checks run normally. Do
+not share a local verdict store across CI trust tiers. Linux CI runs each module
+as its own `proofs-tla` cell when its verification inputs change since the
+tested base; Linux full runs every cell nightly.
 
 ```sh
 python3 proofs/fleet/check_proofs.py                      # every check

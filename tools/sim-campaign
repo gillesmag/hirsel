@@ -8,6 +8,9 @@ hosted nightly, .github/workflows/vopr.yml), and `dispatch` runs one
 executable's shards on Boat for a deep one-off campaign. Each exits 0 for a
 complete passing campaign, 1 for a failed law and 2 for an incomplete campaign
 or an executor error.
+
+For a deterministic law, `run --hirsel` can reuse a complete sampled range.
+Coverage runs and campaigns that count fresh seeds always execute.
 """
 import argparse
 from bisect import bisect_right
@@ -89,7 +92,34 @@ def split(ranges, parts):
     return slices
 
 
-def read_witnesses(path):
+def complete_law_row(kind, fields):
+    def u64(value):
+        return value.isascii() and value.isdecimal() and int(value) < 2**64
+
+    if kind == "reach":
+        return len(fields) == 3 and all(map(u64, fields[1:]))
+    if len(fields) < 3:
+        return False
+    variant, *payload = fields[2:]
+    if kind == "row":
+        return variant in ("held", "sampled") and len(payload) == 7 and all(map(u64, payload))
+    if kind == "campaign":
+        return variant == "sampled" and len(payload) == 4 and all(map(u64, payload[:3]))
+    if variant not in ("closed", "conforms") or len(payload) < 2:
+        return False
+    numbers, _, *witnesses = payload
+    numbers = numbers.split(",")
+    if len(numbers) != (3 if variant == "closed" else 1) or not all(map(u64, numbers)):
+        return False
+    for witness in witnesses:
+        count, label = witness.split("=", 1)
+        if not u64(count):
+            return False
+        bytes.fromhex(label).decode("utf-8")
+    return True
+
+
+def read_witnesses(path, *, require_complete=False):
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
         if not lines or lines[0] != "hirsel-laws-observation 4" or lines[-1] != "end":
@@ -98,6 +128,8 @@ def read_witnesses(path):
         for line in lines[1:-1]:
             kind, *fields = line.split("\t")
             if kind in ("row", "model", "campaign", "reach"):
+                if require_complete and not complete_law_row(kind, fields):
+                    return None
                 continue
             if kind != "witness":
                 return None
@@ -217,7 +249,7 @@ def record_and_replay(row, recording, seed, root, directory, live, timeout, tape
 
 
 def run_seed(executable, seed, diagnose_red=False, recording=None, seed_timeout=SEED_TIMEOUT_SECONDS,
-             coverage=None, tape_path=None):
+             coverage=None, tape_path=None, *, sample=False):
     """`coverage` is the absolute raw file the seed's normal run writes; no
     other run of the seed names one, since the runtime opens it create_new."""
     with tempfile.TemporaryDirectory(prefix="hirsel-sim-") as root:
@@ -253,6 +285,10 @@ def run_seed(executable, seed, diagnose_red=False, recording=None, seed_timeout=
                               seed_timeout, tape_path)
         elif is_history_failure(row["failure_class"]):
             row["sem8_tape_error"] = "no recording executable supplied"
+        if sample:
+            row['_sample_complete'] = (read_witnesses(observation, require_complete=True) is not None
+                                       and (recording is None or
+                                            read_witnesses(root / 'recorded-laws', require_complete=True) is not None))
     return row
 
 
@@ -264,15 +300,94 @@ def raw_file(prefix, seed):
 
 def run_shard(executable, start, stop, diagnose_red=False, recording=None, coverage=None, tapes=None):
     tapes_dir = Path("tapes") if tapes is None else Path(tapes)
+    for row in shard_rows(executable, start, stop, diagnose_red, recording, coverage, tapes_dir):
+        print_seed(row, executable, recording)
+
+
+def shard_rows(executable, start, stop, diagnose_red, recording, coverage, tapes_dir, *, sample=False):
     for seed in range(start, stop):
-        row = run_seed(executable, seed, diagnose_red, recording,
+        yield run_seed(executable, seed, diagnose_red, recording,
                        coverage=coverage and raw_file(coverage, seed).resolve(),
-                       tape_path=tapes_dir / f"{Path(executable).name}-{seed}.tape")
-        command = [sys.argv[0], "run", str(executable), str(seed), str(seed + 1)]
-        if recording is not None:
-            command += ["--recording", str(recording)]
-        row["replay"] = shlex.join(command)
-        print(json.dumps(row), flush=True)
+                       tape_path=tapes_dir / f"{Path(executable).name}-{seed}.tape", sample=sample)
+
+
+def print_seed(row, executable, recording):
+    seed = row['seed']
+    command = [sys.argv[0], 'run', str(executable), str(seed), str(seed + 1)]
+    if recording is not None:
+        command += ['--recording', str(recording)]
+    row['replay'] = shlex.join(command)
+    print(json.dumps(row), flush=True)
+
+
+def passing_seed(row, seed, recording):
+    def passed(leg):
+        return (isinstance(leg, dict) and type(leg.get("status")) is int and leg["status"] == 0
+                and all(isinstance(leg.get(stream), str) for stream in ("stdout", "stderr")))
+
+    witnesses = row.get("witnesses")
+    return (passed(row) and type(row.get("seed")) is int and row["seed"] == seed
+            and not row.get("timed_out") and row.get("failure_class") is None and "kind" not in row
+            and isinstance(witnesses, dict) and all(type(n) is int and 0 <= n < 2**64 for n in witnesses.values())
+            and (recording is None or (passed(row.get("tape_replay")) and "tape_divergence" not in row
+                                       and type(row.get("record_replay_seconds")) is float)))
+
+
+def complete_sample(path, start, stop, recording):
+    try:
+        with path.open() as evidence:
+            for seed in range(start, stop):
+                row = json.loads(evidence.readline())
+                if not isinstance(row, dict) or not passing_seed(row, seed, recording):
+                    return False
+            return not evidence.read(1)
+    except (OSError, ValueError):
+        return False
+
+
+def sampled_shard(args, executable, recording):
+    # This command explicitly opts in for a deterministic law. Boat's reserved
+    # ranges stay fresh; coverage runs also need to write their raw files.
+    hirsel = str(args.hirsel.resolve(strict=True))
+    try:
+        info = json.loads(subprocess.check_output([hirsel, 'version', '--json'], text=True))['result']
+        domain = f"host:{info['target']}:{info['compiler']}"
+    except (OSError, KeyError, ValueError, TypeError, subprocess.CalledProcessError) as error:
+        print(f'sim-campaign: cannot identify verdict CLI: {error}', file=sys.stderr)
+        return run_shard(executable, args.start, args.stop, args.diagnose_red, recording, args.coverage, args.tapes)
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from tools.lib.verdict import Verdict, file_hash, key
+
+    law = file_hash(executable)
+    digest = key('hirsel.verify.vopr.v1', law, file_hash(recording) if recording else None,
+                 args.start, args.stop, SEED_TIMEOUT_SECONDS, file_hash(__file__))
+    expected = {'Sampled': {'seeds_lo': args.start, 'seeds_hi': args.stop, 'law': list(bytes.fromhex(law))}}
+    verdict = Verdict(hirsel, domain, digest)
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix='hirsel-sampled-') as work:
+        evidence = Path(work) / 'seeds.jsonl'
+        if (verdict.get('--stdout', str(evidence)) == expected
+                and complete_sample(evidence, args.start, args.stop, recording)):
+            print(f'VOPR verdict hit: {executable.name} seeds [{args.start}, {args.stop})', file=sys.stderr, flush=True)
+            with evidence.open() as stream:
+                for line in stream:
+                    print_seed(json.loads(line), executable, recording)
+            return
+        admissible = True
+        tapes = Path('tapes') if args.tapes is None else args.tapes
+        with evidence.open('w') as stream:
+            for row in shard_rows(executable, args.start, args.stop, args.diagnose_red, recording, None, tapes,
+                                  sample=True):
+                complete = row.pop('_sample_complete')
+                admissible = admissible and complete and passing_seed(row, row['seed'], recording)
+                if admissible:
+                    print(json.dumps(row), file=stream)
+                    # A large campaign is not a single bounded verdict evidence blob.
+                    admissible = stream.tell() <= 8 * 1024 * 1024
+                print_seed(row, executable, recording)
+        if admissible:
+            verdict.put(expected, started, '--stdout', str(evidence))
 
 
 def seed_zero_failed(law, results, tapes):
@@ -732,6 +847,8 @@ def main():
                      help="each seed's normal run writes raw coverage to PREFIX.SEED.raw")
     run.add_argument("--tapes", type=Path, metavar="DIR",
                      help="retain SEM-8 tapes for history violations in DIR")
+    run.add_argument("--hirsel", type=Path,
+                     help="reuse Sampled verdicts for this deterministic law using its producing Hirsel CLI")
     remote = commands.add_parser("run-batch", help="run prepared ranges in one worker")
     remote.add_argument("ranges", type=Path)
     deep = commands.add_parser("dispatch", help="run one executable's shards on Boat")
@@ -767,8 +884,12 @@ def main():
         if args.command == "run":
             if not 0 <= args.start < args.stop <= 2**64:
                 parser.error("expected a nonempty u64 seed range")
-            run_shard(args.executable.resolve(strict=True), args.start, args.stop, args.diagnose_red,
-                      args.recording and args.recording.resolve(strict=True), args.coverage, args.tapes)
+            executable = local_executable(args.executable)
+            recording = args.recording and local_executable(args.recording)
+            if args.hirsel and not args.coverage and args.stop < 2**64:
+                sampled_shard(args, executable, recording)
+            else:
+                run_shard(executable, args.start, args.stop, args.diagnose_red, recording, args.coverage, args.tapes)
             return 0
         if args.command == "run-batch":
             # The directories exist before any seed runs, so they are there to fetch.

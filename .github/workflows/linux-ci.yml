@@ -790,8 +790,7 @@ jobs:
       # elan installs the toolchain `proofs/core-ir/lean-toolchain` names on first use.
       - name: Check the ownership soundness proof
         id: lean
-        working-directory: proofs/core-ir
-        run: lake build
+        run: python3 proofs/lean_check.py core-ir
       - name: Record each gate's outcome for ci/main
         id: gates
         if: ${{ always() && !inputs.release_cut }}
@@ -810,7 +809,7 @@ jobs:
       base: ${{ needs.plan.outputs.base }}
 
   proofs-tla:
-    # The Store, Runner and Fleet model cells of each area changed since TESTED (every cell without
+    # The Store, Runner and Fleet cells with inputs changed since TESTED (every cell without
     # a base). A plan failure still runs them; ci/main then reports job:plan.
     needs: plan
     if: ${{ !cancelled() && !inputs.release_cut }}

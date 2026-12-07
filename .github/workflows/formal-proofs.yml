@@ -51,7 +51,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Plan the cells of the touched areas
+      - name: Check verification verdict boundaries
+        run: python3 proofs/test_verdicts.py
+      - name: Plan cells with changed inputs
         id: plan
         env:
           BASE: ${{ inputs.base }}
@@ -106,6 +108,8 @@ jobs:
       - name: Install elan and clone the pinned Veil
         if: ${{ matrix.tools == 'veil' }}
         run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libc++-dev
           if [[ ! -x "$HOME/.elan/bin/elan" ]]; then
             curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/elan.tar.gz" \
               "https://github.com/leanprover/elan/releases/download/v$ELAN_VERSION/elan-x86_64-unknown-linux-gnu.tar.gz"

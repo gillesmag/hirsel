@@ -47,7 +47,8 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from formal_tools import Checks, tlc_classpath  # noqa: E402
+from formal_tools import Checks  # noqa: E402
+from tlc import Expect, run_tlc  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 # TLC_WORKERS caps the workers on a shared host.
@@ -269,26 +270,22 @@ def write_cfg(path, module, rules, mutant, bounds, invariants, track, properties
     path.write_text("\n".join(lines) + "\n")
 
 
-def tlc(module, rules, mutant, bounds, invariants, tmp, track=False, properties=(), extra=None):
+def tlc(module, rules, mutant, bounds, invariants, tmp, track=False, properties=(), extra=None, expect=Expect()):
     tag = f"{module}-{rules}-{mutant}-{bounds}-{'-'.join(invariants) if len(invariants) == 1 else 'all'}"
     tag += "".join(f"-{re.sub(r'[^A-Za-z0-9]', '', k + v)}" for k, v in (extra or {}).items())
     tag += "".join(f"-{p}" for p in properties)
     cfg = Path(tmp) / f"{tag}.cfg"
     write_cfg(cfg, module, rules, mutant, bounds, invariants, track, properties, extra)
-    cmd = ["java", "-Xmx2g", "-XX:+UseParallelGC", "-cp", tlc_classpath(), "tlc2.TLC", "-noGenerateSpecTE",
-           "-deadlock", "-workers", WORKERS, "-metadir", str(Path(tmp) / f"meta-{tag}"),
-           "-config", str(cfg), f"{module}.tla"]
     t0 = time.monotonic()
-    res = subprocess.run(cmd, cwd=HERE, capture_output=True, text=True)
+    res, outcome = run_tlc(HERE / f"{module}.tla", cfg, Path(tmp) / f"meta-{tag}",
+                           workers=WORKERS, expect=expect)
     out = res.stdout + res.stderr
     secs = time.monotonic() - t0
     m = re.search(r"([\d,]+) states generated, ([\d,]+) distinct states found", out)
     d = re.search(r"depth of the complete state graph search is (\d+)", out)
     stats = (f"{m.group(1)} generated, {m.group(2)} distinct" if m else "no state count") + \
             (f", depth {d.group(1)}" if d else "") + f", {secs:.1f}s"
-    violated = re.findall(r"(?:Invariant|Action property) (\w+) is violated", out)
-    ok = "No error has been found" in out
-    return ok, violated, stats, out
+    return outcome is not None, stats, out
 
 
 # ---- retention traces ---------------------------------------------------------
@@ -378,7 +375,7 @@ def early_removal(rows):
     return None
 
 
-def trace_tlc(path, mutant, tmp, rows=None):
+def trace_tlc(path, mutant, tmp, rows=None, reject=None):
     """(conforms, stuck row index or None, rows, stats) for one raw trace under Mutant."""
     rows, packs = normalize(rows if rows is not None else load_trace(path))
     tag = f"trace-{Path(path).stem}-{mutant}"
@@ -393,21 +390,19 @@ def trace_tlc(path, mutant, tmp, rows=None):
     cfg.write_text("SPECIFICATION TraceSpec\nCONSTANTS\n" +
                    "".join(f"    {k} = {v}\n" for k, v in consts.items()) +
                    "INVARIANTS\n    TraceUnfinished\n")
-    cmd = ["java", "-Xmx1g", "-XX:+UseParallelGC", "-cp", tlc_classpath(), "tlc2.TLC", "-noGenerateSpecTE",
-           "-deadlock", "-workers", "1", "-metadir", str(Path(tmp) / f"meta-{tag}"),
-           "-config", str(cfg), "TraceStoreRetention.tla"]
+    expect = (Expect(depths=tuple(i for i, row in enumerate(rows, 1) if reject(row)),
+                     rejected_trace='trace stops before the expected row')
+              if reject else Expect(violation='TraceUnfinished', witness=True))
     t0 = time.monotonic()
-    res = subprocess.run(cmd, cwd=HERE, capture_output=True, text=True,
-                         env={**os.environ, "TRACE_FILE": str(norm)})
-    out = res.stdout + res.stderr
+    res, outcome = run_tlc(HERE / 'TraceStoreRetention.tla', cfg, Path(tmp) / f'meta-{tag}',
+                           workers=1, heap='1g', trace=norm, expect=expect)
     secs = time.monotonic() - t0
-    if "Invariant TraceUnfinished is violated" in out:
-        return True, None, rows, f"{len(rows)} rows, {secs:.1f}s"
-    d = re.search(r"depth of the complete state graph search is (\d+)", out)
-    if "No error has been found" not in out or not d:
-        print(out[-4000:], file=sys.stderr)
-        return False, None, rows, f"TLC did not finish, {secs:.1f}s"
-    return False, int(d.group(1)), rows, f"{len(rows)} rows, {secs:.1f}s"
+    if outcome is not None:
+        return not reject, outcome['RefutedExpected']['depth'] if reject else None, rows, f"{len(rows)} rows, {secs:.1f}s"
+    if closed := Expect().outcome(res):
+        return False, closed['Exhaustive']['depth'], rows, f"{len(rows)} rows, {secs:.1f}s"
+    print((res.stdout + res.stderr)[-4000:], file=sys.stderr)
+    return False, None, rows, f"TLC did not reach its expected verdict, {secs:.1f}s"
 
 
 def row_name(rows, stuck):
@@ -460,10 +455,9 @@ def check_traces(green, tmp, failures):
     for gap in gaps:
         failures.append("trace/green-shape")
         print(f"        vacuous trace: {gap}", flush=True)
-    ok, stuck, rows, stats = trace_tlc(TRACE_F1, "none", tmp)
-    expected = next(i + 1 for i, r in enumerate(rows)
-                    if r["kind"] == "cut" and r["generation"] == TRACE_F1_GENERATION)
-    hit = not ok and stuck == expected
+    f1_cut = lambda row: row['kind'] == 'cut' and row['generation'] == TRACE_F1_GENERATION
+    _, stuck, rows, stats = trace_tlc(TRACE_F1, 'none', tmp, reject=f1_cut)
+    hit = stuck is not None and 1 <= stuck <= len(rows) and f1_cut(rows[stuck - 1])
     print(f"  {'PASS' if hit else 'FAIL'}  {TRACE_F1.name} refused at its F1 cut: {stats}", flush=True)
     if stuck:
         print(f"        no StoreRetention action admits {row_name(rows, stuck)}", flush=True)
@@ -480,8 +474,9 @@ def check_traces(green, tmp, failures):
         failures.append("trace/early-removal")
         print("  FAIL  no drop followed by a removal to reorder", flush=True)
         return
-    ok, stuck, rows, stats = trace_tlc(Path(tmp) / "early-removal.ndjson", "none", tmp, early)
-    hit = not ok and stuck is not None and rows[stuck - 1]["kind"] == "remove"
+    _, stuck, rows, stats = trace_tlc(Path(tmp) / 'early-removal.ndjson', 'none', tmp, early,
+                                      reject=lambda row: row['kind'] == 'remove')
+    hit = stuck is not None and 1 <= stuck <= len(rows) and rows[stuck - 1]['kind'] == 'remove'
     print(f"  {'PASS' if hit else 'FAIL'}  removal before its drop refused at the remove row: {stats}", flush=True)
     if stuck:
         print(f"        no StoreRetention action admits {row_name(rows, stuck)}", flush=True)
@@ -535,8 +530,8 @@ def main():
                 continue
             if not checks.want(cell, f"baseline/{name}"):
                 continue
-            ok, violated, stats, out = tlc(module, rules, "none", bounds, INVARIANTS[module], tmp,
-                                           properties=PROPERTIES.get(module, ()))
+            ok, stats, out = tlc(module, rules, "none", bounds, INVARIANTS[module], tmp,
+                                 properties=PROPERTIES.get(module, ()))
             print(f"  {'PASS' if ok else 'FAIL'}  {name}: {stats}", flush=True)
             if not ok:
                 failures.append(name)
@@ -546,8 +541,7 @@ def main():
         for name, module, rules, bounds, inv in HOLES:
             if not checks.want(module, f"hole/{name}"):
                 continue
-            ok, violated, stats, out = tlc(module, rules, "none", bounds, [inv], tmp)
-            hit = inv in violated
+            hit, stats, out = tlc(module, rules, "none", bounds, [inv], tmp, expect=Expect(violation=inv))
             print(f"  {'PASS' if hit else 'FAIL'}  {name}: {inv} {'violated' if hit else 'NOT violated'}; {stats}", flush=True)
             if not hit:
                 failures.append(name)
@@ -565,8 +559,7 @@ def main():
             if not checks.want(module, f"mutant/{mutant}"):
                 continue
             seeded += 1
-            ok, violated, stats, out = tlc(module, rules, mutant, bounds, [inv], tmp)
-            hit = inv in violated
+            hit, stats, _ = tlc(module, rules, mutant, bounds, [inv], tmp, expect=Expect(violation=inv))
             caught += hit
             print(f"  {'CAUGHT' if hit else 'SURVIVED'}  {module}/{mutant} by {inv}; {stats}", flush=True)
             if not hit:
@@ -579,8 +572,8 @@ def main():
             if not checks.want(module, f"cover/{inv}"):
                 continue
             rules = None if bounds in UNRULED else COVER_RULES.get(bounds, "v2164")
-            ok, violated, stats, out = tlc(module, rules, "none", bounds, [inv], tmp, track=True)
-            hit = inv in violated
+            hit, stats, _ = tlc(module, rules, "none", bounds, [inv], tmp, track=True,
+                                expect=Expect(violation=inv, witness=True))
             print(f"  {'REACHED' if hit else 'UNREACHED'}  {inv}; {stats}", flush=True)
             if not hit:
                 failures.append(f"cover/{inv}")
