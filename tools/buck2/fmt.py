@@ -119,7 +119,7 @@ RELEASE_ARCHIVE_INPUTS = (
 )
 # `hirsel settings describe launch` prints hirsel_config_schema::launch::reference() and nothing else.
 LAUNCH_SETTINGS = 'root//:hirsel-config-schema'
-LAUNCH_SETTINGS_PATHS = ('crates/hirsel-cli/src/request/dispatch.rs', 'crates/hirsel-cli/src/launch_settings.rs',
+LAUNCH_SETTINGS_PATHS = ('crates/hirsel-cli/src/request/dispatch.rs', 'crates/hirsel-cli-launcher/src/launch_settings.rs',
                          'docs/launch-settings.md', 'core/tools/settings_reference.py')
 # `--libraries core` reads core and std whole; the scripts read the std API contracts and index there.
 COMPILER_METADATA_PATHS = ('core/core', 'core/std', 'core/tools/std_api_index.py',

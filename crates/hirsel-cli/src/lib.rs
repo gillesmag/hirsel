@@ -7,37 +7,28 @@ extern crate hirsel_cli_output;
 
 mod cache_cli;
 pub mod call;
-mod child_env;
 pub mod cli_tools;
 mod coverage;
 mod data_check;
 mod definition_path;
-pub mod describe;
 pub mod docs;
 pub(crate) mod eval;
-mod fleet_dev;
 mod front_cli;
 mod host;
-pub mod incident;
+pub use hirsel_cli_launcher::{describe, incident, owner_publications};
+pub(crate) use hirsel_cli_launcher::{
+    fleet_dev, launch_settings, launcher, operator, operator_cli, secret_cli, sizing, tape_cli,
+    toolchain,
+};
 mod inspect;
-mod launch_settings;
-mod launcher;
 mod link_only;
 mod lsp;
-mod operator;
-mod operator_cli;
-pub mod owner_publications;
 mod prof_command;
 mod release_manifest;
 pub mod request;
 mod resident;
 pub mod sdk_command;
-mod sealed_store;
-mod secret_cli;
-mod sizing;
-mod tape_cli;
 mod test_output;
-mod toolchain;
 mod verdict_cli;
 
 #[cfg(test)]
@@ -72,6 +63,6 @@ pub fn enable_wake_phases() {
     hirsel_rt_kernel::wake_phases::enable(None);
 }
 #[cfg(test)]
-mod front_laws;
+use hirsel_cli_launcher::sealed_store;
 #[cfg(test)]
-mod sealed_laws;
+mod front_laws;

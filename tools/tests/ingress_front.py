@@ -653,7 +653,7 @@ def edge_feed_follows_catalog(hirsel, host_bin, work, h3_client, downloads, *, f
         '--platform-host', str(host_bin),
         '--hirsel-wake-phases',
     ]
-    activate = ROOT / 'crates/hirsel-cli/src/launcher/fixtures/socket_activation.py'
+    activate = ROOT / 'crates/hirsel-cli-launcher/src/launcher/fixtures/socket_activation.py'
     with log.open('wb') as output:
         launcher = subprocess.Popen([sys.executable, activate, front[0], str(http_port), str(front[1]), *launcher_cmd],
                                     cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT)

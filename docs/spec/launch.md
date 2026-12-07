@@ -4367,7 +4367,7 @@ prepare with `Limit(triggers)`. The guard on started granted runs uses the ident
 whose entry revision covers changes in `handles` such as table names, bindings and key codecs,
 and which a rebuild of the same code by another backend leaves equal.
 
-Laws. Built for both the launcher (`crates/hirsel-cli/src/launcher/laws.rs`) and the
+Laws. Built for both the launcher (`crates/hirsel-cli-launcher/src/launcher/laws.rs`) and the
 platform host (`core/programs/platform/platform.hirsel`, `core/programs/platform/platform_laws.hirsel`
 covering L39, L41–L43, L45, L48–L49, L51–L52, and `runner.hirsel` L40): `group_one_head`, where a cutover's NEW head opens the store only after
 OLD's head has closed it, and an extra launch of the group is refused `Held`;

@@ -184,9 +184,9 @@ impl<'a> Schema<'a> {
             _ => "",
         };
         writeln!(out, "#[derive(Clone, Debug{default}, PartialEq, Eq)]").unwrap();
-        writeln!(out, "pub(crate) struct {name} {{").unwrap();
+        writeln!(out, "pub struct {name} {{").unwrap();
         for (field, ty) in &fields {
-            writeln!(out, "    pub(crate) {field}: {ty},").unwrap();
+            writeln!(out, "    pub {field}: {ty},").unwrap();
         }
         writeln!(out, "}}").unwrap();
         let field_names: Vec<_> = fields.iter().map(|(field, _)| *field).collect();
@@ -367,7 +367,7 @@ impl<'a> Schema<'a> {
             ""
         };
         writeln!(out, "#[derive(Clone{copy}, Debug, PartialEq, Eq)]").unwrap();
-        writeln!(out, "pub(crate) enum {name} {{").unwrap();
+        writeln!(out, "pub enum {name} {{").unwrap();
         for (variant, fields) in &variants {
             writeln!(out, "    {},", constructor(name, variant, fields)).unwrap();
         }

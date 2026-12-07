@@ -1,0 +1,715 @@
+//! Packed serving children (docs/spec/launch.md "Serving executor"). A packed
+//! child has the identity, lifecycle stream and Front stream of a dedicated one,
+//! and no process of its own: the launcher orders its start, stop and kill from
+//! the pack host, which reports its end. Losing the pack host ends every child it
+//! served without a clean report. A replacement is registered and published by
+//! the pack host; the launcher relays the host session's Stage and Published
+//! commands to the Place's head only after the pack host has taken each step.
+//! A candidate the head refuses is abandoned at once. A replacement whose grants
+//! differ from its head's is replaced cold: the head is stopped, and the new
+//! release starts under the child's identity once the head has ended.
+use super::super::pack_host::{Notice, Order, Stage, Start, Unstaged, WorkspaceSettings};
+use super::super::ready::WRITE;
+use super::super::secret_rights::SecretDelivery;
+use super::super::store_open::ServingOpen;
+use super::super::telemetry::{self, Kind, Lease, Sinks};
+use super::super::{above_launch_slots, wait_pid};
+use super::{
+    Child, ChildNotice, ChildSupervisor, Conn, HostCommand, HostReply, Image, Launch, Mode,
+    PlacesStream, PreparedChild, Readiness, ReadyEvent, Refusal, Status, Watch, WatchTarget, spawn,
+};
+use crate::fd_message::write_message;
+use crate::launcher::session::Wire;
+use crate::launcher::spawn::layout::Pack;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io;
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::process::Command;
+
+struct Running {
+    process: spawn::Spawned,
+    exit: Watch,
+    orders: Conn,
+    _telemetry: Option<Lease>,
+}
+
+/// The serving pack host, started with the first packed child.
+pub(in crate::launcher) struct PackHost {
+    program: PathBuf,
+    /// `host.places.workspace`, passed to the pack host as its arguments.
+    workspace: WorkspaceSettings,
+    cwd: PathBuf,
+    dev_store: Option<OwnedFd>,
+    /// Dev's working directory, which its Place runs in instead of a group directory.
+    dev_workdir: Option<OwnedFd>,
+    sinks: Option<Sinks>,
+    running: Option<Running>,
+    /// Starts the pack host has not answered.
+    pub(super) starting: FxHashMap<Child, PreparedChild>,
+    serving: FxHashSet<Child>,
+    /// The launch of each child the pack host starts or serves.
+    launches: FxHashMap<Child, Launch>,
+    /// Stage and Published commands whose step the pack host has not answered,
+    /// in the order it was asked.
+    relays: VecDeque<Relay>,
+    /// Children whose head was told of a staged candidate and has not answered.
+    answering: FxHashSet<Child>,
+    /// Heads stopped for a cold replacement, with the launch that replaces each.
+    cold: FxHashMap<Child, Launch>,
+}
+
+struct Relay {
+    child: Child,
+    command: HostCommand,
+    /// For a Stage, the launch that replaces the Place cold.
+    cold: Option<Launch>,
+}
+
+struct StartTokens {
+    secret: Option<u64>,
+    places: Option<u64>,
+    stderr: Option<u64>,
+}
+
+/// The pack host `program`'s command: a helper's environment, the wake-phase sink and
+/// the workspace settings.
+pub(in crate::launcher) fn command(
+    program: &std::path::Path,
+    workspace: WorkspaceSettings,
+) -> Command {
+    let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
+    if hirsel_rt_kernel::wake_phases::enabled() {
+        command.arg(hirsel_rt_kernel::wake_phases::FLAG);
+        if let Some(value) = hirsel_rt_kernel::wake_phases::sink_env_value() {
+            command.env(hirsel_rt_kernel::wake_phases::ENV, value);
+        }
+    }
+    command.args(workspace.arguments());
+    command
+}
+
+impl PackHost {
+    pub(in crate::launcher) fn new(
+        program: PathBuf,
+        workspace: WorkspaceSettings,
+        cwd: PathBuf,
+        sinks: Option<Sinks>,
+    ) -> Self {
+        Self {
+            program,
+            workspace,
+            cwd,
+            dev_store: None,
+            dev_workdir: None,
+            sinks,
+            running: None,
+            starting: FxHashMap::default(),
+            serving: FxHashSet::default(),
+            launches: FxHashMap::default(),
+            relays: VecDeque::new(),
+            answering: FxHashSet::default(),
+            cold: FxHashMap::default(),
+        }
+    }
+
+    pub(super) fn program(&self) -> &std::path::Path {
+        &self.program
+    }
+
+    /// The running pack host's process id.
+    pub(in crate::launcher) fn pid(&self) -> Option<libc::pid_t> {
+        self.running.as_ref().map(|running| running.process.pid())
+    }
+
+    pub(super) fn holds(&self, child: &Child) -> bool {
+        self.starting.contains_key(child) || self.serving.contains(child)
+    }
+
+    /// The relay the pack host answered for `child`: the oldest one asked.
+    fn answered(&mut self, child: &Child) -> Option<Relay> {
+        let at = self.relays.iter().position(|relay| &relay.child == child)?;
+        self.relays.remove(at)
+    }
+
+    /// Send an order that carries no rights to a running pack host. A failed
+    /// write marks the host lost for the launcher's next turn.
+    fn tell(&mut self, order: &Order) {
+        if let Some(running) = &mut self.running {
+            let sent = write_message(&mut running.orders.stream, &order.encode(), &[]);
+            running.orders.closed |= sent.is_err();
+        }
+    }
+
+    fn start(&self, poll: &Readiness) -> io::Result<Running> {
+        let (ours, theirs) = UnixStream::pair()?;
+        let mut command = command(&self.program, self.workspace);
+        let null = File::options().read(true).open("/dev/null")?;
+        let mut slots = vec![
+            (above_launch_slots(null.as_raw_fd())?, Pack::Stdin),
+            (above_launch_slots(libc::STDOUT_FILENO)?, Pack::Stdout),
+            (above_launch_slots(libc::STDERR_FILENO)?, Pack::Stderr),
+            (above_launch_slots(theirs.as_raw_fd())?, Pack::Orders),
+        ];
+        let lease = telemetry::inherit(
+            self.sinks.as_ref(),
+            Kind::PackHost,
+            Pack::Telemetry,
+            "",
+            &mut command,
+            &mut slots,
+        )?;
+        let process = spawn::start(&command, &self.cwd, slots, None, false)?;
+        let watched = (|| {
+            let exit = poll.watch_exit(&process)?;
+            let mut orders = Conn::new(poll, ours)?;
+            orders.watch()?;
+            Ok::<_, io::Error>((exit, orders))
+        })();
+        match watched {
+            Ok((exit, orders)) => Ok(Running {
+                process,
+                exit,
+                orders,
+                _telemetry: lease,
+            }),
+            Err(error) => {
+                let _ = process.signal(libc::SIGKILL);
+                let _ = wait_pid(process.pid());
+                Err(error)
+            }
+        }
+    }
+
+    /// Send one order. A failed write leaves the stream unusable, so the host
+    /// is treated as lost on the launcher's next turn.
+    fn order(&mut self, poll: &Readiness, order: &Order, rights: &[RawFd]) -> io::Result<()> {
+        if self.running.is_none() {
+            self.running = Some(self.start(poll)?);
+        }
+        let running = self.running.as_mut().expect("started above");
+        let sent = write_message(&mut running.orders.stream, &order.encode(), rights);
+        if sent.is_err() {
+            running.orders.closed = true;
+        }
+        sent
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "packed start context")]
+    fn order_start(
+        &mut self,
+        poll: &Readiness,
+        launch: Launch,
+        image: &Image,
+        groups: &super::super::group_dir::GroupDirs,
+        open_place: impl FnOnce(u64, u64) -> io::Result<OwnedFd>,
+        scratch: PathBuf,
+        bucket: Option<&super::super::seat::Credentials>,
+        journal: Option<super::super::journal::SlotStreams>,
+        assets: Option<OwnedFd>,
+    ) -> io::Result<StartTokens> {
+        let Mode::Serving(_, serve) = &launch.mode else {
+            unreachable!("a packed start is a serving launch")
+        };
+        let packed = image.place().expect("a packed image");
+        std::fs::create_dir_all(&scratch)?;
+        // The pack host receives the Place or group directory as a right, never a path.
+        let workdir = match (&self.dev_workdir, launch.place) {
+            (Some(dev), _) => dev.try_clone()?,
+            (None, Some((place, incarnation))) => open_place(place, incarnation)?,
+            (None, None) if launch.seat.is_none() => groups.create_store(&launch.group.name)?,
+            (None, None) => groups.create(&launch.group.name)?,
+        };
+        // A Place without a seat holds its Store in its group's directory, whatever path
+        // its first `Dir` names; dev's Place holds it in dev's pinned directory.
+        let store = match &self.dev_store {
+            Some(dev) => Some(dev.try_clone()?),
+            None if launch.seat.is_none() => Some(workdir.try_clone()?),
+            None => None,
+        };
+        let (ours, theirs) = UnixStream::pair()?;
+        let (front, place) = UnixStream::pair()?;
+        // A Hub's `places` stream follows its lifecycle and Front streams.
+        // The pack host exchanges `places.Seed` before it sends Started.
+        let (mut places, mut hub, mut places_token) = (None, None, None);
+        if let Some(params) = &image.services.places {
+            let (ours, theirs) = UnixStream::pair()?;
+            let mut stream = PlacesStream::new(Conn::new(poll, ours)?, params.clone());
+            stream.watch()?;
+            places_token = Some(stream.token());
+            places = Some(stream);
+            hub = Some(theirs);
+        }
+        let mut ceiling = hirsel_launch::resolver::Ceiling::default();
+        let records = super::super::seat::rights(
+            &launch,
+            bucket,
+            &mut ceiling,
+            &self.cwd,
+            journal.is_some(),
+        )?;
+        let (seat, mut secret_delivery) = (!records.is_empty())
+            .then(|| SecretDelivery::channel(poll, &records))
+            .transpose()?
+            .unzip();
+        // The pack host reads the rights before it sends Started.
+        let secret_token = if let Some(delivery) = &mut secret_delivery {
+            delivery.watch.set(WRITE)?;
+            Some(delivery.watch.token())
+        } else {
+            None
+        };
+        let (resolver, instance) = if ceiling.needed() {
+            let (channel, instance) = ceiling.channel(None)?;
+            (Some(channel), Some(instance))
+        } else {
+            (None, None)
+        };
+        let has_journal = journal.is_some();
+        let (mut stderr_tail, stderr_write) = super::super::stderr_tail::StderrTail::pipe(poll)?;
+        let stderr_token = stderr_tail.arm()?;
+        let rights: Vec<RawFd> = [
+            theirs.as_raw_fd(),
+            place.as_raw_fd(),
+            workdir.as_raw_fd(),
+            stderr_write.as_raw_fd(),
+        ]
+        .into_iter()
+        .chain(hub.iter().map(AsRawFd::as_raw_fd))
+        .chain(seat.iter().map(AsRawFd::as_raw_fd))
+        .chain(resolver.iter().map(AsRawFd::as_raw_fd))
+        .chain(journal.iter().flat_map(|slot| {
+            [
+                slot.data.as_raw_fd(),
+                slot.control.as_raw_fd(),
+                slot.object.as_raw_fd(),
+            ]
+        }))
+        .chain(assets.iter().map(AsRawFd::as_raw_fd))
+        .chain(store.iter().map(AsRawFd::as_raw_fd))
+        .collect();
+        let prepared = PreparedChild {
+            secret_delivery,
+            reattach_front: false,
+            opening: Some(ServingOpen {
+                version: (serve.activation != 0).then_some(serve.activation),
+                store: serve.store_id,
+                n_place: image.n_place,
+            }),
+            endpoint: Some(Conn::new(poll, ours)?),
+            front: Some(front),
+            answer: None,
+            install_target: None,
+            triggers: None,
+            cgroup: None,
+            places,
+            telemetry: None,
+            stderr: Some(stderr_tail),
+        };
+        let child = launch.child();
+        let kept = launch.clone();
+        let order = Order::Start(Box::new(Start {
+            launch,
+            code: packed.code.clone(),
+            root: packed.root,
+            decoded_bytes: packed.decoded_bytes,
+            module: packed.module.clone(),
+            digest: image.digest,
+            n_place: image.n_place,
+            scratch,
+            places: hub.is_some(),
+            resolver: instance,
+            journal: has_journal,
+            assets: assets.is_some(),
+            store: store.is_some(),
+        }));
+        if hirsel_rt_kernel::wake_phases::enabled()
+            && let Mode::Serving(generation, serve) = &kept.mode
+        {
+            hirsel_rt_kernel::wake_phases::emit_direct(
+                "packed",
+                &child.group.name,
+                *generation,
+                serve.store_id,
+                "launcher_start_order",
+                hirsel_rt_kernel::wake_phases::now_ns(),
+            );
+        }
+        self.order(poll, &order, &rights)?;
+        self.launches.insert(child.clone(), kept);
+        self.starting.insert(child, prepared);
+        Ok(StartTokens {
+            secret: secret_token,
+            places: places_token,
+            stderr: stderr_token,
+        })
+    }
+}
+
+impl Drop for PackHost {
+    fn drop(&mut self) {
+        if let Some(running) = self.running.take() {
+            let _ = running.process.signal(libc::SIGKILL);
+            let _ = wait_pid(running.process.pid());
+        }
+    }
+}
+
+/// A launch handed back for a dedicated process, with the journal streams and asset tree
+/// it was offered.
+type Unpacked = (
+    Launch,
+    Image,
+    Option<super::super::journal::SlotStreams>,
+    Option<OwnedFd>,
+);
+
+impl ChildSupervisor {
+    /// Serve packed Places in a pack host process of the executable at `program`.
+    pub(in crate::launcher) fn supervise_pack_host(
+        &mut self,
+        program: PathBuf,
+        workspace: WorkspaceSettings,
+        cwd: PathBuf,
+    ) {
+        self.pack = Some(PackHost::new(program, workspace, cwd, self.sinks.clone()));
+    }
+
+    pub(in crate::launcher) fn supervise_dev_pack_host(
+        &mut self,
+        program: PathBuf,
+        cwd: PathBuf,
+        store: OwnedFd,
+        workdir: OwnedFd,
+    ) {
+        let mut pack = PackHost::new(program, WorkspaceSettings::DEFAULT, cwd, self.sinks.clone());
+        pack.dev_store = Some(store);
+        pack.dev_workdir = Some(workdir);
+        self.pack = Some(pack);
+    }
+
+    /// Order a serving start from the pack host when the image has a Place
+    /// module and the launch needs nothing only a process has: a recording, the
+    /// launcher's resolver service, or launch words its native entry parses.
+    /// Any other launch is handed back for a dedicated process.
+    #[expect(clippy::too_many_arguments, reason = "packed start context")]
+    pub(super) fn start_packed(
+        &mut self,
+        poll: &Readiness,
+        launch: Launch,
+        image: Image,
+        journal: Option<super::super::journal::SlotStreams>,
+        assets: Option<OwnedFd>,
+        pending_signal: Option<i32>,
+        notices: &mut Vec<ChildNotice>,
+    ) -> Option<Unpacked> {
+        let packs = matches!(launch.mode, Mode::Serving(..))
+            && launch.recording.is_none()
+            && image.place().is_some()
+            && !image.services.resolver.needed()
+            && !launch
+                .args
+                .first()
+                .is_some_and(|w| w.starts_with("--hirsel-"));
+        let scratch = self.scratch_of(&launch.group);
+        let Some(pack) = self.pack.as_mut().filter(|_| packs) else {
+            if matches!(&launch.mode, Mode::Serving(_, serve) if serve.packed_only) {
+                self.fail_active_start(
+                    &launch.child(),
+                    Refusal::Unbuilt("an open class child requires a packed serving image".into()),
+                    notices,
+                );
+                return None;
+            }
+            return Some((launch, image, journal, assets));
+        };
+        let child = launch.child();
+        let places = &self.places;
+        let place_live = &self.place_live;
+        let deferred_reap = &mut self.deferred_reap;
+        match pack.order_start(
+            poll,
+            launch,
+            &image,
+            &self.groups,
+            |place, incarnation| {
+                let (fd, deferred) =
+                    places.create(place, incarnation, |p, i| place_live.contains_key(&(p, i)))?;
+                for old in deferred {
+                    deferred_reap.insert((place, old));
+                }
+                Ok(fd)
+            },
+            scratch,
+            self.bucket.as_ref(),
+            journal,
+            assets,
+        ) {
+            Ok(tokens) => {
+                if let Some(token) = tokens.secret {
+                    self.tokens
+                        .insert(token, WatchTarget::SecretDelivery(child.clone()));
+                }
+                if let Some(token) = tokens.places {
+                    self.tokens
+                        .insert(token, WatchTarget::Places(child.clone()));
+                }
+                if let Some(token) = tokens.stderr {
+                    self.tokens
+                        .insert(token, WatchTarget::Stderr(child.clone()));
+                }
+                if let Some(signal) = pending_signal {
+                    self.signal_packed(&child, signal);
+                }
+            }
+            Err(error) => {
+                self.fail_active_start(&child, Refusal::Spawn(error.to_string()), notices);
+            }
+        }
+        None
+    }
+
+    /// Stop asks the Place to drain; Kill requests a run stop on its Execution.
+    pub(super) fn signal_packed(&mut self, child: &Child, signal: i32) -> bool {
+        let Some(pack) = self.pack.as_mut().filter(|pack| pack.holds(child)) else {
+            return false;
+        };
+        let order = if signal == libc::SIGKILL {
+            Order::Kill(child.clone())
+        } else {
+            Order::Stop(child.clone())
+        };
+        pack.tell(&order);
+        true
+    }
+
+    /// Whether the pack host serves `child`, so that it stages and publishes
+    /// the child's replacements.
+    pub(in crate::launcher) fn serves_packed(&self, child: &Child) -> bool {
+        self.pack
+            .as_ref()
+            .is_some_and(|pack| pack.serving.contains(child))
+    }
+
+    pub(in crate::launcher) fn serving_assembly(&mut self, child: &Child) -> Option<[u8; 32]> {
+        if !self.serves_packed(child) {
+            return None;
+        }
+        self.control
+            .inspect(child)??
+            .selection
+            .as_ref()?
+            .assembly
+            .as_slice()
+            .try_into()
+            .ok()
+    }
+
+    /// Order the step `command` names from the pack host: for Stage, the
+    /// registration of `image` on the child's Execution; for Published, its
+    /// publication. The command reaches the child when the host reports the step.
+    pub(in crate::launcher) fn relay_packed(
+        &mut self,
+        child: &Child,
+        command: &HostCommand,
+        image: Option<&Image>,
+    ) -> Result<(), String> {
+        let pack = self.pack.as_mut().expect("a packed child has a pack host");
+        let (order, cold) = match image {
+            Some(image) => {
+                let packed = image
+                    .place()
+                    .ok_or("the staged release serves in a dedicated process")?;
+                let order = Order::Stage(Box::new(Stage {
+                    child: child.clone(),
+                    code: packed.code.clone(),
+                    root: packed.root,
+                    decoded_bytes: packed.decoded_bytes,
+                    module: packed.module.clone(),
+                    digest: image.digest,
+                    n_place: image.n_place,
+                }));
+                (
+                    order,
+                    pack.launches
+                        .get(child)
+                        .map(|head| cold_launch(head, command, image)),
+                )
+            }
+            None => (Order::Publish(child.clone()), None),
+        };
+        let running = pack.running.as_mut().ok_or("the pack host was lost")?;
+        if let Err(error) = write_message(&mut running.orders.stream, &order.encode(), &[]) {
+            running.orders.closed = true;
+            return Err(format!("the pack host was lost: {error}"));
+        }
+        pack.relays.push_back(Relay {
+            child: child.clone(),
+            command: command.clone(),
+            cold,
+        });
+        Ok(())
+    }
+
+    /// The Place's head answered a staged candidate with `accepted`. A refused
+    /// candidate is given up now rather than at the next Stage.
+    pub(super) fn answer_packed(&mut self, child: &Child, accepted: bool) {
+        let Some(pack) = self.pack.as_mut() else {
+            return;
+        };
+        if pack.answering.remove(child) && !accepted {
+            pack.tell(&Order::Abandon(child.clone()));
+        }
+    }
+
+    /// One launcher turn of the pack host: its answers to start orders, the
+    /// ends of the Places it serves, and its own loss.
+    pub(super) fn turn_pack_host(
+        &mut self,
+        events: &[ReadyEvent],
+        notices: &mut Vec<ChildNotice>,
+    ) -> io::Result<()> {
+        let Some(pack) = &mut self.pack else {
+            return Ok(());
+        };
+        let Some(running) = &mut pack.running else {
+            return Ok(());
+        };
+        running.orders.fill();
+        let mut told = Vec::new();
+        while let Some(frame) = running.orders.frame() {
+            match Notice::decode(&frame) {
+                Ok(notice) => told.push(notice),
+                Err(_) => running.orders.closed = true,
+            }
+        }
+        let lost = running.orders.closed || running.exit.fired(events);
+        if lost {
+            let running = pack.running.take().expect("checked above");
+            let _ = running.process.signal(libc::SIGKILL);
+            let _ = wait_pid(running.process.pid());
+            eprintln!("hirsel launcher: the pack host was lost");
+        } else {
+            running.orders.watch()?;
+        }
+        for notice in told {
+            let pack = self.pack.as_mut().expect("checked above");
+            match notice {
+                Notice::Started(child) => {
+                    if let Some(prepared) = pack.starting.remove(&child) {
+                        pack.serving.insert(child.clone());
+                        let mut exits = Vec::new();
+                        self.promote_started(
+                            child, None, prepared, None, false, &mut exits, notices,
+                        )?;
+                    }
+                }
+                Notice::Drain(child) => {
+                    if !self.send_command(&child, &HostCommand::Drain) {
+                        self.signal_packed(&child, libc::SIGKILL);
+                    }
+                }
+                Notice::Refused(child, why) => {
+                    pack.launches.remove(&child);
+                    if let Some(prepared) = pack.starting.remove(&child) {
+                        if let Some(delivery) = prepared.secret_delivery {
+                            self.tokens.remove(&delivery.watch.token());
+                        }
+                        if let Some(stream) = prepared.places {
+                            self.tokens.remove(&stream.token());
+                        }
+                        self.end_stderr(&child, prepared.stderr, Status::Code(1));
+                        self.fail_active_start(&child, Refusal::Spawn(why), notices);
+                    }
+                }
+                Notice::Ended(child, status) => {
+                    pack.relays.retain(|relay| relay.child != child);
+                    pack.answering.remove(&child);
+                    pack.launches.remove(&child);
+                    let cold = pack.cold.remove(&child);
+                    if pack.serving.remove(&child) {
+                        self.ended(&child, status, None, notices)?;
+                        notices.extend(cold.map(ChildNotice::Restart));
+                    }
+                }
+                Notice::Staged(child) | Notice::Published(child) => {
+                    let Some(relay) = pack.answered(&child) else {
+                        continue;
+                    };
+                    let staging = matches!(relay.command, HostCommand::Stage { .. });
+                    if staging {
+                        pack.answering.insert(child.clone());
+                    }
+                    if !self.send_command(&child, &relay.command) {
+                        self.answer_packed(&child, false);
+                        let gone = HostReply::Refused("the child has no live endpoint".into());
+                        notices.push(ChildNotice::Reply(child, gone));
+                    }
+                }
+                Notice::Unstaged(child, why) => {
+                    let Some(relay) = pack.answered(&child) else {
+                        continue;
+                    };
+                    let why = match (why, relay.cold) {
+                        (Unstaged::Grants, Some(launch)) => {
+                            pack.cold.insert(child.clone(), launch);
+                            pack.tell(&Order::Stop(child.clone()));
+                            "the replacement names other grants than its head; the Place is replaced cold".into()
+                        }
+                        (Unstaged::Grants, None) => {
+                            "the replacement names other grants than its head".into()
+                        }
+                        (Unstaged::Draining(handle), _) => {
+                            format!("the preceding generation {handle} is still draining")
+                        }
+                        (Unstaged::Failed(why), _) => why,
+                    };
+                    notices.push(ChildNotice::Reply(child, HostReply::Refused(why)));
+                }
+            }
+        }
+        if lost {
+            let pack = self.pack.as_mut().expect("checked above");
+            let starting: Vec<_> = pack.starting.drain().collect();
+            let serving: Vec<_> = pack.serving.drain().collect();
+            pack.relays.clear();
+            pack.answering.clear();
+            pack.launches.clear();
+            pack.cold.clear();
+            for (child, prepared) in starting {
+                if let Some(delivery) = prepared.secret_delivery {
+                    self.tokens.remove(&delivery.watch.token());
+                }
+                if let Some(stream) = prepared.places {
+                    self.tokens.remove(&stream.token());
+                }
+                self.end_stderr(&child, prepared.stderr, Status::Signal(libc::SIGKILL));
+                let why = Refusal::Spawn("the pack host was lost".into());
+                self.fail_active_start(&child, why, notices);
+            }
+            for child in serving {
+                self.ended(&child, Status::Signal(libc::SIGKILL), None, notices)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The launch that replaces the Place `head` launched cold with the release of
+/// `image`, which the host session's Stage `command` named: the same child,
+/// Store and serving record, under the Stage's activation.
+// Hirsel gap: the Stage names no asset generation, so the replacement keeps the head's
+// tree (`launch.assets`) rather than NEW's.
+fn cold_launch(head: &Launch, command: &HostCommand, image: &Image) -> Launch {
+    let mut launch = head.clone();
+    launch.assembly = image.assembly.to_vec();
+    if let (Mode::Serving(_, serve), HostCommand::Stage { activation, .. }) =
+        (&mut launch.mode, command)
+    {
+        serve.activation = *activation;
+    }
+    launch
+}

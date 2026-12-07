@@ -38,4 +38,5 @@ pub use hirsel_guard::output::write;
 mod finite;
 pub use finite::*;
 
+pub mod definition_path;
 pub mod input;

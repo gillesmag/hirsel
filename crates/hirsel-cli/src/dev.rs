@@ -5,6 +5,7 @@ use crate::launcher::{
     store_open::{CurrentStore, StoreId},
 };
 use hirsel_cli_args::{DevOption as Opt, Request};
+use hirsel_cli_launcher::dev_client::CONTROL_POLL;
 use hirsel_core_ids::ContentHash;
 use hirsel_pkg::package_workspace::Workspace;
 use hirsel_sdk::Describe;
@@ -19,7 +20,6 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
     time::Duration,
 };
 
@@ -55,7 +55,7 @@ mod session_tests;
 #[path = "dev_sse.rs"]
 mod sse;
 #[path = "dev_telemetry.rs"]
-pub(crate) mod telemetry;
+mod telemetry;
 #[path = "dev_transport.rs"]
 mod transport;
 
@@ -77,7 +77,6 @@ impl std::fmt::Display for HeldStore {
 }
 
 impl std::error::Error for HeldStore {}
-const CONTROL_POLL: Duration = Duration::from_millis(100);
 /// The default dev listener address, with an OS-assigned port.
 const LOOPBACK: SocketAddr = SocketAddr::V4(std::net::SocketAddrV4::new(
     std::net::Ipv4Addr::LOCALHOST,

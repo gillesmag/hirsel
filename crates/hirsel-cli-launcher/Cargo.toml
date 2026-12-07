@@ -1,0 +1,80 @@
+[package]
+name = "hirsel-cli-launcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+homepage.workspace = true
+readme.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+host-test-fixtures = []
+
+[dependencies]
+hirsel-store = { path = "../hirsel-store" }
+hirsel-meter = { path = "../hirsel-meter" }
+hirsel-tls = { path = "../hirsel-tls" }
+hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false }
+base64 = "=0.23.1"
+hirsel-cli-args = { path = "../hirsel-cli-args" }
+hirsel-cli-output = { path = "../hirsel-cli-output" }
+hirsel-cli-package = { path = "../hirsel-cli-package" }
+hirsel-client = { path = "../hirsel-client" }
+hirsel-distribution = { path = "../hirsel-distribution" }
+hirsel-envelope = { path = "../hirsel-envelope" }
+hirsel-pkg = { path = "../hirsel-pkg" }
+hirsel-host-tools = { path = "../hirsel-host-tools" }
+hirsel-launch = { path = "../hirsel-launch" }
+hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }
+hirsel-bundled = { path = "../hirsel-bundled" }
+hirsel-sdk = { path = "../hirsel-sdk" }
+hirsel-config-schema = { path = "../hirsel-config-schema" }
+hirsel-compiler = { path = "../hirsel-compiler" }
+bytes = "1"
+curve25519-dalek = { version = "=5.0.0", default-features = false }
+quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+quinn-proto = { version = "=0.11.19", default-features = false, features = ["__rustls-post-quantum-test"] }
+zeroize = "=1.9.2"
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+ring = "=0.17.14"
+hirsel-tape-format = { path = "../hirsel-tape-format" }
+hirsel-core-net = { path = "../hirsel-core-net" }
+hirsel-rt-reactor = { path = "../hirsel-rt-reactor" }
+hirsel-mod = { path = "../hirsel-mod" }
+hirsel-code = { path = "../hirsel-code" }
+hirsel-core-rt = { path = "../hirsel-core-rt", features = ["record"] }
+hirsel-rt-host = { path = "../hirsel-rt-host", features = ["record"] }
+hirsel-pack = { path = "../hirsel-pack" }
+rustc-hash = "2"
+rustix = { version = "1.1.6", features = ["fs"] }
+hirsel-core-ids = { path = "../hirsel-core-ids" }
+hirsel-core-diag = { path = "../hirsel-core-diag" }
+hirsel-core-resolve = { path = "../hirsel-core-resolve" }
+hirsel-core-ir = { path = "../hirsel-core-ir" }
+hirsel-core-eval = { path = "../hirsel-core-eval" }
+hirsel-core-layout = { path = "../hirsel-core-layout" }
+hirsel-dirs = { path = "../hirsel-dirs" }
+hirsel-guard = { path = "../hirsel-guard" }
+libc = { version = "0.2", default-features = false }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+object = { version = "=0.40.0", default-features = false, features = ["archive", "elf", "macho", "names", "read_core", "std", "write"] }
+sha2 = "0.11"
+tempfile = "3"
+
+[build-dependencies]
+hirsel-build-inputs = { path = "../hirsel-build-inputs" }
+
+[dev-dependencies]
+hirsel-cli-package = { path = "../hirsel-cli-package", features = ["publication-fixtures"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring"] }
+hirsel-core-ir = { path = "../hirsel-core-ir", features = ["test-fixtures"] }
+hirsel-compiler-id = { path = "../hirsel-compiler-id" }
+hirsel-test-platform = { path = "../hirsel-test-platform" }
+hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false, features = ["native-test-fixtures"] }
+hirsel-native-fixtures = { path = "../hirsel-native-fixtures" }
+hirsel-driver-fixtures = { path = "../hirsel-driver-fixtures" }
+hirsel-pkg = { path = "../hirsel-pkg", features = ["registry-test-clock"] }

@@ -3,12 +3,10 @@
 # These laws run the bare driver as a subprocess, whose context trust walk reaches `/` as a
 # real operator's does, so they need an operator-owned fixture root and loopback isolation.
 # In-process laws need neither: their walk stops at their own scratch root
-# (crates/hirsel-cli/src/operator_cli/test_root.rs), so they run on the pool.
+# (crates/hirsel-cli-launcher/src/operator_cli/test_root.rs), so they run on the pool.
 OPERATOR_ROOT_TEST_CASES = [
     "operator_cli::laws::slice1_resolve_identify_read",
     "operator_cli::laws::slice1_ready_age_survives_backward_wall_step",
-    "native::tests::foreign_deploy_and_recording_registration_refuse_before_payloads",
-    "native::tests::exec_test_and_deploy_require_the_exact_profile_approval",
     "launcher::spawn::tests::socket_activation_works_without_operator_listen_and_refuses_unlistened",
     "operator_cli::laws::slice1_builtin_certs_group_parity_across_ps_status_and_logs",
     "operator_cli::slice2_law::attested_submission_filters_grants_and_new_group_requires_trusted_flag",
@@ -263,9 +261,12 @@ OPENAT2_TEST_CASES = {
     "hirsel-test-runner-unittest": [
         "test_run::tests::two_dir_grants_pass_relative_and_inherited_directories",
     ],
-    "hirsel-cli-unittest": [
+    "hirsel-cli-launcher-unittest": [
         "launcher::source_laws::publication_laws::restored_publication_keeps_its_member_and_refuses_private_hashes",
-    ] + OPERATOR_ROOT_TEST_CASES + DEV_TEST_CASES + [
+    ] + OPERATOR_ROOT_TEST_CASES,
+    "hirsel-cli-unittest": DEV_TEST_CASES + [
+        "native::tests::foreign_deploy_and_recording_registration_refuse_before_payloads",
+        "native::tests::exec_test_and_deploy_require_the_exact_profile_approval",
         "native::tests::exec_child_records_its_own_replayable_output",
     ],
     "hirsel-driver-tests-test-native_laws": [

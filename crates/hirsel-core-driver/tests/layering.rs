@@ -9,114 +9,9 @@ hirsel_guard::install!();
 use serde_json::Value;
 use std::process::Command;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Class {
-    /// Shared data crates: identities, IR, layouts. They depend only on data crates.
-    Data,
-    /// Independent implementation crates: the front-end phases, the backends
-    /// and the runtime.
-    Implementation,
-    /// Dependency-free utilities any layer may consume.
-    LeafUtility,
-    /// The driver composes implementation crates.
-    Wiring,
-    /// Test support crates reached only by dev dependencies or an explicit testing feature.
-    TestFixture,
-    /// Tools beside the compiler: never a compiler dependency.
-    Tool,
-}
-
-const CRATES: &[(&str, Class)] = &[
-    ("hirsel-guard", Class::LeafUtility),
-    ("hirsel-stack", Class::LeafUtility),
-    // The one HTTPS client: rustls over native roots.
-    ("hirsel-http", Class::LeafUtility),
-    ("hirsel-client", Class::LeafUtility),
-    // Zstandard frames, read only under a caller's byte cap.
-    ("hirsel-zstd", Class::LeafUtility),
-    ("hirsel-dirs", Class::LeafUtility),
-    // Wasmtime artifact utility. The driver supplies the target's ISA baseline.
-    ("hirsel-core-contained", Class::LeafUtility),
-    ("hirsel-reviewed-corpus", Class::TestFixture),
-    ("hirsel-driver-fixtures", Class::TestFixture),
-    ("hirsel-test-platform", Class::TestFixture),
-    ("hirsel-native-fixtures", Class::TestFixture),
-    ("hirsel-driver-tests", Class::TestFixture),
-    ("hirsel-check-tests", Class::TestFixture),
-    ("hirsel-rt-crash-model", Class::TestFixture),
-    ("hirsel-build-inputs", Class::Data),
-    ("hirsel-bundled", Class::Data),
-    ("hirsel-host-tools", Class::Implementation),
-    ("hirsel-client-tap", Class::Implementation),
-    ("hirsel-launch", Class::Implementation),
-    ("hirsel-resolver", Class::Implementation),
-    ("hirsel-tls", Class::Implementation),
-    ("hirsel-native-link", Class::Implementation),
-    ("hirsel-pkg", Class::Implementation),
-    ("hirsel-meter", Class::Implementation),
-    ("hirsel-store", Class::Implementation),
-    ("hirsel-code-admission", Class::Implementation),
-    ("hirsel-code-admission-host", Class::Implementation),
-    ("hirsel-compute", Class::Implementation),
-    // Toolchain releases: `hirsel version`, `hirsel upgrade` and `hirsel-install`.
-    ("hirsel-distribution", Class::Implementation),
-    ("hirsel-sdk", Class::Data),
-    ("hirsel-intern", Class::Data),
-    ("hirsel-data", Class::Data),
-    ("hirsel-config-schema", Class::Data),
-    ("hirsel-core-ids", Class::Data),
-    ("hirsel-envelope", Class::Data),
-    ("hirsel-core-diag", Class::Data),
-    ("hirsel-core-syntax", Class::Data),
-    ("hirsel-core-ir", Class::Data),
-    ("hirsel-core-layout", Class::Data),
-    ("hirsel-rt-kernel", Class::Data),
-    ("hirsel-core-net", Class::Data),
-    ("hirsel-rt-reactor", Class::Implementation),
-    ("hirsel-tape-format", Class::Data),
-    // The `.hirsel-mod` format and the import row table.
-    ("hirsel-mod", Class::Data),
-    // The runtime observation stream format shared by its writer and readers.
-    ("hirsel-observation-format", Class::Data),
-    // The `Compiler` service's supervisor: a pack host links it and no compiler.
-    ("hirsel-compiler", Class::Implementation),
-    // The code loader: a pack host links it to run the modules a worker built.
-    ("hirsel-code", Class::Implementation),
-    ("hirsel-core-resolve", Class::Implementation),
-    ("hirsel-core-front", Class::Implementation),
-    // One instance's module from its identity and its arguments' closures.
-    ("hirsel-core-materialize", Class::Implementation),
-    ("hirsel-core-rt", Class::Implementation),
-    // The Linux contained engine: Wasmtime behind the kernel's descriptors.
-    ("hirsel-rt-contained", Class::Implementation),
-    // The concrete host owners: files, processes, sockets, TLS, secrets and
-    // the entry tables, over the kernel's system primitives.
-    ("hirsel-rt-host", Class::Implementation),
-    ("hirsel-cranelift", Class::Implementation),
-    ("hirsel-llvm", Class::Implementation),
-    ("hirsel-llvm-lazy", Class::Implementation),
-    // The evaluator runs compile-time constants. Its test world is the oracle
-    // for backend and front-end cases.
-    ("hirsel-core-eval", Class::Implementation),
-    // Native profiles: samples, symbolization and the profile store.
-    ("hirsel-prof", Class::Implementation),
-    ("hirsel-cli-args", Class::Implementation),
-    ("hirsel-compiler-id", Class::Data),
-    ("hirsel-cli", Class::Wiring),
-    ("hirsel-cli-output", Class::Wiring),
-    ("hirsel-cli-package", Class::Wiring),
-    ("hirsel-cli-bin", Class::Wiring),
-    ("hirsel-test-runner", Class::Wiring),
-    ("hirsel-core-driver", Class::Wiring),
-    // The shipped Exec helper is a composition root for the runtime.
-    ("hirsel-exec-helper", Class::Wiring),
-    ("hirsel-pack", Class::Wiring),
-    ("hirsel-native-host", Class::Wiring),
-    ("hirsel-config-export", Class::Tool),
-    ("hirsel-core-contract-eval", Class::Tool),
-    ("hirsel-core-program-tests", Class::Tool),
-    ("hirsel-store-retain", Class::Tool),
-];
+#[path = "layering/registry.rs"]
+mod registry;
+use registry::{CRATES, Class};
 
 /// External crates the `hirsel` binary must not link: SQLite costs its clean
 /// build a long C compile, and only the installed profiler
@@ -237,6 +132,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
             matches!(
                 from,
                 "hirsel-cli"
+                    | "hirsel-cli-launcher"
                     | "hirsel-core-eval"
                     | "hirsel-core-rt"
                     | "hirsel-rt-host"
@@ -248,8 +144,10 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         }
         _ if from == "hirsel-resolver" => to == "hirsel-core-ids" && kind == Kind::Production,
         _ if to == "hirsel-tls" => {
-            matches!(from, "hirsel-cli" | "hirsel-http" | "hirsel-rt-host")
-                && kind == Kind::Production
+            matches!(
+                from,
+                "hirsel-cli" | "hirsel-cli-launcher" | "hirsel-http" | "hirsel-rt-host"
+            ) && kind == Kind::Production
         }
         _ if from == "hirsel-tls" => false,
         _ if from == "hirsel-cli" => {
@@ -258,6 +156,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     to,
                     "hirsel-bundled"
                         | "hirsel-cli-args"
+                        | "hirsel-cli-launcher"
                         | "hirsel-cli-output"
                         | "hirsel-cli-package"
                         | "hirsel-client"
@@ -301,6 +200,47 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                 )
                 || kind == Kind::Build && to == "hirsel-build-inputs"
         }
+        _ if from == "hirsel-cli-launcher" => {
+            kind == Kind::Production
+                && matches!(
+                    to,
+                    "hirsel-bundled"
+                        | "hirsel-cli-args"
+                        | "hirsel-cli-output"
+                        | "hirsel-cli-package"
+                        | "hirsel-client"
+                        | "hirsel-code"
+                        | "hirsel-compiler"
+                        | "hirsel-config-schema"
+                        | "hirsel-core-diag"
+                        | "hirsel-core-driver"
+                        | "hirsel-core-eval"
+                        | "hirsel-core-ids"
+                        | "hirsel-core-ir"
+                        | "hirsel-core-layout"
+                        | "hirsel-core-net"
+                        | "hirsel-core-resolve"
+                        | "hirsel-core-rt"
+                        | "hirsel-dirs"
+                        | "hirsel-distribution"
+                        | "hirsel-envelope"
+                        | "hirsel-guard"
+                        | "hirsel-host-tools"
+                        | "hirsel-launch"
+                        | "hirsel-meter"
+                        | "hirsel-mod"
+                        | "hirsel-pack"
+                        | "hirsel-pkg"
+                        | "hirsel-rt-host"
+                        | "hirsel-rt-kernel"
+                        | "hirsel-rt-reactor"
+                        | "hirsel-sdk"
+                        | "hirsel-store"
+                        | "hirsel-tape-format"
+                        | "hirsel-tls"
+                )
+                || kind == Kind::Build && to == "hirsel-build-inputs"
+        }
         _ if from == "hirsel-cli-package" => {
             kind == Kind::Production
                 && matches!(
@@ -333,12 +273,20 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     "hirsel-cli-args"
                         | "hirsel-config-schema"
                         | "hirsel-core-driver"
+                        | "hirsel-core-ids"
                         | "hirsel-distribution"
                         | "hirsel-envelope"
                         | "hirsel-guard"
+                        | "hirsel-pkg"
                 )
         }
-        _ if to == "hirsel-cli-output" || to == "hirsel-cli-package" => false,
+        _ if matches!(
+            to,
+            "hirsel-cli-launcher" | "hirsel-cli-output" | "hirsel-cli-package"
+        ) =>
+        {
+            false
+        }
         _ if from == "hirsel-cli-bin" => {
             kind == Kind::Production
                 && matches!(

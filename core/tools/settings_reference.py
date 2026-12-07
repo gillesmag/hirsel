@@ -36,7 +36,7 @@ DECLARATIONS = (
     "crates/hirsel-config-schema/schemas/product_v1.hirsel", "crates/hirsel-core-ids/src/foreign_settings.rs",
     "crates/hirsel-core-ids/src/prof_settings.rs", "crates/hirsel-core-layout/src/stack.rs",
     "crates/hirsel-rt-reactor/src/udp/send.rs", "crates/hirsel-sdk/src/swift/EmbeddedPlace.swift",
-    "crates/hirsel-sdk/client/client-api.ts", "crates/hirsel-cli/src/operator_cli/fleet_bucket.rs",
+    "crates/hirsel-sdk/client/client-api.ts", "crates/hirsel-cli-launcher/src/operator_cli/fleet_bucket.rs",
 )
 
 
@@ -323,7 +323,7 @@ def network_reference():
 
 def fleet_bucket_reference():
     """The `fleet.bucket.*`, `fleet.place.*`, `fleet.control.*`, `fleet.horizon.*` and `fleet.score.*` settings."""
-    source = declaration("crates/hirsel-cli/src/operator_cli/fleet_bucket.rs")
+    source = declaration("crates/hirsel-cli-launcher/src/operator_cli/fleet_bucket.rs")
     rows = []
     for key, name, prose in re.findall(
             r'\(\s*"(fleet\.(?:bucket|place|control|horizon|score)\.\w+)",\s*"(\w*)",\s*"((?:[^"\\]|\\.)*)",\s*\)', source):

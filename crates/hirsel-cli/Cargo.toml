@@ -18,6 +18,7 @@ default = ["mimalloc"]
 mimalloc = ["hirsel-core-driver/mimalloc"]
 
 [dependencies]
+hirsel-cli-launcher = { path = "../hirsel-cli-launcher" }
 hirsel-store = { path = "../hirsel-store" }
 hirsel-meter = { path = "../hirsel-meter" }
 hirsel-tls = { path = "../hirsel-tls" }
@@ -42,22 +43,13 @@ hirsel-data = { path = "../hirsel-data" }
 hirsel-config-schema = { path = "../hirsel-config-schema" }
 hirsel-compiler = { path = "../hirsel-compiler" }
 bytes = "1"
-curve25519-dalek = { version = "=5.0.0", default-features = false }
-quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
-quinn-proto = { version = "=0.11.19", default-features = false, features = ["__rustls-post-quantum-test"] }
-zeroize = "=1.9.2"
-tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 httparse = "1.10.1"
 ring = "=0.17.14"
 hirsel-tape-format = { path = "../hirsel-tape-format" }
 hirsel-core-net = { path = "../hirsel-core-net" }
-hirsel-rt-reactor = { path = "../hirsel-rt-reactor" }
 hirsel-mod = { path = "../hirsel-mod" }
-hirsel-code = { path = "../hirsel-code" }
 hirsel-core-rt = { path = "../hirsel-core-rt", features = ["record"] }
 hirsel-rt-host = { path = "../hirsel-rt-host", features = ["record"] }
-hirsel-pack = { path = "../hirsel-pack" }
-rustc-hash = "2"
 rustix = { version = "1.1.6", features = ["fs"] }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-diag = { path = "../hirsel-core-diag" }
@@ -70,7 +62,6 @@ hirsel-core-eval = { path = "../hirsel-core-eval" }
 hirsel-core-layout = { path = "../hirsel-core-layout" }
 hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compute-run"] }
 hirsel-llvm-lazy = { path = "../hirsel-llvm-lazy" }
-hirsel-dirs = { path = "../hirsel-dirs" }
 hirsel-guard = { path = "../hirsel-guard" }
 hirsel-zstd = { path = "../hirsel-zstd" }
 libc = { version = "0.2", default-features = false }
@@ -82,10 +73,8 @@ object = { version = "=0.40.0", default-features = false, features = ["archive",
 sha2 = "0.11"
 tempfile = "3"
 
-[build-dependencies]
-hirsel-build-inputs = { path = "../hirsel-build-inputs" }
-
 [dev-dependencies]
+hirsel-cli-launcher = { path = "../hirsel-cli-launcher", features = ["host-test-fixtures"] }
 hirsel-cli-package = { path = "../hirsel-cli-package", features = ["publication-fixtures"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring"] }
 hirsel-core-ir = { path = "../hirsel-core-ir", features = ["test-fixtures"] }

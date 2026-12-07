@@ -312,7 +312,7 @@ def runner_gates(out):
                             data=Raw('glob(["core/core/**", "core/std/**", "core/vendor/**", "tools/qns/**", '
                                      '"tools/tests/fixtures/store-recovery-release/*", ' + WORKSPACE
                                      + '], exclude = ["core/std/tests/**"]) + ' + repr([
-                                         "crates/hirsel-cli/src/launcher/fixtures/socket_activation.py",
+                                         "crates/hirsel-cli-launcher/src/launcher/fixtures/socket_activation.py",
                                          "core/tools/operator_fixture.py", "tools/tests/fleet_deploy_delivery.py",
                                          "tools/tests/store_object_server.py", "tools/tests/qns_gate.py",
                                          "tools/tests/wire_process.py", "tools/loopback_peer.py",

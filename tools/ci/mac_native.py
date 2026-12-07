@@ -214,6 +214,10 @@ def build_driver(destination, inputs):
         ["cargo", "test", "--locked", "--profile", "checked", "-p", "hirsel-cli-package", "--lib", "--no-run"],
         env, test=True,
     )
+    launcher = cargo_executable(
+        ["cargo", "test", "--locked", "--profile", "checked", "-p", "hirsel-cli-launcher", "--lib", "--no-run"],
+        env, test=True,
+    )
     runner = cargo_executable(
         ["cargo", "test", "--locked", "--profile", "checked", "-p", "hirsel-test-runner", "--lib", "--no-run"],
         env, test=True,
@@ -247,7 +251,7 @@ def build_driver(destination, inputs):
     checked = Path(compiler).parent
     destination.mkdir(parents=True)
     files = {
-        "harness": harness, "cli": cli_harness, "package": package, "grammar": grammar, "runner": runner, **integrations, "compiler_identity": identity, "compiler": compiler,
+        "harness": harness, "cli": cli_harness, "launcher": launcher, "package": package, "grammar": grammar, "runner": runner, **integrations, "compiler_identity": identity, "compiler": compiler,
         "scripted_record": checked / "libhirsel_core_rt.a", "pack_host": pack_host,
     }
     for name, path in files.items():
@@ -385,6 +389,7 @@ def run_driver(source, inputs, shard=0, shards=1):
     env = dict(os.environ, HIRSEL_JOBS="1", HIRSEL_LINK_KIT=str(kit),
                HIRSEL_DEV_TEST_DRIVER=str(source / "compiler"),
                HIRSEL_REQUEST_TEST_HARNESS=str(source / "cli"),
+               HIRSEL_PACK_HOST_TEST_HELPER=str(source / "pack_host"),
                HIRSEL_CORE_RT_SCRIPTED_RECORD_ARCHIVE=str(scripted_record),
                HIRSEL_STORE_RETAIN=str((source / "store-retain").resolve(strict=True)),
                HIRSEL_PLACE_TEST_NODE=node,
@@ -397,6 +402,7 @@ def run_driver(source, inputs, shard=0, shards=1):
     harnesses = {
         "harness": DRIVER_DIR,
         "cli": CLI_DIR,
+        "launcher": CLI_DIR.with_name("hirsel-cli-launcher"),
         "package": CLI_DIR.with_name("hirsel-cli-package"),
         "grammar": ARGS_DIR,
         "runner": RUNNER_DIR,

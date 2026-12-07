@@ -215,7 +215,7 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
                            files_env=TEST_FILES_ENV["hirsel-driver-tests-test-native"],
                            data=Raw('glob(["crates/hirsel-core-rt/include/**", "crates/hirsel-driver-tests/Cargo.toml", "core/core/**", "core/std/**"]) + ["core/front/cases/body/constant-computed-static.hirsel"]')))
     # The exact laws that need a delegated cgroup; CI's launcher-cgroup job runs this target.
-    out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-cgroup", owner="hirsel-cli", data=[], delegated_cgroup=[
+    out.append("\n" + call("hirsel_core_driver_native_test", name="core-driver-cgroup", owner="hirsel-cli-launcher", data=[], delegated_cgroup=[
         "launcher::laws::cgroup_lifecycle",
         "launcher::laws::workload_exit_counters_survive_group_removal",
     ]))

@@ -1,5 +1,13 @@
-use super::*;
-use std::{io::BufRead, process::Stdio};
+use super::super::control;
+use hirsel_cli_launcher::dev_telemetry::{Reader, Session};
+use hirsel_rt_kernel::telemetry::{self, Mapping};
+use serde_json::{Value, json};
+use std::{
+    io::{self, BufRead},
+    os::fd::AsFd,
+    path::Path,
+    process::{Command, Stdio},
+};
 
 fn mark(span: u64, value: u64) -> [u8; 64] {
     let mut body = [0; 64];

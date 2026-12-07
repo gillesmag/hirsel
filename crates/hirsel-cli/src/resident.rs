@@ -56,12 +56,12 @@ use std::time::{Duration, Instant};
 mod budget;
 mod route;
 mod session;
+pub(crate) use hirsel_cli_launcher::fd_message as wire;
 use hirsel_core_driver::working_sets as memo;
 pub(crate) use route::NO_RESIDENT_VARIABLE;
 #[cfg(test)]
 use route::parse_mode;
 use route::{Mode, Route, mode, route};
-pub(crate) mod wire;
 use wire::{read_message, write_message};
 
 const PROTOCOL: u32 = 6;

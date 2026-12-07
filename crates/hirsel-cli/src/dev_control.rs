@@ -8,7 +8,7 @@ use crate::operator_cli::{
     wait::Wait,
 };
 use hirsel_envelope::StreamKind;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -17,7 +17,7 @@ use std::{
     io::{self, Read, Write},
     net::SocketAddr,
     os::unix::{
-        fs::{MetadataExt, PermissionsExt},
+        fs::PermissionsExt,
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
@@ -26,7 +26,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 #[path = "dev_control_calls.rs"]
@@ -35,15 +35,14 @@ mod calls_control;
 mod desk;
 #[path = "dev_control_eval.rs"]
 mod eval_control;
-pub(crate) use desk::desk_exchange;
 pub(crate) use eval_control::{eval_on_dev, has_live_dev};
+use hirsel_cli_launcher::dev_client::{
+    DESK_HEADER_BYTES, DESK_PREFIX, IO_WAIT, MESSAGE_BYTES, outcome, project, query, write_record,
+};
+pub(super) use hirsel_cli_launcher::dev_client::{Outcome, at_socket, record, socket_path};
+pub(crate) use hirsel_cli_launcher::dev_client::{desk_exchange, query_waiting};
 
 const RECEIPTS: usize = 64;
-const MESSAGE_BYTES: u64 = 8192;
-const DESK_PREFIX: &[u8] = b"desk ";
-const DESK_HEADER_BYTES: usize = 21;
-const IO_WAIT: Duration = Duration::from_secs(2);
-
 pub(super) fn edit(paths: &[PathBuf]) -> String {
     edit_state(paths, &source_state(paths))
 }
@@ -79,16 +78,6 @@ struct Session {
     active: Option<Value>,
     receipts: VecDeque<Receipt>,
     stopping: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize)]
-pub(super) enum Outcome {
-    Building,
-    Activated,
-    Unchanged,
-    Failed,
-    Superseded,
-    Interrupted,
 }
 
 #[derive(Serialize)]
@@ -319,34 +308,6 @@ fn summary(state: &Session, receipt: Option<&Receipt>) -> Value {
     value
 }
 
-fn outcome(reply: &Value) -> Result<Option<Outcome>, Failure> {
-    serde_json::from_value(reply["state"].clone()).map_err(|error| Failure::io(error.into()))
-}
-
-pub(super) fn socket_path(server: &Path) -> io::Result<PathBuf> {
-    let identity = fs::metadata(server)?;
-    let digest = Sha256::digest(server.as_os_str().as_encoded_bytes());
-    let path = hirsel_host_tools::runtime_directory("hirsel")?;
-    Ok(path.join(format!(
-        "dev-{:x}-{:x}-{}.sock",
-        identity.dev(),
-        identity.ino(),
-        hirsel_core_ids::hex::encode(&digest[..8])
-    )))
-}
-
-pub(super) fn at_socket<T: Send>(
-    path: &Path,
-    open: impl FnOnce(&Path) -> io::Result<T> + Send,
-) -> io::Result<T> {
-    let parent = std::fs::File::open(path.parent().expect("dev runtime directory"))?;
-    crate::host::with_socket_path(
-        &parent,
-        Path::new(path.file_name().expect("dev socket name")),
-        open,
-    )
-}
-
 pub(super) struct Server {
     shutdown: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
@@ -489,101 +450,6 @@ fn serve(mut peer: UnixStream, state: &State) -> io::Result<()> {
     Ok(())
 }
 
-fn query(socket: &Path, request: &[u8]) -> Result<Option<Value>, Failure> {
-    query_waiting(socket, request, Some(IO_WAIT))
-}
-
-/// `query` with the reply's read wait, None for a request that waits on supervisor work.
-pub(super) fn query_waiting(
-    socket: &Path,
-    request: &[u8],
-    read_wait: Option<Duration>,
-) -> Result<Option<Value>, Failure> {
-    let mut stream = match at_socket(socket, |p| UnixStream::connect(p)) {
-        Ok(stream) => stream,
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            ) =>
-        {
-            return Ok(None);
-        }
-        Err(e) => return Err(Failure::io(e)),
-    };
-    if hirsel_host_tools::peer_uid(&stream).map_err(Failure::io)? != crate::operator::operator_uid()
-    {
-        return Err(Failure::input("dev", "dev socket has a different peer UID"));
-    }
-    hirsel_host_tools::socket_option(stream.set_read_timeout(read_wait)).map_err(Failure::io)?;
-    hirsel_host_tools::socket_option(stream.set_write_timeout(Some(IO_WAIT)))
-        .map_err(Failure::io)?;
-    let exchange = || -> io::Result<Vec<u8>> {
-        stream.write_all(request)?;
-        stream.shutdown(std::net::Shutdown::Write)?;
-        let mut bytes = Vec::new();
-        stream.take(MESSAGE_BYTES).read_to_end(&mut bytes)?;
-        Ok(bytes)
-    };
-    match exchange() {
-        Ok(bytes) if bytes.is_empty() => Ok(None),
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(Failure::damaged),
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::ConnectionReset
-                    | io::ErrorKind::BrokenPipe
-                    | io::ErrorKind::NotConnected
-            ) =>
-        {
-            Ok(None)
-        }
-        Err(error) => Err(Failure::io(error)),
-    }
-}
-
-fn project(directory: Option<&str>, env: &mut Envelope) -> Result<PathBuf, Failure> {
-    let project =
-        fs::canonicalize(directory.unwrap_or(".")).map_err(|e| Failure::input("directory", e))?;
-    env.set_target(json!({"kind":"dev","directory":project}));
-    let socket = socket_path(&project).map_err(Failure::io)?;
-    Ok(socket)
-}
-
-pub(crate) fn status(
-    directory: Option<&str>,
-    ready: bool,
-    env: &mut Envelope,
-) -> Result<(), Failure> {
-    use crate::operator_cli::finite::RefusalCode;
-    let socket = project(directory, env)?;
-    let reply = query(&socket, b"status")?
-        .ok_or_else(|| Failure::blocked(RefusalCode::Unavailable, "no live dev session"))?;
-    let active = !reply["active"].is_null() && reply["stopping"] == false;
-    let failed = outcome(&reply)? == Some(Outcome::Failed) || reply["stopping"] == true;
-    env.set_result(reply);
-    if ready && !active {
-        if failed {
-            return Err(Failure::negative(
-                RefusalCode::Unready,
-                "the dev session has no serving release",
-            ));
-        }
-        return Err(Failure::blocked(
-            RefusalCode::Unproved,
-            "the dev session has no serving proof yet",
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn trace_session(project: &Path) -> Result<Option<String>, Failure> {
-    let socket = socket_path(project).map_err(Failure::io)?;
-    Ok(query(&socket, b"status")?.and_then(|reply| reply["session"].as_str().map(str::to_owned)))
-}
-
 pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOption>) -> i32 {
     use crate::operator_cli::finite::{ContractMode, Effect, RefusalCode};
     let mut env = Envelope::read(req.command.name);
@@ -617,7 +483,9 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
         let directory = req.positional.as_deref().unwrap_or(".");
         let observed = fs::canonicalize(directory)
             .map_err(|error| Failure::input("directory", error))
-            .and_then(|directory| super::telemetry::observe(&directory, follow, machine));
+            .and_then(|directory| {
+                hirsel_cli_launcher::dev_telemetry::observe(&directory, follow, machine)
+            });
         return match observed {
             Ok(()) => 0,
             Err(failure) => {
@@ -783,44 +651,6 @@ pub(super) fn announce_edge(json: bool, name: &str, address: SocketAddr) -> io::
         stdout,
         "hirsel dev listen service=edge address={address} edge={name}"
     )?;
-    stdout.flush()
-}
-
-pub(super) fn record(
-    place: Option<&str>,
-    kind: StreamKind,
-    attempt: Option<u64>,
-    payload: Value,
-) -> io::Result<()> {
-    let mut subject = json!({"kind":"dev"});
-    if let Some(place) = place {
-        subject["place"] = place.into();
-    }
-    write_record(subject, kind, attempt, payload)
-}
-
-fn write_record(
-    subject: Value,
-    kind: StreamKind,
-    attempt: Option<u64>,
-    payload: Value,
-) -> io::Result<()> {
-    let mut stdout = hirsel_guard::output::stdout().lock();
-    let observed_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|v| v.as_millis().to_string());
-    let record = hirsel_envelope::StreamRecord {
-        v: hirsel_envelope::SCHEMA_VERSION,
-        kind,
-        subject,
-        operation: attempt.map(|v| Value::String(v.to_string())),
-        cursor: None,
-        observed_at,
-        payload,
-    };
-    serde_json::to_writer(&mut stdout, &record)?;
-    stdout.write_all(b"\n")?;
     stdout.flush()
 }
 
