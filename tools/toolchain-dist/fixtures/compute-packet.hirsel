@@ -3,16 +3,6 @@ pub type Keys {
     receive: Option[packet.Opener]
 }
 
-pub type Unsupported {
-    mask: Option[packet.HeaderMask]
-}
-
-pub fn unsupported_open(take tx_grant: Secret, take rx_grant: Secret) -> Unsupported {
-    drop(take tx_grant)
-    drop(take rx_grant)
-    Unsupported(mask: None)
-}
-
 pub type Refusal: codec {
     operation: u64,
     kind: u64,

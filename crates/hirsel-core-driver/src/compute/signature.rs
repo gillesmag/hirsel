@@ -1,5 +1,5 @@
 use super::*;
-use hirsel_core_front::{DeclBody, DeclId, Local, Mode, Repr, TyId, TyKind, TyRead};
+use hirsel_core_front::{DeclBody, DeclId, Mode, Repr, TyId, TyKind, TyRead};
 
 /// The artifact's state type and what the selected exports showed of it.
 pub(super) struct State<'a> {
@@ -87,36 +87,17 @@ impl<'a> State<'a> {
         self.within(program, ty, &mut BTreeSet::new())
     }
 
-    /// The checks of the type itself, once every export has been read.
-    pub(super) fn finish(&self, program: &Program<'_>, packet_fixture: bool) -> io::Result<()> {
+    /// The checks of the type itself, once every export has been read. Its
+    /// handles are judged by the code that makes them (cli.md "Compute
+    /// admission"), so only the callable rule is the type's own.
+    pub(super) fn finish(&self, program: &Program<'_>) -> io::Result<()> {
         let fail = |why: String| io::Error::other(format!("compute_state: {why}"));
         let Some(ty) = self.seen.filter(|_| self.opens) else {
             return Err(fail("no open export".into()));
         };
-        let name = program.types.layout_name(&program.decls, ty);
-        if crate::reachability::authority::held_capabilities(program, ty) != 0 {
-            return Err(fail(format!("state carries a capability in {name}")));
-        }
         if crate::reachability::authority::holds_function(program, ty) {
+            let name = program.types.layout_name(&program.decls, ty);
             return Err(fail(format!("state carries a callable in {name}")));
-        }
-        if packet_fixture {
-            handles::check_packet_types(program, ty).map_err(&fail)?;
-        }
-        let mut types = Local::new(&program.types);
-        let mut emitter = hirsel_core_front::Emitter::new();
-        emitter
-            .closed_function(
-                program,
-                &mut types,
-                &DefPath::from_full("core@1/core/drop").unwrap(),
-                &[ty],
-            )
-            .map_err(|why| fail(why.into()))?;
-        emitter.seal();
-        for row in &emitter.module.types {
-            handles::check(row, packet_fixture)
-                .map_err(|why| fail(format!("state carries {why}")))?;
         }
         Ok(())
     }

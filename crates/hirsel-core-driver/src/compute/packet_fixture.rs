@@ -287,26 +287,6 @@ fn packet_boundary() -> Result<(), Box<dyn std::error::Error>> {
         stack_bytes: 32768,
         cleanup_bytes: 4096,
     };
-    let unsupported = driver
-        .compile_compute_boundary(
-            request.clone(),
-            &package,
-            &[path("unsupported_open")],
-            Some(&path("Unsupported")),
-            &kit,
-            profile,
-            Some(4096),
-            true,
-            None,
-            &mut Meter::new(false),
-        )
-        .unwrap_err();
-    assert!(
-        unsupported
-            .to_string()
-            .contains("unavailable packet resource core@1/packet/HeaderMask"),
-        "{unsupported}"
-    );
     let (descriptor, wasm) = driver.compile_compute_boundary(
         request,
         &package,

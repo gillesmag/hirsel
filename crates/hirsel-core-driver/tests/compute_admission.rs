@@ -129,8 +129,6 @@ pub fn m_mut(m: Machine, mut xs: List[u64]) -> u64 { list.len(xs) }
 type Hidden { n: u64 }
 pub fn hidden_open() -> Hidden { Hidden(n: 0) }
 pub type Generic[T] { x: T }
-pub type Holder { clock: Clock }
-pub fn holder_open() -> Holder { fail("none") }
 pub type Caller { f: fn() -> u64 }
 pub fn caller_open() -> Caller { Caller(f: one) }
 type Wire { sock: UdpSocket, rx: Bytes }
@@ -159,6 +157,14 @@ fn quiet_tick(timing: Option[Clock], n: u64) -> u64 {
     }
 }
 pub fn untimed_tick(n: u64) -> u64 { quiet_tick(None, n) }
+pub type Bench { core: Core }
+pub fn bench_open() -> Bench { Bench(core: core_new()) }
+pub fn bench_step(mut b: Bench, n: u64) -> u64 { core_step(mut b.core, n) }
+pub type Timed { clock: Clock }
+pub fn timed_open() -> Timed {
+    let (clock, _hand) = provide.clock(0, 0)
+    Timed(clock: clock)
+}
 "#;
 
 fn check_stateless(
@@ -429,6 +435,15 @@ pub fn probe() -> u64 { native.count(token()) }"#,
         roles,
         [Role::Call, Role::Open, Role::Step, Role::Open, Role::View]
     );
+    // A state type may name handles compute lacks when no reached code makes
+    // one: `Bench` holds `Core`'s socket, opener and clock fields, all None.
+    let roles = machine("Bench", &["bench_open", "bench_step"])
+        .unwrap()
+        .exports
+        .iter()
+        .map(|export| export.role)
+        .collect::<Vec<_>>();
+    assert_eq!(roles, [Role::Open, Role::Step]);
     for (state, names, reason) in [
         (
             "Machine",
@@ -480,11 +495,9 @@ pub fn probe() -> u64 { native.count(token()) }"#,
             &["identity"][..],
             "compute_state: expected a closed owned type",
         ),
-        (
-            "Holder",
-            &["holder_open"][..],
-            "compute_state: state carries a capability in",
-        ),
+        // The state position follows rule A like any other: an open that
+        // makes a clock is refused for the operation, not for the type.
+        ("Timed", &["timed_open"][..], "provide.clock"),
         (
             "Caller",
             &["caller_open"][..],

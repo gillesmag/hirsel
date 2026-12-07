@@ -18,7 +18,6 @@ pub use link::{
     ComputeKit, ComputeProfile, EngineDepth, ModuleBuild, ModuleLink, ObjectCache, Observe, has_f,
     link_module,
 };
-mod handles;
 mod operations;
 #[cfg(test)]
 mod packet_fixture;
@@ -574,7 +573,7 @@ impl Selection<'_> {
             exports.insert(path.clone(), export);
         }
         if let Some(state) = &state {
-            state.finish(program, self.packet_fixture)?;
+            state.finish(program)?;
         }
         if let Some(adapters) = self.adapters {
             for (path, export) in &exports {

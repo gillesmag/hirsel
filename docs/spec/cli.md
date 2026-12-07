@@ -603,22 +603,22 @@ no export that ends a state: a machine ends when its host closes it, which
 runs no guest code. A snapshot is any view that returns bytes, and a restore
 is any open that takes them.
 
-Admission checks the state type and each export. Each refusal names the
+Admission checks the state type's shape and each export's signature here, and the code the
+exports reach under [compute admission](#compute-admission). Each refusal names the
 manifest field or the export's definition path, then the reason.
 
 | Refused | Reason text |
 | --- | --- |
 | `compute_state` or `--state` names no type of the selected package, or a generic, resource, scoped or region type | `compute_state: expected a closed owned type` |
 | The type is not `pub`, so the generated boundary cannot name it | `compute_state: expected a public type` |
-| `S` holds a capability | `compute_state: state carries a capability in NAME` |
 | `S` holds a callable | `compute_state: state carries a callable in NAME` |
-| `S` holds a task, channel, socket, file, secret, code or other runtime handle, or a shared task-owned value | `compute_state: state carries` followed by the handle check's own text |
 | `S` in a position other than the whole result of an open, the success type of an open's `Result[S, E]`, or the first parameter of a step or view. This covers `S` as a later parameter, inside another parameter or result type, as the error type of a result, and as both a parameter and the result | `state type outside the state position` |
 | `take s: S` | `take state parameter` |
 | A `mut` parameter that is not the first parameter of type `S` | `mutable export parameter` |
 | A state type with no open among the selected exports | `compute_state: no open export` |
 
-`S` never crosses the boundary, so it does not have to be `codec`. Every
+`S` never crosses the boundary, so it does not have to be `codec`, and it may name handles
+compute lacks ([compute admission](#compute-admission)). Every
 other parameter and every result follows the rules of a call: codec, owned,
 synchronous, closed and free of generics. In an open's `Result[S, E]`, `E`
 is such a result type.
@@ -639,8 +639,8 @@ retained code reaches `target.unsupported`, or when its retained code holds a
 [runtime operation compute does not provide](core.md), a dynamic pack export call, a host file
 buffer allocation, or an indirect call whose targets are not all reached functions.
 
-Outside the [boundary and the state type](#compute-export-roles) a type is never a reason for
-refusal. A record, a variant, a parameter of a function that is not an export and a local may name
+Outside the [boundary](#compute-export-roles) a type is never a reason for refusal. A record, a
+variant, a parameter of a function that is not an export, a local and the state type may name
 `Clock`, `UdpSocket`, a task, a channel end or any other handle compute lacks. No operation that
 makes such a handle is admitted and none crosses the boundary, so an admitted artifact holds no
 value of one: an `Option` of one is `None`, a `List` of one is empty, and a function that takes
