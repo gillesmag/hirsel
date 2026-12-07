@@ -18,6 +18,7 @@ from release_record import check, tag_class
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools/ci"), str(ROOT / "tools/buck2")]
+import sentinel_depot
 from test_qualification import REDS  # noqa: E402
 from tiers import BOARD_INFRA, evaluate, load_baseline, read_law_labels  # noqa: E402
 
@@ -48,6 +49,20 @@ def sentinel_reds(state, commit):
           and isinstance(reds, dict) and (finished["verdict"] == "red") == bool(reds),
           f"the sentinel test cycle at {commit} has no verdict for every leaf: "
           + "; ".join(finished.get("errors") or [finished.get("verdict") or "no verdict"]))
+    if "leaf_receipts" in finished:
+        receipts = finished["leaf_receipts"]
+        check(isinstance(receipts, list) and len(receipts) == chunks, "incomplete per-leaf sentinel receipts")
+        depot = sentinel_depot.Depot()
+        seen, failed = set(), set()
+        for index, report in enumerate(receipts, 1):
+            verdicts = report["verdicts"]
+            check(report["sha"] == commit and report["shard"] == f"{index}/{chunks}"
+                  and verdicts.keys() == report["configured"].keys() and not seen.intersection(verdicts)
+                  and all(result in ("pass", *REDS) for result in verdicts.values()), "invalid sentinel leaf partition")
+            sentinel_depot.confirmed(report, "release", depot)
+            seen.update(verdicts)
+            failed.update(label for label, result in verdicts.items() if result in REDS)
+        check(len(seen) == finished["universe"] and failed == reds.keys(), "sentinel leaf outcomes changed")
     return sorted(reds)
 
 
@@ -56,6 +71,11 @@ def nightly_delta(state, commit, universe, primary):
     primary selection that is not inside the universe or is not the one the sentinel's cycle judged."""
     check(primary and len(set(primary)) == len(primary) and set(primary) <= set(universe),
           f"full-tests at {commit} lists a primary selection that is not inside its universe")
+    receipts = state["tests_finished"].get("leaf_receipts")
+    if receipts is not None:
+        for index, report in enumerate(receipts):
+            check(report["verdicts"].keys() == set(sorted(primary)[index::len(receipts)]),
+                  "sentinel leaf receipts differ from the candidate primary selection")
     judged = state["tests_finished"].get("universe")
     check(judged == len(primary),
           f"the sentinel test cycle at {commit} judged {judged} leaves; its primary selection has {len(primary)}")
@@ -80,7 +100,30 @@ def delta_reds(report, commit, universe, primary):
     check(reds or not (report.get("buck_exit_code") or report.get("errors")),
           f"the nightly delta run at {commit} failed with no red leaf: "
           + "; ".join(report.get("errors") or ["buck2 test failed"]))
+    if "leaf_evidence" in report or "depot" in report.get("executions", {}).values():
+        check(report.get("local_changes") is False and report.get("partial") is True
+              and report.get("configured", {}).keys() == verdicts.keys(), "unclean or incomplete delta receipt")
+        sentinel_depot.confirmed(report, "release", sentinel_depot.Depot())
     return reds
+
+
+def release_witnesses(reports):
+    """Retain the candidate requirements and signed rows for the final tag decision."""
+    witnesses = []
+    for report in reports:
+        if evidence := report.get("leaf_evidence"):
+            for label, row in evidence["reused"].items():
+                witnesses.append(dict(label=label, platform=report["configured"][label],
+                                      claim=evidence["claims"][label], row=row))
+    return witnesses
+
+
+def check_release_witnesses(proof):
+    depot = sentinel_depot.Depot()
+    for item in proof.get("signed_leaves", ()):
+        check(item["label"] == item["claim"].get("label") and item["platform"] == item["claim"].get("platform")
+              and sentinel_depot.may_count(item["row"], "release", item["claim"], depot),
+              f"{item['label']}: signed leaf no longer qualifies for release")
 
 
 def allowed_reds(failing, tag, checkout):

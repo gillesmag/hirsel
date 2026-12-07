@@ -22,9 +22,8 @@ host's CPUs stay with interactive lanes. The runner's checkout is prepared at th
 TEST_CHUNKS sequential `--shard I/N` commands, each in its own transient user unit there (its Buck
 daemon, leaves, CPU quota and CHUNK_BOUND in one cgroup; each Buck command stays far under the
 daemon's 3-hour idle timeout), and returns its receipt over ssh. A chunk that cannot start, outlives
-its bound or returns no receipt is a named error, so the run is incomplete, never green. Test bodies
-always run (no universe leaf opts into the test-result cache) while their builds use the remote
-action cache. The raw verdict is green when the chunk receipts
+its bound or returns no receipt is a named error, so the run is incomplete, never green. Reviewed Linux pool leaves can reuse the original signed Sentinel producer. The runner
+executes every leaf without an admissible producer. Builds use the remote action cache. The raw verdict is green when the chunk receipts
 partition one universe at that SHA exactly once and every leaf passes, red when any leaf fails
 or exceeds its wall budget (a `timeout`) there, otherwise unknown. The workspace law board is not part of it
 (`cut pre` runs it).
@@ -120,6 +119,7 @@ CLIPPY_RED = re.compile(r"^clippy: errors in (.+)$", re.MULTILINE)
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 sys.path[:0] = [str(HERE / "ci"), str(HERE / "buck2")]
+import sentinel_depot
 from test_qualification import REDS  # noqa: E402
 from tiers import evaluate, load_baseline, union_problems  # noqa: E402
 # A leaf past its wall budget is a `timeout` red that decides like a fail, so a baselined hang
@@ -176,7 +176,12 @@ def should_run_tests(state, sha):
     """Whether main's head lacks a posted ci/sentinel decision; a run left `running` by a killed worker
     does not count."""
     tests = state.get("tests")
-    return not (isinstance(tests, dict) and tests.get("sha") == sha and tests.get("gate") in ("success", "failure"))
+    if not isinstance(tests, dict) or tests.get("sha") != sha or tests.get("gate") not in ("success", "failure"):
+        return True
+    today = sentinel_depot.utc_day()
+    return any(claim["rotation"] < sentinel_depot.rot_day(label, today)
+               for report in tests.get("leaf_receipts", ())
+               for label, claim in report.get("leaf_evidence", {}).get("claims", {}).items())
 
 
 def base_state(before):
@@ -217,6 +222,7 @@ def tests_verdict(sha, reports, total):
     every chunk with no red leaf exiting 0 with no reported error; errors says why a run is not
     complete."""
     errors = []
+    depot = sentinel_depot.Depot()
     valid = {}
     for index in range(1, total + 1):
         report = reports.get(index)
@@ -228,6 +234,10 @@ def tests_verdict(sha, reports, total):
             problems.append(f"chunk {index}/{total} tested {str(report.get('sha'))[:12]}, not {sha[:12]}")
         if report.get("shard") != f"{index}/{total}":
             problems.append(f"chunk {index}/{total} reports shard {report.get('shard')}")
+        try:
+            sentinel_depot.confirmed(report, "sentinel", depot)
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            problems.append(f"chunk {index}/{total}: {error}")
         errors += problems
         if not problems:
             valid[index] = report
@@ -471,8 +481,9 @@ class Runner:
             f'mkdir -p {self.scratch}',
             # A Buck daemon started outside the unit (by preparation) would run the leaves outside it.
             ".buck2/bin/buck2 kill > /dev/null 2>&1",
+            'gate=""; [ ! -f tools/buck2/sentinel_depot.py ] || gate="--gate sentinel"',
             self.unit(RUNNER_UNIT, CHUNK_BOUND)
-            + f'python3 -B tools/toolchain-dist/full-tests {SELECTIONS[SELECTION]}--shard {index}/{total} --keep-going '
+            + f'python3 -B tools/toolchain-dist/full-tests {SELECTIONS[SELECTION]}$gate --shard {index}/{total} --keep-going '
             f'--jobs {TEST_JOBS} --verdict-report "$report" >> "$log" 2>&1',
             "status=$?",
             'tail -c 8000 "$log" >&2',
@@ -672,6 +683,10 @@ def judge_tests(checkout, share, runner):
     complete, failing, problems, valid = tests_verdict(sha, reports, TEST_CHUNKS)
     if prepare_errors:
         complete, failing, problems, valid = False, [], prepare_errors, {}
+    if complete:
+        depot = sentinel_depot.Depot()
+        for report in valid.values():
+            sentinel_depot.publish_passes(report, sha, depot)
     gate, description, known, baseline_error = sentinel_gate(sha, failing, complete, checkout.root)
     verdict = "red" if failing else ("green" if complete else "unknown")
     errors = list(dict.fromkeys(errors + problems + ([baseline_error] if baseline_error else [])))[:20]
@@ -697,6 +712,11 @@ def judge_tests(checkout, share, runner):
                       wall_s=int(stamp_seconds(finished) - stamp_seconds(accepted)), universe=universe,
                       reds=reds if failing else ({} if complete else previous_reds),
                       errors=errors, status=status, **counts)
+        if complete:
+            record["leaf_receipts"] = [{key: report[key] for key in
+                                        ("sha", "shard", "configured", "verdicts", "executions", "leaf_evidence")
+                                        if key in report}
+                                       for report in valid.values()]
         state["tests_finished"] = record
         if gate == "success":
             state["tests_green_sha"] = sha

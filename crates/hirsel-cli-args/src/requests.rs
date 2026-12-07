@@ -167,6 +167,7 @@ pub enum CacheOption {
     VerdictStdout(String),
     VerdictStderr(String),
     VerdictTier(String),
+    SignedOnly,
     TestCache(String),
     Offline,
     NoCacheWrite,

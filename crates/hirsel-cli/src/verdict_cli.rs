@@ -78,6 +78,7 @@ pub(crate) fn run(request: Request<CacheOption>) -> Result<i32, Error> {
     let mut test_cache = None;
     let mut offline = false;
     let mut no_write = false;
+    let mut signed_only = false;
     let mut json = false;
 
     for option in request.options {
@@ -94,6 +95,10 @@ pub(crate) fn run(request: Request<CacheOption>) -> Result<i32, Error> {
             CacheOption::VerdictStdout(v) => stdout_path = Some(PathBuf::from(v)),
             CacheOption::VerdictStderr(v) => stderr_path = Some(PathBuf::from(v)),
             CacheOption::VerdictTier(v) => tier_arg = Some(v),
+            CacheOption::SignedOnly => {
+                signed_only = true;
+                no_write = true;
+            }
             CacheOption::TestCache(v) => test_cache = Some(PathBuf::from(v)),
             CacheOption::Offline => offline = true,
             CacheOption::NoCacheWrite => no_write = true,
@@ -114,7 +119,11 @@ pub(crate) fn run(request: Request<CacheOption>) -> Result<i32, Error> {
 
     let store_root = collect::user()?;
     let pass_root = test_cache.unwrap_or_else(|| store_root.clone());
-    let mut cache_config = hirsel_config_schema::user_config::load()?.and_then(|c| c.cache);
+    let mut cache_config = if signed_only && std::env::var_os("HIRSEL_DEPOT_CONFIG").is_some() {
+        crate::request::remote_test::leaf_reader(None)?
+    } else {
+        hirsel_config_schema::user_config::load()?.and_then(|c| c.cache)
+    };
     let epochs = remote::verdict_epochs(cache_config.as_ref())?;
     let epoch = epochs.get(&domain.epoch_name()).copied().unwrap_or(0);
     let verdict_key = verdict::key(&domain, raw_key, epoch);
@@ -162,6 +171,7 @@ pub(crate) fn run(request: Request<CacheOption>) -> Result<i32, Error> {
             config_filter,
             epoch,
             min_tier: tier.unwrap_or(Tier::Local),
+            signed_only,
             stdout_path,
             stderr_path,
             pass_root,
@@ -297,6 +307,7 @@ struct GetArgs {
     config_filter: Option<ContentHash>,
     epoch: u64,
     min_tier: Tier,
+    signed_only: bool,
     stdout_path: Option<PathBuf>,
     stderr_path: Option<PathBuf>,
     pass_root: PathBuf,
@@ -318,7 +329,8 @@ fn get(args: GetArgs) -> Result<i32, Error> {
 
     let mut found: Option<(Record, String, Vec<u8>, Vec<u8>)> = None;
 
-    if args.min_tier == Tier::Local
+    if !args.signed_only
+        && args.min_tier == Tier::Local
         && TestCache::read_only(&args.pass_root).is_some()
         && !args
             .pass_root
@@ -341,7 +353,11 @@ fn get(args: GetArgs) -> Result<i32, Error> {
     if found.is_none()
         && let Some(remote) = args.remote.as_deref()
     {
-        let store = if args.no_write {
+        // An authoritative read reopens the signed pack, including its blobs.
+        // Keep consulting the configured pass root for tester-specific disputes.
+        let store = if args.signed_only {
+            None
+        } else if args.no_write {
             TestCache::read_only(&args.pass_root).map(|_| Store::flat_reader(&args.pass_root))
         } else if TestCache::open(&args.pass_root).is_some() {
             Some(Store::cas(&args.pass_root)?)
@@ -381,6 +397,21 @@ fn get(args: GetArgs) -> Result<i32, Error> {
             else {
                 continue;
             };
+            if load_blob(
+                received.record.evidence.laws,
+                &received.blobs,
+                store.as_ref(),
+            )?
+            .is_none()
+                || load_blob(
+                    received.record.evidence.coverage,
+                    &received.blobs,
+                    store.as_ref(),
+                )?
+                .is_none()
+            {
+                continue;
+            }
             found = Some((received.record, received.origin.to_string(), stdout, stderr));
             break;
         }
@@ -424,6 +455,8 @@ fn get(args: GetArgs) -> Result<i32, Error> {
             "outcome": record.outcome,
             "metrics": record.metrics,
             "origin": origin,
+            "basis": record.basis,
+            "evidence": record.evidence,
         }));
         return Ok(hirsel_cli_args::render::emit_json(&mut reply));
     } else {

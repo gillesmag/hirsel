@@ -1,5 +1,8 @@
 """Verify the configured physical test selection against Buck's reports."""
 from collections import defaultdict
+from datetime import datetime, timezone
+import hashlib
+import json
 import re
 import subprocess
 
@@ -52,6 +55,90 @@ def invocation_errors(invocation, sha, selected):
     return errors
 
 
+BUCK_LEAF = "tool:buck-leaf-v1"
+
+
+def utc_day():
+    return datetime.now(timezone.utc).date().toordinal()
+
+
+def rot_day(label, today):
+    # A leaf gets a new Depot key on its uncached spot-check day. A failed
+    # or missed check cannot be bypassed later with an older signed pass.
+    slot = int.from_bytes(hashlib.sha256(label.encode()).digest()[:4], "big") % 7
+    return today - (today - slot) % 7
+
+
+def fresh_producer(producer, claim, epoch):
+    """The original qualified Buck test, never a cache hit promoted by a consumer."""
+    if not isinstance(producer, dict) or producer.get("claim") != claim or not isinstance(claim, dict):
+        return False
+    label, platform = claim.get("label"), claim.get("platform")
+    if not isinstance(label, str) or not TARGET.fullmatch(label) or not platform:
+        return False
+    row = producer.get("result")
+    if not isinstance(row, dict) or not isinstance(row.get("provenance"), dict):
+        return False
+    run = row["provenance"]
+    configuration = run.get("configuration")
+    if not isinstance(configuration, dict) or not isinstance(run.get("digest"), str) or not isinstance(producer.get("sha"), str):
+        return False
+    today = utc_day()
+    return (event_logs.passing_execution(row, fresh=True) == "fresh" and type(row.get("status")) is int
+            and run.get("command_kind") == "RemoteCommand" and run.get("command_succeeded") is True
+            and type(run.get("signed_exit_code")) is int and run["signed_exit_code"] == 0
+            and run.get("suite") == label[3:] and configuration.get("full_name") == platform
+            and bool(re.fullmatch(r"[0-9a-f]{64}:[0-9]+", run["digest"]))
+            and bool(re.fullmatch(r"[0-9a-f]{40}", producer.get("sha") or ""))
+            and type(producer.get("epoch")) is int and producer["epoch"] == epoch
+            and type(producer.get("day")) is int and claim.get("rotation") == rot_day(label, today)
+            and claim["rotation"] <= producer["day"] <= today)
+
+
+def may_count(verdict, required_gate, required_config, trusted_policy):
+    """Count only a current authenticated producer for this exact claim.
+
+    read() uses the installed verifier with the live tester, epoch and dispute
+    policy and checks every referenced evidence blob. A retained receipt or
+    Buck event cannot assert its own validation.
+    """
+    if required_gate not in ("sentinel", "release") or not isinstance(verdict, dict):
+        return False
+    if not isinstance(required_config, dict) or trusted_policy is None:
+        return False
+    if any(not isinstance(required_config.get(k), str) or not required_config[k] or verdict.get(k) != required_config[k]
+           for k in ("key", "config", "domain")):
+        return False
+    if verdict.get("tier") not in ("sentinel", "release") or verdict.get("hit") is not True:
+        return False
+    if not all(re.fullmatch("[0-9a-f]{64}", required_config[k]) for k in ("key", "config")):
+        return False
+    if (type(verdict.get("epoch")) is not int or verdict["epoch"] < 0
+            or not isinstance(verdict.get("basis"), dict) or not verdict["basis"].get("testers")
+            or not isinstance(verdict.get("evidence"), dict)
+            or set(verdict["evidence"]) != {"stdout", "stderr", "laws", "coverage"}):
+        return False
+    if any(field in required_config and required_config[field] != verdict[field] for field in ("basis", "epoch")):
+        return False
+    claim = required_config.get("outcome")
+    if claim == "Closed":
+        claim = "Exhaustive"  # Wire outcome of a closed search.
+    outcome = verdict.get("outcome")
+    if claim == "Passed":
+        if outcome != "Passed":
+            return False
+    elif (claim not in ("Exhaustive", "Proved", "RefutedExpected", "Sampled")
+          or not isinstance(outcome, dict) or list(outcome) != [claim]
+          or not isinstance(required_config.get("parameters"), dict)
+          or json.dumps(outcome[claim], sort_keys=True) != json.dumps(required_config["parameters"], sort_keys=True)):
+        return False
+    if (verdict["domain"] == BUCK_LEAF
+            and (claim != "Passed" or not fresh_producer(verdict.get("producer"), required_config, verdict["epoch"]))):
+        return False
+    admitted = trusted_policy.read(required_config)
+    return admitted is not None and json.dumps(admitted, sort_keys=True) == json.dumps(verdict, sort_keys=True)
+
+
 def verify(configured, sha, build, results, invocation, *, returncode, output):
     """Keep red and unknown diagnostics even when a command cannot qualify."""
     verdicts = dict.fromkeys(configured, "unknown")
@@ -98,10 +185,12 @@ def verify(configured, sha, build, results, invocation, *, returncode, output):
                 verdicts[label] = "fail"
         elif run.get("signed_exit_code") == 0 and (execution := event_logs.passing_execution(record)):
             executions[label] = execution
-            if execution == "cached":
-                errors.append(f"{label}: cached verdict has no validated original producer")
-            elif (run.get("configuration") or {}).get("full_name") != platform or run.get("suite") != label[3:]:
+            if (run.get("configuration") or {}).get("full_name") != platform or run.get("suite") != label[3:]:
                 errors.append(f"{label}: test execution has the wrong configuration or suite")
+            elif execution == "cached":
+                # RE AC supplies no authenticated producer before V8. Signed
+                # Depot leaves are resolved before the Buck command.
+                errors.append(f"{label}: cached verdict has no validated original producer")
             elif invocation_valid:
                 verdicts[label] = "pass"
     return verdicts, executions, errors

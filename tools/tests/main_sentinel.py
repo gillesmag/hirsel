@@ -102,6 +102,7 @@ class Cycle(unittest.TestCase):
         shutil.copyfile(ROOT / 'tools/toolchain-dist/full-tests', self.author / 'tools/toolchain-dist/full-tests')
         (self.author / 'tools/toolchain-dist/full-tests').chmod(0o755)
         shutil.copyfile(ROOT / 'tools/buck2/event_logs.py', self.author / 'tools/buck2/event_logs.py')
+        shutil.copyfile(ROOT / 'tools/buck2/sentinel_depot.py', self.author / 'tools/buck2/sentinel_depot.py')
         shutil.copyfile(ROOT / 'tools/buck2/test_qualification.py', self.author / 'tools/buck2/test_qualification.py')
         shutil.copyfile(ROOT / 'tools/buck2/test_supervisor.py', self.author / 'tools/buck2/test_supervisor.py')
         self.base = self.commit('base', notes='base', **{entry.KNOWN_REDS: self.KNOWN_REDS})
@@ -403,6 +404,17 @@ class Cycle(unittest.TestCase):
         self.jobs.remove(('tests',))
         self.assertEqual(entry.worker(SimpleNamespace(track='tests', sha=None)), 0)
         return self.state()
+
+    def test_unchanged_head_is_due_when_a_reviewed_leaf_needs_its_next_uncached_check(self):
+        label = "//:hirsel-zstd-unittest"
+        today = entry.sentinel_depot.utc_day()
+        rotation = entry.sentinel_depot.rot_day(label, today)
+        claim = {"rotation": rotation}
+        tests = dict(sha=self.base, gate="success",
+                     leaf_receipts=[{"leaf_evidence": {"claims": {label: claim}}}])
+        self.assertFalse(entry.should_run_tests({"tests": tests}, self.base))
+        claim["rotation"] -= 7
+        self.assertTrue(entry.should_run_tests({"tests": tests}, self.base))
 
     def test_one_accepted_sha_runs_the_whole_universe_and_alone_posts_success(self):
         (self.share / 'state.json').write_text(json.dumps({

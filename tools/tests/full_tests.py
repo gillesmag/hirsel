@@ -11,6 +11,7 @@ import sys
 import tempfile
 from textwrap import dedent
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "tools/toolchain-dist/full-tests"
@@ -61,6 +62,103 @@ class ShardSelectionTest(unittest.TestCase):
         self.assertEqual(sorted(item for shard in shards for item in shard), sorted(targets))
 
 
+class SignedQualificationTest(unittest.TestCase):
+    def setUp(self):
+        import sentinel_depot
+        self.signed = sentinel_depot
+        self.label = "//:hirsel-zstd-unittest"
+        self.claim = dict(domain=sentinel_depot.DOMAIN, key="1" * 64, config="2" * 64, outcome="Passed")
+        self.claim.update(label=self.label, platform=CONFIG, rotation=entry.qualification.rot_day(
+            self.label, entry.qualification.utc_day()))
+        self.producer = dict(sha=SHA, day=entry.qualification.utc_day(), epoch=4, claim=self.claim,
+                             result=dict(status=entry.event_logs.PASS, provenance=dict(
+            suite=self.label[3:], configuration=dict(full_name=CONFIG), execution="fresh",
+            command_kind="RemoteCommand", command_succeeded=True, signed_exit_code=0, digest="7" * 64 + ":123")))
+        self.row = dict(hit=True, key=self.claim["key"], domain=self.claim["domain"], config=self.claim["config"],
+                        outcome="Passed", tier="sentinel", epoch=4, basis=dict(builders=[], checkers=[], testers=["T2"]),
+                        origin="3" * 64, evidence=dict.fromkeys(("stdout", "stderr", "laws", "coverage"), "blob"),
+                        producer=self.producer)
+        self.depot = sentinel_depot.Depot()
+        self.address = tuple(self.claim[k] for k in ("domain", "key", "config"))
+        self.depot.records[self.address] = self.row
+
+    def test_exact_signed_positive_claim_and_no_self_attestation(self):
+        count = entry.qualification.may_count
+        for gate in ("sentinel", "release"):
+            self.assertTrue(count(self.row, gate, self.claim, self.depot))
+        self.assertFalse(count(dict(self.row, validated=True), "release", self.claim, self.depot))
+        for field, value in (("domain", "host:other"), ("key", "other"), ("config", "another-backend"),
+                             ("epoch", 5), ("basis", {"testers": ["another"]}), ("origin", "forged"),
+                             ("tier", "release"), ("producer", dict(self.producer, day=42)), ("evidence", {})):
+            with self.subTest(field=field):
+                self.assertFalse(count(dict(self.row, **{field: value}), "release", self.claim, self.depot))
+        no_producer = self.signed.Depot()
+        no_producer.binary = None
+        self.assertFalse(count(self.row, "release", self.claim, no_producer))
+        for different in ({"epoch": 5}, {"basis": {"testers": ["another"]}}):
+            self.assertFalse(count(self.row, "release", dict(self.claim, **different), self.depot))
+        for platform in ("different-architecture", "another-release-profile"):
+            self.assertFalse(count(self.row, "release", dict(self.claim, platform=platform), self.depot))
+
+    def test_even_authentic_records_need_the_required_tier_and_exact_outcome(self):
+        for tier in ("ephemeral", "local", "unknown", "release"):
+            row = dict(self.row, tier=tier)
+            self.depot.records[self.address] = row
+            self.assertEqual(entry.qualification.may_count(row, "sentinel", self.claim, self.depot), tier == "release")
+        self.claim = dict(self.claim, domain="tool:tlc-v1")
+        self.row = dict(self.row, domain=self.claim["domain"])
+        self.address = tuple(self.claim[k] for k in ("domain", "key", "config"))
+        for outcome in ("Fail", "Infra", "Timeout", "Flaky", "ToDepth", {"Sampled": {"seeds_lo": 0, "seeds_hi": 1}}):
+            row = dict(self.row, outcome=outcome)
+            self.depot.records[self.address] = row
+            for required in ("Passed", "Proved", "Closed", "Exhaustive"):
+                self.assertFalse(entry.qualification.may_count(row, "release", dict(self.claim, outcome=required),
+                                                              self.depot))
+        for tag, parameters in (("Proved", {"axioms": []}), ("Exhaustive", {"states": 3}),
+                                ("RefutedExpected", {"label": "invariant"})):
+            row = dict(self.row, outcome={tag: parameters})
+            self.depot.records[self.address] = row
+            self.assertTrue(entry.qualification.may_count(row, "release", dict(self.claim, outcome=tag,
+                                                                              parameters=parameters), self.depot))
+        params = dict(seeds_lo=0, seeds_hi=1)
+        row = dict(self.row, outcome={"Sampled": params})
+        self.depot.records[self.address] = row
+        for expected, allowed in ((params, True), (dict(params, seeds_hi=2), False), (dict(params, seeds_hi=True), False)):
+            self.assertEqual(entry.qualification.may_count(row, "release", dict(self.claim, outcome="Sampled",
+                                                                                parameters=expected), self.depot), allowed)
+
+    def test_warm_chunk_runs_only_misses_and_retains_the_original_witness(self):
+        other = "//:live"
+        targets = ["root" + label for label in (self.label, other)]
+        live = dict(buck_exit_code=0, local_changes=False, executions={other: "fresh"}, verdicts={other: "pass"},
+                    errors=[], fresh_runs={}, wall_time={other: 2})
+        self.depot.binary = "hirsel"
+        with patch.object(self.signed, "Depot", return_value=self.depot), \
+             patch.object(self.signed, "requirements", return_value={self.label: self.claim}), \
+             patch.object(self.signed, "clean", return_value=True), \
+             patch.object(entry.qualification, "configured_targets", return_value={self.label: CONFIG, other: CONFIG}), \
+             patch.object(entry, "run_chunk", return_value=live) as invoke:
+            report = entry.gate_chunk(["buck2", "test"], SHA, targets, "sentinel", "2")
+        self.assertEqual(invoke.call_args.args[2], ["root" + other])
+        self.assertEqual(report["executions"], {other: "fresh", self.label: "depot"})
+        self.signed.confirmed(report, "release", self.depot)
+        for missing in ("reused", "claims"):
+            evidence = dict(report["leaf_evidence"], **{missing: {}})
+            with self.assertRaises(ValueError):
+                self.signed.confirmed(dict(report, leaf_evidence=evidence), "release", self.depot)
+        self.depot.records.clear()
+        with patch.object(self.depot, "_get", return_value=None), self.assertRaisesRegex(ValueError, "signed producer"):
+            self.signed.confirmed(report, "release", self.depot)
+
+    def test_uncached_rot_and_original_execution_are_required(self):
+        for changed in (dict(day=entry.qualification.utc_day() - 8), dict(epoch=3),
+                        dict(result=dict(self.producer["result"], provenance=dict(
+                            self.producer["result"]["provenance"], execution="cached")))):
+            row = dict(self.row, producer=dict(self.producer, **changed))
+            self.depot.records[self.address] = row
+            self.assertFalse(entry.qualification.may_count(row, "sentinel", self.claim, self.depot))
+
+
 class FullTestsCliTest(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory(dir="/tmp")
@@ -76,6 +174,7 @@ class FullTestsCliTest(unittest.TestCase):
         shutil.copyfile(SCRIPT, self.root / "tools/toolchain-dist/full-tests")
         (self.root / "tools/toolchain-dist/full-tests").chmod(0o755)
         shutil.copyfile(EVENT_LOGS, self.root / "tools/buck2/event_logs.py")
+        shutil.copyfile(ROOT / 'tools/buck2/sentinel_depot.py', self.root / 'tools/buck2/sentinel_depot.py')
         shutil.copyfile(QUALIFICATION, self.root / "tools/buck2/test_qualification.py")
         shutil.copyfile(SUPERVISOR, self.root / "tools/buck2/test_supervisor.py")
         self.calls = Path(scratch.name) / "calls.jsonl"

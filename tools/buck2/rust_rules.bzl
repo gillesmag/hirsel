@@ -580,7 +580,7 @@ def _rust_test_impl(ctx):
         env["HIRSEL_TEST_POOL"] = "1"
         env["HIRSEL_TEST_REPORTER"] = cmd_args(ctx.attrs._test_reporter)
     env["HIRSEL_TEST_ACTION_ENV"] = " ".join(sorted(env.keys()))
-    command = cmd_args(ctx.attrs._launcher, ctx.attrs.harness[RunInfo], ctx.attrs.args, hidden = inputs)
+    command = cmd_args(ctx.attrs._launcher, "--buck-action", ctx.attrs.harness[RunInfo], ctx.attrs.args, hidden = inputs)
     # Inputs can be built independently of running the test.
     sub_targets = {"inputs": [DefaultInfo(default_output = ctx.attrs.harness[DefaultInfo].default_outputs[0],
                                           other_outputs = inputs)]}

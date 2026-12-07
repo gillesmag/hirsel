@@ -414,6 +414,14 @@ Target names follow Cargo's targets, all in the root package:
   the signing key and token on the supervisor. The launcher passes the
   action's declared environment and creates private homes and a private
   writable cache. The compiler reads signed records from the file mirror.
+- `full-tests --gate sentinel` and `--gate release` resolve reviewed pool
+  leaves through `hirsel cache verdict get --signed-only` in the
+  `tool:buck-leaf-v1` domain. Install the verifier on the runner and
+  controller, on PATH or in `~/.hirsel/bin`. Configure a Sentinel tester
+  writer on the controller and public read access on the runner. A missing
+  verifier or verdict leaves the test in the execution set. The controller
+  retains the candidate requirements and producer witnesses for `cut pre`.
+  Each leaf requires a new execution on its weekly rotation.
 - First-party binaries carry an `$ORIGIN`-relative RPATH to
   `tools/buck2/toolchains/llvm-files/lib`, so a test's child processes find
   libLLVM with a cleared environment; tests on the pool carry that directory

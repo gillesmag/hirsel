@@ -289,8 +289,8 @@ commands! {
         Cache(CacheOption), One: HELP, MaxBytes as Once, OlderThan as Once;
     "cache verdict", "cache verdict <get|put>", "Read or publish a content-addressed verification verdict.";
         Simple(NoOption), Namespace: HELP;
-    "cache verdict get", "cache verdict get --domain DOMAIN --key HEX [--config HEX] [--tier TIER] [--stdout FILE] [--stderr FILE] [--test-cache DIR] [--offline] [--no-cache-write] [--json]", "Look up a verified positive verdict by domain, key and current verdict epoch.";
-        [CacheRead] Cache(CacheOption), None: HELP, VerdictDomain as Once, VerdictKey as Once, VerdictConfig as Once, VerdictTier as Once, VerdictStdout as Once, VerdictStderr as Once, TestCache as Once, Offline as Once, NoCacheWrite as Once, Json as Once;
+    "cache verdict get", "cache verdict get --domain DOMAIN --key HEX [--config HEX] [--tier TIER] [--stdout FILE] [--stderr FILE] [--test-cache DIR] [--offline] [--no-cache-write] [--signed-only] [--json]", "Look up a verified positive verdict by domain, key and current verdict epoch.";
+        [CacheRead] Cache(CacheOption), None: HELP, VerdictDomain as Once, VerdictKey as Once, VerdictConfig as Once, VerdictTier as Once, VerdictStdout as Once, VerdictStderr as Once, TestCache as Once, Offline as Once, NoCacheWrite as Once, SignedOnly as Once, Json as Once;
     "cache verdict put", "cache verdict put --domain DOMAIN --key HEX --outcome JSON [--config HEX] [--wall-ms MS] [--stdout FILE] [--stderr FILE] [--tier TIER] [--test-cache DIR] [--offline] [--json]", "Record a strictly positive verification verdict locally and publish it when a signing tester remote is configured.";
         [CacheWrite] Cache(CacheOption), None: HELP, VerdictDomain as Once, VerdictKey as Once, VerdictConfig as Once, VerdictOutcome as Once, VerdictWallMs as Once, VerdictStdout as Once, VerdictStderr as Once, VerdictTier as Once, TestCache as Once, Offline as Once, Json as Once;
     "vendor", "vendor [DIR] (--output STORE | --archive FILE) [--package-store CACHE] [--libraries ROOT]", "Export the locked workspace's published libraries as a repository-local store or one archive.";

@@ -46,7 +46,7 @@ pub(super) fn reader(
 /// A Buck leaf gets only the public mirror. Never resolve a credential or
 /// use the supervisor's configured URL. Explicit per-test config still owns
 /// tests that exercise their own cache configuration.
-pub(in crate::request) fn leaf_reader(
+pub(crate) fn leaf_reader(
     configured: Option<hirsel_config_schema::user_v1::Remote>,
 ) -> Result<Option<hirsel_config_schema::user_v1::Remote>, Error> {
     let Some(path) = std::env::var_os("HIRSEL_DEPOT_CONFIG").filter(|_| configured.is_none())

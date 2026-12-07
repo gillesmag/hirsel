@@ -314,6 +314,31 @@ class ReadyCutTest(unittest.TestCase):
                                   delta_reds=["//:core-store-s1-llvm-release-b"])
         self.assertRegex(str(refusal), r"not in tools/ci/known-reds.toml: //:core-store-s1-llvm-release-b$")
 
+    def test_pre_rechecks_each_signed_leaf_through_the_tag_decision(self):
+        labels = ["//:core-listed", "//:hirsel-zstd-unittest"]
+        rows = [dict(sha=self.first, shard=f"{i}/2", configured={label: "checked"}, verdicts={label: "pass"},
+                     executions={label: "fresh"}) for i, label in enumerate(labels, 1)]
+        label = labels[1]
+        claim = dict(domain=pre_evidence.sentinel_depot.DOMAIN, outcome="Passed", label=label, platform="checked")
+        original = {"signed": "original run"}
+        rows[1].update(executions={label: "depot"}, leaf_evidence=dict(claims={label: claim}, reused={label: original}))
+        state = {"tests_finished": sentinel_cycle(self.first, [], leaf_receipts=rows)}
+        depot = pre_evidence.sentinel_depot
+        with patch.object(depot, "may_count", return_value=True) as accepts:
+            self.assertEqual(pre_evidence.sentinel_reds(state, self.first), [])
+            self.assertEqual(pre_evidence.nightly_delta(state, self.first, labels, labels), [])
+            with self.assertRaisesRegex(ValueError, "candidate primary selection"):
+                pre_evidence.nightly_delta(state, self.first, [*labels, "//:other"], [labels[0], "//:other"])
+            self.assertEqual(accepts.call_args.args[:3], (original, "release", claim))
+        directory, request = self.ready()
+        ready = read_json(directory / "ready.json")
+        ready["gates"]["signed_leaves"] = pre_evidence.release_witnesses(rows)
+        write_json(directory / "ready.json", ready)
+        with patch.object(depot, "may_count", return_value=False) as rejects:
+            with self.assertRaisesRegex(ValueError, "no longer qualifies"):
+                release_prepare.evidence(directory, request)
+            self.assertEqual(rejects.call_args.args[:3], (original, "release", claim))
+
     def test_changed_inventory_blocks_promotion_before_signing(self):
         directory, request = self.ready()
         (directory / "release/SHA256SUMS").write_bytes(b"changed")

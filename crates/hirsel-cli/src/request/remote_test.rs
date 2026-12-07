@@ -9,7 +9,8 @@ mod snapshot;
 mod worker;
 
 pub(super) use self::client::client;
-pub(super) use self::worker::{TargetRequest, WORKER, leaf_reader, worker};
+pub(crate) use self::worker::leaf_reader;
+pub(super) use self::worker::{TargetRequest, WORKER, worker};
 
 type Error = Box<dyn std::error::Error>;
 type Selection = (String, Option<u64>);

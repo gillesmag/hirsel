@@ -27,7 +27,7 @@ mod output;
 use output::{Output, ReachableOutput, output_kind};
 mod packages;
 mod release;
-mod remote_test;
+pub(crate) mod remote_test;
 mod test_command;
 mod test_revision;
 use flags::CompilerFlags;

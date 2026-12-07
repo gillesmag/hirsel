@@ -12,9 +12,8 @@ runs the whole universe, so those leaves still run every night. A prerelease jud
 finished primary cycle and runs only the rest, the universe less `--primary`, with `--target`
 (tools/toolchain-dist/pre_evidence.py).
 
-Every selected body runs: no `_rust_test` leaf opts into Buck's test-result cache, and
-qualification refuses a cached pass. Builds read and write the configured remote action cache,
-so the inputs of a run stay warm while its test verdicts are always fresh.
+Gate runs may reuse a reviewed leaf's signed Depot verdict for its exact inputs and configuration.
+Every other selected body runs. Qualification refuses Buck action-cache verdicts.
 """
 
 import argparse
@@ -135,6 +134,7 @@ def parse_args(argv=None):
                            help="run 1-based shard I of N (1 <= I <= N) of the sorted Buck test target set")
     selection.add_argument("--target", action="append", metavar="LABEL",
                            help="qualify an exact stock leaf as a partial selection, repeat for more leaves")
+    parser.add_argument("--gate", choices=("sentinel", "release"), help="resolve signed producer verdicts")
     parser.add_argument("--primary", action="store_true",
                         help=f"leave out the leaves labelled {NIGHTLY} (they run in the whole universe)")
     parser.add_argument("-j", "--jobs", type=positive_int, default=None,
@@ -173,15 +173,17 @@ def wall_times(configured, sha, verdicts, event_records, invocation):
     return times
 
 
-def run_chunk(command, sha, targets):
+def run_chunk(command, sha, targets, configured=None, *, spot_checks=()):
     """Run one Buck test command over `targets` and qualify it."""
-    configured = qualification.configured_targets(ROOT, BUCK, targets)
+    configured = configured or qualification.configured_targets(ROOT, BUCK, targets)
     invocation = {}
     with tempfile.TemporaryDirectory(prefix="full-tests-") as scratch:
         report_path = Path(scratch) / "build-report.json"
         event_path = Path(scratch) / "events.pb.zst"
         run_cmd = [*command, "--console", "simple", "--build-report", str(report_path),
                    "--event-log", str(event_path), *targets]
+        if spot_checks:
+            run_cmd += ["--", "--env", "HIRSEL_TEST_DEPOT_SPOT_CHECKS=" + " ".join(sorted(spot_checks))]
         output = []
         with subprocess.Popen(run_cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="backslashreplace") as process:
@@ -202,9 +204,51 @@ def run_chunk(command, sha, targets):
                                                             event_records, invocation,
                                                             returncode=buck_exit_code, output=buck_output)
         errors.extend(decode_error + (first_errors(buck_output) if buck_exit_code else []))
-    return {"configured": configured, "verdicts": verdicts, "executions": executions, "errors": errors,
+    return {"fresh_runs": {qualification.canonical_label(name): row for name, row in event_records
+                           if executions.get(qualification.canonical_label(name)) == "fresh"},
+            "configured": configured, "verdicts": verdicts, "executions": executions, "errors": errors,
             "buck_exit_code": buck_exit_code, "local_changes": invocation.get("has_local_changes"),
             "wall_time": wall_times(configured, sha, verdicts, event_records, invocation)}
+
+
+def gate_chunk(command, sha, targets, gate, jobs):
+    import sentinel_depot as signed
+
+    configured = qualification.configured_targets(ROOT, BUCK, targets)
+    depot = signed.Depot()
+    try:
+        claims = signed.requirements(ROOT, BUCK, configured, jobs, sha) if depot.binary else {}
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        print(f"full-tests: cannot resolve signed inputs; running the selection: {error}", file=sys.stderr)
+        claims = {}
+    today = qualification.utc_day()
+    hits = {}
+    for label, claim in claims.items():
+        row = depot.read(claim)
+        if qualification.may_count(row, gate, claim, depot):
+            hits[label] = row
+    missing = [target for target in targets if qualification.canonical_label(target) not in hits]
+    if missing:
+        subset = {label: platform for label, platform in configured.items() if label not in hits}
+        run = run_chunk(command, sha, missing, subset, spot_checks=claims.keys() & subset.keys())
+    else:
+        run = dict(verdicts={}, executions={}, wall_time={}, errors=[], fresh_runs={}, buck_exit_code=0,
+                   local_changes=False)
+    if claims and not signed.clean(ROOT, sha):
+        raise ValueError("the checkout changed during leaf resolution")
+    producers = {}
+    if run["local_changes"] is False:
+        for label in claims.keys() & run["fresh_runs"].keys():
+            producer = dict(sha=sha, day=today, epoch=depot.epochs.get(claims[label]["key"]),
+                            claim=claims[label], result=run["fresh_runs"][label])
+            if run["verdicts"][label] == "pass" and qualification.fresh_producer(producer, claims[label], producer["epoch"]):
+                producers[label] = producer
+    for label in hits:
+        run["verdicts"][label] = "pass"
+        run["executions"][label] = "depot"
+        run["wall_time"][label] = None
+    run.update(configured=configured, leaf_evidence=dict(claims=claims, reused=hits, producers=producers))
+    return run
 
 
 def main(argv=None):
@@ -241,7 +285,8 @@ def main(argv=None):
         command.append("--keep-going")
 
     sha = qualification.checkout_sha(ROOT)
-    run = run_chunk(command, sha, targets)
+    run = (gate_chunk(command, sha, targets, args.gate, threads) if args.gate
+           else run_chunk(command, sha, targets))
     verdicts, executions, errors = run["verdicts"], run["executions"], run["errors"]
     buck_exit_code = run["buck_exit_code"]
     if args.verdict_report is not None:
@@ -260,6 +305,7 @@ def main(argv=None):
             "executions": executions,
             "wall_time": run["wall_time"],
             "errors": errors,
+            **({"leaf_evidence": run["leaf_evidence"]} if args.gate else {}),
         })
     if buck_exit_code:
         return buck_exit_code

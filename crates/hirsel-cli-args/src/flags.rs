@@ -73,6 +73,7 @@ flags! {
     VerdictWallMs ["--wall-ms"] "MS" => "Original execution wall time in milliseconds.";
     VerdictStdout ["--stdout"] "FILE" => "Path to read (put) or write (get) standard output evidence.";
     VerdictStderr ["--stderr"] "FILE" => "Path to read (put) or write (get) standard error evidence.";
+    SignedOnly ["--signed-only"] => "Revalidate the original signed Depot pack and all evidence without local cache writes.";
     VerdictTier ["--tier"] "TIER" => "Minimum required trust tier on get, or claimed tier on put (local, ephemeral, sentinel, release).";
     ClosureMaxPackages ["--max-packages"] "N" => "Bound the number of libraries, including the head.";
     Locked ["--locked"] => "Require a current workspace lock and write none.";
