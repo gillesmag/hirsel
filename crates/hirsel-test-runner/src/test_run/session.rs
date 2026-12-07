@@ -705,7 +705,8 @@ impl TestSession {
             hirsel_core_driver::working_sets::settle_for_link();
             None
         } else {
-            Some(prepare.product)
+            // An explanation needs only its snapshot when checking its comparison revision.
+            (!prepare.explain).then_some(prepare.product)
         };
         prepare.meter.finish("test planning");
         let building = prepare
