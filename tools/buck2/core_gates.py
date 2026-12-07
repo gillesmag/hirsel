@@ -275,14 +275,11 @@ def native_host(call, Raw, library: str, features: list, fixture_deps) -> str:
                 version="0.1.0", edition="2024")
 
 
-def runtime_fixtures(out, call, Raw, fixture_deps, rt_deps):
-    for name, features in NATIVE_RUNTIME_FIXTURES.items():
+def runtime_fixtures(out, call, Raw, fixture_deps, runtime_deps):
+    for name, features in {**NATIVE_RUNTIME_FIXTURES, "hirsel-core-rt-record": ["record"]}.items():
         out.append("\n" + call("hirsel_library", name=name, crate="hirsel_core_rt", crate_root="crates/hirsel-core-rt/src/lib.rs",
-            srcs=Raw('glob(["crates/hirsel-core-rt/src/**"])'), features=features, deps=rt_deps,
+            srcs=Raw('glob(["crates/hirsel-core-rt/src/**"])'), features=features, deps=runtime_deps(features),
             manifest_dir="crates/hirsel-core-rt", package_name="hirsel-core-rt", version="0.1.0", edition="2024"))
-    out.append("\n" + call("hirsel_library", name="hirsel-core-rt-record", crate="hirsel_core_rt", crate_root="crates/hirsel-core-rt/src/lib.rs",
-        srcs=Raw('glob(["crates/hirsel-core-rt/src/**"])'), features=["record"], deps=rt_deps,
-        manifest_dir="crates/hirsel-core-rt", package_name="hirsel-core-rt", version="0.1.0", edition="2024"))
     out.append("\n" + call("hirsel_library", name="core-llvm-runtime-fixture",
         crate="core_llvm_runtime_fixture", crate_root="crates/hirsel-llvm/tests/core_runtime/lib.rs",
         srcs=["crates/hirsel-llvm/tests/core_runtime/lib.rs"], features=[], deps=fixture_deps("hirsel-core-rt-native-fixture", NATIVE_RUNTIME_FIXTURES["hirsel-core-rt-native-fixture"], "hirsel_rt_kernel"),

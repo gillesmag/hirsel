@@ -389,7 +389,7 @@ class CargoUnits(unittest.TestCase):
         r.runtime = {'x86_64-unknown-linux-gnu': keys[2], 'aarch64-unknown-linux-gnu': keys[2]}
         source = ''.join(sync.call('hirsel_library',name=n,package_name=n,features=[],deps=[],crate_root='src/lib.rs')
                          for n in ('layout','core','old'))
-        source += sync.static_archive_rule({'name':'core'}, {}, {'crate':'core'}, None)
+        source += sync.static_archive_rule('core', {'crate': 'core'}, None, None)
         projected = {literal(call,'name'):(call.func.id,attrs) for _,call,attrs in calls(r.first_party(source,sync.starlark))}
         self.assertEqual(ast.literal_eval(projected['core'][1]['deps']), ['//:layout'])
         kind, archive = projected['core-archives']
@@ -400,9 +400,10 @@ class CargoUnits(unittest.TestCase):
 
     def test_standalone_runtime_owns_allocator_only_in_shipping_archive(self):
         from cargo_units import calls, literal
-        source = sync.static_archive_rule({'name': 'hirsel-core-rt', 'dependencies': []}, {},
-                                         {'crate': 'hirsel_core_rt', 'crate_root': 'src/lib.rs',
-                                          'features': []}, lambda lib, *_imports, extra: ["//:" + lib, *extra])
+        source = sync.static_archive_rule('hirsel-core-rt',
+                                          {'crate': 'hirsel_core_rt', 'crate_root': 'src/lib.rs', 'features': []},
+                                          lambda features: [],
+                                          lambda lib, *_imports, extra: ['//:' + lib, *extra])
         targets = {literal(call, 'name'): (call.func.id, attrs)
                    for _, call, attrs in calls(source)}
         kind, standalone = targets['hirsel-core-rt-standalone']
@@ -417,6 +418,35 @@ class CargoUnits(unittest.TestCase):
         self.assertEqual(ast.literal_eval(embed['features']), [])
         _, archive = targets['hirsel-core-rt-embed-archives']
         self.assertEqual(ast.literal_eval(archive['library']), '//:hirsel-core-rt-embed')
+
+    def test_archive_host_keeps_its_recording_runtime_after_cargo_projection(self):
+        from cargo_units import Resolution, calls, literal
+        root = sync.ROOT
+        host = 'hirsel-native-host'
+        runtime = 'hirsel-core-rt'
+        recording = runtime + '-standalone-record'
+        r = Resolution.__new__(Resolution)
+        r.packages = {name: {'name': name, 'version': '1'} for name in (host, runtime)}
+        r.members = set(r.packages)
+        r.units = {}
+        graph = {'units': [
+            dict(pkg_id=runtime, target=dict(name='hirsel_core_rt', kind=['lib']),
+                 mode='build', features=[], dependencies=[]),
+            dict(pkg_id=host, target=dict(name='hirsel_native_host', kind=['lib'],
+                                         src_path=str(root / 'crates/hirsel-native-host/src/lib.rs')),
+                 mode='build', features=[], dependencies=[dict(index=0, extern_crate_name='hirsel_core_rt')]),
+        ]}
+        keys = r.add(graph)
+        r.preferred = {runtime: keys[0], host: keys[1]}
+        r.names = {key: name for name, key in r.preferred.items()}
+        source = sync.call('hirsel_library', name=host, features=[], deps=[])
+        source += '\n' + sync.native_host(sync.call, sync.Raw, recording, ['standalone', 'record'],
+                                          lambda lib, *_imports, extra: ['//:' + lib, *extra])
+        rules = {literal(call, 'name'): ast.literal_eval(attrs['deps'])
+                 for _, call, attrs in calls(r.first_party(source, sync.starlark))}
+        self.assertIn('//:' + runtime, rules[host])
+        self.assertIn('//:' + recording, rules[recording + '-native-host'])
+        self.assertNotIn('//:' + runtime, rules[recording + '-native-host'])
 
     def test_dev_features_fork_transitive_users_but_share_unchanged_leaves(self):
         from cargo_units import Resolution, calls, literal

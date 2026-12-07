@@ -63,8 +63,6 @@ from starlark_emit import (
     HEADER,
     Raw,
     call,
-    declared_deps,
-    dependency_label,
     emit_core_and_tool_script_gates,
     emit_native_driver_and_llvm_gates,
     execution_sizes_bzl,
@@ -330,13 +328,14 @@ def test_data(binary: str, package: str, package_dir: pathlib.Path, src: pathlib
     return Raw(expression)
 
 
-def static_archive_rule(package: dict, packages: dict, attrs: dict, fixture_deps, slots=None) -> str:
-    if slots is None and package["name"] == "hirsel-core-rt":
+def static_archive_rule(name: str, attrs: dict, runtime_deps, fixture_deps, slots=None) -> str:
+    if slots is None and name == "hirsel-core-rt":
         slots = archive_slots(READS)
-    return _static_archive_rule(package, packages, attrs, fixture_deps, slots, native_host)
+    return _static_archive_rule(name, attrs, runtime_deps, fixture_deps, slots, native_host)
 
 
-def first_party(meta: dict, fixture_deps) -> str:
+def first_party(meta: dict, resolution: Resolution) -> str:
+    fixture_deps = resolution.runtime_fixture_deps
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
     members = set(meta["workspace_members"])
@@ -448,7 +447,7 @@ def first_party(meta: dict, fixture_deps) -> str:
             out.append("\n" + call("hirsel_library", name=name, deps=normal, doctests=has_doctests(package_dir) or None,
                                     **attrs))
             if "staticlib" in lib["crate_types"]:
-                out.append("\n" + static_archive_rule(package, packages, attrs, fixture_deps, slots))
+                out.append("\n" + static_archive_rule(name, attrs, resolution.runtime_deps, fixture_deps, slots))
             if lib.get("test", True):
                 binary = "hirsel-intern-id-salt" if name == "hirsel-intern" else f"{name}-unittest"
                 test_attrs_for_lib = attrs | {"features": sorted(set(features) | {"id-salt"})} if name == "hirsel-intern" else attrs
@@ -494,8 +493,7 @@ def first_party(meta: dict, fixture_deps) -> str:
                json.loads(READS.text(HERE / "action-sizes.json"))["special_requests"])
     std_schema_vectors = std_schema_vector_expr()
     emit_native_driver_and_llvm_gates(out, std_schema_vectors)
-    rt_deps = declared_deps(next(p for p in packages.values() if p["name"] == "hirsel-core-rt"), packages)
-    runtime_fixtures(out, call, Raw, fixture_deps, rt_deps)
+    runtime_fixtures(out, call, Raw, fixture_deps, resolution.runtime_deps)
     if unguarded:
         raise SystemExit("these binary and test roots do not install the memory guard; add "
                          "`hirsel_guard::install!();` (`#[cfg(test)]` in a library): " + ", ".join(unguarded))
@@ -590,7 +588,7 @@ def write_first_party(meta: dict, out_root: pathlib.Path, resolution: Resolution
 
 
 def root_buck(meta: dict, resolution: Resolution) -> str:
-    buck = resolution.first_party(first_party(meta, resolution.runtime_fixture_deps), starlark)
+    buck = resolution.first_party(first_party(meta, resolution), starlark)
     check_classes(buck)
     check_test_data(buck)
     policy = json.loads(READS.text(HERE / "production-features.json"))

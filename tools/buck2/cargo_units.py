@@ -261,7 +261,6 @@ def unit_graphs(root, meta, platform_source, commands):
 
 class Resolution:
     def __init__(self, root: Path, meta: dict, runtime_features=()):
-        self.root = root
         self.packages = {p['id']: p for p in meta['packages']}
         self.members = set(meta['workspace_members'])
         self.units = {}
@@ -438,14 +437,22 @@ class Resolution:
         return [self.label(dep) for _, dep in unit['edges'] if dep in self.names
                 and self.units[dep]['target']['kind'] != ['custom-build']]
 
+    def runtime_unit(self, features):
+        variant = self.runtime_graph_key(features)
+        return self.runtime_variants[variant] if variant else self.preferred['hirsel-core-rt']
+
+    def runtime_deps(self, features):
+        """Resolve the dependencies of a Buck-only runtime feature variant."""
+        return self.values(self.runtime_unit(features), lambda u: sorted(
+            self.label(dep) for _, dep in u['edges'] if dep in self.names
+            and self.units[dep]['target']['kind'] != ['custom-build']))
+
     def runtime_fixture_deps(self, runtime, features, *imports, extra=()):
         """A native fixture and its runtime must agree on the defining Rust units."""
-        variant = self.runtime_graph_key(features)
-        key = self.runtime_variants[variant] if variant else self.preferred['hirsel-core-rt']
         def dependencies(unit):
             edges = dict(unit['edges'])
             return ['//:' + runtime, *(self.label(edges[name]) for name in imports), *extra]
-        return self.values(key, dependencies)
+        return self.values(self.runtime_unit(features), dependencies)
 
     def label(self, key):
         prefix = '//:' if self.units[key]['pkg_id'] in self.members else '//third-party:'
@@ -456,28 +463,13 @@ class Resolution:
                      if dep in self.names and self.units[dep]['mode'] == 'run-custom-build'), None)
 
     def first_party(self, source, render):
-        templates = {literal(call, 'name'): statement for statement, call, _ in calls(source)
-                     if call.func.id in FIRST_PARTY}
         emitted = set()
         result = []
         for statement, call, attrs in calls(source):
             if call.func.id in FIRST_PARTY:
                 base = literal(call, 'name')
-                # Only feature variants of the same library inherit its Cargo deps.
                 if base not in self.preferred:
-                    package = ast.literal_eval(attrs['package_name']) if 'package_name' in attrs else None
-                    key = self.preferred.get(package)
-                    if (call.func.id == 'hirsel_library' and key is not None
-                            and self.root / literal(call, 'crate_root') == Path(self.units[key]['target']['src_path'])):
-                        if package == 'hirsel-core-rt':
-                            variant = self.runtime_graph_key(ast.literal_eval(attrs['features']))
-                            if variant:
-                                key = self.runtime_variants[variant]
-                        deps = self.values(key, lambda u: sorted(
-                            self.label(dep) for _, dep in u['edges'] if dep in self.names
-                            and self.units[dep]['target']['kind'] != ['custom-build']))
-                        result.append([replace(source, statement, dict(deps=deps), render)])
-                        continue
+                    # Buck-only rules already declare their exact dependency graph.
                     result.append(source.splitlines(keepends=True)[statement.lineno - 1:statement.end_lineno])
                     continue
                 for key, name in sorted(self.names.items(), key=lambda pair: pair[1]):

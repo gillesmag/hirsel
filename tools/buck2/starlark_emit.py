@@ -92,19 +92,7 @@ def third_party_manifest(meta: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def dependency_label(name: str, members: set[str]) -> str:
-    return f"//:{name}" if name in members else f"//third-party:{name}"
-
-
-def declared_deps(package: dict, packages: dict) -> list[str]:
-    """A package's own required normal dependencies, as `cargo build -p` resolves them."""
-    members = {p["name"] for p in packages.values() if p["source"] is None}
-    return sorted(dependency_label(d["name"], members) for d in package["dependencies"]
-                  if d["kind"] is None and not d["optional"])
-
-
-def static_archive_rule(package: dict, packages: dict, attrs: dict, fixture_deps, slots, native_host_fn) -> str:
-    name = package["name"]
+def static_archive_rule(name: str, attrs: dict, runtime_deps, fixture_deps, slots, native_host_fn) -> str:
     archive = f"lib{attrs['crate']}.a"
     if name != "hirsel-core-rt":
         # The Store retain helper's main is a host tool; every other archive links into programs.
@@ -113,7 +101,6 @@ def static_archive_rule(package: dict, packages: dict, attrs: dict, fixture_deps
                     library=f"//:{name}", archive_name=archive, role="host" if host else "program",
                     darwin_program="//:store-retain-darwin-program" if host else None)
     # The embed slot uses the host allocator.
-    deps = declared_deps(package, packages)
     rules = []
     # Test-only variants: allocation counting, and the embed slot with the Apple gate's
     # Pipe controls. Neither ships.
@@ -122,7 +109,7 @@ def static_archive_rule(package: dict, packages: dict, attrs: dict, fixture_deps
         suffix = slot["buck_suffix"]
         standalone = "-standalone" if "standalone" in slot["features"] else ""
         library = f"{name}{standalone}{suffix}"
-        rules.append(call("hirsel_library", name=library, deps=deps,
+        rules.append(call("hirsel_library", name=library, deps=runtime_deps(slot["features"]),
                           **{**attrs, "features": slot["features"]}))
         if standalone:
             rules.append(native_host_fn(call, Raw, library, slot["features"], fixture_deps))
