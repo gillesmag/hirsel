@@ -1792,3 +1792,160 @@ fn retire_frame_vectors() -> Result[(), ()] {
     }
     Ok(())
 }
+
+// Law 7 (9431 §3.6, §8): every Store-opening launch carries the recipe R resolved from
+// the assembly record named by `Launch.assembly`, never from the newest assembly; an
+// assembly record without R is refused at the launch with no fallback.
+@test
+fn launch_carries_the_launched_recipe(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let asm1 = image()
+    let asm2 = image_two()
+    let asm_no_r = image_three()
+    let r1 = bytes_of(32u64, 0x11u8)
+    let r2 = bytes_of(32u64, 0x22u8)
+
+    // 1. Cutover with previous assembly still serving + restart at Current(v):
+    //    OLD (asm1) receives r1, candidate (asm2) receives r2, and after aborting the
+    //    cutover and restarting at Current(1), the restarted asm1 receives r1 (not r2).
+    let (r0, old, go) = cut_case(c, rnd)
+    let mut r = take r0
+    launcher.installed_recipe(mut r.f, clone(asm1), Some(clone(r1)))
+    launcher.installed_recipe(mut r.f, clone(asm2), Some(clone(r2)))
+    launcher.installed_recipe(mut r.f, clone(asm_no_r), None)
+    pump(mut r, take go)
+    let candidate = last(r, "g")
+    expect(
+        launcher.launched_recipe(r.f, candidate) == Some(clone(r2)),
+        "Law 7: cutover candidate did not receive asm2's recipe r2",
+    )
+    answer(mut r, old, CutRefused("abort"))
+    finish(mut r, candidate, Code(0i32), None)
+    finish(mut r, old, Code(0i32), Some(None))
+    let _ = op_wake(mut r, "g")
+    let restarted = last(r, "g")
+    expect(
+        restarted != candidate && launcher.launched_recipe(r.f, restarted) == Some(clone(r1)),
+        "Law 7: restart at Current(v) did not receive launched assembly asm1's recipe r1",
+    )
+
+    // 2. Genesis / first wake on asm1 receives r1.
+    let mut g_rig = rig(c, rnd, 4u64)
+    add(mut g_rig, "g", "t")
+    launcher.installed_recipe(mut g_rig.f, clone(asm1), Some(clone(r1)))
+    launcher.installed_recipe(mut g_rig.f, clone(asm2), Some(clone(r2)))
+    launcher.installed_recipe(mut g_rig.f, clone(asm_no_r), None)
+    let _ = op_wake(mut g_rig, "g")
+    let first = last(g_rig, "g")
+    expect(
+        launcher.launched_recipe(g_rig.f, first) == Some(clone(r1)),
+        "Law 7: genesis/wake launch did not receive asm1's recipe r1",
+    )
+
+    // 3. Packed cold ClassInstall on asm2 receives r2; an assembly record with no R is
+    //    refused at launch (both ServingMode and ClassInstall) with no fallback.
+    let mut f = launcher.fake()
+    let grp = launcher.Group(name: "cold", incarnation: 1u64)
+    let _ = launcher.handle(mut f, Bind(clone(grp), "127.0.0.1:0"))
+    launcher.installed_image(mut f, clone(asm2), 1u64)
+    launcher.installed_image(mut f, clone(asm_no_r), 1u64)
+    launcher.installed_recipe(mut f, clone(asm2), Some(clone(r2)))
+    launcher.installed_recipe(mut f, clone(asm_no_r), None)
+
+    let install_child = launcher.Child(group: clone(grp), role: Install(1u64))
+    let install_req: launcher.Request = Start(launcher.Launch(
+        group: clone(grp),
+        assembly: clone(asm2),
+        args: list.new(),
+        mode: InstallMode(
+            1u64,
+            ClassInstall(1u64, 1u64, 2u64, clone(asm1), clone(asm2), list.new(), None),
+            list.new(),
+        ),
+        recording: None,
+        assets: None,
+        place: None,
+        seat: None,
+        memory: None,
+    ))
+    let install_events = launcher.handle(mut f, take install_req)
+    expect(
+        list.len(install_events) == 1u64
+            && (
+                match install_events[0u64] {
+                    Launched(_, Started) => true,
+                    _ => false,
+                }
+            )
+            && launcher.launched_recipe(f, install_child) == Some(clone(r2)),
+        "Law 7: cold ClassInstall did not receive asm2's recipe r2",
+    )
+
+    let bad_serve = launcher.Child(group: clone(grp), role: Serving(2u64))
+    let bad_serve_req: launcher.Request = Start(launcher.Launch(
+        group: clone(grp),
+        assembly: clone(asm_no_r),
+        args: list.new(),
+        mode: ServingMode(
+            2u64,
+            launcher.Serve(
+                activation: 1u64,
+                idle: 1000u64,
+                candidate: None,
+                store_id: Some((1u64, 2u64)),
+                witness: None,
+                move_envelope: list.new(),
+                packed_only: false,
+                horizon: list.new(),
+                recipe: None,
+                classes: list.new(),
+            ),
+        ),
+        recording: None,
+        assets: None,
+        place: None,
+        seat: None,
+        memory: None,
+    ))
+    let bad_serve_events = launcher.handle(mut f, take bad_serve_req)
+    expect(
+        list.len(bad_serve_events) == 1u64
+            && (
+                match bad_serve_events[0u64] {
+                    Refused(_, Image(_)) => true,
+                    _ => false,
+                }
+            )
+            && option.is_none(launcher.launched_recipe(f, bad_serve)),
+        "Law 7: ServingMode launch of an assembly record without R was not refused",
+    )
+
+    let bad_install = launcher.Child(group: clone(grp), role: Install(3u64))
+    let bad_install_req: launcher.Request = Start(launcher.Launch(
+        group: clone(grp),
+        assembly: clone(asm_no_r),
+        args: list.new(),
+        mode: InstallMode(
+            3u64,
+            ClassInstall(1u64, 1u64, 2u64, clone(asm1), clone(asm_no_r), list.new(), None),
+            list.new(),
+        ),
+        recording: None,
+        assets: None,
+        place: None,
+        seat: None,
+        memory: None,
+    ))
+    let bad_install_events = launcher.handle(mut f, take bad_install_req)
+    expect(
+        list.len(bad_install_events) == 1u64
+            && (
+                match bad_install_events[0u64] {
+                    Refused(_, Image(_)) => true,
+                    _ => false,
+                }
+            )
+            && option.is_none(launcher.launched_recipe(f, bad_install)),
+        "Law 7: ClassInstall launch of an assembly record without R was not refused",
+    )
+    Ok(())
+}

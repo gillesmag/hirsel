@@ -737,7 +737,9 @@ pub opaque type Fake {
     supervisor: supervision.State,
     next_spawn: u64,
     image_places: Map[Bytes, u64],
+    image_recipes: Map[Bytes, Option[Bytes]],
     envelopes: Map[Child, Bytes],
+    launched_recipes: Map[Child, Bytes],
     listeners: List[Listener],
     forwards: u64
 }
@@ -747,7 +749,9 @@ pub fn fake() -> Fake {
         supervisor: supervision.initial(),
         next_spawn: 1u64,
         image_places: map.new(),
+        image_recipes: map.new(),
         envelopes: map.new(),
+        launched_recipes: map.new(),
         listeners: list.new(),
         forwards: 0u64,
     )
@@ -832,6 +836,15 @@ pub fn move_envelope(f: Fake, child: Child) -> Option[Bytes] {
     }
 }
 
+// The 32-byte recipe R the fake resolved from `Launch.assembly`'s assembly record and
+// handed to this child on its Store-opening launch (9431 §3.6).
+pub fn launched_recipe(f: Fake, child: Child) -> Option[Bytes] {
+    match map.get(f.launched_recipes, child) {
+        Some(recipe) => Some(clone(recipe)),
+        None => None,
+    }
+}
+
 // Whether the group has a live serving launch, so its listener is not watched.
 fn serving_live(f: Fake, g: Group) -> bool noalloc {
     for (_, kept) in supervision.children(f.supervisor) {
@@ -868,6 +881,12 @@ pub fn restore_unavailable(conn: u64) -> Event {
 // The simulated actuator supplies the allowance of its verified image before Start.
 pub fn installed_image(mut f: Fake, take assembly: Bytes, n_place: u64) {
     map.insert(mut f.image_places, take assembly, n_place)
+}
+
+// The simulated assembly record's recipe R (None models an assembly record with no R,
+// which Store-opening launches refuse with no fallback; 9431 §3.6).
+pub fn installed_recipe(mut f: Fake, take assembly: Bytes, take recipe: Option[Bytes]) {
+    map.insert(mut f.image_recipes, take assembly, take recipe)
 }
 
 fn send_open(mut f: Fake, take action: supervision.OpenInput) -> List[supervision.Effect] {
@@ -1010,10 +1029,63 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                 ServingMode(_, serve) => serve.candidate,
                 _ => None,
             }
+            let mut resolved_recipe: Option[Bytes] = None
+            let recipe_refusal: Option[Refusal] = match launch.mode {
+                ServingMode(_, serve) => match map.get(f.image_recipes, launch.assembly) {
+                    Some(None) => Some(Image("assembly record has no recipe")),
+                    Some(Some(rec)) => if list.len(rec) != 32u64 {
+                        Some(Image("assembly record has invalid recipe"))
+                    } else if (
+                        match serve.recipe {
+                            Some(given) => given != rec,
+                            None => false,
+                        }
+                    ) {
+                        Some(Image("launch recipe does not match assembly record"))
+                    } else {
+                        resolved_recipe = Some(clone(rec))
+                        None
+                    },
+                    None => None,
+                },
+                InstallMode(
+                    _,
+                    ClassInstall(_, _, _, _, _, _, given_recipe),
+                    _,
+                ) => match map.get(f.image_recipes, launch.assembly) {
+                    Some(None) => Some(Image("assembly record has no recipe")),
+                    Some(Some(rec)) => if list.len(rec) != 32u64 {
+                        Some(Image("assembly record has invalid recipe"))
+                    } else if (
+                        match given_recipe {
+                            Some(given) => given != rec,
+                            None => false,
+                        }
+                    ) {
+                        Some(Image("launch recipe does not match assembly record"))
+                    } else {
+                        resolved_recipe = Some(clone(rec))
+                        None
+                    },
+                    None => None,
+                },
+                InstallMode(_, _, _) => match map.get(f.image_recipes, launch.assembly) {
+                    Some(None) => Some(Image("assembly record has no recipe")),
+                    Some(Some(rec)) => if list.len(rec) != 32u64 {
+                        Some(Image("assembly record has invalid recipe"))
+                    } else {
+                        resolved_recipe = Some(clone(rec))
+                        None
+                    },
+                    None => None,
+                },
+                _ => None,
+            }
             let refusal = match find_listener(f, launch.group) {
                 None => Some(UnknownGroup),
                 Some(i) if f.listeners[i].retiring => Some(Retiring),
                 Some(_) if list.len(launch.assembly) != 32u64 => Some(Mismatch),
+                Some(_) if option.is_some(recipe_refusal) => take recipe_refusal,
                 Some(_) => if supervision.claim_store(mut f.supervisor, child, old) {
                     None
                 } else {
@@ -1058,6 +1130,9 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                         ) {
                         supervision.record(mut f.supervisor, StartedChild(clone(child)))
                         map.insert(mut f.envelopes, clone(child), take envelope)
+                        if let Some(take rec) = take resolved_recipe {
+                            map.insert(mut f.launched_recipes, clone(child), take rec)
+                        }
                         push_event(mut out, Launched(take child, Started))
                     }
                 },

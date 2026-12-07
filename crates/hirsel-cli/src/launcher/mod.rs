@@ -137,6 +137,8 @@ pub(crate) struct Image {
     pub(crate) digest: [u8; 32],
     /// The assembly this image was resolved from.
     pub(crate) assembly: [u8; 32],
+    /// The launched recipe R from the assembly record (none for `certs_host` or a record without R).
+    pub(crate) recipe: Option<[u8; 32]>,
     pub(crate) n_place: u64,
     /// The program is a Place: only a Place takes its group's directory as its Store.
     place: bool,

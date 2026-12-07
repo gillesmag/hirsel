@@ -45,6 +45,7 @@ impl Images for Scripts {
             },
             digest: [assembly[0]; 32],
             assembly,
+            recipe: (assembly != super::CERTS_ASSEMBLY).then_some([assembly[0].max(1); 32]),
             n_place: 1 << 16,
             place: true,
             prefix: Vec::new(),

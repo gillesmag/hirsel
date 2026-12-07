@@ -63,6 +63,7 @@ impl Stores {
             },
             digest: hash.finish(),
             assembly: super::CERTS_ASSEMBLY,
+            recipe: None,
             n_place,
             place: true,
             recording: false,
@@ -115,6 +116,7 @@ impl Stores {
                 }),
                 digest: record.digest.0,
                 assembly: record.identity.0,
+                recipe: (record.recipe.0 != [0; 32]).then_some(record.recipe.0),
                 n_place: recipe.launch.n_place,
                 // A packed release is always a Place, as dev treats one.
                 place: true,
@@ -143,6 +145,7 @@ impl Stores {
             },
             digest: record.digest.0,
             assembly: record.identity.0,
+            recipe: (record.recipe.0 != [0; 32]).then_some(record.recipe.0),
             n_place: recipe.launch.n_place,
             place,
             recording: record.recording,

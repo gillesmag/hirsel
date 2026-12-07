@@ -152,13 +152,14 @@ impl ChildSupervisor {
         if matches!(launch.mode, Mode::StoreControl(..)) {
             return StartCheck::Ready(ChildProgram::StoreControl);
         }
-        match images.resolve(launch.assembly.as_slice().try_into().unwrap()) {
+        let assembly_bytes: [u8; 32] = launch.assembly.as_slice().try_into().unwrap();
+        match images.resolve(assembly_bytes) {
             Ok(image)
                 if matches!(launch.mode, Mode::Serving(..))
                     && image.recording != launch.recording.is_some() =>
             {
                 self.release_claim(&child);
-                let assembly = ContentHash(launch.assembly.as_slice().try_into().unwrap());
+                let assembly = ContentHash(assembly_bytes);
                 let why = if image.recording {
                     "a recording image serves only while recording"
                 } else {
@@ -166,11 +167,58 @@ impl ChildSupervisor {
                 };
                 StartCheck::Refused(Refusal::Image(format!("assembly {assembly}: {why}")))
             }
+            Ok(image) => {
+                if let Err(why) = Self::check_launched_recipe(launch, assembly_bytes, &image) {
+                    self.release_claim(&child);
+                    return StartCheck::Refused(Refusal::Image(why));
+                }
+                StartCheck::Ready(ChildProgram::Application(image))
+            }
             Err(why) => {
                 self.release_claim(&child);
                 StartCheck::Refused(Refusal::Image(why))
             }
-            Ok(image) => StartCheck::Ready(ChildProgram::Application(image)),
+        }
+    }
+
+    pub(in crate::launcher) fn check_launched_recipe(
+        launch: &Launch,
+        assembly_bytes: [u8; 32],
+        image: &super::Image,
+    ) -> Result<(), String> {
+        let supplied = match &launch.mode {
+            Mode::Serving(_, serve) if assembly_bytes != crate::launcher::CERTS_ASSEMBLY => {
+                serve.recipe
+            }
+            Mode::Install(_, InstallKind::Class { recipe, .. }, _) => *recipe,
+            Mode::Install(_, InstallKind::Genesis | InstallKind::Standalone(_), _) => None,
+            _ => return Ok(()),
+        };
+        let Some(resolved) = image.recipe else {
+            let assembly = ContentHash(assembly_bytes);
+            return Err(format!(
+                "assembly {assembly}: assembly record has no recipe"
+            ));
+        };
+        if let Some(given) = supplied
+            && given != resolved
+        {
+            let assembly = ContentHash(assembly_bytes);
+            return Err(format!(
+                "assembly {assembly}: launch recipe does not match assembly record"
+            ));
+        }
+        Ok(())
+    }
+
+    pub(in crate::launcher) fn apply_launched_recipe(launch: &mut Launch, image: &super::Image) {
+        let Some(resolved) = image.recipe else {
+            return;
+        };
+        match &mut launch.mode {
+            Mode::Serving(_, serve) => serve.recipe = Some(resolved),
+            Mode::Install(_, InstallKind::Class { recipe, .. }, _) => *recipe = Some(resolved),
+            _ => {}
         }
     }
 
@@ -182,7 +230,7 @@ impl ChildSupervisor {
     pub(super) fn start_program(
         &mut self,
         poll: &Readiness,
-        launch: Launch,
+        mut launch: Launch,
         program: ChildProgram,
         journal: Option<super::super::journal::SlotStreams>,
         pending_signal: Option<i32>,
@@ -191,6 +239,7 @@ impl ChildSupervisor {
         let scratch = self.scratch_of(&launch.group);
         Some(match program {
             ChildProgram::Application(image) => {
+                Self::apply_launched_recipe(&mut launch, &image);
                 // The child is handed its own generation's tree, which its read-only Dir
                 // grants open in first. A describing or previewing child binds no grant, and
                 // a preparing child serves nothing, so none of them takes a tree.

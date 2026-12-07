@@ -30,6 +30,7 @@ impl Images for TestImages {
             services: Default::default(),
             digest: [assembly[0]; 32],
             assembly,
+            recipe: Some([assembly[0].max(1); 32]),
             n_place: 1 << 16,
             place: true,
             prefix: Vec::new(),
@@ -819,4 +820,139 @@ fn pending_kill_cannot_confirm_an_image_that_never_executed() {
         launcher.ask_request(start_req(group, 1, Mode::Serving(2, serve(2, None)))),
         [Event::Launched(next, Phase::Started)]
     );
+}
+
+#[test]
+fn launch_resolves_launched_recipe_and_refuses_missing_recipe() {
+    use super::session::{InstallKind, Launch, Mode, Refusal, Request};
+    use super::supervision::ChildSupervisor;
+
+    struct RecipeImages {
+        ok: PathBuf,
+        recipes: [Option<[u8; 32]>; 3],
+    }
+
+    impl Images for RecipeImages {
+        fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
+            let recipe = *self.recipes.get(assembly[0] as usize).ok_or("no image")?;
+            Ok(Image {
+                sealed: Vec::new(),
+                artifact: Artifact::Executable {
+                    path: self.ok.clone(),
+                    file: ImageFile::Script,
+                },
+                services: Default::default(),
+                digest: [assembly[0]; 32],
+                assembly,
+                recipe,
+                n_place: 1 << 16,
+                place: true,
+                prefix: Vec::new(),
+                recording: false,
+                edge: None,
+                env: None,
+            })
+        }
+
+        fn for_image(&self, digest: [u8; 32]) -> Result<Image, String> {
+            self.resolve(digest)
+        }
+
+        fn collect(
+            &self,
+            _: &BTreeSet<[u8; 32]>,
+            _: &dyn Fn(hirsel_core_driver::code_admission::ObjectKey) -> bool,
+            _: &mut dyn FnMut(),
+        ) -> std::io::Result<u64> {
+            Ok(0)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+    let ok = script(work, "ok", "exec sleep 30", true);
+    let r1 = [0x11; 32];
+    let r2 = [0x22; 32];
+    let images = RecipeImages {
+        ok: ok.clone(),
+        recipes: [Some(r1), Some(r2), None],
+    };
+
+    // 1. Serving and ClassInstall resolve R from Launch.assembly's record and refuse mismatch/missing R.
+    for (idx, expected) in [(0u8, r1), (1u8, r2)] {
+        let asm = [idx; 32];
+        let image = images.resolve(asm).unwrap();
+        let mut serving = Launch {
+            group: grp("g"),
+            assembly: asm.to_vec(),
+            args: Vec::new(),
+            mode: Mode::Serving(1, serve(1, None)),
+            recording: None,
+            assets: None,
+            place: None,
+            seat: None,
+            memory: None,
+        };
+        assert!(ChildSupervisor::check_launched_recipe(&serving, asm, &image).is_ok());
+        ChildSupervisor::apply_launched_recipe(&mut serving, &image);
+        assert!(matches!(serving.mode, Mode::Serving(1, ref s) if s.recipe == Some(expected)));
+
+        let mut class_install = Launch {
+            mode: Mode::Install(
+                1,
+                InstallKind::Class {
+                    activation: 1,
+                    store: (1, 2),
+                    binding: vec![1; 32],
+                    candidate: vec![2; 32],
+                    horizon: Vec::new(),
+                    recipe: None,
+                },
+                Vec::new(),
+            ),
+            ..serving.clone()
+        };
+        assert!(ChildSupervisor::check_launched_recipe(&class_install, asm, &image).is_ok());
+        ChildSupervisor::apply_launched_recipe(&mut class_install, &image);
+        assert!(matches!(
+            class_install.mode,
+            Mode::Install(1, InstallKind::Class { recipe, .. }, _) if recipe == Some(expected)
+        ));
+
+        let wrong = [0xff; 32];
+        let mut mismatched = serving;
+        if let Mode::Serving(_, ref mut s) = mismatched.mode {
+            s.recipe = Some(wrong);
+        }
+        assert!(ChildSupervisor::check_launched_recipe(&mismatched, asm, &image).is_err());
+    }
+
+    // 2. An assembly record with no R is refused at launch (no fallback) and releases the Store claim.
+    let mut launcher = Launcher::new(work, Lifecycle::Leader, || {
+        Ok(RecipeImages {
+            ok: ok.clone(),
+            recipes: [Some(r1), Some(r2), None],
+        })
+    })
+    .unwrap();
+    let group = grp("recipe-law");
+    launcher.handle(Request::Bind(group.clone(), "127.0.0.1:0".into()));
+    launcher.take_events();
+    let no_r_child = serving_child(group.clone(), 1);
+    let refused = launcher.ask_request(start_req(
+        group.clone(),
+        2,
+        Mode::Serving(1, serve(1, None)),
+    ));
+    assert!(
+        matches!(&refused[..], [Event::Refused(c, Refusal::Image(why))] if c == &no_r_child && why.contains("no recipe")),
+        "expected missing-recipe refusal, got {refused:?}"
+    );
+    // Claim was released: a subsequent launch of assembly 0 (with R1) starts cleanly.
+    let valid_child = serving_child(group.clone(), 2);
+    assert_eq!(
+        launcher.ask_request(start_req(group, 0, Mode::Serving(2, serve(1, None)))),
+        [Event::Launched(valid_child.clone(), Phase::Started)]
+    );
+    launcher.handle(Request::Kill(valid_child));
 }

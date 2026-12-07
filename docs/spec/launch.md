@@ -791,7 +791,11 @@ or module digest that assembly produced, and its mode: Dedicated, Dedicated reco
 Packed (a Place module the pack host serves). Its name is the hash of those fields under CAC-1. It is the host's name and is in no launch metadata or `Describe`
 (RUNNER-SPEC v2.42): an activation names a release identity, which several records can share
 (one R under two toolchains, or two recipes that differ only in grants), and the host picks
-among them by RUNNER-SPEC §14.3 "What serves". The **toolchain fingerprint** is a hash of the effective environment
+among them by RUNNER-SPEC §14.3 "What serves". On every Store-opening launch (genesis on open,
+wake, restart at `Current(v)`, cutover candidate, and Packed cold class install), the launcher
+resolves the assembly record named by `Launch.assembly` and hands its `R` to the serving child
+(`Serve.recipe` or `ClassInstall.recipe`); an assembly record with no `R` is refused at the
+launch with no fallback. The **toolchain fingerprint** is a hash of the effective environment
 of the assembly: the resolved target features, the compiler and backend, the runtime ABI and
 runtime archive, the linker, every link input and the effective settings. A host's toolchain is
 an immutable installation, so every file it loads is covered. Image bytes are kept once per

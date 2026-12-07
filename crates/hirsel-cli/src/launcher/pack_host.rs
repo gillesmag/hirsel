@@ -71,6 +71,7 @@ impl super::Image {
             services: self.services.clone(),
             digest: self.digest,
             assembly: self.assembly,
+            recipe: self.recipe,
             n_place: self.n_place,
             place: self.place,
             recording: self.recording,
@@ -88,9 +89,7 @@ impl super::Image {
         module: PathBuf,
         frames: Option<&mut hirsel_core_driver::code_admission::DevFrames>,
     ) -> Result<(Self, Vec<u8>, String), String> {
-        // The launcher names the module by the digest its head and block table
-        // compose to, reading no block. The pack host's open reads and checks
-        // every block it does not already hold verified against that digest.
+        // The launcher names the module by its head/block-table digest; the pack host verifies blocks on open.
         let (header, digest) = File::open(&module)
             .map_err(hirsel_mod::Refused::from)
             .and_then(|file| hirsel_mod::named(&file))
@@ -122,6 +121,7 @@ impl super::Image {
             artifact: super::Artifact::Packed(super::PackedRelease { code, root, module }),
             services,
             assembly: digest,
+            recipe: (root.hash.0 != [0; 32]).then_some(root.hash.0),
             recording: false,
             prefix: Vec::new(),
             edge: None,
