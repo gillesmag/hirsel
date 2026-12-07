@@ -254,13 +254,15 @@ fn adapt_query_body[Outer: send](
 ) -> Queried waits {
     let result = bound bytes n {
         // The application prepares once, then the publisher lends a Tx for each Store attempt.
+        // The Tx is the application's (STORE-SPEC §1.2 "Application readers"): the
+        // publisher's own Reader reads every collection, the query body no reserved one.
         body(
             h,
             caller,
             arg,
             steps,
             scoped fn(read: QueryRead) -> Queried waits {
-                let looked = store.look_scoped(read_handle, newest, Some(steps), read)
+                let looked = store.app_look_scoped(read_handle, newest, Some(steps), read)
                 query_projection(
                     access,
                     read_handle,

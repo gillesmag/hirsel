@@ -229,7 +229,8 @@ fn blob_info_of(upload: u64, row: BlobRow) -> BlobInfo {
 }
 
 fn blob_readable[K](tx: Tx, b: Blobs[K]) -> Result[(), Error] {
-    readable_value(tx.info.id.store, txn.tx_roots(tx.inner), b.binding)
+    readable_value(tx.info.id.store, txn.tx_roots(tx.inner), b.binding)?
+    check_app_tx(tx, b.binding.catalog_key)
 }
 
 fn blob_writable[K](tx: Tx, b: Blobs[K]) -> Result[(), Error] {
@@ -651,6 +652,7 @@ pub fn blob_info[K](
 ) -> Result[Option[BlobInfo], Error] waits {
     read_access(r, s)?
     readable_value(s.store, s.roots, b.binding)?
+    check_app_handle(r, s, b.binding.catalog_key)?
     let head = blob_head_key(b, k, false)?
     let attached = snapshot_point(
         r,
@@ -695,6 +697,7 @@ pub fn blob_read[K](
 ) -> Result[Option[Bytes], Error] waits {
     read_access(r, s)?
     readable_value(s.store, s.roots, b.binding)?
+    check_app_handle(r, s, b.binding.catalog_key)?
     if n >= of.chunks {
         return Ok(None)
     }

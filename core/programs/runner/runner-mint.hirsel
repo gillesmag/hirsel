@@ -158,7 +158,7 @@ fn watch_start[G: send, H: shareable + inert + send, S: send](
     take started
 }
 
-// §3 "Watched binding": the place's bind reader. It owns one Reader of the place's own
+// §3 "Watched binding": the place's bind reader. It owns one application Reader of the place's own
 // Store and the branch's `store.follow` handle, and answers each release probe from the
 // newest committed Snapshot. It keeps one G of the bind mint for `live`.
 type BindReader[G: send]: send {
@@ -421,8 +421,10 @@ fn start_read_grants[G: send, H: shareable + inert + send, S: send](
                 to: take to,
                 inbox: take inbox,
             ) = take watching
+            // `live` is the application's: it reads through an application Reader (STORE-SPEC
+            // §1.2 "Application readers").
             let serving = BindReader(
-                reader: take reader,
+                reader: store.app_reader(take reader),
                 head: take head,
                 mint: take mint,
                 live: live,

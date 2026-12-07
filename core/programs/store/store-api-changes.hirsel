@@ -128,6 +128,55 @@ pub fn changes_page(
             || base.domain != b.domain {
             return Error(Foreign)
         }
+    }
+    if !r.app {
+        return changes_page_part(r, a, b, lo, hi, hi, l)
+    }
+    // An application Reader pages the parts `visible_spans` leaves, one part a page at most.
+    // A part with no change is passed over; a page that ends a part resumes at the next.
+    let parts = visible_spans(r, b, lo, hi)?
+    let n = list.len(parts)
+    for i in 0 .. n {
+        let (low, high) = view parts[i]
+        let mut page = changes_page_part(r, a, b, low, high, hi, l)?
+        let found = replace(mut page.incarnations, list.new())
+        page.incarnations = app_incarnations(r, take found)
+        if let None = page.next {
+            if i + 1 < n {
+                let empty = list.len(page.changes) == 0
+                    && list.len(page.trimmed) == 0
+                    && list.len(page.bounds) == 0
+                    && list.len(page.incarnations) == 0
+                if empty {
+                    continue
+                }
+                let (following, _) = view parts[i + 1]
+                page.next = Some(clone(following))
+            }
+        }
+        return Ok(take page)
+    }
+    Ok(ChangePage(
+        changes: list.new(),
+        trimmed: list.new(),
+        bounds: list.new(),
+        incarnations: list.new(),
+        next: None,
+    ))
+}
+
+// One page of [lo, hi). Replaced-table events anchor below `anchor_hi`, the bound the
+// caller pages to, so a page over part of that range emits each event once.
+fn changes_page_part(
+    r: Reader,
+    a: Option[Snapshot],
+    b: Snapshot,
+    lo: Bytes,
+    hi: Bytes,
+    anchor_hi: Bytes,
+    l: Limits,
+) -> Result[ChangePage, Error] waits {
+    if let Some(base) = a {
         if snapshot_paged(base) || snapshot_paged(b) {
             let out = tiered_changes(
                 r,
@@ -136,7 +185,7 @@ pub fn changes_page(
                 Some(clone(lo)),
                 Some(clone(hi)),
                 Some(l),
-                incarnation_ranges(base, b, Some(view hi))?,
+                incarnation_ranges(base, b, Some(view anchor_hi))?,
             )?
             let read.ChangeOutput(
                 rows: take rows,
@@ -168,7 +217,7 @@ pub fn changes_page(
                 match a {
                     None => walk_page_changes(mut out, None, b.roots.collections, low, high)?,
                     Some(base) => {
-                        let resets = incarnation_ranges(base, b, Some(view hi))?
+                        let resets = incarnation_ranges(base, b, Some(view anchor_hi))?
                         failure_result_from_rep(read.walk_page_changes(
                             mut out,
                             Some(view base.roots.collections),
@@ -343,12 +392,13 @@ pub fn changed_incarnations(
         return Error(Foreign)
     }
     let ranges = incarnation_ranges(a, b, None)?
-    let mut events: List[Incarnation] = list.new()
+    let mut found: List[Incarnation] = list.new()
     for take (_, take entry) in take ranges {
         if let Some(take event) = take entry {
-            list.push(mut events, take event)
+            list.push(mut found, take event)
         }
     }
+    let mut events = app_incarnations(r, take found)
     list.sort(
         mut events,
         fn(x: Incarnation, y: Incarnation) -> Order {

@@ -12,6 +12,7 @@ pub fn scan_page[K, V](
         return Error(Foreign)
     }
     failure_result_from_rep(catalog.readable(s.roots, t.catalog_key, t.catalog_page, t.id))?
+    check_app_handle(read_handle, s, t.catalog_key)?
     let high = lower_bytes(t.id, typed_bound(t.key, hi)?, true)?
     let start = lower_bytes(t.id, typed_bound(t.key, lo)?, false)?
     read_snapshot_collection_page(
@@ -45,6 +46,7 @@ pub fn find_page[J, K, V, P](
         ix.id,
         ix.public,
     ))?
+    check_app_handle(read_handle, s, ix.catalog_key)?
     let high = index_bound(ix.id, ix.key, hi, true)?
     let start = index_bound(ix.id, ix.key, lo, false)?
     read_snapshot_collection_page(
@@ -95,6 +97,7 @@ pub fn scan_next[K, V](
     if !resume_here(s, t.store, t.id, t.catalog_key, t.catalog_page, r, l)? {
         return Ok(Moved(s.head))
     }
+    check_app_handle(read_handle, s, t.catalog_key)?
     let Resume(
         store: _,
         open: _,
@@ -128,6 +131,7 @@ pub fn find_next[J, K, V, P](
     if !resume_here(s, ix.store, ix.id, ix.catalog_key, ix.catalog_page, r, l)? {
         return Ok(Moved(s.head))
     }
+    check_app_handle(read_handle, s, ix.catalog_key)?
     failure_result_from_rep(catalog.index_readable(
         s.roots,
         ix.catalog_key,

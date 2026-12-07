@@ -180,6 +180,7 @@ fn stage_value_collection(
 
 pub fn cell_fetch[V](tx: Tx, c: Cell[V]) -> Result[Option[V], Error] {
     readable_value(tx.info.id.store, txn.tx_roots(tx.inner), c.binding)?
+    check_app_tx(tx, c.binding.catalog_key)?
     let key = failure_result_from_rep(types.copied(c.key))?
     let value = match txn.fetch_cell(tx.inner, c.binding.id, take key, point_event) {
         Some(raw) => Some(row_value(c.binding.readers, c.binding.id, raw)?),
@@ -191,6 +192,7 @@ pub fn cell_fetch[V](tx: Tx, c: Cell[V]) -> Result[Option[V], Error] {
 pub fn cell_get[V](r: Reader, s: Snapshot, c: Cell[V]) -> Result[Option[V], Error] waits {
     read_access(r, s)?
     readable_value(s.store, s.roots, c.binding)?
+    check_app_handle(r, s, c.binding.catalog_key)?
     match txn.cell_page_row(s.roots.collections, c.key) {
         Some(raw) => Ok(Some(row_value(c.binding.readers, c.binding.id, raw)?)),
         None => Ok(None),
@@ -199,6 +201,7 @@ pub fn cell_get[V](r: Reader, s: Snapshot, c: Cell[V]) -> Result[Option[V], Erro
 
 pub fn cell_set[V](mut tx: Tx, c: Cell[V], v: V) -> Result[(), Error] {
     readable_value(tx.info.id.store, txn.tx_roots(tx.inner), c.binding)?
+    check_app_tx(tx, c.binding.catalog_key)?
     let mut raw: Bytes = list.new()
     list.put_word_le(mut raw, c.binding.readers.current)
     std.codec.encode(c.binding.readers.codec, mut raw, v) ?=> |_| Limit(Value)
@@ -210,6 +213,7 @@ pub fn cell_set[V](mut tx: Tx, c: Cell[V], v: V) -> Result[(), Error] {
 
 pub fn cell_clear[V](mut tx: Tx, c: Cell[V]) -> Result[(), Error] {
     readable_value(tx.info.id.store, txn.tx_roots(tx.inner), c.binding)?
+    check_app_tx(tx, c.binding.catalog_key)?
     failure_result_from_rep(txn.stage_cell(mut tx.inner, c.binding.id, None))
 }
 

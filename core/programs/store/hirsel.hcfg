@@ -360,6 +360,7 @@ pkg_v1.Package(
         ("store-read.hirsel", "read"),
         ("store-generation-merge.hirsel", "store"),
         ("store-api-read.hirsel", "store"),
+        ("store-api-reserved.hirsel", "store"),
         ("store-read-pages.hirsel", "read"),
         ("store-api-read-pages.hirsel", "store"),
         ("store-cell.hirsel", "store"),

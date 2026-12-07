@@ -8,8 +8,52 @@ fn snapshot_changes(r: Reader, a: Snapshot, b: Snapshot) -> Result[Changes, Erro
         return Ok(changes_from_output(change_output(None)))
     }
     let resets = incarnation_ranges(a, b, None)?
+    if !r.app {
+        return snapshot_changes_part(r, a, b, None, None, resets)
+    }
+    // An application Reader walks only the parts `visible_parts` leaves (§1.2).
+    let mut all = Changes(
+        rows: list.new(),
+        trimmed: list.new(),
+        bounds: list.new(),
+        incarnations: list.new(),
+    )
+    let empty: Bytes = list.new()
+    let parts = visible_parts(b, empty, None)?
+    for take part in take parts {
+        let (take low, take high) = take part
+        let Changes(
+            rows: take rows,
+            trimmed: take trimmed,
+            bounds: take changed_bounds,
+            incarnations: take incarnations,
+        ) = snapshot_changes_part(r, a, b, Some(take low), take high, resets)?
+        for take row in take rows {
+            list.push(mut all.rows, take row)
+        }
+        for take trim in take trimmed {
+            list.push(mut all.trimmed, take trim)
+        }
+        for take bound in take changed_bounds {
+            list.push(mut all.bounds, take bound)
+        }
+        for take event in take incarnations {
+            list.push(mut all.incarnations, take event)
+        }
+    }
+    Ok(take all)
+}
+
+fn snapshot_changes_part(
+    r: Reader,
+    a: Snapshot,
+    b: Snapshot,
+    take lo: Option[Bytes],
+    take hi: Option[Bytes],
+    resets: Map[u32, Option[Incarnation]],
+) -> Result[Changes, Error] waits {
     if snapshot_paged(a) || snapshot_paged(b) {
-        let out = tiered_changes(r, a, b, None, None, None, resets)?
+        let out = tiered_changes(r, a, b, take lo, hi, None, resets)?
         return Ok(changes_from_output(take out))
     }
     let mut out = change_output(None)
@@ -17,8 +61,8 @@ fn snapshot_changes(r: Reader, a: Snapshot, b: Snapshot) -> Result[Changes, Erro
         mut out,
         Some(view a.roots.collections),
         b.roots.collections,
-        None,
-        None,
+        take lo,
+        take hi,
         resets,
     ))?
     Ok(changes_from_output(take out))

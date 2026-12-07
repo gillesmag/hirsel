@@ -401,9 +401,14 @@ pub fn live(row: Projection, b: Binding) -> Option[Live] {
     }
 }
 
+// The application reads its projection's row by its declaration, so a `look` over an
+// application Reader reads it though `hirsel.projections` is reserved (§1.2).
 pub fn projection_row(tx: Tx, decl: ProjectionDecl) -> Result[Projection, Error] {
-    match fetch(tx, decl.rows, decl.name)? {
-        Some(take row) => Ok(take row),
+    let t = view decl.rows
+    let mut key = prepare_table_fetch_any(tx, t.store, t.id, t.catalog_key, t.catalog_page)?
+    std.codec.encode_key(t.key, mut key, decl.name)
+    match finish_table_fetch_bytes(tx, take key)? {
+        Some(raw) => Ok(row_value(t.readers, t.id, raw)?),
         None => Ok(projection_empty()),
     }
 }

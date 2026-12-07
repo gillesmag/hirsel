@@ -49,7 +49,8 @@ fn check_table_read_bytes(
         catalog_key,
         catalog_page,
         id,
-    ))
+    ))?
+    check_app_tx(tx, catalog_key)
 }
 
 fn prepare_table_put(
@@ -89,6 +90,20 @@ fn finish_table_put(
 }
 
 fn prepare_table_fetch_bytes(
+    tx: Tx,
+    store_id: StoreId,
+    id: u32,
+    catalog_key: Bytes,
+    catalog_page: Bytes,
+) -> Result[Bytes, Error] {
+    let p = prepare_table_fetch_any(tx, store_id, id, catalog_key, catalog_page)?
+    check_app_tx(tx, catalog_key)?
+    Ok(take p)
+}
+
+// `prepare_table_fetch_bytes` without the application refusal, for the Store's own rows
+// that an application reads by declaration (`projection_row`).
+fn prepare_table_fetch_any(
     tx: Tx,
     store_id: StoreId,
     id: u32,
@@ -387,6 +402,7 @@ fn check_snapshot_table_read(
     if !types.same(s.store.hi, s.store.lo, store_id.hi, store_id.lo) {
         return Error(Foreign)
     }
+    check_app_handle(r, s, catalog_key)?
     failure_result_from_rep(catalog.readable(s.roots, catalog_key, catalog_page, id))
 }
 
@@ -403,6 +419,7 @@ fn check_snapshot_index_read(
     if !types.same(s.store.hi, s.store.lo, store_id.hi, store_id.lo) {
         return Error(Foreign)
     }
+    check_app_handle(r, s, catalog_key)?
     failure_result_from_rep(catalog.index_readable(s.roots, catalog_key, catalog_page, id, public))
 }
 

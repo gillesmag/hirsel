@@ -1,0 +1,350 @@
+// Law (STORE-SPEC §1.2 "Application readers", RUNNER-SPEC §12.1 "What a granted run may
+// read"): a granted trigger's Reader and Snapshot read the Place's own rows and no byte of
+// the Hub's class registry, through every read they offer: typed reads with a leaked
+// handle (get, scan, count, a keyset page and a look's fetch), a span over the whole
+// keyspace, its cursor, change pages from the empty Snapshot and from a base, the
+// two-Snapshot diff and the replaced-table events, with the registry Memory or Tiered.
+// The head's own Reader at the same Snapshot reads the registry, so each check is live.
+@test
+fn granted_trigger_snapshot_hides_the_class_registry(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), store.Error] waits {
+    reserved_read_law(d, c, r, tasks, trace_sink, false)
+}
+
+@test
+fn granted_trigger_snapshot_hides_the_tiered_class_registry(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), store.Error] waits {
+    reserved_read_law(d, c, r, tasks, trace_sink, true)
+}
+
+// The class secret's and the child seed's fill bytes: no application row holds a run of either.
+const RESERVED_SECRET_FILL: u8 = 0xa7u8
+
+const RESERVED_SEED_FILL: u8 = 0xb9u8
+
+fn reserved_read_law(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+    tiered: bool,
+) -> Result[(), store.Error] waits {
+    let dir = triggers.law_directory(d)
+    let options = if tiered {
+        let mut sizes = store.default_settings()
+        sizes.resident_limit = Some(200135528u64)
+        tiered_fixture_source(store.writer_opening(Directory, 2147483648u64, sizes))
+    } else {
+        triggers.law_options()
+    }
+    let mut db = store.open(tasks, dir, c, r, options)?
+    let declared = store.declare(db, Migrate)?
+    let mut stage = store.finish_migration(db, take declared)?
+    stage_place_registry(mut stage)?
+    store.install_activation(mut db, take stage)?
+    let handles = store.bind_declaration(mut db, Migrate, trigger_law_schema)?
+    let (classes, children) = place_registry(db)?
+    let base = store.snapshot(db)
+    let hub = store.identity(db)
+    let made = store.run(
+        mut db,
+        None,
+        (store.copy_env(classes), store.copy_env(children), hub),
+        fn(mut tx, env) -> Result[(), store.Error] {
+            store.put(
+                mut tx,
+                env.0,
+                3u32,
+                ClassRecord(
+                    store: env.2,
+                    secret: registry_bytes(32u64, RESERVED_SECRET_FILL),
+                    live: 1u32,
+                ),
+            )?
+            store.put(
+                mut tx,
+                env.1,
+                "creserved",
+                ChildRecord(
+                    class: 3u32,
+                    key: b"tenant-1",
+                    seed: registry_bytes(32u64, RESERVED_SEED_FILL),
+                    digest: registry_bytes(32u64, 13u8),
+                    template: None,
+                    fate: Gone(None),
+                    handed: None,
+                    retired: false,
+                ),
+            )
+        },
+    )?
+    let Committed(rows_done) = made else {
+        fail("reserved read law: the registry rows did not commit")
+    }
+    store.durable(mut db, rows_done.ticket)?
+    let (_, classes_id) = store.table_identity(classes)
+    let (_, children_id) = store.table_identity(children)
+    let t = view handles.triggers
+    let target: triggers.Entry[
+        u64,
+    ] = result.unwrap(triggers.granted(code.describe(trigger_law_granted_body)))
+    let mut allowed = triggers.empty_entries()
+    result.unwrap(triggers.allow(mut allowed, target))
+    let armed = store.run(
+        mut db,
+        None,
+        (
+            store.copy_env(t),
+            store.copy_env(handles),
+            store.copy_env(target),
+            store.copy_env(allowed),
+        ),
+        fn(mut tx, call_env) -> Result[triggers.Id, triggers.Error] {
+            result.unwrap(store.put(mut tx, call_env.1.effects, 9u64, 4242u64))
+            triggers.write(mut tx, call_env.0, call_env.3, call_env.2, 7u64, AfterCommit)
+        },
+    )
+    let committed = trigger_commit(take armed)?
+    store.durable(mut db, committed.ticket)?
+    let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
+    let (
+        take built,
+        take published,
+        take grants,
+    ) = trigger_law_head(take db, c, tasks, take to, take allowed, trace_sink)
+    let mut head = take built
+    if !advance_triggers(mut head)? {
+        fail("reserved read law: the granted trigger did not start")
+    }
+    let pending = result.unwrap(channel.receive(inbox))
+    let TriggerMessage(request) = view pending else {
+        fail("reserved read law: the granted run sent no boundary")
+    }
+    let Boundary(attempt, _) = view request.action else {
+        fail("reserved read law: the granted run's first request is not its boundary")
+    }
+    let Ok((take app, pinned)) = trigger_law_snap(mut head, attempt) else {
+        fail("reserved read law: a live attempt's snapshot was refused")
+    }
+    // Tiered: the run's Reader reads a later Snapshot whose registry rows are Cold.
+    let seen = if tiered {
+        store.set_residency(mut head.db, classes_id, Tiered)?
+        store.set_residency(mut head.db, children_id, Tiered)?
+        store.snapshot(head.db)
+    } else {
+        pinned
+    }
+    let whole = store.reader(head.db)?
+    let (_, effects_id) = store.table_identity(head.h.effects)
+    let hidden: List[u32] = [classes_id, children_id]
+    // The application row reads; the registry rows the head reads are refused to the run.
+    if store.get(app, seen, head.h.effects, 9u64)? != Some(4242u64) {
+        fail("reserved read law: the granted run lost its own row")
+    }
+    let Some(secret_row) = store.get(whole, seen, classes, 3u32)? else {
+        fail("reserved read law: the head lost the class record")
+    }
+    if secret_row.secret != registry_bytes(32u64, RESERVED_SECRET_FILL) {
+        fail("reserved read law: the head read a different class secret")
+    }
+    if let Ok(_) = store.get(app, seen, classes, 3u32) {
+        fail("reserved read law: a granted run read the class record by handle")
+    }
+    if let Ok(_) = store.get(app, seen, children, "creserved") {
+        fail("reserved read law: a granted run read the child record by handle")
+    }
+    if let Ok(_) = store.scan(app, seen, children, Unbounded, Unbounded) {
+        fail("reserved read law: a granted run scanned the child table by handle")
+    }
+    if let Ok(_) = store.count_at(app, seen, children, Unbounded, Unbounded) {
+        fail("reserved read law: a granted run counted the child table by handle")
+    }
+    let one_page = store.Limits(rows: 8u64, byte_limit: 4096u64, postings: 4096u64)
+    if let Ok(_) = store.scan_page(app, seen, classes, Unbounded, Unbounded, one_page) {
+        fail("reserved read law: a granted run paged the class table by handle")
+    }
+    // A look lends a Tx: the head's reads the class record through it, the run's does not.
+    if !reserved_look_reads(whole, seen, classes)? {
+        fail("reserved read law: the head's look lost the class record")
+    }
+    if reserved_look_reads(app, seen, classes)? {
+        fail("reserved read law: a granted run's look read the class record by handle")
+    }
+    let lo: Bytes = list.new()
+    let hi = registry_bytes(16u64, 255u8)
+    // The head's span is the control: it holds both registry rows and the application row.
+    let all = store.span_changes(whole, seen, lo, hi)?
+    if !reserved_rows_leak(all, hidden) || !reserved_rows_hold(all, effects_id) {
+        fail("reserved read law: the head's span lost a registry or application row")
+    }
+    let span = store.span_changes(app, seen, lo, hi)?
+    reserved_rows_absent(span, hidden, effects_id, "span_changes")
+    let mut cursor = store.open_span_changes(app, seen, lo, hi)?
+    let mut stepped: List[store.Change] = list.new()
+    while let Some(take row) = store.next_span_change(app, mut cursor)? forever {
+        list.push(mut stepped, take row)
+    }
+    reserved_rows_absent(stepped, hidden, effects_id, "open_span_changes")
+    if list.len(stepped) != list.len(span) {
+        fail("reserved read law: the span cursor and the span disagree")
+    }
+    let from_empty = reserved_paged_changes(app, None, seen, lo, hi, hidden)?
+    reserved_rows_absent(from_empty, hidden, effects_id, "changes_page from the empty snapshot")
+    let from_base = reserved_paged_changes(app, Some(clone(base)), seen, lo, hi, hidden)?
+    reserved_rows_absent(from_base, hidden, effects_id, "changes_page from a base")
+    let diff = store.changes(app, base, seen)?
+    reserved_rows_absent(diff.rows, hidden, effects_id, "changes")
+    for replaced in store.changed_incarnations(app, base, seen)? {
+        if std.string.starts_with(replaced.table, "hirsel.") {
+            fail("reserved read law: a granted run saw a reserved table replaced")
+        }
+    }
+    let Head(db: take kept, trigger_drive: take active, ..) = take head
+    let _ = stop_triggers(option.unwrap(take active))
+    store.close(take kept)
+}
+
+// Every change page from `a` to `b` over [lo, hi), two rows a page, following `next`.
+fn reserved_paged_changes(
+    reading: store.Reader,
+    a: Option[store.Snapshot],
+    b: store.Snapshot,
+    lo: Bytes,
+    hi: Bytes,
+    hidden: List[u32],
+) -> Result[List[store.Change], store.Error] waits {
+    let mut out: List[store.Change] = list.new()
+    let limits = store.Limits(rows: 2u64, byte_limit: 4096u64, postings: 4096u64)
+    let mut low: Bytes = clone(lo)
+    loop {
+        let page = store.changes_page(reading, a, b, low, hi, limits)?
+        for trim in page.trimmed {
+            if reserved_key_in(trim.lo, hidden) {
+                fail("reserved read law: a change page trimmed a reserved range")
+            }
+        }
+        for replaced in page.incarnations {
+            if std.string.starts_with(replaced.table, "hirsel.") {
+                fail("reserved read law: a change page named a reserved table")
+            }
+        }
+        for row in page.changes {
+            list.push(mut out, clone(row))
+        }
+        let Some(next) = view page.next else {
+            break
+        }
+        low = clone(next)
+    }
+    Ok(take out)
+}
+
+// Whether a `look` through `reading` fetches class 3's record.
+fn reserved_look_reads(
+    reading: store.Reader,
+    s: store.Snapshot,
+    classes: store.Table[u32, ClassRecord],
+) -> Result[bool, store.Error] waits {
+    let looked = store.look(
+        reading,
+        s,
+        Some(100000000u64),
+        store.copy_env(classes),
+        fn(tx, env) -> bool {
+            match store.fetch(tx, env, 3u32) {
+                Ok(Some(_)) => true,
+                _ => false,
+            }
+        },
+    )?
+    let Seen(read) = view looked else {
+        fail("reserved read law: a look did not finish")
+    }
+    Ok(read.value)
+}
+
+// Whether a collection key falls in one of the hidden collections.
+fn reserved_key_in(key: Bytes, hidden: List[u32]) -> bool {
+    if list.len(key) < 4u64 {
+        return false
+    }
+    let id: u32 = list.word_be(key, 0u64)
+    for reserved in hidden {
+        if id == reserved {
+            return true
+        }
+    }
+    false
+}
+
+fn reserved_rows_absent(rows: List[store.Change], hidden: List[u32], app: u32, surface: String) {
+    if reserved_rows_leak(rows, hidden) {
+        fail("reserved read law: \(surface) showed a granted run class registry bytes")
+    }
+    if !reserved_rows_hold(rows, app) {
+        fail("reserved read law: \(surface) lost the granted run's own row")
+    }
+}
+
+// Whether a row is in a hidden collection or carries a run of either credential fill.
+fn reserved_rows_leak(rows: List[store.Change], hidden: List[u32]) -> bool {
+    for row in rows {
+        if reserved_key_in(row.tree_key, hidden) {
+            return true
+        }
+        if reserved_fill_run(row.tree_key) {
+            return true
+        }
+        if let Some(raw) = view row.value {
+            if reserved_fill_run(raw) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn reserved_rows_hold(rows: List[store.Change], id: u32) -> bool {
+    for row in rows {
+        if list.len(row.tree_key) >= 4u64 {
+            let first: u32 = list.word_be(row.tree_key, 0u64)
+            if first == id {
+                return true
+            }
+        }
+    }
+    false
+}
+
+// A run of 16 secret or seed fill bytes.
+fn reserved_fill_run(raw: Bytes) -> bool {
+    let mut secret = 0u64
+    let mut seed = 0u64
+    for b in raw {
+        secret = if b == RESERVED_SECRET_FILL {
+            secret + 1u64
+        } else {
+            0u64
+        }
+        seed = if b == RESERVED_SEED_FILL {
+            seed + 1u64
+        } else {
+            0u64
+        }
+        if secret >= 16u64 || seed >= 16u64 {
+            return true
+        }
+    }
+    false
+}

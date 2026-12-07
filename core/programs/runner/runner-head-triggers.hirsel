@@ -1238,7 +1238,7 @@ fn answer_trigger[G: send, H: shareable + inert + send](
                         drive.tables,
                         a,
                     )) {
-                        Ok(()) => Ok((take read_handle, seen)),
+                        Ok(()) => Ok((store.app_reader(take read_handle), seen)),
                         Error(take problem) => Error(take problem),
                     },
                     Error(take problem) => Error(Store(take problem)),

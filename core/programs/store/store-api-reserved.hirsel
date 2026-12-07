@@ -1,0 +1,249 @@
+// Application readers (§1.2 "Application readers"): a Reader handed to application code
+// reads no collection of a reserved `hirsel.` table, nor of an index on one. Typed reads
+// refuse such a handle; raw spans, their cursors and change pages skip those collections,
+// and the replaced-table events omit those tables. The Store's own readers, and the
+// Runner's, read every collection.
+
+/// The same Reader, scoped to the application. No call widens it back.
+pub fn app_reader(take r: Reader) -> Reader {
+    let mut narrowed = take r
+    narrowed.app = true
+    take narrowed
+}
+
+fn reserved_table_name(name: String) -> bool {
+    std.string.starts_with(name, "hirsel.")
+}
+
+// A typed read through an application Reader with the handle whose catalog key is
+// `catalog_key`: refused when it names a reserved table or an index on one.
+fn check_app_handle(r: Reader, s: Snapshot, catalog_key: Bytes) -> Result[(), Error] {
+    if !r.app {
+        return Ok(())
+    }
+    app_handle(s.roots.catalog, catalog_key)
+}
+
+// The same refusal for a `look`'s Tx over an application Reader.
+fn check_app_tx(tx: Tx, catalog_key: Bytes) -> Result[(), Error] {
+    if !tx.app {
+        return Ok(())
+    }
+    app_handle(txn.tx_roots(tx.inner).catalog, catalog_key)
+}
+
+fn app_handle(catalog_tree: pages.PageTree, catalog_key: Bytes) -> Result[(), Error] {
+    if list.len(catalog_key) < 1 {
+        return Ok(())
+    }
+    if failure_result_from_rep(catalog.catalog_prefix(catalog_key))? == IndexPrefix {
+        if list.len(catalog_key) < 5 {
+            return Ok(())
+        }
+        // An index key is the tag, its owner's id, then its name (`catalog_index_key`).
+        let owner: u32 = list.word_be(catalog_key, 1)
+        for id in reserved_tables(catalog_tree)? {
+            if id == owner {
+                return Error(Undeclared(
+                    failure_result_from_rep(catalog.catalog_collection_name(catalog_key))?,
+                ))
+            }
+        }
+        return Ok(())
+    }
+    let name = failure_result_from_rep(catalog.catalog_collection_name(catalog_key))?
+    if reserved_table_name(name) {
+        return Error(Undeclared(take name))
+    }
+    Ok(())
+}
+
+// The ids of the reserved tables, read from the catalog's `hirsel.` names alone: a
+// catalog key is its tag then its name, so those names are one key range for each tag.
+fn reserved_tables(catalog_tree: pages.PageTree) -> Result[List[u32], Error] {
+    let mut out: List[u32] = list.new()
+    let tags: Inline[catalog.CatalogPrefix, 2] = [NamedPrefix, SequencePrefix]
+    for tag in tags {
+        let from = failure_result_from_rep(catalog.named_key(tag, "hirsel."))?
+        let until = failure_result_from_rep(catalog.named_key(tag, "hirsel/"))?
+        let mut records = failure_result_from_rep(pages.open_page_range(
+            catalog_tree,
+            Some(take from),
+            true,
+            false,
+            Some(take until),
+        ))?
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some(
+            (take key, raw),
+        ) = failure_result_from_rep(catalog.next_bytes(mut records))? forever {
+            list.push(mut out, failure_result_from_rep(indexes.decode_catalog_row(key, raw))?.id)
+        }
+    }
+    Ok(take out)
+}
+
+// The collection ids of every reserved table and of each index on one, ascending. An
+// index's catalog keys follow its owner's id, so each owner's indexes are one key range.
+fn reserved_collections(s: Snapshot) -> Result[List[u32], Error] {
+    let mut out = reserved_tables(s.roots.catalog)?
+    let owners = list.len(out)
+    for i in 0 .. owners {
+        let owner = out[i]
+        let from = failure_result_from_rep(catalog.index_prefix(owner))?
+        let until = if owner == 4294967295u32 {
+            let mut past: Bytes = list.new()
+            list.push(mut past, catalog.prefix_byte(IndexPrefix) + 1u8)
+            take past
+        } else {
+            failure_result_from_rep(catalog.index_prefix(owner + 1u32))?
+        }
+        let mut records = failure_result_from_rep(pages.open_page_range(
+            s.roots.catalog,
+            Some(take from),
+            true,
+            false,
+            Some(take until),
+        ))?
+        // Unbounded: walks a cursor until its rows run out.
+        while let Some(
+            (take key, raw),
+        ) = failure_result_from_rep(catalog.next_bytes(mut records))? forever {
+            list.push(mut out, failure_result_from_rep(indexes.decode_catalog_row(key, raw))?.id)
+        }
+    }
+    list.sort(
+        mut out,
+        fn(x: u32, y: u32) -> Order {
+            order.compare(x, y)
+        },
+    )
+    Ok(take out)
+}
+
+// The parts of [lo, hi) `r` reads, in key order: all of it for the Store's own readers, and
+// for an application Reader all of it but each reserved collection's range.
+fn visible_spans(
+    r: Reader,
+    s: Snapshot,
+    lo: Bytes,
+    hi: Bytes,
+) -> Result[List[(Bytes, Bytes)], Error] {
+    let mut out: List[(Bytes, Bytes)] = list.new()
+    if hi <= lo {
+        return Ok(take out)
+    }
+    if !r.app {
+        list.push(mut out, (clone(lo), clone(hi)))
+        return Ok(take out)
+    }
+    let parts = visible_parts(s, lo, Some(view hi))?
+    for take part in take parts {
+        let (take low, take high) = take part
+        list.push(mut out, (take low, option.unwrap(take high)))
+    }
+    Ok(take out)
+}
+
+// [lo, hi) less each reserved collection's range, in key order; `None` is no upper bound.
+fn visible_parts(
+    s: Snapshot,
+    lo: Bytes,
+    hi: Option[View[Bytes]],
+) -> Result[List[(Bytes, Option[Bytes])], Error] {
+    let mut out: List[(Bytes, Option[Bytes])] = list.new()
+    let mut start: Bytes = clone(lo)
+    for id in reserved_collections(s)? {
+        let from = failure_result_from_rep(catalog.prefix(id))?
+        if let Some(end) = hi {
+            if from >= end {
+                break
+            }
+        }
+        if from > start {
+            list.push(mut out, (clone(start), Some(clone(from))))
+        }
+        if id == 4294967295u32 {
+            return Ok(take out)
+        }
+        let until = failure_result_from_rep(catalog.prefix(id + 1u32))?
+        if until > start {
+            start = take until
+        }
+        if let Some(end) = hi {
+            if start >= end {
+                return Ok(take out)
+            }
+        }
+    }
+    let upper: Option[Bytes] = match hi {
+        Some(end) => Some(clone(end)),
+        None => None,
+    }
+    list.push(mut out, (take start, take upper))
+    Ok(take out)
+}
+
+fn in_reserved(key: Bytes, hidden: List[u32]) -> bool {
+    if list.len(key) < 4 {
+        return false
+    }
+    let id: u32 = list.word_be(key, 0)
+    for reserved in hidden {
+        if reserved == id {
+            return true
+        }
+    }
+    false
+}
+
+// A two-Snapshot diff as an application Reader sees it.
+fn app_changes(r: Reader, b: Snapshot, take all: Changes) -> Result[Changes, Error] {
+    if !r.app {
+        return Ok(take all)
+    }
+    let hidden = reserved_collections(b)?
+    let Changes(
+        rows: take rows,
+        trimmed: take trimmed,
+        bounds: take changed_bounds,
+        incarnations: take incarnations,
+    ) = take all
+    let mut kept_rows: List[Change] = list.new()
+    for take row in take rows {
+        if !in_reserved(row.tree_key, hidden) {
+            list.push(mut kept_rows, take row)
+        }
+    }
+    let mut kept_trims: List[Trimmed] = list.new()
+    for take trim in take trimmed {
+        if !in_reserved(trim.lo, hidden) {
+            list.push(mut kept_trims, take trim)
+        }
+    }
+    let mut kept_bounds: List[Bytes] = list.new()
+    for take bound in take changed_bounds {
+        if !in_reserved(bound, hidden) {
+            list.push(mut kept_bounds, take bound)
+        }
+    }
+    Ok(Changes(
+        rows: take kept_rows,
+        trimmed: take kept_trims,
+        bounds: take kept_bounds,
+        incarnations: app_incarnations(r, take incarnations),
+    ))
+}
+
+fn app_incarnations(r: Reader, take events: List[Incarnation]) -> List[Incarnation] {
+    if !r.app {
+        return take events
+    }
+    let mut kept: List[Incarnation] = list.new()
+    for take event in take events {
+        if !reserved_table_name(event.table) {
+            list.push(mut kept, take event)
+        }
+    }
+    take kept
+}

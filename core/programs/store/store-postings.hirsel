@@ -166,7 +166,8 @@ fn check_posting_read(tx: Tx, a: GroupIndex) -> Result[(), Error] {
         a.catalog_page,
         a.id,
         a.public,
-    ))
+    ))?
+    check_app_tx(tx, a.catalog_key)
 }
 
 pub fn posting_entries[J, K](

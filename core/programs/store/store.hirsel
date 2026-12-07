@@ -1826,7 +1826,7 @@ pub fn changes(r: Reader, a: Snapshot, b: Snapshot) -> Result[Changes, Error] wa
         || a.domain != b.domain {
         return Error(Foreign)
     }
-    snapshot_changes(r, a, b)
+    app_changes(r, b, snapshot_changes(r, a, b)?)
 }
 
 pub fn export_system_get[K, V](

@@ -11,6 +11,8 @@ pub opaque scoped type Tx {
     // A `look`'s Cold faults so far, for `tiered_faults`; None in a writer
     // call.
     faults: Option[u64],
+    // A `look` over an application Reader (STORE-SPEC §1.2 "Application readers").
+    app: bool,
 }
 
 /// Attach the caller's encoded result allowance to a transaction before invoking its body.
@@ -110,6 +112,7 @@ pub fn apply_body[R](
         clock: Some(draft.info.at),
         sink: draft.sink,
         faults: None,
+        app: false,
     )
     let result = body(mut tx)
     let Tx(inner: take completed, ..) = take tx
@@ -239,6 +242,7 @@ pub fn rollback_writes_on_error[R, E](
             clock: tx.clock,
             sink: tx.sink,
             faults: tx.faults,
+            app: tx.app,
         )
         let result = body(mut draft)
         let Tx(inner: take ready, ..) = take draft
@@ -264,6 +268,7 @@ pub fn rollback_writes_on_overrun[R, E](
             clock: tx.clock,
             sink: tx.sink,
             faults: tx.faults,
+            app: tx.app,
         )
         match (
             bound steps steps {
@@ -408,6 +413,7 @@ pub fn attempt_output[K, O, R, E](
             clock: tx.clock,
             sink: tx.sink,
             faults: tx.faults,
+            app: tx.app,
         ),
         take key,
         take initial,
@@ -443,6 +449,7 @@ pub fn timed_child_output[K, O, R, E](
             clock: draft.rows.clock,
             sink: draft.rows.sink,
             faults: draft.rows.faults,
+            app: draft.rows.app,
         )
         bound steps steps {
             run_output_draft(take child, take key, take initial, body)

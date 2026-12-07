@@ -143,6 +143,7 @@ fn declare_groups[K, V, F, D](
 
 /// The totals of group `g`; a group no row is in has count and sum 0.
 pub fn totals[G](tx: Tx, a: Aggregate[G], g: G) -> Result[Totals, Error] {
+    check_app_tx(tx, a.groups.catalog_key)?
     let (
         members,
         sum,
@@ -196,6 +197,7 @@ pub fn group_range[G](
         a.groups.id,
         a.groups.public,
     ))?
+    check_app_tx(tx, a.groups.catalog_key)?
     let low = index_bound(a.groups.id, a.key, lo, false)?
     let high = index_bound(a.groups.id, a.key, hi, true)?
     let tree = failure_result_from_rep(txn.transaction_collection_pages(tx.inner))?
@@ -272,6 +274,7 @@ pub fn groups_ready[G](s: Snapshot, a: Aggregate[G]) -> Result[(), Error] {
 pub fn totals_at[G](r: Reader, s: Snapshot, a: Aggregate[G], g: G) -> Result[Totals, Error] waits {
     read_access(r, s)?
     groups_ready(s, a)?
+    check_app_handle(r, s, a.groups.catalog_key)?
     let mut key = failure_result_from_rep(catalog.prefix(a.groups.id))?
     std.codec.encode_key(a.key, mut key, g)
     let encoding = a.groups.encoding
@@ -302,7 +305,9 @@ pub fn group_scan[G](
     lo: Bound[G],
     hi: Bound[G],
 ) -> Result[GroupRows[G], Error] waits {
+    read_access(r, s)?
     groups_ready(s, a)?
+    check_app_handle(r, s, a.groups.catalog_key)?
     let low = index_bound(a.groups.id, a.key, lo, false)?
     let high = index_bound(a.groups.id, a.key, hi, true)?
     Ok(GroupRows(

@@ -17,7 +17,7 @@ fn plain_reader(id: StoreId, opened: u64) -> Result[Reader, Error] {
 }
 
 fn wrap_reader(take inner: read.ReaderState) -> Result[Reader, Error] {
-    match Reader(inner: take inner, retiring: None) {
+    match Reader(inner: take inner, retiring: None, app: false) {
         Ok(take opened_reader) => Ok(take opened_reader),
         Error((problem, _)) => Error(Full(Allocation(problem))),
     }
@@ -139,9 +139,11 @@ pub fn table_identity[K, V](t: Table[K, V]) -> (StoreId, u32) {
     (t.store, t.id)
 }
 
+// `app`: an application Reader (§1.2 "Application readers"), set once by `app_reader`.
 pub opaque resource type Reader: send {
     inner: read.ReaderState,
-    retiring: Option[Sender[()]]
+    retiring: Option[Sender[()]],
+    app: bool
 } drop(owned_reader) {}
 
 /// Whether this open reserves pin bytes when creating a Reader.
@@ -217,10 +219,12 @@ pub fn copy_env[E: inert](env: E) -> E {
     clone(env)
 }
 
+// `low` and `high` bound the part being read; `rest` holds the parts after it, last first.
 pub opaque type SpanRows: send {
     capture: Snapshot,
     low: Bytes,
     high: Bytes,
+    rest: List[(Bytes, Bytes)],
     cursor: Option[pages.PageRange],
     last: Option[Bytes],
     done: bool
@@ -233,16 +237,30 @@ pub fn open_span_changes(
     hi: Bytes,
 ) -> Result[SpanRows, Error] waits {
     read_access(r, s)?
+    let mut rest = visible_spans(r, s, lo, hi)?
+    list.reverse(mut rest)
+    let (low, high, done) = match list.pop(mut rest) {
+        Some(take first) => {
+            let (take first_low, take first_high) = take first
+            (take first_low, take first_high, false)
+        },
+        None => (
+            failure_result_from_rep(types.copied(lo))?,
+            failure_result_from_rep(types.copied(hi))?,
+            true,
+        ),
+    }
     disk_allocation(
         scoped fn() -> Result[SpanRows, Error] {
             let captured: Snapshot = clone(s)
             Ok(SpanRows(
                 capture: take captured,
-                low: failure_result_from_rep(types.copied(lo))?,
-                high: failure_result_from_rep(types.copied(hi))?,
+                low: clone(low),
+                high: clone(high),
+                rest: clone(rest),
                 cursor: None,
                 last: None,
-                done: hi <= lo,
+                done: done,
             ))
         },
     )
@@ -250,29 +268,41 @@ pub fn open_span_changes(
 
 pub fn next_span_change(r: Reader, mut rows: SpanRows) -> Result[Option[Change], Error] waits {
     read_access(r, rows.capture)?
-    if rows.done {
-        return Ok(None)
-    }
-    let selected = if let Some(inventory) = view rows.capture.roots.collections.paging {
-        snapshot_tiered_span_step(r, rows.capture, inventory, rows.low, rows.high, rows.last)?
-    } else {
-        memory_span_step(
-            mut rows.cursor,
-            rows.capture.roots.collections,
-            rows.low,
-            rows.high,
-            rows.last,
-        )?
-    }
-    match take selected {
-        Some((take key, take value, take resume)) => {
-            rows.last = Some(take resume)
-            Ok(Some(Change(tree_key: take key, value: Some(take value))))
-        },
-        None => {
-            rows.done = true
-            Ok(None)
-        },
+    // Unbounded: each pass reads one part of the span until a row or the last part's end.
+    loop forever {
+        if rows.done {
+            return Ok(None)
+        }
+        let selected = if let Some(inventory) = view rows.capture.roots.collections.paging {
+            snapshot_tiered_span_step(r, rows.capture, inventory, rows.low, rows.high, rows.last)?
+        } else {
+            memory_span_step(
+                mut rows.cursor,
+                rows.capture.roots.collections,
+                rows.low,
+                rows.high,
+                rows.last,
+            )?
+        }
+        match take selected {
+            Some((take key, take value, take resume)) => {
+                rows.last = Some(take resume)
+                return Ok(Some(Change(tree_key: take key, value: Some(take value))))
+            },
+            None => (),
+        }
+        match list.pop(mut rows.rest) {
+            Some(take part) => {
+                let (take next_low, take next_high) = take part
+                rows.low = take next_low
+                rows.high = take next_high
+                rows.cursor = None
+                rows.last = None
+            },
+            None => {
+                rows.done = true
+            },
+        }
     }
 }
 
@@ -284,9 +314,18 @@ pub fn span_changes(
 ) -> Result[List[Change], Error] waits {
     read_access(r, s)?
     let mut out: List[Change] = list.new()
-    if hi <= lo {
-        return Ok(take out)
+    for (low, high) in visible_spans(r, s, lo, hi)? {
+        let part = span_part(r, s, low, high)?
+        for take row in take part {
+            list.push(mut out, take row)
+        }
     }
+    Ok(take out)
+}
+
+// The rows of one part of a span, which `visible_spans` keeps non-empty.
+fn span_part(r: Reader, s: Snapshot, lo: Bytes, hi: Bytes) -> Result[List[Change], Error] waits {
+    let mut out: List[Change] = list.new()
     if let Some(inventory) = view s.roots.collections.paging {
         return snapshot_tiered_span(r, s, inventory, lo, hi)
     }
@@ -734,7 +773,8 @@ fn check_index_read[J, K, V, P](tx: Tx, ix: Index[J, K, V, P]) -> Result[(), Err
         ix.catalog_page,
         ix.id,
         ix.public,
-    ))
+    ))?
+    check_app_tx(tx, ix.catalog_key)
 }
 
 pub fn lookup[J, K, V, P](
