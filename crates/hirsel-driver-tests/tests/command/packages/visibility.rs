@@ -172,7 +172,7 @@ impl Visibility {
 
     fn diagnostics(output: &str, rule: &str) -> Vec<serde_json::Value> {
         let report: serde_json::Value = serde_json::from_str(output).unwrap();
-        report["result"]["diagnostics"]
+        report["diagnostics"]
             .as_array()
             .unwrap()
             .iter()
@@ -280,6 +280,28 @@ fn package_visibility_across_workspace_edges() {
         ]
     );
 
+    // The case and its expectations stay byte-identical while a provider edit
+    // makes just one formerly forbidden name public.
+    let original = v.read(HELPERS_FILE);
+    v.law.write(
+        HELPERS_FILE,
+        original.replace("pkg fn probe_pkg()", "pub fn probe_pkg()"),
+    );
+    let (status, text, stderr) = v
+        .law
+        .run(&["test", "workspace/provider", "--failed", "--json"]);
+    assert_eq!(status, Some(1), "{text}\n{stderr}");
+    let changed: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let failures = changed["result"]["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["passed"] == false)
+        .map(|row| row["definition"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(failures, ["refusals/pkg-item.hirsel"]);
+    v.law.write(HELPERS_FILE, original);
+
     // Exercise the same caller and store as the owner narrows and widens its declaration.
     v.law.write(
         READER,
@@ -333,7 +355,7 @@ fn package_visibility_keeps_owner_only_representation() {
             let [error] = &Visibility::diagnostics(&output, rule)[..] else {
                 panic!("{output}");
             };
-            let line = error["causal"][0]["site"]["line_text"].as_str().unwrap();
+            let line = error["secondary"][0]["site"]["line_text"].as_str().unwrap();
             assert!(line.contains("resource type Ticket"), "{line}");
         }
     }
@@ -375,7 +397,7 @@ fn package_visibility_refuses_leaking_signatures() {
             Visibility::spanned(&v.read(HELPERS_FILE), &error["primary"]),
             spanned
         );
-        let line = error["causal"][0]["site"]["line_text"].as_str().unwrap();
+        let line = error["secondary"][0]["site"]["line_text"].as_str().unwrap();
         assert!(line.contains(&format!("type {name}")), "{line}");
     }
 }

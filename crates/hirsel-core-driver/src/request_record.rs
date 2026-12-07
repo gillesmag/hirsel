@@ -24,6 +24,9 @@ use super::*;
 use hirsel_core_resolve::CausalRole;
 use hirsel_core_syntax::Span;
 
+mod refusal_case;
+pub use refusal_case::RefusalCaseRecord;
+
 /// What one request adds to its snapshot to make the record's key.
 pub struct Request {
     tuple: Vec<u8>,
@@ -439,6 +442,11 @@ impl Value {
         if has_lookup {
             return None;
         }
+        Some(Self::from_answer(answer))
+    }
+
+    fn from_answer(answer: Answer<'_>) -> Self {
+        let product = answer.product;
         // A rendered name back to its file: the first request file of that
         // name, which renders as it under this key; else the name itself.
         let mut positions = BTreeMap::new();
@@ -575,7 +583,7 @@ impl Value {
             native: None,
             remote: Default::default(),
         };
-        Some(value.with_native(answer.native))
+        value.with_native(answer.native)
     }
 
     pub fn with_native(mut self, native: Option<&BuildProduct>) -> Self {

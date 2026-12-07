@@ -1,4 +1,4 @@
-use super::{Meter, NativeOptions, Outcome, PathBuf, test_revision};
+use super::{CheckRequest, Meter, NativeOptions, Outcome, PathBuf, Remote, test_revision};
 use hirsel_cli_args::{CompilerOption as Opt, Request as Invocation};
 use hirsel_core_driver::installation::{Flavour, Installed};
 use hirsel_core_driver::{Backend, CheckProduct};
@@ -454,40 +454,67 @@ pub(super) fn repro(invocation: &Invocation<Opt>) -> Repro {
     }
 }
 
+pub(super) struct Cases {
+    base: CheckRequest,
+    product_root: Option<PathBuf>,
+    cases: Vec<RefusalCase>,
+    remote: Option<Arc<Remote>>,
+}
+
+impl Cases {
+    pub(super) fn capture(
+        base: &CheckRequest,
+        product_root: &Option<PathBuf>,
+        cases: Vec<RefusalCase>,
+        remote: &Option<Arc<Remote>>,
+    ) -> Option<Self> {
+        (!cases.is_empty()).then(|| Self {
+            base: base.clone(),
+            product_root: product_root.clone(),
+            cases,
+            remote: remote.clone(),
+        })
+    }
+}
+
 /// PROG-4: check each refusal case as a dependent of the package under test and decide it
 /// with the corpus's matcher, before any test runs.
 pub(super) fn refusal_rows(
     driver: &mut hirsel_core_driver::Driver,
-    cases: Option<(
-        hirsel_core_driver::CheckRequest,
-        Option<PathBuf>,
-        Vec<RefusalCase>,
-    )>,
-    libraries: impl Fn() -> hirsel_core_driver::product::ProductLibraries,
+    cases: Option<Cases>,
+    libraries: hirsel_core_driver::product::ProductLibraries,
     owner: &Option<PackageId>,
     json: bool,
 ) -> Result<Vec<serde_json::Value>, Box<dyn std::error::Error>> {
     use hirsel_test_runner::refusal_cases;
-    let Some((base, product_root, cases)) = cases else {
+    let Some(Cases {
+        mut base,
+        product_root,
+        cases,
+        remote,
+    }) = cases
+    else {
         return Ok(Vec::new());
     };
     let owner = owner.as_ref().expect("a package declares refusal cases");
     let _timing = hirsel_meter::law_report::span("refusal_cases");
+    let dependencies = refusal_cases::dependencies(&mut base, owner);
+    if let Some(root) = &product_root {
+        base = hirsel_core_driver::Driver::prepare_package_product(
+            driver.compiler,
+            base,
+            root,
+            &mut Meter::new(false),
+            (false, libraries),
+        )?;
+    }
     let mut rows = Vec::with_capacity(cases.len());
+    let record = (!driver.verify_body_ir).then(|| {
+        hirsel_core_driver::request_record::RefusalCaseRecord::new(base.store.clone(), remote)
+    });
     for case in &cases {
-        let mut meter = Meter::new(false);
-        let mut request = refusal_cases::request(&base, owner, case);
-        if let Some(root) = &product_root {
-            request = hirsel_core_driver::Driver::prepare_package_product(
-                driver.compiler,
-                request,
-                root,
-                &mut meter,
-                (false, libraries()),
-            )?;
-        }
-        let product = driver.check(request, &mut meter)?;
-        let row = refusal_cases::row(&product, case)?;
+        let request = refusal_cases::request(&base, &dependencies, case);
+        let row = refusal_cases::check(driver, request, record.as_ref(), case)?;
         if !json {
             if row["passed"] == true {
                 println!("pass checked refusal {}", case.path);

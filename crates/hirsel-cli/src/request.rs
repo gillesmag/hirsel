@@ -728,11 +728,9 @@ fn run_compiler_request(
         let roots = module::exports(output_kind)?;
         let product_root =
             use_product.then(|| core_product.unwrap_or_else(|| request.store.join("products")));
-        if test_command
-            && !(test_explain || link_only || test_schedule.list)
-            && !refusal_cases.is_empty()
-        {
-            case_base = Some((request.clone(), product_root.clone(), refusal_cases));
+        if test_command && !(test_explain || link_only || test_schedule.list) {
+            case_base =
+                test_command::Cases::capture(&request, &product_root, refusal_cases, &remote);
         }
         let request = if let Some(root) = product_root {
             let mode = (native_command && roots.is_empty(), libraries);
@@ -890,7 +888,7 @@ fn run_compiler_request(
         None
     };
     if test_command && accepted {
-        let libraries = || ProductLibraries::for_request(source_tree, source_std);
+        let libraries = ProductLibraries::for_request(source_tree, source_std);
         let refusals =
             test_command::refusal_rows(&mut driver, case_base, libraries, &package_owner, json)?;
         let request = test_command::Request {
