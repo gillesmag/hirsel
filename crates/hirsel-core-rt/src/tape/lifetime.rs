@@ -79,10 +79,9 @@ impl Tape {
                     None => Sink::Provider(file),
                 };
                 let mut recorder = Recorder {
-                    sink,
+                    sink: Some(sink),
                     stream: 0,
                     spawns: 0,
-                    truncated: false,
                     tape_id: header.tape_id,
                     encoder: Encoder::default(),
                     buffer: {
@@ -97,7 +96,7 @@ impl Tape {
                     repeat: 0,
                     frames: 0,
                     written_frames: 0,
-                    failed: None,
+                    stopped: None,
                 };
                 recorder.close(0).map_err(OpenError::Io)?;
                 let live = Live {
@@ -284,7 +283,7 @@ pub(super) fn finish(
     }
     let mut truncated = None;
     if let Some(rec) = live.side.record() {
-        if !rec.truncated && rec.failed.is_none() {
+        if rec.recording() {
             let gap = live.schedule.events - live.schedule.last;
             if rec.stream != 0 && deadlock.is_some() {
                 let _ = rec.frame(&helper::deadlock(gap, live.schedule.events));
@@ -297,13 +296,7 @@ pub(super) fn finish(
                 let _ = rec.close(0);
             }
         }
-        let closed = rec.sink.close();
-        if rec.failed.is_none()
-            && let Err(e) = closed
-        {
-            rec.failed = Some((rec.written_frames, e));
-        }
-        truncated = rec.failed;
+        truncated = rec.finish();
     }
     let helper = live.side.replay_ref().is_some_and(|rep| rep.stream != 0);
     if let (Some(_), Ok(()), Some(rep), true) = (&deadlock, result, live.side.replay(), helper) {

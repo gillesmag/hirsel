@@ -137,18 +137,26 @@ struct Object {
 enum Sink {
     Provider(ProviderFile),
     Writer(std::sync::Arc<writer::Stream>),
-    Closed,
+}
+
+/// Why a stream records nothing more, once it has stopped.
+enum Stopped {
+    /// The stream was cut: the writer's queue was full at a block (a
+    /// TRUNCATED marker is its last block) or a crossing it cannot record
+    /// ended it.
+    Truncated,
+    /// The sink refused bytes; `frame` is the last complete frame it holds.
+    /// The program keeps running unchanged, and the run reports the failure.
+    Failed { frame: u64, error: IoError },
 }
 
 struct Recorder {
-    sink: Sink,
+    /// None once `finish` has closed it.
+    sink: Option<Sink>,
     /// The stream number every block's head carries: 0 for the root.
     stream: u32,
     /// The helpers this unit's spawns started, numbering the next one's index.
     spawns: u64,
-    /// The writer's queue was full at a block: the recording ends there with
-    /// a TRUNCATED marker and records nothing more.
-    truncated: bool,
     tape_id: [u8; 16],
     encoder: Encoder,
     /// The block being filled: `BLOCK_HEAD` reserved bytes, then frames.
@@ -160,9 +168,8 @@ struct Recorder {
     frames: usize,
     /// Complete frames written to `sink` before any storage failure.
     written_frames: u64,
-    /// First storage failure during recording: `(last_complete_frame, error)`.
-    /// Once set, recording stops writing while the program keeps running unchanged.
-    failed: Option<(u64, IoError)>,
+    /// Set once: the stream writes nothing after it.
+    stopped: Option<Stopped>,
 }
 
 /// Launcher replay abort hook: ends the replay process immediately at the first

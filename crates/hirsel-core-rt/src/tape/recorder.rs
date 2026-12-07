@@ -4,21 +4,42 @@
 use super::*;
 use hirsel_rt_kernel::recording::{C_WORKER_NS, TAPE_COUNTS};
 
-impl Sink {
-    pub(super) fn close(&mut self) -> Result<(), IoError> {
-        match std::mem::replace(self, Sink::Closed) {
-            Sink::Provider(mut f) => f.close(),
-            Sink::Writer(_) | Sink::Closed => Ok(()),
+impl Recorder {
+    /// Whether the stream still records: its sink is open and it has not stopped.
+    pub(super) fn recording(&self) -> bool {
+        self.sink.is_some() && self.stopped.is_none()
+    }
+
+    /// Stop the stream for `why`. A failure outranks a cut, so the run
+    /// reports it; the first failure stays.
+    pub(super) fn stop(&mut self, why: Stopped) {
+        if !matches!(self.stopped, Some(Stopped::Failed { .. })) {
+            self.stopped = Some(why);
         }
     }
-}
 
-impl Recorder {
+    /// Close the sink, stopping the stream if the close fails, and return
+    /// the stream's failure, if it has one.
+    pub(super) fn finish(&mut self) -> Option<(u64, IoError)> {
+        if let Some(Sink::Provider(mut f)) = self.sink.take()
+            && let Err(error) = f.close()
+        {
+            self.stop(Stopped::Failed {
+                frame: self.written_frames,
+                error,
+            });
+        }
+        match self.stopped {
+            Some(Stopped::Failed { frame, error }) => Some((frame, error)),
+            Some(Stopped::Truncated) | None => None,
+        }
+    }
+
     /// Keep period-two CHOOSE runs in a REPEAT. Seals fall between frames,
     /// including between a frame and its DATA continuations. Frames encode
     /// straight into the block being filled, after its reserved head.
     pub(super) fn frame(&mut self, f: &Frame) -> Result<(), IoError> {
-        if self.truncated || self.failed.is_some() {
+        if !self.recording() {
             return Ok(());
         }
         if let Frame::Choose { gap, index } = *f {
@@ -51,7 +72,7 @@ impl Recorder {
                 self.frames += 1;
                 if self.full() {
                     let _ = self.close_at(0, self.encoder.position() - 1);
-                    if self.truncated || self.failed.is_some() {
+                    if !self.recording() {
                         return Ok(());
                     }
                     self.room(left);
@@ -117,7 +138,7 @@ impl Recorder {
 
     /// The replay position counts a carrier only after its last DATA chunk.
     fn close_at(&mut self, flags: u8, complete: u64) -> Result<(), IoError> {
-        if self.truncated || self.failed.is_some() {
+        if !self.recording() {
             return Ok(());
         }
         self.flush_repeat();
@@ -133,17 +154,22 @@ impl Recorder {
             std::sync::atomic::Ordering::Relaxed,
         );
         let t0 = std::time::Instant::now();
-        let r = match &self.sink {
-            Sink::Provider(f) => {
-                let r = f.write(&self.buffer);
-                self.buffer = Self::fresh(Vec::new());
-                r
-            }
-            Sink::Writer(stream) => {
-                let b = std::mem::replace(&mut self.buffer, Self::fresh(Vec::new()));
-                if !writer::push(stream, b, complete, seq, flags == format::END) {
-                    self.truncated = true;
-                    self.buffer = Vec::new();
+        let block = std::mem::replace(&mut self.buffer, Self::fresh(Vec::new()));
+        let stop = match &self.sink {
+            Some(Sink::Provider(f)) => match f.write(&block) {
+                Ok(()) => {
+                    self.written_frames = complete;
+                    None
+                }
+                Err(error) => Some(Stopped::Failed {
+                    frame: self.written_frames,
+                    error,
+                }),
+            },
+            Some(Sink::Writer(stream)) => {
+                if writer::push(stream, block, complete, seq, flags == format::END) {
+                    None
+                } else {
                     let mut marker = Self::fresh(Vec::new());
                     format::seal(
                         &self.tape_id,
@@ -153,26 +179,23 @@ impl Recorder {
                         &mut marker,
                     );
                     writer::mark(stream, marker);
+                    self.buffer = Vec::new();
+                    Some(Stopped::Truncated)
                 }
-                Ok(())
             }
-            Sink::Closed => Err(IoError { tag: 5, code: 0 }),
+            None => None,
         };
         TAPE_COUNTS[C_WORKER_NS].fetch_add(
             t0.elapsed().as_nanos() as u64,
             std::sync::atomic::Ordering::Relaxed,
         );
-        match r {
-            Ok(()) => {
-                if matches!(self.sink, Sink::Provider(_)) {
-                    self.written_frames = complete;
-                }
-                Ok(())
-            }
-            Err(e) => {
-                self.failed = Some((self.written_frames, e));
-                Err(e)
-            }
+        let result = match stop {
+            Some(Stopped::Failed { error, .. }) => Err(error),
+            _ => Ok(()),
+        };
+        if let Some(why) = stop {
+            self.stop(why);
         }
+        result
     }
 }

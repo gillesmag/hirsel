@@ -325,9 +325,8 @@ pub(super) fn deadlock(gap: u64, events: u64) -> Frame {
 impl Recorder {
     /// End this stream at its next frame for `why`: it records nothing more.
     pub(super) fn cut(&mut self, why: &'static str) {
-        if let Sink::Writer(stream) = &self.sink
-            && !self.truncated
-            && self.failed.is_none()
+        if let Some(Sink::Writer(stream)) = &self.sink
+            && self.stopped.is_none()
         {
             writer::cut(
                 stream.path().to_vec(),
@@ -335,7 +334,7 @@ impl Recorder {
                 writer::Cut::Entry(why),
             );
         }
-        self.truncated = true;
+        self.stop(Stopped::Truncated);
     }
 }
 
@@ -412,7 +411,7 @@ unsafe fn spawn(
     let tape_id = from.tape_id;
     let parent_stream = from.stream;
     let stream = match &from.sink {
-        Sink::Writer(stream) => Ok(stream.helper(index)),
+        Some(Sink::Writer(stream)) => Ok(stream.helper(index)),
         _ => Err((
             vec![index],
             "the recording is not written by the tape writer",
@@ -467,10 +466,9 @@ unsafe fn spawn(
         }
     };
     let mut recorder = Recorder {
-        sink: Sink::Writer(stream),
+        sink: Some(Sink::Writer(stream)),
         stream: NEXT_STREAM.fetch_add(1, Relaxed),
         spawns: 0,
-        truncated: false,
         tape_id,
         encoder: Encoder::default(),
         buffer: Recorder::fresh(Vec::new()),
@@ -479,7 +477,7 @@ unsafe fn spawn(
         repeat: 0,
         frames: 0,
         written_frames: 0,
-        failed: None,
+        stopped: None,
     };
     let stream_number = recorder.stream;
     let entry = Entry::decode(parent_stream, index, body).expect("a well-formed entry");

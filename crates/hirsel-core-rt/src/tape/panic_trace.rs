@@ -16,7 +16,7 @@ impl Cell {
     pub(super) fn set_panic_stream(&self, generation: u32, live: &Live) {
         let stream = match &live.side {
             Side::Record(recorder) => match &recorder.sink {
-                Sink::Writer(writer) => Some(Stream {
+                Some(Sink::Writer(writer)) => Some(Stream {
                     generation,
                     id: recorder.tape_id,
                     number: recorder.stream,
