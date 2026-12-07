@@ -69,6 +69,8 @@
 "//:gate-" = "Verification"
 "//:test-" = "Verification"
 "//:core-checkbox-" = "Network"
+"//:ingress-" = "Network"
+"//:hirsel-llvm-" = "Compiler"
 "//:hirsel-pkg-" = "Compiler"
 "//:hirsel-compiler-" = "Compiler"
 "//:hirsel-prof-" = "Compiler"
@@ -329,3 +331,86 @@ first_red = "934f8518"
 ticket = "orchestrators/verification/PKG-E2E-LOCAL-5395.md#ticket-compiler-5399"
 owner = "Compiler"
 first_red = "dcb1c0f72a6"
+
+# Sentinel 14096206 triage (lane 5406): Compiler placelayout follow-up (f27d4d58); real red, not a timeout.
+[reds."//:cli-native-openat2.native.tests.dev_laws.package_dev_releases_held_runs"]
+ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-dev-laws-placelayout"
+owner = "Compiler"
+first_red = "140962069455"
+
+[reds."//:cli-native-openat2.native.tests.dev_laws.package_dev_s1_recovers_before_store_install"]
+ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-dev-laws-placelayout"
+owner = "Compiler"
+first_red = "140962069455"
+
+[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.package_dev_s1_recovers_after_store_install"]
+ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-dev-laws-placelayout"
+owner = "Compiler"
+first_red = "140962069455"
+
+[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.package_dev_s1_recovers_before_store_install"]
+ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-dev-laws-placelayout"
+owner = "Compiler"
+first_red = "140962069455"
+
+# Red on hirsel_core_stack_out at 14096206 (fixed in a750473a), then still red on f42525c5 in four
+# CoreIR admission cases after 010e3a5e (VCMP-01..05). Both targets run the hirsel-llvm-unittest binary.
+[reds."//:core-llvm-native"]
+ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-llvm-unittest-and-core-llvm-native"
+owner = "Compiler"
+first_red = "140962069455"
+
+[reds."//:hirsel-llvm-unittest"]
+ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-llvm-unittest-and-core-llvm-native"
+owner = "Compiler"
+first_red = "140962069455"
+
+# Invokes `hirsel store archive verify` (deleted in fa90c61d; archive_tool::main stubbed in 04042ddb/55f99363).
+[reds."//:core-driver-installed-archive-tool-laws"]
+ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#compiler-installed-archive-tool-laws"
+owner = "Compiler"
+first_red = "140962069455"
+
+# Intermittent failure of store@1/store/journal_test_place_idle (Error(()), expected disk_end == Some(149)).
+[reds."//:core-store-s1-llvm-4"]
+ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#sr-core-store-s1-llvm-4"
+owner = "S&R"
+first_red = "140962069455"
+
+# Failed at 14096206 after cf382dc4 removed deploy.store/deploy.workdir; patched by 5b8dab92 + e1a4ef10,
+# awaiting confirmation on a clean sentinel cycle after 55f99363.
+[reds."//:core-store-no-sync"]
+ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#sr-core-store-no-sync"
+owner = "S&R"
+first_red = "579a16c64a1d"
+
+# tools/tests/fleet_host_erase.py:80 sends DeleteStore with a trailing directory field removed in cf382dc4.
+[reds."//:fleet-host-erase"]
+ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#runtime-fleet-host-erase"
+owner = "Runtime"
+first_red = "140962069455"
+
+# tools/tests/operator_ingress.py:72 registration_for encodes removed workdir field "/app" after cf382dc4.
+[reds."//:operator-ingress"]
+ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#runtime-operator-ingress"
+owner = "Runtime"
+first_red = "140962069455"
+
+# Failed at 14096206 on removed deploy.store/deploy.workdir; patched by e1a4ef10, awaiting clean cycle confirmation.
+[reds."//:operator-remote"]
+ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#runtime-operator-remote"
+owner = "Runtime"
+first_red = "140962069455"
+
+# Failed at def780dc..14096206 on removed deploy.store/deploy.workdir and --dir live; patched by 5b8dab92 + e1a4ef10 + b1e70373,
+# awaiting confirmation on a clean sentinel cycle. [areas] prefix is Verification; fixture and pack_host wake are Runtime.
+[reds."//:cold-wake-probe"]
+ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#runtime-cold-wake-probe"
+owner = "Runtime"
+first_red = "def780dc940a"
+
+# Failed at 14096206 on removed deploy.store/deploy.workdir; patched by 5b8dab92 + b1e70373, awaiting clean cycle confirmation.
+[reds."//:ingress-front"]
+ticket = "orchestrators/verification/SENTINEL-REDS-14096206.md#network-ingress-front"
+owner = "Network"
+first_red = "dc06ab82c29f"
