@@ -350,7 +350,7 @@ fn root_missing_refund_tamper(path: &Path, program: &Path, at: &str, dir: &Path)
     let mut encoder = Encoder::default();
     let mut payload = Vec::new();
     for frame in &root {
-        let (head, data) = encoder.frame(frame);
+        let (head, data) = encoder.frame(frame).unwrap();
         assert!(data.is_empty(), "{at}: unexpected continuation in root");
         payload.extend_from_slice(&head);
     }

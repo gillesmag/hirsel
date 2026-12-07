@@ -50,10 +50,10 @@ impl Encoder {
     }
     /// The frame's bytes and the DATA frames that continue its payload. A
     /// writer may close its block between them, never inside one.
-    pub fn frame(&mut self, f: &Frame) -> (Vec<u8>, Vec<Vec<u8>>) {
+    pub fn frame(&mut self, f: &Frame) -> Result<(Vec<u8>, Vec<Vec<u8>>), Corrupt> {
         let mut out = Vec::new();
         let mut rest = Vec::new();
-        self.frame_into(f, &mut out, &mut rest);
+        self.frame_into(f, &mut out, &mut rest)?;
         let data = rest
             .into_iter()
             .map(|chunk| {
@@ -62,12 +62,39 @@ impl Encoder {
                 d
             })
             .collect();
-        (out, data)
+        Ok((out, data))
     }
     /// `frame`, appending the frame's bytes to `out` (a block being filled)
     /// and pushing the payload chunks of its DATA frames to `rest`, borrowed
-    /// from the frame; `put_data` writes each where it falls.
-    pub fn frame_into<'f>(&mut self, f: &'f Frame, out: &mut Vec<u8>, rest: &mut Vec<&'f [u8]>) {
+    /// from the frame; `put_data` writes each where it falls. Refuses, writing
+    /// and counting nothing, a frame whose bytes would not read back as it: a
+    /// DONE without its task's ISSUE, a settling TAKE without its CONN_SEND
+    /// ISSUE, or an outcome with a payload its op does not record.
+    pub fn frame_into<'f>(
+        &mut self,
+        f: &'f Frame,
+        out: &mut Vec<u8>,
+        rest: &mut Vec<&'f [u8]>,
+    ) -> Result<(), Corrupt> {
+        let done_op = match f {
+            Frame::Done { task, out: o, .. } => {
+                let op = *self.issued.get(task).ok_or(Corrupt)?;
+                o.keeps_payload(op)?;
+                op
+            }
+            Frame::Op { op, out: o, .. } => {
+                o.keeps_payload(*op)?;
+                0
+            }
+            Frame::Take { body, .. }
+                if body
+                    .settlement()
+                    .is_some_and(|at| !self.positions.contains_key(&at)) =>
+            {
+                return Err(Corrupt);
+            }
+            _ => 0,
+        };
         let start = out.len();
         self.position += if let Frame::Repeat { count } = f {
             *count
@@ -100,11 +127,8 @@ impl Encoder {
                 out.push(F_DONE | PUMP);
                 put_varint(out, *gap);
                 self.task(out, start, *task);
-                let op = self
-                    .issued
-                    .remove(task)
-                    .expect("DONE follows its task's ISSUE");
-                o.encode(op, out, rest);
+                self.issued.remove(task);
+                o.encode(done_op, out, rest);
             }
             Frame::Op {
                 task,
@@ -181,11 +205,7 @@ impl Encoder {
                 put_varint(out, *gap);
                 put_varint(out, *count);
                 put_carrier(out, body.bytes(), rest);
-                if let Some(position) = body.settlement() {
-                    let task = self
-                        .positions
-                        .remove(&position)
-                        .expect("TAKE follows its CONN_SEND ISSUE");
+                if let Some(task) = body.settlement().and_then(|at| self.positions.remove(&at)) {
                     self.issued.remove(&task);
                 }
             }
@@ -203,6 +223,7 @@ impl Encoder {
                 e.put(out);
             }
         }
+        Ok(())
     }
 }
 

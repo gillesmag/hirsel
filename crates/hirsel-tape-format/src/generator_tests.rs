@@ -30,7 +30,7 @@ fn encode(frames: &[Frame]) -> Vec<u8> {
     let mut encoder = Encoder::default();
     let mut payload = Vec::new();
     for frame in frames {
-        let (frame_bytes, data) = encoder.frame(frame);
+        let (frame_bytes, data) = encoder.frame(frame).unwrap();
         payload.extend_from_slice(&frame_bytes);
         for chunk in data {
             payload.extend_from_slice(&chunk);

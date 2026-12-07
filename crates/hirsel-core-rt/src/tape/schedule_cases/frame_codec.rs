@@ -22,7 +22,7 @@ pub(super) fn encode(header: &Header, frames: &[Frame]) -> Vec<u8> {
     let mut encoder = Encoder::default();
     let mut payload = Vec::new();
     for frame in frames {
-        let (head, rest) = encoder.frame(frame);
+        let (head, rest) = encoder.frame(frame).unwrap();
         payload.extend(head);
         assert!(rest.is_empty());
     }

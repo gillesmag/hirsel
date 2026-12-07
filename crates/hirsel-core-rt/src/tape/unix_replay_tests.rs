@@ -1,3 +1,12 @@
+/// The bytes of `frames` from a fresh encoder, as one block's payload.
+fn encoded(frames: &[Frame]) -> Vec<u8> {
+    let mut encoder = Encoder::default();
+    frames
+        .iter()
+        .flat_map(|f| encoder.frame(f).unwrap().0)
+        .collect()
+}
+
 #[test]
 fn unix_tape_replays_hand_encoded_stream_and_connected_datagram_rows() {
     // The Net grant is ordinal 1. Each creation consumes the next ordinal.
@@ -20,6 +29,7 @@ fn unix_tape_replays_hand_encoded_stream_and_connected_datagram_rows() {
             gap: 0,
             body: BareGrant::Net.into(),
         })
+        .unwrap()
         .0;
     for &(op, object, args, value, error) in rows {
         data.extend(
@@ -42,6 +52,7 @@ fn unix_tape_replays_hand_encoded_stream_and_connected_datagram_rows() {
                         ..Out::default()
                     },
                 })
+                .unwrap()
                 .0,
         );
     }
@@ -51,6 +62,7 @@ fn unix_tape_replays_hand_encoded_stream_and_connected_datagram_rows() {
                 gap: 2,
                 ending: ending(),
             })
+            .unwrap()
             .0,
     );
     let tape_bytes = [

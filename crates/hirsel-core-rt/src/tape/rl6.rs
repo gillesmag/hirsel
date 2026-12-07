@@ -279,7 +279,7 @@ fn take_cases() {
             panic!("{decoded:?}");
         };
         assert_eq!(body.arrival(), expected);
-        assert_eq!(Encoder::default().frame(&decoded[0]), (bytes, vec![]));
+        assert_eq!(Encoder::default().frame(&decoded[0]), Ok((bytes, vec![])));
     }
     let mut decoder = Decoder::default();
     let item = take(1, &[0, 7, 1, 0x42, 0]);
@@ -436,7 +436,7 @@ fn unit_ops() {
             (*got, *ordinal, out.status, out.value),
             (op, u64::from(object), Status::Ok, u64::from(value))
         );
-        assert_eq!(Encoder::default().frame(&frames[0]).0, wire);
+        assert_eq!(Encoder::default().frame(&frames[0]).unwrap().0, wire);
         let status = wire.len() - 2;
         wire[status] = 2;
         assert_eq!(Decoder::default().block(&wire, false), Err(Corrupt));
@@ -487,7 +487,7 @@ fn port_delivery() {
     let (_, payload) = blocks.next(read(&tape)).unwrap().unwrap();
     let frames = decoder.block(payload, false).unwrap();
     assert!(matches!(frames.as_slice(), [Frame::Issue { op: 59, .. }]));
-    assert_eq!(encoder.frame(&frames[0]).0, issue);
+    assert_eq!(encoder.frame(&frames[0]).unwrap().0, issue);
 
     let (_, payload) = blocks.next(read(&tape)).unwrap().unwrap();
     let frames = decoder.block(payload, false).unwrap();
@@ -502,7 +502,7 @@ fn port_delivery() {
         out.payload,
         [words.clone(), vec![0x5a; 65_536 - 72], vec![6, 7, 8]].concat()
     );
-    assert_eq!(encoder.frame(frame), (first, vec![data.to_vec()]));
+    assert_eq!(encoder.frame(frame), Ok((first, vec![data.to_vec()])));
 
     // A port fill never waits, so it is an OP and never an ISSUE.
     assert_eq!(
@@ -636,7 +636,7 @@ fn entry_and_end() {
                 panic!("{ending:?}")
             };
             assert_eq!(result.bytes(), canonical);
-            let (head, rest) = Encoder::default().frame(frame);
+            let (head, rest) = Encoder::default().frame(frame).unwrap();
             assert_eq!(head, first_end);
             for (chunk, data) in end_chunks.iter().zip(rest) {
                 assert_eq!(
@@ -676,7 +676,11 @@ fn root_end_kinds() {
         (at_end(Ending::deadlock(300)), b"\x0a\0\0\x03\x02\xac\x02\0"),
     ];
     for (frame, bytes) in cases {
-        assert_eq!(Encoder::default().frame(&frame).0, bytes, "{frame:?}");
+        assert_eq!(
+            Encoder::default().frame(&frame).unwrap().0,
+            bytes,
+            "{frame:?}"
+        );
         assert_eq!(
             Decoder::default().block(bytes, true),
             Ok(vec![frame.clone()]),
@@ -796,7 +800,7 @@ fn format_33_bytes_rl6() {
     let mut encoder = Encoder::default();
     let reencoded: Vec<u8> = frames
         .iter()
-        .flat_map(|frame| encoder.frame(frame).0)
+        .flat_map(|frame| encoder.frame(frame).unwrap().0)
         .collect();
     assert_eq!(block(&ID, 2, 1, &reencoded), EXAMPLE_END);
 

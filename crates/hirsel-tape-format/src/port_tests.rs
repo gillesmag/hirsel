@@ -38,7 +38,7 @@ fn cancelled_port_next_leaves_the_following_call_on_its_own_wait() {
     let mut encoder = Encoder::default();
     let mut encoded = Vec::new();
     for frame in &frames {
-        let (bytes, data) = encoder.frame(frame);
+        let (bytes, data) = encoder.frame(frame).unwrap();
         assert!(data.is_empty());
         encoded.extend_from_slice(&bytes);
     }

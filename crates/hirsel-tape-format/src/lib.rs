@@ -465,6 +465,15 @@ impl Out {
             put_payload(out, &self.payload, rest);
         }
     }
+    /// Refuses an outcome whose encoding would drop its payload: one that
+    /// `op` does not record.
+    fn keeps_payload(&self, op: u8) -> Result<(), Corrupt> {
+        if self.payload.is_empty() || op == op::PORT_NEXT || carries_payload(op) {
+            Ok(())
+        } else {
+            Err(Corrupt)
+        }
+    }
     /// The per-op rules for an outcome's status, value and written count,
     /// which decode applies to every stored outcome.
     pub fn check(&self, op: u8) -> Result<(), Corrupt> {

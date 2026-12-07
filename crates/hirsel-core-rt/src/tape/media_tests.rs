@@ -24,7 +24,7 @@ fn media_origin_operand_wire() {
             args: Args::Literal(args).buffered([0, 0]),
             out: Out::default(),
         };
-        let (bytes, _) = Encoder::default().frame(&frame);
+        let (bytes, _) = Encoder::default().frame(&frame).unwrap();
         Decoder::default().block(&bytes, false)
     };
     for (operand, tag) in [

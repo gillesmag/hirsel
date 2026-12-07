@@ -588,7 +588,7 @@ fn the_encoder_writes_the_format_12_model_tape_byte_for_byte() {
         e.new_block();
         frames
             .iter()
-            .flat_map(|f| e.frame(f).0)
+            .flat_map(|f| e.frame(f).unwrap().0)
             .collect::<Vec<u8>>()
     };
     let b1 = payload(
@@ -818,45 +818,40 @@ fn replay_reads_and_allocates_by_block() {
 
     let input = vec![0x5a; CLOSE_AT];
     let mut encoder = Encoder::default();
-    let mut start = encoder
-        .frame(&Frame::Grant {
+    let start = encoded(&[
+        Frame::Grant {
             gap: 0,
             body: GrantBody::Dir { read_only: false },
-        })
-        .0;
-    start.extend(
-        encoder
-            .frame(&Frame::Op {
-                task: 0,
-                op: OPEN,
-                object: 1,
-                args: Args::of(b"\0data"),
-                out: Out {
-                    value: 2,
-                    ..Out::default()
-                },
-            })
-            .0,
-    );
-    encoder.new_block();
-    let (read, data) = encoder.frame(&Frame::Op {
-        task: 0,
-        op: READ,
-        object: 2,
-        args: Args::of(&[]).buffered([input.len() as u64, 0]),
-        out: Out {
-            value: input.len() as u64,
-            payload: input.clone(),
-            ..Out::default()
         },
-    });
-    assert!(data.is_empty());
-    let end = encoder
-        .frame(&Frame::End {
-            gap: 2,
-            ending: ending(),
+        Frame::Op {
+            task: 0,
+            op: OPEN,
+            object: 1,
+            args: Args::of(b"\0data"),
+            out: Out {
+                value: 2,
+                ..Out::default()
+            },
+        },
+    ]);
+    let (read, data) = encoder
+        .frame(&Frame::Op {
+            task: 0,
+            op: READ,
+            object: 2,
+            args: Args::of(&[]).buffered([input.len() as u64, 0]),
+            out: Out {
+                value: input.len() as u64,
+                payload: input.clone(),
+                ..Out::default()
+            },
         })
-        .0;
+        .unwrap();
+    assert!(data.is_empty());
+    let end = encoded(&[Frame::End {
+        gap: 2,
+        ending: ending(),
+    }]);
     let header_end = boundaries(HAND)[1];
     let h = header(REVISION);
     let mut samples = [(0, 0, 0); 2];
@@ -1124,8 +1119,7 @@ fn swapped_frames_diverge() {
     let mut frames = d.block(p, flags & END != 0).unwrap();
     // Frames 4 and 5 are the run's first wall read and first mono read.
     frames.swap(4, 5);
-    let mut e = Encoder::default();
-    let payload: Vec<u8> = frames.iter().flat_map(|f| e.frame(f).0).collect();
+    let payload = encoded(&frames);
     let m = [
         &t[..at[1]],
         &block(&h.tape_id, flags, 1, &payload),
@@ -1212,8 +1206,7 @@ fn launcher_reports_the_first_tampered_argument() {
     };
     assert_eq!(bytes, b"hello");
     bytes[4] = b'X';
-    let mut encoder = Encoder::default();
-    let payload: Vec<u8> = frames.iter().flat_map(|f| encoder.frame(f).0).collect();
+    let payload = encoded(&frames);
     let changed = [
         &tape[..at[1]],
         &block(&header(REVISION).tape_id, flags, 1, &payload),
@@ -1754,7 +1747,7 @@ fn unix_tape_rejects_impossible_packet_before_appending() {
             ..Out::default()
         },
     };
-    let bytes = Encoder::default().frame(&stale_listen_error).0;
+    let bytes = Encoder::default().frame(&stale_listen_error).unwrap().0;
     assert!(Decoder::default().block(&bytes, false).is_err());
 
     let h = header(REVISION);
@@ -1799,8 +1792,7 @@ fn unix_tape_rejects_impossible_packet_before_appending() {
                 ending: ending(),
             },
         ];
-        let mut encoder = Encoder::default();
-        let data: Vec<_> = frames.iter().flat_map(|f| encoder.frame(f).0).collect();
+        let data = encoded(&frames);
         let tape_bytes = [
             block(&h.tape_id, 0, 0, &h.encode(REVISION).unwrap()),
             block(&h.tape_id, END, 1, &data),

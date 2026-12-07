@@ -19,12 +19,14 @@ fn take_position_wins_before_receiver_and_later_corruption() {
     ] {
         let header = header(REVISION);
         let mut stream = block(&header.tape_id, 0, 0, &header.encode(REVISION).unwrap());
-        let (mut payload, continuation) = Encoder::default().frame(&Frame::Take {
-            gap: 0,
-            point: TakePoint::Operation,
-            count: 0,
-            body,
-        });
+        let (mut payload, continuation) = Encoder::default()
+            .frame(&Frame::Take {
+                gap: 0,
+                point: TakePoint::Operation,
+                count: 0,
+                body,
+            })
+            .unwrap();
         assert!(continuation.is_empty());
         // The checked bytes of the second frame select an undefined query.
         payload.extend([0x18, 0, 0, 0, 0xff]);

@@ -66,7 +66,14 @@ impl Recorder {
             };
             self.room(left);
             let mut rest = Vec::new();
-            self.encoder.frame_into(f, &mut self.buffer, &mut rest);
+            if self
+                .encoder
+                .frame_into(f, &mut self.buffer, &mut rest)
+                .is_err()
+            {
+                self.cut("a frame whose bytes would not read back as it");
+                return Ok(());
+            }
             for data in rest {
                 left = left.saturating_sub(PAYLOAD_CHUNK);
                 self.frames += 1;

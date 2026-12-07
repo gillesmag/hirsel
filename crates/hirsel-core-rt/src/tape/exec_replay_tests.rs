@@ -112,7 +112,10 @@ fn exec_close_rows_match_by_part_and_impossible_spawn_issues_no_handles() {
         };
         let h = header(REVISION);
         let mut encoder = Encoder::default();
-        let data: Vec<_> = frames.iter().flat_map(|f| encoder.frame(f).0).collect();
+        let data: Vec<_> = frames
+            .iter()
+            .flat_map(|f| encoder.frame(f).unwrap().0)
+            .collect();
         let tape_bytes = [
             block(&h.tape_id, 0, 0, &h.encode(REVISION).unwrap()),
             block(&h.tape_id, END, 1, &data),

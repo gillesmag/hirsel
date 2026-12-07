@@ -353,10 +353,12 @@ mod tests {
         let encoded = header.encode(revision).unwrap();
         let mut bytes = format::block(&tape_id, 0, 0, &encoded);
         let mut enc = format::Encoder::default();
-        let (frame, _) = enc.frame(&Frame::End {
-            gap: 0,
-            ending: format::Ending::returned(&[]),
-        });
+        let (frame, _) = enc
+            .frame(&Frame::End {
+                gap: 0,
+                ending: format::Ending::returned(&[]),
+            })
+            .unwrap();
         bytes.extend(format::block(&tape_id, format::END, 1, &frame));
         bytes
     }
