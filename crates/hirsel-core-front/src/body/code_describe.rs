@@ -5,9 +5,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         &mut self,
         address: AddressId,
         mode: ReadMode,
+        ty: Ty,
         n: NodeId,
     ) -> ValueId {
-        let result = self.value(Ty::Ptr);
+        let result = self.value(ty);
         self.inst(
             Inst::Read {
                 result,
@@ -177,7 +178,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return self.gap_ty(argument, "StaticFn identity source is not built");
         };
         let function = if revision_only {
-            raw
+            let Some(stub) = self.revision_stub(raw, carried, n, depends_on_enclosing) else {
+                return (result, None);
+            };
+            stub
         } else if let Some(adapter) =
             self.item_descriptor_adapter(raw, item, &args, ty, n, depends_on_enclosing)
         {
@@ -186,7 +190,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return (result, None);
         };
         let (identity, length) = if depends_on_enclosing {
-            if !revision_only && let Some(template) = self.nested.get_mut(&function) {
+            if let Some(template) = self.nested.get_mut(&function) {
                 template.descriptor_adapter = Some(raw);
             }
             self.descriptor_recipes.functions.insert(function, recipe);
@@ -196,13 +200,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 None,
             )
         } else {
-            if !revision_only {
-                self.nested.remove(&function);
-            }
+            self.nested.remove(&function);
             let bytes = recipe.render(&[]).expect("closed descriptor recipe");
             (self.e.static_bytes(&bytes), Some(bytes.len() as u64))
         };
-        let descriptor = self.value(Ty::Ptr);
+        let func_sig = self.e.module.functions[function.index()].signature;
+        let desc_ty = self.e.desc_ptr(func_sig);
+        let descriptor = self.value(desc_ty);
         self.inst(
             Inst::DescriptorRef {
                 result: descriptor,
@@ -212,12 +216,100 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             },
             n,
         );
-        let word = self.reinterpret(descriptor, Ty::Ptr, Ty::Scalar(Scalar::U64), n);
-        if let Some(word) = word {
-            self.static_fns.insert(word, (function, identity, length));
+        self.static_fns
+            .insert(descriptor, (function, identity, length));
+        self.temp(result, Some(descriptor));
+        (result, Some(descriptor))
+    }
+
+    /// A 1-block revision stub of `indirect_signature(carried)` referencing `raw`
+    /// so `storage_to_descriptor` preserves revision reach while matching `Descriptor(g)`.
+    fn revision_stub(
+        &mut self,
+        raw: FuncId,
+        carried: TyId,
+        n: NodeId,
+        depends_on_enclosing: bool,
+    ) -> Option<FuncId> {
+        let TyKind::Fn(params, result, _, _) = self.t.kind(carried).clone() else {
+            return None;
+        };
+        let signature = match self.indirect_signature(&params, result, &mut vec![]) {
+            Ok(sig) => sig,
+            Err(what) => {
+                self.gap(n, what);
+                return None;
+            }
+        };
+        let mut key =
+            self.e.module.instances[self.e.module.functions[raw.index()].instance.index()].clone();
+        if depends_on_enclosing {
+            let enclosing = self.func.expect("a live body has a function row");
+            key.definition
+                .item_mut()
+                .name
+                .push_str(&format!("$revision-template[{}]", enclosing.0));
+        } else {
+            key.definition.item_mut().name.push_str("$revision");
         }
-        self.temp(result, word);
-        (result, word)
+        if let Some(existing) = self.e.find_func(&key) {
+            return Some(existing);
+        }
+        let mut child = Cx::new(self.p, self.definition, self.e);
+        let mut fd = self.fd.as_ref().clone();
+        fd.params.clear();
+        if !depends_on_enclosing {
+            fd.generics.clear();
+            fd.has_region_parameters = false;
+        }
+        fd.result = result;
+        fd.drop_of = None;
+        fd.clone_of = None;
+        fd.body = None;
+        fd.path = key.definition.clone();
+        child.fd = std::borrow::Cow::Owned(fd);
+        child.entry = false;
+        child.generated = true;
+        std::mem::swap(&mut child.t, &mut self.t);
+        let sig = child.e.module.signatures[signature.index()].clone();
+        let row = child.e.add_function(key, sig.clone());
+        child.e.install_source_signature(row, signature);
+        child.func = Some(row);
+        let mut entry_tys = Vec::with_capacity(sig.params.len() + 1);
+        if let Some(dest) = sig.dest {
+            entry_tys.push(child.e.decl_ptr(dest));
+        }
+        for p in &sig.params {
+            match *p {
+                Param::Value(t) => entry_tys.push(t),
+                Param::Address { place, .. } => entry_tys.push(child.e.place_ptr(place)),
+            }
+        }
+        let block = child.new_block(&entry_tys);
+        child.start(block);
+        let raw_sig = child.e.module.functions[raw.index()].signature;
+        let raw_ty = child.e.fn_ptr(raw_sig);
+        let reach = child.value(raw_ty);
+        child.inst(
+            Inst::FunctionRef {
+                result: reach,
+                function: raw,
+            },
+            n,
+        );
+        child.end(Terminator::Unreachable, Some(n));
+        std::mem::swap(&mut child.t, &mut self.t);
+        let out = child.finish();
+        if let Some(template) = out.template {
+            self.nested.insert(row, template);
+        }
+        self.out.merge_refusals(out.refusals, out.resource_refusal);
+        self.out.gaps.extend(out.gaps);
+        if out.function.is_none() {
+            self.halt();
+            return None;
+        }
+        Some(row)
     }
 
     /// Item `f` at `types` as a plain `fn` value of type `ty`, calling row
@@ -272,7 +364,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .type_row(self.p, &mut self.t, wrapped)
             .zip(self.e.type_row(self.p, &mut self.t, r))
             .map(|(x, r)| hirsel_core_ir::SpawnTypes { x, r });
-        let result = self.value(Ty::Ptr);
+        let func_sig = self.e.module.functions[function.index()].signature;
+        let desc_ty = self.e.desc_ptr(func_sig);
+        let result = self.value(desc_ty);
         self.inst(
             Inst::DescriptorRef {
                 result,
@@ -294,16 +388,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         crate::identity::instance_identity(&self.p.decls, &self.t, &self.p.fns[item], key, args)
     }
 
-    /// The descriptor of `value`, a StaticFn, and its identity length: a
-    /// StaticFn this body described has both here; any other has them in its
-    /// word.
-    pub(super) fn code_descriptor(
-        &mut self,
-        value: ValueId,
-        n: NodeId,
-    ) -> Option<(ValueId, ValueId)> {
-        if let Some(&(function, identity, length)) = self.static_fns.get(&value) {
-            let descriptor = self.value(Ty::Ptr);
+    /// The descriptor pointer of `value`, a `StaticFn[F]`.
+    pub(super) fn code_descriptor(&mut self, value: ValueId, n: NodeId) -> Option<ValueId> {
+        if let Some(&(function, identity, _)) = self.static_fns.get(&value) {
+            let func_sig = self.e.module.functions[function.index()].signature;
+            let desc_ty = self.e.desc_ptr(func_sig);
+            let descriptor = self.value(desc_ty);
             self.inst(
                 Inst::DescriptorRef {
                     result: descriptor,
@@ -313,41 +403,15 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 },
                 n,
             );
-            let length = match length {
-                Some(length) => self.konst(Ty::Scalar(Scalar::U64), length, n)?,
-                None => self.descriptor_word(descriptor, 8, Ty::Scalar(Scalar::U64), n)?,
-            };
-            return Some((descriptor, length));
+            return Some(descriptor);
         }
-        let Some(descriptor) = self.static_fn_pointer(value, n) else {
+        let val_ty = self.b.values[value.index()];
+        if matches!(self.e.pointee_of(val_ty), Some(Pointee::Descriptor(_))) {
+            Some(value)
+        } else {
             self.gap(n, "StaticFn identity carriage is not built");
-            return None;
-        };
-        let length = self.descriptor_word(descriptor, 8, Ty::Scalar(Scalar::U64), n)?;
-        Some((descriptor, length))
-    }
-
-    pub(super) fn reinterpret(
-        &mut self,
-        value: ValueId,
-        from: Ty,
-        to: Ty,
-        n: NodeId,
-    ) -> Option<ValueId> {
-        if self.b.values.get(value.index()) != Some(&from) {
-            return None;
+            None
         }
-        let slot = self.new_slot(PlaceTy::Value(from), n);
-        self.inst(
-            Inst::Store {
-                address: slot,
-                value,
-            },
-            n,
-        );
-        let pointer = self.pointer(slot, n);
-        let at = self.address(AddressBase::Value(pointer), &[], PlaceTy::Value(to), n);
-        Some(self.read_bits(at, to, n))
     }
 }
 

@@ -534,6 +534,7 @@ impl<'a> Source<'a> {
                             self.0.push(TypeId(field.0));
                         }
                         fn sig(&mut self, _: hirsel_core_layout::SigRef) {}
+                        fn pointee(&mut self, _: hirsel_core_layout::PtRef) {}
                     }
                     row.for_each_ref(&mut Push(&mut scratch.pending));
                     row.finalizer

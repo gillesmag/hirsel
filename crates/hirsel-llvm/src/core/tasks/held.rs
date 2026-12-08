@@ -4,7 +4,7 @@ use super::super::*;
 use hirsel_core_ids::native_import::{self, *};
 use hirsel_core_layout::Scalar;
 
-const P: Ty = Ty::Ptr;
+const P: Ty = RAW_PTR;
 const U: Ty = Ty::Scalar(Scalar::U64);
 const B: Ty = Ty::Scalar(Scalar::Bool);
 
@@ -69,11 +69,12 @@ impl FunctionEmitter<'_> {
                 if self.module.pack_module {
                     self.native_call(
                         hirsel_core_static_frozen,
-                        &[P, P],
+                        &[P, U],
                         &[p(&args[0]), u(&args[2])],
                     )
                 } else {
-                    vec![args[0].clone(), args[1].clone()]
+                    let token = self.cast(Cast::PtrToInt, &Type::Ptr, &args[1], &Type::I64);
+                    vec![args[0].clone(), token]
                 }
             }
             RtOp::ByteCapacity { carrier }

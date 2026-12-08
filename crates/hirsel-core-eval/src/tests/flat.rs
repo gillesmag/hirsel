@@ -99,7 +99,7 @@ inst n0 = app@1/main/result [] []
 fn f0 = n0 g0 {{
   addr a0 = v0 : t0
   addr a1 = a0 field 0 : {width}
-b0(v0: ptr, v1: {width}):
+b0(v0: ptr(place t0), v1: {width}):
   address a0
   address a1
   store a1, v1

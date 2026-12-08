@@ -80,7 +80,8 @@ impl Cx<'_, '_, '_> {
         if !self.live() {
             return None;
         }
-        let blob = self.read_sequence_word(header, 0, Ty::Ptr, n);
+        let blob_ty = self.e.byte_storage_ptr();
+        let blob = self.read_sequence_word(header, 0, blob_ty, n);
         let at = self.read_sequence_word(header, 8, Ty::Scalar(Scalar::U64), n);
         let w = self.read_sequence_word(blob, 8, Ty::Scalar(Scalar::U64), n);
         Some((blob, at, w))
@@ -639,7 +640,10 @@ impl Cx<'_, '_, '_> {
                 self.address(AddressBase::Address(at), &[Step::Field(i as u32)], place, n)
             };
             match self.rep_at(ft, n)? {
-                r @ Rep::Scalar(_) => Some(self.read_bits(address, r.ty()?, n)),
+                r @ Rep::Scalar(_) => {
+                    let ty = r.ty(self.e)?;
+                    Some(self.read_bits(address, ty, n))
+                }
                 Rep::Place(_) if ty != ft || stepped => Some(self.pointer(address, n)),
                 Rep::Place(id) => {
                     let p = self.pointer(address, n);

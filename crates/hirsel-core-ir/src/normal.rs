@@ -25,20 +25,24 @@ pub fn encode_identity(identity: &Identity) -> Vec<u8> {
     out.bytes
 }
 
-// Closure identities hash rows followed by their referenced signatures.
-pub(crate) fn closure_hash(rows: &[ClosureRow], signatures: &[Signature]) -> ContentHash {
+// Closure identities hash rows followed by their referenced signatures and pointees.
+pub(crate) fn closure_hash(
+    rows: &[ClosureRow],
+    signatures: &[Signature],
+    pointees: &[Pointee],
+) -> ContentHash {
     let empty = Module::default();
     let mut order = ModuleOrder::new(&empty);
     let mut out = Write::module(&mut order);
-    wire::encode_closure(rows, signatures, &mut out);
+    wire::encode_closure(rows, signatures, pointees, &mut out);
     ContentHash::of_parts(crate::static_data::SCALAR_CLOSURE_DOMAIN, [&out.bytes[..]])
 }
 
-pub const VERSION: u16 = 7;
-pub const BODY_HASH_DOMAIN: &str = "hirsel.code-body.v7";
+pub const VERSION: u16 = 8;
+pub const BODY_HASH_DOMAIN: &str = "hirsel.code-body.v8";
 pub const ANNEX_HASH_DOMAIN: &str = "hirsel.code-annex.v9";
 const ANNEX_MAGIC: &[u8] = b"HIRANNEX\0\x09\x00";
-const SIGNATURE_DOMAIN: &str = "hirsel.code-signature.v2";
+const SIGNATURE_DOMAIN: &str = "hirsel.code-signature.v3";
 
 mod plan;
 pub use plan::{FastReach, RetainedReach};
@@ -204,6 +208,7 @@ impl Numbers {
 enum GlobalRow {
     Type,
     Signature,
+    Pointee,
     Static,
     Instance,
 }
@@ -221,6 +226,7 @@ struct ModuleOrder<'m> {
     meter: Option<&'m PlanMeter<'m>>,
     types: Numbers,
     signatures: Numbers,
+    pointees: Numbers,
     statics: Numbers,
     instances: Numbers,
     functions: Numbers,
@@ -258,6 +264,7 @@ impl<'m> ModuleOrder<'m> {
             meter,
             types: Numbers::default(),
             signatures: Numbers::default(),
+            pointees: Numbers::default(),
             statics: Numbers::default(),
             instances: Numbers::default(),
             functions: Numbers::default(),
@@ -279,6 +286,7 @@ impl<'m> ModuleOrder<'m> {
         match row {
             GlobalRow::Type => &mut self.types,
             GlobalRow::Signature => &mut self.signatures,
+            GlobalRow::Pointee => &mut self.pointees,
             GlobalRow::Static => &mut self.statics,
             GlobalRow::Instance => &mut self.instances,
         }
@@ -339,17 +347,30 @@ impl<'m> ModuleOrder<'m> {
                 fn sig(&mut self, sig: SigRef) {
                     let s = &self.module.signatures[sig.index()];
                     for param in &s.params {
-                        if let Param::Address {
-                            place: PlaceTy::Declared(ty),
-                            ..
-                        } = *param
-                        {
-                            self.ty(TypeRef(ty.0));
+                        match *param {
+                            Param::Value(Ty::Ptr(pt)) => self.pointee(pt),
+                            Param::Address {
+                                place: PlaceTy::Declared(ty),
+                                ..
+                            } => self.ty(TypeRef(ty.0)),
+                            Param::Address {
+                                place: PlaceTy::Value(Ty::Ptr(pt)),
+                                ..
+                            } => self.pointee(pt),
+                            _ => {}
+                        }
+                    }
+                    for &res in &s.results {
+                        if let Ty::Ptr(pt) = res {
+                            self.pointee(pt);
                         }
                     }
                     if let Some(dest) = s.dest {
                         self.ty(TypeRef(dest.0));
                     }
+                }
+                fn pointee(&mut self, pt: PtRef) {
+                    self.module.pointees[pt.index()].for_each_ref(self);
                 }
             }
             original.for_each_ref(&mut Visit {
@@ -522,6 +543,7 @@ fn write_global_row(out: &mut Write<'_, '_, '_>, kind: GlobalRow, row: usize) {
     match kind {
         GlobalRow::Type => module.types[row].write(out),
         GlobalRow::Signature => module.signatures[row].write(out),
+        GlobalRow::Pointee => module.pointees[row].write(out),
         GlobalRow::Static => out.static_data(&module.statics[row]),
         GlobalRow::Instance => module.instances[row].write(out),
     }
@@ -536,6 +558,7 @@ fn write_body_into<'m>(
     for kind in [
         GlobalRow::Type,
         GlobalRow::Signature,
+        GlobalRow::Pointee,
         GlobalRow::Static,
         GlobalRow::Instance,
     ] {
@@ -799,18 +822,51 @@ impl DecodedBody {
             budget.check()?;
             return Ok(hash);
         }
-        let signature = &self.module.signatures[id];
-        let types = signature
-            .params
-            .iter()
-            .filter_map(|param| match param {
-                Param::Address {
-                    place: PlaceTy::Declared(ty),
-                    ..
-                } => Some(*ty),
-                _ => None,
-            })
-            .chain(signature.dest);
+        let mut types = Vec::new();
+        {
+            struct SigTypes<'a> {
+                module: &'a Module,
+                types: &'a mut Vec<TypeId>,
+            }
+            impl RefVisit for SigTypes<'_> {
+                fn ty(&mut self, ty: TypeRef) {
+                    self.types.push(TypeId(ty.0));
+                }
+                fn sig(&mut self, sig: SigRef) {
+                    let s = &self.module.signatures[sig.index()];
+                    for param in &s.params {
+                        match *param {
+                            Param::Value(Ty::Ptr(pt)) => self.pointee(pt),
+                            Param::Address {
+                                place: PlaceTy::Declared(ty),
+                                ..
+                            } => self.ty(TypeRef(ty.0)),
+                            Param::Address {
+                                place: PlaceTy::Value(Ty::Ptr(pt)),
+                                ..
+                            } => self.pointee(pt),
+                            _ => {}
+                        }
+                    }
+                    for &res in &s.results {
+                        if let Ty::Ptr(pt) = res {
+                            self.pointee(pt);
+                        }
+                    }
+                    if let Some(dest) = s.dest {
+                        self.ty(TypeRef(dest.0));
+                    }
+                }
+                fn pointee(&mut self, pt: PtRef) {
+                    self.module.pointees[pt.index()].for_each_ref(self);
+                }
+            }
+            let mut visit = SigTypes {
+                module: &self.module,
+                types: &mut types,
+            };
+            visit.sig(SigRef(id as u32));
+        }
         for ty in types {
             cached_closure_hash(
                 &self.module,
@@ -820,10 +876,10 @@ impl DecodedBody {
                 budget,
             )?;
         }
+        let signature = &self.module.signatures[id];
         let meter = PlanMeter::new(budget);
         let bytes = {
-            let empty = Module::default();
-            let mut order = ModuleOrder::metered(&empty, Some(&meter));
+            let mut order = ModuleOrder::metered(&self.module, Some(&meter));
             let mut out = Write::module(&mut order);
             out.abi = true;
             out.abi_closures = Some(&self.abi_closures);
@@ -885,6 +941,7 @@ fn decode_impl<'b>(
             && plan.functions.is_canonical(module.functions.len())
             && plan.types.is_canonical(module.types.len())
             && plan.signatures.is_canonical(module.signatures.len())
+            && plan.pointees.is_canonical(module.pointees.len())
             && plan.instances.is_canonical(module.instances.len())
             && plan.statics.is_canonical(module.statics.len());
         (

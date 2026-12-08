@@ -228,7 +228,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if !matches!(ty, PlaceTy::Declared(_)) {
             return address;
         }
-        let result = self.value(Ty::Ptr);
+        let ptr_ty = self.e.place_ptr(ty);
+        let result = self.value(ptr_ty);
         self.entry_setup.push(Inst::Pointer { result, address });
         self.note_pointer(result, address);
         self.entry_address(AddressBase::Value(result), &[], ty)

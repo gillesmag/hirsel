@@ -153,24 +153,26 @@ fn scalar_leaves<'a>(
 ) -> Option<ScalarRecord> {
     let mut record = ScalarRecord {
         size,
-        fields: [(0, Ty::Ptr); 2],
+        fields: [(0, Ty::Ptr(hirsel_core_layout::PtRef(0))); 2],
         len: 0,
     };
     let mut pending: Vec<(u64, &FieldTy)> = fields.rev().collect();
     while let Some((at, field)) = pending.pop() {
         let ty = match field {
             FieldTy::Scalar(s) => Ty::Scalar(*s),
+            FieldTy::Ptr(pt) => Ty::Ptr(*pt),
             FieldTy::Box(_)
             | FieldTy::Rc(_)
             | FieldTy::Arc(_)
             | FieldTy::Shared(_)
-            | FieldTy::Fn(_) => Ty::Ptr,
+            | FieldTy::Fn(_)
+            | FieldTy::Descriptor(_) => Ty::Ptr(hirsel_core_layout::PtRef(0)),
             FieldTy::Handle(Handle::Sender | Handle::Receiver) => return None,
-            FieldTy::Handle(_) | FieldTy::Code(_) => Ty::Scalar(Scalar::U64),
+            FieldTy::Handle(_) | FieldTy::Code(_) | FieldTy::CodeSlot(_) => Ty::Scalar(Scalar::U64),
             FieldTy::Inline(id) => {
                 let nested = &shapes[id.index()];
                 if nested.repr == Repr::Resource {
-                    Ty::Ptr
+                    Ty::Ptr(hirsel_core_layout::PtRef(0))
                 } else {
                     let (Body::Record(fields), Layout::Fixed(layout)) =
                         (&nested.body, &recipes[id.index()].layout)

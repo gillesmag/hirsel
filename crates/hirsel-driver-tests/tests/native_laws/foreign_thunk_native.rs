@@ -147,7 +147,7 @@ sig g0 = (u64) -> () dest t0
 sig g1 = (u64, i8, f32) -> (u64)
 sig g2 = (u64) -> () dest t2
 sig g3 = (u64, u64) -> ()
-sig g4 = (ptr) -> ()
+sig g4 = (ptr(node t3)) -> ()
 sig g5 = (u64) -> (u64)
 inst n0 = ffi_laws@1/laws/main [] []
 inst n1 = ffi_laws@1/native/measure [] []
@@ -159,10 +159,10 @@ fn f0 = n0 g0 {
  slot s0 = t3
  addr a0 = v0 : t0
  addr a1 = s0 : t3
- addr a2 = s0 : ptr
+ addr a2 = s0 : ptr(node t3)
  addr a3 = v9 : t3
  addr a4 = a3 field 0 : t2
-b0(v0: ptr, v1: u64):
+b0(v0: ptr(place t0), v1: u64):
  address a0
  v2: i8 = const -3
  v3: f32 = const 0x3fa00000
@@ -173,8 +173,8 @@ b0(v0: ptr, v1: u64):
 b1:
  v7: u64 = const 16
  v8: u64 = const 48
- v9: ptr, v10: u64 = alloc resource t3 grant 0 v7 align 8 charge v8
- v11: ptr = const 0x0
+ v9: ptr(node t3), v10: u64 = alloc resource t3 grant 0 v7 align 8 charge v8
+ v11: ptr(node t3) = const 0x0
  v12: bool = ne v9, v11
  branch v12, b2, b3
 b2:
@@ -202,7 +202,7 @@ fn f1 = n1 g1 extern
 fn f2 = n2 g2 extern
 fn f3 = n3 g3 extern
 fn f4 = n4 g4 {
-b0(v0: ptr):
+b0(v0: ptr(node t3)):
  return
 }
 fn f5 = n5 g5 extern

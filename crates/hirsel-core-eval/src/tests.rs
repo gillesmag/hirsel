@@ -190,8 +190,9 @@ fn evaluator_identity_stable() {
 #[test]
 fn staged_compiler_socket_operations_refuse_in_the_evaluator() {
     let source = r#"core v1
+type t0 = own "Bytes" { data: seq u8 }
 sig g0 = (u64) -> (u64, u8, u32, u64)
-sig g1 = (u64, u64, ptr, ptr) -> (u64, u8, u32, u64)
+sig g1 = (u64, u64, ptr(place t0), ptr(place t0)) -> (u64, u8, u32, u64)
 inst n0 = app@1/main/pair [] []
 inst n1 = app@1/main/check [] []
 fn f0 = n0 g0 {
@@ -202,7 +203,7 @@ b1:
  propagate
 }
 fn f1 = n1 g1 {
-b0(v0: u64,v1: u64,v2: ptr,v3: ptr):
+b0(v0: u64,v1: u64,v2: ptr(place t0),v3: ptr(place t0)):
  v4: u64, v5: u8, v6: u32, v7: u64 = call rt.compiler_check_library_input g1 (v0,v1,v2,v3) fail b1
  return v4,v5,v6,v7
 b1:
@@ -227,7 +228,7 @@ b1:
 fn host_return_place_and_instruction_allowance() {
     let module = load(
         "host destination",
-        "core v1\ntype t0 = own \"Out\" { word: u64 }\nsig g0 = () -> () dest t0\ninst n0 = app@1/main/result [] []\nfn f0 = n0 g0 {\n addr a0 = v0 : t0\n addr a1 = a0 field 0 : u64\nb0(v0: ptr):\n address a0\n address a1\n v1: u64 = const 73\n store a1, v1\n return\n}\n",
+        "core v1\ntype t0 = own \"Out\" { word: u64 }\nsig g0 = () -> () dest t0\ninst n0 = app@1/main/result [] []\nfn f0 = n0 g0 {\n addr a0 = v0 : t0\n addr a1 = a0 field 0 : u64\nb0(v0: ptr(place t0)):\n address a0\n address a1\n v1: u64 = const 73\n store a1, v1\n return\n}\n",
     );
     wf::module(&module).unwrap();
     let mut destination = [0; 8];
@@ -534,7 +535,7 @@ fn failure_sites_follow_the_contract() {
 
 #[test]
 fn allocation_overflow_refuses_at_maximum_limit() {
-    let source = "core v1\nsig g0 = (bool, u64) -> (bool, u64)\ninst n0 = p@1/m/alloc [] []\nfn f0 = n0 g0 {\nb0(v0: bool, v1: u64):\n  v2: u64 = const 8\n  v3: ptr, v4: u64 = alloc for seq u8 capacity v2 align 8 charge v1 overflow v0\n  v5: ptr = const 0x0\n  v6: bool = ne v3, v5\n  branch v6, b1, b2\nb1:\n  free v3 charge v1\n  jump b2\nb2:\n  return v6, v4\n}\n";
+    let source = "core v1\nsig g0 = (bool, u64) -> (bool, u64)\ninst n0 = p@1/m/alloc [] []\nfn f0 = n0 g0 {\nb0(v0: bool, v1: u64):\n  v2: u64 = const 8\n  v3: ptr(storage seq u8), v4: u64 = alloc for seq u8 capacity v2 align 8 charge v1 overflow v0\n  v5: ptr(storage seq u8) = const 0x0\n  v6: bool = ne v3, v5\n  branch v6, b1, b2\nb1:\n  free v3 charge v1\n  jump b2\nb2:\n  return v6, v4\n}\n";
     let module = parse(source).unwrap();
     wf::module(&module).unwrap();
     assert_eq!(parse(&print(&module)).unwrap(), module);
@@ -554,7 +555,7 @@ fn allocation_overflow_refuses_at_maximum_limit() {
 /// Each case is a one-line change to a correct body, with the stop it must cause.
 #[test]
 fn slot_marks_stop_kernel_mistakes() {
-    let head = "core v1\nsig g0 = () -> ()\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {\n  addr a0 = v1 : u64\nb0:\n  v0: u64 = const 8\n  v3: u64 = const 1\n  v1: ptr, v2: u64 = alloc for seq u64 capacity v3 align 8 charge v0\n  address a0\n";
+    let head = "core v1\nsig g0 = () -> ()\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {\n  addr a0 = v1 : u64\nb0:\n  v0: u64 = const 8\n  v3: u64 = const 1\n  v1: ptr(storage seq u64), v2: u64 = alloc for seq u64 capacity v3 align 8 charge v0\n  address a0\n";
     let run = |body: &str| {
         let m = parse(&format!("{head}{body}  free v1 charge v0\n  return\n}}\n")).unwrap();
         wf::module(&m).unwrap();
@@ -619,7 +620,7 @@ fn slot_marks_stop_kernel_mistakes() {
     // Bug: zero-size slots share one address, so shadowing them by address calls
     // a put into slot 1 a put over slot 0. They have no storage and no shadow.
     let unit = parse(
-        "core v1\ntype t0 = own \"Unit\" { }\nsig g0 = () -> ()\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {\n  addr a0 = v1 index v3 : t0\n  addr a1 = v1 index v4 : t0\nb0:\n  v0: u64 = const 8\n  v1: ptr, v2: u64 = alloc for seq t0 capacity v0 align 8 charge v0\n  v3: u64 = const 0\n  v4: u64 = const 1\n  address a0\n  address a1\n  mark a0, v4, live : t0\n  mark a1, v4, live : t0\n  mark a0, v4, empty : t0\n  mark a1, v4, empty : t0\n  free v1 charge v0\n  return\n}\n",
+        "core v1\ntype t0 = own \"Unit\" { }\nsig g0 = () -> ()\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {\n  addr a0 = v1 index v3 : t0\n  addr a1 = v1 index v4 : t0\nb0:\n  v0: u64 = const 8\n  v1: ptr(storage seq t0), v2: u64 = alloc for seq t0 capacity v0 align 8 charge v0\n  v3: u64 = const 0\n  v4: u64 = const 1\n  address a0\n  address a1\n  mark a0, v4, live : t0\n  mark a1, v4, live : t0\n  mark a0, v4, empty : t0\n  mark a1, v4, empty : t0\n  free v1 charge v0\n  return\n}\n",
     )
     .unwrap();
     wf::module(&unit).unwrap();
@@ -635,10 +636,10 @@ fn a_grow_moves_its_carrier_or_stops() {
     // before it and `{post}` after it succeeds.
     let module = |pre: &str, grow: &str, post: &str| {
         format!(
-            "core v1\ntype t0 = own \"List\" {{ items: seq u64 }}\nsig g0 = () -> (u64, u64)\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {{\n  slot s0 = t0\n  addr a0 = s0 field 0 byte v1 : ptr\n  addr a1 = s0 field 0 byte v2 : u64\n  addr a2 = s0 field 0 byte v3 : u64\n  addr a3 = s0 : t0\n  addr a4 = v4 : u64\n  addr a5 = v15 : u64\nb0:\n  live s0\n  v0: u64 = const 0\n  v1: u64 = const 0\n  v2: u64 = const 8\n  v3: u64 = const 16\n  address a0\n  address a1\n  address a2\n  v6: u64 = const 1\n  v7: u64 = const 2\n  v4: ptr, v5: u64 = alloc for seq u64 capacity v7 align 8 charge v3\n  address a4\n  v8: u64 = const 42\n  store a4, v8\n  store a0, v4\n  store a1, v6\n  store a2, v7\n  v9: u64 = const 32\n  v10: u64 = const 0\n  v11: u64 = const 0\n  v12: u64 = const 4\n  v13: u64 = const 8\n  v14: u64 = const 16\n{pre}  address a3\n  {grow}\n  v17: ptr = const 0x0\n  v18: bool = ne v15, v17\n  branch v18, b1, b2\nb1:\n  address a5\n{post}  v19: u64 = read a5\n  drop a3 t0\n  dead s0\n  return v19, v16\nb2:\n  v20: u64 = read a4\n  drop a3 t0\n  dead s0\n  return v20, v16\n}}\n"
+            "core v1\ntype t0 = own \"List\" {{ items: seq u64 }}\nsig g0 = () -> (u64, u64)\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {{\n  slot s0 = t0\n  addr a0 = s0 field 0 seq data : ptr(storage seq u64)\n  addr a1 = s0 field 0 seq len : u64\n  addr a2 = s0 field 0 seq cap : u64\n  addr a3 = s0 : t0\n  addr a4 = v4 : u64\n  addr a5 = v15 : u64\nb0:\n  live s0\n  v0: u64 = const 0\n  v1: u64 = const 0\n  v2: u64 = const 8\n  v3: u64 = const 16\n  address a0\n  address a1\n  address a2\n  v6: u64 = const 1\n  v7: u64 = const 2\n  v4: ptr(storage seq u64), v5: u64 = alloc for seq u64 capacity v7 align 8 charge v3\n  address a4\n  v8: u64 = const 42\n  store a4, v8\n  store a0, v4\n  store a2, v7\n  store a1, v6\n  v9: u64 = const 32\n  v10: u64 = const 0\n  v11: u64 = const 0\n  v12: u64 = const 4\n  v13: u64 = const 8\n  v14: u64 = const 16\n{pre}  address a3\n  {grow}\n  v17: ptr(storage seq u64) = const 0x0\n  v18: bool = ne v15, v17\n  branch v18, b1, b2\nb1:\n  address a5\n{post}  v19: u64 = read a5\n  drop a3 t0\n  dead s0\n  return v19, v16\nb2:\n  v20: u64 = read a4\n  drop a3 t0\n  dead s0\n  return v20, v16\n}}\n"
         )
     };
-    let grow = "v15: ptr, v16: u64 = grow a3 align 8 charge v9 capacity v12 moved v13 refund v14";
+    let grow = "v15: ptr(storage seq u64), v16: u64 = grow a3 align 8 charge v9 capacity v12 moved v13 refund v14";
     let run = |text: &str, limit: u64| {
         let m = load("grow", text);
         wf::module(&m).unwrap();
@@ -728,14 +729,16 @@ fn a_grow_moves_its_carrier_or_stops() {
 /// (both boxes charged round8(8) = 8, freed, used 0); either swap stops.
 #[test]
 fn an_alloc_names_the_edge_that_cleans_it() {
-    let module = |node: &str, leaf: &str| {
+    let module = |node: &str, leaf: &str, node_ty: &str, leaf_ty: &str| {
         format!(
-            "core v1\ntype t0 = own \"Leaf\" {{ x: u64 }}\ntype t1 = own \"Node\" {{ b: box t0 }}\ntype t2 = own \"Top\" {{ n: box t1 }}\nsig g0 = () -> (u64)\ninst n0 = p@0/m/main [] []\nfn f0 = n0 g0 {{\n  slot s0 = t2\n  addr a0 = s0 byte v0 : ptr\n  addr a1 = v2 byte v0 : ptr\n  addr a2 = s0 : t2\nb0:\n  live s0\n  v0: u64 = const 0\n  v1: u64 = const 8\n  v2: ptr, v3: u64 = alloc {node} v1 align 8 charge v1\n  v4: ptr, v5: u64 = alloc {leaf} v1 align 8 charge v1\n  address a0\n  address a1\n  address a2\n  store a1, v4\n  store a0, v2\n  drop a2 t2\n  dead s0\n  return v0\n}}\n"
+            "core v1\ntype t0 = own \"Leaf\" {{ x: u64 }}\ntype t1 = own \"Node\" {{ b: box t0 }}\ntype t2 = own \"Top\" {{ n: box t1 }}\nsig g0 = () -> (u64)\ninst n0 = p@0/m/main [] []\nfn f0 = n0 g0 {{\n  slot s0 = t2\n  addr a0 = s0 field 0 : ptr(node box t1)\n  addr a1 = v2 field 0 : ptr(node box t0)\n  addr a2 = s0 : t2\nb0:\n  live s0\n  v0: u64 = const 0\n  v1: u64 = const 8\n  v2: {node_ty}, v3: u64 = alloc {node} v1 align 8 charge v1\n  v4: {leaf_ty}, v5: u64 = alloc {leaf} v1 align 8 charge v1\n  address a0\n  address a1\n  address a2\n  store a1, v4\n  store a0, v2\n  drop a2 t2\n  dead s0\n  return v0\n}}\n"
         )
     };
-    let run = |text: &str| {
+    let run = |text: &str, check_wf: bool| {
         let m = load("terminal", text);
-        wf::module(&m).unwrap();
+        if check_wf {
+            wf::module(&m).unwrap();
+        }
         std::panic::catch_unwind(|| eval::run(&m, FuncId(0), &[], u64::MAX))
             .map(|r| r.used)
             .map_err(|e| {
@@ -743,9 +746,33 @@ fn an_alloc_names_the_edge_that_cleans_it() {
                     .map_or_else(|_| String::new(), |s| *s)
             })
     };
-    assert_eq!(run(&module("for box t1", "for box t0")), Ok(0));
-    for (node, leaf) in [("for box t0", "for box t0"), ("for box t1", "for box t1")] {
-        let err = run(&module(node, leaf)).unwrap_err();
+    assert_eq!(
+        run(
+            &module(
+                "for box t1",
+                "for box t0",
+                "ptr(node box t1)",
+                "ptr(node box t0)",
+            ),
+            true,
+        ),
+        Ok(0)
+    );
+    for (node, leaf, node_ty, leaf_ty) in [
+        (
+            "for box t0",
+            "for box t0",
+            "ptr(node box t0)",
+            "ptr(node box t0)",
+        ),
+        (
+            "for box t1",
+            "for box t1",
+            "ptr(node box t1)",
+            "ptr(node box t1)",
+        ),
+    ] {
+        let err = run(&module(node, leaf, node_ty, leaf_ty), false).unwrap_err();
         assert!(err.contains("its edge"), "{node}/{leaf}: {err}");
     }
 }
@@ -760,7 +787,7 @@ fn an_alloc_names_the_edge_that_cleans_it() {
 fn a_frame_slot_ends_with_its_activation() {
     let m = load(
         "frame",
-        "core v1\nsig g0 = () -> (u64)\nsig g1 = () -> (ptr)\ninst n0 = p@0/m/main [] []\ninst n1 = p@0/m/leak [] []\nfn f0 = n0 g0 {\n  addr a0 = v0 : u64\nb0:\n  v0: ptr = call f1 g1 ()\n  address a0\n  v1: u64 = read a0\n  return v1\n}\nfn f1 = n1 g1 {\n  slot s0 = u64\n  addr a0 = s0 : u64\nb0:\n  live s0\n  v0: u64 = const 7\n  address a0\n  store a0, v0\n  v1: ptr = pointer a0\n  return v1\n}\n",
+        "core v1\nsig g0 = () -> (u64)\nsig g1 = () -> (ptr(place u64))\ninst n0 = p@0/m/main [] []\ninst n1 = p@0/m/leak [] []\nfn f0 = n0 g0 {\n  addr a0 = v0 : u64\nb0:\n  v0: ptr(place u64) = call f1 g1 ()\n  address a0\n  v1: u64 = read a0\n  return v1\n}\nfn f1 = n1 g1 {\n  slot s0 = u64\n  addr a0 = s0 : u64\nb0:\n  live s0\n  v0: u64 = const 7\n  address a0\n  store a0, v0\n  v1: ptr(place u64) = pointer a0\n  return v1\n}\n",
     );
     let err = wf::module(&m).expect_err("a frame pointer cannot escape by return");
     assert!(
@@ -792,7 +819,7 @@ fn retired_blocks_keep_stale_read_write_and_free_faults() {
         ("  unmark a0, v0, empty : u64\n", "unmark of a freed block"),
     ] {
         let source = format!(
-            "core v1\nsig g0 = () -> ()\ninst n0 = core@1/m/probe [] []\nfn f0 = n0 g0 {{\n  addr a0 = v1 : u64\nb0:\n  v0: u64 = const 8\n  v1: ptr, v2: u64 = alloc for seq u64 capacity v0 align 8 charge v0\n  address a0\n  store a0, v0\n  free v1 charge v0\n  v3: ptr, v4: u64 = alloc for seq u64 capacity v0 align 8 charge v0\n{operation}  free v3 charge v0\n  return\n}}\n"
+            "core v1\nsig g0 = () -> ()\ninst n0 = core@1/m/probe [] []\nfn f0 = n0 g0 {{\n  addr a0 = v1 : u64\nb0:\n  v0: u64 = const 8\n  v1: ptr(storage seq u64), v2: u64 = alloc for seq u64 capacity v0 align 8 charge v0\n  address a0\n  store a0, v0\n  free v1 charge v0\n  v3: ptr(storage seq u64), v4: u64 = alloc for seq u64 capacity v0 align 8 charge v0\n{operation}  free v3 charge v0\n  return\n}}\n"
         );
         let module = load("retired", &source);
         wf::module(&module).unwrap();
@@ -817,12 +844,12 @@ fn retired_blocks_keep_stale_read_write_and_free_faults() {
 #[test]
 fn scrambled_nans_reach_a_pun_but_not_reinterpret() {
     let m = parse(
-        "core v1\nsig g0 = (u64) -> (u64, u64)\ninst n0 = p@0/m/pun [] []\nfn f0 = n0 g0 {\n  slot s0 = f64\n  addr a0 = s0 : f64\n  addr a1 = v3 : u64\nb0(v0: u64):\n  live s0\n  address a0\n  v1: f64 = reinterpret v0\n  v2: f64 = sub v1, v1\n  store a0, v2\n  v3: ptr = pointer a0\n  address a1\n  v4: u64 = read a1\n  v5: f64 = read a0\n  v6: u64 = reinterpret v5\n  dead s0\n  return v4, v6\n}\n",
+        "core v1\nsig g0 = (u64) -> (u64, u64)\ninst n0 = p@0/m/pun [] []\nfn f0 = n0 g0 {\n  addr a0 = v2 : f64\n  addr a1 = v2 : u64\nb0(v0: u64):\n  v1: u64 = const 8\n  v2: ptr(storage seq u8), v3: u64 = alloc for seq u8 capacity v1 align 8 charge v1\n  address a0\n  v4: f64 = reinterpret v0\n  v5: f64 = sub v4, v4\n  store a0, v5\n  address a1\n  v6: u64 = read a1\n  v7: f64 = read a0\n  v8: u64 = reinterpret v7\n  free v2 charge v1\n  return v6, v8\n}\n",
     )
     .unwrap();
     wf::module(&m).unwrap();
     const CANONICAL: u64 = 0x7ff8_0000_0000_0000;
-    let run = |nans| match eval::run_nans(&m, FuncId(0), &[0x7ff0_0000_0000_0000], 0, nans)
+    let run = |nans| match eval::run_nans(&m, FuncId(0), &[0x7ff0_0000_0000_0000], 64, nans)
         .0
         .outcome
     {
@@ -845,9 +872,9 @@ core v1
 type t0 = own "In" { n: u64 }
 type t1 = own "Out" { n: u64 }
 sig g0 = (u64) -> (u64)
-sig g1 = (ptr, &take t0) -> () dest t1
-sig g2 = (u64, &take t0, ptr, u64) -> (ptr, u64)
-sig g3 = (ptr, &mut t1) -> (u8, ptr)
+sig g1 = (ptr(token env), &take t0) -> () dest t1
+sig g2 = (u64, &take t0, ptr(fn g1), u64) -> (ptr(token task), u64)
+sig g3 = (ptr(token task), &mut t1) -> (u8, ptr(token causes))
 inst n0 = app@1/stack/main [] []
 inst n1 = app@1/stack/worker [] []
 inst n2 = app@1/stack/recurse [] []
@@ -867,9 +894,9 @@ b0(v0: u64):
  address a3
  store a1, v0
  v1: u64 = const 65536
- v2: ptr = fnref f1
- v3: ptr, v4: u64 = call rt.spawn[t0, t1] g2 (v1, &a0, v2, v1)
- v5: u8, v6: ptr = call rt.join[t1] g3 (v3, &a2)
+ v2: ptr(fn g1) = fnref f1
+ v3: ptr(token task), v4: u64 = call rt.spawn[t0, t1] g2 (v1, &a0, v2, v1)
+ v5: u8, v6: ptr(token causes) = call rt.join[t1] g3 (v3, &a2)
  v7: u64 = read a3
  return v7
 }
@@ -878,7 +905,7 @@ fn f1 = n1 g1 {
  addr a1 = a0 field 0 : u64
  addr a2 = v2 : t0
  addr a3 = a2 field 0 : u64
-b0(v0: ptr, v1: ptr, v2: ptr):
+b0(v0: ptr(place t1), v1: ptr(token env), v2: ptr(place t0)):
  address a0
  address a1
  address a2
@@ -968,5 +995,88 @@ fn cleanup_observer_runs_only_on_its_failure_edge() {
         b_failed.peak_reserved,
         a_failed.peak_reserved + 37,
         "overflow cleanup ran the observer"
+    );
+}
+
+#[test]
+fn glue_pop_stops_on_mismatched_frame_type() {
+    let source = r#"core v1
+type t0 = scoped "FrameA" { a: u64, b: u64 }
+type t1 = scoped "FrameB" { x: u32, y: u32 }
+sig g0 = () -> (u64)
+sig g1 = (&view t0) -> ()
+sig g2 = (u64, &mut t0) -> (bool)
+sig g3 = (u64, &mut t1) -> (bool)
+inst n0 = app@1/glue/ok [] []
+inst n1 = app@1/glue/mismatch [] []
+fn f0 = n0 g0 {
+  slot s0 = t0
+  slot s1 = t0
+  addr a0 = s0 : t0
+  addr a1 = s0 field 0 : u64
+  addr a2 = s0 field 1 : u64
+  addr a3 = s1 : t0
+  addr a4 = s1 field 0 : u64
+  addr a5 = s1 field 1 : u64
+b0:
+  live s0
+  live s1
+  address a0
+  address a1
+  address a2
+  address a3
+  address a4
+  address a5
+  v0: u64 = call rt.glue_mark g0 ()
+  v1: u64 = const 11
+  v2: u64 = const 29
+  store a1, v1
+  store a2, v2
+  call rt.glue_push[t0] g1 (&a0)
+  v3: bool = call rt.glue_pop[t0] g2 (v0, &a3)
+  v4: u64 = read a4
+  v5: u64 = read a5
+  v6: u64 = add v4, v5
+  dead s1
+  dead s0
+  return v6
+}
+fn f1 = n1 g0 {
+  slot s0 = t0
+  slot s1 = t1
+  addr a0 = s0 : t0
+  addr a1 = s0 field 0 : u64
+  addr a2 = s1 : t1
+  addr a3 = s1 field 0 : u32
+b0:
+  live s0
+  live s1
+  address a0
+  address a1
+  address a2
+  address a3
+  v0: u64 = call rt.glue_mark g0 ()
+  v1: u64 = const 77
+  store a1, v1
+  v2: u32 = const 99
+  store a3, v2
+  call rt.glue_push[t0] g1 (&a0)
+  v3: bool = call rt.glue_pop[t1] g3 (v0, &a2)
+  v4: u32 = read a3
+  v5: u64 = widen v4
+  dead s1
+  dead s0
+  return v5
+}
+"#;
+    let module = load("glue_pop_mismatch", source);
+    wf::module(&module).unwrap();
+    assert_eq!(
+        eval::run(&module, FuncId(0), &[], 4096).outcome,
+        eval::Outcome::Returned(vec![40])
+    );
+    assert_eq!(
+        eval::run(&module, FuncId(1), &[], 4096).outcome,
+        eval::Outcome::Stopped("Code")
     );
 }

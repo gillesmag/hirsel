@@ -46,7 +46,8 @@ impl Cx<'_, '_, '_> {
                 let id =
                     self.place_row(result, "a built-in result without a place is not built", n)?;
                 let to = self.new_slot(PlaceTy::Declared(id), n);
-                let null = self.konst(Ty::Ptr, 0, n)?;
+                let blob_ty = self.e.byte_storage_ptr();
+                let null = self.konst(blob_ty, 0, n)?;
                 self.put_word(AddressBase::Address(to), &[], 0, null, n)?;
                 self.put_word(AddressBase::Address(to), &[], 8, vals[0]?, n)?;
                 Some(self.pointer(to, n))
@@ -200,7 +201,8 @@ impl Cx<'_, '_, '_> {
         n: NodeId,
     ) -> Option<(ValueId, ValueId, ValueId)> {
         let (charge, size) = self.blob_size(capacity, es, n)?;
-        let block = self.value(Ty::Ptr);
+        let blob_ty = self.e.byte_storage_ptr();
+        let block = self.value(blob_ty);
         let available = self.value(Ty::Scalar(Scalar::U64));
         self.inst(
             Inst::Alloc {
@@ -230,7 +232,8 @@ impl Cx<'_, '_, '_> {
         let id = self.place_row(result, "a built-in result without a place is not built", n)?;
         let to = self.new_slot(PlaceTy::Declared(id), n);
         let (block, available, charge) = self.region_blob(region, count, es, n)?;
-        let null = self.konst(Ty::Ptr, 0, n)?;
+        let blob_ty = self.e.byte_storage_ptr();
+        let null = self.konst(blob_ty, 0, n)?;
         let admitted = self.test(CompareOp::Ne, block, null, n);
         self.raise_unless(admitted, charge, available, n);
         let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
@@ -255,9 +258,11 @@ impl Cx<'_, '_, '_> {
         n: NodeId,
     ) -> Option<ValueId> {
         let u64t = Ty::Scalar(Scalar::U64);
-        let blob = self.get_word(AddressBase::Value(b), 0, Ty::Ptr, n)?;
-        let region = self.get_word(AddressBase::Value(b), 8, Ty::Ptr, n)?;
-        let null = self.konst(Ty::Ptr, 0, n)?;
+        let blob_ty = self.e.byte_storage_ptr();
+        let region_ty = self.e.token_ptr(IrTokenKind::Region);
+        let blob = self.get_word(AddressBase::Value(b), 0, blob_ty, n)?;
+        let region = self.get_word(AddressBase::Value(b), 8, region_ty, n)?;
+        let null = self.konst(blob_ty, 0, n)?;
         let empty = self.test(CompareOp::Eq, blob, null, n);
         // `moved` reads `zero` on the path through `some` too, so it is defined here.
         let zero = self.konst(u64t, 0, n)?;
@@ -273,7 +278,7 @@ impl Cx<'_, '_, '_> {
         self.start(sized);
         let p = self.block_params(sized);
         let (cap, count) = (p[0], p[1]);
-        let put = self.new_block(&[Ty::Ptr]);
+        let put = self.new_block(&[blob_ty]);
         let full = self.test(CompareOp::Eq, count, cap, n);
         let (grow, room) = (self.new_block(&[]), self.new_block(&[]));
         self.branch(full, grow, room, n);
@@ -575,10 +580,12 @@ impl Cx<'_, '_, '_> {
 
     fn span_finish(&mut self, b: ValueId, result: TyId, n: NodeId) -> Option<ValueId> {
         let id = self.place_row(result, "a built-in result without a place is not built", n)?;
-        let blob = self.get_word(AddressBase::Value(b), 0, Ty::Ptr, n)?;
-        let null = self.konst(Ty::Ptr, 0, n)?;
+        let to = self.new_slot(PlaceTy::Declared(id), n);
+        let blob_ty = self.e.byte_storage_ptr();
+        let blob = self.get_word(AddressBase::Value(b), 0, blob_ty, n)?;
+        let null = self.konst(blob_ty, 0, n)?;
         let empty = self.test(CompareOp::Eq, blob, null, n);
-        let done = self.new_block(&[Ty::Ptr]);
+        let done = self.new_block(&[]);
         let (none, some) = (self.new_block(&[]), self.new_block(&[]));
         self.branch(empty, none, some, n);
         self.start(none);
@@ -586,16 +593,16 @@ impl Cx<'_, '_, '_> {
         let mut bytes = vec![0u8; HEAD as usize];
         bytes[8] = 8;
         let d = self.e.static_bytes(&bytes);
-        let s = self.value(Ty::Ptr);
+        let s_ty = self.e.static_ptr(d);
+        let s = self.value(s_ty);
         self.inst(Inst::ReadStatic { result: s, data: d }, n);
-        self.jump(done, &[s], n);
+        self.put_word(AddressBase::Address(to), &[], 0, s, n)?;
+        self.jump(done, &[], n);
         self.start(some);
-        self.jump(done, &[blob], n);
-        self.start(done);
-        let blob = self.block_params(done)[0];
-        let to = self.new_slot(PlaceTy::Declared(id), n);
-        let at = self.konst(Ty::Scalar(Scalar::U64), 16, n)?;
         self.put_word(AddressBase::Address(to), &[], 0, blob, n)?;
+        self.jump(done, &[], n);
+        self.start(done);
+        let at = self.konst(Ty::Scalar(Scalar::U64), 16, n)?;
         self.put_word(AddressBase::Address(to), &[], 8, at, n)?;
         Some(self.pointer(to, n))
     }

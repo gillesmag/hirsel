@@ -81,8 +81,14 @@ fn fixed_recursive_and_export_vectors_match_spec_framing_and_survive_renumbering
     let rows = find_fn("rows");
 
     // Independent spec-derived oracle for scalar/unit constants (PACK-16).
-    let c_u64 = ContentHash::of_parts("hirsel.core-closure.v2", [b"u64".as_slice()]);
-    let c_unit = ContentHash::of_parts("hirsel.core-closure.v2", [b"()".as_slice()]);
+    let c_u64 = ContentHash::of_parts(
+        hirsel_core_ir::static_data::SCALAR_CLOSURE_DOMAIN,
+        [b"u64".as_slice()],
+    );
+    let c_unit = ContentHash::of_parts(
+        hirsel_core_ir::static_data::SCALAR_CLOSURE_DOMAIN,
+        [b"()".as_slice()],
+    );
 
     let expected_held_u64 = {
         let g = encode_graph(vec![(
@@ -101,7 +107,7 @@ fn fixed_recursive_and_export_vectors_match_spec_framing_and_survive_renumbering
     // Adapter signature bytes for `fn(take u64)->()`:
     // params=[Value(U64)] => 01 00 00 09, results=[] => 00, dest=None => 00, never=false => 00.
     let expected_sig_u64_to_unit = ContentHash::of_parts(
-        "hirsel.code-signature.v2",
+        "hirsel.code-signature.v3",
         [&[0x01, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00][..]],
     );
     let expected_api_take = ContentHash::of_parts(
@@ -162,14 +168,14 @@ fn fixed_recursive_and_export_vectors_match_spec_framing_and_survive_renumbering
         assert_eq!(got_tree, expected_tree);
         assert_eq!(
             got_tree.to_string(),
-            "23642929df6411cbf9ad4962cc2086bd7f95c8bcc6f18253dbddfc12cabab642"
+            "dcd26fde00913199fdb0828ae31b68eebcff269220d3ef55d724b2f074a62146"
         );
 
         let got_api_take = e.pack_export_hash(&p, &mut t, api_take.callable).unwrap();
         assert_eq!(got_api_take, expected_api_take);
         assert_eq!(
             got_api_take.to_string(),
-            "c9f5a19c4cf5dbe25300ac9bad3f97562691e360377605e2b49457a6703b00e5"
+            "153ff93627fb547f6fa1aa0f28d81468da18166f06dd6161607bae7184eee7d1"
         );
 
         // Scalar view parameter lowers to Param::Value(u64), and scalar result uses dest.
@@ -623,9 +629,10 @@ fn packing_operations_check_source_arguments_and_authority() {
         )
     });
     let adapter = concat!(
-        "fn bound_adapter[F](f: StaticFn[F]) -> StaticFn[F] { f }\n",
+        "type BoundAdapter[F] { word: u64 }\n",
+        "fn bound_adapter[F](_f: StaticFn[F]) -> BoundAdapter[F] { BoundAdapter(word: 0u64) }\n",
         "fn identity[T: plain](x: T) -> T { x }\n",
-        "fn bind() -> StaticFn[fn(u64) -> u64] { bound_adapter(identity) }",
+        "fn bind() -> BoundAdapter[fn(u64) -> u64] { bound_adapter(identity) }",
     );
     let runner_cases = [
         (activation, true, Some("PACK-14")),

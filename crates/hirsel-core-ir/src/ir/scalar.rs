@@ -7,10 +7,10 @@ pub enum ReadMode {
     Bits,
     /// Read the entry pointer of a checked StaticFn descriptor.
     DescriptorCode,
-    /// Read the entry pointer of a checked closure (the environment is a separate word).
-    ClosureCode,
     /// Move out: the place is uninitialized afterwards (its owner moved).
     Take,
+    /// Read the PACK-15 export entry pointer of a `Code[F]` (`Pointee::Pack(g)`) handle.
+    PackEntry,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -95,6 +95,8 @@ pub enum ConvertMode {
     IntToFloat,
     Reinterpret,
     FloatResize,
+    /// One-way pointer-to-`u64` conversion for identity/handle/runner words (no `IntToPtr`).
+    PtrToInt,
 }
 
 /// The lower-bound test of `FloatToInt` on the operand itself, so a backend needs no

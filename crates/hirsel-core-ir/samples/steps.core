@@ -154,6 +154,7 @@ sig g5 = () -> (u64)
 sig g6 = (u64, u64) -> (u64)
 sig g7 = (u64, u64, u64) -> ()
 sig g8 = (v4xf32, u64) -> (v4xf32)
+pointee p0 = fn g8
 inst n0 = samples@0/steps/count [] []
 inst n1 = samples@0/steps/bounded [] []
 inst n2 = samples@0/steps/calls [] []
@@ -618,7 +619,7 @@ b0(v0: v4xf32, v1: u64):
 b1(v5: v4xf32):
   return v5
 b2:
-  v6: ptr = fnref f13
+  v6: ptr p0 = fnref f13
   v7: u64 = sub v1, v3
   step
   v8: v4xf32 = call v6 g8 (v0, v7)

@@ -54,6 +54,7 @@ struct Indirect {
     signature: ContentHash,
     refusal: String,
     environment: Option<usize>,
+    carrier: Option<Carrier>,
 }
 
 enum Target {
@@ -192,7 +193,7 @@ impl Calls {
                 .enumerate()
             {
                 match parameter(signature, i) {
-                    Some(Param::Value(Ty::Ptr)) => {
+                    Some(Param::Value(Ty::Ptr(_))) => {
                         self.edge(value(param), Origin::Entry(own, Input::Value(i)));
                     }
                     Some(Param::Address {
@@ -208,7 +209,7 @@ impl Calls {
                         self.edge(value(param), Origin::Entry(own, Input::Address(i)));
                         let offsets = match *place {
                             PlaceTy::Declared(t) => words(t),
-                            PlaceTy::Value(Ty::Ptr) => vec![0],
+                            PlaceTy::Value(Ty::Ptr(_)) => vec![0],
                             _ => vec![],
                         };
                         for off in offsets {
@@ -238,7 +239,7 @@ impl Calls {
                     .unwrap();
                 let args = edge.args.get(&body.pools.values).unwrap();
                 for (&param, &arg) in destination.iter().zip(args) {
-                    if body.values[param.index()] == Ty::Ptr {
+                    if matches!(body.values[param.index()], Ty::Ptr(_)) {
                         self.edge(value(param), value(arg));
                     }
                 }
@@ -284,7 +285,9 @@ impl Calls {
             }
             for (i, inst) in body.insts.iter().enumerate() {
                 match *inst {
-                    Inst::Const { result, bits: 0 } if body.values[result.index()] == Ty::Ptr => {
+                    Inst::Const { result, bits: 0 }
+                        if matches!(body.values[result.index()], Ty::Ptr(_)) =>
+                    {
                         self.edge(value(result), Origin::Null);
                     }
                     Inst::FunctionRef { result, function } => {
@@ -295,6 +298,21 @@ impl Calls {
                             .or_default()
                             .insert(code);
                         self.edge(value(result), Origin::Code(code));
+                    }
+                    Inst::Closure { to, code, .. } => {
+                        if let Some(ValueOrigin::Function(function)) = origins.value_origins(code)
+                            && let Some(sig_id) =
+                                closure_signature(module, body.addresses[to.index()].ty)
+                        {
+                            let sig = hirsel_core_ir::normal::abi_signature(
+                                module,
+                                &module.signatures[sig_id.index()],
+                            );
+                            self.constructors
+                                .entry((Carrier::Closure, sig))
+                                .or_default()
+                                .insert(module.code_identity(function));
+                        }
                     }
                     Inst::DescriptorRef { function, .. } => {
                         let code = module.code_identity(function);
@@ -314,23 +332,19 @@ impl Calls {
                             .insert(code);
                     }
                     Inst::Pointer { result, .. } | Inst::Read { result, .. }
-                        if body.values[result.index()] == Ty::Ptr =>
+                        if matches!(body.values[result.index()], Ty::Ptr(_)) =>
                     {
                         let result_origin = value(result);
                         if origins.case_read(result) {
                             self.guarded_reads.insert(result_origin);
                         }
-                        // Descriptor loads and typed closure loads may read
-                        // storage whose constructor isn't a local stack word.
+                        // Descriptor loads may read storage whose constructor
+                        // isn't a local stack word.
                         let carrier = match *inst {
                             Inst::Read {
                                 mode: ReadMode::DescriptorCode,
                                 ..
                             } => Some(Carrier::Descriptor),
-                            Inst::Read {
-                                mode: ReadMode::ClosureCode,
-                                ..
-                            } => Some(Carrier::Closure),
                             _ => None,
                         };
                         if let Some(carrier) = carrier {
@@ -343,6 +357,10 @@ impl Calls {
                     Inst::Call { call: id } => {
                         let call = &body.calls[id.index()];
                         let sig = &module.signatures[call.signature.index()];
+                        let mut args = Vec::new();
+                        let mut outputs = Vec::new();
+                        let is_closure = matches!(call.callee, Callee::Closure(_));
+                        let env_idx = usize::from(sig.dest.is_some());
                         let target = match call.callee {
                             Callee::Direct(f) => Target::Direct(module.code_identity(f)),
                             Callee::Indirect(v) => {
@@ -351,7 +369,6 @@ impl Calls {
                                     || format!("instruction {i}"),
                                     |a| format!("byte {}", a.start),
                                 );
-                                let env = usize::from(sig.dest.is_some());
                                 // A checked closure load and its adjacent environment
                                 // word are one carrier. Preserve that pairing even
                                 // when several constructors reach this call.
@@ -361,13 +378,49 @@ impl Calls {
                                         .args
                                         .get(&body.pools.args)
                                         .unwrap()
-                                        .get(env)
+                                        .get(env_idx)
                                         .is_some_and(|&arg| origins.paired_closure_words(v, arg)))
-                                .then_some(env);
+                                .then_some(env_idx);
                                 Target::Indirect(Indirect {
                                     instruction: i,
                                     environment,
+                                    carrier: None,
                                     value: value(v),
+                                    signature: hirsel_core_ir::normal::abi_signature(module, sig),
+                                    refusal: format!(
+                                        "{}: {}",
+                                        chain[0],
+                                        super::walk::refusal(
+                                            chain,
+                                            "unresolved indirect call",
+                                            Some((path, &at)),
+                                        )
+                                    ),
+                                })
+                            }
+                            Callee::Closure(addr) => {
+                                let path = &module.instances[fun.instance.index()].definition;
+                                let at = body.inst_anchors[i].map_or_else(
+                                    || format!("instruction {i}"),
+                                    |a| format!("byte {}", a.start),
+                                );
+                                let code_origin = origins
+                                    .place_origins(hirsel_core_ir::Arg::Address(addr), 0)
+                                    .map(map_origin)
+                                    .unwrap_or(Origin::Unknown);
+                                let env_origin = origins
+                                    .place_origins(
+                                        hirsel_core_ir::Arg::Address(addr),
+                                        physical.pointer_bytes(),
+                                    )
+                                    .map(map_origin)
+                                    .unwrap_or(Origin::Unknown);
+                                args.push((Input::Value(env_idx), env_origin));
+                                Target::Indirect(Indirect {
+                                    instruction: i,
+                                    environment: Some(env_idx),
+                                    carrier: Some(Carrier::Closure),
+                                    value: code_origin,
                                     signature: hirsel_core_ir::normal::abi_signature(module, sig),
                                     refusal: format!(
                                         "{}: {}",
@@ -382,17 +435,16 @@ impl Calls {
                             }
                             Callee::PackExport(_) | Callee::Runtime(_) => continue,
                         };
-                        let mut args = Vec::new();
-                        let mut outputs = Vec::new();
                         for (n, &arg) in call.args.get(&body.pools.args).unwrap().iter().enumerate()
                         {
-                            match parameter(sig, n) {
-                                Some(Param::Value(Ty::Ptr)) => {
+                            let param_n = if is_closure && n >= env_idx { n + 1 } else { n };
+                            match parameter(sig, param_n) {
+                                Some(Param::Value(Ty::Ptr(_))) => {
                                     let origin = origins
                                         .address_origin(arg)
                                         .map(map_origin)
                                         .unwrap_or(Origin::Unknown);
-                                    args.push((Input::Value(n), origin));
+                                    args.push((Input::Value(param_n), origin));
                                 }
                                 Some(Param::Address {
                                     place,
@@ -402,10 +454,10 @@ impl Calls {
                                         .address_origin(arg)
                                         .map(map_origin)
                                         .unwrap_or(Origin::Unknown);
-                                    args.push((Input::Address(n), address));
+                                    args.push((Input::Address(param_n), address));
                                     let offsets = match *place {
                                         PlaceTy::Declared(t) => words(t),
-                                        PlaceTy::Value(Ty::Ptr) => vec![0],
+                                        PlaceTy::Value(Ty::Ptr(_)) => vec![0],
                                         _ => vec![],
                                     };
                                     for off in &offsets {
@@ -413,11 +465,13 @@ impl Calls {
                                             .place_origins(arg, *off)
                                             .map(map_origin)
                                             .unwrap_or(Origin::Unknown);
-                                        args.push((Input::Word(n, *off), origin));
+                                        args.push((Input::Word(param_n, *off), origin));
                                     }
                                     if *loan == Loan::Mut {
                                         outputs.extend(
-                                            offsets.into_iter().map(|off| Output::MutWord(n, off)),
+                                            offsets
+                                                .into_iter()
+                                                .map(|off| Output::MutWord(param_n, off)),
                                         );
                                     }
                                 }
@@ -431,7 +485,7 @@ impl Calls {
                             .iter()
                             .enumerate()
                         {
-                            if body.values[res.index()] == Ty::Ptr {
+                            if matches!(body.values[res.index()], Ty::Ptr(_)) {
                                 let output = Output::Value(k);
                                 outputs.push(output);
                                 self.edge(value(res), Origin::CallResult(own, id, output));
@@ -453,7 +507,7 @@ impl Calls {
             for term in &body.terminators {
                 if let Terminator::Return(values) = *term {
                     for (k, &v) in values.get(&body.pools.values).unwrap().iter().enumerate() {
-                        if body.values[v.index()] == Ty::Ptr {
+                        if matches!(body.values[v.index()], Ty::Ptr(_)) {
                             self.edge(Origin::Return(own, Output::Value(k)), value(v));
                         }
                     }
@@ -619,8 +673,16 @@ impl Calls {
         escaped: &BTreeSet<Slot>,
         typed_fallback: bool,
     ) -> (BTreeSet<ContentHash>, bool) {
-        let (leaves, closed) =
+        let (mut leaves, mut closed) =
             self.leaves(site.value, escaped, &mut BTreeSet::new(), typed_fallback);
+        if !closed
+            && typed_fallback
+            && let Some(carrier) = site.carrier
+        {
+            leaves.clear();
+            leaves.insert(Origin::Carrier(carrier));
+            closed = true;
+        }
         let mut targets = BTreeSet::new();
         let mut valid = closed;
         for leaf in leaves {
@@ -733,4 +795,35 @@ fn parameter(signature: &Signature, n: usize) -> Option<&Param> {
     signature
         .params
         .get(n.checked_sub(usize::from(signature.dest.is_some()))?)
+}
+
+fn closure_signature(module: &Module, place: PlaceTy) -> Option<hirsel_core_ir::SigId> {
+    let PlaceTy::Declared(mut id) = place else {
+        return None;
+    };
+    for _ in 0..=module.types.len() {
+        let shape = module.types.get(id.index())?;
+        let hirsel_core_layout::Body::Record(fields) = &shape.body else {
+            return None;
+        };
+        let [f] = fields.as_slice() else {
+            return None;
+        };
+        match &f.ty {
+            hirsel_core_layout::FieldTy::OwnFn(g) | hirsel_core_layout::FieldTy::ScopedFn(g) => {
+                return Some(hirsel_core_ir::SigId(g.0));
+            }
+            hirsel_core_layout::FieldTy::Inline(next) => {
+                id = hirsel_core_ir::TypeId(next.0);
+            }
+            hirsel_core_layout::FieldTy::View(inner) => match inner.as_ref() {
+                hirsel_core_layout::FieldTy::Inline(next) => {
+                    id = hirsel_core_ir::TypeId(next.0);
+                }
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+    None
 }

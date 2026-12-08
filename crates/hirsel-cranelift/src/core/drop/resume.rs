@@ -95,6 +95,8 @@ fn plan_field(tables: &Tables<'_>, t: &FieldTy) -> Result<Plan> {
         | FieldTy::Map(..) => Plan::Leaf(t.clone()),
         FieldTy::Scalar(_)
         | FieldTy::Vector(_)
+        | FieldTy::Ptr(_)
+        | FieldTy::Descriptor(_)
         | FieldTy::RegionRef(_)
         | FieldTy::Fn(_)
         | FieldTy::ScopedFn(_)
@@ -109,9 +111,11 @@ fn plan_field(tables: &Tables<'_>, t: &FieldTy) -> Result<Plan> {
         ),
         FieldTy::Handle(hirsel_core_layout::Handle::Capability) => Plan::Empty,
         // Cleaned whole by ordinary glue in one step that never yields.
-        FieldTy::Handle(_) | FieldTy::Code(_) | FieldTy::FrozenBytes | FieldTy::Shared(_) => {
-            Plan::Leaf(t.clone())
-        }
+        FieldTy::Handle(_)
+        | FieldTy::Code(_)
+        | FieldTy::CodeSlot(_)
+        | FieldTy::FrozenBytes
+        | FieldTy::Shared(_) => Plan::Leaf(t.clone()),
         // Its environment, when present, is staged from its descriptor.
         FieldTy::OwnFn(_) => Plan::Leaf(t.clone()),
         FieldTy::Text
@@ -177,6 +181,8 @@ impl Glue<'_, '_, '_> {
             FieldTy::Array(e, _) => self.flat(e),
             FieldTy::Scalar(_)
             | FieldTy::Vector(_)
+            | FieldTy::Ptr(_)
+            | FieldTy::Descriptor(_)
             | FieldTy::RegionRef(_)
             | FieldTy::Fn(_)
             | FieldTy::ScopedFn(_)

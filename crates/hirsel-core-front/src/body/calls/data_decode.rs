@@ -171,15 +171,7 @@ impl Cx<'_, '_, '_> {
                 ty: hirsel_core_layout::FieldTy::Inline(hirsel_core_layout::TypeRef(row.0)),
                 constant,
             });
-        let pointer = self.value(Ty::Ptr);
-        self.inst(
-            Inst::ReadStatic {
-                result: pointer,
-                data,
-            },
-            n,
-        );
-        self.computed_bytes(pointer, string, false, true, n)
+        self.computed_bytes(data, string, false, true, n)
     }
 
     /// HCFG-VALIDATE-1: check the literal selector of `data.path` or

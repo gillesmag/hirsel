@@ -61,6 +61,7 @@ fn resolve_owner(
             self.parents[child.index()].push((self.parent_idx, self.case_idx, self.field));
         }
         fn sig(&mut self, _: hirsel_core_layout::SigRef) {}
+        fn pointee(&mut self, _: hirsel_core_layout::PtRef) {}
     }
     for (parent_idx, row) in shapes.iter().enumerate() {
         match &row.body {

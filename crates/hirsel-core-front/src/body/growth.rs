@@ -54,6 +54,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn pointer_address(&self, value: ValueId) -> Option<AddressId> {
         self.growth.pointers.get(value.index()).copied().flatten()
     }
+    fn carrier_word_ty(&mut self, carrier: TypeId, word: SeqWord) -> Ty {
+        match word {
+            SeqWord::Data => {
+                let edge =
+                    hirsel_core_ir::carrier_edge(&self.e.module.types, PlaceTy::Declared(carrier))
+                        .expect("carrier row has carrier edge")
+                        .clone();
+                self.e.storage_ptr(edge)
+            }
+            SeqWord::Len | SeqWord::Cap => Ty::Scalar(Scalar::U64),
+        }
+    }
     /// A word of an own `List` or `String` carrier, addressed through the carrier's
     /// row so its type names the element (FORM #113): the evaluator checks
     /// `len <= capacity <= charge::seq_len_bound(size(T))` at it, and LLVM ranges it.
@@ -64,7 +76,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         word: SeqWord,
         n: NodeId,
     ) -> ValueId {
-        let ty = word.ty();
+        let ty = self.carrier_word_ty(carrier, word);
         if !self.live() {
             return self.value(ty);
         }
@@ -114,6 +126,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         word: SeqWord,
         n: NodeId,
     ) -> AddressId {
+        let ty = self.carrier_word_ty(carrier, word);
         let row = self.address(
             AddressBase::Value(header),
             &[],
@@ -123,7 +136,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.address(
             AddressBase::Address(row),
             &[Step::Field(0), Step::Seq(word)],
-            PlaceTy::Value(word.ty()),
+            PlaceTy::Value(ty),
             n,
         )
     }

@@ -73,7 +73,7 @@ impl T {
             T::U64 => "u64",
             T::F32 => "f32",
             T::F64 => "f64",
-            T::Ptr => "ptr",
+            T::Ptr => "ptr(place u64)",
         }
     }
     fn c(self) -> &'static str {

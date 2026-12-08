@@ -130,6 +130,7 @@ impl Module {
         self.types.clear();
         self.statics.clear();
         self.signatures.clear();
+        self.pointees.clear();
         self.instances.clear();
         self.functions.clear();
         self.placement_targets.clear();

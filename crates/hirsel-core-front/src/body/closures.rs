@@ -2,8 +2,6 @@
 use super::callable_abi::CallableAbi;
 use super::calls::CallScratch;
 use super::*;
-mod words;
-use words::WordOffset;
 
 #[derive(Clone, Copy)]
 pub(super) enum CallFailure {
@@ -225,7 +223,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         to: TyId,
         n: NodeId,
     ) -> Option<ValueId> {
-        let value = value.and_then(|code| self.captureless_callable(code, n));
+        let value = value.and_then(|code| self.captureless_callable(to, code, n));
         if matches!(
             self.t.kind(to),
             TyKind::Fn(_, _, _, Callable::Scoped | Callable::ScopedView)
@@ -317,7 +315,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return (ty, None);
         };
         let value = if self.live() {
-            let result = self.value(Ty::Ptr);
+            let func_sig = self.e.module.functions[function.index()].signature;
+            let fn_ty = self.e.fn_ptr(func_sig);
+            let result = self.value(fn_ty);
             self.item_value(result, f, &scratch.tys, function, ty, n);
             Some(result)
         } else {
@@ -556,16 +556,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if let Some(entry) = entry {
             return self.finish_pack_call(value, entry, dispatch, result, n, scratch);
         }
-        let (code, environment) = if callable == Callable::Plain {
-            (value, self.konst(Ty::Ptr, 0, n))
+        let (callee_ir, environment) = if callable == Callable::Plain {
+            let env_ty = self.e.token_ptr(IrTokenKind::Env);
+            (value.map(Callee::Indirect), self.konst(env_ty, 0, n))
         } else {
-            (
-                self.callable_word(value, WordOffset::Code, n),
-                self.callable_word(value, WordOffset::Environment, n),
-            )
+            let closure_addr = value.and_then(|v| {
+                let row = self.rep(ty).ok()?.pointee()?;
+                Some(self.address(AddressBase::Value(v), &[], PlaceTy::Declared(row), n))
+            });
+            (closure_addr.map(Callee::Closure), None)
         };
         let v = self.emit_value_call(
-            code,
+            callee_ir,
             environment,
             abi,
             result,
@@ -628,16 +630,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         scratch.vals.clear();
         scratch.vals.extend_from_slice(vals);
         let abi = self.value_call_abi(ty, result, n, &mut scratch);
-        let (code, environment) = if callable == Callable::Plain {
-            (Some(value), self.konst(Ty::Ptr, 0, n))
+        let (callee_ir, environment) = if callable == Callable::Plain {
+            let env_ty = self.e.token_ptr(IrTokenKind::Env);
+            (Some(Callee::Indirect(value)), self.konst(env_ty, 0, n))
         } else {
-            (
-                self.callable_word(Some(value), WordOffset::Code, n),
-                self.callable_word(Some(value), WordOffset::Environment, n),
-            )
+            let closure_addr =
+                self.rep(ty).ok().and_then(Rep::pointee).map(|row| {
+                    self.address(AddressBase::Value(value), &[], PlaceTy::Declared(row), n)
+                });
+            (closure_addr.map(Callee::Closure), None)
         };
         let v = self.emit_value_call(
-            code,
+            callee_ir,
             environment,
             abi,
             result,
@@ -653,7 +657,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     #[allow(clippy::too_many_arguments)]
     fn emit_value_call(
         &mut self,
-        code: Option<ValueId>,
+        callee: Option<Callee>,
         environment: Option<ValueId>,
         abi: Option<CallableAbi>,
         result: TyId,
@@ -665,7 +669,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if !self.live() {
             return None;
         }
-        let code = code?;
+        let callee = callee?;
         let abi = abi?;
         if entry == Entry::Step {
             let step_fail = match failure {
@@ -682,7 +686,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         scratch.ir_args.clear();
         scratch.ir_args.extend(dest.map(Arg::Address));
         scratch.ir_args.extend(environment.map(Arg::Value));
-        let mut parameter = usize::from(environment.is_some());
+        let mut parameter = 1;
         for (i, &(mode, _)) in scratch.params.iter().enumerate() {
             if mode == Mode::Take {
                 self.consume(scratch.vals[i], n);
@@ -725,7 +729,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         let call = CallId(self.b.calls.len() as u32);
         self.b.calls.push(CallSite {
-            callee: Callee::Indirect(code),
+            callee,
             signature,
             args,
             results,
@@ -1025,7 +1029,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             projected: vec![],
             callback_paths: vec![],
             activating: false,
-            words: 0,
+            scoped_fields: vec![],
             environments: vec![],
             environment: None,
             owning: !scoped,
@@ -1047,7 +1051,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             (f, signature)
         });
         child.run_row(row, body);
-        let own_row = child.close_capture_record(n);
+        let env_row = child.close_capture_record(n);
         std::mem::swap(&mut child.t, &mut self.t);
         let mut frame = child.capture_frame.take().unwrap();
         frame.callback_paths = std::mem::take(&mut child.descriptors.paths);
@@ -1077,7 +1081,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return (ty, None);
         };
         let code = if self.live() {
-            let v = self.value(Ty::Ptr);
+            let func_sig = self.e.module.functions[function.index()].signature;
+            let fn_ty = self.e.fn_ptr(func_sig);
+            let v = self.value(fn_ty);
             self.inst(
                 Inst::FunctionRef {
                     result: v,
@@ -1090,7 +1096,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             None
         };
         if scoped {
-            let value = code.and_then(|code| self.scoped_value(code, &frame, n));
+            let value = code.and_then(|code| self.scoped_value(ty, code, &frame, env_row, n));
             if !refused
                 && expected_kind == Some(Callable::ScopedView)
                 && let Some(site) = self.view_descriptor_offender(value)
@@ -1111,7 +1117,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     unreachable!()
                 };
                 let ty = self.t.mk(TyKind::Fn(ps, r, w, kind));
-                let v = code.and_then(|code| self.captureless_callable(code, n));
+                let v = code.and_then(|code| self.captureless_callable(ty, code, n));
                 self.temp(ty, v);
                 return (ty, v);
             }
@@ -1141,13 +1147,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             unreachable!()
         };
         let callable = self.t.mk(TyKind::Fn(ps, r, w, kind));
-        let Some(own_row) = own_row else {
+        let Some(own_row) = env_row else {
             return (ERROR, None);
         };
         self.owning_value(callable, code, &frame, own_row, n)
     }
 
-    fn callable_signature(&mut self, ty: TyId) -> Result<SigId, &'static str> {
+    pub(super) fn callable_signature(&mut self, ty: TyId) -> Result<SigId, &'static str> {
         let TyKind::Fn(ps, result, _, _) = self.t.kind(ty).clone() else {
             unreachable!()
         };
@@ -1160,7 +1166,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 pub(super) struct Capture {
     slot: u32,
     mode: Mode,
-    offset: u64,
+    field: Option<u32>,
     site: NodeId,
     /// Some(path) reads the callback currently stored in this outer place.
     path: Option<u32>,
@@ -1178,8 +1184,8 @@ struct CapturePath {
 struct CapturedEnvironment {
     literal: NodeId,
     owner: u32,
-    words: usize,
-    offset: u64,
+    env_row: TypeId,
+    field: u32,
 }
 
 pub(super) struct EnclosingFrame<'e> {
@@ -1202,7 +1208,7 @@ pub(super) struct CaptureFrame {
     projected: Vec<Capture>,
     callback_paths: Vec<CapturePath>,
     activating: bool,
-    words: u32,
+    scoped_fields: Vec<FieldTy>,
     environments: Vec<CapturedEnvironment>,
     pub(super) environment: Option<ValueId>,
     owning: bool,
@@ -1289,10 +1295,10 @@ impl Descriptors {
             &mut self.captures,
             [Capture {
                 slot,
+                field: None,
                 path: Some(path),
                 synthetic: false,
                 mode: Mode::View,
-                offset: 0,
                 site,
             }],
         ));
@@ -1642,40 +1648,45 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
         let send = has_bounds(&self.p.decls, &self.t, original.ty, &self.params) & crate::SEND != 0;
-        let frame = self.capture_frame.as_mut().unwrap();
-        let offset = if owning {
-            0
+        let environment = self.capture_frame.as_ref().unwrap().environment;
+        let place = environment.and_then(|_| self.slot_place(original.ty, n));
+        let field = if owning {
+            None
+        } else if let Some(p) = place {
+            let pt = self.e.pt(Pointee::Place(p));
+            let frame = self.capture_frame.as_mut().unwrap();
+            let f = frame.scoped_fields.len() as u32;
+            frame
+                .scoped_fields
+                .push(FieldTy::Ptr(hirsel_core_layout::PtRef(pt.0)));
+            Some(f)
         } else {
-            let offset = frame.words as u64 * 8;
-            frame.words += 1;
-            offset
+            None
         };
+        let frame = self.capture_frame.as_mut().unwrap();
         frame.send &= send;
         frame.by_slot[slot as usize] = Some(index);
         frame.captures.push(Capture {
             slot,
             mode: Mode::View,
-            offset,
+            field,
             site: n,
             path: None,
             synthetic,
         });
-        let environment = frame.environment;
         // The binding is made once, at the first source use, and every later use of the
         // capture reuses it, in whatever block it is reached from. So it is computed in
         // the entry block, which dominates them all, never at that first use.
         let binding = if let Some(environment) = environment {
-            let place = self.slot_place(original.ty, n);
             let address = if owning {
                 place.map(|place| {
                     let base = match self.capture_frame.as_ref().unwrap().own_record {
                         Some(base) => base,
                         None => {
-                            let prefix = self.entry_const(Ty::Scalar(Scalar::U64), 8);
                             let base = self.entry_address(
                                 AddressBase::Value(environment),
-                                &[Step::Byte(prefix)],
-                                PlaceTy::Value(Ty::Ptr),
+                                &[Step::Field(1)],
+                                PlaceTy::Declared(TypeId(0)),
                             );
                             self.capture_frame.as_mut().unwrap().own_record = Some(base);
                             base
@@ -1688,19 +1699,24 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     )
                 })
             } else {
-                let offset = self.entry_const(Ty::Scalar(Scalar::U64), offset);
-                let address = self.entry_address(
-                    AddressBase::Value(environment),
-                    &[Step::Byte(offset)],
-                    PlaceTy::Value(Ty::Ptr),
-                );
-                let pointer = self.value(Ty::Ptr);
-                self.entry_setup.push(Inst::Read {
-                    result: pointer,
-                    address,
-                    mode: ReadMode::Bits,
-                });
-                place.map(|ty| self.entry_address(AddressBase::Value(pointer), &[], ty))
+                match (place, field) {
+                    (Some(ty), Some(f)) => {
+                        let ptr_ty = self.e.place_ptr(ty);
+                        let address = self.entry_address(
+                            AddressBase::Value(environment),
+                            &[Step::Field(f)],
+                            PlaceTy::Value(ptr_ty),
+                        );
+                        let pointer = self.value(ptr_ty);
+                        self.entry_setup.push(Inst::Read {
+                            result: pointer,
+                            address,
+                            mode: ReadMode::Bits,
+                        });
+                        Some(self.entry_address(AddressBase::Value(pointer), &[], ty))
+                    }
+                    _ => None,
+                }
             };
             Binding::Slot(address)
         } else {
@@ -1818,54 +1834,66 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             _ => None,
         }
     }
-    fn raw_frame(&mut self, words: usize, n: NodeId) -> Option<ValueId> {
-        let ty = self.t.mk(TyKind::Array(scalar(Scalar::U64), words as u64));
-        let address = self.slot(ty, None, n)?;
-        Some(self.pointer(address, n))
-    }
     /// FORM87: a literal's environment belongs to the innermost activation
     /// owning a capture. Intervening closures carry that slot's address.
     fn environment_slot(
         &mut self,
         literal: NodeId,
         owner: u32,
-        words: usize,
+        env_row: TypeId,
         n: NodeId,
     ) -> Option<ValueId> {
         if !self.live() {
             return None;
         }
         if owner == self.frame_level {
-            let ty = self.t.mk(TyKind::Array(scalar(Scalar::U64), words as u64));
-            let place = self.stored_at(ty, "an environment of no words has no slot", n)?;
             self.out.counts.places += 1;
-            let address = self.entry_slot(place, n);
+            let address = self.entry_slot(PlaceTy::Declared(env_row), n);
             return Some(self.pointer(address, n));
         }
-        let frame = self
-            .capture_frame
-            .as_mut()
-            .expect("a nested activation has an environment");
-        // The one source visit forwards each literal along its unique enclosing path.
-        let offset = frame.words as u64 * 8;
-        frame.words += 1;
-        frame.environments.push(CapturedEnvironment {
-            literal,
-            owner,
-            words,
-            offset,
-        });
-        let environment = frame.environment;
-        self.callable_word(environment, WordOffset::Fixed(offset), n)
+        let ptr_ty = self.e.decl_ptr(env_row);
+        let Ty::Ptr(pt) = ptr_ty else { unreachable!() };
+        let (environment, field) = {
+            let frame = self
+                .capture_frame
+                .as_mut()
+                .expect("a nested activation has an environment");
+            // The one source visit forwards each literal along its unique enclosing path.
+            let field = frame.scoped_fields.len() as u32;
+            frame
+                .scoped_fields
+                .push(FieldTy::Ptr(hirsel_core_layout::PtRef(pt.0)));
+            frame.environments.push(CapturedEnvironment {
+                literal,
+                owner,
+                env_row,
+                field,
+            });
+            (frame.environment?, field)
+        };
+        let address = self.address(
+            AddressBase::Value(environment),
+            &[Step::Field(field)],
+            PlaceTy::Value(ptr_ty),
+            n,
+        );
+        Some(self.read_bits(address, ptr_ty, n))
     }
 
-    fn scoped_value(&mut self, code: ValueId, frame: &CaptureFrame, n: NodeId) -> Option<ValueId> {
+    fn scoped_value(
+        &mut self,
+        ty: TyId,
+        code: ValueId,
+        frame: &CaptureFrame,
+        env_row: Option<TypeId>,
+        n: NodeId,
+    ) -> Option<ValueId> {
         let captures = &frame.captures;
-        if captures.is_empty() && frame.environments.is_empty() {
-            let value = self.captureless_callable(code, n);
+        let Some(env_row) = env_row else {
+            let value = self.captureless_callable(ty, code, n);
             self.guarantee_view_descriptor(value, n);
             return value;
-        }
+        };
         for capture in captures {
             self.capture_slot_source(capture.slot, n, capture.synthetic);
         }
@@ -1878,19 +1906,78 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             .chain(frame.environments.iter().map(|e| e.owner))
             .max()
             .unwrap_or(self.frame_level);
-        let environment = self.environment_slot(n, owner, frame.words as usize, n)?;
+        let environment = self.environment_slot(n, owner, env_row, n)?;
         for capture in captures {
+            let Some(field) = capture.field else {
+                continue;
+            };
             let pointer = self.capture_address(capture.slot, n)?;
-            self.store_word(environment, WordOffset::Fixed(capture.offset), pointer, n);
+            let FieldTy::Ptr(expected_pt) =
+                self.e.module.types[env_row.index()].fields(None).unwrap()[field as usize].ty
+            else {
+                unreachable!("scoped closure environment capture field is FieldTy::Ptr")
+            };
+            let ptr_ty = Ty::Ptr(expected_pt);
+            let pointer = if self.b.values[pointer.index()] == ptr_ty {
+                pointer
+            } else if let Some(&Pointee::Place(expected_place)) =
+                self.e.module.pointees.get(expected_pt.index())
+            {
+                let retyped = self.address(AddressBase::Value(pointer), &[], expected_place, n);
+                self.pointer(retyped, n)
+            } else {
+                pointer
+            };
+            let at = self.address(
+                AddressBase::Value(environment),
+                &[Step::Field(field)],
+                PlaceTy::Value(ptr_ty),
+                n,
+            );
+            self.inst(
+                Inst::Store {
+                    address: at,
+                    value: pointer,
+                },
+                n,
+            );
         }
         for captured in &frame.environments {
             let pointer =
-                self.environment_slot(captured.literal, captured.owner, captured.words, n)?;
-            self.store_word(environment, WordOffset::Fixed(captured.offset), pointer, n);
+                self.environment_slot(captured.literal, captured.owner, captured.env_row, n)?;
+            let ptr_ty = self.b.values[pointer.index()];
+            let at = self.address(
+                AddressBase::Value(environment),
+                &[Step::Field(captured.field)],
+                PlaceTy::Value(ptr_ty),
+                n,
+            );
+            self.inst(
+                Inst::Store {
+                    address: at,
+                    value: pointer,
+                },
+                n,
+            );
         }
-        let carrier = self.raw_frame(2, n)?;
-        self.store_word(carrier, WordOffset::Fixed(0), code, n);
-        self.store_word(carrier, WordOffset::Environment, environment, n);
+        let id = match self.rep(ty) {
+            Ok(Rep::Place(id)) => id,
+            Ok(_) => unreachable!("a scoped callable has a carrier"),
+            Err(what) => {
+                self.gap(n, what);
+                return None;
+            }
+        };
+        let to = self.result_slot(PlaceTy::Declared(id), n);
+        self.inst(
+            Inst::Closure {
+                to,
+                code,
+                env: environment,
+            },
+            n,
+        );
+        let carrier = self.pointer(to, n);
         let mut projected = frame.projected.clone();
         for capture in &mut projected {
             capture.path = capture
@@ -2015,8 +2102,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             let projected = Capture {
                 slot: at.place.slot,
+                field: None,
                 mode: Mode::View,
-                offset: 0,
                 site: n,
                 path: Some(path),
                 synthetic: false,
@@ -2562,36 +2649,113 @@ impl Descriptors {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    fn captureless_callable(&mut self, code: ValueId, n: NodeId) -> Option<ValueId> {
-        let carrier = self.raw_frame(2, n)?;
-        let null = self.konst(Ty::Ptr, 0, n)?;
-        self.store_word(carrier, WordOffset::Fixed(0), code, n);
-        self.store_word(carrier, WordOffset::Environment, null, n);
-        Some(carrier)
+    fn captureless_callable(&mut self, ty: TyId, code: ValueId, n: NodeId) -> Option<ValueId> {
+        let id = match self.rep(ty) {
+            Ok(Rep::Place(id)) => id,
+            Ok(_) => unreachable!("a closure callable has a carrier"),
+            Err(what) => {
+                self.gap(n, what);
+                return None;
+            }
+        };
+        let to = self.result_slot(PlaceTy::Declared(id), n);
+        let env_ty = self.e.token_ptr(IrTokenKind::Env);
+        let null = self.konst(env_ty, 0, n)?;
+        self.inst(
+            Inst::Closure {
+                to,
+                code,
+                env: null,
+            },
+            n,
+        );
+        Some(self.pointer(to, n))
+    }
+    fn patch_closure_env_ty(&mut self, env_ty: Ty) {
+        if let Some(env_val) = self.capture_frame.as_ref().and_then(|f| f.environment) {
+            self.b.values[env_val.index()] = env_ty;
+        }
+        if let Some(func) = self.func {
+            let old_sig = self.e.source_signature(func);
+            let mut sig = self.e.module.signatures[old_sig.index()].clone();
+            if !sig.params.is_empty() {
+                sig.params[0] = Param::Value(env_ty);
+                let abi = self
+                    .e
+                    .source_signatures
+                    .conventions
+                    .get(old_sig.index())
+                    .cloned()
+                    .unwrap_or_default();
+                let new_sig = self.e.sig_abi(sig, abi);
+                self.e.module.functions[func.index()].signature = new_sig;
+                self.e.install_source_signature(func, new_sig);
+                self.emitted = Some(new_sig);
+            }
+        }
     }
     /// The closure body discovers its captures in first-use order. Fill in the
-    /// type of its environment record once that list is complete.
+    /// type of its environment record once that list is complete, and patch param 0
+    /// to `ptr(env row)` (owning) or `ptr(place scoped_row)` (scoped).
     fn close_capture_record(&mut self, n: NodeId) -> Option<TypeId> {
         let frame = self.capture_frame.as_ref()?;
-        if !frame.owning || frame.captures.is_empty() {
-            return None;
+        if frame.owning {
+            if frame.captures.is_empty() {
+                return None;
+            }
+            let base = frame.own_record;
+            let types = frame
+                .captures
+                .iter()
+                .map(|capture| frame.outer[capture.slot as usize].unwrap().ty)
+                .collect();
+            let record = self.t.mk(TyKind::Tuple(types));
+            let row = self.place_row(
+                record,
+                "a closure environment without a place is not built",
+                n,
+            )?;
+            if let Some(base) = base {
+                self.b.addresses[base.index()].ty = PlaceTy::Declared(row);
+            }
+            let env_ty = self.e.env_ptr(row);
+            self.patch_closure_env_ty(env_ty);
+            Some(row)
+        } else {
+            if frame.scoped_fields.is_empty() {
+                return None;
+            }
+            let fields: Vec<_> = frame
+                .scoped_fields
+                .iter()
+                .enumerate()
+                .map(|(i, ty)| hirsel_core_layout::Field {
+                    name: format!("c{i}"),
+                    ty: ty.clone(),
+                })
+                .collect();
+            let row = TypeId(self.e.module.types.len() as u32);
+            self.e
+                .module
+                .types
+                .push(std::sync::Arc::new(hirsel_core_layout::Shape {
+                    name: format!("$scoped_env_{}", row.0),
+                    repr: hirsel_core_layout::Repr::Scoped,
+                    body: hirsel_core_layout::Body::Record(fields),
+                    finalizer: None,
+                    clone: None,
+                    codec: None,
+                    key_codec: None,
+                    grant: 0,
+                    send: false,
+                    carried: hirsel_core_layout::Carried::Address,
+                    held: None,
+                    presentation: Default::default(),
+                }));
+            let env_ty = self.e.decl_ptr(row);
+            self.patch_closure_env_ty(env_ty);
+            Some(row)
         }
-        let base = frame.own_record;
-        let types = frame
-            .captures
-            .iter()
-            .map(|capture| frame.outer[capture.slot as usize].unwrap().ty)
-            .collect();
-        let record = self.t.mk(TyKind::Tuple(types));
-        let row = self.place_row(
-            record,
-            "a closure environment without a place is not built",
-            n,
-        )?;
-        if let Some(base) = base {
-            self.b.addresses[base.index()].ty = PlaceTy::Declared(row);
-        }
-        Some(row)
     }
     fn owning_value(
         &mut self,
@@ -2658,10 +2822,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let Some(block) = self.admit_owned(allocation, n) else {
             return (result, None);
         };
-        let prefix = self.konst(Ty::Scalar(Scalar::U64), 8, n).unwrap();
         let fields = self.address(
             AddressBase::Value(block),
-            &[Step::Byte(prefix)],
+            &[Step::Field(1)],
             PlaceTy::Declared(row),
             n,
         );
@@ -2676,9 +2839,15 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.install(at, reps[i], values[i], n);
             }
         }
+        self.inst(
+            Inst::Closure {
+                to,
+                code,
+                env: block,
+            },
+            n,
+        );
         let carrier = self.pointer(to, n);
-        self.store_word(carrier, WordOffset::Fixed(0), code, n);
-        self.store_word(carrier, WordOffset::Environment, block, n);
         self.temp(result, Some(carrier));
         let value = Some(carrier);
         (result, value)

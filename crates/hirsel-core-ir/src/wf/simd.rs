@@ -47,8 +47,22 @@ pub(super) fn simd(
                 && from == to
         }
         Splat => vector(to).is_some_and(|v| from == Ty::Scalar(v.lane())),
-        From => from == Ty::Ptr && vector(to).is_some(),
-        Lanes => from == Ty::Ptr && vector(to).is_some(),
+        From | Lanes => {
+            let ptr_ok = match from {
+                Ty::Ptr(pt) => match c.m.pointees.get(pt.index()) {
+                    Some(Pointee::Storage(_)) => true,
+                    Some(Pointee::Place(p)) => crate::ir::runtime_types::is_plain_place(c.m, *p),
+                    Some(Pointee::Static(d)) => matches!(
+                        c.m.statics.get(d.index()),
+                        Some(Static::Bytes { bytes, .. })
+                            if vector(to).is_some_and(|v| bytes.len() as u64 >= v.size())
+                    ),
+                    _ => false,
+                },
+                _ => false,
+            };
+            ptr_ok && vector(to).is_some()
+        }
         Cast => vector(from)
             .zip(vector(to))
             .is_some_and(|(a, b)| a.is_integer() && b.is_integer() && a.size() == b.size()),

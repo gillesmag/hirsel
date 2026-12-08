@@ -35,6 +35,43 @@ use super::*;
 
 use hirsel_core_layout::{FRAME_LIST_BYTES, FRAME_LIST_LINK_BYTES};
 
+fn frame_field_is_plain(m: &Module, field: &hirsel_core_layout::FieldTy, depth: usize) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    match field {
+        hirsel_core_layout::FieldTy::Scalar(_) | hirsel_core_layout::FieldTy::Vector(_) => true,
+        hirsel_core_layout::FieldTy::Array(inner, _) => frame_field_is_plain(m, inner, depth + 1),
+        hirsel_core_layout::FieldTy::Inline(id) => frame_row_is_plain(m, TypeId(id.0), depth + 1),
+        _ => false,
+    }
+}
+
+fn frame_row_is_plain(m: &Module, id: TypeId, depth: usize) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    let Some(shape) = m.types.get(id.index()) else {
+        return false;
+    };
+    if !matches!(
+        shape.repr,
+        hirsel_core_layout::Repr::Own | hirsel_core_layout::Repr::Scoped
+    ) {
+        return false;
+    }
+    match &shape.body {
+        hirsel_core_layout::Body::Record(fields) => fields
+            .iter()
+            .all(|f| frame_field_is_plain(m, &f.ty, depth + 1)),
+        hirsel_core_layout::Body::Variant(cases) => cases.iter().all(|c| {
+            c.fields
+                .iter()
+                .all(|f| frame_field_is_plain(m, &f.ty, depth + 1))
+        }),
+    }
+}
+
 /// The core `list` operations that may take a frame-backed list as `mut`.
 const IN_PLACE: [&str; 6] = [
     "list.push",
@@ -253,7 +290,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return;
         }
         let item = args[0];
-        if self.list_storage_static(item) != Some(true) || self.drop_id(item).is_some() {
+        let plain = match self.rep(item) {
+            Ok(Rep::Scalar(Ty::Scalar(_) | Ty::Vector(_))) => true,
+            Ok(Rep::Place(id)) if !self.e.generic_names.contains_key(&id) => {
+                self.e.size(id) != 0 && frame_row_is_plain(&self.e.module, id, 0)
+            }
+            _ => false,
+        };
+        if !plain || self.drop_id(item).is_some() {
             return;
         }
         let AddressBase::Slot(slot) = self.b.addresses[address.index()].base else {
@@ -370,10 +414,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> Option<()> {
         let frame = self.pointer(f.bytes, n);
         let data = self.carrier_word(header, carrier, SeqWord::Data, n);
+        let storage_ty = self.b.values[data.index()];
         let field = self.edge_field(f.item, n)?;
         let room = self.layout_word(LayoutQuery::FrameCapacity(field), n);
         let fits = self.list_compare(CompareOp::Le, new_cap, room, n);
-        let null = self.konst(Ty::Ptr, 0, n)?;
+        let null = self.konst(storage_ty, 0, n)?;
+        let header_addr = self.address(
+            AddressBase::Value(header),
+            &[],
+            PlaceTy::Declared(carrier),
+            n,
+        );
         let [unowned, first] = [(); 2].map(|_| self.new_block(&[]));
         let inside = if f.lent {
             None
@@ -389,11 +440,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.list_branch(fits, first, current, n);
         // The first storage, or static bytes' copy, in the frame.
         self.start(first);
-        let (ok, available) = if f.lent {
-            let (block, available) = self.list_allocate(plan, AllocPlace::LentFrame(frame), n);
-            (self.list_compare(CompareOp::Ne, block, null, n), available)
+        let (lent_block, ok, available) = if f.lent {
+            let (block, available) = self.list_allocate(plan, AllocPlace::LentFrame(f.bytes), n);
+            (
+                Some(block),
+                self.list_compare(CompareOp::Ne, block, null, n),
+                available,
+            )
         } else {
-            self.frame_admit(f.bytes, plan.charge, Some(plan.overflow), false, n)
+            let (ok, available) =
+                self.frame_admit(f.bytes, plan.charge, Some(plan.overflow), false, n);
+            (None, ok, available)
         };
         let (copy, refused) = (self.new_block(&[]), self.new_block(&[]));
         self.list_branch(ok, copy, refused, n);
@@ -405,11 +462,28 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let (fill, commit) = (self.new_block(&[]), self.new_block(&[]));
         self.list_branch(nonempty, fill, commit, n);
         self.start(fill);
-        self.frame_copy(frame, data, moved, n);
+        self.frame_copy(lent_block.unwrap_or(frame), data, moved, n);
         self.jump(commit, &[], n);
         self.start(commit);
-        self.set_carrier_word(header, carrier, SeqWord::Data, frame, n);
-        self.set_carrier_word(header, carrier, SeqWord::Cap, new_cap, n);
+        let commit_kind = match lent_block {
+            Some(block) => hirsel_core_ir::CarrierKind::Block {
+                block,
+                len,
+                capacity: new_cap,
+            },
+            None => hirsel_core_ir::CarrierKind::Frame {
+                storage: f.bytes,
+                len,
+                capacity: new_cap,
+            },
+        };
+        self.inst(
+            Inst::Carrier {
+                to: header_addr,
+                kind: commit_kind,
+            },
+            n,
+        );
         self.jump(success, &[], n);
         // Local-only storage keeps its in-frame growth. The shared grow path
         // replaces lent storage and settles its original payer.
@@ -426,7 +500,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.start(refused);
         self.jump(error, &[plan.charge, available], n);
         self.start(grown);
-        self.set_carrier_word(header, carrier, SeqWord::Cap, new_cap, n);
+        self.inst(
+            Inst::Carrier {
+                to: header_addr,
+                kind: hirsel_core_ir::CarrierKind::Frame {
+                    storage: f.bytes,
+                    len,
+                    capacity: new_cap,
+                },
+            },
+            n,
+        );
         self.jump(success, &[], n);
         self.start(spill);
         let (block, available) = self.list_allocate(plan, AllocPlace::Current, n);
@@ -437,8 +521,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.jump(error, &[plan.charge, available], n);
         self.start(moved_out);
         self.frame_copy(block, frame, moved, n);
-        self.set_carrier_word(header, carrier, SeqWord::Data, block, n);
-        self.set_carrier_word(header, carrier, SeqWord::Cap, new_cap, n);
+        self.inst(
+            Inst::Carrier {
+                to: header_addr,
+                kind: hirsel_core_ir::CarrierKind::Block {
+                    block,
+                    len,
+                    capacity: new_cap,
+                },
+            },
+            n,
+        );
         self.inst(Inst::FrameRefund { storage: f.bytes }, n);
         self.jump(success, &[], n);
         Some(())

@@ -477,7 +477,8 @@ pub(super) fn names(
         for k in b.blocks.iter().skip(1) {
             for p in k.params.get(&b.pools.values).unwrap_or_default() {
                 let idx = p.index();
-                if joined[idx] || b.values[idx] != Ty::Ptr || under.vals[idx].is_empty() {
+                if joined[idx] || !matches!(b.values[idx], Ty::Ptr(_)) || under.vals[idx].is_empty()
+                {
                     continue;
                 }
                 let mixed = || {
@@ -558,7 +559,11 @@ fn holders(m: &Module, b: &Body, scratch: &Debit<'_>) -> Result<Holders, Error> 
         {
             let t = match ats.get(address.index()).map(|w| &w.at) {
                 Some(places::At::Pointer(_)) => None,
-                Some(&places::At::Counted(t)) => Some(t),
+                Some(places::At::Counted(
+                    hirsel_core_layout::FieldTy::Rc(t)
+                    | hirsel_core_layout::FieldTy::Arc(t)
+                    | hirsel_core_layout::FieldTy::Shared(t),
+                )) => Some(TypeId(t.0)),
                 _ => continue,
             };
             scratch.reserve(&mut reads, 1)?;
@@ -603,7 +608,7 @@ pub(super) fn loans(
     let mut vals: Vec<Vec<Pl>> = Vec::new();
     scratch.reserve(&mut vals, b.values.len())?;
     for (v, ty) in b.values.iter().enumerate() {
-        if *ty == Ty::Ptr && !named[v] {
+        if matches!(*ty, Ty::Ptr(_)) && !named[v] {
             scratch.allocation::<Pl>(1)?;
             vals.push(vec![Pl {
                 root: b.slots.len() + v,
@@ -663,7 +668,7 @@ fn spans(
     for a in &b.addresses {
         let size = match a.ty {
             PlaceTy::Value(Ty::Scalar(s)) => Some(s.size()),
-            PlaceTy::Value(Ty::Ptr) => Some(8),
+            PlaceTy::Value(Ty::Ptr(_)) => Some(8),
             PlaceTy::Value(Ty::Vector(v)) => Some(v.size()),
             // A resource or region place holds its pointer.
             PlaceTy::Declared(t)
@@ -806,11 +811,12 @@ pub(super) fn check_call(
     let sig = &m.signatures[site.signature.index()];
     let args = site.args.get(&b.pools.args).unwrap_or_default();
     let dest = usize::from(sig.dest.is_some());
+    let skip = usize::from(matches!(site.callee, Callee::Closure(_)));
     for (i, arg) in args.iter().enumerate() {
         let Arg::Address(a) = *arg else { continue };
         if i >= dest
             && !matches!(
-                sig.params[i - dest],
+                sig.params[i - dest + skip],
                 Param::Address {
                     loan: Loan::Mut,
                     ..
@@ -837,6 +843,17 @@ pub(super) fn check_call(
                 }
             }
         }
+        if let Callee::Closure(closure_addr) = site.callee {
+            for p in &n.addrs[a.index()] {
+                scratch.check()?;
+                if n.addrs[closure_addr.index()].iter().any(|q| overlap(p, q)) {
+                    return Err(Error::Invalid(format!(
+                        "a{}: a mut place overlaps closure callee a{}",
+                        a.0, closure_addr.0
+                    )));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -851,7 +868,7 @@ pub(super) fn check_moves(b: &Body, layouts: &mut Layouts<'_, '_>) -> Result<(),
             let t = match b.addresses[a.index()].ty {
                 PlaceTy::Declared(t) => t,
                 // A scalar's bytes own nothing; a pointer may be an owner.
-                PlaceTy::Value(Ty::Ptr) => {
+                PlaceTy::Value(Ty::Ptr(_)) => {
                     return Err(Error::Invalid(format!(
                         "a{}: move requires plain operands",
                         a.0
@@ -883,7 +900,7 @@ pub(super) fn ptr_args(b: &Body, e: &Edge) -> Vec<(ValueId, ValueId)> {
     let args = e.args.get(&b.pools.values).unwrap_or_default();
     args.iter()
         .zip(params)
-        .filter(|(_, p)| b.values[p.index()] == Ty::Ptr)
+        .filter(|(_, p)| matches!(b.values[p.index()], Ty::Ptr(_)))
         .map(|(a, p)| (*a, *p))
         .collect()
 }
@@ -892,7 +909,9 @@ pub(super) fn ptr_args(b: &Body, e: &Edge) -> Vec<(ValueId, ValueId)> {
 /// signature with a `dest`.
 pub(super) fn anchors(s: &Signature, specialized: bool) -> R {
     need(
-        s.anchors.is_empty() || s.dest.is_some() || specialized && s.results == [Ty::Ptr],
+        s.anchors.is_empty()
+            || s.dest.is_some()
+            || specialized && matches!(s.results.as_slice(), [Ty::Ptr(_)]),
         || "anchors a result with no dest".into(),
     )?;
     need(s.anchors.windows(2).all(|w| w[0] < w[1]), || {

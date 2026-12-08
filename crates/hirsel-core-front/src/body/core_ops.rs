@@ -34,6 +34,7 @@ mod tls_result;
 mod udp_runtime;
 mod until;
 mod with_unique;
+#[cfg(test)]
 use binding::OPERATIONS;
 pub(crate) use binding::binding;
 pub(super) use binding::{runner_call, simd_call};
@@ -325,13 +326,30 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Kernel::ChannelNew => self.runtime_channel(types[0], vals[0]?, result, n),
             Kernel::LatestNew => self.runtime_latest_new(types[0], vals[0], result, n),
             Kernel::SharedNew => self.runtime_shared_new(types[0], vals[0], result, n),
-            Kernel::SharedShare => self.clone_handle(RtOp::SharedShare, vals[0]?, result, n),
-            Kernel::LatestHandle => self.clone_handle(RtOp::LatestHandle, vals[0]?, result, n),
+            Kernel::SharedShare => {
+                let id = self.runtime_type(types[0], n)?;
+                let node = self.runtime_handle(vals[0]?, n);
+                let [node, ..] =
+                    self.runtime_row(RtOp::SharedShare { item: id }, &[Arg::Value(node)], n)?;
+                self.runtime_carrier(result, node, n)
+            }
+            Kernel::LatestHandle => {
+                let handle = self.runtime_handle(vals[0]?, n);
+                let [handle, ..] =
+                    self.runtime_row(RtOp::LatestHandle, &[Arg::Value(handle)], n)?;
+                self.runtime_carrier(result, handle, n)
+            }
             Kernel::LatestPublish => {
+                let Some(arc_decl) = self.p.core_decl("Arc") else {
+                    self.gap(n, "latest.publish without the prelude's Arc is not built");
+                    return None;
+                };
+                let holder = self.t.mk(TyKind::Adt(arc_decl, vec![types[0]]));
+                let id = self.runtime_type(holder, n)?;
                 let handle = self.runtime_handle(vals[0]?, n);
                 let node = self.runtime_handle(vals[1]?, n);
                 self.runtime_row(
-                    RtOp::LatestPublish,
+                    RtOp::LatestPublish { item: id },
                     &[Arg::Value(handle), Arg::Value(node)],
                     n,
                 )?;
@@ -339,8 +357,15 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 None
             }
             Kernel::LatestRead => {
+                let Some(arc_decl) = self.p.core_decl("Arc") else {
+                    self.gap(n, "latest.read without the prelude's Arc is not built");
+                    return None;
+                };
+                let holder = self.t.mk(TyKind::Adt(arc_decl, vec![types[0]]));
+                let id = self.runtime_type(holder, n)?;
                 let handle = self.runtime_handle(vals[0]?, n);
-                let [node, ..] = self.runtime_row(RtOp::LatestRead, &[Arg::Value(handle)], n)?;
+                let [node, ..] =
+                    self.runtime_row(RtOp::LatestRead { item: id }, &[Arg::Value(handle)], n)?;
                 self.runtime_carrier(result, node, n)
             }
             Kernel::Send | Kernel::TrySend => {
@@ -388,16 +413,45 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.runtime_outputs(op, args, n)
     }
 
+    pub(super) fn runtime_row_with_ret(
+        &mut self,
+        op: RtOp,
+        args: &[Arg],
+        ret_pt: Option<PtId>,
+        ret_sig: Option<SigId>,
+        n: NodeId,
+    ) -> Option<[ValueId; 4]> {
+        self.runtime_outputs_with_ret(op, args, ret_pt, ret_sig, n)
+    }
+
     fn runtime_outputs<const N: usize>(
         &mut self,
         op: RtOp,
         args: &[Arg],
         n: NodeId,
     ) -> Option<[ValueId; N]> {
+        self.runtime_outputs_with_ret(op, args, None, None, n)
+    }
+
+    fn runtime_outputs_with_ret<const N: usize>(
+        &mut self,
+        op: RtOp,
+        args: &[Arg],
+        ret_pt: Option<PtId>,
+        ret_sig: Option<SigId>,
+        n: NodeId,
+    ) -> Option<[ValueId; N]> {
         if !self.live() {
             return None;
         }
-        let signature = self.e.sig(op.signature());
+        let arg_tys: Vec<Option<Ty>> = args
+            .iter()
+            .map(|a| match *a {
+                Arg::Value(v) => self.b.values.get(v.index()).copied(),
+                Arg::Address(_) => None,
+            })
+            .collect();
+        let signature = self.e.rt_call_signature(op, &arg_tys, ret_pt, ret_sig);
         let mut output = [ValueId(0); N];
         let count = self.e.module.signatures[signature.index()].results.len();
         for (i, value) in output.iter_mut().enumerate().take(count) {
@@ -420,8 +474,22 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     }
 
     pub(super) fn runtime_handle(&mut self, value: ValueId, n: NodeId) -> ValueId {
-        let field = self.address(AddressBase::Value(value), &[], PlaceTy::Value(Ty::Ptr), n);
-        self.read_bits(field, Ty::Ptr, n)
+        let val_ty = self.b.values[value.index()];
+        let field_ty = match self.e.pointee_of(val_ty).cloned() {
+            Some(Pointee::Place(PlaceTy::Declared(row))) => {
+                self.e.holder_field_ty(row).unwrap_or_else(|| {
+                    panic!("runtime_handle on row {} without holder field 0", row.0)
+                })
+            }
+            _ => panic!("runtime_handle expected declared place pointer, got {val_ty:?}"),
+        };
+        let field = self.address(
+            AddressBase::Value(value),
+            &[Step::Field(0)],
+            PlaceTy::Value(field_ty),
+            n,
+        );
+        self.read_bits(field, field_ty, n)
     }
 
     pub(super) fn runtime_type(&mut self, ty: TyId, n: NodeId) -> Option<TypeId> {
@@ -534,7 +602,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> Option<ValueId> {
         let id = self.runtime_type(ty, n)?;
         let to = self.new_slot(PlaceTy::Declared(id), n);
-        self.runtime_store(to, &[Step::Field(0)], Ty::Ptr, handle, n);
+        let handle_ty = self.b.values[handle.index()];
+        self.runtime_store(to, &[Step::Field(0)], handle_ty, handle, n);
         let value = self.pointer(to, n);
         self.temp(ty, Some(value));
         Some(value)
@@ -695,10 +764,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         )?;
         let [latest, available, ..] =
             self.runtime_row(RtOp::LatestNew { item: id }, &[Arg::Value(node)], n)?;
-        let ok = self.runtime_nonzero(Ty::Ptr, latest, n)?;
+        let latest_ty = self.b.values[latest.index()];
+        let ok = self.runtime_nonzero(latest_ty, latest, n)?;
         self.runtime_admitted(result, ok, [requested, available], n, |cx, to| {
             cx.consume(arc, n);
-            cx.runtime_store(to, &[Step::Field(0)], Ty::Ptr, latest, n);
+            cx.runtime_store(to, &[Step::Field(0)], latest_ty, latest, n);
         })
     }
 
@@ -723,10 +793,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             &[Arg::Address(input), Arg::Value(requested)],
             n,
         )?;
-        let ok = self.runtime_nonzero(Ty::Ptr, node, n)?;
+        let node_ty = self.b.values[node.index()];
+        let ok = self.runtime_nonzero(node_ty, node, n)?;
         self.runtime_admitted(result, ok, [requested, available], n, |cx, to| {
             cx.consume(value, n);
-            cx.runtime_store(to, &[Step::Field(0)], Ty::Ptr, node, n);
+            cx.runtime_store(to, &[Step::Field(0)], node_ty, node, n);
         })
     }
 
@@ -745,14 +816,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let requested = self.runtime_charge(cap, size, base, n)?;
         let [sender, receiver, available, ..] =
             self.runtime_row(RtOp::ChannelNew { item: id }, &[Arg::Value(cap)], n)?;
-        let ok = self.runtime_nonzero(Ty::Ptr, sender, n)?;
+        let sender_ty = self.b.values[sender.index()];
+        let ok = self.runtime_nonzero(sender_ty, sender, n)?;
         self.runtime_admitted(result, ok, [requested, available], n, |cx, to| {
             let TyKind::Tuple(types) = cx.t.kind(result).clone() else {
                 return;
             };
             for (i, (ty, handle)) in types.into_iter().zip([sender, receiver]).enumerate() {
                 if let Some(field) = cx.runtime_field(to, &[Step::Field(i as u32)], ty, n) {
-                    cx.runtime_store(field, &[Step::Field(0)], Ty::Ptr, handle, n);
+                    let hty = cx.b.values[handle.index()];
+                    cx.runtime_store(field, &[Step::Field(0)], hty, handle, n);
                 }
             }
         })
@@ -925,13 +998,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             ],
             n,
         )?;
-        let ok = self.runtime_nonzero(Ty::Ptr, task, n)?;
+        let task_ty = self.b.values[task.index()];
+        let ok = self.runtime_nonzero(task_ty, task, n)?;
         // `task.spawn` raises with `x` still the caller's; `task.try_spawn` hands
         // it back in `Error((c, x))` (CONC-3).
         if !try_spawn {
             return self.runtime_admitted(result, ok, [requested, available], n, |cx, to| {
                 cx.consume(value, n);
-                cx.runtime_store(to, &[Step::Field(0)], Ty::Ptr, task, n);
+                cx.runtime_store(to, &[Step::Field(0)], task_ty, task, n);
             });
         }
         self.consume(value, n);
@@ -943,7 +1017,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 if let Some(at) =
                     cx.runtime_field(to, &[Step::CaseField { case: 0, field: 0 }], ty, n)
                 {
-                    cx.runtime_store(at, &[Step::Field(0)], Ty::Ptr, task, n);
+                    cx.runtime_store(at, &[Step::Field(0)], task_ty, task, n);
                 }
             },
             |cx, to, pair| {
@@ -1001,13 +1075,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         } else {
             payload
         };
-        let node = self.value(Ty::Ptr);
-        let available = self.value(u);
         let edge = match kind {
             None => FieldTy::Box(TypeRef(id.0)),
             Some(Counted::Rc) => FieldTy::Rc(TypeRef(id.0)),
             Some(Counted::Arc) => FieldTy::Arc(TypeRef(id.0)),
         };
+        let node_ty = self.e.node_ptr(edge.clone());
+        let node = self.value(node_ty);
+        let available = self.value(u);
         self.inst(
             Inst::Alloc {
                 result: node,
@@ -1023,10 +1098,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             n,
         );
         // A refusal raises with the value still the caller's, so cleanup drops it.
-        let ok = self.runtime_nonzero(Ty::Ptr, node, n)?;
+        let ok = self.runtime_nonzero(node_ty, node, n)?;
         self.runtime_admitted(result, ok, [charge, available], n, |cx, to| {
             cx.consume(value, n);
-            cx.runtime_store(to, &[Step::Field(0)], Ty::Ptr, node, n);
+            cx.runtime_store(to, &[Step::Field(0)], node_ty, node, n);
             if let Some(at) = cx.owner_payload(node, id, kind.is_some(), n) {
                 let at = match rep {
                     Rep::Scalar(_) => cx.address(
@@ -1047,34 +1122,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(self.t.mk(TyKind::Adt(list, vec![item])))
     }
 
-    /// The word at `offset` in `descriptor`.
-    pub(super) fn descriptor_word(
-        &mut self,
-        descriptor: ValueId,
-        offset: u64,
-        ty: Ty,
-        n: NodeId,
-    ) -> Option<ValueId> {
-        let offset = self.konst(Ty::Scalar(Scalar::U64), offset, n)?;
-        let at = self.address(
-            AddressBase::Value(descriptor),
-            &[Step::Byte(offset)],
-            PlaceTy::Value(ty),
-            n,
-        );
-        Some(self.read_bits(at, ty, n))
-    }
-
     /// `code.callable(s)`: the code word of `s`'s descriptor, or the function
     /// itself when this body described `s`.
-    fn runtime_code_callable(
+    pub(super) fn runtime_code_callable(
         &mut self,
         value: ValueId,
         result: TyId,
         n: NodeId,
     ) -> Option<ValueId> {
         let code = if let Some(&(function, _, _)) = self.static_fns.get(&value) {
-            let code = self.value(Ty::Ptr);
+            let sig = self.e.module.functions[function.index()].signature;
+            let fn_ty = self.e.fn_ptr(sig);
+            let code = self.value(fn_ty);
             self.inst(
                 Inst::FunctionRef {
                     result: code,
@@ -1084,28 +1143,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
             code
         } else {
-            let Some(descriptor) = self.static_fn_pointer(value, n) else {
+            let val_ty = self.b.values[value.index()];
+            let Some(Pointee::Descriptor(sig)) = self.e.pointee_of(val_ty).cloned() else {
                 self.gap(n, "StaticFn callable carriage is not built");
                 return None;
             };
-            let at = self.address(
-                AddressBase::Value(descriptor),
-                &[],
-                PlaceTy::Value(Ty::Ptr),
-                n,
-            );
-            self.callable_pointer(at, ReadMode::DescriptorCode, n)
+            let fn_ty = self.e.fn_ptr(sig);
+            let at = self.address(AddressBase::Value(value), &[], PlaceTy::Value(fn_ty), n);
+            self.callable_pointer(at, ReadMode::DescriptorCode, fn_ty, n)
         };
         self.temp(result, Some(code));
         Some(code)
-    }
-
-    /// A StaticFn's descriptor address: the value itself when it is carried as a
-    /// pointer, else its word reinterpreted.
-    pub(super) fn static_fn_pointer(&mut self, value: ValueId, n: NodeId) -> Option<ValueId> {
-        (self.b.values.get(value.index()) == Some(&Ty::Ptr))
-            .then_some(value)
-            .or_else(|| self.reinterpret(value, Ty::Scalar(Scalar::U64), Ty::Ptr, n))
     }
 
     fn owner_payload(
@@ -1117,10 +1165,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> Option<AddressId> {
         let place = PlaceTy::Declared(id);
         if counted {
-            let offset = self.konst(Ty::Scalar(Scalar::U64), 8, n)?;
-            let at = self.address(AddressBase::Value(node), &[Step::Byte(offset)], place, n);
-            let pointer = self.pointer(at, n);
-            Some(self.address(AddressBase::Value(pointer), &[], place, n))
+            Some(self.address(AddressBase::Value(node), &[Step::Field(1)], place, n))
         } else {
             Some(self.address(AddressBase::Value(node), &[], place, n))
         }
@@ -1237,9 +1282,20 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         result: TyId,
         n: NodeId,
     ) -> Option<ValueId> {
-        let [value, ..] = self.runtime_row(
+        let carrier_ty = match self.t.kind(result).clone() {
+            TyKind::Adt(_, args) => self.bare(args[0]),
+            _ => {
+                self.gap(n, "a provider lookup requires an Option of a view");
+                return None;
+            }
+        };
+        let carrier_row = self.runtime_type(carrier_ty, n)?;
+        let ret_pt = self.e.pt(Pointee::Place(PlaceTy::Declared(carrier_row)));
+        let [value, ..] = self.runtime_row_with_ret(
             RtOp::ArgsGet,
             &[Arg::Value(vals[0]?), Arg::Value(vals[1]?)],
+            Some(ret_pt),
+            None,
             n,
         )?;
         self.runtime_optional_view(value, result, n)
@@ -1260,7 +1316,32 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 .map(|v| v.map(Arg::Value))
                 .collect::<Option<_>>()?
         };
-        let [value, error, ..] = self.runtime_row(RtOp::Host(op), &args, n)?;
+        let ret_pt = if op.tls_view() {
+            let row = self.runtime_type(self.bare(result), n)?;
+            Some(self.e.pt(Pointee::Place(PlaceTy::Declared(row))))
+        } else if op == HostOp::EnvName {
+            let TyKind::Adt(_, args) = self.t.kind(result).clone() else {
+                self.gap(n, "a provider lookup requires an Option of a view");
+                return None;
+            };
+            let row = self.runtime_type(self.bare(args[0]), n)?;
+            Some(self.e.pt(Pointee::Place(PlaceTy::Declared(row))))
+        } else if op == HostOp::EnvGet {
+            let TyKind::Adt(_, res_args) = self.t.kind(result).clone() else {
+                self.gap(n, "env.get requires Result[Option[View], _]");
+                return None;
+            };
+            let TyKind::Adt(_, opt_args) = self.t.kind(res_args[0]).clone() else {
+                self.gap(n, "env.get requires Result[Option[View], _]");
+                return None;
+            };
+            let row = self.runtime_type(self.bare(opt_args[0]), n)?;
+            Some(self.e.pt(Pointee::Place(PlaceTy::Declared(row))))
+        } else {
+            None
+        };
+        let [value, error, ..] =
+            self.runtime_row_with_ret(RtOp::Host(op), &args, ret_pt, None, n)?;
         match op {
             HostOp::EnvLen => Some(value),
             // The view borrows a Hello's or a write half's record (TLS-9).
@@ -1328,7 +1409,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let payload = arguments[0];
         let id = self.runtime_type(result, n)?;
         let to = self.new_slot(PlaceTy::Declared(id), n);
-        let none = self.runtime_compare(Ty::Ptr, value, 0, n)?;
+        let value_ty = self.b.values[value.index()];
+        let none = self.runtime_compare(value_ty, value, 0, n)?;
         let yes = self.new_block(&[]);
         let no = self.new_block(&[]);
         let join = self.new_block(&[]);
@@ -1688,7 +1770,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let (_, at) = self.runtime_place(ty, Some(rule), n)?;
         let tag = self.net_case(at, n);
         let op = RtOp::Host(HostOp::ExecNarrow);
-        let join = self.new_block(&op.signature().results);
+        let join = self.new_block(&[
+            Ty::Scalar(Scalar::U64),
+            Ty::Scalar(Scalar::U8),
+            Ty::Scalar(Scalar::U32),
+            Ty::Scalar(Scalar::U64),
+        ]);
         for case in 0..5 {
             let next = if case != 4 {
                 let matches = self.runtime_compare(Ty::Scalar(Scalar::U32), tag, case, n)?;

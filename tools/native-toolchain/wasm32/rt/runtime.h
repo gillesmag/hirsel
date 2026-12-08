@@ -12,7 +12,7 @@ typedef union {
     int64_t i64[4];  uint64_t u64[4]; double f64[4];
 } VectorBytes;
 typedef struct { word lanes[4], bytes; } MapHash;
-typedef struct { word w[4]; } GlueEntry;
+typedef struct { word hash[4]; uint32_t size; uint8_t bytes[32]; } GlueEntry;
 // The words before `glue_items` are the fixed word `hirsel_invocation`: the
 // lowering reads and writes them at the offsets of layout.h. The rest is the
 // runtime's own.
@@ -25,7 +25,6 @@ typedef struct {
     word next_dest_id;
     GlueEntry *glue_items;
     size_t glue_len, glue_cap;
-    GlueEntry glue_pop_buf;
     MapHash map_hash;
     MapHash map_strong;
     word map_fast[2];

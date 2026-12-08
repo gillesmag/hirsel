@@ -270,7 +270,10 @@ impl<'a> FastVec<'a> {
                 self.u8_u(0);
                 self.scalar_u(s);
             }
-            Ty::Ptr => self.u8_u(1),
+            Ty::Ptr(pt) => {
+                self.u8_u(1);
+                self.var_u32_u(pt.0);
+            }
             Ty::Vector(v) => {
                 self.u8_u(2);
                 self.vector_u(v);
@@ -487,6 +490,80 @@ impl<'a> FastVec<'a> {
                 self.u8_u(26);
                 self.var_u32_u(sig.0);
             }
+            FieldTy::Ptr(pt) => {
+                self.u8_u(27);
+                self.var_u32_u(pt.0);
+            }
+            FieldTy::Descriptor(sig) => {
+                self.u8_u(28);
+                self.var_u32_u(sig.0);
+            }
+            FieldTy::CodeSlot(sig) => {
+                self.u8_u(29);
+                self.var_u32_u(sig.0);
+            }
+        }
+    }
+
+    fn pointee(&mut self, pt: &Pointee) {
+        self.ensure(12);
+        match pt {
+            Pointee::Place(p) => {
+                self.u8_u(0);
+                self.place_ty_u(*p);
+            }
+            Pointee::Node(f) => {
+                self.u8_u(1);
+                self.field_ty(f);
+            }
+            Pointee::Env(t) => {
+                self.u8_u(2);
+                self.var_u32_u(t.0);
+            }
+            Pointee::Storage(f) => {
+                self.u8_u(3);
+                self.field_ty(f);
+            }
+            Pointee::Static(d) => {
+                self.u8_u(4);
+                self.var_u32_u(d.0);
+            }
+            Pointee::Function(s) => {
+                self.u8_u(5);
+                self.var_u32_u(s.0);
+            }
+            Pointee::Descriptor(s) => {
+                self.u8_u(6);
+                self.var_u32_u(s.0);
+            }
+            Pointee::Pack(s) => {
+                self.u8_u(7);
+                self.var_u32_u(s.0);
+            }
+            Pointee::PackSlot(s) => {
+                self.u8_u(8);
+                self.var_u32_u(s.0);
+            }
+            Pointee::PackEntry(s) => {
+                self.u8_u(9);
+                self.var_u32_u(s.0);
+            }
+            Pointee::Token(kind) => {
+                self.u8_u(10);
+                match *kind {
+                    TokenKind::Region => self.u8_u(0),
+                    TokenKind::RegionEntry => self.u8_u(1),
+                    TokenKind::Writer => self.u8_u(2),
+                    TokenKind::Dest => self.u8_u(3),
+                    TokenKind::Context => self.u8_u(4),
+                    TokenKind::Handle(h) => {
+                        self.u8_u(5);
+                        self.u8_u(h as u8);
+                    }
+                    TokenKind::NoStorage => self.u8_u(6),
+                    TokenKind::Env => self.u8_u(7),
+                }
+            }
         }
     }
 
@@ -501,7 +578,7 @@ impl<'a> FastVec<'a> {
     fn shape(&mut self, s: &Shape) {
         self.str(&s.name);
         self.presentation(&s.presentation);
-        self.ensure(5);
+        self.ensure(10);
         match s.repr {
             Repr::Own => self.u8_u(0),
             Repr::Resource => self.u8_u(1),
@@ -558,9 +635,9 @@ impl<'a> FastVec<'a> {
 
     fn signature(&mut self, sig: &Signature) {
         self.ensure(
-            9 + sig.params.len() * 8
+            9 + sig.params.len() * 10
                 + 9
-                + sig.results.len() * 2
+                + sig.results.len() * 6
                 + 6
                 + 9
                 + sig.anchors.len() * 5
@@ -613,19 +690,19 @@ impl<'a> FastVec<'a> {
             self.var_u32_u(v.0);
         }
         // values
-        self.ensure(9 + b.values.len() * 2);
+        self.ensure(9 + b.values.len() * 6);
         self.var_u64_u(b.values.len() as u64);
         for &t in &b.values {
             self.ty_u(t);
         }
         // slots
-        self.ensure(9 + b.slots.len() * 6);
+        self.ensure(9 + b.slots.len() * 8);
         self.var_u64_u(b.slots.len() as u64);
         for &s in &b.slots {
             self.place_ty_u(s);
         }
         // addresses
-        self.ensure(9 + b.addresses.len() * 22);
+        self.ensure(9 + b.addresses.len() * 24);
         self.var_u64_u(b.addresses.len() as u64);
         for a in &b.addresses {
             match a.base {
@@ -756,6 +833,10 @@ impl<'a> FastVec<'a> {
                     self.serde_fallback(&op);
                     self.ensure(34);
                 }
+                Callee::Closure(a) => {
+                    self.u8_u(4);
+                    self.var_u32_u(a.0);
+                }
             }
             self.var_u32_u(c.signature.0);
             self.pool_range_u(c.args);
@@ -840,6 +921,11 @@ impl<'a> FastVec<'a> {
         self.len(m.signatures.len());
         for sig in &m.signatures {
             self.signature(sig);
+        }
+        // pointees
+        self.len(m.pointees.len());
+        for pt in &m.pointees {
+            self.pointee(pt);
         }
         // instances
         self.len(m.instances.len());

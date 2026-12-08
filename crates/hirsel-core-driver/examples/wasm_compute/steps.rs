@@ -11,7 +11,7 @@ use hirsel_core_ir::{Identity, text, wf};
 pub(super) fn check(kit: &ComputeKit) -> Result<(), Box<dyn Error>> {
     let source = "core v1
 type t0 = own \"Marker\" { steps: u64 }
-sig g0 = (ptr, u64) -> (u64)
+sig g0 = (ptr(place t0), u64) -> (u64)
 inst n0 = fixture@1/steps/group [] []
 inst n1 = fixture@1/steps/region [] []
 inst n2 = fixture@1/steps/call [] []
@@ -19,7 +19,7 @@ inst n3 = fixture@1/steps/callee [] []
 fn f0 = n0 g0 {
  addr a0 = v0 : t0
  addr a1 = a0 field 0 : u64
-b0(v0: ptr, v1: u64):
+b0(v0: ptr(place t0), v1: u64):
  address a0
  address a1
  v2: u64 = const 1
@@ -48,7 +48,7 @@ b0(v0: ptr, v1: u64):
 fn f1 = n1 g0 {
  addr a0 = v0 : t0
  addr a1 = a0 field 0 : u64
-b0(v0: ptr, v1: u64):
+b0(v0: ptr(place t0), v1: u64):
  address a0
  address a1
  v2: u64 = const 1
@@ -92,7 +92,7 @@ b5:
 fn f2 = n2 g0 {
  addr a0 = v0 : t0
  addr a1 = a0 field 0 : u64
-b0(v0: ptr, v1: u64):
+b0(v0: ptr(place t0), v1: u64):
  address a0
  address a1
  v2: u64 = const 1
@@ -118,7 +118,7 @@ b0(v0: ptr, v1: u64):
 fn f3 = n3 g0 {
  addr a0 = v0 : t0
  addr a1 = a0 field 0 : u64
-b0(v0: ptr, v1: u64):
+b0(v0: ptr(place t0), v1: u64):
  address a0
  address a1
  v2: u64 = const 1

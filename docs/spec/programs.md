@@ -585,7 +585,7 @@ length-framed bytes `x`.
 
 **Instance identities.** An instance's identity is its definition, the canonical text of the
 implementation chosen for each of its constraints, in order, and the closure hash of each of
-its type arguments, in order. A type's **closure hash** is `H("hirsel.core-closure.v2", c)`,
+its type arguments, in order. A type's **closure hash** is `H("hirsel.core-closure.v3", c)`,
 where `c` is the closure wire encoding of the rows the type reaches, in first-visit order from
 the type, over fields, then held parts, then hook type arguments, then hook signatures. That
 encoding is frozen as it stands at this version of the section: a change to it, including one
@@ -659,13 +659,13 @@ constant numbered at its first reference, in number order.
 
 Every enumeration is written with a tag from a fixed, append-only table, and every count and
 index as unsigned LEB128. The body starts with the seven ASCII bytes `HIRBODY`, a zero byte
-and its normal-form version as a 16-bit little-endian number. Version 7 bodies hold
-retained code ([PROG-6](#prog-6-one-meaning)), constant slots, typed unwrap operands and the
-signature each callable row states. A reader accepts version 7 only.
+and its normal-form version as a 16-bit little-endian number. Version 8 bodies hold
+retained code ([PROG-6](#prog-6-one-meaning)), constant slots, typed unwrap operands, the
+signature each callable row states and the pointee each pointer states. A reader accepts version 8 only.
 Each value has exactly one encoding: a reader refuses a LEB128 number with a redundant byte,
 an unknown tag, a list out of its required order or with a repeat, or bytes left over at the
 end. Decoding and re-encoding a body gives the same bytes. Its
-**body hash** is `H("hirsel.code-body.v7", body)`. Positions and hints go to the body's
+**body hash** is `H("hirsel.code-body.v8", body)`. Positions and hints go to the body's
 **annex** instead, in the body's order: each entry names a position of that body, and an annex
 whose entries do not match its body's instructions, terminators and calls in number and kind is
 malformed. Each terminator's entry also says whether it is a source decision (a coverage site,
@@ -789,7 +789,7 @@ The current code domains are:
 | input | domain |
 |---|---|
 | annex | `hirsel.code-annex.v9` |
-| body | `hirsel.code-body.v7` |
+| body | `hirsel.code-body.v8` |
 | group | `hirsel.code-group.v2` |
 | address | `hirsel.code-address.v1` |
 | builtin | `hirsel.code-builtin.v1` |

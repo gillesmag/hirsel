@@ -396,7 +396,16 @@ impl FunctionEmitter<'_> {
             };
             args.push(ptr(place));
         }
-        for (i, (&a, &p)) in actual[skip..].iter().zip(&sig.params).enumerate() {
+        let params = if let Callee::Closure(addr) = site.callee {
+            let at = self.address(addr);
+            let env_at = self.offset(&at, 8);
+            let env = self.load(&Type::Ptr, &env_at, 8);
+            args.push(ptr(env));
+            &sig.params[1..]
+        } else {
+            &sig.params[..]
+        };
+        for (i, (&a, &p)) in actual[skip..].iter().zip(params).enumerate() {
             let operand = match a {
                 Arg::Address(a) => {
                     let pointer = self.address(a);
@@ -458,6 +467,10 @@ impl FunctionEmitter<'_> {
                 Value::global(name)
             }
             Callee::Indirect(v) => self.numeric(v),
+            Callee::Closure(addr) => {
+                let at = self.address(addr);
+                self.load(&Type::Ptr, &at, 8)
+            }
             Callee::Runtime(_) | Callee::PackExport(_) => unreachable!(),
         }
     }
@@ -467,10 +480,12 @@ impl FunctionEmitter<'_> {
         ending: &super::forward::Ending,
         layouts: &CallLayouts,
     ) -> bool {
-        if matches!(site.callee, Callee::Runtime(_) | Callee::PackExport(_))
-            || self
-                .function
-                .is_some_and(|f| self.module.functions[f.index()].pack_export)
+        if matches!(
+            site.callee,
+            Callee::Runtime(_) | Callee::PackExport(_) | Callee::Closure(_)
+        ) || self
+            .function
+            .is_some_and(|f| self.module.functions[f.index()].pack_export)
         {
             return false;
         }

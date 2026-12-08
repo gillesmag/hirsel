@@ -12,7 +12,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     pub(super) fn null_guard(&self, f: FuncId, b: &Body) -> &NullGuard {
         self.null_guards[f.index()].get_or_init(|| {
             let sig = &self.m.signatures[self.m.functions[f.index()].signature.index()];
-            NullGuard::new(b, sig)
+            NullGuard::new(self.m, b, sig)
         })
     }
 
@@ -45,18 +45,20 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             return self.null_walk();
         }
         let (mut p, mut at) = match info.base {
-            AddressBase::Slot(s) => match b.slots[s.index()] {
-                PlaceTy::Declared(t) => (slots[s.index()], self.at_of(TypeRef(t.0))),
-                PlaceTy::Value(_) => (slots[s.index()], At::Other),
-            },
-            // A pointer value names the storage it points at: a typed address with
-            // no steps is that value itself (a resource's block, a box payload).
-            AddressBase::Value(v) => match info.ty {
-                PlaceTy::Declared(t) if info.steps.len == 0 => {
-                    (vals[v.index()], At::Decl(TypeRef(t.0)))
-                }
-                _ => (vals[v.index()], At::Other),
-            },
+            AddressBase::Slot(s) => (slots[s.index()], self.at_place(b.slots[s.index()])),
+            AddressBase::Value(v) => {
+                let base_at = match b.values[v.index()] {
+                    Ty::Ptr(pt) => match self.m.pointees[pt.index()] {
+                        Pointee::Storage(_) => match info.ty {
+                            PlaceTy::Declared(t) if info.steps.len == 0 => self.at_of(TypeRef(t.0)),
+                            _ => At::Other,
+                        },
+                        _ => self.at_pointee(pt),
+                    },
+                    _ => At::Other,
+                };
+                (vals[v.index()], base_at)
+            }
             AddressBase::Address(x) => places[x.index()],
         };
         for step in info.steps.get(&b.pools.steps).unwrap() {
@@ -68,12 +70,36 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     }
                     (p, at) = match at {
                         At::Ptr(t) => (target, At::Decl(t)),
+                        At::Box(t) => (target, self.at_of(t)),
                         At::Counted(t) => (target + 8, self.at_of(t)),
+                        At::PtrVal(pt) => (target, self.at_pointee(pt)),
                         _ => panic!("deref of an untyped place"),
                     };
                     continue;
                 }
-                Step::Field(f) => (None, f),
+                Step::Field(f) => match at {
+                    At::Node(t) => match f {
+                        0 => {
+                            at = At::Other;
+                            continue;
+                        }
+                        1 => {
+                            p += 8;
+                            at = self.at_of(t);
+                            continue;
+                        }
+                        _ => panic!("counted node has only fields 0 and 1"),
+                    },
+                    At::Env(t) => match f {
+                        1 => {
+                            p += 8;
+                            at = At::Decl(t);
+                            continue;
+                        }
+                        _ => panic!("environment block payload is field 1"),
+                    },
+                    _ => (None, f),
+                },
                 Step::CaseField { case, field } => (Some(case), field),
                 Step::Element(i) => {
                     let At::Array(k) = at else {
@@ -90,31 +116,24 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 }
                 Step::Byte(n) => {
                     p += vals[n.index()];
-                    // A byte offset is untyped for raw buffers, but the front can
-                    // also use it to address a declared inline value in a closure
-                    // environment. Preserve that declared row so a following field
-                    // step remains typed (LANG-14 by-value captures).
-                    at = match info.ty {
-                        PlaceTy::Declared(t) => self.at_of(TypeRef(t.0)),
-                        PlaceTy::Value(_) => At::Other,
-                    };
+                    at = self.at_place(info.ty);
                     continue;
                 }
                 Step::Seq(w) => {
-                    let At::Seq(size) = at else {
+                    let Some(size) = self.unwrap_seq(at) else {
                         panic!("seq word of a place that is not a seq field")
                     };
                     p += w.offset();
-                    at = At::Word(w, size);
+                    at = match size {
+                        Some(size) => At::Word(w, size),
+                        None => At::Other,
+                    };
                     continue;
                 }
                 Step::Index(i) => {
                     // Raw storage of elements of the address's type.
                     p += vals[i.index()] * self.place_size(info.ty);
-                    at = match info.ty {
-                        PlaceTy::Declared(t) => self.at_of(TypeRef(t.0)),
-                        PlaceTy::Value(_) => At::Other,
-                    };
+                    at = self.at_place(info.ty);
                     continue;
                 }
             };
@@ -139,16 +158,40 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     ) -> X<()> {
         let args = site.args.get(&b.pools.args).unwrap();
         let mut words = self.take_words();
-        for arg in args {
-            match *arg {
-                Arg::Value(v) => vectors.push(b, vals, v, &mut words),
-                Arg::Address(a) => words.push(places[a.index()].0),
+        let sig = &self.m.signatures[site.signature.index()];
+        let closure_target = if let Callee::Closure(at) = site.callee {
+            let p = places[at.index()].0;
+            self.touch(at, p, 16, false);
+            let code = self.read_scalar(p, 8);
+            let env = self.read_scalar(p + 8, 8);
+            let dest_n = usize::from(sig.dest.is_some());
+            for arg in &args[..dest_n] {
+                match *arg {
+                    Arg::Value(v) => vectors.push(b, vals, v, &mut words),
+                    Arg::Address(a) => words.push(places[a.index()].0),
+                }
             }
-        }
+            words.push(env);
+            for arg in &args[dest_n..] {
+                match *arg {
+                    Arg::Value(v) => vectors.push(b, vals, v, &mut words),
+                    Arg::Address(a) => words.push(places[a.index()].0),
+                }
+            }
+            Some(FuncId((code - FN_BASE) as u32))
+        } else {
+            for arg in args {
+                match *arg {
+                    Arg::Value(v) => vectors.push(b, vals, v, &mut words),
+                    Arg::Address(a) => words.push(places[a.index()].0),
+                }
+            }
+            None
+        };
         let args = words;
         let held = self.frozen.len();
         if self.checks {
-            self.lend(&self.m.signatures[site.signature.index()], &args);
+            self.lend(sig, &args);
         }
         let r = match site.callee {
             Callee::Direct(f) => {
@@ -157,6 +200,12 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             }
             Callee::Indirect(v) | Callee::PackExport(v) => {
                 let callee = FuncId((vals[v.index()] - FN_BASE) as u32);
+                let signature = site.signature;
+                self.count_call(CallKey::Indirect { signature, callee });
+                self.call(t, callee, &args)
+            }
+            Callee::Closure(_) => {
+                let callee = closure_target.unwrap();
                 let signature = site.signature;
                 self.count_call(CallKey::Indirect { signature, callee });
                 self.call(t, callee, &args)
@@ -366,10 +415,9 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     let p = places[address.index()].0;
                     let word = self.read_scalar(p, n);
                     // A descriptor's code word is the distance from it to the code.
-                    vals[result.index()] = if mode == ReadMode::DescriptorCode {
-                        p.wrapping_add(word)
-                    } else {
-                        word
+                    vals[result.index()] = match mode {
+                        ReadMode::DescriptorCode | ReadMode::PackEntry => p.wrapping_add(word),
+                        ReadMode::Bits | ReadMode::Take => word,
                     };
                 }
                 if let (p, At::Word(w, size)) = places[address.index()] {
@@ -465,7 +513,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 match self.guest_admission(&l, n, overflow.is_some_and(|v| vals[v.index()] != 0))? {
                     Err(room) => (vals[result.index()], vals[available.index()]) = (0, room),
                     Ok(()) if let AllocPlace::LentFrame(at) = place => {
-                        let p = vals[at.index()];
+                        let p = places[at.index()].0;
                         let slot = &mut self.mem[split(p).0];
                         slot.limit = Some(l);
                         slot.charge = n;
@@ -787,6 +835,109 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 if kind == Counted::Arc {
                     self.event(ARC_UNWRAP, 0, u64::from(unique));
                 }
+            }
+            Inst::Closure { to, code, env } => {
+                let p = places[to.index()].0;
+                self.touch(to, p, 16, true);
+                self.store(p, 8, vals[code.index()]);
+                self.store(p + 8, 8, vals[env.index()]);
+            }
+            Inst::Carrier { to, kind } => {
+                let p = places[to.index()].0;
+                self.touch(to, p, hirsel_core_layout::SEQ_CARRIER as usize, true);
+                let (data, len, cap) = match kind {
+                    CarrierKind::Empty => {
+                        let zst = match carrier_edge(&self.m.types, b.addresses[to.index()].ty) {
+                            Some(FieldTy::Seq(e)) => self.stride(e) == 0,
+                            _ => false,
+                        };
+                        (0, 0, if zst { u64::MAX } else { 0 })
+                    }
+                    CarrierKind::Block {
+                        block,
+                        len,
+                        capacity,
+                    } => (
+                        vals[block.index()],
+                        vals[len.index()],
+                        vals[capacity.index()],
+                    ),
+                    CarrierKind::Slice { from, lo, hi } => {
+                        let fp = places[from.index()].0;
+                        let lo = vals[lo.index()];
+                        let hi = vals[hi.index()];
+                        let stride = match carrier_edge(&self.m.types, b.addresses[to.index()].ty) {
+                            Some(FieldTy::Seq(e)) => self.stride(e),
+                            _ => 0,
+                        };
+                        let len = hi - lo;
+                        let data = if carrier_edge(&self.m.types, b.addresses[from.index()].ty)
+                            .is_some()
+                        {
+                            self.touch(from, fp, hirsel_core_layout::SEQ_CARRIER as usize, false);
+                            let src_data = self.read_scalar(fp, 8);
+                            if src_data == 0 {
+                                0
+                            } else {
+                                src_data + lo * stride
+                            }
+                        } else {
+                            fp + lo * stride
+                        };
+                        (data, len, len)
+                    }
+                    CarrierKind::Column { from, field } => {
+                        let fp = places[from.index()].0;
+                        self.touch(from, fp, hirsel_core_layout::SEQ_CARRIER as usize, false);
+                        let src_data = self.read_scalar(fp, 8);
+                        let src_len = self.read_scalar(fp + 8, 8);
+                        let src_cap = self.read_scalar(fp + 16, 8);
+                        let mut off = 0u64;
+                        if let Some(FieldTy::Columns(row)) =
+                            carrier_edge(&self.m.types, b.addresses[from.index()].ty)
+                        {
+                            let strides = hirsel_core_layout::column_strides(
+                                &self.m.types,
+                                &self.recipes,
+                                row,
+                            );
+                            for (_, stride) in strides.into_iter().take(field as usize) {
+                                off += (src_cap * stride).next_multiple_of(8);
+                            }
+                        }
+                        let data = if src_data == 0 { 0 } else { src_data + off };
+                        (data, src_len, src_len)
+                    }
+                    CarrierKind::Static { data, len } => (ptr(data.index(), 0), len, 0),
+                    CarrierKind::StaticComputed { data } => {
+                        let base = ptr(data.index(), 0);
+                        let len = self.load(base, 8);
+                        (if len == 0 { 0 } else { base + 8 }, len, 0)
+                    }
+                    CarrierKind::DescriptorIdentity { descriptor } => {
+                        let d = vals[descriptor.index()];
+                        let len = self.load(d + 8, 8);
+                        (if len == 0 { 0 } else { d + 24 }, len, 0)
+                    }
+                    CarrierKind::DescriptorRevision { descriptor } => {
+                        let d = vals[descriptor.index()];
+                        let rev = d.wrapping_add(self.load(d + 16, 8));
+                        let len = if rev == 0 { 0 } else { self.load(rev, 8) };
+                        (if len == 0 { 0 } else { rev + 8 }, len, 0)
+                    }
+                    CarrierKind::Frame {
+                        storage,
+                        len,
+                        capacity,
+                    } => (
+                        places[storage.index()].0,
+                        vals[len.index()],
+                        vals[capacity.index()],
+                    ),
+                };
+                self.store(p, 8, data);
+                self.store(p + 8, 8, len);
+                self.store(p + 16, 8, cap);
             }
         }
         Ok(())

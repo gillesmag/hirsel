@@ -93,7 +93,7 @@ pub(super) fn fail_modelled(inst: &Inst, body: &IrBody) -> bool {
         // prelude store/codec call is total by S4, a builtin is translated by its checked form.
         Inst::Call { call } => !matches!(
             body.calls[call.index()].callee,
-            Callee::Indirect(_) | Callee::PackExport(_)
+            Callee::Indirect(_) | Callee::Closure(_) | Callee::PackExport(_)
         ),
         // The reverse join demands a matching arithmetic or index expression.
         Inst::Binary { .. } | Inst::Address { .. } => true,
@@ -138,7 +138,7 @@ fn exclusions(name: &str, ir: &Module, body: &IrBody, stats: &mut JoinStats) {
         }
         match inst {
             Inst::Call { call } => match &body.calls[call.index()].callee {
-                Callee::Indirect(_) | Callee::PackExport(_) => {
+                Callee::Indirect(_) | Callee::Closure(_) | Callee::PackExport(_) => {
                     stats.refused.push(format!("{name}: indirect call at {at}"))
                 }
                 Callee::Runtime(op) if !modelled_runtime(op) => stats
@@ -170,6 +170,9 @@ fn exclusions(name: &str, ir: &Module, body: &IrBody, stats: &mut JoinStats) {
                     impl hirsel_core_layout::RefVisit for Visit<'_> {
                         fn ty(&mut self, r: hirsel_core_layout::TypeRef) {
                             self.stack.push(r.index());
+                        }
+                        fn pointee(&mut self, p: hirsel_core_layout::PtRef) {
+                            self.ir.pointees[p.index()].for_each_ref(self);
                         }
                         fn sig(&mut self, s: hirsel_core_layout::SigRef) {
                             let sig = &self.ir.signatures[s.index()];

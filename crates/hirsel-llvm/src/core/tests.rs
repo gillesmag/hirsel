@@ -242,13 +242,13 @@ sig g1 = (&view t0) -> (u64)
 inst n0 = tests@1/view_wrapper/empty [] []
 inst n1 = tests@1/view_wrapper/length [] []
 fn f0 = n0 g0 {
-b0(v0: ptr):
+b0(v0: ptr(place t0)):
   return
 }
 fn f1 = n1 g1 {
   addr a0 = v0 : t0
   addr a1 = a0 field 0 byte v1 : u64
-b0(v0: ptr):
+b0(v0: ptr(place t0)):
   v1: u64 = const 8
   address a0
   address a1
@@ -287,7 +287,7 @@ sig g1 = (&view t0, bool) -> (u64)
 inst n0 = tests@1/view_exit/empty [] []
 inst n1 = tests@1/view_exit/value [] []
 fn f0 = n0 g0 {
-b0(v0: ptr, v1: bool):
+b0(v0: ptr(place t0), v1: bool):
   branch v1, b1, b2
 b1:
   return
@@ -295,7 +295,7 @@ b2:
   return
 }
 fn f1 = n1 g1 {
-b0(v0: ptr, v1: bool):
+b0(v0: ptr(place t0), v1: bool):
   branch v1, b1, b2
 b1:
   v2: u64 = const 7
@@ -512,7 +512,7 @@ b0(v0: u32, v1: u32):
 }
 fn f1 = n1 g1 {
 b0(v0: u32, v1: u32):
- v2: ptr = fnref f0
+ v2: ptr(fn g0) = fnref f0
  v3: u32, v4: u32 = call v2 g0 (v0, v1)
  v5: u32 = wrapping_sub v3, v4
  return v5
@@ -790,7 +790,7 @@ fn numerical_chains_observe_bits_after_memory_copies_and_calls() {
             let i = source.matches("\nfn ").count();
             // Memory, byte copies, edges and calls carry floats transparently.
             // Typed float reads followed by reinterpret observe their bits.
-            writeln!(source, "inst n{i} = tests@0/numeric/{kind}_{op} [] []\nfn f{i} = n{i} g{} {{\n slot s0 = {kind}\n slot s1 = {kind}\n slot s2 = {kind}\n slot s3 = {kind}\n addr a0 = s0 : {kind}\n addr a1 = v9 index v8 : {kind}\n addr a2 = s1 : {kind}\n addr a3 = s2 : {kind}\n addr a4 = s3 : {kind}\nb0(v0: {kind}, v1: {kind}):\n v2: {kind} = {op} v0, v1\n jump b1(v2)\nb1(v3: {kind}):\n v4: {kind} = neg v3\n v5: {kind} = abs v4\n v6: {kind} = sqrt v5\n v7: {kind} = mul_add v6, v6, v3\n live s0\n address a0\n store a0, v7\n live s1\n live s2\n live s3\n address a2\n address a3\n address a4\n store a2, v7\n store a3, v7\n v13: u64 = const {bytes}\n copy a4, a3, v13\n v14: {kind} = read a2\n v15: {word} = reinterpret v14\n v16: {kind} = read a4\n v17: {word} = reinterpret v16\n v8: u64 = const 0\n v9: ptr = pointer a0\n address a1\n v10: {kind} = read a1\n v18: {word} = reinterpret v10\n v11: {word} = reinterpret v7\n v12: {kind} = call f{identity} g{g_id} (v7)\n dead s3\n dead s2\n dead s1\n dead s0\n return v12, v18, v11, v15, v17\n}}", g_id + 1).unwrap();
+            writeln!(source, "inst n{i} = tests@0/numeric/{kind}_{op} [] []\nfn f{i} = n{i} g{} {{\n slot s0 = {kind}\n slot s1 = {kind}\n slot s2 = {kind}\n slot s3 = {kind}\n addr a0 = s0 : {kind}\n addr a1 = v9 index v8 : {kind}\n addr a2 = s1 : {kind}\n addr a3 = s2 : {kind}\n addr a4 = s3 : {kind}\nb0(v0: {kind}, v1: {kind}):\n v2: {kind} = {op} v0, v1\n jump b1(v2)\nb1(v3: {kind}):\n v4: {kind} = neg v3\n v5: {kind} = abs v4\n v6: {kind} = sqrt v5\n v7: {kind} = mul_add v6, v6, v3\n live s0\n address a0\n store a0, v7\n live s1\n live s2\n live s3\n address a2\n address a3\n address a4\n store a2, v7\n store a3, v7\n v13: u64 = const {bytes}\n copy a4, a3, v13\n v14: {kind} = read a2\n v15: {word} = reinterpret v14\n v16: {kind} = read a4\n v17: {word} = reinterpret v16\n v8: u64 = const 0\n v9: ptr(place {kind}) = pointer a0\n address a1\n v10: {kind} = read a1\n v18: {word} = reinterpret v10\n v11: {word} = reinterpret v7\n v12: {kind} = call f{identity} g{g_id} (v7)\n dead s3\n dead s2\n dead s1\n dead s0\n return v12, v18, v11, v15, v17\n}}", g_id + 1).unwrap();
             for &a in &inputs {
                 for &b in &inputs {
                     cases.push(Case {
@@ -906,11 +906,11 @@ inst n0 = samples@1/twin/empty [] []
 inst n1 = samples@1/twin/entry [] []
 fn f0 = n0 g0 {
   addr a0 = v0 : t0
-  addr a1 = a0 field 0 byte v1 : ptr
+  addr a1 = a0 field 0 byte v1 : ptr(storage seq u64)
   addr a2 = a0 field 0 byte v2 : u64
   addr a3 = a0 field 0 byte v3 : u64
   addr a4 = v4 byte v1 : u64
-b0(v0: ptr):
+b0(v0: ptr(place t0)):
   v1: u64 = const 0
   v2: u64 = const 8
   v3: u64 = const 16
@@ -918,7 +918,7 @@ b0(v0: ptr):
   address a1
   address a2
   address a3
-  v4: ptr = read a1
+  v4: ptr(storage seq u64) = read a1
   v5: u64 = read a2
   v6: u64 = read a3
   address a4
@@ -929,7 +929,7 @@ b0(v0: ptr):
 fn f1 = n1 g1 {
   slot s0 = t0
   addr a0 = s0 : t0
-  addr a1 = s0 field 0 byte v0 : ptr
+  addr a1 = s0 field 0 byte v0 : ptr(storage seq u64)
   addr a2 = s0 field 0 byte v1 : u64
   addr a3 = s0 field 0 byte v2 : u64
   addr a4 = v4 byte v0 : u64
@@ -940,8 +940,8 @@ b0:
   v2: u64 = const 16
   v3: u64 = const 32
   v11: u64 = const 4
-  v4: ptr, v5: u64 = alloc for seq u64 capacity v11 align 8 charge v3
-  v6: ptr = const 0x0
+  v4: ptr(storage seq u64), v5: u64 = alloc for seq u64 capacity v11 align 8 charge v3
+  v6: ptr(storage seq u64) = const 0x0
   v7: bool = ne v4, v6
   branch v7, b1, b2
 b1:
@@ -1409,8 +1409,8 @@ fn text_fixed_span_and_pointer_views_use_packed_unaligned_bytes() {
 #[test]
 fn counted_strings_release_their_dynamic_byte_buffer() {
     let source = include_str!("../../tests/core_runtime/callable.core")
-        .replace("  addr a6 = v4 byte v1 : u8", "  addr a6 = v4 byte v1 : u8\n  addr a7 = v10 byte v2 : t1")
-        .replace("  raise fail a0", "  v9: u64 = const 32\n  v10: ptr, v11: u64 = alloc for rc t1 v9 align 8 charge v9\n  address a7\n  v12: u64 = const 24\n  copy a7, a0, v12\n  release v10 rc t1\n  return");
+        .replace("  addr a6 = v4 byte v1 : u8", "  addr a6 = v4 byte v1 : u8\n  addr a7 = v10 field 1 : t1")
+        .replace("  raise fail a0", "  v9: u64 = const 32\n  v10: ptr(node rc t1), v11: u64 = alloc for rc t1 v9 align 8 charge v9\n  address a7\n  v12: u64 = const 24\n  copy a7, a0, v12\n  release v10 rc t1\n  return");
     let module = text::parse(&source).unwrap();
     wf::module(&module).unwrap();
     agree_cases(
@@ -1483,7 +1483,7 @@ fn f1 = n1 g1 {
   addr a0 = v0 : t0
   addr a1 = a0 field 0 : u64
   addr a2 = a0 field 1 : u64
-b0(v0: ptr, v1: u64, v2: u64):
+b0(v0: ptr(place t0), v1: u64, v2: u64):
   v3: u64 = const 0
   v4: bool = eq v1, v3
   branch v4, b1, b2

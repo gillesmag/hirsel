@@ -60,7 +60,7 @@ impl fmt::Display for WasmType {
 
 fn values(ty: Ty, out: &mut Vec<Val>) {
     match ty {
-        Ty::Ptr => out.push(Val::I32),
+        Ty::Ptr(_) => out.push(Val::I32),
         Ty::Scalar(Scalar::F32) => out.push(Val::F32),
         Ty::Scalar(Scalar::F64) => out.push(Val::F64),
         Ty::Scalar(Scalar::I64 | Scalar::U64) => out.push(Val::I64),
@@ -391,7 +391,7 @@ fn graph(module: &Module, recipes: &[RecipeRow], options: Options) -> Graph {
         for call in &body.calls {
             match call.callee {
                 Callee::Direct(g) => out.push(Target::Func(g)),
-                Callee::Indirect(_) => {
+                Callee::Indirect(_) | Callee::Closure(_) => {
                     let ty = lower(&module.signatures[call.signature.index()], site);
                     let c = class_of(ty, &mut classes);
                     classes[c].1.sites += 1;

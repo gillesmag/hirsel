@@ -42,26 +42,26 @@ type t1 = own "Pair" { a: t0, b: t0 }
 type t2 = resource "Finalized" drop f2 { items: seq u64 }
 sig g0 = (&take t1, u64) -> (u64)
 sig g1 = (&take t2, u64) -> (u64)
-sig g2 = (ptr) -> ()
+sig g2 = (ptr(node t2)) -> ()
 inst n0 = test@0/status/drop_pair [] []
 inst n1 = test@0/status/drop_finalized [] []
 inst n2 = test@0/status/finalize [] []
 fn f0 = n0 g0 {
   addr a0 = v0 : t1
-b0(v0: ptr, v1: u64):
+b0(v0: ptr(place t1), v1: u64):
   address a0
   drop a0 t1
   return v1
 }
 fn f1 = n1 g1 {
   addr a0 = v0 : t2
-b0(v0: ptr, v1: u64):
+b0(v0: ptr(place t2), v1: u64):
   address a0
   drop a0 t2
   return v1
 }
 fn f2 = n2 g2 {
-b0(v0: ptr):
+b0(v0: ptr(node t2)):
   raise bounds
 }
 "#,

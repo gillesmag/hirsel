@@ -1,9 +1,11 @@
-use super::{Debit, Error};
+use super::{Debit, Error, Pointee};
 use hirsel_core_layout::{Body, FieldTy as F, Row};
 
 pub(super) fn field_wf(
     shapes: &[Row],
     signatures: usize,
+    pointees: &[Pointee],
+    scoped: bool,
     field: &F,
     budget: &Debit<'_>,
 ) -> Result<(), Error> {
@@ -19,8 +21,31 @@ pub(super) fn field_wf(
         {
             Err(Error::Invalid("unknown type".into()))
         }
-        F::Fn(s) | F::OwnFn(s) | F::ScopedFn(s) | F::Code(s) if s.index() >= signatures => {
+        F::Fn(s)
+        | F::OwnFn(s)
+        | F::ScopedFn(s)
+        | F::Code(s)
+        | F::Descriptor(s)
+        | F::CodeSlot(s)
+            if s.index() >= signatures =>
+        {
             Err(Error::Invalid("unknown signature".into()))
+        }
+        F::Ptr(p) => {
+            let pt = pointees
+                .get(p.index())
+                .ok_or_else(|| Error::Invalid("unknown pointee".into()))?;
+            if !scoped {
+                return Err(Error::Invalid(
+                    "ptr field is allowed only inside scoped rows".into(),
+                ));
+            }
+            if pt.is_static() {
+                return Err(Error::Invalid(
+                    "static pointee is not allowed in a row field".into(),
+                ));
+            }
+            Ok(())
         }
         F::Columns(row) => {
             if let Some(finalizer) = row_finalizer(shapes, row, &budget.scratch())? {
@@ -28,7 +53,7 @@ pub(super) fn field_wf(
                     "columnar row or field `{finalizer}` has a finalizer"
                 )))
             } else {
-                field_wf(shapes, signatures, row, budget)
+                field_wf(shapes, signatures, pointees, false, row, budget)
             }
         }
         F::Seq(e)
@@ -37,10 +62,10 @@ pub(super) fn field_wf(
         | F::Locator(e)
         | F::FixedSpan(e)
         | F::SeqSpan(e)
-        | F::IndexedSpan(e) => field_wf(shapes, signatures, e, budget),
+        | F::IndexedSpan(e) => field_wf(shapes, signatures, pointees, scoped, e, budget),
         F::Map(k, v) => {
-            field_wf(shapes, signatures, k, budget)?;
-            field_wf(shapes, signatures, v, budget)
+            field_wf(shapes, signatures, pointees, false, k, budget)?;
+            field_wf(shapes, signatures, pointees, false, v, budget)
         }
         _ => Ok(()),
     }

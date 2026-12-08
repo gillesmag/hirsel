@@ -195,8 +195,10 @@ pub(super) fn verify(l: &Lowered, b: &Body, consts: &[u32]) {
         }
     }
     for c in &l.calls {
-        if let Callee::Indirect(v) | Callee::PackExport(v) = c.callee {
-            value(v.0);
+        match c.callee {
+            Callee::Indirect(v) | Callee::PackExport(v) => value(v.0),
+            Callee::Closure(a) => place(a.0),
+            Callee::Direct(_) | Callee::Runtime(_) => {}
         }
     }
     for s in &l.args {
@@ -366,13 +368,16 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                             left: left.0,
                             right: right.0,
                         },
-                        None => Op::Wide {
-                            at,
-                            result: result.0,
-                            op,
-                            ty: ty(left),
-                            left: left.0,
-                            right: right.0,
+                        None => match ty(left) {
+                            Ty::Scalar(s) => Op::Wide {
+                                at,
+                                result: result.0,
+                                op,
+                                ty: s,
+                                left: left.0,
+                                right: right.0,
+                            },
+                            _ => Op::Generic { at, then: 0 },
                         },
                     },
                     Inst::Compare {
@@ -412,7 +417,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     Inst::Read {
                         result,
                         address,
-                        mode: ReadMode::DescriptorCode,
+                        mode: ReadMode::DescriptorCode | ReadMode::PackEntry,
                     } => Op::ReadCode {
                         result: result.0,
                         address: address.0,
@@ -438,8 +443,14 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         flag: flag.map_or(NO_FLAG, |f| f.0),
                         operand: operand.0,
                         mode,
-                        from: ty(operand),
-                        to: ty(result),
+                        from: match ty(operand) {
+                            Ty::Scalar(s) => Some(s),
+                            _ => None,
+                        },
+                        to: match ty(result) {
+                            Ty::Scalar(s) => Some(s),
+                            _ => None,
+                        },
                     },
                     Inst::StorageLive { slot } => Op::Live {
                         slot: slot.0,
@@ -450,7 +461,10 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         Op::Store {
                             address: address.0,
                             value: value.0,
-                            ty: ty(value),
+                            ty: match ty(value) {
+                                Ty::Scalar(s) => Some(s),
+                                _ => None,
+                            },
                         }
                     }
                     _ => Op::Generic { at, then: 0 },
@@ -558,22 +572,19 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         l: &mut Lowered,
     ) -> Option<(At, Resolution)> {
         let info = &b.addresses[a];
-        let typed = || match info.ty {
-            PlaceTy::Declared(t) => self.at_of(TypeRef(t.0)),
-            PlaceTy::Value(_) => At::Other,
-        };
+        let typed = || self.at_place(info.ty);
         let (base, mut at) = match info.base {
-            AddressBase::Slot(s) => (
-                Base::Slot(s.0),
-                match b.slots[s.index()] {
-                    PlaceTy::Declared(t) => self.at_of(TypeRef(t.0)),
-                    PlaceTy::Value(_) => At::Other,
-                },
-            ),
+            AddressBase::Slot(s) => (Base::Slot(s.0), self.at_place(b.slots[s.index()])),
             AddressBase::Value(v) => (
                 Base::Value(v.0),
-                match info.ty {
-                    PlaceTy::Declared(t) if info.steps.len == 0 => At::Decl(TypeRef(t.0)),
+                match b.values[v.index()] {
+                    Ty::Ptr(pt) => match self.m.pointees[pt.index()] {
+                        Pointee::Storage(_) => match info.ty {
+                            PlaceTy::Declared(t) if info.steps.len == 0 => self.at_of(TypeRef(t.0)),
+                            _ => At::Other,
+                        },
+                        _ => self.at_pointee(pt),
+                    },
                     _ => At::Other,
                 },
             ),
@@ -591,20 +602,45 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                             at = At::Decl(t);
                             false
                         }
+                        At::Box(t) => {
+                            at = self.at_of(t);
+                            false
+                        }
                         At::Counted(t) => {
                             at = self.at_of(t);
                             true
+                        }
+                        At::PtrVal(pt) => {
+                            at = self.at_pointee(pt);
+                            false
                         }
                         _ => return None,
                     };
                     pieces.push(Piece::Deref { counted });
                 }
-                Step::Field(field) => {
-                    let At::Decl(t) = at else { return None };
-                    let off;
-                    (off, at) = self.field_step_checked(t, None, field)?;
-                    add_offset(&mut pieces, off);
-                }
+                Step::Field(field) => match at {
+                    At::Node(t) => match field {
+                        0 => at = At::Other,
+                        1 => {
+                            add_offset(&mut pieces, 8);
+                            at = self.at_of(t);
+                        }
+                        _ => return None,
+                    },
+                    At::Env(t) => match field {
+                        1 => {
+                            add_offset(&mut pieces, 8);
+                            at = At::Decl(t);
+                        }
+                        _ => return None,
+                    },
+                    At::Decl(t) => {
+                        let off;
+                        (off, at) = self.field_step_checked(t, None, field)?;
+                        add_offset(&mut pieces, off);
+                    }
+                    _ => return None,
+                },
                 Step::CaseField { case, field } => {
                     let At::Decl(t) = at else { return None };
                     let off;
@@ -629,9 +665,12 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                     at = typed();
                 }
                 Step::Seq(w) => {
-                    let At::Seq(size) = at else { return None };
+                    let size = self.unwrap_seq(at)?;
                     add_offset(&mut pieces, w.offset());
-                    at = At::Word(w, size);
+                    at = match size {
+                        Some(size) => At::Word(w, size),
+                        None => At::Other,
+                    };
                 }
                 Step::Index(i) => {
                     pieces.push(Piece::Scaled {

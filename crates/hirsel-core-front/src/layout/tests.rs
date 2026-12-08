@@ -52,12 +52,16 @@ fn repeated_tuple_alias_layout() {
     let mut shapes = vec![];
     let mut signatures = vec![];
     let mut source_signatures = crate::body::SourceSignatures::default();
+    let mut pointees = vec![];
+    let mut pointee_map = PointeeMap::default();
     let row = temporary_shapes(
         &p.decls,
         &mut p.types,
         &mut shapes,
         &mut ShapeNames::default(),
         &mut signatures,
+        &mut pointees,
+        &mut pointee_map,
         &mut source_signatures,
     )
     .shape(ty)

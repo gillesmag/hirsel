@@ -23,7 +23,7 @@ pub(super) fn static_value(value: &StaticValue) -> String {
 pub(super) fn constant(t: Ty, bits: u64) -> String {
     match t {
         Ty::Scalar(Scalar::Bool) => (if bits == 0 { "false" } else { "true" }).into(),
-        Ty::Scalar(Scalar::F32 | Scalar::F64) | Ty::Ptr => format!("{bits:#x}"),
+        Ty::Scalar(Scalar::F32 | Scalar::F64) | Ty::Ptr(_) => format!("{bits:#x}"),
         t => match t.int() {
             Some((true, w)) => (((bits << (64 - w)) as i64) >> (64 - w)).to_string(),
             _ => bits.to_string(),
@@ -37,7 +37,7 @@ impl ReadMode {
             Self::Bits => "read",
             Self::Take => "take",
             Self::DescriptorCode => "descriptor_code",
-            Self::ClosureCode => "closure_code",
+            Self::PackEntry => "pack_entry",
         }
     }
 
@@ -46,7 +46,7 @@ impl ReadMode {
             Self::Bits,
             Self::Take,
             Self::DescriptorCode,
-            Self::ClosureCode,
+            Self::PackEntry,
         ]
         .into_iter()
         .find(|mode| mode.keyword() == word)

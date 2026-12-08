@@ -116,7 +116,7 @@ fn frame(module: &Module, recipes: &[hirsel_core_layout::RecipeRow], body: &Body
         if name < values {
             frame.values.insert(ValueId(name as u32), frame.size);
             frame.size += match body.values[name] {
-                Ty::Scalar(_) | Ty::Ptr => 8,
+                Ty::Scalar(_) | Ty::Ptr(_) => 8,
                 Ty::Vector(v) => v.size().next_multiple_of(8),
             };
         } else {
@@ -181,12 +181,20 @@ fn sig_id(module: &mut Module, signature: Signature) -> SigId {
     SigId(at as u32)
 }
 
-fn declare(module: &mut Module, path: &str, signature: SigId) -> FuncId {
-    module.instances.push(InstanceKey {
+fn declare(module: &mut Module, path: &str, ty: TypeId, signature: SigId) -> FuncId {
+    let key = InstanceKey {
         definition: DefPath::core(path),
-        arguments: vec![],
+        arguments: vec![ty],
         dictionaries: vec![],
-    });
+    };
+    if let Some(f) = module
+        .functions
+        .iter()
+        .position(|f| f.body.is_none() && module.instances[f.instance.index()] == key)
+    {
+        return FuncId(f as u32);
+    }
+    module.instances.push(key);
     module.functions.push(Function {
         instance: InstanceId(module.instances.len() as u32 - 1),
         signature,
@@ -232,12 +240,25 @@ fn frame_type(module: &mut Module, words: u64) -> TypeId {
 /// Builds a body's instructions again, in block order.
 struct Build<'a> {
     body: &'a mut Body,
+    pointees: &'a mut Vec<crate::Pointee>,
     insts: Vec<Inst>,
     anchors: Vec<Option<crate::Anchor>>,
     signature: SigId,
 }
 
 impl Build<'_> {
+    fn intern_place(&mut self, place: PlaceTy) -> Ty {
+        let pt = crate::Pointee::Place(place);
+        let idx = self
+            .pointees
+            .iter()
+            .position(|p| *p == pt)
+            .unwrap_or_else(|| {
+                self.pointees.push(pt);
+                self.pointees.len() - 1
+            });
+        Ty::Ptr(crate::PtRef(idx as u32))
+    }
     fn emit(&mut self, inst: Inst) {
         self.insts.push(inst);
         self.anchors.push(None);
@@ -262,24 +283,26 @@ impl Build<'_> {
         address
     }
     fn pointer(&mut self, address: AddressId) -> ValueId {
-        let result = self.value(Ty::Ptr);
+        let place = self.body.addresses[address.index()].ty;
+        let ptr_ty = self.intern_place(place);
+        let result = self.value(ptr_ty);
         self.emit(Inst::Pointer { result, address });
         result
     }
-    /// A pointer `offset` bytes into the frame at `frame`.
-    fn at(&mut self, frame: ValueId, offset: u64) -> ValueId {
+    /// A pointer `offset` bytes into the frame at `frame`, typed for `place`.
+    fn at(&mut self, frame: ValueId, offset: u64, place: PlaceTy) -> ValueId {
         let offset = self.konst(offset);
-        let address = self.address(
-            AddressBase::Value(frame),
-            &[Step::Byte(offset)],
-            PlaceTy::Value(Ty::Scalar(Scalar::U8)),
-        );
+        let address = self.address(AddressBase::Value(frame), &[Step::Byte(offset)], place);
         self.pointer(address)
     }
     /// The place of type `ty` at `offset` in the frame.
     fn home(&mut self, frame: ValueId, offset: u64, ty: Ty) -> AddressId {
-        let pointer = self.at(frame, offset);
-        self.address(AddressBase::Value(pointer), &[], PlaceTy::Value(ty))
+        let offset = self.konst(offset);
+        self.address(
+            AddressBase::Value(frame),
+            &[Step::Byte(offset)],
+            PlaceTy::Value(ty),
+        )
     }
     fn call(&mut self, callee: FuncId, frame: ValueId) {
         let args = PoolRange::push(&mut self.body.pools.args, [Arg::Value(frame)]);
@@ -299,6 +322,7 @@ impl Build<'_> {
 /// Rewrite `body` to keep `frame`, a slot of row `ty`.
 fn rewrite(
     body: &mut Body,
+    pointees: &mut Vec<crate::Pointee>,
     frame: &Frame,
     ty: TypeId,
     [enter, leave]: [FuncId; 2],
@@ -328,6 +352,7 @@ fn rewrite(
     body.slots.push(PlaceTy::Declared(ty));
     let mut b = Build {
         body,
+        pointees,
         insts: Vec::with_capacity(old.len()),
         anchors: Vec::with_capacity(old.len()),
         signature,
@@ -344,11 +369,14 @@ fn rewrite(
     }
     let mut address_homes = BTreeMap::new();
     for (&address, &offset) in &frame.addresses {
-        address_homes.insert(address, b.home(base, offset, Ty::Ptr));
+        let place = b.body.addresses[address.index()].ty;
+        let ptr_ty = b.intern_place(place);
+        address_homes.insert(address, b.home(base, offset, ptr_ty));
     }
     let mut placed = Vec::with_capacity(frame.slots.len());
-    for &offset in &frame.slots {
-        placed.push(offset.map(|offset| b.at(base, offset)));
+    for (s, &offset) in frame.slots.iter().enumerate() {
+        let slot_ty = b.body.slots[s];
+        placed.push(offset.map(|offset| b.at(base, offset, slot_ty)));
     }
     b.call(enter, base);
     for info in &mut b.body.addresses[..originals] {
@@ -430,14 +458,6 @@ fn rewrite(
 /// Run the capture rewrite on every body of `module`.
 pub fn apply(module: &mut Module) -> Result<(), String> {
     let frames = layout(module)?;
-    let signature = sig_id(
-        module,
-        Signature::new(vec![Param::Value(Ty::Ptr)], vec![], None),
-    );
-    let entries = [
-        declare(module, ENTER_PATH, signature),
-        declare(module, LEAVE_PATH, signature),
-    ];
     for (f, frame) in frames.iter().enumerate() {
         // A body with no site is never suspended and calls nothing: no
         // frame of it is ever read.
@@ -445,8 +465,27 @@ pub fn apply(module: &mut Module) -> Result<(), String> {
             continue;
         };
         let ty = frame_type(module, frame.size / 8);
-        let body = module.functions[f].body.as_mut().expect("a laid out body");
-        rewrite(body, frame, ty, entries, signature)?;
+        let frame_ptr =
+            Ty::Ptr(module.intern_pointee(crate::Pointee::Place(PlaceTy::Declared(ty))));
+        let signature = sig_id(
+            module,
+            Signature::new(vec![Param::Value(frame_ptr)], vec![], None),
+        );
+        let entries = [
+            declare(module, ENTER_PATH, ty, signature),
+            declare(module, LEAVE_PATH, ty, signature),
+        ];
+        let mut body = module.functions[f].body.take().expect("a laid out body");
+        let res = rewrite(
+            &mut body,
+            &mut module.pointees,
+            frame,
+            ty,
+            entries,
+            signature,
+        );
+        module.functions[f].body = Some(body);
+        res?;
     }
     Ok(())
 }

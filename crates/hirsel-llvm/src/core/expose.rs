@@ -355,6 +355,7 @@ fn expand(
         let mut c = c.clone();
         match c.callee {
             Callee::Indirect(v) => c.callee = Callee::Indirect(rename.v(v)),
+            Callee::Closure(a) => c.callee = Callee::Closure(rename.a(a)),
             Callee::PackExport(v) => c.callee = Callee::PackExport(rename.v(v)),
             _ => {}
         }
@@ -541,9 +542,10 @@ fn isolated_step_bodies(module: &Module) -> Vec<bool> {
             for call in &body.calls {
                 match call.callee {
                     Callee::Direct(callee) => callers[callee.index()].push(i),
-                    Callee::Indirect(_) | Callee::PackExport(_) | Callee::Runtime(_) => {
-                        isolated[i] = false
-                    }
+                    Callee::Indirect(_)
+                    | Callee::Closure(_)
+                    | Callee::PackExport(_)
+                    | Callee::Runtime(_) => isolated[i] = false,
                 }
             }
         }

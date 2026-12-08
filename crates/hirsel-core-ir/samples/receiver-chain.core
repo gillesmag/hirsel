@@ -19,8 +19,11 @@ type t0 = resource "Tok" { id: u64 }
 type t1 = own "Chain" | End { tok: t0 } | Link { r: receiver }
 type t2 = own "Sender" { s: sender }
 sig g0 = (u64, u64) -> (u64)
-sig g1 = (u64) -> (ptr, ptr, u64)
-sig g2 = (ptr, &take t1) -> (bool)
+sig g1 = (u64) -> (ptr p0, ptr p1, u64)
+sig g2 = (ptr p0, &take t1) -> (bool)
+pointee p0 = token sender
+pointee p1 = token receiver
+pointee p2 = node t0
 inst n0 = test@0/receiver_chain/run [] []
 fn f0 = n0 g0 {
   slot s0 = t1                         ; the chain being built
@@ -28,13 +31,13 @@ fn f0 = n0 g0 {
   slot s2 = t1                         ; the root: Link(final receiver)
   slot s3 = t2                         ; the final sender
   addr a0 = s0 : t1
-  addr a1 = s0 case 0 0 : ptr          ; End.tok
-  addr a2 = s0 case 1 0 : ptr          ; Link.r
-  addr a3 = s1 field 0 : ptr
+  addr a1 = s0 case 0 0 : ptr p2       ; End.tok
+  addr a2 = s0 case 1 0 : ptr p1       ; Link.r
+  addr a3 = s1 field 0 : ptr p0
   addr a4 = s1 : t2
   addr a5 = s2 : t1
-  addr a6 = s2 case 1 0 : ptr
-  addr a7 = s3 field 0 : ptr
+  addr a6 = s2 case 1 0 : ptr p1
+  addr a7 = s3 field 0 : ptr p0
   addr a8 = s3 : t2
   addr a9 = v14 : t0                   ; a new Tok
   addr a10 = a9 field 0 : u64
@@ -52,8 +55,9 @@ b0(v0: u64, v1: u64):
   address a6
   address a7
   address a8
-  v2: ptr, v3: ptr, v4: u64 = call rt.channel_new[t1] g1 (v1)
-  v5: ptr = const 0x0
+  v2: ptr p0, v3: ptr p1, v4: u64 = call rt.channel_new[t1] g1 (v1)
+  v5: ptr p0 = const 0x0
+  v28: ptr p2 = const 0x0
   v6: bool = eq v2, v5
   v7: u64 = const 0
   branch v6, b15, b1
@@ -70,8 +74,8 @@ b3:
   v11: u64 = wrapping_add v8, v10
   v12: u64 = const 8
   v13: u64 = const 40
-  v14: ptr, v15: u64 = alloc resource t0 grant 0 v12 align 8 charge v13
-  v16: bool = ne v14, v5
+  v14: ptr p2, v15: u64 = alloc resource t0 grant 0 v12 align 8 charge v13
+  v16: bool = ne v14, v28
   branch v16, b4, b12(v8)
 b4:
   address a9
@@ -84,7 +88,7 @@ b5(v17: u64):                          ; hops taken
   v18: bool = lt v17, v0
   branch v18, b6, b10
 b6:
-  v19: ptr, v20: ptr, v21: u64 = call rt.channel_new[t1] g1 (v10)
+  v19: ptr p0, v20: ptr p1, v21: u64 = call rt.channel_new[t1] g1 (v10)
   v22: bool = eq v19, v5
   branch v22, b13(v8), b7
 b7:

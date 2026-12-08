@@ -16,7 +16,7 @@ const CODE_GRANT_MAX: u8 = 20
 
 // `normal::VERSION` (crates/hirsel-core-ir/src/normal.rs); a recipe in any other
 // normal-form version is `Unsupported` (republish from source).
-const CODE_RECIPE_NORMAL_FORM: u16 = 7
+const CODE_RECIPE_NORMAL_FORM: u16 = 8
 
 type CodeObjectKind: key = CodeGroup | CodeBody | CodeAnnex | CodeValue | CodeArchive
 
@@ -39,7 +39,7 @@ fn code_kind_name(kind: CodeObjectKind) -> String {
 fn code_kind_domain(kind: CodeObjectKind) -> Option[String] {
     match kind {
         CodeGroup => Some("hirsel.code-group.v2"),
-        CodeBody => Some("hirsel.code-body.v7"),
+        CodeBody => Some("hirsel.code-body.v8"),
         CodeAnnex => Some("hirsel.code-annex.v9"),
         CodeValue => Some("hirsel.code-value-object.v1"),
         CodeArchive => None,

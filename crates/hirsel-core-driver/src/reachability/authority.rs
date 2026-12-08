@@ -95,10 +95,10 @@ impl Node {
             | RtOp::ConnReceive { .. }
             | RtOp::ConnTryReceive { .. }
             | RtOp::ConnReceiveUntil { .. }
-            | RtOp::LatestPublish
-            | RtOp::LatestRead
+            | RtOp::LatestPublish { .. }
+            | RtOp::LatestRead { .. }
             | RtOp::SharedNew { .. }
-            | RtOp::SharedShare
+            | RtOp::SharedShare { .. }
             | RtOp::SharedRelease { .. }
             | RtOp::DestId
             | RtOp::CompareBytes
@@ -173,8 +173,8 @@ impl Node {
             | RtOp::Transfer { .. }
             | RtOp::Sha1Compress
             | RtOp::GlueMark
-            | RtOp::GluePush
-            | RtOp::GluePop
+            | RtOp::GluePush { .. }
+            | RtOp::GluePop { .. }
             | RtOp::GlueCut
             | RtOp::DataDecode { .. }
             | RtOp::HeldNew { .. }

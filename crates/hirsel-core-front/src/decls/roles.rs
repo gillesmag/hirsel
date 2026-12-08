@@ -257,7 +257,6 @@ impl Role {
             Self::Socket => Handle::Socket,
             Self::Flow => Handle::Flow,
             Self::Held => Handle::Held,
-            Self::CodeSlot => Handle::CodeSlot,
             Self::Secret => Handle::Secret,
             Self::Media => Handle::Media,
             Self::Causes => Handle::Causes,

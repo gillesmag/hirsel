@@ -349,7 +349,7 @@ impl Cx<'_, '_, '_> {
                 let result = match result {
                     Ty::Scalar(s) => scalar(s),
                     Ty::Vector(s) => self.vector_type(s),
-                    Ty::Ptr => unreachable!(),
+                    Ty::Ptr(_) => unreachable!(),
                 };
                 let right = if op.binary() {
                     self.expr(args[1], expect(input)).1

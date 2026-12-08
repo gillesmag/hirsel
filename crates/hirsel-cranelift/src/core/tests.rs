@@ -245,9 +245,9 @@ fn fixed_append_copy_does_not_spill_the_index_through_a_libc_call() {
         }
     }
     let input = text::parse(
-        "core v1\nsig g0 = (ptr, ptr, u64) -> (u64)\n\
+        "core v1\nsig g0 = (ptr(storage seq u8), ptr(storage seq u8), u64) -> (u64)\n\
         inst n0 = test@0/append/copy [] []\nfn f0 = n0 g0 {\n\
-        addr a0 = v0 index v2 : u8\naddr a1 = v1 : u8\nb0(v0: ptr, v1: ptr, v2: u64):\n\
+        addr a0 = v0 index v2 : u8\naddr a1 = v1 : u8\nb0(v0: ptr(storage seq u8), v1: ptr(storage seq u8), v2: u64):\n\
         v3: u64 = const 88\naddress a0\naddress a1\ncopy a0, a1, v3\n\
         v4: u64 = const 1\nv5: u64 = wrapping_add v2, v4\nreturn v5\n}\n",
     )
@@ -285,7 +285,7 @@ fn typed_sequence_projections_emit_only_the_memory_offset() {
                     let input = text::parse(&format!(
                         "core v1\ntype t0 = own \"List\" {{ items: seq u64 }}\n\
                          sig g0 = (&view t0) -> (u64)\ninst n0 = test@0/offset/read [] []\n\
-                         fn f0 = n0 g0 {{\n{projection}\nb0(v0: ptr):\n\
+                         fn f0 = n0 g0 {{\n{projection}\nb0(v0: ptr(place t0)):\n\
                          v1: u64 = const {offset}\naddress a0\naddress a1\n\
                          v2: u64 = read a1\nreturn v2\n}}\n"
                     ))
@@ -378,11 +378,12 @@ type t1 = own "Pair" { a: t0, b: t0 }
 type t2 = resource "Finalized" drop f10 { items: seq u64 }
 sig g0 = (u64, u64) -> (bool)
 sig g1 = (u64, u64) -> (u64)
-sig g2 = (ptr, u64, u64) -> (bool)
+sig g2 = (ptr(fn g0), u64, u64) -> (bool)
 sig g3 = () -> ()
-sig g4 = (ptr) -> ()
+sig g4 = (ptr(pack_entry g3)) -> ()
 sig g5 = (&take t1, u64) -> (u64)
 sig g6 = (&take t2, u64) -> (u64)
+sig g7 = (&mut t2) -> ()
 inst n0 = test@0/status/less [] []
 inst n1 = test@0/status/divide [] []
 inst n2 = test@0/status/import [] []
@@ -422,31 +423,31 @@ b0(v0: u64, v1: u64):
   return v2
 }
 fn f6 = n6 g2 {
-b0(v0: ptr, v1: u64, v2: u64):
+b0(v0: ptr(fn g0), v1: u64, v2: u64):
   v3: bool = call v0 g0 (v1, v2)
   return v3
 }
 fn f7 = n7 g4 {
-b0(v0: ptr):
+b0(v0: ptr(pack_entry g3)):
   call export.v0 g3 ()
   return
 }
 fn f8 = n8 g5 {
   addr a0 = v0 : t1
-b0(v0: ptr, v1: u64):
+b0(v0: ptr(place t1), v1: u64):
   address a0
   drop a0 t1
   return v1
 }
 fn f9 = n9 g6 {
   addr a0 = v0 : t2
-b0(v0: ptr, v1: u64):
+b0(v0: ptr(place t2), v1: u64):
   address a0
   drop a0 t2
   return v1
 }
-fn f10 = n10 g4 {
-b0(v0: ptr):
+fn f10 = n10 g7 {
+b0(v0: ptr(place t2)):
   raise bounds
 }
 "#,
@@ -524,14 +525,14 @@ fn batch_emitter_matches_single_instance_emission_bytes() {
         text::parse(
             "core v1\ntype t0 = own \"List\" { items: seq u64 }\n\
              sig g0 = (&take t0, u64) -> (u64)\ninst n0 = test@0/batch/drop_a [] []\n\
-             fn f0 = n0 g0 {\naddr a0 = v0 : t0\nb0(v0: ptr, v1: u64):\n\
+             fn f0 = n0 g0 {\naddr a0 = v0 : t0\nb0(v0: ptr(place t0), v1: u64):\n\
              address a0\ndrop a0 t0\nreturn v1\n}\n",
         )
         .unwrap(),
         text::parse(
             "core v1\ntype t0 = own \"List\" { items: seq u64 }\n\
              sig g0 = (&take t0, u64) -> (u64)\ninst n0 = test@0/batch/drop_b [] []\n\
-             fn f0 = n0 g0 {\naddr a0 = v0 : t0\nb0(v0: ptr, v1: u64):\n\
+             fn f0 = n0 g0 {\naddr a0 = v0 : t0\nb0(v0: ptr(place t0), v1: u64):\n\
              address a0\ndrop a0 t0\nv2: u64 = const 1\nv3: u64 = wrapping_add v1, v2\nreturn v3\n}\n",
         )
         .unwrap(),

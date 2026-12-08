@@ -56,6 +56,8 @@ struct FastReachScratch {
     layouts_order: Vec<usize>,
     sigs_meta: Vec<u32>,
     sigs_layout: Vec<u32>,
+    pts_meta: Vec<u32>,
+    pts_layout: Vec<u32>,
     instances_seen: Vec<u32>,
     statics_seen: Vec<u32>,
     layout_stack: Vec<usize>,
@@ -94,6 +96,8 @@ impl FastReachScratch {
         ensure_len(&mut self.layouts_seen, module.types.len());
         ensure_len(&mut self.sigs_meta, module.signatures.len());
         ensure_len(&mut self.sigs_layout, module.signatures.len());
+        ensure_len(&mut self.pts_meta, module.pointees.len());
+        ensure_len(&mut self.pts_layout, module.pointees.len());
         ensure_len(&mut self.instances_seen, module.instances.len());
         ensure_len(&mut self.statics_seen, module.statics.len());
         self.functions_order.clear();
@@ -108,6 +112,8 @@ impl FastReachScratch {
                 &mut self.layouts_seen,
                 &mut self.sigs_meta,
                 &mut self.sigs_layout,
+                &mut self.pts_meta,
+                &mut self.pts_layout,
                 &mut self.instances_seen,
                 &mut self.statics_seen,
             ],
@@ -170,6 +176,8 @@ impl<'m> FastReach<'m> {
                         &mut scratch.layouts_seen,
                         &mut scratch.sigs_meta,
                         &mut scratch.sigs_layout,
+                        &mut scratch.pts_meta,
+                        &mut scratch.pts_layout,
                         &mut scratch.instances_seen,
                         &mut scratch.statics_seen,
                     ],
@@ -219,7 +227,9 @@ impl<'m> FastReach<'m> {
                                     }
                                 }
                                 Callee::Runtime(op) => on_runtime(op),
-                                Callee::Indirect(_) | Callee::PackExport(_) => {}
+                                Callee::Indirect(_)
+                                | Callee::PackExport(_)
+                                | Callee::Closure(_) => {}
                             }
                         }
                         for inst in &body.insts {
@@ -252,7 +262,9 @@ impl<'m> FastReach<'m> {
                                                     }
                                                 }
                                                 Callee::Runtime(op) => on_runtime(op),
-                                                Callee::Indirect(_) | Callee::PackExport(_) => {}
+                                                Callee::Indirect(_)
+                                                | Callee::PackExport(_)
+                                                | Callee::Closure(_) => {}
                                             }
                                         }
                                     }
@@ -289,6 +301,8 @@ impl<'m> FastReach<'m> {
                 layouts_order: &mut scratch.layouts_order,
                 sigs_meta: &mut scratch.sigs_meta,
                 sigs_layout: &mut scratch.sigs_layout,
+                pts_meta: &mut scratch.pts_meta,
+                pts_layout: &mut scratch.pts_layout,
                 instances_seen: &mut scratch.instances_seen,
                 statics_seen: &mut scratch.statics_seen,
                 layout_stack: &mut scratch.layout_stack,
@@ -469,6 +483,8 @@ struct FastReachState<'m, 's> {
     layouts_order: &'s mut Vec<usize>,
     sigs_meta: &'s mut Vec<u32>,
     sigs_layout: &'s mut Vec<u32>,
+    pts_meta: &'s mut Vec<u32>,
+    pts_layout: &'s mut Vec<u32>,
     instances_seen: &'s mut Vec<u32>,
     statics_seen: &'s mut Vec<u32>,
     layout_stack: &'s mut Vec<usize>,
@@ -510,17 +526,65 @@ impl FastReachState<'_, '_> {
         }
         let sig = &self.module.signatures[row];
         for param in &sig.params {
-            if let Param::Address {
-                place: PlaceTy::Declared(ty),
-                ..
-            } = *param
-            {
-                self.visit_type(ty.index(), metadata);
+            match *param {
+                Param::Value(Ty::Ptr(pt)) => self.visit_pointee(pt.index(), metadata),
+                Param::Address {
+                    place: PlaceTy::Declared(ty),
+                    ..
+                } => self.visit_type(ty.index(), metadata),
+                Param::Address {
+                    place: PlaceTy::Value(Ty::Ptr(pt)),
+                    ..
+                } => self.visit_pointee(pt.index(), metadata),
+                _ => {}
+            }
+        }
+        for &res in &sig.results {
+            if let Ty::Ptr(pt) = res {
+                self.visit_pointee(pt.index(), metadata);
             }
         }
         if let Some(dest) = sig.dest {
             self.visit_type(dest.index(), metadata);
         }
+    }
+
+    pub(super) fn visit_pointee(&mut self, row: usize, metadata: bool) {
+        if metadata {
+            if self.pts_meta[row] == self.epoch {
+                return;
+            }
+            self.pts_meta[row] = self.epoch;
+        } else {
+            if self.pts_layout[row] == self.epoch {
+                return;
+            }
+            self.pts_layout[row] = self.epoch;
+            self.pts_meta[row] = self.epoch;
+        }
+        struct Visit<'a, 'm, 's> {
+            state: &'a mut FastReachState<'m, 's>,
+            metadata: bool,
+        }
+        impl RefVisit for Visit<'_, '_, '_> {
+            fn ty(&mut self, ty: TypeRef) {
+                self.state.visit_type(ty.index(), self.metadata);
+            }
+            fn sig(&mut self, sig: SigRef) {
+                self.state.visit_sig(sig.index(), self.metadata);
+            }
+            fn pointee(&mut self, pt: PtRef) {
+                self.state.visit_pointee(pt.index(), self.metadata);
+            }
+        }
+        let pt = &self.module.pointees[row];
+        if let Pointee::Static(d) = *pt {
+            self.visit_static(d.index());
+        }
+        pt.for_each_ref(&mut Visit {
+            state: self,
+            metadata,
+        });
     }
 
     fn visit_field_refs(&mut self, field: &FieldTy, metadata: bool) {
@@ -534,6 +598,9 @@ impl FastReachState<'_, '_> {
             }
             fn sig(&mut self, sig: SigRef) {
                 self.state.visit_sig(sig.index(), self.metadata);
+            }
+            fn pointee(&mut self, pt: PtRef) {
+                self.state.visit_pointee(pt.index(), self.metadata);
             }
         }
         field.for_each_ref(&mut Visit {
@@ -553,6 +620,9 @@ impl FastReachState<'_, '_> {
             }
             fn sig(&mut self, sig: SigRef) {
                 self.state.visit_sig(sig.index(), self.metadata);
+            }
+            fn pointee(&mut self, pt: PtRef) {
+                self.state.visit_pointee(pt.index(), self.metadata);
             }
         }
         shape.for_each_ref(&mut Visit {
@@ -605,17 +675,30 @@ impl FastReachState<'_, '_> {
                 fn sig(&mut self, sig: SigRef) {
                     let s = &self.module.signatures[sig.index()];
                     for param in &s.params {
-                        if let Param::Address {
-                            place: PlaceTy::Declared(ty),
-                            ..
-                        } = *param
-                        {
-                            self.ty(TypeRef(ty.0));
+                        match *param {
+                            Param::Value(Ty::Ptr(pt)) => self.pointee(pt),
+                            Param::Address {
+                                place: PlaceTy::Declared(ty),
+                                ..
+                            } => self.ty(TypeRef(ty.0)),
+                            Param::Address {
+                                place: PlaceTy::Value(Ty::Ptr(pt)),
+                                ..
+                            } => self.pointee(pt),
+                            _ => {}
+                        }
+                    }
+                    for &res in &s.results {
+                        if let Ty::Ptr(pt) = res {
+                            self.pointee(pt);
                         }
                     }
                     if let Some(dest) = s.dest {
                         self.ty(TypeRef(dest.0));
                     }
+                }
+                fn pointee(&mut self, pt: PtRef) {
+                    self.module.pointees[pt.index()].for_each_ref(self);
                 }
             }
             self.module.types[row].for_each_ref(&mut Visit {
@@ -659,8 +742,10 @@ impl FastReachState<'_, '_> {
             return;
         }
         slots_seen[idx] = bepoch;
-        if let PlaceTy::Declared(ty) = body.slots[idx] {
-            self.visit_type(ty.index(), false);
+        match body.slots[idx] {
+            PlaceTy::Declared(ty) => self.visit_type(ty.index(), false),
+            PlaceTy::Value(Ty::Ptr(pt)) => self.visit_pointee(pt.index(), false),
+            PlaceTy::Value(_) => {}
         }
     }
 
@@ -683,8 +768,10 @@ impl FastReachState<'_, '_> {
             AddressBase::Address(a) => self.visit_address(body, a, bepoch, slots_seen, addrs_seen),
             AddressBase::Value(_) => {}
         }
-        if let PlaceTy::Declared(ty) = info.ty {
-            self.visit_type(ty.index(), false);
+        match info.ty {
+            PlaceTy::Declared(ty) => self.visit_type(ty.index(), false),
+            PlaceTy::Value(Ty::Ptr(pt)) => self.visit_pointee(pt.index(), false),
+            PlaceTy::Value(_) => {}
         }
     }
 
@@ -702,6 +789,8 @@ impl FastReachState<'_, '_> {
             | RtOp::ReceiveUntil { item }
             | RtOp::TryReceive { item }
             | RtOp::LatestNew { item }
+            | RtOp::LatestPublish { item }
+            | RtOp::LatestRead { item }
             | RtOp::ConnNew { item }
             | RtOp::ConnSend { item }
             | RtOp::ConnTrySend { item }
@@ -709,11 +798,15 @@ impl FastReachState<'_, '_> {
             | RtOp::ConnTryReceive { item }
             | RtOp::ConnReceiveUntil { item }
             | RtOp::SharedNew { item }
+            | RtOp::SharedShare { item }
             | RtOp::SharedRelease { item }
             | RtOp::ReceiveRec { item }
             | RtOp::HeldNew { item }
             | RtOp::HeldTake { item }
             | RtOp::ResourceOrigin { item } => self.visit_type(item.index(), false),
+            RtOp::GluePush { frame } | RtOp::GluePop { frame } => {
+                self.visit_type(frame.index(), false)
+            }
             RtOp::LaunchTarget { view }
             | RtOp::ServingFields { view }
             | RtOp::PrepareFields { view }
@@ -803,9 +896,6 @@ impl FastReachState<'_, '_> {
             | RtOp::LatestHandle
             | RtOp::ConnClient
             | RtOp::SecretShare
-            | RtOp::LatestPublish
-            | RtOp::LatestRead
-            | RtOp::SharedShare
             | RtOp::DestId
             | RtOp::CompareBytes
             | RtOp::MapHashBytes
@@ -869,8 +959,6 @@ impl FastReachState<'_, '_> {
             | RtOp::FrameRecord
             | RtOp::Sha1Compress
             | RtOp::GlueMark
-            | RtOp::GluePush
-            | RtOp::GluePop
             | RtOp::GlueCut
             | RtOp::Closed(_)
             | RtOp::CodeBind
@@ -911,6 +999,7 @@ impl FastReachState<'_, '_> {
         match c.callee {
             Callee::Direct(f) => self.queue_func(f.index()),
             Callee::Indirect(_) | Callee::PackExport(_) => {}
+            Callee::Closure(a) => self.visit_address(body, a, bepoch, slots_seen, addrs_seen),
             Callee::Runtime(op) => {
                 on_runtime(op);
                 self.visit_rtop(op);

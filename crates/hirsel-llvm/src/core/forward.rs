@@ -42,7 +42,9 @@ impl<'a> Forwarding<'a> {
                 Inst::ReadStatic { result, .. }
                 | Inst::FunctionRef { result, .. }
                 | Inst::DescriptorRef { result, .. } => permanent[result.index()] = true,
-                Inst::Const { result, bits: 0 } if body.values[result.index()] == Ty::Ptr => {
+                Inst::Const { result, bits: 0 }
+                    if matches!(body.values[result.index()], Ty::Ptr(_)) =>
+                {
                     permanent[result.index()] = true
                 }
                 _ => {}
@@ -135,7 +137,7 @@ impl<'a> Forwarding<'a> {
             unreachable!()
         };
         let site = &self.body.calls[call.index()];
-        if matches!(site.callee, Callee::Runtime(_)) || site.fail.is_some() {
+        if matches!(site.callee, Callee::Runtime(_) | Callee::Closure(_)) || site.fail.is_some() {
             return None;
         }
         let callee = &module.signatures[site.signature.index()];
@@ -204,7 +206,9 @@ impl<'a> Forwarding<'a> {
             }
             match *arg {
                 Arg::Address(a) => self.address_safe(a),
-                Arg::Value(v) => self.body.values[v.index()] != Ty::Ptr || self.value_safe(v),
+                Arg::Value(v) => {
+                    !matches!(self.body.values[v.index()], Ty::Ptr(_)) || self.value_safe(v)
+                }
             }
         });
         Some(Ending {

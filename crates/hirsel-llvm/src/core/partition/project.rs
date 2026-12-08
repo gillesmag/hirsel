@@ -55,6 +55,7 @@ impl Rows {
 struct Intern {
     types: Rows,
     signatures: Rows,
+    pointees: Rows,
     functions: Rows,
     statics: Rows,
     items: Rows,
@@ -66,6 +67,9 @@ impl Renumber for Intern {
     }
     fn signature(&mut self, signature: SigId) -> SigId {
         SigId(self.signatures.get(signature.0))
+    }
+    fn pointee(&mut self, pointee: hirsel_core_ir::PtId) -> hirsel_core_ir::PtId {
+        hirsel_core_layout::PtRef(self.pointees.get(pointee.0))
     }
     fn function(&mut self, function: FuncId) -> FuncId {
         FuncId(self.functions.get(function.0))
@@ -92,6 +96,7 @@ impl Projection {
         let mut map = Intern {
             types: Rows::new(module.types.len()),
             signatures: Rows::new(module.signatures.len()),
+            pointees: Rows::new(module.pointees.len()),
             functions: Rows::new(module.functions.len()),
             statics: Rows::new(module.statics.len()),
             items: Rows::new(module.items.len()),
@@ -120,13 +125,14 @@ impl Projection {
         let mut step_dispatch = Vec::new();
         let mut step_free = std::collections::BTreeMap::new();
         let mut instances = Rows::new(module.instances.len());
-        let (mut types, mut signatures, mut statics, mut keys) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut types, mut signatures, mut pointees, mut statics, mut keys) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         loop {
             let before = (
                 functions.len(),
                 types.len(),
                 signatures.len(),
+                pointees.len(),
                 statics.len(),
                 keys.len(),
             );
@@ -167,6 +173,11 @@ impl Projection {
                 renumber::signature(&mut map, &mut signature);
                 signatures.push(signature);
             }
+            while pointees.len() < map.pointees.old.len() {
+                let mut pt = module.pointees[map.pointees.old[pointees.len()] as usize].clone();
+                renumber::pointee(&mut map, &mut pt);
+                pointees.push(pt);
+            }
             while types.len() < map.types.old.len() {
                 let row = &module.types[map.types.old[types.len()] as usize];
                 let row = if row.numbered() {
@@ -187,6 +198,7 @@ impl Projection {
                 functions.len(),
                 types.len(),
                 signatures.len(),
+                pointees.len(),
                 statics.len(),
                 keys.len(),
             );
@@ -205,6 +217,7 @@ impl Projection {
             types,
             statics,
             signatures,
+            pointees,
             instances: keys,
             functions,
             external_call_sites: module.external_call_sites,

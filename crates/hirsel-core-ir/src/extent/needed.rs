@@ -166,11 +166,15 @@ pub(super) fn anchored_views(b: &Body, signatures: &[Signature], from: &[Vec<u32
         let Some(g) = signatures.get(site.signature.index()) else {
             continue;
         };
-        if g.dest.is_none() && !g.results.contains(&Ty::Ptr) {
+        if g.dest.is_none() && !g.results.iter().any(|t| matches!(t, Ty::Ptr(_))) {
             continue;
         }
         let args = site.args.get(&b.pools.args).unwrap_or_default();
-        for (arg, param) in args[usize::from(g.dest.is_some())..].iter().zip(&g.params) {
+        let skip = usize::from(matches!(site.callee, Callee::Closure(_)));
+        for (arg, param) in args[usize::from(g.dest.is_some())..]
+            .iter()
+            .zip(g.params.get(skip..).unwrap_or_default())
+        {
             if let (
                 Arg::Address(x),
                 Param::Address {

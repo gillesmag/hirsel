@@ -153,8 +153,18 @@ pub const ENTRIES: &[Entry] = &[
         true,
     ),
     entry("hirsel_rt_glue_mark", &[], &[I64], true),
-    entry("hirsel_rt_glue_push", &[I64, I64, I64, I64], &[], true),
-    entry("hirsel_rt_glue_pop", &[I64], &[I32], true),
+    entry(
+        "hirsel_rt_glue_push",
+        &[I32, I32, I64, I64, I64, I64],
+        &[],
+        true,
+    ),
+    entry(
+        "hirsel_rt_glue_pop",
+        &[I64, I32, I32, I64, I64, I64, I64],
+        &[I32],
+        true,
+    ),
     entry("hirsel_rt_glue_cut", &[I64], &[], true),
     // Map hashing under the invocation's keys. A stream is `MAP_STREAM_BYTES` of
     // guest memory at its address.
@@ -321,7 +331,6 @@ pub fn present(handle: Handle, packet_fixture: bool) -> bool {
         | Handle::HostFile
         | Handle::Socket
         | Handle::Flow
-        | Handle::CodeSlot
         | Handle::Held => false,
     }
 }

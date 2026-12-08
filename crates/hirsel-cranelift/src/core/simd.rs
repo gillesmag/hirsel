@@ -459,8 +459,8 @@ impl Function<'_, '_, '_> {
         self.store_vector(vector, from.into());
         self.c_call(
             native_import::memcpy,
-            &[Ty::Ptr, Ty::Ptr, Ty::Scalar(Scalar::U64)],
-            &[Ty::Ptr],
+            &[RAW_PTR, RAW_PTR, Ty::Scalar(Scalar::U64)],
+            &[RAW_PTR],
             &[to, from, count],
         )?;
         Ok(())

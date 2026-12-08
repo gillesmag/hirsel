@@ -11,7 +11,7 @@ impl Glue<'_, '_, '_> {
         {
             let status = self.call(
                 hirsel_core_test_db_teardown,
-                &[Ty::Ptr, Ty::Ptr, Ty::Scalar(Scalar::U64)],
+                &[RAW_PTR, RAW_PTR, Ty::Scalar(Scalar::U64)],
                 &[Ty::Scalar(Scalar::Bool)],
                 &[self.ctx, base, self.caller_site],
             )?[0];
@@ -36,7 +36,7 @@ impl Function<'_, '_, '_> {
                 self.object,
                 &mut self.b,
                 hirsel_core_test_db_teardown,
-                &[Ty::Ptr, Ty::Ptr, Ty::Scalar(Scalar::U64)],
+                &[RAW_PTR, RAW_PTR, Ty::Scalar(Scalar::U64)],
                 &[Ty::Scalar(Scalar::Bool)],
                 &[self.context, db, self.caller_site],
             )?[0];
@@ -131,7 +131,7 @@ impl Function<'_, '_, '_> {
                 self.object,
                 &mut self.b,
                 hirsel_core_law_witness,
-                &[Ty::Ptr, Ty::Scalar(Scalar::Bool)],
+                &[RAW_PTR, Ty::Scalar(Scalar::Bool)],
                 &[],
                 &[label, predicate],
             )?;
@@ -175,12 +175,12 @@ impl Function<'_, '_, '_> {
             &mut self.b,
             hirsel_core_law_observe,
             &[
-                Ty::Ptr,
+                RAW_PTR,
                 Ty::Scalar(Scalar::U64),
                 Ty::Scalar(Scalar::U64),
                 Ty::Scalar(Scalar::U64),
-                Ty::Ptr,
-                Ty::Ptr,
+                RAW_PTR,
+                RAW_PTR,
                 Ty::Scalar(Scalar::U64),
             ],
             &[],

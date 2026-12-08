@@ -239,7 +239,9 @@ impl Dfn<'_, '_> {
                 let call = &self.body.calls[call.index()];
                 match call.callee {
                     Callee::Direct(g) => self.plan.is_f(g),
-                    Callee::Indirect(_) => !classes.direct_site(self.module(), call.signature),
+                    Callee::Indirect(_) | Callee::Closure(_) => {
+                        !classes.direct_site(self.module(), call.signature)
+                    }
                     _ => false,
                 }
             }
@@ -574,22 +576,98 @@ impl Dfn<'_, '_> {
         args: &[Arg],
         results: &[ValueId],
     ) -> Lower<()> {
-        let module = self.input.module;
         let (pointer, pt) = self.typed(code);
+        self.indirect_with(pointer, pt, None, call, args, results)
+    }
+
+    pub(super) fn closure_call(
+        &mut self,
+        addr: AddressId,
+        call: &CallSite,
+        args: &[Arg],
+        results: &[ValueId],
+    ) -> Lower<()> {
+        let p = self.addr(addr);
+        let code = self.load_at(&Type::I32, &p, 4);
+        let env_at = self.offset_word(&p, compute_rt::OWN_FN_ENV);
+        let env = self.load_at(&Type::I32, &env_at, 4);
+        self.indirect_with(code, Type::I32, Some(env), call, args, results)
+    }
+
+    fn indirect_with(
+        &mut self,
+        pointer: Value,
+        pt: Type,
+        closure_env: Option<Value>,
+        call: &CallSite,
+        args: &[Arg],
+        results: &[ValueId],
+    ) -> Lower<()> {
+        let module = self.input.module;
+        let sig_ir = &module.signatures[call.signature.index()];
+        let dest_n = usize::from(sig_ir.dest.is_some());
         if !self.plan.classes.direct_site(module, call.signature) {
             if self.frame.is_none() {
                 return Err(Lowering("a frame-class call in a D function".into()));
             }
             let resume = self.code.coerce(&pointer, &pt, &Type::I32);
-            self.call_by_transfer(&resume, call.callee, args, results, call.fail);
+            if let Some(env) = closure_env {
+                let mut widths = Vec::with_capacity(args.len() + 1);
+                let mut cells_in = Vec::with_capacity(args.len() + 1);
+                for &a in &args[..dest_n] {
+                    widths.push(match a {
+                        Arg::Value(v) => width(self.vty(v)),
+                        Arg::Address(_) => compute_rt::FRAME_CELL,
+                    });
+                    let (x, t) = self.arg(a);
+                    cells_in.push(self.code.cell_in(&x, &t));
+                }
+                widths.push(compute_rt::FRAME_CELL);
+                cells_in.push(self.code.cell_in(&env, &Type::I32));
+                for &a in &args[dest_n..] {
+                    widths.push(match a {
+                        Arg::Value(v) => width(self.vty(v)),
+                        Arg::Address(_) => compute_rt::FRAME_CELL,
+                    });
+                    let (x, t) = self.arg(a);
+                    cells_in.push(self.code.cell_in(&x, &t));
+                }
+                let offsets = cells(widths).0;
+                self.transfer(&resume, &cells_in, &offsets);
+                if !self.input.failures.call_is_infallible(call.callee) {
+                    self.failed_test(call.fail);
+                }
+                self.cell_results(results);
+            } else {
+                self.call_by_transfer(&resume, call.callee, args, results, call.fail);
+            }
             return Ok(());
         }
         let sig = site_signature(module, call.signature);
         let mut values = Vec::with_capacity(sig.params.len());
-        for (k, &a) in args.iter().enumerate() {
-            let (x, t) = self.arg(a);
-            let want = sig.params[k].ty.clone();
-            values.push(self.code.coerce(&x, &t, &want));
+        let mut param_idx = 0usize;
+        if let Some(env) = closure_env {
+            for &a in &args[..dest_n] {
+                let (x, t) = self.arg(a);
+                let want = sig.params[param_idx].ty.clone();
+                values.push(self.code.coerce(&x, &t, &want));
+                param_idx += 1;
+            }
+            let want = sig.params[param_idx].ty.clone();
+            values.push(self.code.coerce(&env, &Type::I32, &want));
+            param_idx += 1;
+            for &a in &args[dest_n..] {
+                let (x, t) = self.arg(a);
+                let want = sig.params[param_idx].ty.clone();
+                values.push(self.code.coerce(&x, &t, &want));
+                param_idx += 1;
+            }
+        } else {
+            for (k, &a) in args.iter().enumerate() {
+                let (x, t) = self.arg(a);
+                let want = sig.params[k].ty.clone();
+                values.push(self.code.coerce(&x, &t, &want));
+            }
         }
         for name in OUTS.iter().take(results.len().saturating_sub(1)) {
             values.push(Local::Named(name).into());

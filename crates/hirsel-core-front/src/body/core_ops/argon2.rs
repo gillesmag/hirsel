@@ -11,10 +11,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let u = Ty::Scalar(Scalar::U64);
         let k = Ty::Scalar(Scalar::U8);
         let mut args = Vec::with_capacity(13);
+        let byte_data = self.e.byte_storage_ptr();
         for &carrier in &vals[..4] {
             let carrier = carrier?;
             args.extend([
-                Arg::Value(self.read_sequence_word(carrier, 0, Ty::Ptr, n)),
+                Arg::Value(self.read_sequence_word(carrier, 0, byte_data, n)),
                 Arg::Value(self.read_sequence_word(carrier, 8, u, n)),
             ]);
         }

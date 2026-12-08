@@ -180,24 +180,34 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 vec![]
             }
             RtOp::GlueMark => vec![self.glue.len() as u64],
-            RtOp::GluePush => {
-                self.glue.push([a[0], a[1], a[2], a[3]]);
+            RtOp::GluePush { frame } => {
+                let size = self.fixed(TypeRef(frame.0)).size as usize;
+                let hash = self.m.abi_closure(frame).hash.0;
+                let bytes = if size == 0 {
+                    Vec::new()
+                } else {
+                    self.get(a[0], size).to_vec()
+                };
+                self.glue.push(GlueEntry { hash, bytes });
                 vec![]
             }
-            RtOp::GluePop => {
+            RtOp::GluePop { frame } => {
                 if self.glue.len() as u64 <= a[0] {
                     return Ok(vec![0]);
                 }
                 let entry = self.glue.pop().unwrap();
-                if self.glue_entry == 0 {
-                    self.glue_entry = self.block(32, None, 0, None);
-                    self.mem[split(self.glue_entry).0].fixed = true;
+                let size = self.fixed(TypeRef(frame.0)).size as usize;
+                let expected = self.m.abi_closure(frame).hash.0;
+                if entry.bytes.len() != size || entry.hash != expected {
+                    if H::PURE {
+                        return Err(Stop::Run(PureStop::Code));
+                    }
+                    std::panic::resume_unwind(Box::new(RunStop("Code")));
                 }
-                let bytes = &mut self.mem[split(self.glue_entry).0].bytes;
-                for (i, word) in entry.into_iter().enumerate() {
-                    bytes[i * 8..i * 8 + 8].copy_from_slice(&word.to_le_bytes());
+                if size != 0 {
+                    self.put(a[1], &entry.bytes);
                 }
-                vec![self.glue_entry]
+                vec![1]
             }
             RtOp::GlueCut => {
                 self.glue.truncate(a[0] as usize);
@@ -273,7 +283,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 )?;
                 vec![]
             }
-            RtOp::SharedShare => {
+            RtOp::SharedShare { .. } => {
                 let count = self.load(a[0], 8) + 1;
                 self.store(a[0], 8, count);
                 vec![a[0]]

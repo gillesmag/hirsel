@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_core_ir::CarrierKind;
 
 impl Cx<'_, '_, '_> {
     /// FORM #61: a range is a new non-owning carrier, copied through the result dest.
@@ -12,23 +13,12 @@ impl Cx<'_, '_, '_> {
         n: NodeId,
     ) -> Option<ValueId> {
         let carrier = self.list_carrier(item, n)?;
+        let header_ty = self.b.values[header.index()];
+        let Some(Pointee::Place(from_place)) = self.e.pointee_of(header_ty).cloned() else {
+            return None;
+        };
+        let from = self.address(AddressBase::Value(header), &[], from_place, n);
         let len = self.carrier_word(header, carrier, SeqWord::Len, n);
-        let data = self.carrier_word(header, carrier, SeqWord::Data, n);
-        self.sequence_slice(item, data, len, lo, hi, result, n)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::body) fn sequence_slice(
-        &mut self,
-        item: TyId,
-        data: ValueId,
-        len: ValueId,
-        lo: ValueId,
-        hi: ValueId,
-        result: TyId,
-        n: NodeId,
-    ) -> Option<ValueId> {
-        let carrier = self.list_carrier(item, n)?;
         let id = match self.rep(result) {
             Ok(Rep::Place(id)) => id,
             Err(what) => {
@@ -37,6 +27,67 @@ impl Cx<'_, '_, '_> {
             }
             _ => unreachable!("a List slice result has its list carrier"),
         };
+        self.check_slice_bounds(lo, hi, len, n);
+        let to = self.new_slot(PlaceTy::Declared(id), n);
+        self.inst(
+            Inst::Carrier {
+                to,
+                kind: CarrierKind::Slice { from, lo, hi },
+            },
+            n,
+        );
+        // The view has no owner and never drops the source elements or storage.
+        Some(self.pointer(to, n))
+    }
+
+    pub(in crate::body) fn inline_byte_slice(
+        &mut self,
+        count: u64,
+        source: Option<ValueId>,
+        lo: ValueId,
+        hi: ValueId,
+        result: TyId,
+        n: NodeId,
+    ) -> Option<ValueId> {
+        let len = self.konst(Ty::Scalar(Scalar::U64), count, n)?;
+        let id = match self.rep(result) {
+            Ok(Rep::Place(id)) => id,
+            Err(what) => {
+                self.gap(n, what);
+                return None;
+            }
+            _ => unreachable!("a byte slice result has its list carrier"),
+        };
+        self.check_slice_bounds(lo, hi, len, n);
+        let to = self.new_slot(PlaceTy::Declared(id), n);
+        if count == 0 {
+            self.inst(
+                Inst::Carrier {
+                    to,
+                    kind: CarrierKind::Empty,
+                },
+                n,
+            );
+        } else {
+            let source = source?;
+            let Some(Pointee::Place(from_place)) =
+                self.e.pointee_of(self.b.values[source.index()]).cloned()
+            else {
+                return None;
+            };
+            let from = self.address(AddressBase::Value(source), &[], from_place, n);
+            self.inst(
+                Inst::Carrier {
+                    to,
+                    kind: CarrierKind::Slice { from, lo, hi },
+                },
+                n,
+            );
+        }
+        Some(self.pointer(to, n))
+    }
+
+    fn check_slice_bounds(&mut self, lo: ValueId, hi: ValueId, len: ValueId, n: NodeId) {
         let ordered = self.list_compare(CompareOp::Le, lo, hi, n);
         let contained = self.list_compare(CompareOp::Le, hi, len, n);
         let valid = self.list_bool(BinaryOp::BitAnd, ordered, contained, n);
@@ -53,23 +104,5 @@ impl Cx<'_, '_, '_> {
             Some(n),
         );
         self.start(yes);
-        let stride = self.layout_size(item, false, n)?;
-        let (offset, _) = self.list_arith(ArithOp::Mul, ArithMode::Wrapping, lo, stride, n);
-        let at = self.address(
-            AddressBase::Value(data),
-            &[Step::Byte(offset)],
-            PlaceTy::Value(Ty::Scalar(Scalar::U8)),
-            n,
-        );
-        let data = self.pointer(at, n);
-        let (count, _) = self.list_arith(ArithOp::Sub, ArithMode::Wrapping, hi, lo, n);
-        let to = self.new_slot(PlaceTy::Declared(id), n);
-        let value = self.pointer(to, n);
-        self.set_carrier_word(value, carrier, SeqWord::Data, data, n);
-        // Capacity first: a typed len store is checked against it (FORM #113).
-        self.set_carrier_word(value, carrier, SeqWord::Cap, count, n);
-        self.set_carrier_word(value, carrier, SeqWord::Len, count, n);
-        // The view has no owner and never drops the source elements or storage.
-        Some(value)
     }
 }

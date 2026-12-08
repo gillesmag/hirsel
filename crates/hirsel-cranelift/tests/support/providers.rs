@@ -120,7 +120,11 @@ fn execute_runs(module: &c::Module, runs: &[Run], optimize: bool) {
                 "1"
             };
             let mut args = vec![handle.to_owned()];
-            if sig.params.contains(&Param::Value(Ty::Ptr)) {
+            if sig
+                .params
+                .iter()
+                .any(|p| matches!(p, Param::Value(Ty::Ptr(_))))
+            {
                 let cap = if op == HostOp::NextEntries {
                     NEXT_ENTRIES_CAP
                 } else {
@@ -137,7 +141,13 @@ fn execute_runs(module: &c::Module, runs: &[Run], optimize: bool) {
                 HostOp::Rename | HostOp::RenameDir => &["&operand", "&operand"],
                 HostOp::SleepUntil | HostOp::SleepUntilWall | HostOp::WaitUntil => &["UINT64_C(3)"],
                 HostOp::ReadAt | HostOp::WriteAt => &["UINT64_C(0x0102030405060708)", "&operand"],
-                _ if sig.params.contains(&Param::Value(Ty::Ptr)) => &["&operand"],
+                _ if sig
+                    .params
+                    .iter()
+                    .any(|p| matches!(p, Param::Value(Ty::Ptr(_)))) =>
+                {
+                    &["&operand"]
+                }
                 _ => &[],
             };
             args.extend(extra.iter().map(|arg| (*arg).to_owned()));
@@ -181,7 +191,10 @@ fn execute_runs(module: &c::Module, runs: &[Run], optimize: bool) {
             source.push_str("}\n");
         }
         if let Some((op, failing)) = run.matrix
-            && sig.params.contains(&Param::Value(Ty::Ptr))
+            && sig
+                .params
+                .iter()
+                .any(|p| matches!(p, Param::Value(Ty::Ptr(_))))
         {
             let len = match op {
                 HostOp::Random if !failing => 64,
@@ -374,7 +387,10 @@ fn whole_sample_in_dev_and_speed_matches_evaluator() {
 
 #[test]
 fn every_host_row_preserves_c_fields_and_status() {
-    let mut source = String::from("core v1\n");
+    use hirsel_core_ir::{RtParam, RtPtr, RtTy};
+    let mut source = String::from(
+        "core v1\ntype t0 = own \"Bytes\" { data: seq u8 }\ntype t1 = own \"Buf\" { data: array 64 u8 }\ntype t2 = own \"BytesList\" { items: seq t0 }\n",
+    );
     // FORM #50's file, directory, stream, random and clock C callbacks.
     // The capability-specific adapters have separate fixtures and cannot be
     // driven by the mock Dir grant and common request below.
@@ -410,26 +426,53 @@ fn every_host_row_preserves_c_fields_and_status() {
         HostOp::ReadAt,
         HostOp::WriteAt,
     ];
+    let mut sigs = std::collections::BTreeMap::<String, usize>::new();
+    let mut sig_decls = String::new();
+    let mut inst_fn_decls = String::new();
     for (i, op) in CALLBACK_ROWS.iter().copied().enumerate() {
-        let s = RtOp::Host(op).signature();
-        let ty = |t: Ty| match t {
-            Ty::Ptr => "ptr",
-            Ty::Scalar(Scalar::U64) => "u64",
-            Ty::Scalar(Scalar::I64) => "i64",
-            Ty::Scalar(Scalar::U32) => "u32",
-            Ty::Scalar(Scalar::U8) => "u8",
-            _ => unreachable!(),
+        let s = RtOp::Host(op).descriptor();
+        let ty = |t: RtTy| -> String {
+            match t {
+                RtTy::Ptr(RtPtr::Token(k)) => {
+                    format!("ptr(token {})", hirsel_core_ir::text::token_kind(k))
+                }
+                RtTy::Ptr(RtPtr::ByteCarrier | RtPtr::CarrierOfPlain) => "ptr(place t0)".to_owned(),
+                RtTy::Ptr(RtPtr::CarrierOfByteCarriers) => "ptr(place t2)".to_owned(),
+                RtTy::Ptr(RtPtr::PlainMut(_)) => "ptr(place t1)".to_owned(),
+                RtTy::Ptr(RtPtr::ByteStorage | RtPtr::PlainReadBytes) => {
+                    "ptr(storage seq u8)".to_owned()
+                }
+                RtTy::Ptr(RtPtr::Place(hirsel_core_ir::PlaceTy::Value(Ty::Scalar(s)))) => {
+                    format!("ptr(place {})", s.name())
+                }
+                RtTy::Scalar(s) => s.name().to_owned(),
+                other => unreachable!("unexpected host rt ty: {other:?}"),
+            }
         };
         let params = s
             .params
             .iter()
             .map(|p| match p {
-                Param::Value(t) => ty(*t),
+                RtParam::Value(t) => ty(*t),
                 _ => unreachable!(),
             })
             .collect::<Vec<_>>();
         let results = s.results.iter().map(|&t| ty(t)).collect::<Vec<_>>();
-        writeln!(source,"sig g{i} = ({}) -> ({})\ninst n{i} = test@0/provider_abi/{} [] []\nfn f{i} = n{i} g{i} {{",params.join(","),results.join(","),op.name()).unwrap();
+        let sig_text = format!("({}) -> ({})", params.join(","), results.join(","));
+        let g = if let Some(&existing) = sigs.get(&sig_text) {
+            existing
+        } else {
+            let next = sigs.len();
+            writeln!(sig_decls, "sig g{next} = {sig_text}").unwrap();
+            sigs.insert(sig_text, next);
+            next
+        };
+        writeln!(
+            inst_fn_decls,
+            "inst n{i} = test@0/provider_abi/{} [] []\nfn f{i} = n{i} g{g} {{",
+            op.name()
+        )
+        .unwrap();
         let input = params
             .iter()
             .enumerate()
@@ -448,14 +491,14 @@ fn every_host_row_preserves_c_fields_and_status() {
             .collect::<Vec<_>>();
         let call = if results.is_empty() {
             format!(
-                "call rt.{} g{i} ({}){}",
+                "call rt.{} g{g} ({}){}",
                 op.name(),
                 arguments.join(","),
                 " fail b1"
             )
         } else {
             format!(
-                "{} = call rt.{} g{i} ({}){}",
+                "{} = call rt.{} g{g} ({}){}",
                 output.join(","),
                 op.name(),
                 arguments.join(","),
@@ -468,16 +511,18 @@ fn every_host_row_preserves_c_fields_and_status() {
             format!("return {}", returned.join(","))
         };
         writeln!(
-            source,
+            inst_fn_decls,
             "b0({}):\n  {}\n  {}",
             input.join(","),
             call,
             return_line
         )
         .unwrap();
-        source.push_str("b1:\n  propagate\n");
-        source.push_str("}\n");
+        inst_fn_decls.push_str("b1:\n  propagate\n");
+        inst_fn_decls.push_str("}\n");
     }
+    source.push_str(&sig_decls);
+    source.push_str(&inst_fn_decls);
     let module = text::parse(&source).unwrap();
     wf::module(&module).unwrap();
     let mut runs = Vec::new();

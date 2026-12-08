@@ -154,13 +154,16 @@ impl Emitter {
         generated.result = result_ty;
         generated.body = None;
         c.fd = std::borrow::Cow::Owned(generated);
-        let first = c.new_block(&[Ty::Ptr, Ty::Scalar(Scalar::U64)]);
+        let dest_ptr = c.e.decl_ptr(activation.output);
+        let first = c.new_block(&[dest_ptr, Ty::Scalar(Scalar::U64)]);
         c.start(first);
         let incoming = c.block_params(first);
         let callable = c.item_descriptor_adapter(raw, item, types, callable_ty, n, false)?;
         let identity = c.code_identity_recipe(item, raw, types)?.render(&[])?;
         let data = c.e.static_bytes(&identity);
-        let descriptor = c.value(Ty::Ptr);
+        let callable_sig = c.e.module.functions[callable.index()].signature;
+        let desc_ty = c.e.desc_ptr(callable_sig);
+        let descriptor = c.value(desc_ty);
         c.inst(
             Inst::DescriptorRef {
                 result: descriptor,
@@ -170,11 +173,10 @@ impl Emitter {
             },
             n,
         );
-        let word = c.reinterpret(descriptor, Ty::Ptr, Ty::Scalar(Scalar::U64), n)?;
         let result = c.emit_call(
             helper,
             &args,
-            &[Some(word), Some(incoming[1])],
+            &[Some(descriptor), Some(incoming[1])],
             result_ty,
             n,
         );
@@ -294,7 +296,9 @@ impl Cx<'_, '_, '_> {
             (server, vec![raw]),
         ] {
             self.e.module.placement_targets.insert(function, targets);
-            let result = self.value(Ty::Ptr);
+            let fn_sig = self.e.module.functions[function.index()].signature;
+            let fn_ty = self.e.fn_ptr(fn_sig);
+            let result = self.value(fn_ty);
             self.inst(Inst::FunctionRef { result, function }, n);
         }
         Some(())

@@ -562,7 +562,7 @@ fn register_transact[
         trigger: take trigger,
         attempt: take attempt,
     )
-    let adapter: StaticFn[
+    let adapter: BoundAdapter[
         fn(
             BoundTransact[H, Env, A, R, E],
             mut store.BodyDraft,
@@ -570,7 +570,7 @@ fn register_transact[
             PackedWrite[H],
         ) -> Result[Outcome, Outcome],
     ] = bound_adapter(bound_transact)
-    let serve_member: StaticFn[
+    let serve_member: BoundAdapter[
         fn(
             BoundTransact[H, Env, A, R, E],
             mut store.BodyDraft,
@@ -578,7 +578,7 @@ fn register_transact[
             PackedWrite[H],
         ) -> Result[Bytes, Bytes],
     ] = bound_adapter(bound_serve)
-    let resume_member: StaticFn[
+    let resume_member: BoundAdapter[
         fn(
             BoundTransact[H, Env, A, R, E],
             mut store.BodyDraft,
@@ -586,7 +586,7 @@ fn register_transact[
             PackedWrite[H],
         ) -> Result[Bytes, Bytes],
     ] = bound_adapter(bound_resume)
-    let trigger_member: StaticFn[
+    let trigger_member: BoundAdapter[
         fn(
             BoundTransact[H, Env, A, R, E],
             mut store.BodyDraft,
@@ -594,7 +594,7 @@ fn register_transact[
             PackedTrigger[H],
         ) -> Result[TriggerSettlement, TriggerBodyError],
     ] = bound_adapter(bound_trigger)
-    let attempt_member: StaticFn[
+    let attempt_member: BoundAdapter[
         fn(
             BoundTransact[H, Env, A, R, E],
             mut store.BodyDraft,
@@ -873,7 +873,7 @@ pub fn register_attempt[
         triggers.Attempt,
         Bytes,
     ) -> Result[Outcome, FencedRefusal] = take adapter
-    let closed: StaticFn[
+    let closed: BoundAdapter[
         fn(
             BoundFenced[H, Env, A, R],
             mut store.BodyDraft,

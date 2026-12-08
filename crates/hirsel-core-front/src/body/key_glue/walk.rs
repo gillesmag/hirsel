@@ -26,6 +26,9 @@ struct Machine {
     members: Vec<TypeId>,
     starts: Vec<BlockId>,
     resumes: Vec<BlockId>,
+    cases: Vec<PtId>,
+    frame_ty: TypeId,
+    frame_addr: AddressId,
     dispatch: BlockId,
     /// `no` for Equal (no params), `different` for Order (one i8).
     fail: Option<BlockId>,
@@ -105,6 +108,15 @@ impl Derive<'_> {
             _ => unreachable!("only Equal, Order and Fold walk"),
         };
         let members = component(self.module, ty);
+        let frame_ty = self.reserve_glue_frame(ty, "walk");
+        let frame_slot = SlotId(c.body.slots.len() as u32);
+        c.body.slots.push(PlaceTy::Declared(frame_ty));
+        c.inst(Inst::StorageLive { slot: frame_slot });
+        let frame_addr = c.addr_at(
+            AddressBase::Slot(frame_slot),
+            &[],
+            PlaceTy::Declared(frame_ty),
+        );
         let mark = self.runtime(c, RtOp::GlueMark, &[]).unwrap();
         let fail = match walk {
             Walk::Equal(_) => Some(c.block(&[])),
@@ -119,7 +131,10 @@ impl Derive<'_> {
         c.unwind = Some(stop);
         let starts = members
             .iter()
-            .map(|_| c.block(&[Ty::Ptr, Ty::Ptr]))
+            .map(|&u| {
+                let pty = decl_ptr(self.module, u);
+                c.block(&[pty, pty])
+            })
             .collect();
         let (b, state) = match walk {
             Walk::Fold => (ps[0], ps[1]),
@@ -130,6 +145,9 @@ impl Derive<'_> {
             members,
             starts,
             resumes: vec![],
+            cases: vec![],
+            frame_ty,
+            frame_addr,
             dispatch,
             fail,
             state,
@@ -145,44 +163,20 @@ impl Derive<'_> {
             let u = m.members[i];
             self.walk_type(c, &mut m, u, a, b)?;
         }
+        self.finish_glue_frame(m.frame_ty, &m.cases)?;
         c.start(dispatch);
         if m.resumes.is_empty() {
             c.jump(finish, &[]);
         } else {
-            let e = self.runtime(c, RtOp::GluePop, &[mark]).unwrap();
-            let null = c.value(Ty::Ptr);
-            c.inst(Inst::Const {
-                result: null,
-                bits: 0,
-            });
-            let empty = c.compare(CompareOp::Eq, e, null);
-            let popped = c.block(&[]);
-            c.branch(empty, finish, popped);
-            c.start(popped);
-            let w0 = c.read(e, Ty::Ptr);
-            let at = c.offset(e, 8);
-            let w1 = c.read(at, Ty::Ptr);
-            let at = c.offset(e, 16);
-            let k = c.read(at, Ty::Scalar(Scalar::U64));
-            let at = c.offset(e, 24);
-            let w3 = c.read(at, Ty::Scalar(Scalar::U64));
-            let mut arms = vec![];
-            for (i, &r) in m.resumes.iter().enumerate() {
-                arms.push(hirsel_core_ir::SwitchArm {
-                    value: i as u64,
-                    edge: c.edge(r, &[w0, w1, w3]),
-                });
-            }
-            let otherwise = arms.last().unwrap().edge;
-            let range = PoolRange::push(
-                &mut c.body.pools.arms,
-                arms[..arms.len() - 1].iter().copied(),
+            self.pop_glue_frame(
+                c,
+                m.frame_ty,
+                m.frame_addr,
+                &m.cases,
+                mark,
+                &m.resumes,
+                finish,
             );
-            c.end(Terminator::Switch {
-                value: k,
-                arms: range,
-                otherwise,
-            });
         }
         c.unwind = None;
         c.start(stop);
@@ -209,6 +203,211 @@ impl Derive<'_> {
         })
     }
 
+    pub(in crate::body) fn reserve_glue_frame(&mut self, ty: TypeId, tag: &str) -> TypeId {
+        let id = TypeId(self.module.types.len() as u32);
+        self.module
+            .types
+            .push(hirsel_core_layout::Row::new(hirsel_core_layout::Shape {
+                presentation: Default::default(),
+                name: format!("$glue_frame_{tag}_{}_{}", ty.0, id.0),
+                repr: LRepr::Scoped,
+                carried: Carried::Address,
+                body: ShapeBody::Variant(vec![hirsel_core_layout::Case {
+                    name: "c0".into(),
+                    fields: vec![],
+                }]),
+                finalizer: None,
+                clone: None,
+                codec: None,
+                key_codec: None,
+                grant: 0,
+                send: false,
+                held: None,
+            }));
+        id
+    }
+
+    pub(in crate::body) fn finish_glue_frame(
+        &mut self,
+        frame_ty: TypeId,
+        cases: &[PtId],
+    ) -> Result<(), &'static str> {
+        let name = self.module.types[frame_ty.index()].name.clone();
+        let body = if cases.is_empty() {
+            ShapeBody::Variant(vec![hirsel_core_layout::Case {
+                name: "c0".into(),
+                fields: vec![],
+            }])
+        } else {
+            ShapeBody::Variant(
+                cases
+                    .iter()
+                    .enumerate()
+                    .map(|(k, pt)| hirsel_core_layout::Case {
+                        name: format!("c{k}"),
+                        fields: vec![
+                            hirsel_core_layout::Field {
+                                name: "a".into(),
+                                ty: FieldTy::Ptr(hirsel_core_layout::PtRef(pt.0)),
+                            },
+                            hirsel_core_layout::Field {
+                                name: "b".into(),
+                                ty: FieldTy::Ptr(hirsel_core_layout::PtRef(pt.0)),
+                            },
+                            hirsel_core_layout::Field {
+                                name: "i".into(),
+                                ty: FieldTy::Scalar(Scalar::U64),
+                            },
+                        ],
+                    })
+                    .collect(),
+            )
+        };
+        self.module.types[frame_ty.index()] =
+            hirsel_core_layout::Row::new(hirsel_core_layout::Shape {
+                presentation: Default::default(),
+                name,
+                repr: LRepr::Scoped,
+                carried: Carried::Address,
+                body,
+                finalizer: None,
+                clone: None,
+                codec: None,
+                key_codec: None,
+                grant: 0,
+                send: false,
+                held: None,
+            });
+        self.recipes = hirsel_core_layout::compute(&self.module.types)
+            .map_err(|_| "glue frame layout is not built")?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::body) fn pop_glue_frame(
+        &mut self,
+        c: &mut Code,
+        frame_ty: TypeId,
+        frame_addr: AddressId,
+        cases: &[PtId],
+        mark: ValueId,
+        arms: &[BlockId],
+        empty: BlockId,
+    ) {
+        if arms.is_empty() {
+            c.jump(empty, &[]);
+            return;
+        }
+        let ok = self
+            .runtime_args(
+                c,
+                RtOp::GluePop { frame: frame_ty },
+                &[Arg::Value(mark), Arg::Address(frame_addr)],
+            )
+            .unwrap();
+        let popped = c.block(&[]);
+        c.branch(ok, popped, empty);
+        c.start(popped);
+        let tag = c.value(Ty::Scalar(Scalar::U32));
+        c.inst(Inst::Case {
+            result: tag,
+            address: frame_addr,
+        });
+        let mut switch_arms = Vec::with_capacity(arms.len());
+        let mut unpacks = Vec::with_capacity(arms.len());
+        for i in 0..arms.len() {
+            let b = c.block(&[]);
+            unpacks.push(b);
+            switch_arms.push(hirsel_core_ir::SwitchArm {
+                value: i as u64,
+                edge: c.edge(b, &[]),
+            });
+        }
+        let otherwise = switch_arms.last().unwrap().edge;
+        let range = PoolRange::push(
+            &mut c.body.pools.arms,
+            switch_arms[..switch_arms.len() - 1].iter().copied(),
+        );
+        c.end(Terminator::Switch {
+            value: tag,
+            arms: range,
+            otherwise,
+        });
+        for (i, ((&unpack, &target), &pt)) in unpacks.iter().zip(arms).zip(cases).enumerate() {
+            c.start(unpack);
+            let k = i as u32;
+            let pty = Ty::Ptr(pt);
+            let a0 = c.sub_addr(
+                frame_addr,
+                &[Step::CaseField { case: k, field: 0 }],
+                PlaceTy::Value(pty),
+            );
+            let w0 = c.read_at(a0, pty);
+            let a1 = c.sub_addr(
+                frame_addr,
+                &[Step::CaseField { case: k, field: 1 }],
+                PlaceTy::Value(pty),
+            );
+            let w1 = c.read_at(a1, pty);
+            let a2 = c.sub_addr(
+                frame_addr,
+                &[Step::CaseField { case: k, field: 2 }],
+                PlaceTy::Value(Ty::Scalar(Scalar::U64)),
+            );
+            let w2 = c.read_at(a2, Ty::Scalar(Scalar::U64));
+            c.jump(target, &[w0, w1, w2]);
+        }
+    }
+
+    pub(in crate::body) fn push_glue_frame(
+        &mut self,
+        c: &mut Code,
+        frame_ty: TypeId,
+        frame_addr: AddressId,
+        case_idx: u32,
+        a: ValueId,
+        b: ValueId,
+        i: ValueId,
+    ) {
+        let pty = c.body.values[a.index()];
+        c.inst(Inst::SetCase {
+            address: frame_addr,
+            case: case_idx,
+        });
+        let f0 = c.sub_addr(
+            frame_addr,
+            &[Step::CaseField {
+                case: case_idx,
+                field: 0,
+            }],
+            PlaceTy::Value(pty),
+        );
+        c.store_at(f0, a);
+        let f1 = c.sub_addr(
+            frame_addr,
+            &[Step::CaseField {
+                case: case_idx,
+                field: 1,
+            }],
+            PlaceTy::Value(pty),
+        );
+        c.store_at(f1, b);
+        let f2 = c.sub_addr(
+            frame_addr,
+            &[Step::CaseField {
+                case: case_idx,
+                field: 2,
+            }],
+            PlaceTy::Value(Ty::Scalar(Scalar::U64)),
+        );
+        c.store_at(f2, i);
+        self.runtime_args(
+            c,
+            RtOp::GluePush { frame: frame_ty },
+            &[Arg::Address(frame_addr)],
+        );
+    }
+
     /// The node of member `u` at places `a` and `b`. Every path ends in `dispatch` or
     /// in a member's start.
     fn walk_type(
@@ -221,17 +420,20 @@ impl Derive<'_> {
     ) -> Result<(), &'static str> {
         // As at the row's entry: a region value's place holds its block pointer.
         if self.module.types[u.index()].repr == LRepr::Region {
-            a = c.read(a, Ty::Ptr);
+            let region_ptr = node_ptr(self.module, FieldTy::Inline(TypeRef(u.0)));
+            a = c.read(a, region_ptr);
             b = if m.walk == Walk::Fold {
                 a
             } else {
-                c.read(b, Ty::Ptr)
+                c.read(b, region_ptr)
             };
         }
         if m.walk == Walk::Order {
             if matches!(self.recipes[u.index()].layout, Layout::Compact(_)) {
                 let target = FieldTy::Inline(TypeRef(u.0));
-                self.order_located(c, &target, a, b, m.fail.unwrap())?;
+                let xa = c.address(a, PlaceTy::Declared(u));
+                let xb = c.address(b, PlaceTy::Declared(u));
+                self.order_located(c, &target, xa, xb, m.fail.unwrap())?;
                 c.jump(m.dispatch, &[]);
                 return Ok(());
             }
@@ -311,11 +513,11 @@ impl Derive<'_> {
         mut b: ValueId,
     ) -> Result<(), &'static str> {
         for (j, field) in fields.iter().enumerate() {
-            let x = c.field_pointer(self.module, a, u, case, j as u32);
+            let x = c.field_addr(self.module, &mut self.recipes, a, u, case, j as u32, field)?;
             let y = if m.walk == Walk::Fold {
                 x
             } else {
-                c.field_pointer(self.module, b, u, case, j as u32)
+                c.field_addr(self.module, &mut self.recipes, b, u, case, j as u32, field)?
             };
             if !self.leads_in(m, field) {
                 self.field_once(c, m, field, x, y)?;
@@ -348,8 +550,8 @@ impl Derive<'_> {
         c: &mut Code,
         m: &Machine,
         field: &FieldTy,
-        x: ValueId,
-        y: ValueId,
+        x: AddressId,
+        y: AddressId,
     ) -> Result<(), &'static str> {
         match m.walk {
             Walk::Equal(op) => self.equal_field(c, op, field, x, y, m.fail.unwrap()),
@@ -366,22 +568,33 @@ impl Derive<'_> {
         c: &mut Code,
         m: &mut Machine,
         field: &FieldTy,
-        x: ValueId,
-        y: ValueId,
+        x: AddressId,
+        y: AddressId,
         then: Option<[ValueId; 3]>,
     ) -> Result<Option<[ValueId; 3]>, &'static str> {
         let fold = m.walk == Walk::Fold;
         match field {
             FieldTy::Inline(t) | FieldTy::RegionRef(t) => {
-                Ok(self.descend(c, m, TypeId(t.0), x, y, then))
+                let px = c.pointer_of(self.module, x);
+                let py = if fold {
+                    px
+                } else {
+                    c.pointer_of(self.module, y)
+                };
+                Ok(self.descend(c, m, TypeId(t.0), px, py, then))
             }
             FieldTy::Box(t) | FieldTy::Rc(t) | FieldTy::Arc(t) | FieldTy::Shared(t) => {
-                let mut px = c.read(x, Ty::Ptr);
-                let mut py = if fold { px } else { c.read(y, Ty::Ptr) };
-                if !matches!(field, FieldTy::Box(_)) {
-                    px = c.offset(px, 8);
-                    py = if fold { px } else { c.offset(py, 8) };
-                }
+                let nty = node_ptr(self.module, field.clone());
+                let nx = c.read_at(x, nty);
+                let px_addr = c.node_payload(nx, field, TypeId(t.0));
+                let px = c.pointer_of(self.module, px_addr);
+                let py = if fold {
+                    px
+                } else {
+                    let ny = c.read_at(y, nty);
+                    let py_addr = c.node_payload(ny, field, TypeId(t.0));
+                    c.pointer_of(self.module, py_addr)
+                };
                 Ok(self.descend(c, m, TypeId(t.0), px, py, then))
             }
             FieldTy::View(inner) => self.walk_field(c, m, inner, x, y, then),
@@ -390,7 +603,7 @@ impl Derive<'_> {
                     FieldTy::Array(_, n) => Some(*n),
                     _ => None,
                 };
-                self.walk_sequence(c, m, item, array, x, y, then)
+                self.walk_sequence(c, m, field, item, array, x, y, then)
             }
             _ => unreachable!("only pointer, inline and sequence fields name a member"),
         }
@@ -420,10 +633,15 @@ impl Derive<'_> {
         b: ValueId,
         i: ValueId,
     ) -> BlockId {
-        let r = c.block(&[Ty::Ptr, Ty::Ptr, Ty::Scalar(Scalar::U64)]);
-        let k = c.constant(m.resumes.len() as u64);
+        let pty = c.body.values[a.index()];
+        let Ty::Ptr(pt) = pty else {
+            unreachable!("glue frame holds pointers");
+        };
+        let case_idx = m.cases.len() as u32;
+        m.cases.push(pt);
+        let r = c.block(&[pty, pty, Ty::Scalar(Scalar::U64)]);
         m.resumes.push(r);
-        self.runtime(c, RtOp::GluePush, &[a, b, k, i]);
+        self.push_glue_frame(c, m.frame_ty, m.frame_addr, case_idx, a, b, i);
         r
     }
 
@@ -443,19 +661,27 @@ impl Derive<'_> {
         &mut self,
         c: &mut Code,
         m: &mut Machine,
+        field: &FieldTy,
         item: &FieldTy,
         array: Option<u64>,
-        x: ValueId,
-        y: ValueId,
+        x: AddressId,
+        y: AddressId,
         then: Option<[ValueId; 3]>,
     ) -> Result<Option<[ValueId; 3]>, &'static str> {
         let fold = m.walk == Walk::Fold;
-        let length = |c: &mut Code, header: ValueId| match array {
+        let wrap = seq_wrapper_row(self.module, &mut self.recipes, field)?;
+        let wrap_ty = decl_ptr(self.module, wrap);
+        let xw = c.sub_addr(x, &[], PlaceTy::Declared(wrap));
+        let hx_init = c.pointer_of(self.module, xw);
+        let hy_init = if fold {
+            hx_init
+        } else {
+            let yw = c.sub_addr(y, &[], PlaceTy::Declared(wrap));
+            c.pointer_of(self.module, yw)
+        };
+        let length = |c: &mut Code, header: AddressId| match array {
             Some(n) => c.constant(n),
-            None => {
-                let at = c.offset(header, 8);
-                c.read(at, Ty::Scalar(Scalar::U64))
-            }
+            None => c.read_seq_word(header, SeqWord::Len, Ty::Scalar(Scalar::U64)),
         };
         match m.walk {
             Walk::Equal(_) if array.is_none() => {
@@ -472,22 +698,31 @@ impl Derive<'_> {
         }
         let owner = then.map(|[a, b, i]| self.push(c, m, a, b, i));
         let index = Ty::Scalar(Scalar::U64);
-        let head = c.block(&[Ty::Ptr, Ty::Ptr, index]);
+        let head = c.block(&[wrap_ty, wrap_ty, index]);
         let body = c.block(&[]);
         let done = c.block(&[]);
         let zero = c.constant(0);
-        c.jump(head, &[x, y, zero]);
+        c.jump(head, &[hx_init, hy_init, zero]);
         let [ha, hb, i] = Self::resume(c, head);
-        let data = |c: &mut Code, header: ValueId| match array {
-            Some(_) => header,
-            None => c.read(header, Ty::Ptr),
+        let ha_addr = c.address(ha, PlaceTy::Declared(wrap));
+        let hb_addr = if fold {
+            ha_addr
+        } else {
+            c.address(hb, PlaceTy::Declared(wrap))
         };
-        let da = data(c, ha);
-        let la = length(c, ha);
+        let data_ty = array
+            .is_none()
+            .then(|| storage_ptr(self.module, field.clone()));
+        let base_of = |c: &mut Code, header: AddressId| match data_ty {
+            None => AddressBase::Address(header),
+            Some(ty) => AddressBase::Value(c.read_seq_word(header, SeqWord::Data, ty)),
+        };
+        let da = base_of(c, ha_addr);
+        let la = length(c, ha_addr);
         let (db, lb) = if fold {
             (da, la)
         } else {
-            (data(c, hb), length(c, hb))
+            (base_of(c, hb_addr), length(c, hb_addr))
         };
         let more = c.compare(CompareOp::Lt, i, la);
         if m.walk == Walk::Order {
@@ -502,8 +737,13 @@ impl Derive<'_> {
         c.start(body);
         let stride = c.field_size(item);
         let offset = c.mul(i, stride);
-        let px = c.offset_value(da, offset);
-        let py = if fold { px } else { c.offset_value(db, offset) };
+        let place = field_place_ty(self.module, &mut self.recipes, item)?;
+        let px = c.byte_addr(da, offset, place);
+        let py = if fold {
+            px
+        } else {
+            c.byte_addr(db, offset, place)
+        };
         let one = c.constant(1);
         let next = c.binary(BinaryOp::Add, i, one);
         let back = self

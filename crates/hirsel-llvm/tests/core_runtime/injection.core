@@ -3,15 +3,15 @@
 core v1
 type t0 = resource "Guarded" drop f1 grant 8 { id: u64 }
 sig g0 = () -> (bool, u64)
-sig g1 = (ptr) -> ()
+sig g1 = (ptr(node t0)) -> ()
 inst n0 = llvm@1/inject/main [] []
 inst n1 = llvm@1/inject/drop [] []
 fn f0 = n0 g0 {
   slot s0 = t0
   slot s1 = t0
-  addr a0 = s0 : ptr
+  addr a0 = s0 : ptr(node t0)
   addr a1 = s0 : t0
-  addr a2 = s1 : ptr
+  addr a2 = s1 : ptr(node t0)
   addr a3 = s1 : t0
   addr a4 = v1 : t0
   addr a5 = a4 field 0 : u64
@@ -26,8 +26,8 @@ b0:
   address a3
   v10: u64 = const 8
   v0: u64 = const 48
-  v1: ptr, v2: u64 = alloc resource t0 grant 8 v10 align 8 charge v0
-  v3: ptr = const 0x0
+  v1: ptr(node t0), v2: u64 = alloc resource t0 grant 8 v10 align 8 charge v0
+  v3: ptr(node t0) = const 0x0
   v4: bool = ne v1, v3
   branch v4, b1, b4
 b1:
@@ -36,7 +36,7 @@ b1:
   address a5
   v5: u64 = const 1
   store a5, v5
-  v6: ptr, v7: u64 = alloc resource t0 grant 8 v10 align 8 charge v0
+  v6: ptr(node t0), v7: u64 = alloc resource t0 grant 8 v10 align 8 charge v0
   v8: bool = ne v6, v3
   branch v8, b2, b3
 b2:
@@ -60,10 +60,10 @@ b6:
   propagate
 }
 fn f1 = n1 g1 {
-b0(v0: ptr):
+b0(v0: ptr(node t0)):
   v1: u64 = const 8
-  v2: ptr, v3: u64 = alloc for seq u8 capacity v1 align 8 charge v1
-  v4: ptr = const 0x0
+  v2: ptr(storage seq u8), v3: u64 = alloc for seq u8 capacity v1 align 8 charge v1
+  v4: ptr(storage seq u8) = const 0x0
   v5: bool = ne v2, v4
   branch v5, b1, b2
 b1:

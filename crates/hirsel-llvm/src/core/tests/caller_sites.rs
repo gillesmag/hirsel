@@ -50,13 +50,13 @@ b0(v0: u64):
 }
 fn f6 = n6 g0 {
 b0(v0: u64):
-  v1: ptr = fnref f0
+  v1: ptr(fn g0) = fnref f0
   v2: u64 = call v1 g0 (v0) at i0 60..65
   return v2
 }
 fn f7 = n7 g0 {
 b0(v0: u64):
-  v1: ptr = fnref f2
+  v1: ptr(fn g0) = fnref f2
   v2: u64 = call v1 g0 (v0) at i0 70..75
   return v2
 }

@@ -150,21 +150,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 ),
                 "view_inline" => {
                     let count = self.inline_byte_count(types[0])?;
-                    let len = self.konst(Ty::Scalar(Scalar::U64), count, n)?;
-                    let data = if count == 0 {
-                        self.konst(Ty::Ptr, 0, n)?
-                    } else {
-                        vals[0]?
-                    };
-                    Some(self.sequence_slice(
-                        scalar(Scalar::U8),
-                        data,
-                        len,
-                        vals[1]?,
-                        vals[2]?,
-                        result,
-                        n,
-                    ))
+                    Some(self.inline_byte_slice(count, vals[0], vals[1]?, vals[2]?, result, n))
                 }
                 "freeze" => Some(self.freeze_bytes(vals[0]?, result, n)),
                 "as_bytes" => Some(self.view_frozen_bytes(vals[0]?, result, n)),
@@ -406,9 +392,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> Option<ValueId> {
         use hirsel_core_ids::work_steps::table;
         let u64_ = Ty::Scalar(Scalar::U64);
+        let byte_storage = self.e.byte_storage_ptr();
         let args = carriers.map(|carrier| {
             [
-                Arg::Value(self.read_sequence_word(carrier, 0, Ty::Ptr, n)),
+                Arg::Value(self.read_sequence_word(carrier, 0, byte_storage, n)),
                 Arg::Value(self.read_sequence_word(carrier, 8, u64_, n)),
             ]
         });
@@ -565,23 +552,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             _ => return None,
         };
         let slot = self.result_slot(PlaceTy::Declared(id), n);
+        self.inst(
+            Inst::Carrier {
+                to: slot,
+                kind: hirsel_core_ir::CarrierKind::Empty,
+            },
+            n,
+        );
         let pointer = self.pointer(slot, n);
-        let null = self.konst(Ty::Ptr, 0, n)?;
-        let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
-        // An own List or String's words are typed (FORM #113), capacity before len so
-        // a len store is checked against it; a Map or slots header is three raw words.
-        match self.seq_carrier(ty, n) {
-            Some(carrier) => {
-                self.set_carrier_word(pointer, carrier, SeqWord::Data, null, n);
-                self.set_carrier_word(pointer, carrier, SeqWord::Cap, zero, n);
-                self.set_carrier_word(pointer, carrier, SeqWord::Len, zero, n);
-            }
-            None => {
-                self.sequence_word(pointer, 0, Ty::Ptr, null, n);
-                self.sequence_word(pointer, 8, Ty::Scalar(Scalar::U64), zero, n);
-                self.sequence_word(pointer, 16, Ty::Scalar(Scalar::U64), zero, n);
-            }
-        }
         self.temp(ty, Some(pointer));
         Some(pointer)
     }

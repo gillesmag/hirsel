@@ -447,8 +447,12 @@ fn shared_closure(
     {
         return Some(existing);
     }
-    let (rows, signatures) = (decoded.rows.clone(), decoded.signatures.clone());
-    if hirsel_core_ir::Closure::new(rows, signatures).hash != decoded.hash {
+    let (rows, signatures, pointees) = (
+        decoded.rows.clone(),
+        decoded.signatures.clone(),
+        decoded.pointees.clone(),
+    );
+    if hirsel_core_ir::Closure::new(rows, signatures, pointees).hash != decoded.hash {
         return None;
     }
     let mut shared = lock();
@@ -708,7 +712,7 @@ mod tests {
             },
             hooks: [const { None }; 4],
         };
-        let closure = hirsel_core_ir::Closure::new(vec![row("shared.root")], vec![]);
+        let closure = hirsel_core_ir::Closure::new(vec![row("shared.root")], vec![], vec![]);
         let payload = |name: &str, closure: &hirsel_core_ir::Closure| {
             encode(&Instance {
                 schema: INSTANCE_SCHEMA,

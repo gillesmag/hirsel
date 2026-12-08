@@ -490,14 +490,14 @@ impl Machine<'_> {
                 self.event(SENDERS, id, handles);
                 vec![a[0]]
             }
-            RtOp::LatestPublish => {
+            RtOp::LatestPublish { .. } => {
                 let l = &mut self.host.latests[(a[0] - LATEST_BASE) as usize];
                 let (id, item, old) = (l.id, l.item, std::mem::replace(&mut l.root, a[1]));
                 self.event(LATEST_PUBLISH, id, 0);
                 self.release_latest_holder(t, old, item);
                 vec![]
             }
-            RtOp::LatestRead => {
+            RtOp::LatestRead { .. } => {
                 let l = &self.host.latests[(a[0] - LATEST_BASE) as usize];
                 let (id, root) = (l.id, l.root);
                 self.event(LATEST_READ, id, 0);
@@ -742,7 +742,6 @@ impl Machine<'_> {
                 self.free(owner);
                 failed
             }
-            Handle::CodeSlot => false,
             _ => unreachable!("{h:?} is a core handle"),
         }
     }

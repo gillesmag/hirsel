@@ -65,6 +65,9 @@ sig g0 = (u64, u64) -> (u64)
 sig g1 = (u64, u64) -> (u32)
 sig g2 = (u64, u64, u64) -> (u32)
 sig g3 = () -> (u64)
+pointee p0 = node box t2
+pointee p1 = node box t1
+pointee p2 = node box t7
 inst n0 = samples@0/zeroed/dirty [] []
 inst n1 = samples@0/zeroed/row [] []
 inst n2 = samples@0/zeroed/dirty_then_row [] []
@@ -142,8 +145,8 @@ fn f3 = n3 g1 {
 b0(v0: u64, v1: u64):
   v2: u64 = const 40
   v3: u64 = const 32
-  v4: ptr, v5: u64 = alloc for box t2 v3 align 8 charge v2
-  v6: ptr = const 0x0
+  v4: ptr p0, v5: u64 = alloc for box t2 v3 align 8 charge v2
+  v6: ptr p0 = const 0x0
   v7: bool = ne v4, v6
   branch v7, b1, b3
 b1:
@@ -161,8 +164,9 @@ b1:
   store a3, v1
   store a4, v1
   free v4 charge v2
-  v12: ptr, v13: u64 = alloc for box t1 v3 align 8 charge v2
-  v14: bool = ne v12, v6
+  v12: ptr p1, v13: u64 = alloc for box t1 v3 align 8 charge v2
+  v17: ptr p1 = const 0x0
+  v14: bool = ne v12, v17
   branch v14, b2, b3
 b2:
   address a5
@@ -185,8 +189,8 @@ fn f4 = n4 g3 {
 b0:
   v0: u64 = const 104
   v1: u64 = const 96
-  v2: ptr, v3: u64 = alloc for box t7 v1 align 8 charge v0
-  v4: ptr = const 0x0
+  v2: ptr p2, v3: u64 = alloc for box t7 v1 align 8 charge v0
+  v4: ptr p2 = const 0x0
   v5: bool = ne v2, v4
   branch v5, b1, b2
 b1:
@@ -206,8 +210,8 @@ fn f5 = n5 g3 {
 b0:
   v0: u64 = const 104
   v1: u64 = const 96
-  v2: ptr, v3: u64 = alloc for box t7 v1 align 8 charge v0
-  v4: ptr = const 0x0
+  v2: ptr p2, v3: u64 = alloc for box t7 v1 align 8 charge v0
+  v4: ptr p2 = const 0x0
   v5: bool = ne v2, v4
   branch v5, b1, b2
 b1:
@@ -227,8 +231,8 @@ fn f6 = n6 g0 {
 b0(v0: u64, v1: u64):
   v2: u64 = const 104
   v3: u64 = const 96
-  v4: ptr, v5: u64 = alloc for box t7 v3 align 8 charge v2
-  v6: ptr = const 0x0
+  v4: ptr p2, v5: u64 = alloc for box t7 v3 align 8 charge v2
+  v6: ptr p2 = const 0x0
   v7: bool = ne v4, v6
   branch v7, b1, b2
 b1:

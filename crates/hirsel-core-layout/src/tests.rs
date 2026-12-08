@@ -986,16 +986,22 @@ fn a_row_carried_unlike_its_body_is_refused() {
         )
     };
     let one = |t: FieldTy| record("R", Repr::Own, vec![field("x", t)]);
+    let ptr0 = Carried::Value(Ty::Ptr(PtRef(0)));
     for (c, s) in [
         (u64v, one(u(Scalar::U64))),
-        (Carried::Value(Ty::Ptr), one(FieldTy::Fn(SigRef(0)))),
+        (ptr0, one(FieldTy::Fn(SigRef(0)))),
+        (ptr0, one(FieldTy::Descriptor(SigRef(0)))),
         (
-            Carried::Value(Ty::Ptr),
+            ptr0,
             record("W", Repr::Scoped, vec![field("f", FieldTy::Writer)]),
         ),
         (
-            Carried::Value(Ty::Ptr),
+            ptr0,
             record("D", Repr::Scoped, vec![field("f", FieldTy::Dest)]),
+        ),
+        (
+            ptr0,
+            record("P", Repr::Scoped, vec![field("p", FieldTy::Ptr(PtRef(0)))]),
         ),
         (Carried::Nothing, record("()", Repr::Own, vec![])),
         (Carried::Address, one(u(Scalar::U64))),
@@ -1024,17 +1030,14 @@ fn a_row_carried_unlike_its_body_is_refused() {
                 vec![("A", vec![field("x", u(Scalar::U64))])],
             ),
         ),
-        (Carried::Value(Ty::Ptr), one(u(Scalar::U64))),
+        (ptr0, one(u(Scalar::U64))),
         (Carried::Nothing, one(u(Scalar::U64))),
         // Not its word: a three-case tag is a u8; `Option[char]` needs all 32 bits; a
         // u32 payload or a `fn` leaves no spare value for `None`.
         (word(Scalar::U32), enum3()),
         (word(Scalar::U8), option("Option[char]", u(Scalar::Char))),
         (word(Scalar::U32), option("Option[u32]", u(Scalar::U32))),
-        (
-            Carried::Value(Ty::Ptr),
-            option("Option[fn]", FieldTy::Fn(SigRef(0))),
-        ),
+        (ptr0, option("Option[fn]", FieldTy::Fn(SigRef(0)))),
         (
             word(Scalar::U64),
             option("Option[fn]", FieldTy::Fn(SigRef(0))),

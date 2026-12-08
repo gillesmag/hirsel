@@ -1,11 +1,11 @@
 //! Pooled multi-body closure packing with recipe-level interned type, signature,
-//! and instance tables. Unpacking any entry reconstructs its exact canonical
+//! pointee, and instance tables. Unpacking any entry reconstructs its exact canonical
 //! `HIRBODY` bytes, preserving PROG-10 content hashes bit-for-bit.
 use super::*;
-use hirsel_core_layout::{FuncRef, RefMap, RefVisit, Shape, SigRef, TypeRef};
+use hirsel_core_layout::{FuncRef, PtRef, RefMap, RefVisit, Shape, SigRef, TypeRef};
 use std::collections::{HashMap, HashSet};
 
-pub const PACK_MAGIC: &[u8] = b"HIRPACK\0\x02\x00";
+pub const PACK_MAGIC: &[u8] = b"HIRPACK\0\x03\x00";
 
 enum PoolMap {
     Dense(Vec<u32>),
@@ -29,6 +29,7 @@ struct PackedBody {
     type_indices: Vec<u32>,
     type_hooks: Vec<(u32, TypeHooks)>,
     sig_indices: Vec<u32>,
+    pointee_indices: Vec<u32>,
     inst_indices: Vec<u32>,
     statics_bytes: Vec<u8>,
     functions_bytes: Vec<u8>,
@@ -40,9 +41,11 @@ struct PackedBody {
 pub struct PackedClosureBuilder {
     types: Vec<Shape>,
     singleton_types: HashMap<Shape, u32>,
-    scc_groups: HashMap<(Vec<Shape>, Vec<Signature>), (Vec<u32>, Vec<u32>)>,
+    scc_groups: HashMap<(Vec<Shape>, Vec<Signature>, Vec<Pointee>), (Vec<u32>, Vec<u32>, Vec<u32>)>,
     signatures: Vec<Signature>,
     sig_map: HashMap<Signature, u32>,
+    pointees: Vec<Pointee>,
+    pt_map: HashMap<Pointee, u32>,
     instances: Vec<(InstanceKey, Vec<ContentHash>)>,
     inst_map: HashMap<(InstanceKey, Vec<ContentHash>), u32>,
     bodies: Vec<PackedBody>,
@@ -69,6 +72,7 @@ impl PackedClosureBuilder {
         let mut input = Read::new(body_bytes, BODY_MAGIC, &budget)?;
         let mut local_types: Vec<Shape> = Wire::read(&mut input)?;
         let local_sigs: Vec<Signature> = Wire::read(&mut input)?;
+        let local_pointees: Vec<Pointee> = Wire::read(&mut input)?;
         let statics_start = body_bytes.len() - input.remaining().len();
         let static_count = input.count()?;
         let _ = input.read_vec(static_count, Read::static_data)?;
@@ -91,7 +95,8 @@ impl PackedClosureBuilder {
             }
         }
 
-        let (type_indices, sig_indices) = self.intern_types_and_sigs(&local_types, &local_sigs);
+        let (type_indices, sig_indices, pointee_indices) =
+            self.intern_tables(&local_types, &local_sigs, &local_pointees);
 
         let mut inst_indices = Vec::with_capacity(local_instances.len());
         for (mut key, closures) in local_instances.into_iter().zip(local_closures) {
@@ -116,6 +121,7 @@ impl PackedClosureBuilder {
             type_indices,
             type_hooks,
             sig_indices,
+            pointee_indices,
             inst_indices,
             statics_bytes,
             functions_bytes,
@@ -124,19 +130,22 @@ impl PackedClosureBuilder {
         Ok(())
     }
 
-    fn intern_types_and_sigs(
+    fn intern_tables(
         &mut self,
         local_types: &[Shape],
         local_sigs: &[Signature],
-    ) -> (Vec<u32>, Vec<u32>) {
+        local_pointees: &[Pointee],
+    ) -> (Vec<u32>, Vec<u32>, Vec<u32>) {
         let nt = local_types.len();
         let ns = local_sigs.len();
-        if nt == 0 && ns == 0 {
-            return (Vec::new(), Vec::new());
+        let np = local_pointees.len();
+        if nt == 0 && ns == 0 && np == 0 {
+            return (Vec::new(), Vec::new(), Vec::new());
         }
-        let mut edges = vec![Vec::new(); nt + ns];
+        let mut edges = vec![Vec::new(); nt + ns + np];
         struct EdgeCollector<'a> {
             nt: usize,
+            ns: usize,
             out: &'a mut Vec<usize>,
         }
         impl RefVisit for EdgeCollector<'_> {
@@ -146,37 +155,61 @@ impl PackedClosureBuilder {
             fn sig(&mut self, sig: SigRef) {
                 self.out.push(self.nt + sig.index());
             }
+            fn pointee(&mut self, pt: PtRef) {
+                self.out.push(self.nt + self.ns + pt.index());
+            }
         }
         for (u, shape) in local_types.iter().enumerate() {
             shape.for_each_ref(&mut EdgeCollector {
                 nt,
+                ns,
                 out: &mut edges[u],
             });
         }
         for (s, sig) in local_sigs.iter().enumerate() {
             let out = &mut edges[nt + s];
             for param in &sig.params {
-                if let Param::Address {
-                    place: PlaceTy::Declared(t),
-                    ..
-                } = param
-                {
-                    out.push(t.index());
+                match *param {
+                    Param::Value(Ty::Ptr(pt)) => out.push(nt + ns + pt.index()),
+                    Param::Address {
+                        place: PlaceTy::Declared(t),
+                        ..
+                    } => out.push(t.index()),
+                    Param::Address {
+                        place: PlaceTy::Value(Ty::Ptr(pt)),
+                        ..
+                    } => out.push(nt + ns + pt.index()),
+                    _ => {}
+                }
+            }
+            for &res in &sig.results {
+                if let Ty::Ptr(pt) = res {
+                    out.push(nt + ns + pt.index());
                 }
             }
             if let Some(dest) = sig.dest {
                 out.push(dest.index());
             }
         }
+        for (p, pt) in local_pointees.iter().enumerate() {
+            pt.for_each_ref(&mut EdgeCollector {
+                nt,
+                ns,
+                out: &mut edges[nt + ns + p],
+            });
+        }
         let sccs = tarjan_sccs(&edges);
         let mut local_type_to_pool = vec![0u32; nt];
         let mut local_sig_to_pool = vec![0u32; ns];
+        let mut local_pt_to_pool = vec![0u32; np];
         let mut used_types_in_body = HashSet::with_capacity(nt);
         let mut used_sigs_in_body = HashSet::with_capacity(ns);
+        let mut used_pts_in_body = HashSet::with_capacity(np);
 
         struct PoolRemap<'a> {
             types: &'a [u32],
             sigs: &'a [u32],
+            pts: &'a [u32],
         }
         impl RefMap for PoolRemap<'_> {
             fn ty(&mut self, r: TypeRef) -> TypeRef {
@@ -185,18 +218,23 @@ impl PackedClosureBuilder {
             fn sig(&mut self, s: SigRef) -> SigRef {
                 SigRef(self.sigs[s.index()])
             }
+            fn pointee(&mut self, p: PtRef) -> PtRef {
+                PtRef(self.pts[p.index()])
+            }
         }
 
         for scc in sccs {
             let cyclic = scc.len() > 1 || edges[scc[0]].contains(&scc[0]);
             if !cyclic {
                 let node = scc[0];
+                let mut remap = PoolRemap {
+                    types: &local_type_to_pool,
+                    sigs: &local_sig_to_pool,
+                    pts: &local_pt_to_pool,
+                };
                 if node < nt {
                     let mut shape = local_types[node].clone();
-                    shape.map_refs(&mut PoolRemap {
-                        types: &local_type_to_pool,
-                        sigs: &local_sig_to_pool,
-                    });
+                    shape.map_refs(&mut remap);
                     let pool_id = match self.singleton_types.get(&shape) {
                         Some(&id) if !used_types_in_body.contains(&id) => id,
                         _ => {
@@ -208,10 +246,14 @@ impl PackedClosureBuilder {
                     };
                     local_type_to_pool[node] = pool_id;
                     used_types_in_body.insert(pool_id);
-                } else {
+                } else if node < nt + ns {
                     let s = node - nt;
                     let mut sig = local_sigs[s].clone();
-                    remap_signature(&mut sig, &local_type_to_pool);
+                    remap_signature_with(
+                        &mut sig,
+                        |t| local_type_to_pool[t as usize],
+                        |p| local_pt_to_pool[p as usize],
+                    );
                     let pool_id = match self.sig_map.get(&sig) {
                         Some(&id) if !used_sigs_in_body.contains(&id) => id,
                         _ => {
@@ -223,6 +265,21 @@ impl PackedClosureBuilder {
                     };
                     local_sig_to_pool[s] = pool_id;
                     used_sigs_in_body.insert(pool_id);
+                } else {
+                    let p = node - nt - ns;
+                    let mut pt = local_pointees[p].clone();
+                    pt.map_refs(&mut remap);
+                    let pool_id = match self.pt_map.get(&pt) {
+                        Some(&id) if !used_pts_in_body.contains(&id) => id,
+                        _ => {
+                            let id = self.pointees.len() as u32;
+                            self.pt_map.entry(pt.clone()).or_insert(id);
+                            self.pointees.push(pt);
+                            id
+                        }
+                    };
+                    local_pt_to_pool[p] = pool_id;
+                    used_pts_in_body.insert(pool_id);
                 }
                 continue;
             }
@@ -231,8 +288,14 @@ impl PackedClosureBuilder {
             let scc_sig_set: HashSet<usize> = scc
                 .iter()
                 .copied()
-                .filter(|&n| n >= nt)
+                .filter(|&n| n >= nt && n < nt + ns)
                 .map(|n| n - nt)
+                .collect();
+            let scc_pt_set: HashSet<usize> = scc
+                .iter()
+                .copied()
+                .filter(|&n| n >= nt + ns)
+                .map(|n| n - nt - ns)
                 .collect();
             scc_types.sort_by(|&a, &b| {
                 local_types[a]
@@ -242,25 +305,60 @@ impl PackedClosureBuilder {
             });
             let mut scc_sigs = Vec::with_capacity(scc_sig_set.len());
             let mut seen_scc_sigs = HashSet::with_capacity(scc_sig_set.len());
-            struct SigOrder<'a> {
-                set: &'a HashSet<usize>,
-                seen: &'a mut HashSet<usize>,
-                order: &'a mut Vec<usize>,
+            let mut scc_pts = Vec::with_capacity(scc_pt_set.len());
+            let mut seen_scc_pts = HashSet::with_capacity(scc_pt_set.len());
+            struct SccOrder<'a> {
+                local_sigs: &'a [Signature],
+                local_pts: &'a [Pointee],
+                sig_set: &'a HashSet<usize>,
+                seen_sigs: &'a mut HashSet<usize>,
+                sigs: &'a mut Vec<usize>,
+                pt_set: &'a HashSet<usize>,
+                seen_pts: &'a mut HashSet<usize>,
+                pts: &'a mut Vec<usize>,
             }
-            impl RefVisit for SigOrder<'_> {
+            impl RefVisit for SccOrder<'_> {
                 fn ty(&mut self, _: TypeRef) {}
                 fn sig(&mut self, s: SigRef) {
                     let idx = s.index();
-                    if self.set.contains(&idx) && self.seen.insert(idx) {
-                        self.order.push(idx);
+                    if self.sig_set.contains(&idx) && self.seen_sigs.insert(idx) {
+                        self.sigs.push(idx);
+                        let sig = &self.local_sigs[idx];
+                        for param in &sig.params {
+                            match *param {
+                                Param::Value(Ty::Ptr(pt))
+                                | Param::Address {
+                                    place: PlaceTy::Value(Ty::Ptr(pt)),
+                                    ..
+                                } => self.pointee(pt),
+                                _ => {}
+                            }
+                        }
+                        for &res in &sig.results {
+                            if let Ty::Ptr(pt) = res {
+                                self.pointee(pt);
+                            }
+                        }
+                    }
+                }
+                fn pointee(&mut self, p: PtRef) {
+                    let idx = p.index();
+                    if self.pt_set.contains(&idx) && self.seen_pts.insert(idx) {
+                        self.pts.push(idx);
+                        self.local_pts[idx].for_each_ref(self);
                     }
                 }
             }
             for &u in &scc_types {
-                local_types[u].for_each_ref(&mut SigOrder {
-                    set: &scc_sig_set,
-                    seen: &mut seen_scc_sigs,
-                    order: &mut scc_sigs,
+                local_types[u].for_each_ref(&mut SccOrder {
+                    local_sigs,
+                    local_pts: local_pointees,
+                    sig_set: &scc_sig_set,
+                    seen_sigs: &mut seen_scc_sigs,
+                    sigs: &mut scc_sigs,
+                    pt_set: &scc_pt_set,
+                    seen_pts: &mut seen_scc_pts,
+                    pts: &mut scc_pts,
                 });
             }
             if scc_sigs.len() < scc_sig_set.len() {
@@ -272,6 +370,15 @@ impl PackedClosureBuilder {
                 rest.sort_unstable();
                 scc_sigs.extend(rest);
             }
+            if scc_pts.len() < scc_pt_set.len() {
+                let mut rest: Vec<usize> = scc_pt_set
+                    .iter()
+                    .copied()
+                    .filter(|p| !seen_scc_pts.contains(p))
+                    .collect();
+                rest.sort_unstable();
+                scc_pts.extend(rest);
+            }
 
             let mut in_scc_type = HashMap::with_capacity(scc_types.len());
             for (pos, &u) in scc_types.iter().enumerate() {
@@ -281,12 +388,18 @@ impl PackedClosureBuilder {
             for (pos, &s) in scc_sigs.iter().enumerate() {
                 in_scc_sig.insert(s, pos as u32);
             }
+            let mut in_scc_pt = HashMap::with_capacity(scc_pts.len());
+            for (pos, &p) in scc_pts.iter().enumerate() {
+                in_scc_pt.insert(p, pos as u32);
+            }
 
             struct KeyRemap<'a> {
                 in_type: &'a HashMap<usize, u32>,
                 in_sig: &'a HashMap<usize, u32>,
+                in_pt: &'a HashMap<usize, u32>,
                 types: &'a [u32],
                 sigs: &'a [u32],
+                pts: &'a [u32],
             }
             impl RefMap for KeyRemap<'_> {
                 fn ty(&mut self, r: TypeRef) -> TypeRef {
@@ -301,12 +414,20 @@ impl PackedClosureBuilder {
                         None => SigRef(self.sigs[s.index()]),
                     }
                 }
+                fn pointee(&mut self, p: PtRef) -> PtRef {
+                    match self.in_pt.get(&p.index()) {
+                        Some(&pos) => PtRef(u32::MAX - pos),
+                        None => PtRef(self.pts[p.index()]),
+                    }
+                }
             }
             let mut key_remap = KeyRemap {
                 in_type: &in_scc_type,
                 in_sig: &in_scc_sig,
+                in_pt: &in_scc_pt,
                 types: &local_type_to_pool,
                 sigs: &local_sig_to_pool,
+                pts: &local_pt_to_pool,
             };
 
             let mut key_types = Vec::with_capacity(scc_types.len());
@@ -318,34 +439,53 @@ impl PackedClosureBuilder {
             let mut key_sigs = Vec::with_capacity(scc_sigs.len());
             for &s in &scc_sigs {
                 let mut sig = local_sigs[s].clone();
-                remap_signature_with(&mut sig, |t| match in_scc_type.get(&(t as usize)) {
-                    Some(&pos) => u32::MAX - pos,
-                    None => local_type_to_pool[t as usize],
-                });
+                remap_signature_with(
+                    &mut sig,
+                    |t| match in_scc_type.get(&(t as usize)) {
+                        Some(&pos) => u32::MAX - pos,
+                        None => local_type_to_pool[t as usize],
+                    },
+                    |p| match in_scc_pt.get(&(p as usize)) {
+                        Some(&pos) => u32::MAX - pos,
+                        None => local_pt_to_pool[p as usize],
+                    },
+                );
                 key_sigs.push(sig);
             }
-            let key = (key_types, key_sigs);
-            let (type_pool_ids, sig_pool_ids) = match self.scc_groups.get(&key) {
-                Some((t_ids, s_ids))
+            let mut key_pts = Vec::with_capacity(scc_pts.len());
+            for &p in &scc_pts {
+                let mut pt = local_pointees[p].clone();
+                pt.map_refs(&mut key_remap);
+                key_pts.push(pt);
+            }
+            let key = (key_types, key_sigs, key_pts);
+            let (type_pool_ids, sig_pool_ids, pt_pool_ids) = match self.scc_groups.get(&key) {
+                Some((t_ids, s_ids, p_ids))
                     if t_ids.iter().all(|id| !used_types_in_body.contains(id))
-                        && s_ids.iter().all(|id| !used_sigs_in_body.contains(id)) =>
+                        && s_ids.iter().all(|id| !used_sigs_in_body.contains(id))
+                        && p_ids.iter().all(|id| !used_pts_in_body.contains(id)) =>
                 {
-                    (t_ids.clone(), s_ids.clone())
+                    (t_ids.clone(), s_ids.clone(), p_ids.clone())
                 }
                 _ => {
                     let type_base = self.types.len() as u32;
                     let sig_base = self.signatures.len() as u32;
+                    let pt_base = self.pointees.len() as u32;
                     let t_ids: Vec<u32> = (0..scc_types.len() as u32)
                         .map(|pos| type_base + pos)
                         .collect();
                     let s_ids: Vec<u32> = (0..scc_sigs.len() as u32)
                         .map(|pos| sig_base + pos)
                         .collect();
+                    let p_ids: Vec<u32> =
+                        (0..scc_pts.len() as u32).map(|pos| pt_base + pos).collect();
                     struct ResolveRemap {
                         t_len: u32,
                         t_base: u32,
                         s_len: u32,
                         s_base: u32,
+                        p_len: u32,
+                        p_base: u32,
                     }
                     impl RefMap for ResolveRemap {
                         fn ty(&mut self, r: TypeRef) -> TypeRef {
@@ -362,31 +502,54 @@ impl PackedClosureBuilder {
                                 s
                             }
                         }
+                        fn pointee(&mut self, p: PtRef) -> PtRef {
+                            if p.0 > u32::MAX - self.p_len {
+                                PtRef(self.p_base + (u32::MAX - p.0))
+                            } else {
+                                p
+                            }
+                        }
                     }
                     let mut resolve = ResolveRemap {
                         t_len: scc_types.len() as u32,
                         t_base: type_base,
                         s_len: scc_sigs.len() as u32,
                         s_base: sig_base,
+                        p_len: scc_pts.len() as u32,
+                        p_base: pt_base,
                     };
                     for mut shape in key.0.clone() {
                         shape.map_refs(&mut resolve);
                         self.types.push(shape);
                     }
                     for mut sig in key.1.clone() {
-                        remap_signature_with(&mut sig, |t| {
-                            if t > u32::MAX - resolve.t_len {
-                                resolve.t_base + (u32::MAX - t)
-                            } else {
-                                t
-                            }
-                        });
+                        remap_signature_with(
+                            &mut sig,
+                            |t| {
+                                if t > u32::MAX - resolve.t_len {
+                                    resolve.t_base + (u32::MAX - t)
+                                } else {
+                                    t
+                                }
+                            },
+                            |p| {
+                                if p > u32::MAX - resolve.p_len {
+                                    resolve.p_base + (u32::MAX - p)
+                                } else {
+                                    p
+                                }
+                            },
+                        );
                         self.signatures.push(sig);
+                    }
+                    for mut pt in key.2.clone() {
+                        pt.map_refs(&mut resolve);
+                        self.pointees.push(pt);
                     }
                     self.scc_groups
                         .entry(key)
-                        .or_insert_with(|| (t_ids.clone(), s_ids.clone()));
-                    (t_ids, s_ids)
+                        .or_insert_with(|| (t_ids.clone(), s_ids.clone(), p_ids.clone()));
+                    (t_ids, s_ids, p_ids)
                 }
             };
             for (&u, id) in scc_types.iter().zip(type_pool_ids) {
@@ -397,8 +560,12 @@ impl PackedClosureBuilder {
                 local_sig_to_pool[s] = id;
                 used_sigs_in_body.insert(id);
             }
+            for (&p, id) in scc_pts.iter().zip(pt_pool_ids) {
+                local_pt_to_pool[p] = id;
+                used_pts_in_body.insert(id);
+            }
         }
-        (local_type_to_pool, local_sig_to_pool)
+        (local_type_to_pool, local_sig_to_pool, local_pt_to_pool)
     }
 
     /// Encode this chunk canonically with entries sorted by ascending `body_hash`.
@@ -415,6 +582,10 @@ impl PackedClosureBuilder {
         out.count(self.signatures.len());
         for sig in &self.signatures {
             sig.write(&mut out);
+        }
+        out.count(self.pointees.len());
+        for pt in &self.pointees {
+            pt.write(&mut out);
         }
         out.count(self.instances.len());
         for (key, closures) in &self.instances {
@@ -443,6 +614,10 @@ impl PackedClosureBuilder {
             for &idx in &body.sig_indices {
                 out.count(idx as usize);
             }
+            out.count(body.pointee_indices.len());
+            for &idx in &body.pointee_indices {
+                out.count(idx as usize);
+            }
             out.count(body.inst_indices.len());
             for &idx in &body.inst_indices {
                 out.count(idx as usize);
@@ -462,6 +637,7 @@ impl PackedClosureBuilder {
 pub struct PackedClosure {
     types: Vec<Shape>,
     signatures: Vec<Signature>,
+    pointees: Vec<Pointee>,
     instances: Vec<(InstanceKey, Vec<ContentHash>)>,
     bodies: Vec<PackedBody>,
 }
@@ -471,6 +647,7 @@ impl PackedClosure {
         let mut input = Read::new(bytes, PACK_MAGIC, budget)?;
         let types: Vec<Shape> = Wire::read(&mut input)?;
         let signatures: Vec<Signature> = Wire::read(&mut input)?;
+        let pointees: Vec<Pointee> = Wire::read(&mut input)?;
         let inst_keys: Vec<InstanceKey> = Wire::read(&mut input)?;
         let inst_closures = std::mem::take(&mut input.instance_closures);
         if inst_keys.len() != inst_closures.len() {
@@ -478,6 +655,30 @@ impl PackedClosure {
         }
         let type_len = types.len();
         let sig_len = signatures.len();
+        let pt_len = pointees.len();
+        struct Bounds {
+            types: usize,
+            sigs: usize,
+            pts: usize,
+            oob: bool,
+        }
+        impl RefVisit for Bounds {
+            fn ty(&mut self, r: TypeRef) {
+                if r.index() >= self.types {
+                    self.oob = true;
+                }
+            }
+            fn sig(&mut self, s: SigRef) {
+                if s.index() >= self.sigs {
+                    self.oob = true;
+                }
+            }
+            fn pointee(&mut self, p: PtRef) {
+                if p.index() >= self.pts {
+                    self.oob = true;
+                }
+            }
+        }
         for shape in &types {
             if shape.finalizer.is_some()
                 || shape.clone.is_some()
@@ -486,26 +687,10 @@ impl PackedClosure {
             {
                 return Err(wire::invalid("packed type pool row carries hooks"));
             }
-            struct Bounds {
-                types: usize,
-                sigs: usize,
-                oob: bool,
-            }
-            impl RefVisit for Bounds {
-                fn ty(&mut self, r: TypeRef) {
-                    if r.index() >= self.types {
-                        self.oob = true;
-                    }
-                }
-                fn sig(&mut self, s: SigRef) {
-                    if s.index() >= self.sigs {
-                        self.oob = true;
-                    }
-                }
-            }
             let mut bounds = Bounds {
                 types: type_len,
                 sigs: sig_len,
+                pts: pt_len,
                 oob: false,
             };
             shape.for_each_ref(&mut bounds);
@@ -514,17 +699,37 @@ impl PackedClosure {
             }
         }
         for sig in &signatures {
-            let valid = sig.params.iter().all(|param| match param {
+            let valid = sig.params.iter().all(|param| match *param {
+                Param::Value(Ty::Ptr(pt)) => pt.index() < pt_len,
                 Param::Address {
                     place: PlaceTy::Declared(t),
                     ..
                 } => t.index() < type_len,
+                Param::Address {
+                    place: PlaceTy::Value(Ty::Ptr(pt)),
+                    ..
+                } => pt.index() < pt_len,
+                _ => true,
+            }) && sig.results.iter().all(|res| match *res {
+                Ty::Ptr(pt) => pt.index() < pt_len,
                 _ => true,
             }) && sig.dest.is_none_or(|t| t.index() < type_len);
             if !valid {
                 return Err(wire::invalid(
-                    "packed signature pool type reference out of bounds",
+                    "packed signature pool reference out of bounds",
                 ));
+            }
+        }
+        for pt in &pointees {
+            let mut bounds = Bounds {
+                types: type_len,
+                sigs: sig_len,
+                pts: pt_len,
+                oob: false,
+            };
+            pt.for_each_ref(&mut bounds);
+            if bounds.oob {
+                return Err(wire::invalid("packed pointee pool reference out of bounds"));
             }
         }
         let mut instances = Vec::new();
@@ -537,7 +742,6 @@ impl PackedClosure {
             }
             instances.push((key, closures));
         }
-        let sig_len = signatures.len();
         let inst_len = instances.len();
         let body_count = input.count()?;
         let mut prev_hash: Option<ContentHash> = None;
@@ -585,6 +789,14 @@ impl PackedClosure {
                 }
                 Ok(idx)
             })?;
+            let pt_count = input.count()?;
+            let pointee_indices = input.read_vec(pt_count, |input| {
+                let idx = input.index()?;
+                if (idx as usize) >= pt_len {
+                    return Err(wire::invalid("packed body pointee index out of bounds"));
+                }
+                Ok(idx)
+            })?;
             let inst_count = input.count()?;
             let inst_indices = input.read_vec(inst_count, |input| {
                 let idx = input.index()?;
@@ -610,6 +822,7 @@ impl PackedClosure {
                 type_indices,
                 type_hooks,
                 sig_indices,
+                pointee_indices,
                 inst_indices,
                 statics_bytes,
                 functions_bytes,
@@ -620,6 +833,7 @@ impl PackedClosure {
         Ok(Self {
             types,
             signatures,
+            pointees,
             instances,
             bodies,
         })
@@ -692,10 +906,9 @@ impl PackedClosure {
     }
 
     /// Directly reconstruct an assembly `Module` from the already-decoded pools
-    /// without re-serializing and re-parsing `HIRBODY` type/signature/instance tables.
+    /// without re-serializing and re-parsing `HIRBODY` type/signature/pointee/instance tables.
     pub fn unpack_module(&self, index: usize) -> DecodeResult<Module> {
         let entry = &self.bodies[index];
-        // The body's listed bytes: its statics and functions, which the reads below decode.
         let listed = crate::decode::DecodeBudget::listed(
             entry.statics_bytes.len() + entry.functions_bytes.len(),
         );
@@ -706,21 +919,14 @@ impl PackedClosure {
             Some("duplicate packed type pool index in body"),
             &budget,
         )?;
-        let sig_pool_to_local = Self::build_pool_map(
-            if entry.type_indices.is_empty() {
-                0
-            } else {
-                self.signatures.len()
-            },
-            &entry.sig_indices,
-            None,
-            &budget,
-        )?;
-        let mut types = Vec::with_capacity(entry.type_indices.len());
-        let mut hook_cursor = 0usize;
+        let sig_pool_to_local =
+            Self::build_pool_map(self.signatures.len(), &entry.sig_indices, None, &budget)?;
+        let pt_pool_to_local =
+            Self::build_pool_map(self.pointees.len(), &entry.pointee_indices, None, &budget)?;
         struct UnpackRemap<'a> {
             types: &'a PoolMap,
             sigs: &'a PoolMap,
+            pts: &'a PoolMap,
             missing: bool,
         }
         impl RefMap for UnpackRemap<'_> {
@@ -742,12 +948,24 @@ impl PackedClosure {
                     }
                 }
             }
+            fn pointee(&mut self, p: PtRef) -> PtRef {
+                match self.pts.get(p.0) {
+                    Some(local) => PtRef(local),
+                    None => {
+                        self.missing = true;
+                        p
+                    }
+                }
+            }
         }
+        let mut types = Vec::with_capacity(entry.type_indices.len());
+        let mut hook_cursor = 0usize;
         for (local, &pool_idx) in entry.type_indices.iter().enumerate() {
             let mut shape = self.types[pool_idx as usize].clone();
             let mut remap = UnpackRemap {
                 types: &pool_to_local,
                 sigs: &sig_pool_to_local,
+                pts: &pt_pool_to_local,
                 missing: false,
             };
             shape.map_refs(&mut remap);
@@ -768,12 +986,33 @@ impl PackedClosure {
         let mut signatures = Vec::with_capacity(entry.sig_indices.len());
         for &pool_idx in &entry.sig_indices {
             let mut sig = self.signatures[pool_idx as usize].clone();
-            if !remap_signature_checked(&mut sig, |pool| pool_to_local.get(pool)) {
+            if !remap_signature_checked(
+                &mut sig,
+                |pool| pool_to_local.get(pool),
+                |pool| pt_pool_to_local.get(pool),
+            ) {
                 return Err(wire::invalid(
-                    "packed signature references unmapped pool type",
+                    "packed signature references unmapped pool entry",
                 ));
             }
             signatures.push(sig);
+        }
+        let mut pointees = Vec::with_capacity(entry.pointee_indices.len());
+        for &pool_idx in &entry.pointee_indices {
+            let mut pt = self.pointees[pool_idx as usize].clone();
+            let mut remap = UnpackRemap {
+                types: &pool_to_local,
+                sigs: &sig_pool_to_local,
+                pts: &pt_pool_to_local,
+                missing: false,
+            };
+            pt.map_refs(&mut remap);
+            if remap.missing {
+                return Err(wire::invalid(
+                    "packed pointee references unmapped pool entry",
+                ));
+            }
+            pointees.push(pt);
         }
         let mut statics_in = Read::raw(&entry.statics_bytes, &budget);
         let static_count = statics_in.count()?;
@@ -798,6 +1037,7 @@ impl PackedClosure {
         let module = Module {
             types,
             signatures,
+            pointees,
             statics,
             instances,
             functions,
@@ -835,19 +1075,23 @@ impl PackedClosure {
             &map_scratch,
         )?;
         let sig_pool_to_local = Self::build_pool_map(
-            if entry.type_indices.is_empty() {
-                0
-            } else {
-                self.signatures.len()
-            },
+            self.signatures.len(),
             &entry.sig_indices,
+            None,
+            &map_scratch,
+        )?;
+        let pt_pool_to_local = Self::build_pool_map(
+            self.pointees.len(),
+            &entry.pointee_indices,
             None,
             &map_scratch,
         )?;
         let local = |pool| pool_to_local.get(pool);
         let local_sig = |pool| sig_pool_to_local.get(pool);
+        let local_pt = |pool| pt_pool_to_local.get(pool);
         out.type_map = Some(&local);
         out.sig_map = Some(&local_sig);
+        out.pt_map = Some(&local_pt);
         out.raw(BODY_MAGIC);
         out.count(entry.type_indices.len());
         let mut hook_cursor = 0usize;
@@ -878,7 +1122,20 @@ impl PackedClosure {
             self.signatures[pool_idx as usize].write(&mut out);
             if out.unmapped {
                 return Err(wire::invalid(
-                    "packed signature references unmapped pool type",
+                    "packed signature references unmapped pool entry",
+                ));
+            }
+        }
+        out.count(entry.pointee_indices.len());
+        for &pool_idx in &entry.pointee_indices {
+            if out.raw_overflow {
+                return Ok(None);
+            }
+            scratch.check()?;
+            self.pointees[pool_idx as usize].write(&mut out);
+            if out.unmapped {
+                return Err(wire::invalid(
+                    "packed pointee references unmapped pool entry",
                 ));
             }
         }
@@ -906,40 +1163,79 @@ impl PackedClosure {
     }
 }
 
-fn remap_signature(sig: &mut Signature, map: &[u32]) {
-    remap_signature_with(sig, |t| map[t as usize]);
-}
-
-fn remap_signature_with(sig: &mut Signature, mut map: impl FnMut(u32) -> u32) {
+fn remap_signature_with(
+    sig: &mut Signature,
+    mut map_ty: impl FnMut(u32) -> u32,
+    mut map_pt: impl FnMut(u32) -> u32,
+) {
     for param in &mut sig.params {
-        if let Param::Address {
-            place: PlaceTy::Declared(t),
-            ..
-        } = param
-        {
-            t.0 = map(t.0);
+        match param {
+            Param::Value(Ty::Ptr(pt)) => pt.0 = map_pt(pt.0),
+            Param::Address {
+                place: PlaceTy::Declared(t),
+                ..
+            } => t.0 = map_ty(t.0),
+            Param::Address {
+                place: PlaceTy::Value(Ty::Ptr(pt)),
+                ..
+            } => pt.0 = map_pt(pt.0),
+            _ => {}
+        }
+    }
+    for res in &mut sig.results {
+        if let Ty::Ptr(pt) = res {
+            pt.0 = map_pt(pt.0);
         }
     }
     if let Some(dest) = &mut sig.dest {
-        dest.0 = map(dest.0);
+        dest.0 = map_ty(dest.0);
     }
 }
 
-fn remap_signature_checked(sig: &mut Signature, mut map: impl FnMut(u32) -> Option<u32>) -> bool {
+fn remap_signature_checked(
+    sig: &mut Signature,
+    mut map_ty: impl FnMut(u32) -> Option<u32>,
+    mut map_pt: impl FnMut(u32) -> Option<u32>,
+) -> bool {
     for param in &mut sig.params {
-        if let Param::Address {
-            place: PlaceTy::Declared(t),
-            ..
-        } = param
-        {
-            let Some(local) = map(t.0) else {
+        match param {
+            Param::Value(Ty::Ptr(pt)) => {
+                let Some(local) = map_pt(pt.0) else {
+                    return false;
+                };
+                pt.0 = local;
+            }
+            Param::Address {
+                place: PlaceTy::Declared(t),
+                ..
+            } => {
+                let Some(local) = map_ty(t.0) else {
+                    return false;
+                };
+                t.0 = local;
+            }
+            Param::Address {
+                place: PlaceTy::Value(Ty::Ptr(pt)),
+                ..
+            } => {
+                let Some(local) = map_pt(pt.0) else {
+                    return false;
+                };
+                pt.0 = local;
+            }
+            _ => {}
+        }
+    }
+    for res in &mut sig.results {
+        if let Ty::Ptr(pt) = res {
+            let Some(local) = map_pt(pt.0) else {
                 return false;
             };
-            t.0 = local;
+            pt.0 = local;
         }
     }
     if let Some(dest) = &mut sig.dest {
-        let Some(local) = map(dest.0) else {
+        let Some(local) = map_ty(dest.0) else {
             return false;
         };
         dest.0 = local;

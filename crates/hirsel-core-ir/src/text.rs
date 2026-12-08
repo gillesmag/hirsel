@@ -58,6 +58,7 @@ names!(CompareOp { Eq = "eq", Ne = "ne", Lt = "lt", Le = "le", Gt = "gt", Ge = "
 names!(ConvertMode {
     Widen = "widen", Truncate = "truncate", TryNarrow = "try_narrow", FloatToInt = "float_to_int",
     IntToFloat = "int_to_float", Reinterpret = "reinterpret", FloatResize = "float_resize",
+    PtrToInt = "ptr_to_int",
 });
 names!(ArithMode { Wrapping = "wrapping", Saturating = "saturating", Checked = "checked" });
 names!(SeqWord { Data = "data", Len = "len", Cap = "cap" });
@@ -93,8 +94,40 @@ struct Printer {
 fn ty(t: Ty) -> std::borrow::Cow<'static, str> {
     match t {
         Ty::Scalar(s) => s.name().into(),
-        Ty::Ptr => "ptr".into(),
+        Ty::Ptr(p) => format!("ptr p{}", p.0).into(),
         Ty::Vector(v) => format!("v{}x{}", v.lanes(), v.lane().name()).into(),
+    }
+}
+
+pub fn token_kind(kind: TokenKind) -> &'static str {
+    match kind {
+        TokenKind::Region => "region",
+        TokenKind::RegionEntry => "region_entry",
+        TokenKind::Writer => "writer",
+        TokenKind::Dest => "dest",
+        TokenKind::Context => "context",
+        TokenKind::NoStorage => "no_storage",
+        TokenKind::Env => "env",
+        TokenKind::Handle(h) => HANDLE_NAMES
+            .iter()
+            .find_map(|&(name, kind)| (h == kind).then_some(name))
+            .expect("every Handle has a text spelling"),
+    }
+}
+
+fn pointee(pt: &Pointee) -> String {
+    match pt {
+        Pointee::Place(p) => format!("place {}", place(*p)),
+        Pointee::Node(f) => format!("node {}", field_ty(f)),
+        Pointee::Env(t) => format!("env t{}", t.0),
+        Pointee::Storage(f) => format!("storage {}", field_ty(f)),
+        Pointee::Static(d) => format!("static d{}", d.0),
+        Pointee::Function(s) => format!("fn g{}", s.0),
+        Pointee::Descriptor(s) => format!("descriptor g{}", s.0),
+        Pointee::Pack(s) => format!("pack g{}", s.0),
+        Pointee::PackSlot(s) => format!("packslot g{}", s.0),
+        Pointee::PackEntry(s) => format!("pack_entry g{}", s.0),
+        Pointee::Token(kind) => format!("token {}", token_kind(*kind)),
     }
 }
 fn place(t: PlaceTy) -> String {
@@ -186,6 +219,9 @@ impl Printer {
                 (Some(t), k) => format!(" dest view t{} in ({})", t.0, list(k, |k| k.to_string())),
             };
             self.line(&format!("sig g{i} = ({params}) -> {results}{dest}"));
+        }
+        for (i, pt) in m.pointees.iter().enumerate() {
+            self.line(&format!("pointee p{i} = {}", pointee(pt)));
         }
         for (i, k) in m.instances.iter().enumerate() {
             let types = list(&k.arguments, |t| format!("t{}", t.0));
@@ -458,6 +494,7 @@ impl Printer {
                             Callee::Direct(f) => format!("f{}", f.0),
                             Callee::Indirect(v) => format!("v{}", v.0),
                             Callee::PackExport(v) => format!("export.v{}", v.0),
+                            Callee::Closure(a) => format!("closure.a{}", a.0),
                             Callee::Runtime(op) => rt(op),
                         };
                         let args =
@@ -593,6 +630,43 @@ impl Printer {
                     Inst::LoopIteration => "loop_iteration".into(),
                     Inst::Step { fail: f } => format!("step{}", fail(*f)),
                     Inst::StackCheck { fail: f } => format!("stack_check{}", fail(*f)),
+                    Inst::Closure { to, code, env } => {
+                        format!("closure a{}, {}, {}", to.0, v(code), v(env))
+                    }
+                    Inst::Carrier { to, kind } => {
+                        let kind = match kind {
+                            CarrierKind::Empty => "empty".into(),
+                            CarrierKind::Block {
+                                block,
+                                len,
+                                capacity,
+                            } => format!("block {}, {}, {}", v(block), v(len), v(capacity)),
+                            CarrierKind::Slice { from, lo, hi } => {
+                                format!("slice a{}, {}, {}", from.0, v(lo), v(hi))
+                            }
+                            CarrierKind::Column { from, field } => {
+                                format!("column a{} field {field}", from.0)
+                            }
+                            CarrierKind::Static { data, len } => {
+                                format!("static d{} len {len}", data.0)
+                            }
+                            CarrierKind::StaticComputed { data } => {
+                                format!("static_computed d{}", data.0)
+                            }
+                            CarrierKind::DescriptorIdentity { descriptor } => {
+                                format!("descriptor_identity {}", v(descriptor))
+                            }
+                            CarrierKind::DescriptorRevision { descriptor } => {
+                                format!("descriptor_revision {}", v(descriptor))
+                            }
+                            CarrierKind::Frame {
+                                storage,
+                                len,
+                                capacity,
+                            } => format!("frame a{}, {}, {}", storage.0, v(len), v(capacity)),
+                        };
+                        format!("carrier a{} {kind}", to.0)
+                    }
                     Inst::Drop {
                         address,
                         ty,
@@ -724,6 +798,7 @@ struct Parser {
 struct Line<'a> {
     toks: &'a [String],
     at: usize,
+    pointees: &'a mut Vec<Pointee>,
 }
 
 type R<T> = Result<T, String>;
@@ -800,10 +875,28 @@ impl<'a> Line<'a> {
             self.expect(",")?;
         }
     }
+    fn intern_pointee(&mut self, pt: Pointee) -> PtRef {
+        if let Some(i) = self.pointees.iter().position(|p| p == &pt) {
+            PtRef(i as u32)
+        } else {
+            let id = PtRef(self.pointees.len() as u32);
+            self.pointees.push(pt);
+            id
+        }
+    }
+    fn ptr_ref(&mut self) -> R<PtRef> {
+        if self.eat("(") {
+            let pt = self.pointee()?;
+            self.expect(")")?;
+            Ok(self.intern_pointee(pt))
+        } else {
+            Ok(PtRef(self.id('p')?))
+        }
+    }
     fn ty(&mut self) -> R<Ty> {
         let t = self.next()?;
         if t == "ptr" {
-            return Ok(Ty::Ptr);
+            return Ok(Ty::Ptr(self.ptr_ref()?));
         }
         if let Some((lanes, lane)) = t.strip_prefix('v').and_then(|t| t.split_once('x'))
             && let Some(shape) = lanes
@@ -817,6 +910,40 @@ impl<'a> Line<'a> {
         Scalar::from_name(t)
             .map(Ty::Scalar)
             .ok_or_else(|| format!("unknown type `{t}`"))
+    }
+    fn pointee(&mut self) -> R<Pointee> {
+        Ok(match self.next()? {
+            "place" => Pointee::Place(self.place()?),
+            "node" => Pointee::Node(self.field_ty()?),
+            "env" => Pointee::Env(TypeId(self.id('t')?)),
+            "storage" => Pointee::Storage(self.field_ty()?),
+            "static" => Pointee::Static(StaticId(self.id('d')?)),
+            "fn" => Pointee::Function(SigId(self.id('g')?)),
+            "descriptor" => Pointee::Descriptor(SigId(self.id('g')?)),
+            "pack" => Pointee::Pack(SigId(self.id('g')?)),
+            "packslot" => Pointee::PackSlot(SigId(self.id('g')?)),
+            "pack_entry" => Pointee::PackEntry(SigId(self.id('g')?)),
+            "token" => {
+                let w = self.next()?;
+                let kind = match w {
+                    "region" => TokenKind::Region,
+                    "region_entry" => TokenKind::RegionEntry,
+                    "writer" => TokenKind::Writer,
+                    "dest" => TokenKind::Dest,
+                    "context" => TokenKind::Context,
+                    "no_storage" => TokenKind::NoStorage,
+                    "env" => TokenKind::Env,
+                    _ => TokenKind::Handle(
+                        HANDLE_NAMES
+                            .iter()
+                            .find_map(|&(name, kind)| (w == name).then_some(kind))
+                            .ok_or_else(|| format!("unknown token kind `{w}`"))?,
+                    ),
+                };
+                Pointee::Token(kind)
+            }
+            other => return Err(format!("unknown pointee `{other}`")),
+        })
     }
     fn place(&mut self) -> R<PlaceTy> {
         if self.peek().is_some_and(|t| t.starts_with('t')) {
@@ -875,14 +1002,20 @@ impl<'a> Line<'a> {
                 let n = self.num::<u64>()?;
                 FieldTy::Array(boxed(self)?, n)
             }
-            "fn" | "ownfn" | "scopedfn" | "code" => {
+            "ptr" => {
+                self.next()?;
+                FieldTy::Ptr(self.ptr_ref()?)
+            }
+            "fn" | "ownfn" | "scopedfn" | "code" | "descriptor" | "codeslot" => {
                 let w = self.next()?;
                 let s = hirsel_core_layout::SigRef(self.id('g')?);
                 match w {
                     "fn" => FieldTy::Fn(s),
                     "ownfn" => FieldTy::OwnFn(s),
                     "scopedfn" => FieldTy::ScopedFn(s),
-                    _ => FieldTy::Code(s),
+                    "code" => FieldTy::Code(s),
+                    "descriptor" => FieldTy::Descriptor(s),
+                    _ => FieldTy::CodeSlot(s),
                 }
             }
             w => {
@@ -955,6 +1088,9 @@ impl<'a> Line<'a> {
     fn value(&mut self) -> R<ValueId> {
         Ok(ValueId(self.id('v')?))
     }
+    fn addr(&mut self) -> R<AddressId> {
+        Ok(AddressId(self.id('a')?))
+    }
     fn fail(&mut self) -> R<Option<BlockId>> {
         Ok(if self.eat("fail") {
             Some(BlockId(self.id('b')?))
@@ -982,7 +1118,7 @@ impl<'a> Line<'a> {
 pub fn parse_constant(t: Ty, s: &str) -> Result<u64, String> {
     let bad = || format!("constant `{s}` does not fit {t:?}");
     if let Some(hex) = s.strip_prefix("0x") {
-        if !(t.is_float() || t == Ty::Ptr) {
+        if !(t.is_float() || matches!(t, Ty::Ptr(_))) {
             return Err(bad());
         }
         let bits = u64::from_str_radix(hex, 16).map_err(|_| bad())?;
@@ -1201,6 +1337,85 @@ impl BodyParser {
             Some("stack_check") => {
                 l.next()?;
                 return Ok(Inst::StackCheck { fail: l.fail()? });
+            }
+            Some("closure") => {
+                l.next()?;
+                let to = l.addr()?;
+                l.expect(",")?;
+                let code = l.value()?;
+                l.expect(",")?;
+                return Ok(Inst::Closure {
+                    to,
+                    code,
+                    env: l.value()?,
+                });
+            }
+            Some("carrier") => {
+                l.next()?;
+                let to = l.addr()?;
+                let kind = match l.next()? {
+                    "empty" => CarrierKind::Empty,
+                    "block" => {
+                        let block = l.value()?;
+                        l.expect(",")?;
+                        let len = l.value()?;
+                        l.expect(",")?;
+                        CarrierKind::Block {
+                            block,
+                            len,
+                            capacity: l.value()?,
+                        }
+                    }
+                    "slice" => {
+                        let from = l.addr()?;
+                        l.expect(",")?;
+                        let lo = l.value()?;
+                        l.expect(",")?;
+                        CarrierKind::Slice {
+                            from,
+                            lo,
+                            hi: l.value()?,
+                        }
+                    }
+                    "column" => {
+                        let from = l.addr()?;
+                        l.expect("field")?;
+                        CarrierKind::Column {
+                            from,
+                            field: l.num()?,
+                        }
+                    }
+                    "static" => {
+                        let data = StaticId(l.id('d')?);
+                        l.expect("len")?;
+                        CarrierKind::Static {
+                            data,
+                            len: l.num()?,
+                        }
+                    }
+                    "static_computed" => CarrierKind::StaticComputed {
+                        data: StaticId(l.id('d')?),
+                    },
+                    "descriptor_identity" => CarrierKind::DescriptorIdentity {
+                        descriptor: l.value()?,
+                    },
+                    "descriptor_revision" => CarrierKind::DescriptorRevision {
+                        descriptor: l.value()?,
+                    },
+                    "frame" => {
+                        let storage = l.addr()?;
+                        l.expect(",")?;
+                        let len = l.value()?;
+                        l.expect(",")?;
+                        CarrierKind::Frame {
+                            storage,
+                            len,
+                            capacity: l.value()?,
+                        }
+                    }
+                    other => return Err(format!("unknown carrier kind `{other}`")),
+                };
+                return Ok(Inst::Carrier { to, kind });
             }
             Some("loop_iteration") => {
                 l.next()?;
@@ -1539,6 +1754,10 @@ impl BodyParser {
             Callee::Indirect(ValueId(v.parse().map_err(|_| format!("bad callee `{t}`"))?))
         } else if let Some(v) = t.strip_prefix("export.v") {
             Callee::PackExport(ValueId(v.parse().map_err(|_| format!("bad callee `{t}`"))?))
+        } else if let Some(a) = t.strip_prefix("closure.a") {
+            Callee::Closure(AddressId(
+                a.parse().map_err(|_| format!("bad callee `{t}`"))?,
+            ))
         } else if let Some(name) = t.strip_prefix("rt.") {
             let mut tys = |n| runtime::type_args(l, t, n);
             Callee::Runtime(match name {
@@ -1570,10 +1789,10 @@ impl BodyParser {
                     let ts = tys(2)?;
                     RtOp::Transfer { x: ts[0], r: ts[1] }
                 }
-                "latest_publish" => RtOp::LatestPublish,
-                "latest_read" => RtOp::LatestRead,
+                "latest_publish" => RtOp::LatestPublish { item: tys(1)?[0] },
+                "latest_read" => RtOp::LatestRead { item: tys(1)?[0] },
                 "shared_new" => RtOp::SharedNew { item: tys(1)?[0] },
-                "shared_share" => RtOp::SharedShare,
+                "shared_share" => RtOp::SharedShare { item: tys(1)?[0] },
                 "shared_release" => RtOp::SharedRelease { item: tys(1)?[0] },
                 "dest_id" => RtOp::DestId,
                 "compare_bytes" => RtOp::CompareBytes,
@@ -1593,8 +1812,8 @@ impl BodyParser {
                 name if let Some(op) = runtime::sha(name) => op,
                 "zero_bytes" => RtOp::ZeroBytes,
                 "glue_mark" => RtOp::GlueMark,
-                "glue_push" => RtOp::GluePush,
-                "glue_pop" => RtOp::GluePop,
+                "glue_push" => RtOp::GluePush { frame: tys(1)?[0] },
+                "glue_pop" => RtOp::GluePop { frame: tys(1)?[0] },
                 "glue_cut" => RtOp::GlueCut,
                 "crc32c" => RtOp::Crc32c,
                 "crc64nvme" => RtOp::Crc64Nvme,
@@ -1748,7 +1967,11 @@ impl Parser {
     fn line(&mut self) -> Option<Line<'_>> {
         let l = self.lines.get(self.at)?;
         self.at += 1;
-        Some(Line { toks: &l.1, at: 0 })
+        Some(Line {
+            toks: &l.1,
+            at: 0,
+            pointees: &mut self.module.pointees,
+        })
     }
     fn peek_word(&self) -> Option<&str> {
         self.lines
@@ -1872,6 +2095,15 @@ impl Parser {
                         anchors,
                         never,
                     });
+                }
+                "pointee" => {
+                    let n = index(self.module.pointees.len());
+                    let mut l = self.line().unwrap();
+                    l.next()?;
+                    expect_index(&mut l, 'p', n)?;
+                    let pt = l.pointee()?;
+                    l.end()?;
+                    self.module.pointees.push(pt);
                 }
                 "inst" => {
                     let n = index(self.module.instances.len());

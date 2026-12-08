@@ -40,8 +40,15 @@ pub(super) fn carries(shapes: &[Row], shape: &Shape) -> bool {
             f.ty == FieldTy::Scalar(s)
                 || s == Scalar::U64 && f.ty == FieldTy::Handle(Handle::Capability)
         }
-        (Carried::Value(Ty::Ptr), [f]) => {
-            matches!(f.ty, FieldTy::Fn(_) | FieldTy::Dest | FieldTy::Writer)
+        (Carried::Value(Ty::Ptr(_)), [f]) => {
+            matches!(
+                f.ty,
+                FieldTy::Fn(_)
+                    | FieldTy::Descriptor(_)
+                    | FieldTy::Dest
+                    | FieldTy::Writer
+                    | FieldTy::Ptr(_)
+            )
         }
         (Carried::Value(Ty::Vector(v)), [f]) => f.ty == FieldTy::Vector(v),
         _ => false,

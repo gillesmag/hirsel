@@ -38,11 +38,21 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.rep(ty)?;
         }
         self.rep(result)?;
-        self.e
+        let sig = self
+            .e
             .shaped(self.p, &mut self.t, |s| {
                 s.indirect_signature_parts(params, result)
             })
-            .ok_or("callable payload layouts are not built")
+            .ok_or("callable payload layouts are not built")?;
+        for &(_, ty) in params {
+            if has_param(&self.t, ty) {
+                self.e.remember_generic_types(self.p, &mut self.t, ty);
+            }
+        }
+        if has_param(&self.t, result) {
+            self.e.remember_generic_types(self.p, &mut self.t, result);
+        }
+        Ok(sig)
     }
 
     pub(super) fn region_handle(&self, ty: TyId) -> bool {
@@ -237,13 +247,25 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 return None;
             }
         }
-        let signature = match self.indirect_signature(&params, result, &mut vec![]) {
+        let mut signature = match self.indirect_signature(&params, result, &mut vec![]) {
             Ok(signature) => signature,
             Err(what) => {
                 self.gap(n, what);
                 return None;
             }
         };
+        if item.is_none() {
+            let raw_sig = &self.e.module.signatures[self.e.source_signature(raw).index()];
+            let sig = &self.e.module.signatures[signature.index()];
+            if !raw_sig.params.is_empty()
+                && !sig.params.is_empty()
+                && raw_sig.params[0] != sig.params[0]
+            {
+                let mut adapted = sig.clone();
+                adapted.params[0] = raw_sig.params[0];
+                signature = self.e.sig(adapted);
+            }
+        }
         let descriptor_instance = descriptor_depends_on_enclosing.is_some()
             && item.is_some_and(|(f, _)| self.p.fns[f].generics.iter().any(|g| !g.region));
         if !descriptor_instance
@@ -334,16 +356,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         child.e.install_source_signature(row, signature);
         child.func = Some(row);
-        let sig = &child.e.module.signatures[signature.index()];
-        let entry = sig
-            .dest
-            .map(|_| Ty::Ptr)
-            .into_iter()
-            .chain(sig.params.iter().map(|p| match p {
-                Param::Value(t) => *t,
-                Param::Address { .. } => Ty::Ptr,
-            }))
-            .collect::<Vec<_>>();
+        let sig = child.e.module.signatures[signature.index()].clone();
+        let mut entry = Vec::with_capacity(sig.params.len() + 1);
+        if let Some(dest) = sig.dest {
+            entry.push(child.e.decl_ptr(dest));
+        }
+        for p in &sig.params {
+            match *p {
+                Param::Value(t) => entry.push(t),
+                Param::Address { place, .. } => entry.push(child.e.place_ptr(place)),
+            }
+        }
         let block = child.new_block(&entry);
         child.start(block);
         let incoming = child.block_params(block);
@@ -449,13 +472,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let (wrapped, callback) = self.task_input_ty(x, r);
         let id = self.runtime_type(wrapped, n)?;
         let input = self.new_slot(PlaceTy::Declared(id), n);
+        let fn_ty = self.b.values[function.index()];
         let code = self.address(
             AddressBase::Address(input),
             &[Step::Field(0)],
-            PlaceTy::Value(Ty::Ptr),
+            PlaceTy::Value(fn_ty),
             n,
         );
-        self.install(code, Rep::Scalar(Ty::Ptr), Some(function), n);
+        self.install(code, Rep::Scalar(fn_ty), Some(function), n);
         let xrep = self.rep_at(x, n)?;
         if let Some(place) = xrep.stored() {
             let at = self.address(AddressBase::Address(input), &[Step::Field(1)], place, n);
@@ -492,15 +516,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         child.func = Some(row);
         let sig = child.e.module.signatures[signature.index()].clone();
         let has_dest = sig.dest.is_some();
-        let params = sig
-            .dest
-            .map(|_| Ty::Ptr)
-            .into_iter()
-            .chain(sig.params.iter().map(|p| match p {
-                Param::Value(t) => *t,
-                Param::Address { .. } => Ty::Ptr,
-            }))
-            .collect::<Vec<_>>();
+        let mut params = Vec::with_capacity(sig.params.len() + 1);
+        if let Some(dest) = sig.dest {
+            params.push(child.e.decl_ptr(dest));
+        }
+        for p in &sig.params {
+            match *p {
+                Param::Value(t) => params.push(t),
+                Param::Address { place, .. } => params.push(child.e.place_ptr(place)),
+            }
+        }
         let block = child.new_block(&params);
         child.start(block);
         let incoming = child.block_params(block);
@@ -512,10 +537,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let code = child.address(
             AddressBase::Address(root),
             &[Step::Field(0)],
-            PlaceTy::Value(Ty::Ptr),
+            PlaceTy::Value(fn_ty),
             n,
         );
-        let code = child.read_bits(code, Ty::Ptr, n);
+        let code = child.read_bits(code, fn_ty, n);
         let value = if let Some(place) = xrep.stored() {
             let at = child.address(AddressBase::Address(root), &[Step::Field(1)], place, n);
             child.read_carried_rep(at, xrep, n)
@@ -539,7 +564,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.halt();
             return None;
         }
-        let code = self.value(Ty::Ptr);
+        let fn_ty = self.e.fn_ptr(signature);
+        let code = self.value(fn_ty);
         self.inst(
             Inst::FunctionRef {
                 result: code,

@@ -1,232 +1,54 @@
 use super::*;
 
-pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
-    match op {
-        HostOp::ExecSpawn => &["u64", "ptr", "ptr", "ptr", "ptr", "ptr", "u8", "u16", "u16"],
-        HostOp::ExecWait => &["u64", "u8", "u64", "u64"],
-        HostOp::ExecSignal => &["u64", "u8"],
-        HostOp::ExecResize => &["u64", "u16", "u16"],
-        HostOp::ExecNarrow => &["u64", "u32", "ptr", "ptr"],
-        HostOp::Connect => &["u64", "u8", "u64", "u64", "u16", "u8", "u64", "u64"],
-        HostOp::NetPermitsConnect => &["u64", "u8", "u64", "u64", "u16"],
-        HostOp::Listen => &["u64", "u8", "u64", "u64", "u16", "u16"],
-        HostOp::Accept => &["u64", "u8", "u64", "u64"],
-        HostOp::LocalAddr | HostOp::PeerAddr | HostOp::NetNarrowBegin | HostOp::NetNarrowEnd => {
-            &["u64"]
-        }
-        HostOp::NetDenials => &["u64", "ptr"],
-        HostOp::RecvBounded => &["u64", "ptr", "u64", "u8", "u64", "u64"],
-        HostOp::SendPair => &["u64", "ptr", "ptr", "u8", "u64", "u64"],
-        HostOp::NetNarrow => &["u64", "u8", "u8", "u64", "u64", "u8", "u8", "u16", "u16"],
-        HostOp::TlsConnect => &["u64", "u64", "ptr", "u8", "ptr", "ptr", "u8", "u64", "u64"],
-        HostOp::TlsConnectPresenting => &[
-            "u64", "u64", "ptr", "u8", "ptr", "ptr", "u64", "ptr", "u8", "u64", "u64",
-        ],
-        HostOp::TlsHello => &["u64", "u8", "u64", "u64"],
-        HostOp::TlsAccept => &["u64", "ptr", "u64", "ptr", "u8", "u64", "u64"],
-        HostOp::TlsAcceptVerified => {
-            &["u64", "u64", "ptr", "u64", "ptr", "ptr", "u8", "u64", "u64"]
-        }
-        HostOp::TlsServerName | HostOp::TlsAlpnOffers | HostOp::TlsVerifiedName => &["u64"],
-        HostOp::NetNarrowTls => &["u64", "ptr", "u16", "u16", "u8", "ptr"],
-        HostOp::NetNarrowResolve => &["u64", "ptr"],
-        HostOp::UnixConnect => &["u64", "ptr", "ptr", "u8", "u64", "u64"],
-        HostOp::UnixListen => &["u64", "ptr", "ptr", "u16"],
-        HostOp::UnixAccept | HostOp::RecvReady => &["u64", "u8", "u64", "u64"],
-        HostOp::DatagramOpen => &["u64"],
-        HostOp::DatagramBind => &["u64", "ptr", "ptr"],
-        HostOp::DatagramConnect => &["u64", "ptr", "ptr"],
-        HostOp::DatagramSend => &["u64", "ptr", "u8", "u64", "u64"],
-        HostOp::DatagramSendTo => &["u64", "ptr", "ptr", "ptr", "u8", "u64", "u64"],
-        HostOp::DatagramRecv => &["u64", "ptr", "u8", "u64", "u64"],
-        HostOp::UdpOpen => &["u64", "bool", "u32", "u32", "u32", "u32"],
-        HostOp::UdpBind => &["u64", "u8", "u64", "u64", "u16", "u32", "u32", "u32", "u32"],
-        HostOp::UdpBindGroup => &[
-            "u64", "u8", "u64", "u64", "u16", "u32", "u32", "u32", "u32", "u16", "u32", "ptr",
-        ],
-        HostOp::UdpRecv | HostOp::UdpSend => &["u64", "ptr", "ptr", "u8", "u64", "u64"],
-        HostOp::UdpTryRecv => &["u64", "ptr", "ptr"],
-        HostOp::UdpLocalAddr => &["u64"],
-        HostOp::NetNarrowUnix => &["u64", "u8", "ptr", "ptr"],
-        HostOp::AdmitModule | HostOp::CompilerCheckLibraryInput => &["u64", "u64", "ptr", "ptr"],
-        HostOp::CompilerLibraryPipe => &["u64"],
-        HostOp::CompileModule
-        | HostOp::CompilerEvaluate
-        | HostOp::CheckLibrary
-        | HostOp::PlacesCall => &["u64", "ptr", "ptr"],
-        HostOp::PlacesNarrow => &["u64", "ptr", "u64"],
-        HostOp::SeedRead => &["u64", "u64", "ptr"],
-        HostOp::CompilerReadSource => &["u64", "ptr", "ptr", "u64", "ptr"],
-        HostOp::Resolve | HostOp::CredFetch => &["u64", "ptr", "ptr", "u8", "u64", "u64"],
-        HostOp::SendSecret => &["u64", "ptr", "ptr", "ptr", "u8", "u64", "u64"],
-        HostOp::ScramSha256 => &["u64", "u64", "ptr", "ptr", "ptr", "ptr", "u8", "u64", "u64"],
-        HostOp::ScramFinalLen => &["u64", "ptr", "ptr"],
-        HostOp::ScramVerify => &["u64", "ptr"],
-        HostOp::SecretSeal => &["ptr", "ptr"],
-        HostOp::SecretNarrow => &["u64", "ptr"],
-        HostOp::SecretDeriveHmac | HostOp::SecretDeriveBase64 => &["u64", "ptr", "ptr", "ptr"],
-        HostOp::SecretTicketKey => &["u64"],
-        HostOp::SecretTicketSeal => &["u64", "u64", "ptr", "ptr", "ptr"],
-        HostOp::SecretTicketOpen => &["u64", "ptr", "ptr", "ptr"],
-        HostOp::Hse1Recipient => &["u64", "ptr"],
-        HostOp::Hse1Open => &["u64", "ptr", "ptr"],
-        HostOp::Hse1OpenChunk => &["u64", "u64", "ptr", "ptr"],
-        HostOp::Hse1Seal => &["ptr", "ptr", "u64", "u64", "ptr"],
-        HostOp::Hse1SealChunk => &["u64", "ptr"],
-        HostOp::TlsAcceptWithTickets => &["u64", "ptr", "u64", "ptr", "ptr", "u8", "u64", "u64"],
-        HostOp::SecretRedactor => &["u64"],
-        HostOp::SecretRedactorAdd => &["u64", "u64"],
-        HostOp::SecretRedact => &["u64", "ptr", "ptr"],
-        HostOp::SecretDeriveDigest => &["u64", "u32", "ptr", "u32", "ptr", "ptr"],
-        HostOp::TlsDerive => &["u64", "u64", "u64", "ptr", "ptr"],
-        HostOp::SecretDeriveHkdf => &["u64", "ptr", "ptr", "u64", "ptr"],
-        HostOp::SecretDeriveArgon2id => &["u64", "ptr", "u32", "u32", "u32", "u64", "ptr"],
-        HostOp::NetSplit
-        | HostOp::Stopped
-        | HostOp::EnvLen
-        | HostOp::ProvideRandom
-        | HostOp::ClockIdle
-        | HostOp::ClockIdleArmed
-        | HostOp::ProcessTrigger => &["u64"],
-        HostOp::ProvideProcess => &[],
-        HostOp::ProvideRandomTape => &["ptr"],
-        HostOp::ProvideDir | HostOp::ProvideNet | HostOp::ProvideExec | HostOp::PortNext => {
-            &["u64"]
-        }
-        HostOp::ProvideStdout | HostOp::ProvideStderr => &["u64", "u64"],
-        HostOp::StdinTerminal
-        | HostOp::StdoutTerminal
-        | HostOp::StderrTerminal
-        | HostOp::StdoutSize
-        | HostOp::StderrSize => &["u64"],
-        HostOp::CallWord
-        | HostOp::CallSecret
-        | HostOp::NetJoin
-        | HostOp::SharedRemove
-        | HostOp::SharedRemoveWriter
-        | HostOp::SharedForget => &["u64", "u64"],
-        HostOp::SharedWatch => &["u64", "ptr", "u64"],
-        HostOp::SharedReserve => &["u64", "ptr", "u64", "u64"],
-        HostOp::SharedWritable => &["u64"],
-        HostOp::SharedSend | HostOp::SharedCommit => &["u64", "u64", "ptr", "ptr"],
-        HostOp::SharedReceive => &["ptr", "u64"],
-        HostOp::SharedTake => &["u64", "ptr"],
-        HostOp::CallPayload => &["u64", "u64", "ptr"],
-        HostOp::CallPayloadPrefix => &["u64", "u64", "u64", "ptr"],
-        HostOp::PortReply => &["u64"; 9],
-        HostOp::PortFill | HostOp::UdpFillPackets => &["u64", "u64", "ptr"],
-        HostOp::ProvideClock | HostOp::ClockAdvance | HostOp::ClockSetWall => &["u64", "u64"],
-        HostOp::ClockAdvanceBoot => &["u64", "u64", "u64"],
-        HostOp::StdinRead | HostOp::StdinSecret => &["u64", "ptr", "u8", "u64", "u64"],
-        HostOp::EnvName => &["u64", "u64"],
-        HostOp::Open => &["u64", "ptr", "u8"],
-        HostOp::Close
-        | HostOp::TryLock
-        | HostOp::TryLockShared
-        | HostOp::Unlock
-        | HostOp::WallMs
-        | HostOp::MonoNs
-        | HostOp::BootNs => &["u64"],
-        HostOp::Rename
-        | HostOp::RenameDir
-        | HostOp::SecretHmac
-        | HostOp::SecretHmacSha1
-        | HostOp::SecretVerifyHmacSha1
-        | HostOp::SecretHmacSha384
-        | HostOp::SecretHmacSha512
-        | HostOp::SecretVerifyHmacSha384
-        | HostOp::SecretVerifyHmacSha512
-        | HostOp::SecretVerifyHmac => &["u64", "ptr", "ptr"],
-        HostOp::ReadAt
-        | HostOp::WriteAt
-        | HostOp::SecretWrap
-        | HostOp::SecretPublicKey
-        | HostOp::SecretKeyShare => &["u64", "u64", "ptr"],
-        HostOp::ZeroAt => &["u64", "u64", "u64"],
-        HostOp::SecretJwsHmacSign | HostOp::SecretJwsHmacVerify => &["u64", "ptr", "ptr", "u64"],
-        HostOp::SecretUnwrap => &["u64", "ptr", "ptr"],
-        HostOp::SecretSign | HostOp::SecretSignTlsServerVerify => {
-            &["u64", "u64", "u64", "ptr", "ptr"]
-        }
-        HostOp::SecretAgree => &["u64", "ptr", "ptr"],
-        HostOp::SecretSignKey | HostOp::SecretSignKeyFromSeed => &["u64", "u64", "ptr", "ptr"],
-        HostOp::ScheduleQuicInitial => &["u64", "ptr"],
-        HostOp::ScheduleImportTraffic => &["u64"; 3],
-        HostOp::TlsHandshakePsk => &["u64", "u64", "u64", "u64", "ptr", "ptr", "u64"],
-        HostOp::TlsResumptionMaster => &["u64", "ptr"],
-        HostOp::ScheduleTls13 => &["u64", "u64", "u64", "u64", "ptr", "ptr"],
-        HostOp::ScheduleApplication => &["u64", "ptr"],
-        HostOp::ScheduleKeyUpdate => &["u64", "bool"],
-        HostOp::ScheduleRetire => &["u64", "u64"],
-        HostOp::ScheduleFinished => &["u64", "u64", "ptr", "ptr"],
-        HostOp::ScheduleVerifyFinished => &["u64", "u64", "ptr", "ptr"],
-        HostOp::ScheduleDtls12 => &["u64", "u64", "u16", "u64", "ptr", "ptr", "ptr", "ptr"],
-        HostOp::ScheduleImportSrtp => &["u64", "u64"],
-        HostOp::ScheduleSrtp => &["u64", "u64"],
-        HostOp::ScheduleSealer => &["u64", "u64", "u64", "u64"],
-        HostOp::ScheduleSealerPair => &["u64"; 6],
-        HostOp::ScheduleImportSframe | HostOp::ScheduleSframeRatchet => &["u64", "u64"],
-        HostOp::ScheduleSframeOpener
-        | HostOp::ScheduleSframeSendOverlaps
-        | HostOp::SharedAdd
-        | HostOp::SharedCredit
-        | HostOp::SharedAddWriter => &["u64"; 3],
-        HostOp::SharedAddCredit | HostOp::ScheduleSframeSealer => &["u64"; 4],
-        HostOp::ScheduleNextOpener => &["u64"],
-        HostOp::ScheduleOpener | HostOp::ScheduleSpaceInfo => &["u64", "u64"],
-        HostOp::ScheduleHeaderMask => &["u64", "u64", "bool"],
-        HostOp::PacketSeal => &["u64", "u64", "ptr", "u64", "u64", "ptr"],
-        HostOp::PacketSealInto => &["u64", "u64", "ptr", "u64", "ptr", "u64", "ptr"],
-        HostOp::PacketOpen => &["u64", "u64", "u64", "ptr", "u64", "u64", "ptr"],
-        HostOp::PacketOpenInto => &["u64", "u64", "u64", "ptr", "u64", "u64", "ptr", "ptr"],
-        HostOp::PacketMask => &["u64", "ptr", "u64", "ptr"],
-        HostOp::SecretAeadSeal | HostOp::SecretAeadOpen => {
-            &["u64", "u64", "u8", "ptr", "u64", "u64", "ptr", "ptr", "ptr"]
-        }
-        HostOp::SleepUntil | HostOp::SleepUntilWall | HostOp::WaitUntil => &["u64", "u64"],
-        HostOp::Sync
-        | HostOp::SyncDir
-        | HostOp::ZeroExtension
-        | HostOp::DirWindowsBacked
-        | HostOp::StatFile => &["u64"],
-        _ => &["u64", "ptr"],
-    }
-}
-
 /// One function that calls provider row `op` and returns its results.
 pub(super) fn provider_source(op: HostOp) -> String {
-    let params = host_abi::parameters(op);
-    let results: &[&str] = if matches!(op, HostOp::EnvGet | HostOp::EnvName) || op.tls_view() {
-        &["ptr", "u8", "u32", "u64"]
-    } else if matches!(op, HostOp::Random | HostOp::Stopped) {
-        &[]
-    } else if op.address_outcome() {
-        &["u64", "u8", "u32", "u64", "u8", "u64", "u64", "u16"]
-    } else if op.handshake_outcome() {
-        &["u64", "u8", "u32", "u64", "u64", "u64", "u64", "u64"]
-    } else if op == HostOp::ExecSpawn {
-        &["u64", "u8", "u32", "u64", "u64", "u64", "u64"]
-    } else if matches!(op, HostOp::Stat | HostOp::StatFile) {
-        &["u64", "u8", "u32", "i64", "u8", "u64"]
-    } else if !matches!(op, HostOp::WallMs | HostOp::MonoNs | HostOp::BootNs) {
-        &["u64", "u8", "u32", "u64"]
-    } else {
-        &["u64"]
+    use hirsel_core_ir::{PlaceTy, RtOp, RtParam, RtPtr, RtTy, Ty, text};
+    let sig = RtOp::Host(op).descriptor();
+    let ty = |t: RtTy| -> String {
+        match t {
+            RtTy::Scalar(s) => s.name().to_owned(),
+            RtTy::Vector(v) => format!("v{}x{}", v.lanes(), v.lane().name()),
+            RtTy::Ptr(RtPtr::Token(k)) => format!("ptr(token {})", text::token_kind(k)),
+            RtTy::Ptr(RtPtr::ConnHandle) => "ptr(token client)".to_owned(),
+            RtTy::Ptr(RtPtr::ByteCarrier | RtPtr::CarrierOfPlain) => "ptr(place t0)".to_owned(),
+            RtTy::Ptr(RtPtr::PlainMut(_)) => "ptr(place t1)".to_owned(),
+            RtTy::Ptr(RtPtr::CarrierOfByteCarriers) => "ptr(place t2)".to_owned(),
+            RtTy::Ptr(RtPtr::CarrierOfSecrets) => "ptr(place t3)".to_owned(),
+            RtTy::Ptr(RtPtr::ByteStorage | RtPtr::PlainReadBytes) => {
+                "ptr(storage seq u8)".to_owned()
+            }
+            RtTy::Ptr(RtPtr::StaticBytes) => "ptr(static d0)".to_owned(),
+            RtTy::Ptr(RtPtr::Place(PlaceTy::Value(Ty::Scalar(s)))) => {
+                format!("ptr(place {})", s.name())
+            }
+            RtTy::Ptr(RtPtr::Place(PlaceTy::Declared(t))) => format!("ptr(place t{})", t.0),
+            RtTy::Ptr(RtPtr::FlowRecord) => "ptr(place t4)".to_owned(),
+            other => unreachable!("unexpected host rt ty for {}: {other:?}", op.name()),
+        }
     };
+    let params = sig
+        .params
+        .iter()
+        .map(|p| match p {
+            RtParam::Value(t) => ty(*t),
+            RtParam::Address { .. } => unreachable!("host op takes value params"),
+        })
+        .collect::<Vec<_>>();
+    let results = sig.results.iter().map(|&t| ty(t)).collect::<Vec<_>>();
     let names = |n: usize| {
         (0..n)
             .map(|i| format!("v{i}"))
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let typed = |ts: &[&str], offset: usize| {
+    let typed = |ts: &[String], offset: usize| {
         ts.iter()
             .enumerate()
             .map(|(i, t)| format!("v{}: {t}", i + offset))
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let outputs = typed(results, params.len());
+    let outputs = typed(&results, params.len());
     let returned = (params.len()..params.len() + results.len())
         .map(|i| format!("v{i}"))
         .collect::<Vec<_>>()
@@ -247,11 +69,11 @@ pub(super) fn provider_source(op: HostOp) -> String {
         format!("return {returned}")
     };
     format!(
-        "core v1\nsig g0 = ({}) -> ({})\ninst n0 = tests@0/provider/{} [] []\nfn f0 = n0 g0 {{\nb0({}):\n {}\n {}\n}}\n",
+        "core v1\ntype t0 = own \"Bytes\" {{ data: seq u8 }}\ntype t1 = own \"Buf\" {{ data: array 64 u8 }}\ntype t2 = own \"BytesList\" {{ items: seq t0 }}\ntype t3 = own \"Secrets\" {{ items: seq secret }}\ntype t4 = scoped \"Flow\" {{ x: u64 }}\nstatic d0 = align 1 hex 00\nsig g0 = ({}) -> ({})\ninst n0 = tests@0/provider/{} [] []\nfn f0 = n0 g0 {{\nb0({}):\n {}\n {}\n}}\n",
         params.join(", "),
         results.join(", "),
         op.name(),
-        typed(params, 0),
+        typed(&params, 0),
         call,
         ret
     )

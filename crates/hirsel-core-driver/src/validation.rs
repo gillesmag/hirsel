@@ -496,7 +496,7 @@ fn admit_with_scopes(
             match call.callee {
                 Callee::Direct(g) => members.push(g),
                 // Its target is a member: see above.
-                Callee::Indirect(_) => {}
+                Callee::Indirect(_) | Callee::Closure(_) => {}
                 Callee::PackExport(_) => {
                     return Err(refuse(&parent, "it calls a pack export".into()));
                 }
@@ -559,8 +559,8 @@ fn refused_operation(op: RtOp, allow_scopes: bool) -> Option<&'static str> {
         | RtOp::TryReceive { .. }
         | RtOp::LatestNew { .. }
         | RtOp::LatestHandle
-        | RtOp::LatestPublish
-        | RtOp::LatestRead
+        | RtOp::LatestPublish { .. }
+        | RtOp::LatestRead { .. }
         | RtOp::ConnNew { .. }
         | RtOp::ConnClient
         | RtOp::ConnSend { .. }

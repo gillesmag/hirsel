@@ -56,8 +56,8 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::ZeroBytes
         | RtOp::ByteCapacity { .. }
         | RtOp::GlueMark
-        | RtOp::GluePush
-        | RtOp::GluePop
+        | RtOp::GluePush { .. }
+        | RtOp::GluePop { .. }
         | RtOp::GlueCut
         | RtOp::Sha256Blocks
         | RtOp::Sha512Blocks
@@ -126,10 +126,10 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::ConnTryReceive { .. }
         | RtOp::ConnReceiveUntil { .. }
         | RtOp::SpawnUnit { .. }
-        | RtOp::LatestPublish
-        | RtOp::LatestRead
+        | RtOp::LatestPublish { .. }
+        | RtOp::LatestRead { .. }
         | RtOp::SharedNew { .. }
-        | RtOp::SharedShare
+        | RtOp::SharedShare { .. }
         | RtOp::SharedRelease { .. }
         | RtOp::ArgsLen
         | RtOp::ArgsGet
@@ -212,7 +212,7 @@ pub fn instruction(
             Callee::Runtime(op) => runtime(op).map(|_| ()),
             Callee::PackExport(_) => Err("dynamic pack export".into()),
             // calls::Calls resolves the operands of executable indirect calls.
-            Callee::Indirect(_) => Ok(()),
+            Callee::Indirect(_) | Callee::Closure(_) => Ok(()),
         },
         Inst::Alloc { place, .. } => match place {
             AllocPlace::FileBuffer | AllocPlace::FilePartner(_) => {
@@ -278,6 +278,8 @@ pub fn instruction(
         | Inst::LoopIteration
         | Inst::Move { .. }
         | Inst::Prefetch { .. }
+        | Inst::Closure { .. }
+        | Inst::Carrier { .. }
         | Inst::StackCheck { .. } => Ok(()),
     }
 }

@@ -23,7 +23,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         let mut bytes = 0u64;
         for i in 0..self.b.slots.len() {
             bytes = bytes.saturating_add(match self.b.slots[i] {
-                PlaceTy::Value(Ty::Ptr) => 8,
+                PlaceTy::Value(Ty::Ptr(_)) => 8,
                 PlaceTy::Value(Ty::Scalar(s)) => s.size(),
                 PlaceTy::Value(Ty::Vector(v)) => v.size(),
                 // A refused layout is refused where the slot was made.

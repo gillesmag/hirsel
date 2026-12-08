@@ -13,6 +13,8 @@ pub enum PureStop {
     HostMemory,
     /// An address formed through a null pointer (FAIL-15).
     Null,
+    /// A worklist frame mismatch or malformed runtime code invariant (`Code`).
+    Code,
     Closed,
     Foreign,
     WorldOperation,
@@ -615,6 +617,7 @@ impl<'m> Host<'m> for Pure<'m> {
     fn enter_call(_: &mut Machine<'m, Self>, _: &Task, _: usize) {}
     fn rt(m: &mut Machine<'m, Self>, _: &mut Task, op: RtOp, a: &[u64]) -> X<Vec<u64>> {
         match op {
+            RtOp::CodeBind => Ok(vec![a[0] | 1]),
             RtOp::CodeRevision if m.host.embedded => Ok(vec![m.code_revision(a[0], a[1])]),
             RtOp::CodeRevision => {
                 let index = hirsel_core_ir::CLOSED

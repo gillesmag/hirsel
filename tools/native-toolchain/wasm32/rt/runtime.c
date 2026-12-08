@@ -238,12 +238,12 @@ word hirsel_rt_glue_mark(void) {
     return glue_mark();
 }
 
-void hirsel_rt_glue_push(word a, word b, word c, word d) {
-    glue_push(a, b, c, d);
+void hirsel_rt_glue_push(addr src, uint32_t size, word h0, word h1, word h2, word h3) {
+    glue_push(src, size, h0, h1, h2, h3);
 }
 
-addr hirsel_rt_glue_pop(word mark) {
-    return glue_pop(mark);
+uint32_t hirsel_rt_glue_pop(word mark, addr dst, uint32_t size, word h0, word h1, word h2, word h3) {
+    return glue_pop(mark, dst, size, h0, h1, h2, h3);
 }
 
 void hirsel_rt_glue_cut(word mark) {

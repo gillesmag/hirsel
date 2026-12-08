@@ -37,7 +37,7 @@ b0(v0: u64, v1: u64):
 }
 fn f4 = n4 g0 {
 b0(v0: u64):
-  v1: ptr = fnref f0
+  v1: ptr(fn g0) = fnref f0
   v2: u64 = call v1 g0 (v0)
   return v2
 }

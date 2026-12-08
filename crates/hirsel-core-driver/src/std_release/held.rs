@@ -15,9 +15,14 @@ pub(super) fn root(module: &hirsel_core_ir::Module, root: FuncId) -> bool {
 /// lent copies would fold one), so such a value made in the std has no
 /// descriptor, and a spawn of it records no entry identity.
 pub(super) fn descriptors(module: &mut hirsel_core_ir::Module) {
-    use hirsel_core_ir::Inst;
     use hirsel_core_ir::extent::{operands, terminator_uses};
-    for body in module.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
+    use hirsel_core_ir::{Inst, Pointee};
+    use hirsel_core_layout::{PtRef, Ty};
+    let sigs: Vec<_> = module.functions.iter().map(|f| f.signature).collect();
+    for f in &mut module.functions {
+        let Some(body) = f.body.as_mut() else {
+            continue;
+        };
         if !body
             .insts
             .iter()
@@ -46,6 +51,16 @@ pub(super) fn descriptors(module: &mut hirsel_core_ir::Module) {
             } = *inst
                 && !read[result.index()]
             {
+                let want = Pointee::Function(sigs[function.index()]);
+                let pt = match module.pointees.iter().position(|p| p == &want) {
+                    Some(i) => PtRef(i as u32),
+                    None => {
+                        let pt = PtRef(module.pointees.len() as u32);
+                        module.pointees.push(want);
+                        pt
+                    }
+                };
+                body.values[result.index()] = Ty::Ptr(pt);
                 *inst = Inst::FunctionRef { result, function };
             }
         }

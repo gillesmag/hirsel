@@ -1,6 +1,6 @@
 use super::*;
 use cranelift_codegen::ir::{
-    BlockArg, MemFlagsData as MemFlags, StackSlotData, StackSlotKind, Value,
+    BlockArg, MemFlagsData as MemFlags, StackSlotData, StackSlotKind, Value, condcodes::IntCC,
 };
 use hirsel_core_ids::native_import;
 #[derive(Clone, Copy)]
@@ -174,15 +174,33 @@ pub(super) fn emit(
                 | Inst::Case { address, .. }
                 | Inst::SetCase { address, .. }
                 | Inst::Drop { address, .. }
+                | Inst::Closure { to: address, .. }
                 | Inst::Grow {
                     carrier: address, ..
+                }
+                | Inst::Alloc {
+                    place: AllocPlace::LentFrame(address),
+                    ..
                 } => used(address),
+                Inst::Carrier { to, kind } => {
+                    used(to);
+                    match kind {
+                        c::CarrierKind::Slice { from, .. }
+                        | c::CarrierKind::Column { from, .. } => used(from),
+                        c::CarrierKind::Frame { storage, .. } => used(storage),
+                        _ => {}
+                    }
+                }
                 Inst::Copy { to, from, .. } | Inst::Move { to, from, .. } => {
                     used(to);
                     used(from);
                 }
                 Inst::Call { call } => {
-                    for arg in body.calls[call.index()].args.get(&body.pools.args).unwrap() {
+                    let site = &body.calls[call.index()];
+                    if let Callee::Closure(addr) = site.callee {
+                        used(addr);
+                    }
+                    for arg in site.args.get(&body.pools.args).unwrap() {
                         if let Arg::Address(address) = *arg {
                             used(address);
                         }
@@ -345,7 +363,7 @@ pub(super) fn emit(
         put_lanes_scratch: None,
         core_signature,
         raise_blocks: Vec::with_capacity(4),
-        null_guard: hirsel_core_ir::null_guard::NullGuard::new(body, core_signature),
+        null_guard: hirsel_core_ir::null_guard::NullGuard::new(input, body, core_signature),
         null_stop: None,
         raise_lookup: Default::default(),
         site_reference: None,
@@ -402,8 +420,8 @@ pub(super) fn emit(
                 };
                 f.c_call(
                     native_import::memset,
-                    &[Ty::Ptr, Ty::Scalar(Scalar::U32), Ty::Scalar(Scalar::U64)],
-                    &[Ty::Ptr],
+                    &[RAW_PTR, Ty::Scalar(Scalar::U32), Ty::Scalar(Scalar::U64)],
+                    &[RAW_PTR],
                     &[to, byte, bytes],
                 )?;
                 // This block is entered only for index < bound. Preserve its
@@ -795,7 +813,7 @@ impl Function<'_, '_, '_> {
                     .b
                     .ins()
                     .load(ty(result_ty), MemFlags::new(), a.base, a.offset);
-                if mode == c::ReadMode::DescriptorCode {
+                if matches!(mode, c::ReadMode::DescriptorCode | c::ReadMode::PackEntry) {
                     let at = self.b.ins().iadd_imm(a.base, i64::from(a.offset));
                     v = self.b.ins().iadd(at, v);
                 }
@@ -901,12 +919,25 @@ impl Function<'_, '_, '_> {
                 } else {
                     None
                 };
+                let mut closure_code = None;
+                let mut closure_env = None;
+                if let Callee::Closure(addr) = call.callee {
+                    let at = self.addr(addr);
+                    closure_code = Some(self.b.ins().load(types::I64, MemFlags::new(), at, 0));
+                    closure_env = Some(self.b.ins().load(types::I64, MemFlags::new(), at, 8));
+                }
                 if signature.dest {
                     args.push(dest.unwrap());
                 }
+                let param_records = if let Some(env) = closure_env {
+                    args.push(env);
+                    &signature.param_records[1..]
+                } else {
+                    &signature.param_records[..]
+                };
                 for (&arg, record) in actual[usize::from(dest.is_some())..]
                     .iter()
-                    .zip(&signature.param_records)
+                    .zip(param_records)
                 {
                     match arg {
                         Arg::Value(v) => self.push_abi_parts(v, &mut args, false),
@@ -943,6 +974,15 @@ impl Function<'_, '_, '_> {
                         );
                         self.b.ins().call_indirect(sig, v, &args)
                     }
+                    Callee::Closure(_) => {
+                        let code = closure_code.unwrap();
+                        let sig = self.calls.indirect(
+                            &mut self.b,
+                            call.signature.index(),
+                            &signature.clif,
+                        );
+                        self.b.ins().call_indirect(sig, code, &args)
+                    }
                     Callee::Runtime(_) | Callee::PackExport(_) => unreachable!(),
                 };
                 self.calls.args = args;
@@ -975,6 +1015,143 @@ impl Function<'_, '_, '_> {
                     }
                 }
                 self.calls.results = results;
+            }
+            Inst::Closure { to, code, env } => {
+                let to = self.addr(to);
+                let code = self.get(code);
+                let env = self.get(env);
+                self.b.ins().store(MemFlags::new(), code, to, 0);
+                self.b.ins().store(MemFlags::new(), env, to, 8);
+            }
+            Inst::Carrier { to, kind } => {
+                let dst = self.addr(to);
+                let zero = self.b.ins().iconst(types::I64, 0);
+                let (data, len, cap) = match kind {
+                    c::CarrierKind::Empty => {
+                        let zst = match c::carrier_edge(
+                            &self.input.types,
+                            self.body.addresses[to.index()].ty,
+                        ) {
+                            Some(hirsel_core_layout::FieldTy::Seq(e)) => {
+                                hirsel_core_layout::field_size(&self.input.types, self.layouts, e).0
+                                    == 0
+                            }
+                            _ => false,
+                        };
+                        let cap = if zst {
+                            self.b.ins().iconst(types::I64, -1)
+                        } else {
+                            zero
+                        };
+                        (zero, zero, cap)
+                    }
+                    c::CarrierKind::Block {
+                        block,
+                        len,
+                        capacity,
+                    } => (self.get(block), self.get(len), self.get(capacity)),
+                    c::CarrierKind::Slice { from, lo, hi } => {
+                        let fp = self.addr(from);
+                        let lo = self.get(lo);
+                        let hi = self.get(hi);
+                        let stride = match c::carrier_edge(
+                            &self.input.types,
+                            self.body.addresses[to.index()].ty,
+                        ) {
+                            Some(hirsel_core_layout::FieldTy::Seq(e)) => {
+                                hirsel_core_layout::field_size(&self.input.types, self.layouts, e).0
+                            }
+                            _ => 0,
+                        };
+                        let len = self.b.ins().isub(hi, lo);
+                        let off = self.b.ins().imul_imm(lo, stride as i64);
+                        let data = if c::carrier_edge(
+                            &self.input.types,
+                            self.body.addresses[from.index()].ty,
+                        )
+                        .is_some()
+                        {
+                            let src_data = self.b.ins().load(types::I64, MemFlags::new(), fp, 0);
+                            let is_null = self.b.ins().icmp_imm(IntCC::Equal, src_data, 0);
+                            let shifted = self.b.ins().iadd(src_data, off);
+                            self.b.ins().select(is_null, zero, shifted)
+                        } else {
+                            self.b.ins().iadd(fp, off)
+                        };
+                        (data, len, len)
+                    }
+                    c::CarrierKind::Column { from, field } => {
+                        let fp = self.addr(from);
+                        let src_data = self.b.ins().load(types::I64, MemFlags::new(), fp, 0);
+                        let src_len = self.b.ins().load(types::I64, MemFlags::new(), fp, 8);
+                        let src_cap = self.b.ins().load(types::I64, MemFlags::new(), fp, 16);
+                        let mut off = zero;
+                        if let Some(hirsel_core_layout::FieldTy::Columns(row)) =
+                            c::carrier_edge(&self.input.types, self.body.addresses[from.index()].ty)
+                        {
+                            let strides = hirsel_core_layout::column_strides(
+                                &self.input.types,
+                                self.layouts,
+                                row,
+                            );
+                            for (_, stride) in strides.into_iter().take(field as usize) {
+                                let bytes = self.b.ins().imul_imm(src_cap, stride as i64);
+                                let rounded = self.b.ins().iadd_imm(bytes, 7);
+                                let rounded = self.b.ins().band_imm(rounded, !7i64);
+                                off = self.b.ins().iadd(off, rounded);
+                            }
+                        }
+                        let is_null = self.b.ins().icmp_imm(IntCC::Equal, src_data, 0);
+                        let shifted = self.b.ins().iadd(src_data, off);
+                        let data = self.b.ins().select(is_null, zero, shifted);
+                        (data, src_len, src_len)
+                    }
+                    c::CarrierKind::Static { data, len } => {
+                        let global = self
+                            .object
+                            .declare_data_in_func(self.statics[data.index()], self.b.func);
+                        let ptr = self.b.ins().symbol_value(types::I64, global);
+                        let len = self.b.ins().iconst(types::I64, len as i64);
+                        (ptr, len, zero)
+                    }
+                    c::CarrierKind::StaticComputed { data } => {
+                        let global = self
+                            .object
+                            .declare_data_in_func(self.statics[data.index()], self.b.func);
+                        let base = self.b.ins().symbol_value(types::I64, global);
+                        let len = self.b.ins().load(types::I64, MemFlags::new(), base, 0);
+                        let empty = self.b.ins().icmp_imm(IntCC::Equal, len, 0);
+                        let payload = self.b.ins().iadd_imm(base, 8);
+                        let data = self.b.ins().select(empty, zero, payload);
+                        (data, len, zero)
+                    }
+                    c::CarrierKind::DescriptorIdentity { descriptor } => {
+                        let d = self.get(descriptor);
+                        let len = self.b.ins().load(types::I64, MemFlags::new(), d, 8);
+                        let empty = self.b.ins().icmp_imm(IntCC::Equal, len, 0);
+                        let payload = self.b.ins().iadd_imm(d, 24);
+                        let data = self.b.ins().select(empty, zero, payload);
+                        (data, len, zero)
+                    }
+                    c::CarrierKind::DescriptorRevision { descriptor } => {
+                        let d = self.get(descriptor);
+                        let rel = self.b.ins().load(types::I64, MemFlags::new(), d, 16);
+                        let rev = self.b.ins().iadd(d, rel);
+                        let len = self.b.ins().load(types::I64, MemFlags::new(), rev, 0);
+                        let empty = self.b.ins().icmp_imm(IntCC::Equal, len, 0);
+                        let payload = self.b.ins().iadd_imm(rev, 8);
+                        let data = self.b.ins().select(empty, zero, payload);
+                        (data, len, zero)
+                    }
+                    c::CarrierKind::Frame {
+                        storage,
+                        len,
+                        capacity,
+                    } => (self.addr(storage), self.get(len), self.get(capacity)),
+                };
+                self.b.ins().store(MemFlags::new(), data, dst, 0);
+                self.b.ins().store(MemFlags::new(), len, dst, 8);
+                self.b.ins().store(MemFlags::new(), cap, dst, 16);
             }
             _ => self.memory(inst)?,
         }

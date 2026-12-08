@@ -14,8 +14,12 @@ pub(super) enum SlotHome {
 enum At<'a> {
     Other,
     Declared(TypeId),
+    Box(TypeId),
     Pointer(TypeId),
     Counted(TypeId),
+    Node(TypeId),
+    Env(TypeId),
+    PtrVal(c::PtId),
     Array(&'a FieldTy, u64),
 }
 
@@ -41,9 +45,37 @@ fn held<'a>(input: &c::Module, id: TypeId) -> At<'a> {
 fn field_at<'a>(input: &c::Module, t: &'a FieldTy) -> At<'a> {
     match t.projection_type(&input.types) {
         FieldTy::Inline(t) => held(input, TypeId(t.0)),
-        FieldTy::Box(t) => At::Pointer(TypeId(t.0)),
+        FieldTy::Box(t) => At::Box(TypeId(t.0)),
         FieldTy::Rc(t) | FieldTy::Arc(t) | FieldTy::Shared(t) => At::Counted(TypeId(t.0)),
+        FieldTy::Ptr(pt) => At::PtrVal(*pt),
         FieldTy::Array(e, n) => At::Array(e, *n),
+        _ => At::Other,
+    }
+}
+fn place_at<'a>(input: &c::Module, p: PlaceTy) -> At<'a> {
+    match p {
+        PlaceTy::Declared(t) => held(input, t),
+        PlaceTy::Value(Ty::Ptr(pt)) => At::PtrVal(pt),
+        PlaceTy::Value(_) => At::Other,
+    }
+}
+fn pointee_at<'a>(input: &c::Module, pt: c::PtId) -> At<'a> {
+    match &input.pointees[pt.index()] {
+        c::Pointee::Place(p) => place_at(input, *p),
+        c::Pointee::Node(FieldTy::Inline(t)) => At::Declared(TypeId(t.0)),
+        c::Pointee::Node(FieldTy::Box(t)) => held(input, TypeId(t.0)),
+        c::Pointee::Node(FieldTy::Rc(t) | FieldTy::Arc(t) | FieldTy::Shared(t)) => {
+            At::Node(TypeId(t.0))
+        }
+        c::Pointee::Env(t) => At::Env(*t),
+        c::Pointee::Static(d) => match &input.statics[d.index()] {
+            c::Static::Aggregate { ty, .. } => held(input, *ty),
+            c::Static::Computed {
+                ty: FieldTy::Inline(t),
+                ..
+            } => held(input, TypeId(t.0)),
+            _ => At::Other,
+        },
         _ => At::Other,
     }
 }
@@ -64,32 +96,29 @@ pub(super) fn storage(input: &c::Module, layouts: &[RecipeRow], p: PlaceTy) -> R
 impl<'c> Function<'_, '_, 'c> {
     fn base_at(&self, a: &AddressInfo) -> Result<At<'c>> {
         Ok(match a.base {
-            AddressBase::Slot(s) => match self.body.slots[s.index()] {
-                PlaceTy::Declared(t) => held(self.input, t),
-                _ => At::Other,
-            },
+            AddressBase::Slot(s) => place_at(self.input, self.body.slots[s.index()]),
             AddressBase::Address(a) => self.address_at(a)?,
-            AddressBase::Value(_) if a.steps.len == 0 => match a.ty {
-                PlaceTy::Declared(t) => At::Declared(t),
+            AddressBase::Value(v) => match self.body.values[v.index()] {
+                Ty::Ptr(pt) => match self.input.pointees[pt.index()] {
+                    c::Pointee::Storage(_) => match a.ty {
+                        PlaceTy::Declared(t) if a.steps.len == 0 => held(self.input, t),
+                        _ => At::Other,
+                    },
+                    _ => pointee_at(self.input, pt),
+                },
                 _ => At::Other,
             },
-            _ => At::Other,
         })
     }
     fn next_at(&self, at: At<'c>, step: Step, ty: PlaceTy) -> Result<At<'c>> {
         Ok(match step {
-            Step::Byte(_) => match ty {
-                PlaceTy::Declared(t) => At::Declared(t),
-                _ => At::Other,
-            },
+            Step::Byte(_) | Step::Index(_) => place_at(self.input, ty),
             Step::Seq(_) => At::Other,
             Step::Deref => match at {
                 At::Pointer(t) => At::Declared(t),
+                At::Box(t) => held(self.input, t),
                 At::Counted(t) => held(self.input, t),
-                _ => At::Other,
-            },
-            Step::Index(_) => match ty {
-                PlaceTy::Declared(t) => held(self.input, t),
+                At::PtrVal(pt) => pointee_at(self.input, pt),
                 _ => At::Other,
             },
             Step::Element(_) => {
@@ -98,17 +127,29 @@ impl<'c> Function<'_, '_, 'c> {
                 };
                 field_at(self.input, e)
             }
-            Step::Field(f) | Step::CaseField { field: f, .. } => {
+            Step::Field(f) => match at {
+                At::Node(t) => match f {
+                    0 => At::Other,
+                    1 => held(self.input, t),
+                    _ => unreachable!("counted node field"),
+                },
+                At::Env(t) => match f {
+                    1 => At::Declared(t),
+                    _ => unreachable!("env payload field"),
+                },
+                At::Declared(t) => field_at(
+                    self.input,
+                    &self.input.types[t.index()].fields(None).unwrap()[f as usize].ty,
+                ),
+                _ => unreachable!("declared field place"),
+            },
+            Step::CaseField { case, field: f } => {
                 let At::Declared(t) = at else {
                     unreachable!("declared field place")
                 };
-                let case = match step {
-                    Step::CaseField { case, .. } => Some(case),
-                    _ => None,
-                };
                 field_at(
                     self.input,
-                    &self.input.types[t.index()].fields(case).unwrap()[f as usize].ty,
+                    &self.input.types[t.index()].fields(Some(case)).unwrap()[f as usize].ty,
                 )
             }
         })
@@ -161,13 +202,25 @@ impl<'c> Function<'_, '_, 'c> {
                         p.into()
                     }
                 }
-                Step::Field(f) | Step::CaseField { field: f, .. } => {
+                Step::Field(f) => match at {
+                    At::Node(_) => match f {
+                        0 => ptr,
+                        1 => self.offset_address(ptr, 8),
+                        _ => unreachable!("counted node field"),
+                    },
+                    At::Env(_) => match f {
+                        1 => self.offset_address(ptr, 8),
+                        _ => unreachable!("env payload field"),
+                    },
+                    At::Declared(t) => {
+                        let offset = fixed(self.layouts, t)?.offsets[0][f as usize];
+                        self.offset_address(ptr, offset)
+                    }
+                    _ => unreachable!("declared field place"),
+                },
+                Step::CaseField { case, field: f } => {
                     let At::Declared(t) = at else {
                         unreachable!("declared field place")
-                    };
-                    let case = match step {
-                        Step::CaseField { case, .. } => case,
-                        _ => 0,
                     };
                     let offset = fixed(self.layouts, t)?.offsets[case as usize][f as usize];
                     self.offset_address(ptr, offset)

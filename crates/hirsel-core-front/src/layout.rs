@@ -15,10 +15,10 @@ pub(crate) use views::{view_field, view_row, view_target};
 use crate::Program;
 use crate::decls::{DeclBody, LayoutKinds, Repr, Role};
 use crate::types::*;
-use hirsel_core_ir::{Loan, Param, PlaceTy, SigId, Signature, TypeId};
+use hirsel_core_ir::{Loan, Param, PlaceTy, Pointee, PtId, SigId, Signature, TokenKind, TypeId};
 use hirsel_core_layout::{
     Body, Carried, Case, Field, FieldTy, FuncRef, Handle, LayoutError, Recipe, RecipeRow, RefMap,
-    Repr as LRepr, Row, Scalar, Shape, SigRef, Ty, TypeRef, compute,
+    Repr as LRepr, Row, Scalar, Shape, SigRef, Ty, TypeRef, Vector, compute,
 };
 use rustc_hash::FxHashMap as HashMap;
 
@@ -26,6 +26,40 @@ use rustc_hash::FxHashMap as HashMap;
 /// references, so recursive shapes use this same operation as ordinary shapes,
 /// template substitution and imported argument closures.
 pub(crate) type ShapeNames = HashMap<String, TypeRef>;
+
+/// Per-module pointee interner mapping `Pointee -> PtId`.
+pub(crate) type PointeeMap = HashMap<Pointee, PtId>;
+
+pub(crate) fn intern_pointee(
+    pointees: &mut Vec<Pointee>,
+    map: &mut PointeeMap,
+    pt: Pointee,
+) -> PtId {
+    if let Some(&id) = map.get(&pt) {
+        return id;
+    }
+    let id = hirsel_core_layout::PtRef(pointees.len() as u32);
+    pointees.push(pt.clone());
+    map.insert(pt, id);
+    id
+}
+
+/// Placeholder signature recorded for a generic `F` parameter in `Code[F]`, `CodeSlot[F]`, or `StaticFn[F]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum ParamSigKind {
+    Pack(TypeId),
+    Callable(TypeId),
+}
+
+/// Table-free carriage shape used by queries that do not own a module pointee table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CarriedShape {
+    Nothing,
+    Scalar(Scalar),
+    Vector(Vector),
+    Pointer,
+    Address,
+}
 
 /// A checked program's layout recipes, owned by canonical shape name. Body
 /// modules bind the recipe's operands to their own shape and function rows.
@@ -105,8 +139,10 @@ pub(crate) struct Shapes<'p, T: TyRead> {
     pub shapes: &'p mut Vec<Row>,
     pub of: &'p mut ShapeNames,
     pub signatures: &'p mut Vec<Signature>,
+    pub pointees: &'p mut Vec<Pointee>,
+    pub pointee_map: &'p mut PointeeMap,
     pub source_signatures: &'p mut crate::body::SourceSignatures,
-    pub code_param_sigs: Option<&'p mut std::collections::BTreeMap<SigId, TypeId>>,
+    pub code_param_sigs: Option<&'p mut std::collections::BTreeMap<SigId, ParamSigKind>>,
     /// A body module's table: a finalizer or clone body names a function row this
     /// table cannot name yet, so it is left to [`Self::hooks`].
     pub module: bool,
@@ -201,10 +237,7 @@ impl<T: TyRead> Shapes<'_, T> {
                 presentation: Default::default(),
                 name,
                 repr: LRepr::Own,
-                carried: cached.map_or_else(
-                    || carried(self.decls, &*self.types, ty).unwrap_or(Carried::Address),
-                    |recipe| recipe.carried,
-                ),
+                carried: cached.map_or(Carried::Address, |recipe| recipe.carried),
                 body: Body::Record(vec![]),
                 finalizer: None,
                 clone: None,
@@ -215,6 +248,10 @@ impl<T: TyRead> Shapes<'_, T> {
                 held: None,
             },
         );
+        if cached.is_none() {
+            let carried = self.shape_carried(ty).unwrap_or(Carried::Address);
+            Row::make_mut(&mut self.shapes[r.index()]).carried = carried;
+        }
         self.fill_from_recipe(r, recipe, |s| s.build_shape(r, ty))
     }
 
@@ -381,17 +418,40 @@ impl<T: TyRead> Shapes<'_, T> {
                     // A writer held as a value: the pointer to its frame in the build
                     // (MEM-4), scoped and never cleaned.
                     Some(Role::Writer) => {
-                        let body = record(vec![("frame", FieldTy::Writer)]);
-                        return self.fill(r, ty, LRepr::Scoped, body, None, Some(FieldTy::Writer));
+                        let frame_row =
+                            writer_frame_row(self.shapes, self.of, self.pointees, self.pointee_map);
+                        let pt = self.intern_pointee(Pointee::Place(PlaceTy::Declared(frame_row)));
+                        let field = FieldTy::Ptr(hirsel_core_layout::PtRef(pt.0));
+                        let body = record(vec![("frame", field.clone())]);
+                        return self.fill(r, ty, LRepr::Scoped, body, None, Some(field));
                     }
                     Some(Role::Dest) => {
-                        let body = record(vec![("frame", FieldTy::Dest)]);
-                        return self.fill(r, ty, LRepr::Scoped, body, None, Some(FieldTy::Dest));
+                        let state_row = writer_state_row(
+                            self.shapes,
+                            self.of,
+                            self.pointees,
+                            self.pointee_map,
+                            6,
+                        );
+                        let pt = self.intern_pointee(Pointee::Place(PlaceTy::Declared(state_row)));
+                        let field = FieldTy::Ptr(hirsel_core_layout::PtRef(pt.0));
+                        let body = record(vec![("frame", field.clone())]);
+                        return self.fill(r, ty, LRepr::Scoped, body, None, Some(field));
                     }
                     Some(Role::Code) => {
                         let handle = FieldTy::Code(self.code_sig(args[0])?);
                         let body = record(vec![("handle", handle.clone())]);
                         return self.fill(r, ty, LRepr::Own, body, None, Some(handle));
+                    }
+                    Some(Role::CodeSlot) => {
+                        let handle = FieldTy::CodeSlot(self.code_sig(args[0])?);
+                        let body = record(vec![("handle", handle.clone())]);
+                        return self.fill(r, ty, LRepr::Own, body, None, Some(handle));
+                    }
+                    Some(Role::StaticFn) => {
+                        let field = FieldTy::Descriptor(self.callable_sig(args[0])?);
+                        let body = record(vec![("handle", field.clone())]);
+                        return self.fill(r, ty, LRepr::Own, body, None, Some(field));
                     }
                     Some(role @ (Role::SpanBuilder | Role::Builder | Role::Child)) => {
                         let k = if role == Role::Builder { 5 } else { 2 };
@@ -421,14 +481,12 @@ impl<T: TyRead> Shapes<'_, T> {
                         let held = Some(FieldTy::Handle(handle));
                         return self.fill(r, ty, LRepr::Own, body, None, held);
                     }
-                    // A capability, Args, Unique, Site or StaticFn: one plain word,
-                    // never cleaned by the holder. StaticFn is carried in CoreIR as a
-                    // pointer because it is directly callable; its physical width stays
-                    // one word.
+                    // A capability, Args, Unique, Site or FlowEndpoint: one plain word,
+                    // never cleaned by the holder.
                     _ if handle(decl)
                         || matches!(
                             decl.role,
-                            Some(Role::Unique | Role::Site | Role::StaticFn | Role::FlowEndpoint)
+                            Some(Role::Unique | Role::Site | Role::FlowEndpoint)
                         ) =>
                     {
                         let field = if decl.role == Some(Role::Capability) {
@@ -587,15 +645,25 @@ impl<T: TyRead> Shapes<'_, T> {
     }
     /// Forget the rows from `mark` on: a type whose parts do not all map leaves no
     /// partial rows behind.
-    pub fn truncate(&mut self, mark: usize, sig_mark: usize) {
+    pub fn truncate(&mut self, mark: usize, sig_mark: usize, pt_mark: usize) {
         self.shapes.truncate(mark);
         self.of.retain(|_, r| (r.0 as usize) < mark);
         self.hooks.retain(|(r, ..)| (r.0 as usize) < mark);
         self.signatures.truncate(sig_mark);
         self.source_signatures.truncate(sig_mark);
+        self.pointees.truncate(pt_mark);
+        self.pointee_map.retain(|_, p| p.index() < pt_mark);
         if let Some(map) = self.code_param_sigs.as_deref_mut() {
-            map.retain(|sig, row| sig.index() < sig_mark && row.index() < mark);
+            map.retain(|sig, kind| {
+                let row = match *kind {
+                    ParamSigKind::Pack(r) | ParamSigKind::Callable(r) => r,
+                };
+                sig.index() < sig_mark && row.index() < mark
+            });
         }
+    }
+    pub(crate) fn intern_pointee(&mut self, pt: Pointee) -> PtId {
+        intern_pointee(self.pointees, self.pointee_map, pt)
     }
     fn callable_sig(&mut self, ty: TyId) -> Option<SigRef> {
         self.demand_sig(row_recipes::SigRequest::Callable(ty))
@@ -603,20 +671,92 @@ impl<T: TyRead> Shapes<'_, T> {
     fn code_sig(&mut self, arg: TyId) -> Option<SigRef> {
         self.demand_sig(row_recipes::SigRequest::Pack(arg))
     }
-    fn shape_carried(&self, mut ty: TyId) -> Option<Carried> {
+    pub(crate) fn shape_carried(&mut self, mut ty: TyId) -> Option<Carried> {
         loop {
             match *self.types.kind(ty) {
                 TyKind::Anchored(x, _) | TyKind::View(x) => ty = x,
-                _ => return carried(self.decls, &*self.types, ty),
+                _ => break,
             }
         }
+        Some(match self.types.kind(ty).clone() {
+            TyKind::Scalar(s) => Carried::Value(Ty::Scalar(s)),
+            TyKind::Fn(_, _, _, Callable::Plain) => {
+                let g = self.callable_sig(ty)?;
+                let pt = self.intern_pointee(Pointee::Function(SigId(g.0)));
+                Carried::Value(Ty::Ptr(pt))
+            }
+            TyKind::Unit | TyKind::Never | TyKind::Error => Carried::Nothing,
+            TyKind::Adt(d, args) => match self.decls[d.index()].role {
+                Some(Role::Region) => Carried::Value(Ty::Ptr(
+                    self.intern_pointee(Pointee::Token(TokenKind::Region)),
+                )),
+                Some(Role::Writer) => {
+                    let frame_row =
+                        writer_frame_row(self.shapes, self.of, self.pointees, self.pointee_map);
+                    Carried::Value(Ty::Ptr(
+                        self.intern_pointee(Pointee::Place(PlaceTy::Declared(frame_row))),
+                    ))
+                }
+                Some(Role::Dest) => {
+                    let state_row =
+                        writer_state_row(self.shapes, self.of, self.pointees, self.pointee_map, 6);
+                    Carried::Value(Ty::Ptr(
+                        self.intern_pointee(Pointee::Place(PlaceTy::Declared(state_row))),
+                    ))
+                }
+                Some(Role::StaticFn) => {
+                    let g = self.callable_sig(args[0])?;
+                    let pt = self.intern_pointee(Pointee::Descriptor(SigId(g.0)));
+                    Carried::Value(Ty::Ptr(pt))
+                }
+                _ if handle(&self.decls[d.index()])
+                    || matches!(
+                        self.decls[d.index()].role,
+                        Some(Role::Unique | Role::Site | Role::FlowEndpoint)
+                    ) =>
+                {
+                    Carried::Value(Ty::Scalar(Scalar::U64))
+                }
+                _ => Carried::Address,
+            },
+            TyKind::Vector(v) => Carried::Value(Ty::Vector(v)),
+            TyKind::Tuple(_) | TyKind::Array(..) | TyKind::Fn(..) | TyKind::Param(_) => {
+                Carried::Address
+            }
+            _ => return None,
+        })
     }
-    pub(super) fn build_callable_sig(&mut self, ty: TyId) -> Option<SigRef> {
-        let TyKind::Fn(params, result, _, _) = self.types.kind(ty).clone() else {
-            return None;
-        };
-        self.indirect_signature_parts(&params, result)
-            .map(|id| SigRef(id.0))
+    pub(super) fn build_callable_sig(&mut self, mut ty: TyId) -> Option<SigRef> {
+        while let TyKind::Anchored(x, _) = *self.types.kind(ty) {
+            ty = x;
+        }
+        match self.types.kind(ty).clone() {
+            TyKind::Fn(params, result, _, _) => self
+                .indirect_signature_parts(&params, result)
+                .map(|id| SigRef(id.0)),
+            TyKind::Param(_) if self.module => {
+                let param_row = TypeId(self.shape(ty)?.0);
+                let sig = Signature::new(vec![], vec![], Some(param_row));
+                let id = self.source_signatures.intern(
+                    self.signatures,
+                    sig,
+                    crate::body::scalar_abi::SignatureAbi::default(),
+                );
+                if let Some(map) = self.code_param_sigs.as_deref_mut() {
+                    map.insert(id, ParamSigKind::Callable(param_row));
+                }
+                Some(SigRef(id.0))
+            }
+            _ if !self.module => {
+                let id = self.source_signatures.intern(
+                    self.signatures,
+                    Signature::new(vec![], vec![], None),
+                    crate::body::scalar_abi::SignatureAbi::default(),
+                );
+                Some(SigRef(id.0))
+            }
+            _ => None,
+        }
     }
     /// The table block of a `SeqIndex` of `elem` (MEM-12, MEM-24): the sequence's
     /// locator at 0, the count at 16, then `count` u64 offsets of each element from
@@ -685,7 +825,9 @@ impl<T: TyRead> Shapes<'_, T> {
                 Some(Role::String) => FieldTy::Seq(Box::new(FieldTy::Scalar(Scalar::U8))),
                 Some(Role::FrozenBytes) => FieldTy::FrozenBytes,
                 Some(Role::Map | Role::Cell) => FieldTy::Inline(self.shape(ty)?),
-                Some(Role::StaticFn | Role::FlowEndpoint) => FieldTy::Scalar(Scalar::U64),
+                Some(Role::StaticFn) => FieldTy::Descriptor(self.callable_sig(args[0])?),
+                Some(Role::CodeSlot) => FieldTy::CodeSlot(self.code_sig(args[0])?),
+                Some(Role::FlowEndpoint) => FieldTy::Scalar(Scalar::U64),
                 Some(Role::Capability) => FieldTy::Handle(Handle::Capability),
                 Some(Role::ForeignHandle) => FieldTy::Inline(self.shape(ty)?),
                 _ if handle(&self.decls[d.index()]) => FieldTy::Scalar(Scalar::U64),
@@ -728,8 +870,18 @@ impl<T: TyRead> Shapes<'_, T> {
                 // A view field is the viewed type's own bytes, cleaned by nobody (FORM #56).
                 Some(Role::View) => view_field(self.field_in(args[0], compact)?),
                 Some(Role::Code) => FieldTy::Code(self.code_sig(args[0])?),
-                Some(Role::Dest) => FieldTy::Dest,
-                Some(Role::Writer) => FieldTy::Writer,
+                Some(Role::Dest) => {
+                    let state_row =
+                        writer_state_row(self.shapes, self.of, self.pointees, self.pointee_map, 6);
+                    let pt = self.intern_pointee(Pointee::Place(PlaceTy::Declared(state_row)));
+                    FieldTy::Ptr(hirsel_core_layout::PtRef(pt.0))
+                }
+                Some(Role::Writer) => {
+                    let frame_row =
+                        writer_frame_row(self.shapes, self.of, self.pointees, self.pointee_map);
+                    let pt = self.intern_pointee(Pointee::Place(PlaceTy::Declared(frame_row)));
+                    FieldTy::Ptr(hirsel_core_layout::PtRef(pt.0))
+                }
                 Some(Role::Child | Role::SpanBuilder) => {
                     FieldTy::Array(Box::new(FieldTy::Scalar(Scalar::U64)), 2)
                 }
@@ -807,35 +959,23 @@ pub(crate) fn word_carriage(shapes: &mut [Row], row: usize) {
 /// How every signature carries a value of `ty`: the closed rule, read by the body
 /// emitter's `rep` and published on each row (FORM #64) so a generic instance's
 /// signature reads it for its substituted rows. None for a type no value is built of.
-pub(crate) fn carried(
+pub(crate) fn carried_shape(
     decls: &crate::Rows<crate::decls::TypeDecl>,
     types: &impl TyRead,
     ty: TyId,
-) -> Option<Carried> {
+) -> Option<CarriedShape> {
     Some(match types.kind(ty) {
-        TyKind::Scalar(s) => Carried::Value(Ty::Scalar(*s)),
-        TyKind::Fn(_, _, _, Callable::Plain) => Carried::Value(Ty::Ptr),
-        TyKind::Unit | TyKind::Never | TyKind::Error => Carried::Nothing,
-        // A Region value is the region's pointer, scoped and never cleaned by its
-        // holder: the block that opened it closes it (MEM-5, MEM-7). A writer is the
-        // pointer to its frame in the build (MEM-4), scoped and never cleaned.
+        TyKind::Scalar(s) => CarriedShape::Scalar(*s),
+        TyKind::Fn(_, _, _, Callable::Plain) => CarriedShape::Pointer,
+        TyKind::Unit | TyKind::Never | TyKind::Error => CarriedShape::Nothing,
         TyKind::Adt(d, _)
             if matches!(
                 decls[d.index()].role,
                 Some(Role::Region | Role::Writer | Role::Dest | Role::StaticFn)
             ) =>
         {
-            // StaticFn is an eight-byte plain word in storage. The callable kernels
-            // reinterpret that word as the CoreIR FunctionRef pointer at the ABI edge.
-            if decls[d.index()].role == Some(Role::StaticFn) {
-                Carried::Value(Ty::Scalar(Scalar::U64))
-            } else {
-                Carried::Value(Ty::Ptr)
-            }
+            CarriedShape::Pointer
         }
-        // A capability or `Args` is a provider handle, plain and never cleaned by the
-        // program (FORM e68de117); `Unique` and `Site` are one plain word (core.md
-        // "Core types").
         TyKind::Adt(d, _)
             if handle(&decls[d.index()])
                 || matches!(
@@ -843,17 +983,15 @@ pub(crate) fn carried(
                     Some(Role::Unique | Role::Site | Role::FlowEndpoint)
                 ) =>
         {
-            Carried::Value(Ty::Scalar(Scalar::U64))
+            CarriedShape::Scalar(Scalar::U64)
         }
-        // A value anchored in a region is held like its type; the anchor only bounds
-        // where it may go (MEM-6). A view is carried exactly as its type (FORM #56).
-        TyKind::Anchored(x, _) | TyKind::View(x) => return carried(decls, types, *x),
-        TyKind::Vector(v) => Carried::Value(Ty::Vector(*v)),
+        TyKind::Anchored(x, _) | TyKind::View(x) => return carried_shape(decls, types, *x),
+        TyKind::Vector(v) => CarriedShape::Vector(*v),
         TyKind::Tuple(_)
         | TyKind::Array(..)
         | TyKind::Adt(..)
         | TyKind::Fn(..)
-        | TyKind::Param(_) => Carried::Address,
+        | TyKind::Param(_) => CarriedShape::Address,
         _ => return None,
     })
 }
@@ -882,15 +1020,17 @@ pub(crate) fn logical_size(
     types: &mut impl TyRead,
     ty: TyId,
 ) -> Option<u64> {
-    match carried(decls, types, ty)? {
-        Carried::Nothing => return Some(0),
-        Carried::Value(Ty::Scalar(s)) => return Some(s.size()),
-        Carried::Value(Ty::Vector(v)) => return Some(v.size()),
-        Carried::Value(Ty::Ptr) => return Some(hirsel_core_layout::POINTER),
-        Carried::Address => {}
+    match carried_shape(decls, types, ty)? {
+        CarriedShape::Nothing => return Some(0),
+        CarriedShape::Scalar(s) => return Some(s.size()),
+        CarriedShape::Vector(v) => return Some(v.size()),
+        CarriedShape::Pointer => return Some(hirsel_core_layout::POINTER),
+        CarriedShape::Address => {}
     }
     let mut shapes = vec![];
     let mut signatures = vec![];
+    let mut pointees = vec![];
+    let mut pointee_map = PointeeMap::default();
     let mut source_signatures = crate::body::SourceSignatures::default();
     let row = temporary_shapes(
         decls,
@@ -898,6 +1038,8 @@ pub(crate) fn logical_size(
         &mut shapes,
         &mut ShapeNames::default(),
         &mut signatures,
+        &mut pointees,
+        &mut pointee_map,
         &mut source_signatures,
     )
     .shape(ty)?;
@@ -905,12 +1047,15 @@ pub(crate) fn logical_size(
     hirsel_core_layout::charge::held(shapes[row.index()].repr, &recipes[row.index()])
 }
 
+#[allow(clippy::too_many_arguments)]
 fn temporary_shapes<'a, T: TyRead>(
     decls: &'a crate::Rows<crate::TypeDecl>,
     types: &'a mut T,
     shapes: &'a mut Vec<Row>,
     of: &'a mut ShapeNames,
     signatures: &'a mut Vec<Signature>,
+    pointees: &'a mut Vec<Pointee>,
+    pointee_map: &'a mut PointeeMap,
     source_signatures: &'a mut crate::body::SourceSignatures,
 ) -> Shapes<'a, T> {
     Shapes {
@@ -919,6 +1064,8 @@ fn temporary_shapes<'a, T: TyRead>(
         shapes,
         of,
         signatures,
+        pointees,
+        pointee_map,
         source_signatures,
         code_param_sigs: None,
         module: false,
@@ -929,18 +1076,121 @@ fn temporary_shapes<'a, T: TyRead>(
     }
 }
 
+pub(crate) fn writer_state_row(
+    shapes: &mut Vec<Row>,
+    of: &mut ShapeNames,
+    pointees: &mut Vec<Pointee>,
+    pointee_map: &mut PointeeMap,
+    words: u64,
+) -> TypeId {
+    let which = usize::from(words == 6);
+    let names = [
+        hirsel_core_ir::WRITER_STATE_SHAPE,
+        hirsel_core_ir::WRITER_DEST_STATE_SHAPE,
+    ];
+    if let Some(&r) = of.get(names[which]) {
+        return TypeId(r.0);
+    }
+    let blob_pt = intern_pointee(
+        pointees,
+        pointee_map,
+        Pointee::Storage(FieldTy::Seq(Box::new(FieldTy::Scalar(Scalar::U8)))),
+    );
+    let mut fields = Vec::with_capacity(words as usize);
+    fields.push(hirsel_core_layout::Field {
+        name: "w0".into(),
+        ty: FieldTy::Ptr(hirsel_core_layout::PtRef(blob_pt.0)),
+    });
+    for i in 1..words {
+        fields.push(hirsel_core_layout::Field {
+            name: format!("w{i}"),
+            ty: FieldTy::Scalar(Scalar::U64),
+        });
+    }
+    let (row, _) = intern_shape(
+        shapes,
+        of,
+        Shape {
+            presentation: Default::default(),
+            name: names[which].into(),
+            repr: LRepr::Scoped,
+            carried: Carried::Address,
+            body: Body::Record(fields),
+            finalizer: None,
+            clone: None,
+            codec: None,
+            key_codec: None,
+            grant: 0,
+            send: false,
+            held: None,
+        },
+    );
+    TypeId(row.0)
+}
+
+pub(crate) fn writer_frame_row(
+    shapes: &mut Vec<Row>,
+    of: &mut ShapeNames,
+    pointees: &mut Vec<Pointee>,
+    pointee_map: &mut PointeeMap,
+) -> TypeId {
+    const NAME: &str = "$hirsel.writer.frame";
+    if let Some(&r) = of.get(NAME) {
+        return TypeId(r.0);
+    }
+    let state_row = writer_state_row(shapes, of, pointees, pointee_map, 5);
+    let state_pt = intern_pointee(
+        pointees,
+        pointee_map,
+        Pointee::Place(PlaceTy::Declared(state_row)),
+    );
+    let mut fields = Vec::with_capacity(5);
+    fields.push(hirsel_core_layout::Field {
+        name: "w0".into(),
+        ty: FieldTy::Ptr(hirsel_core_layout::PtRef(state_pt.0)),
+    });
+    for i in 1..5 {
+        fields.push(hirsel_core_layout::Field {
+            name: format!("w{i}"),
+            ty: FieldTy::Scalar(Scalar::U64),
+        });
+    }
+    let (row, _) = intern_shape(
+        shapes,
+        of,
+        Shape {
+            presentation: Default::default(),
+            name: NAME.into(),
+            repr: LRepr::Scoped,
+            carried: Carried::Address,
+            body: Body::Record(fields),
+            finalizer: None,
+            clone: None,
+            codec: None,
+            key_codec: None,
+            grant: 0,
+            send: false,
+            held: None,
+        },
+    );
+    TypeId(row.0)
+}
+
 /// Recipes for every declaration without parameters whose fields all map.
 pub(crate) fn recipes(p: &mut Program) {
     let Program { decls, types, .. } = p;
     let (mut shapes, mut of) = (vec![], HashMap::default());
     let (mut signatures, mut source_signatures) =
         (vec![], crate::body::SourceSignatures::default());
+    let (mut pointees, mut pointee_map) = (vec![], PointeeMap::default());
     let mut s = temporary_shapes(
         decls,
         types,
         &mut shapes,
         &mut of,
         &mut signatures,
+        &mut pointees,
+        &mut pointee_map,
         &mut source_signatures,
     );
     let mut roots = vec![];
@@ -955,6 +1205,7 @@ pub(crate) fn recipes(p: &mut Program) {
         let ty = s.types.intern(TyKind::Adt(crate::DeclId(d as u32), vec![]));
         let mark = s.shapes.len();
         let sig_mark = s.signatures.len();
+        let pt_mark = s.pointees.len();
         // A compact declaration's recipe is its compact row's (FORM #65).
         let row = if decl.repr == Repr::Region {
             s.shape(ty).and_then(|_| s.compact(ty))
@@ -963,7 +1214,7 @@ pub(crate) fn recipes(p: &mut Program) {
         };
         match row {
             Some(r) => roots.push((d, r)),
-            None => s.truncate(mark, sig_mark),
+            None => s.truncate(mark, sig_mark, pt_mark),
         }
     }
     let result = compute(s.shapes);

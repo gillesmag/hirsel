@@ -455,9 +455,18 @@ type FieldSteps = (bool, Box<[Box<[(u64, At)]>]>);
 #[derive(Clone, Copy)]
 enum At {
     Decl(TypeRef),
+    /// A `box T` holder word (deref yields `at_of(T)`).
+    Box(TypeRef),
+    /// A resource or region holder word (deref yields `Decl(T)`).
     Ptr(TypeRef),
-    /// Holds an Rc/Arc node pointer; the payload is at node + 8.
+    /// Holds an Rc/Arc/Shared node pointer; the payload is at node + 8.
     Counted(TypeRef),
+    /// Headed counted node (field 0 = count, field 1 = payload at +8).
+    Node(TypeRef),
+    /// Heap closure environment block (field 1 = captures row at +8).
+    Env(TypeRef),
+    /// A `Ty::Ptr(pt)` value place (deref follows `Pointee`).
+    PtrVal(PtId),
     /// An inline array: its element type and length are `Machine::arrays[i]`.
     Array(usize),
     /// A `seq` field, by its element's logical size (MEM-24's charge unit).
@@ -465,6 +474,12 @@ enum At {
     /// A word of a `seq` field whose element has this logical size (FORM #113).
     Word(SeqWord, u64),
     Other,
+}
+
+#[derive(Clone)]
+struct GlueEntry {
+    hash: [u8; 32],
+    bytes: Vec<u8>,
 }
 
 struct Machine<'m, H = WorldHost<'m>> {
@@ -486,10 +501,8 @@ struct Machine<'m, H = WorldHost<'m>> {
     trace: Option<Vec<u64>>,
     /// The last destination identity handed out (`rt.dest_id`).
     dests: u64,
-    /// FAIL-17's glue worklist (`rt.glue_push`), and the fixed block `rt.glue_pop`
-    /// copies the popped entry into (0 until the first pop).
-    glue: Vec<[u64; 4]>,
-    glue_entry: u64,
+    /// FAIL-17's typed glue worklist (`rt.glue_push` / `rt.glue_pop`).
+    glue: Vec<GlueEntry>,
     admissions: usize,
     instructions: u64,
     wall_deadline: Option<std::time::Instant>,
@@ -970,7 +983,7 @@ pub fn scalar(t: Ty, s: &str) -> u64 {
 fn width(t: Ty) -> u32 {
     match t {
         Ty::Scalar(s) => s.size() as u32 * 8,
-        Ty::Ptr => 64,
+        Ty::Ptr(_) => 64,
         Ty::Vector(v) => v.size() as u32 * 8,
     }
 }

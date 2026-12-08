@@ -22,46 +22,46 @@ impl Cx<'_, '_, '_> {
                 return None;
             }
         };
-        let base = self.element_base(item, data, place, n)?;
-        let at = self.address(AddressBase::Value(base), &[Step::Byte(offset)], place, n);
-        let pointer = self.pointer(at, n);
-        Some(pointer)
+        let at = self.element_address(item, data, offset, place, n)?;
+        Some(self.pointer(at, n))
     }
 
-    /// The pointer a typed walk to an element of `item` starts from: the carrier's
-    /// `data`, or, for a zero-sized element, a frame slot of its row. A zero-sized
-    /// element is never stored, so its carrier's `data` stays null, and a typed
-    /// walk from null stops the run with `Null` (FAIL-15). A raw walk (`place` a
-    /// value type) starts from `data` as it is.
-    pub(in crate::body) fn element_base(
+    /// The address of an element of `item` at byte `offset` from `data`, or a
+    /// frame slot of `place` when `item` is zero-sized (since a zero-sized
+    /// carrier's `data` stays null and a typed walk from null stops with `Null`).
+    pub(in crate::body) fn element_address(
         &mut self,
         item: TyId,
         data: ValueId,
+        offset: ValueId,
         place: PlaceTy,
         n: NodeId,
-    ) -> Option<ValueId> {
+    ) -> Option<AddressId> {
         if !matches!(place, PlaceTy::Declared(_)) {
-            return Some(data);
+            return Some(self.address(AddressBase::Value(data), &[Step::Byte(offset)], place, n));
         }
         Some(match self.list_storage(item, n)? {
-            ListStorage::Stored => data,
-            ListStorage::Empty => {
-                let slot = self.new_slot(place, n);
-                self.pointer(slot, n)
+            ListStorage::Stored => {
+                self.address(AddressBase::Value(data), &[Step::Byte(offset)], place, n)
             }
+            ListStorage::Empty => self.new_slot(place, n),
             ListStorage::Dynamic(on) => {
+                let place_ptr = self.e.place_ptr(place);
                 let zero_sized = self.new_block(&[]);
                 let stored = self.new_block(&[]);
-                let done = self.new_block(&[Ty::Ptr]);
+                let done = self.new_block(&[place_ptr]);
                 self.list_branch(on, zero_sized, stored, n);
                 self.start(zero_sized);
                 let slot = self.new_slot(place, n);
                 let pointer = self.pointer(slot, n);
                 self.jump(done, &[pointer], n);
                 self.start(stored);
-                self.jump(done, &[data], n);
+                let at = self.address(AddressBase::Value(data), &[Step::Byte(offset)], place, n);
+                let pointer = self.pointer(at, n);
+                self.jump(done, &[pointer], n);
                 self.start(done);
-                self.block_params(done)[0]
+                let chosen = self.block_params(done)[0];
+                self.address(AddressBase::Value(chosen), &[], place, n)
             }
         })
     }

@@ -1,7 +1,7 @@
 //! Direct emission of CoreIR functions, failure edges and storage recipes.
 
 use hirsel_core_ids::native_import::{self, *};
-use hirsel_core_layout::abi_layout as memory_layout;
+use hirsel_core_layout::{FieldTy, abi_layout as memory_layout, field_size};
 mod abi;
 mod alias;
 mod build;
@@ -94,6 +94,7 @@ use sink::{
 use {build::Build, float_simd::FloatPackets, scalar::Scalars, simd::Packets};
 
 use hirsel_core_ir::{failure, *};
+const RAW_PTR: Ty = Ty::Ptr(hirsel_core_layout::PtRef(0));
 use hirsel_core_layout::{
     Target,
     isa::{Level, X86_64_LEVELS},
@@ -723,6 +724,7 @@ fn emit_prepared(
                 literals: Vec::new(),
                 address_slots: values::address_slots(body, &flow),
                 null_guard: hirsel_core_ir::null_guard::NullGuard::new(
+                    module,
                     body,
                     &module.signatures[f.signature.index()],
                 ),
@@ -1456,7 +1458,7 @@ impl FunctionEmitter<'_> {
                 bits,
                 to: ty(t),
             }
-        } else if t == Ty::Ptr {
+        } else if matches!(t, Ty::Ptr(_)) {
             Value::IntToPtr(bits)
         } else {
             int(bits)
@@ -1640,7 +1642,7 @@ impl FunctionEmitter<'_> {
                         .flatten(),
                     ..Memory::default()
                 };
-                let x = if mode == ReadMode::DescriptorCode {
+                let x = if matches!(mode, ReadMode::DescriptorCode | ReadMode::PackEntry) {
                     let distance = self.load(&Type::I64, &p, 8);
                     let at = self.cast(Cast::PtrToInt, &Type::Ptr, &p, &Type::I64);
                     let code = self.bin(Binary::Add, &Type::I64, &at, &distance);
@@ -1703,6 +1705,153 @@ impl FunctionEmitter<'_> {
                 let result = self.call_site(site);
                 self.neutral_step_call = false;
                 result?;
+            }
+            Inst::Closure { to, code, env } => {
+                let p = self.address(to);
+                let code = self.numeric(code);
+                let env = self.numeric(env);
+                self.store(&Type::Ptr, &code, &p, 8);
+                let env_at = self.offset(&p, 8);
+                self.store(&Type::Ptr, &env, &env_at, 8);
+            }
+            Inst::Carrier { to, kind } => {
+                let dst = self.address(to);
+                let (data, len, cap) = match kind {
+                    CarrierKind::Empty => {
+                        let zst = match carrier_edge(
+                            &self.module.types,
+                            self.body.addresses[to.index()].ty,
+                        ) {
+                            Some(FieldTy::Seq(e)) => {
+                                field_size(&self.module.types, self.recipes, e).0 == 0
+                            }
+                            _ => false,
+                        };
+                        (Value::Null, int(0), int(if zst { u64::MAX } else { 0 }))
+                    }
+                    CarrierKind::Block {
+                        block,
+                        len,
+                        capacity,
+                    } => (
+                        self.numeric(block),
+                        self.numeric(len),
+                        self.numeric(capacity),
+                    ),
+                    CarrierKind::Slice { from, lo, hi } => {
+                        let fp = self.address(from);
+                        let lo = self.numeric(lo);
+                        let hi = self.numeric(hi);
+                        let stride = match carrier_edge(
+                            &self.module.types,
+                            self.body.addresses[to.index()].ty,
+                        ) {
+                            Some(FieldTy::Seq(e)) => {
+                                field_size(&self.module.types, self.recipes, e).0
+                            }
+                            _ => 0,
+                        };
+                        let len = self.bin(Binary::Sub, &Type::I64, &hi, &lo);
+                        let data = if carrier_edge(
+                            &self.module.types,
+                            self.body.addresses[from.index()].ty,
+                        )
+                        .is_some()
+                        {
+                            let src_data = self.load(&Type::Ptr, &fp, 8);
+                            let is_null =
+                                self.cmp(Predicate::Eq, &Type::Ptr, &src_data, &Value::Null);
+                            let shifted = self.gep(&Type::bytes(stride), &src_data, &lo, false);
+                            self.select(&Type::Ptr, &is_null, &Value::Null, &shifted)
+                        } else {
+                            self.gep(&Type::bytes(stride), &fp, &lo, false)
+                        };
+                        (data, len.clone(), len)
+                    }
+                    CarrierKind::Column { from, field } => {
+                        let fp = self.address(from);
+                        let src_data = self.load(&Type::Ptr, &fp, 8);
+                        let len_at = self.offset(&fp, 8);
+                        let cap_at = self.offset(&fp, 16);
+                        let src_len = self.load(&Type::I64, &len_at, 8);
+                        let src_cap = self.load(&Type::I64, &cap_at, 8);
+                        let mut off = int(0);
+                        if let Some(FieldTy::Columns(row)) =
+                            carrier_edge(&self.module.types, self.body.addresses[from.index()].ty)
+                        {
+                            let strides = hirsel_core_layout::column_strides(
+                                &self.module.types,
+                                self.recipes,
+                                row,
+                            );
+                            for (_, stride) in strides.into_iter().take(field as usize) {
+                                let bytes =
+                                    self.bin(Binary::Mul, &Type::I64, &src_cap, &int(stride));
+                                let rounded = self.bin(Binary::Add, &Type::I64, &bytes, &int(7));
+                                let rounded =
+                                    self.bin(Binary::And, &Type::I64, &rounded, &int(!7u64));
+                                off = self.bin(Binary::Add, &Type::I64, &off, &rounded);
+                            }
+                        }
+                        let is_null = self.cmp(Predicate::Eq, &Type::Ptr, &src_data, &Value::Null);
+                        let shifted = self.offset_by(&src_data, &off);
+                        let data = self.select(&Type::Ptr, &is_null, &Value::Null, &shifted);
+                        (data, src_len.clone(), src_len)
+                    }
+                    CarrierKind::Static { data, len } => {
+                        (Value::global(format!("s{}", data.0)), int(len), int(0))
+                    }
+                    CarrierKind::StaticComputed { data } => {
+                        let base = Value::global(format!("s{}", data.0));
+                        let len = self.load(&Type::I64, &base, 8);
+                        let empty = self.cmp(Predicate::Eq, &Type::I64, &len, &int(0));
+                        let payload = self.offset(&base, 8);
+                        let data = self.select(&Type::Ptr, &empty, &Value::Null, &payload);
+                        (data, len, int(0))
+                    }
+                    CarrierKind::DescriptorIdentity { descriptor } => {
+                        let d = self.numeric(descriptor);
+                        let len_at = self.offset(&d, 8);
+                        let len = self.load(&Type::I64, &len_at, 8);
+                        let empty = self.cmp(Predicate::Eq, &Type::I64, &len, &int(0));
+                        let payload = self.offset(&d, 24);
+                        let data = self.select(&Type::Ptr, &empty, &Value::Null, &payload);
+                        (data, len, int(0))
+                    }
+                    CarrierKind::DescriptorRevision { descriptor } => {
+                        let d = self.numeric(descriptor);
+                        let rel_at = self.offset(&d, 16);
+                        let rel = self.load(&Type::I64, &rel_at, 8);
+                        let d_int = self.cast(Cast::PtrToInt, &Type::Ptr, &d, &Type::I64);
+                        let rev_int = self.bin(Binary::Add, &Type::I64, &d_int, &rel);
+                        let rev = self.cast(Cast::IntToPtr, &Type::I64, &rev_int, &Type::Ptr);
+                        let len = self.load(&Type::I64, &rev, 8);
+                        let empty = self.cmp(Predicate::Eq, &Type::I64, &len, &int(0));
+                        let payload = self.offset(&rev, 8);
+                        let data = self.select(&Type::Ptr, &empty, &Value::Null, &payload);
+                        (data, len, int(0))
+                    }
+                    CarrierKind::Frame {
+                        storage,
+                        len,
+                        capacity,
+                    } => (
+                        self.address(storage),
+                        self.numeric(len),
+                        self.numeric(capacity),
+                    ),
+                };
+                let memory = Memory {
+                    align: 8,
+                    scopes: self.access_facts(&[to]),
+                    tbaa: self.facts.then_some(alias::SEQ_WORD_ACCESS),
+                    ..Memory::default()
+                };
+                self.store_with(&Type::Ptr, &data, &dst, &memory);
+                let len_at = self.offset(&dst, 8);
+                self.store_with(&Type::I64, &len, &len_at, &memory);
+                let cap_at = self.offset(&dst, 16);
+                self.store_with(&Type::I64, &cap, &cap_at, &memory);
             }
             _ => {
                 // Preserve the same no-Step proof used by region planning through

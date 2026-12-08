@@ -663,15 +663,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             if !consuming && let Some(at) = at {
                 self.freeze(at.place, Hold::View(Extent::Block(self.depth + 1)), source);
             }
+            let causes_ty = self.e.handle_ptr(hirsel_core_layout::Handle::Causes);
             let start = if causes {
                 value
                     .filter(|_| self.live())
-                    .map(|v| self.read_sequence_word(v, 0, Ty::Ptr, n))
+                    .map(|v| self.runtime_handle(v, n))
             } else {
                 self.konst(Ty::Scalar(Scalar::U64), 0, n)
             };
             let limit = match count {
-                _ if causes => self.konst(Ty::Ptr, 0, n),
+                _ if causes => self.konst(causes_ty, 0, n),
                 Some(count) => self.konst(Ty::Scalar(Scalar::U64), count, n),
                 None if matches!(self.t.kind(inner), TyKind::Adt(d, _) if matches!(self.p.decls[d.index()].role, Some(Role::FixedSpan | Role::SeqSpan | Role::IndexedSpan))) => {
                     value.and_then(|v| self.span_parts(v, n).map(|p| p.3))
@@ -688,13 +689,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         let index_ty = if range { elem } else { scalar(Scalar::U64) };
         let index_ir = if causes {
-            Some(Ty::Ptr)
+            Some(self.e.handle_ptr(hirsel_core_layout::Handle::Causes))
         } else {
             self.ir_ty(index_ty)
         };
         let index_slot = if causes {
             start.filter(|_| self.live()).map(|value| {
-                let slot = self.new_slot(PlaceTy::Value(Ty::Ptr), n);
+                let causes_ty = self.e.handle_ptr(hirsel_core_layout::Handle::Causes);
+                let slot = self.new_slot(PlaceTy::Value(causes_ty), n);
                 self.inst(
                     Inst::Store {
                         address: slot,
@@ -709,35 +711,27 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         // The source is frozen for the loop. Capture the carrier once; the
         // header's index < limit edge then proves every element access.
-        let list_data = match sequence {
+        let (list_carrier, list_data) = match sequence {
             Some((collection, Some(header)))
                 if self.live() && matches!(self.role_of(collection), Some((Role::List, _))) =>
             {
-                self.seq_carrier(collection, n)
-                    .map(|carrier| self.carrier_word(header, carrier, SeqWord::Data, n))
+                match self.seq_carrier(collection, n) {
+                    Some(carrier) => {
+                        let data = self.carrier_word(header, carrier, SeqWord::Data, n);
+                        (Some(carrier), Some(data))
+                    }
+                    None => (None, None),
+                }
             }
-            _ => None,
+            _ => (None, None),
         };
         if consuming
-            && let (Some((_, Some(header))), Some(next), Some(end), Some(data)) =
-                (sequence, index_slot, limit, list_data)
+            && let (Some((_, Some(header))), Some(next), Some(end), Some(carrier), Some(data)) =
+                (sequence, index_slot, limit, list_carrier, list_data)
             && self.live()
         {
-            let eight = self.konst(Ty::Scalar(Scalar::U64), 8, n).unwrap();
-            let len = self.address(
-                AddressBase::Value(header),
-                &[Step::Byte(eight)],
-                PlaceTy::Value(Ty::Scalar(Scalar::U64)),
-                n,
-            );
             let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n).unwrap();
-            self.inst(
-                Inst::Store {
-                    address: len,
-                    value: zero,
-                },
-                n,
-            );
+            self.set_carrier_word(header, carrier, SeqWord::Len, zero, n);
             self.drain_owner(data, next, end, elem);
         }
         let packed_cursor = match sequence {
@@ -803,8 +797,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 Some((collection, Some(pointer))),
             ) => {
                 if causes {
-                    self.runtime_row(hirsel_core_ir::RtOp::CauseValue, &[Arg::Value(index)], n)
+                    self.runtime_type(elem, n).and_then(|cause_row| {
+                        let ret_pt = self.e.pt(Pointee::Place(PlaceTy::Declared(cause_row)));
+                        self.runtime_row_with_ret(
+                            hirsel_core_ir::RtOp::CauseValue,
+                            &[Arg::Value(index)],
+                            Some(ret_pt),
+                            None,
+                            n,
+                        )
                         .map(|v| v[0])
+                    })
                 } else if matches!(self.t.kind(collection), TyKind::Adt(d, _) if self.p.decls[d.index()].role == Some(Role::Map))
                 {
                     // A consuming loop steps its index in the body, so a dead

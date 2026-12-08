@@ -110,16 +110,16 @@ type t0 = own "List[u8]" { items: seq u8 }
 sig g0 = (&view t0, &mut t0, u64) -> (u8)
 inst n0 = core@1/m/move_slot [] []
 fn f0 = n0 g0 {
-  addr a0 = v0 byte v3 : ptr
-  addr a1 = v1 byte v3 : ptr
+  addr a0 = v0 byte v3 : ptr(storage seq u8)
+  addr a1 = v1 byte v3 : ptr(storage seq u8)
   addr a2 = v4 index v3 : u8
   addr a3 = v5 index v3 : u8
-b0(v0: ptr, v1: ptr, v2: u64):
+b0(v0: ptr(place t0), v1: ptr(place t0), v2: u64):
   v3: u64 = const 0
   address a0
   address a1
-  v4: ptr = read a0
-  v5: ptr = read a1
+  v4: ptr(storage seq u8) = read a0
+  v5: ptr(storage seq u8) = read a1
   address a2
   address a3
   copy a2, a3, v2

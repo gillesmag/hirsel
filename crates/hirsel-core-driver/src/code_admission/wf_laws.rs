@@ -251,10 +251,11 @@ fn read_need(peer: &mut UnixStream) -> Option<Vec<ObjectKey>> {
 }
 
 const HELPER_DROP: &str = r#"core v1
-sig g0 = (ptr) -> ()
+type t0 = resource "app@1/main/R" drop f0 { id: u64 }
+sig g0 = (ptr(node t0)) -> ()
 inst n0 = app@1/main/drop_r [] []
 fn f0 = n0 g0 {
-b0(v0: ptr):
+b0(v0: ptr(node t0)):
   return
 }
 "#;
@@ -262,11 +263,11 @@ b0(v0: ptr):
 const HELPER_MAKE: &str = r#"core v1
 type t0 = resource "app@1/main/R" drop f1 { id: u64 }
 sig g0 = (u64) -> () dest t0
-sig g1 = (ptr) -> ()
+sig g1 = (ptr(node t0)) -> ()
 inst n0 = app@1/main/mk [] []
 inst n1 = app@1/main/drop_r [] []
 fn f0 = n0 g0 {
-b0(v0: ptr, v1: u64):
+b0(v0: ptr(place t0), v1: u64):
   return
 }
 fn f1 = n1 g1 extern
@@ -275,11 +276,11 @@ fn f1 = n1 g1 extern
 const HELPER_VIEW: &str = r#"core v1
 type t0 = resource "app@1/main/R" drop f1 { id: u64 }
 sig g0 = (&view t0) -> () dest view t0 in (0)
-sig g1 = (ptr) -> ()
+sig g1 = (ptr(node t0)) -> ()
 inst n0 = app@1/main/view_of [] []
 inst n1 = app@1/main/drop_r [] []
 fn f0 = n0 g0 {
-b0(v0: ptr, v1: ptr):
+b0(v0: ptr(place t0), v1: ptr(place t0)):
   return
 }
 fn f1 = n1 g1 extern
@@ -288,11 +289,11 @@ fn f1 = n1 g1 extern
 const HELPER_ID_OF: &str = r#"core v1
 type t0 = resource "app@1/main/R" drop f1 { id: u64 }
 sig g0 = (&view t0) -> (u64)
-sig g1 = (ptr) -> ()
+sig g1 = (ptr(node t0)) -> ()
 inst n0 = app@1/main/id_of [] []
 inst n1 = app@1/main/drop_r [] []
 fn f0 = n0 g0 {
-b0(v0: ptr):
+b0(v0: ptr(place t0)):
   v1: u64 = const 0
   return v1
 }
@@ -305,7 +306,7 @@ fn admission_rejects_double_drop_before_codegen() {
 type t0 = resource "app@1/main/R" drop f2 { id: u64 }
 sig g0 = () -> ()
 sig g1 = (u64) -> () dest t0
-sig g2 = (ptr) -> ()
+sig g2 = (ptr(node t0)) -> ()
 inst n0 = app@1/main/entry [] []
 inst n1 = app@1/main/mk [] []
 inst n2 = app@1/main/drop_r [] []
@@ -366,7 +367,7 @@ type t0 = resource "app@1/main/R" drop f3 { id: u64 }
 sig g0 = () -> ()
 sig g1 = (u64) -> () dest t0
 sig g2 = (&view t0) -> (u64)
-sig g3 = (ptr) -> ()
+sig g3 = (ptr(node t0)) -> ()
 inst n0 = app@1/main/entry [] []
 inst n1 = app@1/main/mk [] []
 inst n2 = app@1/main/id_of [] []
@@ -425,7 +426,7 @@ sig g0 = () -> ()
 sig g1 = (u64) -> () dest t0
 sig g2 = (&view t0) -> () dest view t0 in (0)
 sig g3 = (&view t0) -> (u64)
-sig g4 = (ptr) -> ()
+sig g4 = (ptr(node t0)) -> ()
 inst n0 = app@1/main/entry [] []
 inst n1 = app@1/main/mk [] []
 inst n2 = app@1/main/view_of [] []
@@ -475,7 +476,7 @@ fn f4 = n4 g4 extern
 
     // Case B: helper returning a raw pointer into its own local stack slot.
     let leak_ptr_helper = r#"core v1
-sig g0 = () -> (ptr)
+sig g0 = () -> (ptr(place u64))
 inst n0 = app@1/main/leak_ptr [] []
 fn f0 = n0 g0 {
   slot s0 = u64
@@ -485,18 +486,18 @@ b0:
   address a0
   v0: u64 = const 7
   store a0, v0
-  v1: ptr = pointer a0
+  v1: ptr(place u64) = pointer a0
   return v1
 }
 "#;
     let caller_leak_ptr = r#"core v1
 sig g0 = () -> ()
-sig g1 = () -> (ptr)
+sig g1 = () -> (ptr(place u64))
 inst n0 = app@1/main/entry [] []
 inst n1 = app@1/main/leak_ptr [] []
 fn f0 = n0 g0 {
 b0:
-  v0: ptr = call f1 g1 ()
+  v0: ptr(place u64) = call f1 g1 ()
   return
 }
 fn f1 = n1 g1 extern
@@ -524,7 +525,7 @@ type t0 = resource "app@1/main/R" drop f3 { id: u64 }
 sig g0 = () -> () dest t0
 sig g1 = (u64) -> () dest t0
 sig g2 = (&view t0) -> () dest view t0 in (0)
-sig g3 = (ptr) -> ()
+sig g3 = (ptr(node t0)) -> ()
 inst n0 = app@1/main/leak_view [] []
 inst n1 = app@1/main/mk [] []
 inst n2 = app@1/main/view_of [] []
@@ -533,7 +534,7 @@ fn f0 = n0 g0 {
   slot s0 = t0
   addr a0 = v0 : t0
   addr a1 = s0 : t0
-b0(v0: ptr):
+b0(v0: ptr(place t0)):
   v1: u64 = const 9
   live s0
   address a1
@@ -550,7 +551,7 @@ fn f3 = n3 g3 extern
 type t0 = resource "app@1/main/R" drop f2 { id: u64 }
 sig g0 = () -> ()
 sig g1 = () -> () dest t0
-sig g2 = (ptr) -> ()
+sig g2 = (ptr(node t0)) -> ()
 inst n0 = app@1/main/entry [] []
 inst n1 = app@1/main/leak_view [] []
 inst n2 = app@1/main/drop_r [] []
@@ -593,7 +594,7 @@ fn admission_wf_respects_decode_byte_budget() {
 type t0 = resource "app@1/main/R" drop f2 { id: u64 }
 sig g0 = () -> ()
 sig g1 = (u64) -> () dest t0
-sig g2 = (ptr) -> ()
+sig g2 = (ptr(node t0)) -> ()
 inst n0 = app@1/main/entry [] []
 inst n1 = app@1/main/mk [] []
 inst n2 = app@1/main/drop_r [] []

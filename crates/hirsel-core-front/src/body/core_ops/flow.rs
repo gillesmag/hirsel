@@ -68,7 +68,24 @@ impl Cx<'_, '_, '_> {
         callable: TyId,
         n: NodeId,
     ) -> Option<ValueId> {
-        let arguments = [Ty::Ptr, Ty::Ptr, WORD, Ty::Ptr, Ty::Ptr, Ty::Ptr];
+        let call_sig = match self.callable_signature(callable) {
+            Ok(sig) => sig,
+            Err(what) => {
+                self.gap(n, what);
+                return None;
+            }
+        };
+        let x_place = self.rep_at(x, n)?.stored().unwrap_or(PlaceTy::Value(BYTE));
+        let a_place = self.rep_at(a, n)?.stored().unwrap_or(PlaceTy::Value(BYTE));
+        let b_place = self.rep_at(b, n)?.stored().unwrap_or(PlaceTy::Value(BYTE));
+        let arguments = [
+            self.e.fn_ptr(call_sig),
+            self.e.place_ptr(x_place),
+            WORD,
+            self.e.place_ptr(a_place),
+            self.e.place_ptr(b_place),
+            self.e.place_ptr(PlaceTy::Value(BYTE)),
+        ];
         let sig = Signature::new(
             arguments.iter().copied().map(Param::Value).collect(),
             Vec::new(),
@@ -109,7 +126,9 @@ impl Cx<'_, '_, '_> {
             self.halt();
             return None;
         }
-        let code = self.value(Ty::Ptr);
+        let row_sig = self.e.module.functions[row.index()].signature;
+        let fn_ty = self.e.fn_ptr(row_sig);
+        let code = self.value(fn_ty);
         self.inst(
             Inst::FunctionRef {
                 result: code,
@@ -208,9 +227,6 @@ impl Cx<'_, '_, '_> {
         if from == ty {
             return Some(value);
         }
-        if from == Ty::Ptr || ty == Ty::Ptr {
-            return self.reinterpret(value, from, ty, n);
-        }
         let result = self.value(ty);
         self.inst(
             Inst::Convert {
@@ -228,10 +244,44 @@ impl Cx<'_, '_, '_> {
         Some(result)
     }
 
-    fn flow_words(&mut self, len: usize, n: NodeId) -> Option<AddressId> {
-        let ty = self.t.mk(TyKind::Tuple(vec![scalar(Scalar::U64); len]));
-        let row = self.runtime_type(ty, n)?;
-        Some(self.new_slot(PlaceTy::Declared(row), n))
+    fn flow_record(&mut self, field_tys: &[FieldTy], n: NodeId) -> AddressId {
+        let fields: Vec<_> = field_tys
+            .iter()
+            .enumerate()
+            .map(|(i, ty)| hirsel_core_layout::Field {
+                name: format!("w{i}"),
+                ty: ty.clone(),
+            })
+            .collect();
+        let body = hirsel_core_layout::Body::Record(fields);
+        let row = if let Some(pos) = self.e.module.types.iter().position(|s| {
+            s.repr == hirsel_core_layout::Repr::Scoped
+                && s.name.starts_with("$flow_")
+                && s.body == body
+        }) {
+            TypeId(pos as u32)
+        } else {
+            let id = TypeId(self.e.module.types.len() as u32);
+            self.e
+                .module
+                .types
+                .push(std::sync::Arc::new(hirsel_core_layout::Shape {
+                    name: format!("$flow_{}", id.0),
+                    repr: hirsel_core_layout::Repr::Scoped,
+                    body,
+                    finalizer: None,
+                    clone: None,
+                    codec: None,
+                    key_codec: None,
+                    grant: 0,
+                    send: false,
+                    carried: hirsel_core_layout::Carried::Address,
+                    held: None,
+                    presentation: Default::default(),
+                }));
+            id
+        };
+        self.new_slot(PlaceTy::Declared(row), n)
     }
 
     fn flow_call(
@@ -241,27 +291,74 @@ impl Cx<'_, '_, '_> {
         args: &[ValueId],
         n: NodeId,
     ) -> Option<[ValueId; 4]> {
-        let words = self.flow_words(args.len().max(1), n)?;
-        for (i, &value) in args.iter().enumerate() {
-            let value = self.flow_convert(value, WORD, n)?;
-            self.runtime_store(words, &[Step::Field(i as u32)], WORD, value, n);
+        let mut arg_fields = Vec::with_capacity(args.len().max(1));
+        let mut arg_vals = Vec::with_capacity(args.len().max(1));
+        if args.is_empty() {
+            arg_fields.push(FieldTy::Scalar(Scalar::U64));
+        } else {
+            for &value in args {
+                match self.b.values[value.index()] {
+                    Ty::Ptr(pt) => {
+                        arg_fields.push(FieldTy::Ptr(hirsel_core_layout::PtRef(pt.0)));
+                        arg_vals.push((Ty::Ptr(pt), value));
+                    }
+                    _ => {
+                        let widened = self.flow_convert(value, WORD, n)?;
+                        arg_fields.push(FieldTy::Scalar(Scalar::U64));
+                        arg_vals.push((WORD, widened));
+                    }
+                }
+            }
         }
-        let out = self.flow_words(4, n)?;
-        let args = self.pointer(words, n);
-        let output = self.pointer(out, n);
+        let words = self.flow_record(&arg_fields, n);
+        for (i, (ty, value)) in arg_vals.into_iter().enumerate() {
+            self.runtime_store(words, &[Step::Field(i as u32)], ty, value, n);
+        }
+        let out_fields: [FieldTy; 4] = if op == Op::New {
+            [
+                FieldTy::Scalar(Scalar::U64),
+                FieldTy::Handle(hirsel_core_layout::Handle::Flow),
+                FieldTy::Scalar(Scalar::U64),
+                FieldTy::Scalar(Scalar::U64),
+            ]
+        } else {
+            [
+                FieldTy::Scalar(Scalar::U64),
+                FieldTy::Scalar(Scalar::U64),
+                FieldTy::Scalar(Scalar::U64),
+                FieldTy::Scalar(Scalar::U64),
+            ]
+        };
+        let out = self.flow_record(&out_fields, n);
+        let args_ptr = self.pointer(words, n);
+        let output_ptr = self.pointer(out, n);
         self.runtime_row(
             RtOp::Flow(op),
-            &[Arg::Value(flow), Arg::Value(args), Arg::Value(output)],
+            &[
+                Arg::Value(flow),
+                Arg::Value(args_ptr),
+                Arg::Value(output_ptr),
+            ],
             n,
         )?;
+        let out_tys = [
+            WORD,
+            if op == Op::New {
+                self.e.handle_ptr(hirsel_core_layout::Handle::Flow)
+            } else {
+                WORD
+            },
+            WORD,
+            WORD,
+        ];
         Some(std::array::from_fn(|i| {
             let addr = self.address(
                 AddressBase::Address(out),
                 &[Step::Field(i as u32)],
-                PlaceTy::Value(WORD),
+                PlaceTy::Value(out_tys[i]),
                 n,
             );
-            self.read_bits(addr, WORD, n)
+            self.read_bits(addr, out_tys[i], n)
         }))
     }
 
@@ -370,14 +467,14 @@ impl Cx<'_, '_, '_> {
         n: NodeId,
     ) -> Option<ValueId> {
         let flow = if op == Op::New {
-            self.konst(Ty::Ptr, 0, n)?
+            let flow_ty = self.e.handle_ptr(hirsel_core_layout::Handle::Flow);
+            self.konst(flow_ty, 0, n)?
         } else {
             self.runtime_handle(vals[0]?, n)
         };
         match op {
             Op::New => {
                 let [_, handle, ..] = self.flow_call(op, flow, &[], n)?;
-                let handle = self.flow_convert(handle, Ty::Ptr, n)?;
                 self.runtime_carrier(result, handle, n)
             }
             Op::Sink => {
