@@ -128,6 +128,7 @@ pkg_v1.Package(
         ("wsock_site.hirsel", "wsock_site"),
         ("x509_build.hirsel", "x509_build"),
         ("x509_key.hirsel", "x509_key"),
+        ("zstd-encoder.hirsel", "zstd"),
         ("zstd.hirsel", "zstd"),
         ("zstd_encode.hirsel", "zstd_encode"),
     ],

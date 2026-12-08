@@ -758,6 +758,20 @@ const HEADER_CODES: u64 = 318
 
 const SYMBOLS: u64 = 337
 
+/// A validated encoder level.
+pub opaque type Level: key {
+    value: u8
+}
+
+/// Checks an encoder level (0 through 9) without allocating or touching an encoder.
+pub fn checked_level(value: u8) -> Option[Level] noalloc {
+    if value <= 9 {
+        Some(Level(value: value))
+    } else {
+        None
+    }
+}
+
 pub opaque type Encoder {
     format: Format,
     level: u8,
@@ -793,20 +807,20 @@ pub opaque type Encoder {
 /// Start a deterministic DEFLATE stream at level 0 through 9. Allocates the
 /// block and staging buffers and, for levels above zero, the hash chains,
 /// token buffer and code tables.
-pub fn encoder(format: Format, level: u8) -> Encoder {
+pub fn encoder(format: Format, level: Level) -> Encoder {
     make_encoder(format, level, BLOCK_BYTES)
 }
 
 /// Start a DEFLATE stream with one KiB blocks and smaller match tables.
 /// Use where the normal encoder's larger blocks do not fit the byte grant.
-pub fn compact_encoder(format: Format, level: u8) -> Encoder {
+pub fn compact_encoder(format: Format, level: Level) -> Encoder {
     make_encoder(format, level, 1024u64)
 }
 
-fn make_encoder(format: Format, level: u8, block_bytes: u64) -> Encoder {
+fn make_encoder(format: Format, level: Level, block_bytes: u64) -> Encoder {
     let mut e = Encoder(
         format: format,
-        level: level,
+        level: level.value,
         block: list.with_capacity(block_bytes),
         pending: list.with_capacity(block_bytes * 9u64 / 8u64 + 16u64),
         scanned: 0,
@@ -838,7 +852,8 @@ fn make_encoder(format: Format, level: u8, block_bytes: u64) -> Encoder {
 /// Start another stream on e, dropping any unfinished one. The stream's bytes
 /// are those of a new encoder with the same format and level.
 /// Alloc: none, unless e was made at level 0 and level is above it.
-pub fn reset(mut e: Encoder, format: Format, level: u8) {
+pub fn reset(mut e: Encoder, format: Format, requested: Level) {
+    let level = requested.value
     let depth = SEARCH[level]
     let block_bytes = list.capacity(e.block)
     if depth != 0 && list.len(e.heads) == 0 {
@@ -1563,7 +1578,7 @@ pub fn finish_step(mut e: Encoder, mut out: Bytes) -> Step {
 }
 
 /// Encode exactly one stream at level 0 through 9 and append it to out.
-pub fn encode(mut out: Bytes, format: Format, data: Bytes, level: u8) {
+pub fn encode(mut out: Bytes, format: Format, data: Bytes, level: Level) {
     let mut e = encoder(format, level)
     let n = list.len(data)
     let mut at: u64 = 0

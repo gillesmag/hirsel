@@ -1801,8 +1801,9 @@ fn drain_encoder(mut e: State, mut out: Bytes) -> bool {
     true
 }
 
-pkg fn new_encoder(level: u8, known_size: Option[u64]) -> State {
-    let level_u64: u64 = int.widen(level)
+pkg fn new_encoder(level: zstd.Level, known_size: Option[u64]) -> State {
+    let value = zstd.level_value(level)
+    let level_u64: u64 = int.widen(value)
     let idx = level_u64 - 1
     let wlog = ENC_WLOG[idx]
     let mut hlog = ENC_HLOG[idx]
@@ -1896,7 +1897,7 @@ pkg fn new_encoder(level: u8, known_size: Option[u64]) -> State {
         ),
     )
     State(
-        level: level,
+        level: value,
         wlog: wlog,
         hlog: hlog,
         clog: clog,
@@ -1988,9 +1989,7 @@ pkg fn finish_step(mut e: State, mut out: Bytes) -> flate.Step {
     )
 }
 
-/// Encode an RFC 8878 frame with content size and an XXH64 checksum at level 1 through 19,
-/// appending the frame to out. Built directly on the streaming encoder.
-pkg fn encode(mut out: Bytes, data: Bytes, level: u8) {
+pkg fn encode(mut out: Bytes, data: Bytes, level: zstd.Level) {
     let n = list.len(data)
     let mut e = new_encoder(level, Some(n))
     let mut at: u64 = 0

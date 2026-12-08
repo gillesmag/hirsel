@@ -338,7 +338,7 @@ fn transform_storage_spans_published_plans(n: Net, c: Clock, tasks: Tasks) -> bo
 
 fn gzip_level_one(plain: Bytes, _arg: ()) -> Bytes {
     let mut out: Bytes = list.new()
-    flate.encode(mut out, Gzip, plain, 1)
+    flate.encode(mut out, Gzip, plain, option.unwrap(flate.checked_level(1)))
     take out
 }
 

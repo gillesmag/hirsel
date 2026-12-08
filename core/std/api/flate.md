@@ -17,8 +17,9 @@ push calls. Gzip header fields and header CRCs are included in the framing check
 ```
 pub type FlateError = Truncated | Corrupt(u64) | Header | Checksum | TooLarge | TrailingData(u64)
 pub type Error = Data(FlateError)
+pub fn flate.checked_level(value: u8) -> Option[Level] noalloc
 pub fn flate.decode(mut out: Bytes, format: Format, data: Bytes, max_output: u64) -> Result[(), Error]
-pub fn flate.encode(mut out: Bytes, format: Format, data: Bytes, level: u8)
+pub fn flate.encode(mut out: Bytes, format: Format, data: Bytes, level: Level)
 ```
 
 Both append to `out`. `decode` reads exactly one stream: one gzip member, one zlib stream, or one raw stream up
@@ -30,7 +31,10 @@ members is decoded one member at a time with the streaming decoder. `Corrupt(off
 gives the input offset of the bad unit. `Checksum` is a CRC-32 (gzip) or Adler-32 (zlib)
 mismatch, and `Header` is an invalid header or reserved flag.
 
-`encode` writes one stream at `level` 0 to 9. Level 0 writes stored blocks, 1 is the
+`checked_level` accepts 0 through 9 and returns `None` for every other value.
+`encode`, `encoder`, `compact_encoder` and `reset` take the opaque `Level`, so a
+refused level cannot start a stream, drop an active stream, or touch the output.
+Level 0 writes stored blocks, 1 is the
 fastest, 6 is the usual default, and 9 is the smallest, as in zlib and Go. A gzip header has
 no name, comment or modification time (MTIME 0) and OS 255, so the output depends only on
 `data` and `level`. The contract is that `decode` appends `data`. The exact bytes are this
@@ -44,9 +48,9 @@ pub type Stop = NeedInput | NeedOutput | Done
 pub type Step { consumed: u64, produced: u64, stop: Stop }
 pub fn flate.decoder(format: Format) -> Decoder
 pub fn flate.decode_step(mut d: Decoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Result[Step, FlateError]
-pub fn flate.encoder(format: Format, level: u8) -> Encoder
-pub fn flate.compact_encoder(format: Format, level: u8) -> Encoder
-pub fn flate.reset(mut e: Encoder, format: Format, level: u8)
+pub fn flate.encoder(format: Format, level: Level) -> Encoder
+pub fn flate.compact_encoder(format: Format, level: Level) -> Encoder
+pub fn flate.reset(mut e: Encoder, format: Format, requested: Level)
 pub fn flate.encode_step(mut e: Encoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> Step
 pub fn flate.finish_step(mut e: Encoder, mut out: Bytes) -> Step
 ```

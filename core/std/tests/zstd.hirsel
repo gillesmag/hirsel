@@ -468,7 +468,7 @@ fn golden_compression_law() -> bool {
         let n = list.len(data)
         for li in 0u64 .. 4 {
             let mut packed: Bytes = list.new()
-            zstd.encode(mut packed, data, levels[li])
+            zstd.encode(mut packed, data, option.unwrap(zstd.checked_level(levels[li])))
             let sz = list.len(packed)
             if levels[li] == 3 && sz * 100 > ref_l3[i] * 115 {
                 return false
@@ -483,7 +483,7 @@ fn golden_compression_law() -> bool {
     true
 }
 
-fn stream_encode_uneven(data: Bytes, level: u8) -> Bytes {
+fn stream_encode_uneven(data: Bytes, level: zstd.Level) -> Bytes {
     let mut e = zstd.encoder(level)
     let mut out: Bytes = list.new()
     let mut piece: Bytes = list.with_capacity(4096)
@@ -542,14 +542,14 @@ fn encode_corpus_roundtrip() -> bool {
         let n = list.len(data)
         for li in 0u64 .. 4 {
             let mut packed: Bytes = list.new()
-            zstd.encode(mut packed, data, levels[li])
+            zstd.encode(mut packed, data, option.unwrap(zstd.checked_level(levels[li])))
             let mut decoded: Bytes = list.new()
             result.unwrap(zstd.decode(mut decoded, packed, n, 8388608))
             if decoded != data {
                 return false
             }
         }
-        let streamed = stream_encode_uneven(data, 3)
+        let streamed = stream_encode_uneven(data, option.unwrap(zstd.checked_level(3)))
         let mut dec_stream: Bytes = list.new()
         result.unwrap(zstd.decode(mut dec_stream, streamed, n, 8388608))
         if dec_stream != data {
@@ -589,7 +589,7 @@ fn encode_ratio() -> bool {
         let mut prev_sz: u64 = 0xffffffffffffffff
         for li in 0u64 .. 4 {
             let mut packed: Bytes = list.new()
-            zstd.encode(mut packed, data, levels[li])
+            zstd.encode(mut packed, data, option.unwrap(zstd.checked_level(levels[li])))
             let sz = list.len(packed)
             totals[li] += sz
             if sz > prev_sz {
@@ -618,7 +618,7 @@ fn encode_ratio() -> bool {
         let sample = list.slice(files[ci], 0, 4096)
         for li in 0u64 .. 3 {
             let mut packed: Bytes = list.new()
-            zstd.encode(mut packed, sample, block_levels[li])
+            zstd.encode(mut packed, sample, option.unwrap(zstd.checked_level(block_levels[li])))
             let kinds = frame_block_kinds(packed)
             if list.len(kinds) == 0 || list.len(packed) > slice_max[ci] {
                 return false
@@ -640,7 +640,7 @@ fn encode_ratio() -> bool {
     let mut rle: Bytes = list.new()
     list.fill(mut rle, 131073, b'Z')
     let mut packed_rle: Bytes = list.new()
-    zstd.encode(mut packed_rle, rle, 19)
+    zstd.encode(mut packed_rle, rle, option.unwrap(zstd.checked_level(19)))
     let rle_kinds = frame_block_kinds(packed_rle)
     if list.len(packed_rle) >= 64 || list.len(rle_kinds) != 2 || rle_kinds[0] != 1 {
         return false
@@ -667,7 +667,7 @@ fn encode_bound() -> bool {
         let _ = list.put_word_le(mut data, z)
     }
     let mut packed: Bytes = list.new()
-    zstd.encode(mut packed, data, 3)
+    zstd.encode(mut packed, data, option.unwrap(zstd.checked_level(3)))
     let max_frame: u64 = 14 + 8 * 3 + size + 4
     if list.len(packed) > max_frame {
         return false
@@ -675,4 +675,31 @@ fn encode_bound() -> bool {
     let mut decoded: Bytes = list.new()
     result.unwrap(zstd.decode(mut decoded, packed, size, 8388608))
     decoded == data
+}
+
+// expect: run checked_levels() = true
+fn checked_levels() -> bool {
+    for i in 0u64 .. 256 {
+        if option.is_some(zstd.checked_level(int.narrow(i))) != (i >= 1 && i <= 19) {
+            return false
+        }
+    }
+    true
+}
+
+// RFC 8878: single segment, size 3, final raw block, low 32 bits of XXH64("abc").
+// expect: run level_endpoint_frames() = true
+fn level_endpoint_frames() -> bool {
+    let input = b"abc"
+    let vector = b"\x28\xb5\x2f\xfd\x24\x03\x19\x00\x00abc\x99\x09\x77\xad"
+    let endpoints: Inline[u8, 2] = [1, 19]
+    for n in endpoints {
+        let level = option.unwrap(zstd.checked_level(n))
+        let mut packed: Bytes = list.new()
+        zstd.encode(mut packed, input, level)
+        if packed != vector || stream_encode_uneven(input, level) != vector {
+            return false
+        }
+    }
+    true
 }

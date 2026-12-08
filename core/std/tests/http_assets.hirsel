@@ -109,7 +109,7 @@ fn http_dir_asset_ranges(d: Dir) -> bool waits {
     list.fill(mut text, 512, b'x')
     result.unwrap(file.write(d, "style.css", text))
     let mut zipped_text: Bytes = list.new()
-    flate.encode(mut zipped_text, Gzip, text, 6)
+    flate.encode(mut zipped_text, Gzip, text, option.unwrap(flate.checked_level(6)))
     result.unwrap(file.write(d, "style.css.gz", zipped_text))
     let files = result.unwrap(assets.from_dir(d, list.new()))
     let song = b"/music/demo.MP3"

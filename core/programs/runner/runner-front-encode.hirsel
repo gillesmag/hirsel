@@ -152,7 +152,7 @@ fn front_gzip() -> Option[FrontGzip] {
         return None
     }
     Some(FrontGzip(
-        encoder: std.flate.compact_encoder(Gzip(), 3u8),
+        encoder: std.flate.compact_encoder(Gzip(), option.unwrap(std.flate.checked_level(3))),
         output: list.with_capacity(1024u64),
     ))
 }

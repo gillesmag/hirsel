@@ -321,7 +321,11 @@ pub fn export_publication(db: Db, held: PublicationHold) -> Result[Bytes, Public
                 append_publication_key(mut out, member.key)
                 if member.key.kind == 6 {
                     list.clear(mut packed)
-                    std.zstd.encode(mut packed, member.canonical, 1)
+                    std.zstd.encode(
+                        mut packed,
+                        member.canonical,
+                        option.unwrap(std.zstd.checked_level(1)),
+                    )
                     append_publication_length(mut out, list.len(packed))
                     list.append(mut out, packed)
                 } else {

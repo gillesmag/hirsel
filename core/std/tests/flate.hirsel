@@ -275,7 +275,12 @@ fn hostile_decode() -> bool {
         && truncated(Gzip(), old_gzip, 12)
 }
 
-fn split_encode(mut e: flate.Encoder, format: flate.Format, data: Bytes, level: u8) -> Bytes {
+fn split_encode(
+    mut e: flate.Encoder,
+    format: flate.Format,
+    data: Bytes,
+    level: flate.Level,
+) -> Bytes {
     flate.reset(mut e, format, level)
     let mut piece: Bytes = list.with_capacity(1)
     let mut out: Bytes = list.new()
@@ -437,9 +442,10 @@ fn gzip_next_member() -> bool {
 fn encode_interop_and_ratio() -> bool {
     let inputs = texts()
     let fixtures = std_fixtures()
-    let mut reused = flate.encoder(Raw(), 0)
+    let mut reused = flate.encoder(Raw(), option.unwrap(flate.checked_level(0)))
     for row in fixtures {
-        let (text, level, wire) = row
+        let (text, n_level, wire) = row
+        let level = option.unwrap(flate.checked_level(n_level))
         let input = inputs[text]
         let n = list.len(input)
         let w = list.len(wire)
@@ -468,4 +474,45 @@ fn encode_interop_and_ratio() -> bool {
         }
     }
     list.len(fixtures) == 6
+}
+
+// expect: run checked_levels() = true
+fn checked_levels() -> bool {
+    for i in 0u64 .. 256 {
+        if option.is_some(flate.checked_level(int.narrow(i))) != (i <= 9) {
+            return false
+        }
+    }
+    true
+}
+
+// RFC 1951 stored and fixed-Huffman final blocks for "abc".
+// expect: run level_endpoints_and_refused_reset() = true
+fn level_endpoints_and_refused_reset() -> bool {
+    let input = b"abc"
+    let endpoints: Inline[
+        (u8, Bytes),
+        2,
+    ] = [(0, b"\x01\x03\x00\xfc\xffabc"), (9, b"\x4b\x4c\x4a\x06\x00")]
+    for (n, vector) in endpoints {
+        let level = option.unwrap(flate.checked_level(n))
+        let mut packed: Bytes = list.new()
+        flate.encode(mut packed, Raw, input, level)
+        let mut encoder = flate.compact_encoder(Raw, level)
+        let mut streamed: Bytes = list.with_capacity(32)
+        let first = flate.encode_step(mut encoder, mut streamed, input, 0, 1)
+        // A refused reset request never reaches reset, so the first byte stays buffered.
+        if let Some(requested) = flate.checked_level(10) {
+            flate.reset(mut encoder, Raw, requested)
+        }
+        let second = flate.encode_step(mut encoder, mut streamed, input, 1, 3)
+        let last = flate.finish_step(mut encoder, mut streamed)
+        if packed != vector || streamed != vector || first.consumed != 1 || second.consumed != 2 {
+            return false
+        }
+        if let Done = last.stop {} else {
+            return false
+        }
+    }
+    true
 }

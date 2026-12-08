@@ -1,0 +1,48 @@
+/// A validated encoder level.
+pub opaque type Level: key {
+    value: u8
+}
+
+/// Checks an encoder level (1 through 19) without allocating or touching an encoder.
+pub fn checked_level(value: u8) -> Option[Level] noalloc {
+    if value >= 1 && value <= 19 {
+        Some(Level(value: value))
+    } else {
+        None
+    }
+}
+
+pkg fn level_value(level: Level) -> u8 noalloc {
+    level.value
+}
+
+/// Streaming RFC 8878 Zstandard encoder state.
+pub opaque type Encoder: send {
+    inner: zstd_encode.State
+}
+
+/// Start a deterministic RFC 8878 Zstandard stream encoder at level 1 through 19.
+/// Allocates the level's sliding window, hash/chain tables, and per-block scratch up front:
+/// about 1.1 MiB at level 1, 1.8 MiB at level 3, 3.8 MiB at level 9, and 8.3 MiB at level 19.
+/// Step calls allocate nothing.
+pub fn encoder(level: Level) -> Encoder {
+    Encoder(inner: zstd_encode.new_encoder(level, None()))
+}
+
+/// Consume bytes into the encoder and append as much pending output as fits
+/// in out. Alloc: none. Call finish_step after submitting all input.
+pub fn encode_step(mut e: Encoder, mut out: Bytes, input: Bytes, lo: u64, hi: u64) -> flate.Step {
+    zstd_encode.encode_step(mut e.inner, mut out, input, lo, hi)
+}
+
+/// Flush the final block and XXH64 checksum trailer. Call until stop is Done.
+/// Alloc: none.
+pub fn finish_step(mut e: Encoder, mut out: Bytes) -> flate.Step {
+    zstd_encode.finish_step(mut e.inner, mut out)
+}
+
+/// Encode an RFC 8878 frame with content size and an XXH64 checksum at level 1 through 19,
+/// appending the frame to out. Built directly on the streaming encoder.
+pub fn encode(mut out: Bytes, data: Bytes, level: Level) {
+    zstd_encode.encode(mut out, data, level)
+}

@@ -145,7 +145,7 @@ fn exchange(
         }
     } else {
         match std.http.request_framing(req) {
-                Empty | ContentLength(0) => {},
+            Empty | ContentLength(0) => {},
             _ => return std.http.relay_upload(
                 mut body,
                 take upstream,
@@ -337,10 +337,16 @@ fn compress(
     gzip: front_v1.Gzip,
     failure: front_v1.Failure,
 ) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let requested: Option[u8] = int.try_narrow(gzip.level)
+    let Some(value) = requested else {
+        return std.http.empty_reply(500, true)
+    }
+    let Some(level) = std.flate.checked_level(value) else {
+        return std.http.empty_reply(500, true)
+    }
     let Some(take permit) = std.http.read_slot(body, tasks) else {
         return Ok(Reply(outage(failure, 503, true)?))
     }
-    let level: u8 = int.truncate(gzip.level)
     let work = gzip_work(length)
     let output = match std.http_client.transform_fixed(
         take upstream,
@@ -387,7 +393,7 @@ fn encoded_fields(
     )
 }
 
-fn gzipped(plain: Bytes, level: u8) -> Bytes {
+fn gzipped(plain: Bytes, level: std.flate.Level) -> Bytes {
     let mut out: Bytes = list.with_capacity(gzip_bound(list.len(plain)))
     std.flate.encode(mut out, Gzip(), plain, level)
     take out
