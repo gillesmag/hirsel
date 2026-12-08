@@ -873,15 +873,7 @@ fn observe_group(mut r: Rig, name: String) -> operator.Precondition waits {
 fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // 1. ObserveGroupAsk reclaims an abandoned post-approval creation after restart past deadline.
     let mut r = rig(c, rnd, 4u64)
-    let cap = must(
-        set_quota(
-            mut r.h,
-            "t",
-            Quota(groups: 1u64, live: 1u64, template_bytes: None, deploy_rate: None),
-            r.now,
-        ),
-        "quota",
-    )
+    let cap = must(set_quota(mut r.h, "t", workload_quota(1u64, 1u64, None, None), r.now), "quota")
     pump(mut r, take cap)
     let d1 = request_id(101u64)
     let c1 = register_as(mut r, d1, registration("abandoned"))
@@ -920,12 +912,7 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // 2. RegisterAsk directly also reclaims an abandoned past-deadline creation.
     let mut r2 = rig(c, rnd, 4u64)
     let cap2 = must(
-        set_quota(
-            mut r2.h,
-            "t",
-            Quota(groups: 1u64, live: 1u64, template_bytes: None, deploy_rate: None),
-            r2.now,
-        ),
+        set_quota(mut r2.h, "t", workload_quota(1u64, 1u64, None, None), r2.now),
         "quota",
     )
     pump(mut r2, take cap2)
@@ -1611,6 +1598,7 @@ fn operator_quota_durable_and_authorized(c: Clock, rnd: Random) -> Result[(), ()
         live: 1u64,
         template_bytes: Some(0u64),
         deploy_rate: Some(operator.QuotaRate(calls: 2u64, window_ms: 10000u64)),
+        fork: None,
     )
     let set: operator.Ask = QuotaSetAsk("t", clone(limits))
     let ErrorAnswer(DeniedClass, unpinned) = observe_as(mut r, Key(clone(key)), set) else {
@@ -1745,6 +1733,7 @@ fn operator_quota_clear_retries_queued_wake(c: Clock, rnd: Random) -> Result[(),
         live: 0u64,
         template_bytes: None,
         deploy_rate: None,
+        fork: None,
     )
     let set_zero_live = pinned_quota(r, QuotaSetAsk("t", take limits))
     let QuotaAnswer(_, Some(saved_limits), _) = observe_answer(mut r, set_zero_live) else {

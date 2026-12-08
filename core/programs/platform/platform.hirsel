@@ -190,7 +190,8 @@ pub type Quota: codec + send {
     groups: u64,
     live: u64,
     template_bytes: Option[u64],
-    deploy_rate: Option[DeployRate]
+    deploy_rate: Option[DeployRate],
+    fork: Option[operator.ForkBudget],
 }
 
 type Usage: codec + send {
@@ -198,7 +199,10 @@ type Usage: codec + send {
     live: u64,
     template_bytes: u64,
     deploy_until_ms: u64,
-    deploy_calls: u64
+    deploy_calls: u64,
+    fork_capture_bytes: u64,
+    fork_reseal_bytes: u64,
+    fork_workers: u64,
 }
 
 type LiveLimits: codec + send {
@@ -663,6 +667,9 @@ fn usage_or_zero(take usage: Option[Usage]) -> Usage {
             template_bytes: 0u64,
             deploy_until_ms: 0u64,
             deploy_calls: 0u64,
+            fork_capture_bytes: 0,
+            fork_reseal_bytes: 0,
+            fork_workers: 0,
         ),
     }
 }
@@ -1899,6 +1906,11 @@ fn set_quota_turn(
             (store.copy_env(limits), store.copy_env(tenant), store.copy_env(t)),
             fn(mut tx, call_env) -> Result[Usage, Refused] {
                 let u = usage_of(tx, call_env.2, call_env.1)?
+                let fork = match call_env.0 {
+                    Some(limits) => clone(limits.fork),
+                    None => None,
+                }
+                check_fork_budget(fork, u)?
                 if let Some(q) = call_env.0 {
                     if q.live < u.live {
                         return Error(QuotaBusy("live", u.live))

@@ -242,6 +242,11 @@ flags! {
     QuotaGroups ["--groups"] "N" => "Maximum number of groups for the tenant.";
     QuotaLive ["--live"] "N" => "Maximum number of live groups for the tenant.";
     QuotaTemplateBytes ["--template-bytes"] "N" => "Maximum stored template bytes for the tenant.";
+    ForkCaptureBytes ["--fork-capture-bytes"] "N" => "Capture bytes allocated to this tenant on the selected Catalog.";
+    ForkResealBytes ["--fork-reseal-bytes"] "N" => "Reseal bytes allocated to this tenant on the selected Catalog.";
+    ForkWorkers ["--fork-workers"] "N" => "Concurrent fork worker slots allocated to this tenant on the selected Catalog.";
+    ForkJobCaptureBytes ["--fork-job-capture-bytes"] "N" => "Maximum capture bytes issued to one fork job.";
+    ForkJobResealBytes ["--fork-job-reseal-bytes"] "N" => "Maximum reseal bytes issued to one fork job.";
     QuotaDeployCalls ["--deploy-calls"] "N" => "Maximum deploy calls per window; requires --window-ms.";
     QuotaWindowMs ["--window-ms"] "N" => "Positive deploy window duration in milliseconds; requires --deploy-calls.";
     WakePhases ["--hirsel-wake-phases"] => "Emit monotonic cold-wake phase timelines and Store-open replay counters.";

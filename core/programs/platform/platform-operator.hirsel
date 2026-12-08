@@ -908,6 +908,7 @@ fn quota_observation(h: Host, tenant: String) -> Result[operator.Answer, Refused
                 ) => Some(operator.QuotaRate(calls: rate.calls, window_ms: rate.window_ms)),
                 None => None,
             },
+            fork: clone(q.fork),
         )),
         None => None,
     }
@@ -934,6 +935,7 @@ fn quota_change(
                 Some(rate) => Some(DeployRate(calls: rate.calls, window_ms: rate.window_ms)),
                 None => None,
             },
+            fork: clone(q.fork),
         )),
         None => None,
     }
@@ -960,6 +962,9 @@ fn quota_answer(
             template_bytes: usage.template_bytes,
             deploy_until_ms: usage.deploy_until_ms,
             deploy_calls: usage.deploy_calls,
+            fork_capture_bytes: usage.fork_capture_bytes,
+            fork_reseal_bytes: usage.fork_reseal_bytes,
+            fork_workers: usage.fork_workers,
         ),
     )
 }

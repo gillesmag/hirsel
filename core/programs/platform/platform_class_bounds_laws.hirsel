@@ -502,6 +502,29 @@ fn catalog_records_one_hidden_fork_after_repeated_handoff(
     expect(foreign.grant.catalog != job.grant.catalog, "the two Catalogs need distinct identities")
     result.unwrap(store.close(take peer_registry))
     close_rig(take peer)
+    let budget = operator.ForkBudget(
+        capture_bytes: 4096,
+        reseal_bytes: 8192,
+        workers: 1,
+        job_capture_bytes: 3072,
+        job_reseal_bytes: 6144,
+    )
+    let limits = operator.QuotaLimits(
+        groups: 8,
+        live: 8,
+        template_bytes: None,
+        deploy_rate: None,
+        fork: Some(budget),
+    )
+    let assigned = pinned_quota(r, QuotaSetAsk(string.from(grant.tenant), limits))
+    let QuotaAnswer(_, Some(_), before_charge) = observe_answer(mut r, assigned) else {
+        fail("missing tenant budget")
+    }
+    assert(
+        before_charge.fork_capture_bytes == 0
+            && before_charge.fork_reseal_bytes == 0
+            && before_charge.fork_workers == 0,
+    )
     let initial_groups = fork_law_groups(mut r, grant.tenant)
     let before = catalog_version(r)
     open_place_ask(mut r, hub, 41, begin_fork_frame(foreign, approval.withdrawal))
@@ -528,6 +551,23 @@ fn catalog_records_one_hidden_fork_after_repeated_handoff(
         open_place_answer(r, hub, 42) == Some(b"\x0a") && catalog_version(r) > before,
         "the handoff did not commit private work",
     )
+    let mut competitor = clone(job)
+    competitor.birth = 3
+    competitor.key = b"r-3"
+    competitor
+        .destination = runner.place_key_from(
+        repos_tag(),
+        fixed_test_secret(),
+        competitor.birth,
+        competitor.key,
+    )
+    competitor.intent.attempt = runner.fork_attempt(competitor.destination)
+    let funded = catalog_version(r)
+    open_place_ask(mut r, hub, 49, begin_fork_frame(competitor, approval.withdrawal))
+    expect(
+        open_place_answer(r, hub, 49) == Some(b"\x0a") && catalog_version(r) == funded,
+        "contending fork spent another job's physical allowance",
+    )
     let mut reopened = restart(take r, 4)
     expect(
         fork_law_groups(mut reopened, grant.tenant) == initial_groups + 1,
@@ -540,6 +580,56 @@ fn catalog_records_one_hidden_fork_after_repeated_handoff(
     op_wake(mut reopened, "hub")
     answer_opened(mut reopened, "hub", 1)
     let current_hub = last(reopened, "hub")
+    let QuotaAnswer(
+        _,
+        _,
+        charged_usage,
+    ) = observe_answer(mut reopened, QuotaGetAsk(string.from(grant.tenant))) else {
+        fail("missing reopened allowance")
+    }
+    expect(
+        charged_usage.fork_capture_bytes == 3072
+            && charged_usage.fork_reseal_bytes == 6144
+            && charged_usage.fork_workers == 1,
+        "restart released the outstanding fork allowance",
+    )
+    let clearing = pinned_quota(reopened, QuotaClearAsk(string.from(grant.tenant)))
+    let ErrorAnswer(BusyClass, _) = observe_answer(mut reopened, clearing) else {
+        fail("clearing quota released an outstanding worker after restart")
+    }
+    let mut ask = 50u64
+    for (
+        capture_cap,
+        reseal_cap,
+        worker_cap,
+    ) in [(6143u64, 12288u64, 2u64), (6144u64, 12287u64, 2u64), (6144u64, 12288u64, 1u64)] {
+        let mut bounded = clone(limits)
+        bounded
+            .fork = Some(operator.ForkBudget(
+            capture_bytes: capture_cap,
+            reseal_bytes: reseal_cap,
+            workers: worker_cap,
+            job_capture_bytes: 3072,
+            job_reseal_bytes: 6144,
+        ))
+        let changed = pinned_quota(reopened, QuotaSetAsk(string.from(grant.tenant), bounded))
+        let QuotaAnswer(_, _, _) = observe_answer(mut reopened, changed) else {
+            fail("limit update failed")
+        }
+        let v = catalog_version(reopened)
+        open_place_ask(
+            mut reopened,
+            current_hub,
+            ask,
+            begin_fork_frame(competitor, approval.withdrawal),
+        )
+        expect(
+            open_place_answer(reopened, current_hub, ask) == Some(b"\x0a")
+                && catalog_version(reopened) == v,
+            "a contending job exceeded a tenant limit",
+        )
+        ask += 1
+    }
     let charged = catalog_version(reopened)
     open_place_ask(mut reopened, current_hub, 43, begin_fork_frame(job, approval.withdrawal))
     expect(
@@ -603,4 +693,13 @@ fn catalog_records_one_hidden_fork_after_repeated_handoff(
     result.unwrap(store.close(take db))
     close_rig(take reopened)
     Ok(())
+}
+
+fn workload_quota(
+    groups: u64,
+    live: u64,
+    templates: Option[u64],
+    rate: Option[DeployRate],
+) -> Quota {
+    Quota(groups: groups, live: live, template_bytes: templates, deploy_rate: rate, fork: None)
 }

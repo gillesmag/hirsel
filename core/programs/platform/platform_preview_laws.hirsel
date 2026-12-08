@@ -1289,12 +1289,7 @@ fn open_publish_templates_full(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "two template slots",
     )
     let _ = must(
-        set_quota(
-            mut r.h,
-            "t",
-            Quota(groups: 10u64, live: 4u64, template_bytes: Some(50u64), deploy_rate: None),
-            r.now,
-        ),
+        set_quota(mut r.h, "t", workload_quota(10u64, 4u64, Some(50u64), None), r.now),
         "tenant quota",
     )
     open_place_ask(mut r, hub, 2u64, open_publish_request("one"))
@@ -1894,12 +1889,7 @@ fn open_upgrade_move_law(mut r: Rig, hub: launcher.Child, child: String) waits {
         set_quota(
             mut r.h,
             "t",
-            Quota(
-                groups: 10u64,
-                live: 4u64,
-                template_bytes: None,
-                deploy_rate: Some(DeployRate(calls: 1u64, window_ms: 1000u64)),
-            ),
+            workload_quota(10u64, 4u64, None, Some(DeployRate(calls: 1u64, window_ms: 1000u64))),
             r.now,
         ),
         "rate quota",

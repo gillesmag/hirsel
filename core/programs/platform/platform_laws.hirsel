@@ -628,12 +628,7 @@ fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // Raising a full tenant's quota makes room.
     let mut quota = rig(c, rnd, 10u64)
     let set = must(
-        set_quota(
-            mut quota.h,
-            "t",
-            Quota(groups: 10u64, live: 2u64, template_bytes: None, deploy_rate: None),
-            quota.now,
-        ),
+        set_quota(mut quota.h, "t", workload_quota(10u64, 2u64, None, None), quota.now),
         "quota",
     )
     pump(mut quota, take set)
@@ -645,12 +640,7 @@ fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     at_wall(mut quota, T0 + 1000u64)
     expect(launches(quota, "c") == 1u64, "L41: a place started past its tenant's live quota")
     let lifted = must(
-        set_quota(
-            mut quota.h,
-            "t",
-            Quota(groups: 10u64, live: 3u64, template_bytes: None, deploy_rate: None),
-            quota.now,
-        ),
+        set_quota(mut quota.h, "t", workload_quota(10u64, 3u64, None, None), quota.now),
         "raise quota",
     )
     pump(mut quota, take lifted)
@@ -670,12 +660,7 @@ fn wake_dirty_capacity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // A queued place of a full tenant does not hold back another tenant's due place.
     let mut mixed = rig(c, rnd, 10u64)
     let cap = must(
-        set_quota(
-            mut mixed.h,
-            "full",
-            Quota(groups: 10u64, live: 1u64, template_bytes: None, deploy_rate: None),
-            mixed.now,
-        ),
+        set_quota(mut mixed.h, "full", workload_quota(10u64, 1u64, None, None), mixed.now),
         "quota",
     )
     pump(mut mixed, take cap)

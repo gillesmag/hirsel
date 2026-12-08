@@ -323,6 +323,11 @@ pub enum QuotaOption {
     QuotaGroups(String),
     QuotaLive(String),
     QuotaTemplateBytes(String),
+    ForkCaptureBytes(String),
+    ForkResealBytes(String),
+    ForkWorkers(String),
+    ForkJobCaptureBytes(String),
+    ForkJobResealBytes(String),
     QuotaDeployCalls(String),
     QuotaWindowMs(String),
 }

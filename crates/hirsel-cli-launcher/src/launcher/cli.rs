@@ -655,6 +655,7 @@ mod tests {
         let usage = serde_json::json!({
             "groups": "0", "live": "0", "template_bytes": "0",
             "deploy_until_ms": "0", "deploy_calls": "0",
+            "fork_capture_bytes": "0", "fork_reseal_bytes": "0", "fork_workers": "0",
         });
         assert_eq!(absent["contract"], "read");
         assert_eq!(
@@ -665,6 +666,7 @@ mod tests {
         );
         for invalid in [
             vec!["--groups", "0"],
+            vec!["--groups", "0", "--live", "0", "--fork-workers", "1"],
             vec!["--groups", "+0", "--live", "0"],
             vec!["--groups", "0", "--live", "0", "--deploy-calls", "0"],
             vec![
@@ -696,6 +698,16 @@ mod tests {
                 "0",
                 "--window-ms",
                 "30000",
+                "--fork-capture-bytes",
+                "9000",
+                "--fork-reseal-bytes",
+                "12000",
+                "--fork-workers",
+                "2",
+                "--fork-job-capture-bytes",
+                "3000",
+                "--fork-job-reseal-bytes",
+                "4000",
             ],
             0,
         );
@@ -708,6 +720,8 @@ mod tests {
                 "limits": {
                     "groups": "0", "live": "18446744073709551615", "template_bytes": "0",
                     "deploy_rate": {"calls": "0", "window_ms": "30000"},
+                    "fork": {"capture_bytes": "9000", "reseal_bytes": "12000", "workers": "2",
+                        "job_capture_bytes": "3000", "job_reseal_bytes": "4000"},
                 },
                 "usage": usage,
             })
@@ -744,7 +758,7 @@ mod tests {
         assert_eq!(
             replaced["result"]["limits"],
             serde_json::json!({
-                "groups": "1", "live": "1", "template_bytes": null, "deploy_rate": null,
+                "groups": "1", "live": "1", "template_bytes": null, "deploy_rate": null, "fork": null,
             })
         );
         assert_eq!(get()["result"], replaced["result"]);

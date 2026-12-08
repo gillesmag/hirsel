@@ -2232,8 +2232,14 @@ answered `Error(Protocol)` and closes only that exchange.
 Quota requests use the same nonempty, Store-bounded tenant key as registration.
 The variants follow `HorizonReleaseReplyAsk` in the operator codec. `QuotaLimits`
 encodes groups and live as `u64`, then template bytes as `Option[u64]` and deploy
-rate as `Option[QuotaRate]`. `QuotaRate` holds calls and positive window_ms,
-both `u64`.
+rate as `Option[QuotaRate]`, followed by `fork: Option[ForkBudget]`. `QuotaRate`
+holds calls and positive window_ms, both `u64`. The fork budget contains five
+`u64` fields in order: tenant capture bytes, tenant peak reseal bytes, worker
+slots, per-job capture bytes and per-job reseal bytes. These limits apply to the
+addressed Catalog. A tenant owner spanning Catalogs provisions disjoint shares.
+A fork admission reserves both per-job byte allowances and one worker slot in
+the same transaction as the private job. Contention or an unassigned budget
+answers Busy. Replacing or clearing a quota cannot invalidate outstanding charges.
 
 Restore requests require the Catalog pin and either authenticated operator principal.
 The Catalog forwards the request to the launcher. Launcher Request 27 and Event 30
@@ -2273,7 +2279,7 @@ signed assignment.
 | 25 CatalogAttestation(key) | The catalog's Ed25519 public key for Fleet receipts. |
 | 27 Bounds(bounds) | The host bounds for the paired operator client. |
 | 28 Restore(bytes) | JSON containing the restore result and operation receipt, the current outcome and the immutable held plan facts. |
-| Quota(tenant, limits, usage) | `limits` is `Option[QuotaLimits]`. Usage encodes five `u64` fields in order: groups, live, template bytes, deploy deadline in Unix milliseconds, deploy calls. |
+| Quota(tenant, limits, usage) | `limits` is `Option[QuotaLimits]`. Usage encodes eight `u64` fields in order: groups, live, template bytes, deploy deadline in Unix milliseconds, deploy calls, reserved fork capture bytes, reserved fork reseal bytes and reserved fork workers. |
 
 A report is (fetchNs, assembleNs, pause, preview): two `Option[u64]`, a pause (0 NotStarted,
 1 AwaitWrite, 2 Measured(ns), 3 MeasurementLost, 4 StartFailed(detail)) and the deploy's

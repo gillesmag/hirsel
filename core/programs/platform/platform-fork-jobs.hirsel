@@ -5,6 +5,8 @@ type ForkJob: codec + send {
     source_incarnation: u64,
     source_store: store.StoreId,
     incarnation: u64,
+    capture_bytes: u64,
+    reseal_bytes: u64,
 }
 
 fn begin_catalog_fork(
@@ -96,17 +98,35 @@ fn begin_catalog_fork(
                 return Error(Missing("source activation"))
             }
             let mut u = usage_of(tx, t, g.tenant)?
-            if let Some(q) = quota_of(tx, t, g.tenant)? {
-                if u.groups >= q.groups {
-                    return Error(Full(Groups(string.from(g.tenant), q.groups)))
-                }
+            let Some(q) = quota_of(tx, t, g.tenant)? else {
+                return Error(Busy(0))
             }
+            if u.groups >= q.groups {
+                return Error(Full(Groups(string.from(g.tenant), q.groups)))
+            }
+            let Some(budget) = q.fork else {
+                return Error(Busy(0))
+            }
+            let capture = int.checked_add(u.fork_capture_bytes, budget.job_capture_bytes)
+                ?=> |_| Busy(0)
+            let reseal = int.checked_add(u.fork_reseal_bytes, budget.job_reseal_bytes)
+                ?=> |_| Busy(0)
+            if u.fork_workers >= budget.workers
+                || capture > budget.capture_bytes
+                || reseal > budget.reseal_bytes {
+                return Error(Busy(0))
+            }
+            u.fork_workers += 1
+            u.fork_capture_bytes = capture
+            u.fork_reseal_bytes = reseal
             let mut meta = meta_of(tx, t)?
             let job = ForkJob(
                 handoff: clone(w),
                 source_incarnation: source.incarnation,
                 source_store: store.StoreId(hi, lo),
                 incarnation: meta.next_incarnation,
+                capture_bytes: budget.job_capture_bytes,
+                reseal_bytes: budget.job_reseal_bytes,
             )
             meta.next_incarnation = int.checked_add(meta.next_incarnation, 1u64) ?=> |_| Busy(0u64)
             u.groups = int.checked_add(u.groups, 1u64) ?=> |_| Busy(0u64)
@@ -120,6 +140,7 @@ fn begin_catalog_fork(
         Ok(take ans) => return take ans,
         Error(Unknown) => b"\x0d",
         Error(Missing("source Store")) | Error(Missing("source activation")) => b"\x0e",
+        Error(Busy(_)) => return b"\x0a",
         Error(Exists) => return b"\x02",
         Error(Retiring) => return b"\x03",
         Error(Full(Groups(_, maximum))) => publish_full(1u8, maximum),
@@ -157,6 +178,9 @@ fn release_queued_fork(mut tx: store.Tx, t: Tables, place: String) -> Result[(),
         let tenant = view job.handoff.grant.tenant
         let mut u = usage_of(tx, t, tenant)?
         u.groups -= 1u64
+        u.fork_workers -= 1
+        u.fork_capture_bytes -= job.capture_bytes
+        u.fork_reseal_bytes -= job.reseal_bytes
         st(store.put(mut tx, t.usage, tenant, take u))?
         let _ = st(store.delete(mut tx, t.fork_jobs, place))?
     }
@@ -186,4 +210,28 @@ fn retire_queued_forks(
         release_queued_fork(mut tx, t, place)?
     }
     Ok(list.len(keys))
+}
+
+fn check_fork_budget(fork: Option[operator.ForkBudget], used: Usage) -> Result[(), Refused] {
+    let (capture, reseal, workers) = match fork {
+        Some(q) => {
+            if q.job_capture_bytes > q.capture_bytes || q.job_reseal_bytes > q.reseal_bytes {
+                return Error(Invalid(
+                    "a fork job allowance exceeds the Catalog's tenant allocation",
+                ))
+            }
+            (q.capture_bytes, q.reseal_bytes, q.workers)
+        },
+        None => (0u64, 0u64, 0u64),
+    }
+    if capture < used.fork_capture_bytes {
+        return Error(QuotaBusy("fork capture bytes", used.fork_capture_bytes))
+    }
+    if reseal < used.fork_reseal_bytes {
+        return Error(QuotaBusy("fork reseal bytes", used.fork_reseal_bytes))
+    }
+    if workers < used.fork_workers {
+        return Error(QuotaBusy("fork workers", used.fork_workers))
+    }
+    Ok(())
 }

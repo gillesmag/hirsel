@@ -411,8 +411,8 @@ commands! {
         Simple(NoOption), Namespace: HELP;
     "host quota get", "host quota get TENANT [--context NAME|/FILE] [--json]", "Read a tenant's limits and usage from one catalog snapshot.";
         [QuotaRead] HostQuota(QuotaOption), One: HELP, Context as Once, Json as Once;
-    "host quota set", "host quota set TENANT --groups N --live N [--template-bytes N] [--deploy-calls N --window-ms N] [--context NAME|/FILE] [--json]", "Replace the tenant's complete quota. Zero is a valid limit.";
-        [QuotaWrite] HostQuota(QuotaOption), One: HELP, Context as Once, Json as Once, QuotaGroups as Once, QuotaLive as Once, QuotaTemplateBytes as Once, QuotaDeployCalls as Once, QuotaWindowMs as Once;
+    "host quota set", "host quota set TENANT --groups N --live N [--template-bytes N] [--fork-capture-bytes N --fork-reseal-bytes N --fork-workers N --fork-job-capture-bytes N --fork-job-reseal-bytes N] [--deploy-calls N --window-ms N] [--context NAME|/FILE] [--json]", "Replace the tenant's complete quota. Zero is a valid limit.";
+        [QuotaWrite] HostQuota(QuotaOption), One: HELP, Context as Once, Json as Once, QuotaGroups as Once, QuotaLive as Once, QuotaTemplateBytes as Once, ForkCaptureBytes as Once, ForkResealBytes as Once, ForkWorkers as Once, ForkJobCaptureBytes as Once, ForkJobResealBytes as Once, QuotaDeployCalls as Once, QuotaWindowMs as Once;
     "host quota clear", "host quota clear TENANT [--context NAME|/FILE] [--json]", "Remove the tenant's quota while retaining its usage.";
         [QuotaWrite] HostQuota(QuotaOption), One: HELP, Context as Once, Json as Once;
     "host ready", "host ready [--state DIR] [--fleet-only]", "Wait for the system service's catalog and Fleet controller.";

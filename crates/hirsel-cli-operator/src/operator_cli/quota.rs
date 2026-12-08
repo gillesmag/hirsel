@@ -2,7 +2,7 @@ use super::{
     context::Target,
     finite::{Effect, Envelope, Failure, RetryPolicy},
 };
-use crate::operator::{Answer, Ask, QuotaLimits, QuotaRate};
+use crate::operator::{Answer, Ask, ForkBudget, QuotaLimits, QuotaRate};
 use hirsel_cli_args::{QuotaOption as O, Request};
 use serde_json::json;
 
@@ -29,6 +29,46 @@ fn count(field: &'static str, text: &str) -> Result<u64, Failure> {
     Err(Failure::input(field, "expected a decimal u64"))
 }
 
+#[derive(Default)]
+struct ForkOptions {
+    capture_bytes: Option<u64>,
+    reseal_bytes: Option<u64>,
+    workers: Option<u64>,
+    job_capture_bytes: Option<u64>,
+    job_reseal_bytes: Option<u64>,
+}
+
+impl ForkOptions {
+    fn budget(self) -> Result<Option<ForkBudget>, Failure> {
+        match (
+            self.capture_bytes,
+            self.reseal_bytes,
+            self.workers,
+            self.job_capture_bytes,
+            self.job_reseal_bytes,
+        ) {
+            (None, None, None, None, None) => Ok(None),
+            (
+                Some(capture_bytes),
+                Some(reseal_bytes),
+                Some(workers),
+                Some(job_capture_bytes),
+                Some(job_reseal_bytes),
+            ) => Ok(Some(ForkBudget {
+                capture_bytes,
+                reseal_bytes,
+                workers,
+                job_capture_bytes,
+                job_reseal_bytes,
+            })),
+            _ => Err(Failure::input(
+                "fork",
+                "supply the tenant capture, reseal and worker limits and both per-job byte limits together",
+            )),
+        }
+    }
+}
+
 fn exchange(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
     let tenant = req
         .positional
@@ -36,6 +76,7 @@ fn exchange(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
         .ok_or_else(|| Failure::input("tenant", "expected a tenant key"))?;
     let (mut context, mut groups, mut live, mut template_bytes, mut calls, mut window) =
         (None, None, None, None, None, None);
+    let mut fork = ForkOptions::default();
     for opt in req.options {
         match opt {
             O::Context(name) => context = Some(name),
@@ -43,6 +84,15 @@ fn exchange(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
             O::QuotaGroups(n) => groups = Some(count("groups", &n)?),
             O::QuotaLive(n) => live = Some(count("live", &n)?),
             O::QuotaTemplateBytes(n) => template_bytes = Some(count("template-bytes", &n)?),
+            O::ForkCaptureBytes(n) => fork.capture_bytes = Some(count("fork-capture-bytes", &n)?),
+            O::ForkResealBytes(n) => fork.reseal_bytes = Some(count("fork-reseal-bytes", &n)?),
+            O::ForkWorkers(n) => fork.workers = Some(count("fork-workers", &n)?),
+            O::ForkJobCaptureBytes(n) => {
+                fork.job_capture_bytes = Some(count("fork-job-capture-bytes", &n)?)
+            }
+            O::ForkJobResealBytes(n) => {
+                fork.job_reseal_bytes = Some(count("fork-job-reseal-bytes", &n)?)
+            }
             O::QuotaDeployCalls(n) => calls = Some(count("deploy-calls", &n)?),
             O::QuotaWindowMs(n) => window = Some(count("window-ms", &n)?),
         }
@@ -73,6 +123,7 @@ fn exchange(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
                     live,
                     template_bytes,
                     deploy_rate,
+                    fork: fork.budget()?,
                 },
             )
         }
@@ -109,6 +160,13 @@ fn exchange(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
             "groups": limits.groups.to_string(),
             "live": limits.live.to_string(),
             "template_bytes": limits.template_bytes.map(|n| n.to_string()),
+            "fork": limits.fork.map(|fork| json!({
+                "capture_bytes": fork.capture_bytes.to_string(),
+                "reseal_bytes": fork.reseal_bytes.to_string(),
+                "workers": fork.workers.to_string(),
+                "job_capture_bytes": fork.job_capture_bytes.to_string(),
+                "job_reseal_bytes": fork.job_reseal_bytes.to_string(),
+            })),
             "deploy_rate": limits.deploy_rate.map(|rate| json!({
                 "calls": rate.calls.to_string(),
                 "window_ms": rate.window_ms.to_string(),
@@ -120,6 +178,9 @@ fn exchange(req: Request<O>, env: &mut Envelope) -> Result<(), Failure> {
             "template_bytes": usage.template_bytes.to_string(),
             "deploy_until_ms": usage.deploy_until_ms.to_string(),
             "deploy_calls": usage.deploy_calls.to_string(),
+            "fork_capture_bytes": usage.fork_capture_bytes.to_string(),
+            "fork_reseal_bytes": usage.fork_reseal_bytes.to_string(),
+            "fork_workers": usage.fork_workers.to_string(),
         },
     }));
     if mutation {

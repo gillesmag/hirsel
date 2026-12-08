@@ -325,11 +325,22 @@ pub type QuotaRate: codec + send {
     window_ms: u64
 }
 
+// A tenant quota owner assigns this Catalog a share of each physical byte pool
+// and worker slots. A job receives both allowances before it can touch a Store.
+pub type ForkBudget: codec + send {
+    capture_bytes: u64,
+    reseal_bytes: u64,
+    workers: u64,
+    job_capture_bytes: u64,
+    job_reseal_bytes: u64,
+}
+
 pub type QuotaLimits: codec + send {
     groups: u64,
     live: u64,
     template_bytes: Option[u64],
-    deploy_rate: Option[QuotaRate]
+    deploy_rate: Option[QuotaRate],
+    fork: Option[ForkBudget],
 }
 
 pub type QuotaUsage: codec + send {
@@ -337,7 +348,10 @@ pub type QuotaUsage: codec + send {
     live: u64,
     template_bytes: u64,
     deploy_until_ms: u64,
-    deploy_calls: u64
+    deploy_calls: u64,
+    fork_capture_bytes: u64,
+    fork_reseal_bytes: u64,
+    fork_workers: u64,
 }
 
 // One operator request. Tags: 0 Begin, 1 Data, 2 EndInput, 3 Confirm, 4 Status,
