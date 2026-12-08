@@ -73,6 +73,22 @@ fn begin_catalog_fork(
                 if plan_bytes(job.handoff) != plan_bytes(w) {
                     return Error(Exists)
                 }
+                let tag = bytebuf.view_inline(w.intent.attempt, 0, 16)
+                if let Some(artifact) = st(store.fetch(tx, t.directory_forks, tag))? {
+                    if let Some((receipt, _)) = view artifact.verified {
+                        let Some(p) = view artifact.pinned else {
+                            return Error(Invalid("verified Directory fork has no point"))
+                        }
+                        if !approved_fork_point(line, job, p.point) {
+                            return Error(Denied("fork approval changed"))
+                        }
+                        let mut out: Bytes = b"\x83"
+                        list.append(mut out, digest_of(plan_bytes(w)))
+                        list.put_word_le(mut out, e.3)
+                        list.append(mut out, plan_bytes(receipt))
+                        return Ok(take out)
+                    }
+                }
                 return Ok(b"\x0a")
             }
             if option.is_some(st(store.fetch(tx, t.groups, w.destination))?)
@@ -132,6 +148,9 @@ fn begin_catalog_fork(
     )
     let reason = match decided(mut h, take made) {
         Ok(take ans) => {
+            if ans != b"\x0a" {
+                return take ans
+            }
             match drive_directory_fork(mut h, class, work, mut out) {
                 Ok(()) => return take ans,
                 Error(_) => return place_unavailable(),
@@ -254,6 +273,7 @@ type DirectoryFork: codec + send {
     resident: u64,
     captured_head: Option[u64],
     pinned: Option[store.ForkRestorePlan],
+    verified: Option[(runner.ForkReceipt, RestoredLaunch)],
 }
 
 fn directory_fork_command(work: DirectoryFork, job: ForkJob, generation: u64) -> launcher.Request {
@@ -378,6 +398,7 @@ fn drive_directory_fork(
                 resident: place_planned_bytes(source),
                 captured_head: None,
                 pinned: None,
+                verified: None,
             )
             st(store.put(mut tx, t.directory_forks, e.4, clone(work)))?
             Ok(Some((take work, take job)))
@@ -514,7 +535,7 @@ fn directory_fork_ran(
             let Some(saved) = st(store.fetch(tx, t.directory_forks, e.1))? else {
                 return Ok(None)
             }
-            if option.is_none(saved.captured_head) {
+            if option.is_none(saved.captured_head) || option.is_some(saved.verified) {
                 return Ok(None)
             }
             let Some(job) = st(store.fetch(tx, t.fork_jobs, saved.target.name))? else {
@@ -554,6 +575,21 @@ fn directory_fork_ran(
                     st(store.put(mut tx, t.directory_forks, e.1, clone(work)))?
                     Ok(Some(directory_fork_command(work, job, e.2.generation)))
                 },
+                ForkVerified(plan, raw) => {
+                    let Some(pinned) = view work.pinned else {
+                        return Ok(None)
+                    }
+                    if plan_bytes(plan) != plan_bytes(pinned)
+                        || !approved_fork_point(line, job, plan.point) {
+                        return Ok(None)
+                    }
+                    let Some(verified) = verified_directory_seat(line, job, work, plan, raw) else {
+                        return Ok(None)
+                    }
+                    work.verified = Some(take verified)
+                    st(store.put(mut tx, t.directory_forks, e.1, take work))?
+                    Ok(None)
+                },
                 ForkNeedsCapture => {
                     let Some(plan) = view work.pinned else {
                         return Ok(None)
@@ -575,4 +611,59 @@ fn directory_fork_ran(
     if let Ok(Some(take request)) = decided(mut h, take made) {
         list.push(mut out, take request)
     }
+}
+
+fn verified_directory_seat(
+    line: ClassRow,
+    job: ForkJob,
+    work: DirectoryFork,
+    plan: store.ForkRestorePlan,
+    raw: Bytes,
+) -> Option[(runner.ForkReceipt, RestoredLaunch)] {
+    let point = view plan.point
+    let assembly = match view job.handoff.grant.template {
+        Some(recipe) => clone(line.published[held_template(line, recipe)?].assembly),
+        None => match view line.image {
+            Some(image) => clone(image.assembly),
+            None => return None,
+        },
+    }
+    let Ok(desc) = runner.decode_description(raw) else {
+        return None
+    }
+    let Ok(
+        launch,
+    ) = restored_launch(assembly, point.activation, point.activation, point.binding, desc) else {
+        return None
+    }
+    let origin = store.manifest.RestoreOrigin(
+        parent: store.types.StoreKey(hi: point.token.parent.hi, lo: point.token.parent.lo),
+        branch: point.branch,
+        version: point.version,
+        at: point.at,
+        boundary: point.token.boundary,
+        attempt: plan.attempt,
+        capture_attempt: point.token.capture_attempt,
+    )
+    let Ok(body) = store.manifest.restore_origin_payload(origin) else {
+        return None
+    }
+    let receipt = runner.ForkReceipt(
+        source_incarnation: job.source_incarnation,
+        child: plan.child,
+        origin: take body,
+        main_version: point.main_version,
+        main_at: point.main_at,
+        activation: point.activation,
+        binding: point.binding,
+        recipe: point.recipe,
+        describe: clone(launch.describe_digest),
+        seat: digest_of(plan_bytes((
+            clone(work.source.group),
+            clone(work.target),
+            clone(plan),
+            clone(launch.describe_digest),
+        ))),
+    )
+    Some((take receipt, take launch))
 }

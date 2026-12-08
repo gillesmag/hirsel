@@ -713,6 +713,14 @@ fn catalog_dispatches_capture_only_to_its_registered_holder(
     let mut r = take configured
     let mut db = take registry
     let mut line = approved_line(repos_class())
+    let description = describe_of(image())
+    let described = result.unwrap(runner.encode_describe(description))
+    let identity = result.unwrap(runner.identity_digest(description))
+    let mut binding: Inline[u8, 32] = [0; 32]
+    for i in 0u64 .. 32 {
+        binding[i] = identity[i]
+    }
+    line.code = Pinned(clone(identity))
     line.fork = Some(true)
     must(class_approve(mut r.h, repos(), line), "approve fork")
     let _ = seek_via_hub(mut r, mut db, hub, PLACE_R1)
@@ -833,7 +841,7 @@ fn catalog_dispatches_capture_only_to_its_registered_holder(
             main_version: 17,
             main_at: 100,
             activation: 1,
-            binding: [13; 32],
+            binding,
             recipe: [0; 32],
         ),
         child: store.StoreId(hi: 99, lo: 101),
@@ -898,6 +906,54 @@ fn catalog_dispatches_capture_only_to_its_registered_holder(
     }
     expect(found && !has_group(r, dest), "founder was skipped or published early")
     assert(!has_group(r, dest) && launches(r, dest) == 0)
+    let mut impostor = clone(plan)
+    impostor.child = store.StoreId(hi: 99, lo: 102)
+    for (
+        p,
+        desc,
+        valid,
+    ) in [
+        (take impostor, clone(described), false),
+        (clone(plan), result.unwrap(runner.encode_describe(describe_of(identity))), false),
+        (clone(plan), clone(described), true),
+    ] {
+        let version = catalog_version(r)
+        let answer = plan_bytes(runner.DirectoryForkAnswer(
+            generation: gen,
+            outcome: ForkVerified(clone(p), clone(desc)),
+        ))
+        let effects = apply(mut r, Got(ForkRan(attempt, gen, take answer)))
+        for req in effects {
+            if let Start(_) | Bind(..) = req {
+                fail("the worker published an unacknowledged child")
+            }
+        }
+        assert(!has_group(r, dest))
+        if (catalog_version(r) != version) != valid {
+            fail("Catalog did not persist just the verified seat")
+        }
+    }
+    open_place_ask(mut r, hub, 44, begin_fork_frame(job, approval.withdrawal))
+    let reply = option.unwrap(open_place_answer(r, hub, 44))
+    assert(
+        reply[0] == 131u8
+            && list.slice(reply, 1, 33) == digest_of(plan_bytes(job))
+            && list.word_le(reply, 33) == approval.withdrawal,
+    )
+    let rc: std.codec.Codec[runner.ForkReceipt] = std.codec.of()
+    let receipt = result.unwrap(std.codec.decode(rc, list.slice(reply, 41, list.len(reply))))
+    let origin = option.unwrap(store.manifest.restore_origin_from_payload(receipt.origin))
+    assert(
+        receipt.child == plan.child
+            && receipt.describe == digest_of(described)
+            && receipt.binding == binding
+            && origin.parent.hi == hi
+            && origin.parent.lo == lo
+            && origin.attempt == job.intent.attempt
+            && origin.boundary == plan.point.token.boundary
+            && origin.version == 17
+            && !has_group(r, dest),
+    )
     let mut again = restart(take r, 8)
     expect(
         retire_child_on(mut again, dest, Some(clone(job.grant.catalog))) == Done,
