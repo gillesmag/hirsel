@@ -49,6 +49,8 @@ pub type HeadInput: send =
     | LiveWriterCommand(Box[LiveWriterOp])
     | PlaceRegistryCommand(Box[PlaceRegistryOp])
     | HubRegistryCommand(Box[HubRegistryWork])
+    | HubPermission(Box[HubPermissionWork])
+    | HubPrepare(Box[HubPrepareWork])
 
 type HeadLoop {
     class_decisions: Map[u32, Bytes],
@@ -573,6 +575,29 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     state.closed || option.is_some(state.pause),
                 )?
                 continue
+            },
+            Some(HubPermission(take op)) => {
+                let result = check_hub_control(
+                    head.db,
+                    head.r,
+                    drain,
+                    state.closed,
+                    state.class_decisions,
+                    op.control,
+                )
+                let _ = channel.send(op.answer, take result)
+            },
+            Some(HubPrepare(take op)) => {
+                let result = prepare_hub_worker(
+                    head.db,
+                    head.r,
+                    drain,
+                    state.closed,
+                    state.class_decisions,
+                    op.control,
+                    op.arg,
+                )
+                let _ = channel.send(op.answer, take result)
             },
             Some(HubRegistryCommand(take op)) => {
                 answer_hub_registry(

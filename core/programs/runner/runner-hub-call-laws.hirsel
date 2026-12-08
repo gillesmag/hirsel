@@ -381,3 +381,187 @@ fn hub_export_is_host_only_and_requires_its_exact_call_mint() -> Result[(), ()] 
     }
     Ok(())
 }
+
+fn law_hub_echo(
+    grant: Sender[String],
+    caller: places.PlaceKey,
+    take claim: places.PlaceKey,
+) -> Result[String, Capacity] waits {
+    let attested = string.from(places.key_text(caller))
+    let _ = channel.send(grant, string.from(attested))
+    Ok(string.from(places.key_text(claim)))
+}
+
+fn law_hub_grant(seed: Sender[String], h: (), input: ()) -> Result[Sender[String], Capacity] {
+    Ok(channel.sender(seed))
+}
+
+@test
+fn hub_body_receives_the_checked_birth_separately_from_forged_arguments(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(), store.Error] waits {
+    let options = store.writer_opening(Memory, 268435456u64, store.default_settings())
+    let mut db = store.memory(c, r, options)?
+    let declared = store.declare(db, Migrate)?
+    let mut stage = store.finish_migration(db, take declared)?
+    stage_place_registry(mut stage)?
+    store.stage_activation(
+        mut stage,
+        3u64,
+        None,
+        b"release",
+        (std.codec.of() : std.codec.Codec[ReleaseRecord]),
+        ReleaseRecord(release: b"r", digest: b"", binding: b"", n_place: 65536u64, prepared: b""),
+    )?
+    store.install_activation(mut db, take stage)?
+    let class = place_class(0u32, place_class_tag("hub", "tenant"), 2u32)
+    let mut classes: List[PlaceClassBound] = list.new()
+    list.push(mut classes, clone(class))
+    reconcile_place_registry(mut db, r, classes)?
+    let RegistryCreated(
+        birth,
+    ) = place_registry_ensure(mut db, class, b"A", b"", None, 128u64, 128u64)? else {
+        fail("caller birth")
+    }
+    let RegistryCreated(
+        other,
+    ) = place_registry_ensure(mut db, class, b"B", b"", None, 128u64, 128u64)? else {
+        fail("other birth")
+    }
+    let ChildLive(_) = place_registry_host_child(mut db, birth, registry_bytes(16u64, 7u8))? else {
+        fail("hand caller")
+    }
+    let mut reg: Registry[Sender[String], ()] = registry()
+    let named = code.describe(law_hub_echo)
+    result.unwrap(hub_entry(mut reg, "echo", named, 524288u64, 100000u64))
+    let entry = clone(reg.t.host_entries[0u64].entry)
+    let mut rows: List[HubBinding] = list.new()
+    list.push(
+        mut rows,
+        HubBinding(
+            source: scope_for_binding("hub", "tenant", b""),
+            source_template: None,
+            parameter: "callback",
+            position: 2u64,
+            endpoint: HubEntry(clone(entry)),
+        ),
+    )
+    let mut fields = registry_open_fields(true, take classes)
+    fields
+        .hub_bindings = Some(HubBindings(
+        hub: "hub",
+        activation: 3u64,
+        catalog_instance: [7u8; 16],
+        rows: take rows,
+    ))
+    let (to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
+    let (events, life): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(1u64)
+    let drain = Some(HeadDrain(
+        events: take events,
+        window: latest.new(arc.new(None)),
+        clock: c,
+        tasks: tasks,
+        head_to: channel.sender(to),
+        n_place: 1048576u64,
+        cut: result.unwrap(cut_activity()),
+        idle: None,
+        fields: take fields,
+    ))
+    let ctrl = HubControl(
+        source: HubCallSource(
+            caller: string.from(birth),
+            class_name: "tenant",
+            fence: b"",
+            store_id: store.identity(db),
+            activation: 3u64,
+            binding: 0u32,
+        ),
+        head: channel.sender(to),
+        clock: c,
+        end_ns: std.clock.deadline_after_ms(host.mono_ns(c), 10000u64),
+        cancelled: latest.new(arc.new(false)),
+        entered: latest.new(arc.new(false)),
+    )
+    let mut arg: Bytes = list.new()
+    std.codec.put_string(mut arg, other) ?=> |_| Limit(Value)
+    let mut pending: Map[u32, Bytes] = map.new()
+    let Error(Denied) = prepare_hub_worker(db, reg, drain, false, pending, ctrl, arg) else {
+        fail("absent call mint")
+    }
+    let (witness, observer): (Sender[String], Receiver[String]) = channel.new(2u64)
+    let mut entries = triggers.empty_entries()
+    result.unwrap(triggers.allow(mut entries, result.unwrap(triggers.hub_entry(named))))
+    let grants: Grants[
+        Sender[String],
+        (),
+        Sender[String],
+    ] = Grants(
+        attempt: None,
+        call: Some(CallMint(
+            mint: Mint(
+                seed: take witness,
+                mint: law_hub_grant,
+                mint_bytes: 65536u64,
+                mint_steps: 5000u64,
+            ),
+            entries: take entries,
+        )),
+        claim: None,
+        bind: None,
+    )
+    let active = start_grants(tasks, (), grant_start(take grants))
+    reg.hub_mint = grant_calls_of(active)
+    let Error(Malformed) = prepare_hub_worker(db, reg, drain, false, pending, ctrl, b"bad") else {
+        fail("malformed argument")
+    }
+    let Ok(take job) = prepare_hub_worker(db, reg, drain, false, pending, ctrl, arg) else {
+        fail("live grant")
+    }
+    let budget = job.bytes_max
+    let invocation = HubAttempt(control: copy_hub_control(ctrl), arg: clone(arg))
+    let child = task.spawn(tasks, bytes budget, (take job, take invocation), run_hub_job)
+    let Ok(HubPermission(take op)) = channel.receive(inbox) else {
+        fail("post-mint check")
+    }
+    let mut stale = copy_hub_control(ctrl)
+    stale.source.class_name = "sibling"
+    let Error(Denied) = check_hub_control(db, reg, drain, false, pending, stale) else {
+        fail("cross-class check")
+    }
+    assert(result.is_err(channel.try_receive(observer)))
+    let permitted = check_hub_control(db, reg, drain, false, pending, op.control)
+    let _ = channel.send(op.answer, take permitted)
+    let Ok(Ok(reply)) = task.join(take child) else {
+        fail("worker")
+    }
+    assert(reply == arg && result.unwrap(channel.receive(observer)) == birth)
+    let Ok(take late) = prepare_hub_worker(db, reg, drain, false, pending, ctrl, arg) else {
+        fail("second job")
+    }
+    let second = task.spawn(
+        tasks,
+        bytes budget,
+        (take late, HubAttempt(control: copy_hub_control(ctrl), arg: clone(arg))),
+        run_hub_job,
+    )
+    let Ok(HubPermission(take held)) = channel.receive(inbox) else {
+        fail("held predispatch")
+    }
+    let _ = place_registry_remove(mut db, class, b"A", birth)?
+    let RegistryCreated(
+        reborn,
+    ) = place_registry_ensure(mut db, class, b"A", b"", None, 128u64, 128u64)? else {
+        fail("new birth")
+    }
+    assert(reborn != birth)
+    let checked = check_hub_control(db, reg, drain, false, pending, held.control)
+    let _ = channel.send(held.answer, take checked)
+    let Ok(Error(Gone)) = task.join(take second) else {
+        fail("stale dispatch")
+    }
+    assert(result.is_err(channel.try_receive(observer)))
+    stop_grants(Some(take active))
+    store.close(take db)
+}

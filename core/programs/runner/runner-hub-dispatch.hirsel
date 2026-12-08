@@ -1,0 +1,220 @@
+// Resolve the exact host-only adapter against the live Store and installed call mint.
+// The Head uses this again to authorize entry after minting and to release bytes.
+fn hub_application_permit[G: send, H: shareable + inert + send](
+    db: store.Db,
+    fields: ServingFields,
+    reg: Registry[G, H],
+    allowed: Option[CallGrant[G]],
+    source: HubCallSource,
+    pending: Map[u32, Bytes],
+) -> Result[(u64, places.PlaceKey), places.HubError] waits {
+    let Some(table) = view fields.hub_bindings else {
+        return Error(Denied)
+    }
+    if store.identity(db) != source.store_id {
+        return Error(Gone)
+    }
+    let version = activation_version(db) ?=> |_| Unavailable
+    let caller = hub_caller(
+        table,
+        source.binding,
+        source.caller,
+        source.class_name,
+        source.fence,
+        source.store_id,
+        version,
+        source.activation,
+    )?
+    if map.contains(pending, caller.source_number) {
+        return Error(Denied)
+    }
+    let at: u64 = int.widen(source.binding)
+    let row = view table.rows[at]
+    let HubEntry(entry) = view row.endpoint else {
+        return Error(Denied)
+    }
+    let Some(mint) = view allowed else {
+        return Error(Denied)
+    }
+    if !triggers.lists_hub(mint.entries, entry) {
+        return Error(Denied)
+    }
+    let (classes, children) = place_registry(db) ?=> |_| Unavailable
+    let reader = store.reader(db) ?=> |_| Unavailable
+    let snap = store.snapshot(db)
+    let class = store.get(reader, snap, classes, caller.source_number) ?=> |_| Unavailable
+    let birth = store.get(reader, snap, children, caller.place) ?=> |_| Unavailable
+    hub_caller_row(caller, class, birth)?
+    for i in 0 .. list.len(reg.t.host_entries) {
+        if reg.t.host_entries[i].entry == entry && i < list.len(reg.hub_workers) {
+            return Ok((i, stamped_place_key(caller.place)?))
+        }
+    }
+    Error(Denied)
+}
+
+type HubJob: send {
+    bytes_max: u64,
+    steps: u64,
+    run: own[send] fn(take HubAttempt) -> Result[Bytes, places.HubError] waits,
+}
+
+type HubControl: send {
+    source: HubCallSource,
+    head: Sender[HeadInput],
+    clock: Clock,
+    end_ns: u64,
+    cancelled: Latest[bool],
+    entered: Latest[bool],
+}
+
+fn copy_hub_control(c: HubControl) -> HubControl {
+    HubControl(
+        source: clone(c.source),
+        head: channel.sender(c.head),
+        clock: c.clock,
+        end_ns: c.end_ns,
+        cancelled: latest.handle(c.cancelled),
+        entered: latest.handle(c.entered),
+    )
+}
+
+type HubAttempt: send {
+    control: HubControl,
+    arg: Bytes
+}
+
+type HubPermissionWork: send {
+    control: HubControl,
+    answer: Sender[Result[places.PlaceKey, places.HubError]],
+}
+
+type HubPrepareWork: send {
+    control: HubControl,
+    arg: Bytes,
+    answer: Sender[Result[HubJob, places.HubError]],
+}
+
+fn hub_control_open(c: HubControl) -> Result[(), places.HubError] {
+    let cancelled: bool = latest.read(c.cancelled)
+    if cancelled {
+        return Error(Denied)
+    }
+    if host.mono_ns(c.clock) >= c.end_ns {
+        return Error(Deadline)
+    }
+    Ok(())
+}
+
+fn checked_hub_worker[G: send, H: shareable + inert + send](
+    db: store.Db,
+    reg: Registry[G, H],
+    drain: Option[HeadDrain],
+    closed: bool,
+    pending: Map[u32, Bytes],
+    c: HubControl,
+) -> Result[(u64, places.PlaceKey), places.HubError] waits {
+    hub_control_open(c)?
+    let Some(ctl) = view drain else {
+        return Error(Unavailable)
+    }
+    if closed || option.is_some(drain_window(latest.read(ctl.window))) {
+        return Error(Unavailable)
+    }
+    hub_application_permit(db, ctl.fields, reg, reg.hub_mint, c.source, pending)
+}
+
+fn prepare_hub_worker[G: send, H: shareable + inert + send](
+    db: store.Db,
+    reg: Registry[G, H],
+    drain: Option[HeadDrain],
+    closed: bool,
+    pending: Map[u32, Bytes],
+    c: HubControl,
+    arg: Bytes,
+) -> Result[HubJob, places.HubError] waits {
+    let (at, _) = checked_hub_worker(db, reg, drain, closed, pending, c)?
+    if list.len(arg) > 65536u64 {
+        return Error(TooLarge)
+    }
+    let adapter = view reg.hub_workers[at]
+    if let Some(why) = validate_argument(adapter.check, arg, adapter.check.allowance) {
+        if let Malformed(_) = why {
+            return Error(Malformed)
+        }
+        return Error(Busy)
+    }
+    let Some(mint) = view reg.hub_mint else {
+        return Error(Denied)
+    }
+    Ok((adapter.start)(channel.sender(mint.to)))
+}
+
+fn check_hub_control[G: send, H: shareable + inert + send](
+    db: store.Db,
+    reg: Registry[G, H],
+    drain: Option[HeadDrain],
+    closed: bool,
+    pending: Map[u32, Bytes],
+    c: HubControl,
+) -> Result[places.PlaceKey, places.HubError] waits {
+    let (_, take caller) = checked_hub_worker(db, reg, drain, closed, pending, c)?
+    hub_control_open(c)?
+    latest.publish(c.entered, arc.new(true))
+    Ok(take caller)
+}
+
+fn mint_hub_call[G: send](
+    mint: Sender[MintRequest[(), G]],
+    c: HubControl,
+) -> Result[G, places.HubError] waits {
+    hub_control_open(c)?
+    let (answer, inbox): (Sender[Result[G, Fault]], Receiver[Result[G, Fault]]) = channel.new(1u64)
+    channel.try_send(mint, MintRequest(input: (), reply: take answer)) ?=> |_| Busy
+    let result = channel.receive_until(inbox, At(c.clock, c.end_ns)) ?=> |_| Deadline
+    match take result {
+        Ok(take g) => Ok(take g),
+        Error(_) => Error(Busy),
+    }
+}
+
+fn confirm_hub_call(c: HubControl) -> Result[places.PlaceKey, places.HubError] waits {
+    hub_control_open(c)?
+    let (
+        answer,
+        inbox,
+    ): (
+        Sender[Result[places.PlaceKey, places.HubError]],
+        Receiver[Result[places.PlaceKey, places.HubError]],
+    ) = channel.new(1u64)
+    channel.try_send(
+        c.head,
+        HubPermission(box
+            .new(HubPermissionWork(control: copy_hub_control(c), answer: take answer))),
+    )
+        ?=> |_| Busy
+    let result = channel.receive_until(inbox, At(c.clock, c.end_ns)) ?=> |_| Deadline
+    take result
+}
+
+fn run_hub_job(take exchange: (HubJob, HubAttempt)) -> Result[Bytes, places.HubError] waits {
+    let (take adapter, take attempt) = take exchange
+    let started = latest.handle(attempt.control.entered)
+    let steps = adapter.steps
+    let ran = bound steps steps {
+        (adapter.run)(take attempt)
+    }
+    match take ran {
+        Ok(take result) => take result,
+        Error(_) => {
+            let began: bool = latest.read(started)
+            Error(
+                if began {
+                    Failed
+                } else {
+                    Busy
+                },
+            )
+        },
+    }
+}

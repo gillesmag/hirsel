@@ -1,6 +1,7 @@
 type HubWorker[G: send]: send {
     check: CheckedArgument,
-    run: own[send] fn(take G, places.PlaceKey, take Bytes) -> Result[Bytes, places.HubError] waits,
+    start: own[send] fn(Sender[MintRequest[(), G]]) -> HubJob,
+
 }
 
 pub fn hub_entry[G: send, H: shareable + inert + send, A: codec, R: codec](
@@ -42,30 +43,30 @@ pub fn hub_entry[G: send, H: shareable + inert + send, A: codec, R: codec](
         ),
         revision: take revision,
     ))
-    let run: own[send] fn(
-        take G,
-        places.PlaceKey,
-        take Bytes,
-    ) -> Result[
-        Bytes,
-        places.HubError,
-    ] waits = fn(
-        take grant: G,
-        caller: places.PlaceKey,
-        take raw: Bytes,
-    ) -> Result[Bytes, places.HubError] waits {
-        let argument = std.codec.decode(ca, raw) ?=> |_| Malformed
-        let body = code.callable(f)
-        let result = body(grant, caller, take argument) ?=> |_| Failed
-        let width = std.codec.encoded_len(cr, result) ?=> |_| Failed
-        if width > bound {
-            return Error(Failed)
+    let make = fn(to: Sender[MintRequest[(), G]]) -> HubJob {
+        let named = channel.sender(to)
+        let run: own[send] fn(
+            take HubAttempt,
+        ) -> Result[
+            Bytes,
+            places.HubError,
+        ] waits = fn(take attempt: HubAttempt) -> Result[Bytes, places.HubError] waits {
+            let argument = std.codec.decode(ca, attempt.arg) ?=> |_| Malformed
+            let grant = mint_hub_call(named, attempt.control)?
+            let caller = confirm_hub_call(attempt.control)?
+            let body = code.callable(f)
+            let value = body(grant, caller, take argument) ?=> |_| Failed
+            let width = std.codec.encoded_len(cr, value) ?=> |_| Failed
+            if width > bound {
+                return Error(Failed)
+            }
+            let mut answer: Bytes = list.with_capacity(width)
+            std.codec.encode_bounded(cr, mut answer, value, width) ?=> |_| Failed
+            Ok(take answer)
         }
-        let mut answer: Bytes = list.with_capacity(width)
-        std.codec.encode_bounded(cr, mut answer, result, width) ?=> |_| Failed
-        Ok(take answer)
+        HubJob(bytes_max: n, steps: s, run: take run)
     }
-    list.push(mut r.hub_workers, HubWorker(check: checked_argument(ca, n, s), run: take run))
+    list.push(mut r.hub_workers, HubWorker(check: checked_argument(ca, n, s), start: take make))
     edit_template(
         mut r,
         scoped fn(mut t: Template[G]) {

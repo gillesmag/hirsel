@@ -51,7 +51,7 @@ pub type HubEndpoint: codec + shareable + send =
     HubEntry(HubEntryBinding)
     | DelegatedPlaces(HubClassScope)
 
-pub type HubEntryBinding: codec + shareable + send {
+pub type HubEntryBinding: codec + key + shareable + send {
     name: String,
     key: Bytes,
     args: Bytes,
