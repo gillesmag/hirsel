@@ -1553,12 +1553,20 @@ use tags 1–6 and 10 with their ordinary `ensure`/`Busy` payloads, then 13 `Sou
 `Unsupported`, and 19 `Full(ForkPhysicalBytes)`. Unknown selectors, truncation, oversize
 frames and trailing bytes cannot request work.
 
+Before reading membership, the Hub asks the Catalog for the current fork approval on
+its launcher-attributed Places stream. This private request uses tag 128, the
+length-prefixed class tag and drop fence, the launch parameter, an empty prefix list
+and the requested template. The Catalog checks the serving Hub generation, slot,
+class registration, fence and template. Application frames 8 and 9 end at the
+runner. An application-supplied frame 128 is denied.
+
 The trusted Hub runner checks both keys, resolves both PlaceKeys with its class secret
 and authorizes its registered source before handing off a new job. The secret does not
 leave the Hub. The reserved `ChildRecord` retains the canonical intent and the handoff
 attempt; only a matching, currently authorized, verified seat from the handed Catalog
 can commit `Pending → Live(Fork(...))`. Only that commit earns `Created`. `Pending`
-counts against the class bound but confers no route; `Gone` wins over later completions.
+counts against the class bound but confers no route. Removal withdraws the incarnation
+and wins over later completions addressed to its PlaceKey.
 A `Failed` pinned intent is non-live and returns the stored terminal refusal on retry.
 A matching live retry checks present authority without reopening the parent. A restored
 Hub compares the serving StoreId with `ClassRecord.store` after `HostStoreAccepted` and

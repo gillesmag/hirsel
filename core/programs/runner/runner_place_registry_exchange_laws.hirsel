@@ -245,15 +245,13 @@ fn exchange_with_catalog(
             let mut input = take reader
             let mut output = take writer
             let mut asked: List[Bytes] = list.new()
-            for body in bodies {
-                let Some(frame) = hub_read_u64_frame(mut input) else {
-                    break
-                }
+            while let Some(take frame) = hub_read_u64_frame(mut input) {
+                let i = list.len(asked)
                 list.push(mut asked, take frame)
-                if list.len(body) == 0u64 {
+                if i >= list.len(bodies) || list.len(bodies[i]) == 0u64 {
                     break
                 }
-                assert(hub_write_u64_frame(mut output, body))
+                assert(hub_write_u64_frame(mut output, bodies[i]))
             }
             take asked
         },
@@ -418,6 +416,10 @@ fn exchange_registry_turn_with_read_failure(
         }
         match box.unbox(take command) {
             RegistryListOp(_, _, _, _, _, take reply) if option.is_some(next_read) => {
+                let problem = option.unwrap(replace(mut next_read, None))
+                result.unwrap(channel.send(reply, Error(take problem)))
+            },
+            RegistryForkRequestOp(_, _, take reply) if option.is_some(next_read) => {
                 let problem = option.unwrap(replace(mut next_read, None))
                 result.unwrap(channel.send(reply, Error(take problem)))
             },
@@ -853,5 +855,131 @@ fn ensure_without_a_durable_ack_withholds_the_birth(
     let Error(Poisoned(Closed)) = closed else {
         fail("fixture did not disconnect the directory journal")
     }
+    Ok(())
+}
+
+fn scoped_fork_request(dest: Bytes, source: Bytes, param_pos: u64) -> Bytes {
+    let mut out: Bytes = b"\x08"
+    hub_put_bytes(mut out, dest)
+    hub_put_bytes(mut out, b"")
+    hub_put_bytes(mut out, source)
+    list.push(mut out, 1u8)
+    list.put_word_le(mut out, 17u64)
+    list.put_word_le(mut out, param_pos)
+    list.put_word_le(mut out, 1u64)
+    hub_put_bytes(mut out, b"r-")
+    list.put_word_le(mut out, 0u64)
+    take out
+}
+
+@test
+fn fork_ingress_checks_both_keys_and_approved_slot(
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let (take hub, take bound, take parent) = exchange_hub(c, r)
+    let mut db = take hub
+    let mut class = take bound
+    let fork_frame = scoped_fork_request(b"r-2", b"r-1", 0u64)
+    let (
+        off,
+        off_asks,
+    ) = exchange_registry_turn(mut db, n, tasks, class, [clone(fork_frame)], [b"\x04"])
+    assert(off == [b"\x04"] && list.len(off_asks) == 1u64)
+
+    class.key_bytes = 3u64
+    let mut truncated = clone(fork_frame)
+    list.truncate(mut truncated, list.len(fork_frame) - 1u64)
+    let mut trailing = clone(fork_frame)
+    list.push(mut trailing, 0u8)
+    let mut limit: Bytes = b"\x01\x02"
+    list.put_word_le(mut limit, 3u64)
+    let (
+        answers,
+        asks,
+    ) = exchange_registry_turn(
+        mut db,
+        n,
+        tasks,
+        class,
+        [
+            scoped_fork_request(b"s-2", b"r-1", 0u64),
+            scoped_fork_request(b"r-2", b"s-1", 0u64),
+            scoped_fork_request(b"r-2", b"r-1", 1u64),
+            scoped_fork_request(b"r-2", b"r-long", 0u64),
+            take truncated,
+            take trailing,
+        ],
+        [],
+    )
+    assert(
+        answers == [b"\x04", b"\x04", b"\x04", take limit, b"\x05", b"\x05"]
+            && list.len(asks) == 0u64,
+    )
+    let mut private_ask: Bytes = b"\x80"
+    hub_put_bytes(mut private_ask, class.tag)
+    hub_put_bytes(mut private_ask, class.fence)
+    list.put_word_le(mut private_ask, 0u64)
+    list.put_word_le(mut private_ask, 0u64)
+    list.put_word_le(mut private_ask, 0u64)
+    let (
+        bypass,
+        relayed,
+    ) = exchange_registry_turn(mut db, n, tasks, class, [clone(private_ask)], [])
+    assert(bypass == [b"\x04"] && list.len(relayed) == 0u64)
+    let absent = scoped_fork_request(b"r-2", b"r-0", 0u64)
+    let (
+        observed,
+        sent,
+    ) = exchange_registry_turn(
+        mut db,
+        n,
+        tasks,
+        class,
+        [clone(absent), clone(absent), clone(absent)],
+        [b"\x04", b"\x00", b""],
+    )
+    assert(observed == [b"\x04", b"\x0d", b"\x05"])
+    assert(sent == [clone(private_ask), clone(private_ask), clone(private_ask)])
+    let (
+        retried,
+        _,
+    ) = exchange_registry_turn_with_read_failure(
+        mut db,
+        n,
+        tasks,
+        class,
+        [clone(absent), take absent],
+        [b"\x00", b"\x00"],
+        Some(Foreign),
+    )
+    assert(retried == [b"\x05", b"\x0d"])
+    let children = result.unwrap(place_registry_list(db, class, None, 2u64, [], None))
+    assert(list.len(children) == 1u64 && children[0u64].place == parent)
+    let first_template = exchange_bytes(32u64, 11u8)
+    let other_template = exchange_bytes(32u64, 22u8)
+    result.unwrap(place_registry_set_template(mut db, parent, clone(first_template)))
+    let mut template_request = scoped_fork_request(b"r-2", b"r-1", 0u64)
+    list.truncate(mut template_request, list.len(fork_frame) - 8u64)
+    list.put_word_le(mut template_request, 1u64)
+    hub_put_bytes(mut template_request, other_template)
+    let (
+        hidden,
+        _,
+    ) = exchange_registry_turn(mut db, n, tasks, class, [take template_request], [b"\x00"])
+    assert(hidden == [b"\x0d"])
+    let RemovedChild(
+        _,
+        _,
+    ) = result.unwrap(place_registry_remove(mut db, class, b"r-1", parent)) else {
+        fail("could not retire the source")
+    }
+    let (
+        removed,
+        _,
+    ) = exchange_registry_turn(mut db, n, tasks, class, [take fork_frame], [b"\x00\x00", b"\x00"])
+    assert(removed == hidden)
     Ok(())
 }

@@ -1,0 +1,216 @@
+// The private application frame ends at the Hub. Its keys are application keys
+// within the parameter's class. Only a durable Hub handoff can start Catalog work.
+type HubForkRequest: send {
+    destination: Bytes,
+    seed: Bytes,
+    source: Bytes,
+    at: places.ForkAt,
+    param: u64,
+    prefixes: List[Bytes],
+    template: Option[Bytes],
+}
+
+fn hub_fork_request(frame: Bytes) -> Option[HubForkRequest] {
+    let mut pos = 1u64
+    let take destination = hub_places_field(frame, mut pos)?
+    let take seed = hub_places_field(frame, mut pos)?
+    let take source = hub_places_field(frame, mut pos)?
+    if pos == list.len(frame) {
+        return None
+    }
+    let selector = frame[pos]
+    pos += 1u64
+    let at: places.ForkAt = match selector {
+        0u8 => Latest,
+        1u8 => Version(hub_places_word(frame, mut pos)?),
+        2u8 => At(hub_places_word(frame, mut pos)?),
+        _ => return None,
+    }
+    let (param, take prefixes, take template) = hub_parse_tail(frame, mut pos)?
+    Some(HubForkRequest(
+        destination: take destination,
+        seed: take seed,
+        source: take source,
+        at,
+        param,
+        prefixes: take prefixes,
+        template: take template,
+    ))
+}
+
+fn hub_fork_frame(
+    head: Sender[HeadInput],
+    frame: Bytes,
+    classes: List[PlaceClassBound],
+    mut up_w: WriteHalf,
+    mut up_r: ReadHalf,
+) -> Bytes waits {
+    let Some(take request) = hub_fork_request(frame) else {
+        return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+    }
+    let Some(class) = hub_find_class(classes, request.param) else {
+        return hub_place_tag_reply(PLACE_REPLY_DENIED)
+    }
+    if !key_matches_prefixes(request.destination, request.prefixes)
+        || !key_matches_prefixes(request.source, request.prefixes) {
+        return hub_place_tag_reply(PLACE_REPLY_DENIED)
+    }
+    if list.len(request.destination) > class.key_bytes
+        || list.len(request.source) > class.key_bytes {
+        return hub_place_full(2u8, class.key_bytes)
+    }
+    if list.len(request.seed) > class.seed_bytes {
+        return hub_place_full(3u8, class.seed_bytes)
+    }
+    let mut approval: Bytes = b"\x80"
+    hub_put_bytes(mut approval, class.tag)
+    hub_put_bytes(mut approval, class.fence)
+    list.put_word_le(mut approval, request.param)
+    list.put_word_le(mut approval, 0u64)
+    match view request.template {
+        None => list.put_word_le(mut approval, 0u64),
+        Some(template) => {
+            list.put_word_le(mut approval, 1u64)
+            hub_put_bytes(mut approval, template)
+        },
+    }
+    let Some(answer) = hub_exchange_upstream(mut up_w, mut up_r, approval) else {
+        return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+    }
+    if answer != b"\x00" {
+        if answer == b"\x03" || answer == b"\x04" || answer == b"\x06" {
+            return take answer
+        }
+        return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+    }
+    if request.source == request.destination {
+        return hub_place_tag_reply(PLACE_REPLY_CONFLICT)
+    }
+    let mut args = Some(take request)
+    let observed = host_head(
+        head,
+        scoped fn(take done: Sender[Result[Bytes, store.Error]]) -> Result[HeadInput, Capacity] {
+            Ok(PlaceRegistryCommand(box
+                .new(RegistryForkRequestOp(
+                clone(class),
+                option.unwrap(replace(mut args, None)),
+                take done,
+            ))))
+        },
+    )
+    match take observed {
+        Some(Ok(take reply)) => take reply,
+        _ => hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE),
+    }
+}
+
+fn same_fork_request(intent: ForkIntent, request: HubForkRequest) -> bool {
+    if intent.parent_key != request.source
+        || intent.requested_template != request.template
+        || intent.seed_digest != sha256_bytes(request.seed) {
+        return false
+    }
+    match (intent.at, request.at) {
+        (Latest, Latest) => true,
+        (Version(a), Version(b)) => a == b,
+        (At(a), At(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn fork_request_in_registry(
+    db: store.Db,
+    class: PlaceClassBound,
+    request: HubForkRequest,
+) -> Result[Bytes, store.Error] waits {
+    let (classes, children) = place_registry(db)?
+    let reader = store.reader(db)?
+    let snap = store.snapshot(db)
+    let number = place_class_number(class.tag)
+    let Some(record) = store.get(reader, snap, classes, number)? else {
+        return Ok(hub_place_tag_reply(PLACE_REPLY_DENIED))
+    }
+    if record.store != store.identity(db) || record.fence != class.fence {
+        return Ok(hub_place_tag_reply(PLACE_REPLY_DENIED))
+    }
+    let names = store.place_names(db)?
+    if let Some(birth) = store.get(reader, snap, names, (number, clone(request.destination)))? {
+        let dest = place_key_from(class.tag, record.secret, birth, request.destination)
+        let Some(row) = store.get(reader, snap, children, dest)? else {
+            return Error(Conflict("Place name has no child"))
+        }
+        return Ok(
+            match view row.fate {
+                Live(Fork(intent, _)) if same_fork_request(intent, request) => {
+                    if row.template != request.template {
+                        hub_place_tag_reply(PLACE_REPLY_DENIED)
+                    } else {
+                        let mut reply: Bytes = b"\x00\x00"
+                        hub_put_reach(mut reply, dest, class.front_origin)
+                        take reply
+                    }
+                },
+                Pending(intent) if same_fork_request(intent, request) => hub_place_tag_reply(10u8),
+                Failed(
+                    intent,
+                    why,
+                ) if same_fork_request(intent, request) => fork_refused_reply(why),
+                _ => hub_place_tag_reply(PLACE_REPLY_CONFLICT),
+            },
+        )
+    }
+    let Some(birth) = store.get(reader, snap, names, (number, clone(request.source)))? else {
+        return Ok(hub_place_tag_reply(13u8))
+    }
+    let src = place_key_from(class.tag, record.secret, birth, request.source)
+    let Some(source) = store.get(reader, snap, children, src)? else {
+        return Error(Conflict("Place name has no child"))
+    }
+    let Live(_) = view source.fate else {
+        return Ok(hub_place_tag_reply(13u8))
+    }
+    if source.template != request.template {
+        return Ok(hub_place_tag_reply(13u8))
+    }
+    Ok(hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE))
+}
+
+fn fork_refused_reply(why: places.ForkRefused) -> Bytes {
+    match why {
+        Full(ForkPhysicalBytes) => b"\x13",
+        Full(Limit(bound)) => match bound {
+            Class(n) => hub_place_full(0u8, int.widen(n)),
+            Tenant(n) => hub_place_full(1u8, n),
+            KeyBytes(n) => hub_place_full(2u8, int.widen(n)),
+            SeedBytes(n) => hub_place_full(3u8, int.widen(n)),
+            Templates(n) => hub_place_full(4u8, int.widen(n)),
+            SourceBytes(n) => hub_place_full(5u8, n),
+            ImageBytes(n) => hub_place_full(6u8, n),
+            Memory(n) => hub_place_full(7u8, n),
+            BuildMemory(n) => hub_place_full(8u8, n),
+            TenantBytes(n) => hub_place_full(9u8, n),
+            Cpu => hub_place_full(10u8, 0u64),
+            Wall => hub_place_full(11u8, 0u64),
+            Rate => hub_place_full(12u8, 0u64),
+        },
+        Conflict => b"\x02",
+        Gone => b"\x03",
+        Denied => b"\x04",
+        Unavailable => b"\x05",
+        Unpublished => b"\x06",
+        Busy => b"\x0a",
+        SourceMissing => b"\x0d",
+        NoHistory => b"\x0e",
+        Target(miss) => match miss {
+            Past => b"\x0f\x00",
+            Future => b"\x0f\x01",
+            NoData => b"\x0f\x02",
+            InGap => b"\x0f\x03",
+            BelowFloor => b"\x0f\x04",
+            VersionAbsent => b"\x0f\x05",
+        },
+        Unverified => b"\x10",
+        Damaged => b"\x11",
+        Unsupported => b"\x12",
+    }
+}

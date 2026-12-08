@@ -6,6 +6,7 @@ pkg_v1.Package(
         ("runner-claim-origin.hirsel", "runner"),
         ("runner-restored-release.hirsel", "runner"),
         ("runner-place-registry.hirsel", "runner"),
+        ("runner-place-fork.hirsel", "runner"),
         ("runner.hirsel", "runner"),
         ("runner-serve.hirsel", "runner"),
         ("runner-cutover.hirsel", "runner"),

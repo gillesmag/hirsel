@@ -144,7 +144,9 @@ fn request_param(body: &[u8]) -> Option<Option<u64>> {
             field(&mut at)?;
         }
         2 | 5 => field(&mut at)?,
-        6 => {
+        // Upgrade carries a key and fates. The Hub's private fork grant check carries
+        // its class tag and drop fence. Application fork frames (8) end at the Hub.
+        6 | 128 => {
             field(&mut at)?;
             field(&mut at)?;
         }
@@ -262,6 +264,70 @@ mod tests {
 
     fn frame(parts: &[&[u8]]) -> Vec<u8> {
         parts.concat()
+    }
+
+    #[test]
+    fn only_attributed_hub_grant_checks_reach_the_catalog() {
+        use super::{Child, ChildNotice, Conn, Event, PlacesStream};
+        use crate::launcher::ready::Readiness;
+        use crate::launcher::session::{Group, Role};
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixStream;
+
+        let child = Child {
+            group: Group {
+                name: "hub".into(),
+                incarnation: 7,
+            },
+            role: Role::Serving(23),
+        };
+        let poll = Readiness::new().unwrap();
+        let (mut client, server) = UnixStream::pair().unwrap();
+        client.set_nonblocking(true).unwrap();
+        let mut relay =
+            PlacesStream::new(Conn::new(&poll, server).unwrap(), vec![(3, "books".into())]);
+        let mut events = Vec::new();
+        let slot = 3u64.to_le_bytes();
+        let missing = 4u64.to_le_bytes();
+        let word = 0u64.to_le_bytes();
+        let bytes = 1u64.to_le_bytes();
+        let tag_size = 5u64.to_le_bytes();
+        let raw = frame(&[
+            &[8],
+            &bytes,
+            b"d",
+            &word,
+            &bytes,
+            b"s",
+            &[0],
+            &slot,
+            &word,
+            &word,
+        ]);
+        let grant =
+            |param: &[u8]| frame(&[&[128], &tag_size, b"books", &word, param, &word, &word]);
+        let bound_slot = frame(&[&[9], &slot, &0u32.to_le_bytes(), &word]);
+        for refused in [raw, bound_slot, grant(&missing)] {
+            client
+                .write_all(&(refused.len() as u64).to_le_bytes())
+                .unwrap();
+            client.write_all(&refused).unwrap();
+            relay.read(&child, &mut events);
+            let mut answer = [0; 9];
+            client.read_exact(&mut answer).unwrap();
+            assert_eq!(answer, [1, 0, 0, 0, 0, 0, 0, 0, 4]);
+            assert!(events.is_empty());
+        }
+        let approved = grant(&slot);
+        client
+            .write_all(&(approved.len() as u64).to_le_bytes())
+            .unwrap();
+        client.write_all(&approved).unwrap();
+        relay.read(&child, &mut events);
+        assert!(
+            matches!(events.as_slice(), [ChildNotice::Event(Event::PlacesAsked(c, 3, name, actual))]
+            if c == &child && name == "books" && actual == &approved)
+        );
     }
 
     /// The launcher finds the position where the client's encoder put it, after a request

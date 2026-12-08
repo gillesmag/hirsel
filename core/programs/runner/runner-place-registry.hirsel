@@ -1006,6 +1006,7 @@ pub type PlaceRegistryOp: send =
         Option[Bytes],
         Sender[Result[RegistryEnsure, store.Error]],
     )
+    | RegistryForkRequestOp(PlaceClassBound, HubForkRequest, Sender[Result[Bytes, store.Error]])
     | RegistryRemoveOp(PlaceClassBound, Bytes, String, Sender[Result[RegistryRemove, store.Error]])
     | RegistryListOp(
         PlaceClassBound,
@@ -1065,6 +1066,15 @@ fn handle_place_registry(
             }
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take res)
+        },
+        RegistryForkRequestOp(take class, take request, take reply) => {
+            let answer = if map.contains(fences, place_class_number(class.tag)) {
+                Ok(hub_place_tag_reply(10u8))
+            } else {
+                fork_request_in_registry(db, class, request)
+            }
+            // try_send-drop-ok: requester-owned reply
+            let _ = channel.try_send(reply, take answer)
         },
         RegistryRemoveOp(take class, take key, take expected, take reply) => {
             let res = if map.contains(fences, place_class_number(class.tag)) {
@@ -1255,6 +1265,9 @@ fn hub_class_slot(classes: List[PlaceClassBound], number: u32) -> Option[u32] no
 fn hub_parse_tail(frame: Bytes, mut at: u64) -> Option[(u64, List[Bytes], Option[Bytes])] {
     let param = hub_places_word(frame, mut at)?
     let scope_count = hub_places_word(frame, mut at)?
+    if scope_count > (list.len(frame) - at) / 8u64 {
+        return None
+    }
     let mut prefixes: List[Bytes] = list.with_capacity(scope_count)
     for _ in 0 .. scope_count {
         list.push(mut prefixes, hub_places_field(frame, mut at)?)
@@ -1427,6 +1440,9 @@ fn hub_handle_frame(
         return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
     }
     let tag = frame[0u64]
+    if tag == 8u8 {
+        return hub_fork_frame(head, frame, classes, mut up_w, mut up_r)
+    }
     if tag == 9u8 {
         // This stream binds manager classes. None of its positions is a called slot.
         return match hub_slot_request(frame) {
