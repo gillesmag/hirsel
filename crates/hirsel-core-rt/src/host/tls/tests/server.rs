@@ -6,7 +6,7 @@ use super::*;
 use hirsel_rt_host::net::{DENIED, tls_failure};
 use hirsel_rt_host::provider::TLS_ACCEPT;
 use hirsel_rt_host::tls_server::{
-    hirsel_core_host_tls_hello, hirsel_core_tls_accept, hirsel_core_tls_accept_verified,
+    hirsel_core_host_tls_hello, hirsel_core_tls_accept_v1, hirsel_core_tls_accept_verified_v1,
     hirsel_core_tls_alpn_offers, hirsel_core_tls_server_name, hirsel_core_tls_verified_name,
 };
 use hirsel_rt_kernel::provider::Buffer;
@@ -61,62 +61,8 @@ struct Client {
     peer: thread::JoinHandle<Seen>,
 }
 
-/// A rustls client trusting the server CA, sending `sni` (none when `None`)
-/// and offering `alpn`; it verifies the leaf for alpha.test without SNI.
-fn client(port: u16, sni: Option<&'static str>, alpn: &[&[u8]]) -> Client {
-    certified_client(port, sni, alpn, None)
-}
-
-/// `client`, presenting the fixture CA's leaf and key for `certificate`.
-fn certified_client(
-    port: u16,
-    sni: Option<&'static str>,
-    alpn: &[&[u8]],
-    certificate: Option<&str>,
-) -> Client {
-    let mut roots = RootCertStore::empty();
-    roots
-        .add(CertificateDer::from_pem_slice(&fixture("ca.pem")).unwrap())
-        .unwrap();
-    let config =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .unwrap()
-            .with_root_certificates(roots);
-    let mut config = match certificate {
-        None => config.with_no_client_auth(),
-        Some(name) => config
-            .with_client_auth_cert(
-                vec![CertificateDer::from(fixture(&format!("{name}.der")))],
-                PrivateKeyDer::Pkcs8(fixture(&format!("{name}.p8")).into()),
-            )
-            .unwrap(),
-    };
-    config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
-    config.enable_sni = sni.is_some();
-    let name = ServerName::try_from(sni.unwrap_or("alpha.test")).unwrap();
-    let socket = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-    let local = socket.local_addr().unwrap().port();
-    let peer = thread::spawn(move || {
-        let connection = ClientConnection::new(Arc::new(config), name).unwrap();
-        let mut stream = StreamOwned::new(connection, socket);
-        while stream.conn.is_handshaking() {
-            if let Err(error) = stream.conn.complete_io(&mut stream.sock) {
-                let text = format!("{error:?}");
-                return Err(error
-                    .into_inner()
-                    .and_then(|inner| inner.downcast::<rustls::Error>().ok())
-                    .map_or(rustls::Error::General(text), |e| *e));
-            }
-        }
-        let protocol = stream.conn.alpn_protocol().map(<[u8]>::to_vec);
-        let leaf = stream.conn.peer_certificates().unwrap()[0].to_vec();
-        let mut received = Vec::new();
-        let _ = stream.read_to_end(&mut received);
-        Ok((protocol, leaf, received))
-    });
-    Client { port: local, peer }
-}
+mod client;
+use client::{certified_client, client};
 
 fn list(items: &[Buffer]) -> Buffer {
     Buffer {
@@ -182,7 +128,7 @@ impl Run {
         let chain: Vec<_> = chain.iter().map(|der| input(der)).collect();
         let alpn: Vec<_> = alpn.iter().map(|p| input(p)).collect();
         unsafe {
-            hirsel_core_tls_accept(
+            hirsel_core_tls_accept_v1(
                 &raw mut *self.context,
                 hello,
                 &list(&chain),
@@ -191,6 +137,8 @@ impl Run {
                 0,
                 0,
                 0,
+                0,
+                &mut 0,
                 21,
             )
         }
@@ -206,7 +154,7 @@ impl Run {
     ) -> hirsel_rt_host::tls::ConnectOutcome {
         let chain: Vec<_> = chain.iter().map(|der| input(der)).collect();
         unsafe {
-            hirsel_core_tls_accept_verified(
+            hirsel_core_tls_accept_verified_v1(
                 &raw mut *self.context,
                 n,
                 hello,
@@ -217,6 +165,8 @@ impl Run {
                 0,
                 0,
                 0,
+                0,
+                &mut 0,
                 28,
             )
         }
@@ -629,7 +579,7 @@ fn release(run: &mut Run, server: &Server) {
     let chain = [input(&leaf)];
     let at = run.now() + 20_000_000;
     let timed = unsafe {
-        hirsel_rt_host::tls_server::hirsel_core_tls_accept(
+        hirsel_rt_host::tls_server::hirsel_core_tls_accept_v1(
             &raw mut *run.context,
             hello.value,
             &list(&chain),
@@ -638,6 +588,8 @@ fn release(run: &mut Run, server: &Server) {
             1,
             run.clock,
             at,
+            0,
+            &mut 0,
             27,
         )
     };

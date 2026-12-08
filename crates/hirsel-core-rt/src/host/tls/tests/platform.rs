@@ -204,6 +204,7 @@ fn held_evaluation(reason: u8, expected: u8) {
     let key = run.files.sockets.insert(fd).unwrap();
     drop(socket);
     let mut state = HandshakeState {
+        profile: hirsel_rt_host::tls::TlsProfile::PublicWeb1,
         pin: TlsTrust::System,
         name: Some(Name::parse("alpha.test").unwrap()),
         roots: None,
@@ -219,6 +220,8 @@ fn held_evaluation(reason: u8, expected: u8) {
     let clock = unsafe { *hirsel_core_capability_provider(&*run.context, run.clock) };
     let until = (reason == ABORT_DEADLINE).then(|| (clock, 0, run.now() + 2_000_000_000));
     let mut tls = TlsRequest {
+        profile: 0,
+        receipt: Default::default(),
         network: NetworkRequest {
             send_tail: std::ptr::null(),
             address: hirsel_rt_host::net::Address {

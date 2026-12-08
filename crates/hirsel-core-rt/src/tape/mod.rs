@@ -551,8 +551,10 @@ fn socket_op(op: u8) -> bool {
             | RECV_READY
             | SEND_PAIR
             | TLS_CONNECT
+            | TLS_CONNECT_PROFILED
             | TLS_HELLO
             | TLS_ACCEPT
+            | TLS_ACCEPT_PROFILED
             | SEND_SECRET
             | RESOLVE
             | SCRAM
@@ -570,7 +572,9 @@ fn creates_object(op: u8) -> bool {
             | CONNECT
             | ACCEPT
             | TLS_CONNECT
+            | TLS_CONNECT_PROFILED
             | TLS_ACCEPT
+            | TLS_ACCEPT_PROFILED
             | SCRAM
             | EXEC_SPAWN
     )

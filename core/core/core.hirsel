@@ -297,6 +297,7 @@ pub type TlsFailure =
     | Key
     | Settings(TlsSetting)
     | Unrequested
+    | UnsupportedProfile
 
 pub type TlsSetting = Document | AlpnCount | TicketCache | CommittedCiphertext
 

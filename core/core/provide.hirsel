@@ -185,6 +185,24 @@ fn part(w: u64) -> Part noalloc {
     }
 }
 
+/// A profiled handshake carries the local selection in word 6.
+pub fn tls_profile(c: Call[NetOp]) -> Option[tls.TlsProfile] noalloc {
+    let op = word(c, 0)
+    if op != 6 && op != 27 && op != 28 && op != 30 {
+        return None
+    }
+    let code = word(c, 6)
+    if code == 0x0100 {
+        Some(PublicWeb1)
+    } else if code == 0x0101 {
+        Some(BridgeHybrid1)
+    } else if code == 0x0102 {
+        Some(BridgeMlKem1024)
+    } else {
+        None
+    }
+}
+
 pub fn net_op(c: Call[NetOp]) -> NetOp noalloc {
     let t = word(c, 0)
     let a = word(c, 1)
@@ -458,6 +476,7 @@ fn net_words(e: NetError) -> (u64, u64) noalloc {
                 Chain => 7,
                 Key => 8,
                 Unrequested => 10,
+                UnsupportedProfile => 11,
                 Settings(setting) => {
                     let detail: u64 = match setting {
                         Document => 0,

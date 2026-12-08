@@ -1,6 +1,25 @@
 use super::*;
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
+    pub(super) fn net_case_field(
+        &mut self,
+        ty: TyId,
+        at: AddressId,
+        case: u32,
+        field: u32,
+        n: NodeId,
+    ) -> Option<(TyId, AddressId)> {
+        let TyKind::Adt(d, _) = self.t.kind(ty) else {
+            return None;
+        };
+        let DeclBody::Variant(cases) = &self.p.decls[d.index()].body else {
+            return None;
+        };
+        let child = cases[case as usize].fields[field as usize].ty;
+        let address = self.runtime_field(at, &[Step::CaseField { case, field }], child, n)?;
+        Some((child, address))
+    }
+
     pub(super) fn runtime_case_payload(
         &mut self,
         to: AddressId,
@@ -151,7 +170,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         let join = self.new_block(&[]);
         // TlsFailure's cases in declaration order; the runtime sends no other.
-        for i in 0..11 {
+        for i in 0..12 {
             let on = self.runtime_compare(k, case, u64::from(i), n).unwrap();
             let yes = self.new_block(&[]);
             let no = self.new_block(&[]);

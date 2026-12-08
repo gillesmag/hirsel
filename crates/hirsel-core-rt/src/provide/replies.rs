@@ -161,7 +161,12 @@ pub(super) fn answer(
                     (*(*call.request)
                         .path
                         .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>())
-                    .client_covers(&call.staged)
+                    .client_covers(if call.words[6] != 0 {
+                        call.staged
+                            .get(hirsel_core_net::tls::negotiation::Negotiation::SIZE..)?
+                    } else {
+                        &call.staged
+                    })
                 }
             {
                 return None;

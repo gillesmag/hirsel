@@ -189,12 +189,12 @@ fn out_for(opcode: u8, size: usize, entropy: &[u8]) -> Out {
             payload = address();
         } else if matches!(opcode, op::MKDTEMP | op::MKSTEMP) {
             payload = temp_suffix(size);
-        } else if opcode == op::TLS_CONNECT {
+        } else if matches!(opcode, op::TLS_CONNECT | op::TLS_CONNECT_PROFILED) {
             payload = tls_payload();
         } else if opcode == op::TLS_HELLO {
             let name = size.min(253);
             payload = [&[name as u8][..], &vec![b'a'; name], b"\x02h2"].concat();
-        } else if opcode == op::TLS_ACCEPT {
+        } else if matches!(opcode, op::TLS_ACCEPT | op::TLS_ACCEPT_PROFILED) {
             payload = vec![(size % 17) as u8];
             if size % 2 == 1 {
                 payload.extend([8].iter().chain(b"a.test.x").chain(&[7; 32]));
@@ -202,6 +202,14 @@ fn out_for(opcode: u8, size: usize, entropy: &[u8]) -> Out {
         } else {
             payload = entropy[..size.min(PAYLOAD_CHUNK)].to_vec();
         }
+    }
+    if matches!(opcode, op::TLS_CONNECT_PROFILED | op::TLS_ACCEPT_PROFILED) {
+        let auth = if opcode == op::TLS_CONNECT_PROFILED || size % 2 == 1 {
+            2
+        } else {
+            3
+        };
+        payload.splice(..0, [1, 1, 4, 3, 0xec, 0x11, 2, 0x13, auth, 0]);
     }
     if has_written(opcode, Status::Ok)
         && !matches!(opcode, op::RANDOM | op::NEXT_ENTRIES | op::DATAGRAM_RECV)

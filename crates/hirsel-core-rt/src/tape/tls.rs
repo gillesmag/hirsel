@@ -7,8 +7,11 @@ use super::*;
 pub(super) unsafe fn args(request: &Request, args: &mut Vec<u8>) {
     // SAFETY: the network adapter pins the request's views and state.
     unsafe {
-        if request.operation == TLS_CONNECT {
+        if matches!(request.operation, TLS_CONNECT | TLS_CONNECT_PROFILED) {
             let tls = &*request.path.cast::<hirsel_rt_host::tls::TlsRequest>();
+            if request.operation == TLS_CONNECT_PROFILED {
+                args.extend_from_slice(&tls.profile.to_le_bytes());
+            }
             let name = hirsel_rt_host::tls::view_bytes(&tls.name);
             put_varint(args, name.len() as u64);
             args.extend_from_slice(name);
@@ -35,12 +38,15 @@ pub(super) unsafe fn args(request: &Request, args: &mut Vec<u8>) {
                 }
             }
         }
-        if request.operation == TLS_ACCEPT {
+        if matches!(request.operation, TLS_ACCEPT | TLS_ACCEPT_PROFILED) {
             // The chain in order, the key's designation and policy, and the
             // server's ALPN list; never the key's bytes (TLS-9).
             let tls = &*request
                 .path
                 .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>();
+            if request.operation == TLS_ACCEPT_PROFILED {
+                args.extend_from_slice(&tls.profile.to_le_bytes());
+            }
             put_chain(args, tls.chain_entries().into_iter());
             put_key(
                 args,
@@ -84,6 +90,80 @@ fn put_key(args: &mut Vec<u8>, key: &hirsel_rt_host::secret::Secret) {
     args.extend_from_slice(policy.as_bytes());
 }
 
+fn receipt_payload(
+    op: u8,
+    bytes: &[u8],
+    profile: u16,
+    auth: hirsel_core_net::tls::negotiation::Authentication,
+) -> Result<(hirsel_core_net::tls::negotiation::Negotiation, &[u8]), Fault> {
+    use hirsel_core_net::tls::negotiation::Negotiation;
+    if matches!(op, TLS_CONNECT | TLS_ACCEPT) {
+        return Ok((Negotiation::default(), bytes));
+    }
+    let (receipt, payload) = Negotiation::decode(bytes).ok_or(Fault::Corrupt)?;
+    receipt
+        .permits(profile, auth)
+        .then_some((receipt, payload))
+        .ok_or(Fault::Corrupt)
+}
+
+/// The request pins all three output slots until delivery.
+pub(super) unsafe fn deliver_connect(
+    tls: &mut hirsel_rt_host::tls::TlsRequest,
+    op: u8,
+    bytes: &[u8],
+) -> Result<(), Fault> {
+    let (receipt, payload) = receipt_payload(op, bytes, tls.profile, tls.authentication())?;
+    let (protocol, digest, binding) = tls_connect_payload(payload)?;
+    let binding = hirsel_core_net::scram::Binding::from_bytes(binding).ok_or(Fault::Corrupt)?;
+    unsafe {
+        let buffer = &mut *tls.protocol_out;
+        if protocol.len() > buffer.capacity || (!protocol.is_empty() && !tls.offers(protocol)) {
+            return Err(Fault::Corrupt);
+        }
+        if !protocol.is_empty() {
+            ptr::copy_nonoverlapping(protocol.as_ptr(), buffer.data, protocol.len());
+        }
+        buffer.len = protocol.len();
+        *tls.peer_out = *digest;
+        *tls.binding_out = binding;
+    }
+    tls.receipt = receipt;
+    Ok(())
+}
+
+/// The request pins the server's offer and the verified client's output slots.
+pub(super) unsafe fn deliver_accept(
+    tls: &mut hirsel_rt_host::tls_server::TlsAcceptRequest,
+    op: u8,
+    bytes: &[u8],
+) -> Result<(), Fault> {
+    let (receipt, payload) = receipt_payload(op, bytes, tls.profile, tls.authentication())?;
+    let (chosen, client) =
+        hirsel_tape_format::tls_accept_payload(payload).map_err(|_| Fault::Corrupt)?;
+    unsafe {
+        let protocol = match chosen {
+            None => u64::MAX,
+            Some(i) if u64::from(i) < tls.protocol_count() => u64::from(i),
+            Some(_) => return Err(Fault::Corrupt),
+        };
+        match client {
+            Some((name, peer)) if tls.verifies() => {
+                let printed = hirsel_core_net::tls::verification_name(name).map(|name| name.text());
+                if printed.as_deref().map(str::as_bytes) != Some(name) || !tls.client_covers(name) {
+                    return Err(Fault::Corrupt);
+                }
+                tls.deliver_client(name, peer);
+            }
+            None if !tls.verifies() => {}
+            _ => return Err(Fault::Corrupt),
+        }
+        *tls.protocol_out = protocol;
+    }
+    tls.receipt = receipt;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +198,7 @@ mod tests {
         let mut key = Granted::read(grant, 0).unwrap().secret;
         key.origin = Origin::root(Made::Granted(3));
         let mut state = HandshakeState {
+            profile: hirsel_rt_host::tls::TlsProfile::PublicWeb1,
             pin: TlsTrust::System,
             name: None,
             roots: None,
@@ -133,6 +214,8 @@ mod tests {
             pending_write: false,
         };
         let mut tls = TlsRequest {
+            profile: 0,
+            receipt: Default::default(),
             network: hirsel_rt_host::net::NetworkRequest {
                 send_tail: std::ptr::null(),
                 address: hirsel_rt_host::net::Address {
@@ -168,7 +251,7 @@ mod tests {
             binding_out: std::ptr::null_mut(),
             state: (&raw mut state).cast(),
         };
-        let request = Request {
+        let mut request = Request {
             operation: TLS_CONNECT,
             mode: 0,
             handle: 0,
@@ -199,6 +282,17 @@ mod tests {
         expected.push(POLICY.len() as u8);
         expected.extend_from_slice(POLICY.as_bytes());
         assert_eq!(frame, expected);
+        request.operation = TLS_CONNECT_PROFILED;
+        for code in [0x0101_u16, 0x0102, 0x0201] {
+            tls.profile = code;
+            request.path = (&raw mut tls).cast();
+            let mut profiled = Vec::new();
+            unsafe { args(&request, &mut profiled) };
+            assert_eq!(
+                profiled,
+                [code.to_le_bytes().as_slice(), &expected].concat()
+            );
+        }
         // The document repeats the leaf's public key, so only its runs the
         // chain does not hold are secret.
         let holds = |bytes: &[u8], run: &[u8]| bytes.windows(run.len()).any(|w| w == run);
@@ -220,11 +314,30 @@ mod tests {
     /// `scram_channel_binding`'s SHA-512 row.
     #[test]
     fn widest_binding_round_trips_record_and_replay() {
-        use hirsel_core_net::scram::Binding;
+        binding_delivery(false);
+    }
+
+    #[test]
+    fn profiled_replay_requires_matching_fresh_evidence() {
+        binding_delivery(true);
+    }
+
+    fn binding_delivery(profiled: bool) {
+        use hirsel_core_net::{
+            scram::Binding,
+            tls::negotiation::{BRIDGE_HYBRID, Negotiation},
+        };
+        let operation = if profiled {
+            TLS_CONNECT_PROFILED
+        } else {
+            TLS_CONNECT
+        };
         let widest: Vec<u8> = (1..=64).collect();
         let delivered = Binding::from_bytes(&widest).unwrap();
         let connect =
             |binding: *mut Binding, protocol: *mut Buffer, peer: *mut [u8; 32]| TlsRequest {
+                profile: if profiled { BRIDGE_HYBRID } else { 0 },
+                receipt: Default::default(),
                 network: hirsel_rt_host::net::NetworkRequest {
                     send_tail: std::ptr::null(),
                     address: hirsel_rt_host::net::Address {
@@ -261,7 +374,7 @@ mod tests {
                 state: std::ptr::null_mut(),
             };
         let request = |tls: &mut TlsRequest| Request {
-            operation: TLS_CONNECT,
+            operation,
             mode: 0,
             handle: 0,
             path: (&raw mut *tls).cast(),
@@ -282,6 +395,14 @@ mod tests {
         let mut peer = [7; 32];
         let mut live_binding = delivered;
         let mut live = connect(&raw mut live_binding, &raw mut protocol, &raw mut peer);
+        live.receipt = Negotiation {
+            profile: BRIDGE_HYBRID,
+            version: 0x0304,
+            group: 0x11ec,
+            cipher: 0x1302,
+            authentication: 1,
+            flags: 0,
+        };
         let mut record =
             super::super::helper_replay::fresh([0; 16], format::Chooser::Fifo, Mode::Record);
         let inner = Inner {
@@ -305,7 +426,12 @@ mod tests {
         // docs/recording.md's TLS_CONNECT success payload: the protocol after
         // its length byte (none), the 32-byte peer digest, then the binding
         // after its length byte.
-        let mut payload = vec![0];
+        let mut payload = if profiled {
+            vec![1, 1, 4, 3, 0xec, 0x11, 2, 0x13, 1, 0]
+        } else {
+            Vec::new()
+        };
+        payload.push(0);
         payload.extend([7; 32]);
         payload.push(64);
         payload.extend(1..=64u8);
@@ -315,12 +441,41 @@ mod tests {
         let mut replay = connect(&raw mut replayed, &raw mut protocol, &raw mut peer_out);
         let mut fresh =
             super::super::helper_replay::fresh([0; 16], format::Chooser::Fifo, Mode::Replay);
+        if profiled {
+            let legacy = &payload[Negotiation::SIZE..];
+            let mut wrong_profile = payload.clone();
+            wrong_profile[0] = 2;
+            let mut wrong_revision = payload.clone();
+            wrong_revision[1] = 2;
+            let mut classical = payload.clone();
+            classical[4..6].copy_from_slice(&0x001d_u16.to_le_bytes());
+            for bytes in [legacy, &wrong_profile, &wrong_revision, &classical, &[]] {
+                let mut bad = out.clone();
+                bad.payload = bytes.to_vec();
+                let result = unsafe {
+                    super::super::replay_delivery::replay_out(
+                        &mut fresh,
+                        0,
+                        operation,
+                        0,
+                        &mut request(&mut replay),
+                        bad,
+                        None,
+                    )
+                };
+                assert!(matches!(result, Err(Fault::Corrupt)));
+                assert_eq!(replay.receipt, Negotiation::default());
+                assert!(fresh.objects.is_empty());
+                assert_eq!(peer_out, [0; 32]);
+                assert!(replayed.bytes().is_empty());
+            }
+        }
         // SAFETY: as above.
         unsafe {
             super::super::replay_delivery::replay_out(
                 &mut fresh,
                 0,
-                TLS_CONNECT,
+                operation,
                 0,
                 &mut request(&mut replay),
                 out,
@@ -330,5 +485,8 @@ mod tests {
         .unwrap();
         assert_eq!(replayed.bytes(), widest.as_slice());
         assert_eq!(peer_out, [7; 32]);
+        if profiled {
+            assert_eq!(replay.receipt, live.receipt);
+        }
     }
 }

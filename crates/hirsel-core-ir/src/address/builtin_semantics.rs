@@ -549,7 +549,16 @@ const BUILTIN_SEMANTICS: &[(&str, Definitions)] = &[
         ],
     ),
     ("text", &[("as_string", 1), ("copy_in", 2), ("len", 1)]),
-    ("tls", &[("connect", 1), ("send_secret", 1)]),
+    (
+        "tls",
+        &[
+            ("accept_raw", 1),
+            ("accept_verified_raw", 1),
+            ("connect_presenting_raw", 1),
+            ("connect_raw", 1),
+            ("send_secret", 1),
+        ],
+    ),
     ("unique", &[("new", 1)]),
     (
         "writer",

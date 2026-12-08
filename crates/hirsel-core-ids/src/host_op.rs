@@ -223,6 +223,8 @@ host_ops! {
     NET_PERMITS_CONNECT = 218,
     /// A `clock.idle` wait that quiescence wakes only while a deadline is waited on.
     CLOCK_IDLE_ARMED = 219,
+    TLS_CONNECT_PROFILED = 220,
+    TLS_ACCEPT_PROFILED = 221,
 }
 
 // OpenMode's appended case numbers. Existing cases and tape records keep
@@ -263,8 +265,10 @@ pub fn net_operation(op: u8) -> bool {
             | RECV_READY
             | SEND_PAIR
             | TLS_CONNECT
+            | TLS_CONNECT_PROFILED
             | TLS_HELLO
             | TLS_ACCEPT
+            | TLS_ACCEPT_PROFILED
             | SEND_SECRET
             | SCRAM
             | RESOLVE

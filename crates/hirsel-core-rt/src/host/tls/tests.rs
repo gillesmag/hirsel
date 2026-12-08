@@ -3,6 +3,7 @@ mod binding;
 mod clock;
 #[cfg(target_vendor = "apple")]
 mod platform;
+mod profiled;
 mod scrub;
 mod server;
 mod settings;
@@ -194,7 +195,7 @@ unsafe fn upgrade(
         capacity: 0,
     };
     unsafe {
-        hirsel_core_tls_connect(
+        hirsel_core_tls_connect_v1(
             context,
             net,
             key,
@@ -205,6 +206,8 @@ unsafe fn upgrade(
             until,
             clock,
             at,
+            0,
+            &mut 0,
             2,
         )
     }
@@ -256,12 +259,7 @@ fn serve<T: Send + 'static>(
     (port, peer)
 }
 
-fn server_handshake(server: &mut StreamOwned<ServerConnection, TcpStream>) -> std::io::Result<()> {
-    while server.conn.is_handshaking() {
-        server.conn.complete_io(&mut server.sock)?;
-    }
-    Ok(())
-}
+use profiled::server_handshake;
 
 use crate::net_tests::{accept_from_port, fds};
 

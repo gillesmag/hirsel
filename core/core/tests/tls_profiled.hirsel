@@ -1,0 +1,93 @@
+fn profiled_client(take n: Net) -> bool waits {
+    for attempt in 0u64 .. 4 {
+        let socket = result.unwrap(host.connect(n, Addr(ip: V4(127, 0, 0, 1), port: 443), Never))
+        let alpn: List[String] = list.new()
+        match tls.connect_profiled(
+            n,
+            take socket,
+            "alpha.test",
+            System,
+            alpn,
+            BridgeHybrid1,
+            Never,
+        ) {
+            Ok(take stream) => {
+                let (take reader, take writer, receipt) = take stream
+                let _ = take reader
+                let _ = take writer
+                if attempt != 0
+                    || receipt.version != 0x0304
+                    || receipt.group != Some(0x11ecu16)
+                    || receipt.cipher != 0x1302
+                    || receipt.protocol != None
+                    || receipt.resumed
+                    || receipt.early_data
+                    || receipt.profile != BridgeHybrid1
+                    || receipt.authentication != SystemPkix
+                    || receipt.peer != Some((1, 2, 3, 4)) {
+                    return false
+                }
+            },
+            Error(Tls(UnsupportedProfile)) => {
+                if attempt == 0 {
+                    return false
+                }
+            },
+            Error(_) => return false,
+        }
+    }
+    true
+}
+
+fn profiled_served(tasks: Tasks) -> bool waits {
+    let (n, port) = provide.net(bytes 1024)
+    let mut server = take port
+    let child = task.spawn(tasks, bytes 65536, n, profiled_client)
+    for attempt in 0u64 .. 4 {
+        let dial = option.unwrap(provide.next(mut server))
+        let addr = Addr(ip: V4(127, 0, 0, 1), port: 443)
+        assert(result
+            .is_ok(provide.reply(
+            mut server,
+            take dial,
+            provide.net_reply(Socket(attempt + 1, addr)),
+        )))
+        let mut call = option.unwrap(provide.next(mut server))
+        assert(provide.tls_profile(call) == Some(BridgeHybrid1))
+        let receipt: Bytes = if attempt == 0 {
+            b"\x01\x01\x04\x03\xec\x11\x02\x13\x01\x00"
+        } else if attempt == 1 {
+            b""
+        } else if attempt == 2 {
+            b"\x01\x01\x04\x03\x1d\x00\x02\x13\x01\x00"
+        } else {
+            b"\x02\x01\x04\x03\x02\x02\x02\x13\x01\x00"
+        }
+        assert(provide.fill(mut server, mut call, receipt) == list.len(receipt))
+        let secured: NetReply = Secured(Handshake(protocol: None, peer: (1, 2, 3, 4)))
+        assert(result.is_ok(provide.reply(mut server, take call, provide.net_reply(secured))))
+        let count = if attempt == 0 {
+            2u64
+        } else {
+            1u64
+        }
+        for i in 0u64 .. count {
+            let release = option.unwrap(provide.next(mut server))
+            match provide.net_op(release) {
+                Released(id, part) => {
+                    assert(id == attempt + 1)
+                    assert(
+                        match part {
+                            Whole => count == 1,
+                            Read => count == 2 && i == 0,
+                            Write => count == 2 && i == 1,
+                        },
+                    )
+                },
+                _ => return false,
+            }
+            assert(result.is_ok(provide.reply(mut server, take release, provide.net_reply(Done))))
+        }
+    }
+    result.unwrap(task.join(take child))
+}

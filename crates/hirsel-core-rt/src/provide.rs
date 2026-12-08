@@ -421,7 +421,9 @@ fn call_room(vocab: Vocab, words: &[u64; 11]) -> u64 {
         (Vocab::Exec, exec::RECV) => words[2].min(words[3]),
         (Vocab::Net, NET_RECV | NET_RESOLVE | NET_HELLO | SERVED_DATAGRAM_RECV) => words[2],
         (Vocab::Net, udp::RECV | udp::TRY_RECV) => words[2],
-        (Vocab::Net, NET_VERIFY) => words[5],
+        (Vocab::Net, 6 | NET_PRESENT | NET_SERVE | NET_VERIFY) => {
+            hirsel_core_net::tls::negotiation::served_room(words)
+        }
         _ => 0,
     }
 }

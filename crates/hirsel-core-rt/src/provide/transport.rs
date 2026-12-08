@@ -313,6 +313,22 @@ unsafe fn reply_live(
     } else {
         None
     };
+    let call = &p.calls[&id];
+    let profiled = p.vocab == Vocab::Net
+        && hirsel_core_net::tls::negotiation::served_profile(&call.words) != 0;
+    let receipt = if profiled && matches!(tag, R_SECURED | R_ACCEPTED) {
+        let Some((receipt, _)) =
+            hirsel_core_net::tls::negotiation::served_receipt(&call.words, &call.staged)
+        else {
+            let token = p.settle(id, hirsel_rt_host::net::tls_failure(11, 0));
+            drop(p);
+            ready_all(token);
+            return Outcome::default();
+        };
+        Some(receipt)
+    } else {
+        None
+    };
     let Some(outcome) = answer(&p, &p.calls[&id], unix.map(|(reply, _)| reply), tag, w) else {
         let token = p.close_call(id);
         drop(p);
@@ -417,15 +433,24 @@ unsafe fn reply_live(
         // SAFETY: the call is unsettled, so its caller's request is pinned.
         unsafe {
             let c = &p.calls[&id];
-            let accept = &*(*c.request)
+            let accept = &mut *(*c.request)
                 .path
+                .cast_mut()
                 .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>();
+            if let Some(receipt) = receipt {
+                accept.receipt = receipt;
+            }
             *accept.protocol_out = if w[0] == 1 { w[1] } else { u64::MAX };
             let mut peer = [0; 32];
             for (i, word) in w[2..6].iter().enumerate() {
                 peer[i * 8..i * 8 + 8].copy_from_slice(&word.to_be_bytes());
             }
-            accept.deliver_client(&c.staged, &peer);
+            let name = if profiled {
+                &c.staged[hirsel_core_net::tls::negotiation::Negotiation::SIZE..]
+            } else {
+                &c.staged
+            };
+            accept.deliver_client(name, &peer);
             let key = (*c.request).handle;
             if let Some(&h) = p.keys.get(&(key & !3)) {
                 p.handles
@@ -439,7 +464,13 @@ unsafe fn reply_live(
         // SAFETY: the call is unsettled, so its caller's request is pinned.
         unsafe {
             let c = &p.calls[&id];
-            let tls = &*(*c.request).path.cast::<hirsel_rt_host::tls::TlsRequest>();
+            let tls = &mut *(*c.request)
+                .path
+                .cast_mut()
+                .cast::<hirsel_rt_host::tls::TlsRequest>();
+            if let Some(receipt) = receipt {
+                tls.receipt = receipt;
+            }
             let protocol = &mut *tls.protocol_out;
             protocol.len = 0;
             if w[0] == 1 {
@@ -469,9 +500,13 @@ unsafe fn reply_live(
         // SAFETY: the call is unsettled, so its caller's request is pinned.
         unsafe {
             let c = &p.calls[&id];
-            let accept = &*(*c.request)
+            let accept = &mut *(*c.request)
                 .path
+                .cast_mut()
                 .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>();
+            if let Some(receipt) = receipt {
+                accept.receipt = receipt;
+            }
             *accept.protocol_out = if w[0] == 1 { w[1] } else { u64::MAX };
             let key = (*c.request).handle;
             if let Some(&h) = p.keys.get(&(key & !3)) {
@@ -482,7 +517,8 @@ unsafe fn reply_live(
         }
     }
     let c = &p.calls[&id];
-    if !c.staged.is_empty()
+    if !profiled
+        && !c.staged.is_empty()
         && !((p.vocab == Vocab::Exec
             || (p.vocab, c.words[0]) == (Vocab::Net, SERVED_DATAGRAM_RECV)
             || (p.vocab, c.words[0]) == (Vocab::Dir, DirOp::Mkstemp.word()))

@@ -220,6 +220,16 @@ pub(super) unsafe fn replay_out(
         if out.value != live.objects.len() as u64 + 1 {
             return Err(Fault::Corrupt);
         }
+        // A TLS receipt binds this new stream to its request before the ordinal is granted.
+        match op {
+            TLS_CONNECT | TLS_CONNECT_PROFILED => unsafe {
+                tls::deliver_connect(&mut *r.path.cast_mut().cast(), op, &out.payload)?
+            },
+            TLS_ACCEPT | TLS_ACCEPT_PROFILED => unsafe {
+                tls::deliver_accept(&mut *r.path.cast_mut().cast(), op, &out.payload)?
+            },
+            _ => {}
+        }
         live.objects.push(Object {
             inner: None,
             open_resource: false,
@@ -328,27 +338,6 @@ pub(super) unsafe fn replay_out(
         } else if !out.payload.is_empty() {
             return Err(Fault::Corrupt);
         }
-    } else if op == TLS_CONNECT {
-        if ok {
-            let (protocol, digest, binding) = tls_connect_payload(&out.payload)?;
-            // SAFETY: TLS_CONNECT pins the offer and its output buffers.
-            unsafe {
-                let tls = &*r.path.cast::<hirsel_rt_host::tls::TlsRequest>();
-                let buffer = &mut *tls.protocol_out;
-                if protocol.len() > buffer.capacity
-                    || (!protocol.is_empty() && !tls.offers(protocol))
-                {
-                    return Err(Fault::Corrupt);
-                }
-                if !protocol.is_empty() {
-                    ptr::copy_nonoverlapping(protocol.as_ptr(), buffer.data, protocol.len());
-                }
-                buffer.len = protocol.len();
-                *tls.peer_out = *digest;
-                *tls.binding_out =
-                    hirsel_core_net::scram::Binding::from_bytes(binding).ok_or(Fault::Corrupt)?;
-            }
-        }
     } else if op == TLS_HELLO {
         if ok {
             let (name, offers) =
@@ -365,36 +354,6 @@ pub(super) unsafe fn replay_out(
                 buffer.len = name.len();
                 let state = &mut *hello.state.cast::<hirsel_rt_host::tls_server::HelloState>();
                 state.offers = offers.to_vec();
-            }
-        }
-    } else if op == TLS_ACCEPT {
-        if ok {
-            let (chosen, client) =
-                hirsel_tape_format::tls_accept_payload(&out.payload).map_err(|_| Fault::Corrupt)?;
-            // SAFETY: TLS_ACCEPT pins its list and protocol slot through delivery.
-            unsafe {
-                let tls = &*r
-                    .path
-                    .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>();
-                let count = tls.protocol_count();
-                *tls.protocol_out = match chosen {
-                    None => u64::MAX,
-                    Some(index) if u64::from(index) < count => u64::from(index),
-                    Some(_) => return Err(Fault::Corrupt),
-                };
-                // Replay binds the recorded client name without a handshake.
-                match client {
-                    Some((name, peer)) if tls.verifies() => {
-                        let printed = hirsel_core_net::tls::verification_name(name)
-                            .map(|parsed| parsed.text());
-                        if printed.as_deref().map(str::as_bytes) != Some(name) {
-                            return Err(Fault::Corrupt);
-                        }
-                        tls.deliver_client(name, peer);
-                    }
-                    None if !tls.verifies() => {}
-                    _ => return Err(Fault::Corrupt),
-                }
             }
         }
     } else if op == RESOLVE {
@@ -577,7 +536,12 @@ pub(super) unsafe fn replay_out(
         } else if out.value > 1 || !out.payload.is_empty() {
             return Err(Fault::Corrupt);
         }
-    } else if carries_payload(op) {
+    } else if carries_payload(op)
+        && !matches!(
+            op,
+            TLS_CONNECT | TLS_ACCEPT | TLS_CONNECT_PROFILED | TLS_ACCEPT_PROFILED
+        )
+    {
         if op == RANDOM
             && ok
             && out.payload.len() as u64 != space.ok_or(Fault::Corrupt)?.recorded[0]

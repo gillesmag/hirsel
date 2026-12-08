@@ -97,9 +97,23 @@ pub struct TlsAcceptRequest {
     /// The SHA-256 of the client's leaf; unwritten for `accept`.
     pub peer_out: *mut [u8; 32],
     pub state: *mut std::ffi::c_void,
+    pub profile: u16,
+    pub receipt: tls::negotiation::Negotiation,
 }
 
+const _: () = assert!(std::mem::offset_of!(TlsAcceptRequest, profile) == 264);
+const _: () = assert!(std::mem::offset_of!(TlsAcceptRequest, receipt) == 266);
+
 impl TlsAcceptRequest {
+    pub fn authentication(&self) -> tls::negotiation::Authentication {
+        use tls::negotiation::Authentication;
+        if self.verifies() {
+            Authentication::PrivatePkix
+        } else {
+            Authentication::NoClientCertificate
+        }
+    }
+
     /// Whether this is `accept_verified`'s request.
     pub fn verifies(&self) -> bool {
         self.roots.len != 0
@@ -150,6 +164,7 @@ impl TlsAcceptRequest {
 }
 
 pub struct AcceptState {
+    pub profile: hirsel_tls::TlsProfile,
     /// The Hello's ClientHello records, replayed into the connection.
     pub client_hello: Option<Box<[u8]>>,
     /// The key's designation: its bytes (none on replay), origin and policy.
@@ -465,6 +480,8 @@ pub unsafe extern "C" fn hirsel_core_host_tls_accept(
                 name_out,
                 peer_out,
             },
+            0,
+            &mut 0,
         )
     }
 }
@@ -549,6 +566,8 @@ unsafe fn accept(
     bad_alpn: bool,
     tickets: Option<&Buffer>,
     client: Client,
+    requested: u16,
+    receipt_word: &mut u64,
 ) -> Outcome {
     unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(context);
@@ -613,7 +632,15 @@ unsafe fn accept(
         let tape = (*files)
             .net_tape
             .filter(|_| !hirsel_rt_kernel::cell::owns(&provider));
+        let profile = if requested == 0 {
+            hirsel_tls::TlsProfile::PublicWeb1
+        } else if let Some(profile) = hirsel_tls::TlsProfile::from_wire(requested) {
+            profile
+        } else {
+            return refuse(context, key, tls_failure(11, 0));
+        };
         let mut state = AcceptState {
+            profile,
             client_hello: record.and_then(|record| record.client_hello),
             key: key_secret,
             tickets: ticket_keys,
@@ -632,6 +659,8 @@ unsafe fn accept(
         };
         *protocol_out = u64::MAX;
         let mut request_body = TlsAcceptRequest {
+            profile: requested,
+            receipt: Default::default(),
             network: request_network(context, files, until_kind as u8, clock, deadline_ns),
             chain,
             key: secret,
@@ -648,7 +677,11 @@ unsafe fn accept(
         #[cfg(not(feature = "record"))]
         let handle = key;
         let mut request = Request {
-            operation: TLS_ACCEPT,
+            operation: if requested == 0 {
+                TLS_ACCEPT
+            } else {
+                TLS_ACCEPT_PROFILED
+            },
             mode: 0,
             handle,
             path: (&raw mut request_body).cast(),
@@ -656,10 +689,19 @@ unsafe fn accept(
             buffer: net::empty_buffer(),
             site,
         };
-        #[cfg_attr(not(feature = "record"), allow(unused_mut))]
         let mut outcome = hirsel_core_host(context, &provider, &mut request);
         drop(state.handshake.take());
         drop(state.key.bytes.take());
+        if requested != 0 && outcome.status == 0 && outcome.error == IoError::OK {
+            if request_body
+                .receipt
+                .permits(requested, request_body.authentication())
+            {
+                *receipt_word = request_body.receipt.word();
+            } else {
+                outcome = tls_failure(11, 0);
+            }
+        }
         if outcome.status == 0 && outcome.error == IoError::OK {
             #[cfg(feature = "record")]
             if let Some(tape) = tape {
@@ -702,7 +744,7 @@ unsafe fn accept(
 /// The Hello is consumed on every return.
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_tls_accept(
+pub unsafe extern "C" fn hirsel_core_tls_accept_v1(
     context: *mut Context,
     hello: u64,
     chain: *const Buffer,
@@ -711,6 +753,8 @@ pub unsafe extern "C" fn hirsel_core_tls_accept(
     until_kind: u8,
     clock: u64,
     deadline_ns: u64,
+    requested: u16,
+    receipt_word: *mut u64,
     site: u64,
 ) -> Outcome {
     unsafe {
@@ -723,6 +767,8 @@ pub unsafe extern "C" fn hirsel_core_tls_accept(
             [until_kind as u64, clock, deadline_ns, site],
             None,
             None,
+            requested,
+            &mut *receipt_word,
         )
         .outcome
     }
@@ -754,6 +800,8 @@ pub unsafe extern "C" fn hirsel_core_tls_accept_with_tickets(
             [until_kind as u64, clock, deadline_ns, site],
             Some(&*keys),
             None,
+            0,
+            &mut 0,
         )
         .outcome
     }
@@ -763,10 +811,10 @@ pub unsafe extern "C" fn hirsel_core_tls_accept_with_tickets(
 /// `Net` first and the PEM roots after the key. The result is
 /// `tls.connect`'s: `written` as `accept`'s, and the client leaf's digest.
 /// # Safety
-/// As `hirsel_core_tls_accept`; `roots` is an initialized `Bytes` carrier.
+/// As `hirsel_core_tls_accept_v1`; `roots` is an initialized `Bytes` carrier.
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_tls_accept_verified(
+pub unsafe extern "C" fn hirsel_core_tls_accept_verified_v1(
     context: *mut Context,
     n: u64,
     hello: u64,
@@ -777,6 +825,8 @@ pub unsafe extern "C" fn hirsel_core_tls_accept_verified(
     until_kind: u8,
     clock: u64,
     deadline_ns: u64,
+    requested: u16,
+    receipt_word: *mut u64,
     site: u64,
 ) -> crate::tls::ConnectOutcome {
     unsafe {
@@ -789,6 +839,8 @@ pub unsafe extern "C" fn hirsel_core_tls_accept_verified(
             [until_kind as u64, clock, deadline_ns, site],
             None,
             Some((n, &*roots)),
+            requested,
+            &mut *receipt_word,
         )
     }
 }
@@ -820,6 +872,8 @@ unsafe fn accept_form(
     until: [u64; 4],
     tickets: Option<&Buffer>,
     verified: Option<(u64, &Buffer)>,
+    requested: u16,
+    receipt_word: &mut u64,
 ) -> crate::tls::ConnectOutcome {
     unsafe {
         let packed = pack_chain(&*chain);
@@ -865,6 +919,8 @@ unsafe fn accept_form(
                 name_out: &mut name_out,
                 peer_out: &mut digest,
             },
+            requested,
+            receipt_word,
         );
         let mut peer = [0; 4];
         if outcome.status == 0 && outcome.error == IoError::OK {

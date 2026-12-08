@@ -1,5 +1,7 @@
 //! TLS-1 input validation shared by both provider call forms.
 
+pub mod negotiation;
+
 use crate::{Name, TlsTrust};
 use rustls::{
     RootCertStore,

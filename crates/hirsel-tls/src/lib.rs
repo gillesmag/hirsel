@@ -59,11 +59,45 @@ pub fn public_provider() -> Arc<CryptoProvider> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u16)]
 pub enum TlsProfile {
-    PublicWeb1,
+    PublicWeb1 = 0x0100,
     // These are KEX profiles with the route's existing trust anchors.
-    BridgeHybrid1,
-    BridgeMlKem1024,
+    BridgeHybrid1 = 0x0101,
+    BridgeMlKem1024 = 0x0102,
+}
+
+impl TlsProfile {
+    /// The high byte is the policy revision, the low byte the profile ID.
+    pub fn from_wire(code: u16) -> Option<Self> {
+        match code {
+            0x0100 => Some(Self::PublicWeb1),
+            0x0101 => Some(Self::BridgeHybrid1),
+            0x0102 => Some(Self::BridgeMlKem1024),
+            _ => None,
+        }
+    }
+
+    pub fn owned(self) -> Option<OwnedKex> {
+        match self {
+            Self::PublicWeb1 => None,
+            Self::BridgeHybrid1 => Some(OwnedKex::Hybrid),
+            Self::BridgeMlKem1024 => Some(OwnedKex::Level5),
+        }
+    }
+
+    pub fn provider(self) -> Arc<CryptoProvider> {
+        self.owned()
+            .map_or_else(public_provider, OwnedKex::provider)
+    }
+
+    pub fn versions(self) -> &'static [&'static rustls::SupportedProtocolVersion] {
+        static TLS13: [&rustls::SupportedProtocolVersion; 1] = [&rustls::version::TLS13];
+        match self {
+            Self::PublicWeb1 => rustls::DEFAULT_VERSIONS,
+            Self::BridgeHybrid1 | Self::BridgeMlKem1024 => &TLS13,
+        }
+    }
 }
 
 impl From<OwnedKex> for TlsProfile {
@@ -176,12 +210,7 @@ impl PeerEvidence {
             Some(HandshakeKind::Resumed) => true,
             _ => return Err(io::Error::other("missing TLS handshake kind")),
         };
-        let required = match profile {
-            TlsProfile::PublicWeb1 => None,
-            TlsProfile::BridgeHybrid1 => Some(OwnedKex::Hybrid),
-            TlsProfile::BridgeMlKem1024 => Some(OwnedKex::Level5),
-        };
-        if let Some(kex) = required
+        if let Some(kex) = profile.owned()
             && (version != ProtocolVersion::TLSv1_3
                 || group != Some(kex.named_group())
                 || cipher != CipherSuite::TLS13_AES_256_GCM_SHA384

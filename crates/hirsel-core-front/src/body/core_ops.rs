@@ -1549,25 +1549,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let field = self.runtime_field(at, &[Step::Field(i as u32)], child, n)?;
         Some((child, field))
     }
-    fn net_case_field(
-        &mut self,
-        ty: TyId,
-        at: AddressId,
-        case: u32,
-        field: u32,
-        n: NodeId,
-    ) -> Option<(TyId, AddressId)> {
-        let TyKind::Adt(d, _) = self.t.kind(ty) else {
-            return None;
-        };
-        let DeclBody::Variant(cases) = &self.p.decls[d.index()].body else {
-            return None;
-        };
-        let child = cases[case as usize].fields[field as usize].ty;
-        let address = self.runtime_field(at, &[Step::CaseField { case, field }], child, n)?;
-        Some((child, address))
-    }
-
     fn net_read_case(
         &mut self,
         ty: TyId,
@@ -2328,6 +2309,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 HostOp::NetJoin => operands.push(self.runtime_key(vals[1]?, n)),
                 _ => unreachable!(),
             }
+        }
+        if op.handshake_outcome() || op == HostOp::TlsAccept {
+            operands.extend([vals[vals.len() - 2]?, vals[vals.len() - 1]?]);
         }
         let values = if op == HostOp::NetNarrow {
             self.runtime_narrow(key, self.p.fns[f].params[1].ty, vals[1]?, n)?

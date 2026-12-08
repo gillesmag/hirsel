@@ -111,10 +111,11 @@ impl TimeProvider for ProviderClock {
 }
 
 pub(super) fn configure(
+    profile: hirsel_tls::TlsProfile,
     alpn: Vec<Vec<u8>>,
     presenting: Option<Arc<super::Presenting>>,
 ) -> Result<(Arc<ClientConfig>, Arc<Deferred>), Outcome> {
-    let crypto = hirsel_tls::public_provider();
+    let crypto = profile.provider();
     #[cfg(all(feature = "unit-check", target_vendor = "apple"))]
     let test = test_trust();
     let clock = Arc::new(ProviderClock {
@@ -131,7 +132,7 @@ pub(super) fn configure(
     // encrypted (TLS-1).
     let versions: &[&rustls::SupportedProtocolVersion] = match presenting {
         Some(_) => &[&rustls::version::TLS13],
-        None => rustls::DEFAULT_VERSIONS,
+        None => profile.versions(),
     };
     let builder = ClientConfig::builder_with_details(crypto, clock)
         .with_protocol_versions(versions)

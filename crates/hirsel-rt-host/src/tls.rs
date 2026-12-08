@@ -7,7 +7,27 @@ use crate::{
 };
 use hirsel_core_net::{GrantRule, Name, TlsTrust, tls};
 use hirsel_rt_kernel::{Context, process::View, provider::*};
+pub use hirsel_tls::TlsProfile;
 use std::{ptr, sync::Arc};
+use tls::negotiation::{Authentication, Negotiation};
+
+pub(crate) fn negotiation(evidence: &hirsel_tls::PeerEvidence) -> Option<Negotiation> {
+    use hirsel_tls::PeerAuth;
+    let authentication = match evidence.auth {
+        PeerAuth::PublicPkix => Authentication::SystemPkix,
+        PeerAuth::PrivatePkix => Authentication::PrivatePkix,
+        PeerAuth::NoClientCertificate => Authentication::NoClientCertificate,
+        PeerAuth::PinnedEd25519(_) | PeerAuth::PresentedEd25519(_) => return None,
+    };
+    Some(Negotiation {
+        profile: evidence.profile as u16,
+        version: evidence.version.into(),
+        cipher: evidence.cipher.into(),
+        group: evidence.group.map_or(0, u16::from),
+        authentication: authentication as u8,
+        flags: u8::from(evidence.resumed) | u8::from(evidence.early_data) << 1,
+    })
+}
 
 #[repr(C)]
 pub struct TlsRequest {
@@ -26,6 +46,8 @@ pub struct TlsRequest {
     pub peer_out: *mut [u8; 32],
     pub binding_out: *mut hirsel_core_net::scram::Binding,
     pub state: *mut std::ffi::c_void,
+    pub profile: u16,
+    pub receipt: Negotiation,
 }
 
 // `HirselCoreTlsRequest` in hirsel_core_rt_host.h asserts the same layout.
@@ -35,6 +57,7 @@ const _: () = assert!(std::mem::offset_of!(TlsRequest, peer_out) == 272);
 const _: () = assert!(std::mem::offset_of!(TlsRequest, binding_out) == 280);
 
 pub struct HandshakeState {
+    pub profile: TlsProfile,
     pub pin: TlsTrust,
     pub name: Option<Name>,
     pub roots: Option<Arc<rustls::RootCertStore>>,
@@ -70,7 +93,18 @@ pub unsafe fn view_bytes(view: &View) -> &[u8] {
     }
 }
 
+const _: () = assert!(std::mem::offset_of!(TlsRequest, profile) == 296);
+const _: () = assert!(std::mem::offset_of!(TlsRequest, receipt) == 298);
+
 impl TlsRequest {
+    pub fn authentication(&self) -> Authentication {
+        if self.trust == 0 {
+            Authentication::SystemPkix
+        } else {
+            Authentication::PrivatePkix
+        }
+    }
+
     /// Whether this is `connect_presenting`'s request: its checked chain is
     /// never empty.
     pub fn presents(&self) -> bool {
@@ -185,6 +219,8 @@ pub unsafe extern "C" fn hirsel_core_host_tls_connect(
             deadline_ns,
             site,
             false,
+            0,
+            &mut 0,
         )
     }
 }
@@ -206,6 +242,8 @@ unsafe fn connect(
     deadline_ns: u64,
     site: u64,
     bad_alpn: bool,
+    requested: u16,
+    receipt_word: &mut u64,
 ) -> Outcome {
     unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(context);
@@ -221,6 +259,14 @@ unsafe fn connect(
                 net::hirsel_core_socket_drop(context, key);
                 return error;
             }
+        };
+        state.profile = if requested == 0 {
+            TlsProfile::PublicWeb1
+        } else if let Some(profile) = TlsProfile::from_wire(requested) {
+            profile
+        } else {
+            net::hirsel_core_socket_drop(context, key);
+            return tls_failure(11, 0);
         };
         // A served socket's handshake is its port's, never a tape's carrier.
         let served = hirsel_rt_kernel::cell::owns(&provider);
@@ -299,13 +345,19 @@ unsafe fn connect(
             peer_out,
             binding_out: &raw mut binding_out,
             state: (&raw mut state).cast(),
+            profile: requested,
+            receipt: Negotiation::default(),
         };
         #[cfg(feature = "record")]
         let handle = tape.map_or(key, |tape| tape.handle(key));
         #[cfg(not(feature = "record"))]
         let handle = key;
         let mut request = Request {
-            operation: TLS_CONNECT,
+            operation: if requested == 0 {
+                TLS_CONNECT
+            } else {
+                TLS_CONNECT_PROFILED
+            },
             mode: 0,
             handle,
             path: (&raw mut tls).cast(),
@@ -313,9 +365,15 @@ unsafe fn connect(
             buffer: net::empty_buffer(),
             site,
         };
-        #[cfg_attr(not(feature = "record"), allow(unused_mut))]
         let mut outcome = hirsel_core_host(context, &provider, &mut request);
         drop(state.client.take());
+        if requested != 0 && outcome.status == 0 && outcome.error == IoError::OK {
+            if tls.receipt.permits(requested, tls.authentication()) {
+                *receipt_word = tls.receipt.word();
+            } else {
+                outcome = tls_failure(11, 0);
+            }
+        }
         if outcome.status == 0 && outcome.error == IoError::OK {
             #[cfg(feature = "record")]
             if let Some(tape) = tape {
@@ -440,6 +498,7 @@ unsafe fn prepare(
             address,
             provider,
             HandshakeState {
+                profile: TlsProfile::PublicWeb1,
                 pin,
                 name: Some(name),
                 roots: store,
@@ -465,11 +524,11 @@ pub struct ConnectOutcome {
 /// FORM operand bridge. The provider ABI sees only the packed offer, and the
 /// native result sees the selected index and four network-order digest words.
 /// # Safety
-/// The inputs are initialized FORM carriers pinned through delivery.
+/// The carriers stay pinned through delivery. System trust may pass null for roots.
 /// The Socket is consumed on every return.
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_tls_connect(
+pub unsafe extern "C" fn hirsel_core_tls_connect_v1(
     context: *mut Context,
     n: u64,
     key: u64,
@@ -480,6 +539,8 @@ pub unsafe extern "C" fn hirsel_core_tls_connect(
     until_kind: u8,
     clock: u64,
     deadline_ns: u64,
+    requested: u16,
+    receipt_word: *mut u64,
     site: u64,
 ) -> ConnectOutcome {
     unsafe {
@@ -489,10 +550,12 @@ pub unsafe extern "C" fn hirsel_core_tls_connect(
             key,
             &*name,
             trust,
-            &*roots,
+            roots,
             &*alpn,
             None,
             [until_kind as u64, clock, deadline_ns, site],
+            requested,
+            &mut *receipt_word,
         )
     }
 }
@@ -500,10 +563,10 @@ pub unsafe extern "C" fn hirsel_core_tls_connect(
 /// FORM operand bridge for `connect_presenting`: `connect`'s operands with
 /// the chain, a `List[Bytes]`, and the key's designation after the roots.
 /// # Safety
-/// As `hirsel_core_tls_connect`; `chain` is an initialized carrier.
+/// As `hirsel_core_tls_connect_v1`; `chain` is an initialized carrier.
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hirsel_core_tls_connect_presenting(
+pub unsafe extern "C" fn hirsel_core_tls_connect_presenting_v1(
     context: *mut Context,
     n: u64,
     key: u64,
@@ -516,6 +579,8 @@ pub unsafe extern "C" fn hirsel_core_tls_connect_presenting(
     until_kind: u8,
     clock: u64,
     deadline_ns: u64,
+    requested: u16,
+    receipt_word: *mut u64,
     site: u64,
 ) -> ConnectOutcome {
     unsafe {
@@ -525,10 +590,12 @@ pub unsafe extern "C" fn hirsel_core_tls_connect_presenting(
             key,
             &*name,
             trust,
-            &*roots,
+            roots,
             &*alpn,
             Some((&*chain, secret)),
             [until_kind as u64, clock, deadline_ns, site],
+            requested,
+            &mut *receipt_word,
         )
     }
 }
@@ -540,10 +607,12 @@ unsafe fn connect_form(
     key: u64,
     name: &Buffer,
     trust: u8,
-    roots: &Buffer,
+    roots: *const Buffer,
     alpn: &Buffer,
     present: Option<(&Buffer, u64)>,
     [until_kind, clock, deadline_ns, site]: [u64; 4],
+    requested: u16,
+    receipt_word: &mut u64,
 ) -> ConnectOutcome {
     unsafe {
         let name = View {
@@ -598,6 +667,8 @@ unsafe fn connect_form(
             deadline_ns,
             site,
             bad_alpn,
+            requested,
+            receipt_word,
         );
         let mut peer = [0; 4];
         if outcome.status == 0 && outcome.error == IoError::OK {

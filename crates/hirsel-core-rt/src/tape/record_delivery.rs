@@ -16,6 +16,28 @@ pub(super) unsafe fn record_out(
     mut o: Outcome,
 ) -> (Out, Outcome, Delivery) {
     let ordinal = ordinal_of(r.handle);
+    if o.status == 0 && o.error == IoError::OK {
+        // The tape records the refusal that the caller observes for a provider
+        // which reports success without the requested evidence.
+        let supported = unsafe {
+            match r.operation {
+                TLS_CONNECT_PROFILED => {
+                    let tls = &*r.path.cast::<hirsel_rt_host::tls::TlsRequest>();
+                    tls.receipt.permits(tls.profile, tls.authentication())
+                }
+                TLS_ACCEPT_PROFILED => {
+                    let tls = &*r
+                        .path
+                        .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>();
+                    tls.receipt.permits(tls.profile, tls.authentication())
+                }
+                _ => true,
+            }
+        };
+        if !supported {
+            o = hirsel_rt_host::net::tls_failure(11, 0);
+        }
+    }
     let ok = o.status == 0 && o.error == IoError::OK;
     if ok && matches!(r.operation, CRED_FETCH | STDIN_SECRET) {
         // The fetched key or prompted line is designated by this delivery's
@@ -192,10 +214,13 @@ pub(super) unsafe fn record_out(
         out.payload.extend_from_slice(&fetched.token);
         out.payload
             .extend_from_slice(&fetched.expires_ns.to_le_bytes());
-    } else if ok && r.operation == TLS_CONNECT {
+    } else if ok && matches!(r.operation, TLS_CONNECT | TLS_CONNECT_PROFILED) {
         // SAFETY: the handshake pins both outputs through delivery.
         unsafe {
             let tls = &*r.path.cast::<hirsel_rt_host::tls::TlsRequest>();
+            if r.operation == TLS_CONNECT_PROFILED {
+                out.payload.extend_from_slice(&tls.receipt.encode());
+            }
             let protocol = buffer_bytes(&*tls.protocol_out);
             let binding = tls.binding();
             let binding = binding.bytes();
@@ -215,14 +240,17 @@ pub(super) unsafe fn record_out(
             let state = &*hello.state.cast::<hirsel_rt_host::tls_server::HelloState>();
             out.payload.extend_from_slice(&state.offers);
         }
-    } else if ok && r.operation == TLS_ACCEPT {
+    } else if ok && matches!(r.operation, TLS_ACCEPT | TLS_ACCEPT_PROFILED) {
         // SAFETY: the handshake pins its protocol slot and, verified, its
         // name and peer outputs through delivery.
         unsafe {
             let tls = &*r
                 .path
                 .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>();
-            out.payload = vec![(*tls.protocol_out).wrapping_add(1) as u8];
+            if r.operation == TLS_ACCEPT_PROFILED {
+                out.payload.extend_from_slice(&tls.receipt.encode());
+            }
+            out.payload.push((*tls.protocol_out).wrapping_add(1) as u8);
             if tls.verifies() {
                 let name = buffer_bytes(&*tls.name_out);
                 out.payload.push(name.len() as u8);

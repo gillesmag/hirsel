@@ -97,7 +97,7 @@ impl Run {
     ) -> hirsel_rt_host::tls::ConnectOutcome {
         let chain = [input(leaf)];
         unsafe {
-            hirsel_rt_host::tls::hirsel_core_tls_connect_presenting(
+            hirsel_rt_host::tls::hirsel_core_tls_connect_presenting_v1(
                 &raw mut *self.context,
                 n,
                 key,
@@ -110,6 +110,8 @@ impl Run {
                 0,
                 0,
                 0,
+                0,
+                &mut 0,
                 30,
             )
         }

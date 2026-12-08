@@ -14,6 +14,7 @@ impl HostOp {
         let plain_list = RtTy::Ptr(RtPtr::CarrierOfPlain);
         let bytes_list = RtTy::Ptr(RtPtr::CarrierOfByteCarriers);
         let secret_list = RtTy::Ptr(RtPtr::CarrierOfSecrets);
+        let receipt = RtTy::Ptr(RtPtr::Place(PlaceTy::Value(Ty::Scalar(Scalar::U64))));
         let sender = RtTy::Ptr(RtPtr::Token(TokenKind::Handle(Handle::Sender)));
         let conn = RtTy::Ptr(RtPtr::ConnHandle);
         let v = RtParam::Value;
@@ -138,6 +139,8 @@ impl HostOp {
                     v(u8_),
                     v(u64_),
                     v(u64_),
+                    v(u16_),
+                    v(receipt),
                 ],
                 handshake,
             ),
@@ -156,6 +159,8 @@ impl HostOp {
                     v(u8_),
                     v(u64_),
                     v(u64_),
+                    v(u16_),
+                    v(receipt),
                 ],
                 handshake,
             ),
@@ -182,6 +187,8 @@ impl HostOp {
                     v(u8_),
                     v(u64_),
                     v(u64_),
+                    v(u16_),
+                    v(receipt),
                 ],
                 outcome,
             ),
@@ -199,6 +206,8 @@ impl HostOp {
                     v(u8_),
                     v(u64_),
                     v(u64_),
+                    v(u16_),
+                    v(receipt),
                 ],
                 handshake,
             ),

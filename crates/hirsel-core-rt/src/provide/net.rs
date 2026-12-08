@@ -130,11 +130,12 @@ impl Port {
                 };
                 w[..5].copy_from_slice(&[NET_SEND_SECRET, id, b.len as u64, secrets, marks]);
             }
-            TLS_CONNECT => {
+            TLS_CONNECT | TLS_CONNECT_PROFILED => {
                 // The Socket is whole: `tls.connect` takes it before any split.
                 let id = self.socket(request.handle, Kind::Socket)?;
                 // SAFETY: TLS_CONNECT pins its TlsRequest in `path`.
                 let tls = unsafe { &*request.path.cast::<hirsel_rt_host::tls::TlsRequest>() };
+                w[6] = u64::from(tls.profile);
                 w[..6].copy_from_slice(&[
                     if tls.presents() {
                         NET_PRESENT
@@ -154,7 +155,7 @@ impl Port {
                 let id = self.socket(request.handle, Kind::Socket)?;
                 w[..3].copy_from_slice(&[NET_HELLO, id, hirsel_core_net::tls::HELLO_ROOM]);
             }
-            TLS_ACCEPT => {
+            TLS_ACCEPT | TLS_ACCEPT_PROFILED => {
                 // SAFETY: TLS_ACCEPT pins its TlsAcceptRequest in `path`.
                 let accept = unsafe {
                     &*request
@@ -162,6 +163,7 @@ impl Port {
                         .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>()
                 };
                 let id = self.socket(request.handle, Kind::Socket)?;
+                w[6] = u64::from(accept.profile);
                 if accept.verifies() {
                     // The server stages the verified client's name.
                     w[..6].copy_from_slice(&[

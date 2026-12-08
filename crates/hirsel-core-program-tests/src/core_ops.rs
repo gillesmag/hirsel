@@ -696,3 +696,11 @@ fn retired() -> bool {
         eval::Outcome::Failed(vec!["Bounds".into()])
     );
 }
+
+#[test]
+fn profiled_served_tls_executes_checked_source_in_the_evaluator() {
+    let source = include_str!("../../../core/core/tests/tls_profiled.hirsel");
+    let (module, functions) = crate::SourceProgram::lower(source, None);
+    let report = eval::run(&module, functions["profiled_served"], &[1], 1 << 20);
+    assert_eq!(report.outcome, eval::Outcome::Returned(vec![1]));
+}

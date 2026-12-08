@@ -542,11 +542,14 @@ fn leaf_spki(leaf: &[u8]) -> Option<&[u8]> {
 /// records once the handshake is done. A client certificate is requested
 /// only with `client`, and then required.
 pub(crate) fn config(
+    profile: hirsel_tls::TlsProfile,
     resolver: Arc<dyn ResolvesServerCert>,
     alpn: Vec<Vec<u8>>,
     client: Option<ClientCheck>,
 ) -> Result<Arc<ServerConfig>, Outcome> {
-    let provider = provider();
+    let provider = profile
+        .owned()
+        .map_or_else(provider, hirsel_tls::OwnedKex::provider);
     let verifier: Arc<dyn ClientCertVerifier> = match client {
         None => WebPkiClientVerifier::no_client_auth(),
         Some(ClientCheck {
@@ -590,6 +593,7 @@ fn io_failure(error: io::Error) -> Outcome {
 /// Finished messages are through, the traffic secrets leave rustls for the
 /// provider's own records (`records::Records`), as the client's do.
 pub(crate) struct Handshake {
+    profile: hirsel_tls::TlsProfile,
     connection: UnbufferedServerConnection,
     rx: Slot,
     /// Bytes of `rx` offered to rustls: whole records only, so the call that
@@ -719,13 +723,9 @@ impl Handshake {
             ),
             None => (hirsel_tls::PeerAuth::NoClientCertificate, None),
         };
-        let evidence = hirsel_tls::PeerEvidence::from_tls(
-            &self.connection,
-            hirsel_tls::TlsProfile::PublicWeb1,
-            auth,
-            name,
-        )
-        .map_err(|_| tls_failure(4, 0))?;
+        let evidence =
+            hirsel_tls::PeerEvidence::from_tls(&self.connection, self.profile, auth, name)
+                .map_err(|_| tls_failure(4, 0))?;
         let (secrets, kernel) = self
             .connection
             .dangerous_into_kernel_connection()
@@ -809,6 +809,7 @@ fn offer_record(
 /// run here, off the slot.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn start(
+    profile: hirsel_tls::TlsProfile,
     cache: &super::Cache,
     fd: i32,
     client_hello: &[u8],
@@ -829,8 +830,14 @@ pub(crate) fn start(
     #[expect(clippy::unwrap_used, reason = "a SHA-256 digest is 32 bytes")]
     let leaf_sha256: [u8; 32] = sha256(leaf.as_ref()).as_ref().try_into().unwrap();
     let plain_accept = client.is_none();
-    let cached =
-        cache.lookup_server_identity(designation, leaf_sha256, &chain, &alpn, plain_accept);
+    let cached = cache.lookup_server_identity(
+        profile,
+        designation,
+        leaf_sha256,
+        &chain,
+        &alpn,
+        plain_accept,
+    );
     let (certified, cached_config) = match cached {
         Some(hit) => hit,
         None => {
@@ -856,9 +863,10 @@ pub(crate) fn start(
         None => {
             cache.record_server_config_build();
             let resolver = Arc::new(CachedCert(Arc::downgrade(&certified)));
-            let server_config = config(resolver, alpn.clone(), client)?;
+            let server_config = config(profile, resolver, alpn.clone(), client)?;
             if plain_accept {
                 cache.remember_server_config(
+                    profile,
                     designation,
                     leaf_sha256,
                     &certified,
@@ -888,6 +896,7 @@ pub(crate) fn start(
     rx.end = client_hello.len();
     rx.rx_written = rx.end;
     let mut handshake = Handshake {
+        profile,
         connection,
         rx,
         offered: 0,

@@ -14,8 +14,10 @@ pub fn carries_payload(op: u8) -> bool {
             | PEER_ADDR
             | RECV_BOUNDED
             | TLS_CONNECT
+            | TLS_CONNECT_PROFILED
             | TLS_HELLO
             | TLS_ACCEPT
+            | TLS_ACCEPT_PROFILED
             | SECRET_MAC
             | MEDIA_SIGN_KEY
             | MEDIA_KEY_SHARE

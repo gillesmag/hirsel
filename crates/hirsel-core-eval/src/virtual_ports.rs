@@ -194,7 +194,15 @@ impl Machine<'_> {
                 .world
                 .client_checks
                 .get(&call.caller)
-                .is_some_and(|check| check.covers(&call.staged))
+                .is_some_and(|check| {
+                    check.covers(if call.words[6] != 0 {
+                        call.staged
+                            .get(hirsel_core_net::tls::negotiation::Negotiation::SIZE..)
+                            .unwrap_or_default()
+                    } else {
+                        &call.staged
+                    })
+                })
         {
             // A staged name no TlsClient rule of the virtual Net covers.
             return None;
@@ -438,6 +446,22 @@ impl Machine<'_> {
         if vocab == Vocab::Net && udp::operation(op) {
             return self.udp_reply(c, id, a[2], &a[3..9]);
         }
+        let call = &self.host.world.cells[c].port().0[&id];
+        let profiled = vocab == Vocab::Net
+            && hirsel_core_net::tls::negotiation::served_profile(&call.words) != 0;
+        let receipt = if profiled && matches!(a[2], 11 | 19) {
+            let Some((receipt, _)) =
+                hirsel_core_net::tls::negotiation::served_receipt(&call.words, &call.staged)
+            else {
+                let k =
+                    self.host.world.cells[c].settle(id, port_outcome(vocab, op, [0, 9, 11, 0, 0]));
+                k.into_iter().for_each(|k| self.ready_provider(k));
+                return Ok(ok(0));
+            };
+            Some(receipt)
+        } else {
+            None
+        };
         let Some((answer, kind)) = self.port_answer(c, id, a[2], &a[3..9]) else {
             let row = port_outcome(vocab, op, port_closed(vocab, op));
             let cell = &mut self.host.world.cells[c];
@@ -547,7 +571,11 @@ impl Machine<'_> {
         }
         if (vocab, op) == (Vocab::Net, NET_VERIFY) && answer[1] == 0 {
             // The client's name goes to the write half, never a carrier.
-            let name = call.staged.clone();
+            let name = if profiled {
+                call.staged[hirsel_core_net::tls::negotiation::Negotiation::SIZE..].to_vec()
+            } else {
+                call.staged.clone()
+            };
             self.host.world.verified_names.insert(call.caller, name);
         }
         let (calls, ..) = self.host.world.cells[c].port();
@@ -591,6 +619,9 @@ impl Machine<'_> {
         if vocab == Vocab::Net && matches!(op, 6 | NET_PRESENT | NET_VERIFY) && row[1] == 0 {
             // The peer digest's words.
             row[4..8].copy_from_slice(&a[5..9]);
+        }
+        if let Some(receipt) = receipt {
+            row.push(receipt.word());
         }
         let staged = if detached.is_some() {
             self.host.world.cells[c]

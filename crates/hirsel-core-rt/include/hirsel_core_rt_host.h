@@ -377,10 +377,10 @@ HirselCoreHostOutcome hirsel_core_udp_fill_packets(HirselCoreContext *, uint64_t
 HirselCoreHostOutcome hirsel_core_exec_narrow(HirselCoreContext *, uint64_t exec, uint32_t, const HirselCoreBuffer *name, const HirselCoreBuffer *argument, uint64_t);
 /* FORM TLS connect: the outcome and four network-order peer digest words. */
 typedef struct { HirselCoreHostOutcome outcome; uint64_t peer[4]; } HirselCoreTlsConnectOutcome;
-HirselCoreTlsConnectOutcome hirsel_core_tls_connect(HirselCoreContext *, uint64_t, uint64_t key, const HirselCoreBuffer *name, uint8_t trust, const HirselCoreBuffer *roots, const HirselCoreBuffer *alpn, uint8_t, uint64_t, uint64_t, uint64_t);
+HirselCoreTlsConnectOutcome hirsel_core_tls_connect_v1(HirselCoreContext *, uint64_t, uint64_t key, const HirselCoreBuffer *name, uint8_t trust, const HirselCoreBuffer *roots, const HirselCoreBuffer *alpn, uint8_t, uint64_t, uint64_t, uint16_t profile, uint64_t *receipt, uint64_t);
 /* FORM tls.connect_presenting: connect's operands with the chain list and
    the client key's designation after the roots. */
-HirselCoreTlsConnectOutcome hirsel_core_tls_connect_presenting(HirselCoreContext *, uint64_t, uint64_t key, const HirselCoreBuffer *name, uint8_t trust, const HirselCoreBuffer *roots, const HirselCoreBuffer *chain, uint64_t secret, const HirselCoreBuffer *alpn, uint8_t, uint64_t, uint64_t, uint64_t);
+HirselCoreTlsConnectOutcome hirsel_core_tls_connect_presenting_v1(HirselCoreContext *, uint64_t, uint64_t key, const HirselCoreBuffer *name, uint8_t trust, const HirselCoreBuffer *roots, const HirselCoreBuffer *chain, uint64_t secret, const HirselCoreBuffer *alpn, uint8_t, uint64_t, uint64_t, uint16_t profile, uint64_t *receipt, uint64_t);
 /* RECV_BOUNDED (27): max_receive clips the request buffer's writable spare
    capacity. The caller's carrier publishes only the delivered length. */
 HirselCoreHostOutcome hirsel_core_host_recv_bounded(HirselCoreContext *, uint64_t, HirselCoreBuffer *, uint64_t max_receive, uint8_t, uint64_t, uint64_t, uint64_t);
@@ -464,6 +464,13 @@ HirselCoreHostOutcome hirsel_core_host_send_pair(HirselCoreContext *, uint64_t, 
    NetError tag 9 carries the TLS case in the low byte and detail in the second
    (Unrequested 10). The input Socket is consumed on all returns. */
 #define HIRSEL_CORE_TLS_CONNECT 22
+#define HIRSEL_CORE_TLS_CONNECT_PROFILED 220
+#define HIRSEL_CORE_TLS_ACCEPT_PROFILED 221
+typedef struct {
+    uint16_t profile, version, group, cipher;
+    uint8_t authentication, flags;
+} HirselCoreTlsNegotiation;
+_Static_assert(sizeof(HirselCoreTlsNegotiation) == 10, "TLS receipt revision 1");
 typedef struct { uint8_t bytes[64]; size_t len; } HirselCoreTlsBinding;
 typedef struct {
     uint64_t network[22];
@@ -477,7 +484,13 @@ typedef struct {
     uint8_t *peer_out;
     HirselCoreTlsBinding *binding_out;
     void *runtime_state;
+    uint16_t profile;
+    HirselCoreTlsNegotiation receipt;
 } HirselCoreTlsRequest;
+#if UINTPTR_MAX == UINT64_MAX
+_Static_assert(offsetof(HirselCoreTlsRequest, profile) == 296, "HirselCoreTlsRequest.profile");
+_Static_assert(offsetof(HirselCoreTlsRequest, receipt) == 298, "HirselCoreTlsRequest.receipt");
+#endif
 /* The network prefix is the provider's 176-byte NetworkRequest. */
 _Static_assert(sizeof(((HirselCoreTlsRequest *)0)->network) == 176, "TLS request network prefix");
 #if UINTPTR_MAX == UINT64_MAX
@@ -530,15 +543,21 @@ typedef struct {
     HirselCoreBuffer *name_out;
     uint8_t *peer_out;
     void *runtime_state;
+    uint16_t profile;
+    HirselCoreTlsNegotiation receipt;
 } HirselCoreTlsAcceptRequest;
+#if UINTPTR_MAX == UINT64_MAX
+_Static_assert(offsetof(HirselCoreTlsAcceptRequest, profile) == 264, "HirselCoreTlsAcceptRequest.profile");
+_Static_assert(offsetof(HirselCoreTlsAcceptRequest, receipt) == 266, "HirselCoreTlsAcceptRequest.receipt");
+#endif
 HirselCoreHostOutcome hirsel_core_host_tls_accept(HirselCoreContext *, uint64_t n, uint64_t, const HirselCoreView *, uint64_t, const HirselCoreView *roots, const HirselCoreView *, uint64_t *, HirselCoreBuffer *name_out, uint8_t *peer_out, uint8_t, uint64_t, uint64_t, uint64_t);
 /* FORM TLS accept: the chain is a List[Bytes] and alpn a List[String];
    on success written is the chosen index plus one, or 0. */
-HirselCoreHostOutcome hirsel_core_tls_accept(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, uint64_t, const HirselCoreBuffer *, uint8_t, uint64_t, uint64_t, uint64_t);
+HirselCoreHostOutcome hirsel_core_tls_accept_v1(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, uint64_t, const HirselCoreBuffer *, uint8_t, uint64_t, uint64_t, uint16_t profile, uint64_t *receipt, uint64_t);
 /* FORM TLS accept_verified: the Net, then tls_accept's operands with the
    roots bundle after the key. The result is TLS connect's: written as in
    tls_accept, and the client leaf's digest in peer. */
-HirselCoreTlsConnectOutcome hirsel_core_tls_accept_verified(HirselCoreContext *, uint64_t n, uint64_t, const HirselCoreBuffer *, uint64_t, const HirselCoreBuffer *roots, const HirselCoreBuffer *, uint8_t, uint64_t, uint64_t, uint64_t);
+HirselCoreTlsConnectOutcome hirsel_core_tls_accept_verified_v1(HirselCoreContext *, uint64_t n, uint64_t, const HirselCoreBuffer *, uint64_t, const HirselCoreBuffer *roots, const HirselCoreBuffer *, uint8_t, uint64_t, uint64_t, uint16_t profile, uint64_t *receipt, uint64_t);
 /* server_name: value points to a buffer viewing the Hello's name. */
 HirselCoreHostOutcome hirsel_core_tls_server_name(HirselCoreContext *, uint64_t, uint64_t);
 /* alpn_offers: value points to a List[Bytes] carrier viewing the Hello's

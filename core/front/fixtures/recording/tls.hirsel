@@ -13,9 +13,22 @@ pub fn main(n: Net, out: Stdout) -> Result[(), Exit] waits {
         reader,
         writer,
         handshake,
-    ) = result.unwrap(tls.connect(child, take socket, "ALPHA.TEST.", System, alpn, Never))
+    ) = result
+        .unwrap(tls.connect_profiled(
+        child,
+        take socket,
+        "ALPHA.TEST.",
+        System,
+        alpn,
+        BridgeHybrid1,
+        Never,
+    ))
     let mut read = take reader
     let mut write = take writer
+    assert(handshake.version == 0x0304 && handshake.group == Some(0x11ecu16))
+    assert(handshake.cipher == 0x1302 && !handshake.resumed && !handshake.early_data)
+    assert(tls.validation(handshake) == VerifiedCertificate)
+    assert(tls.credential_algorithms(handshake) == VerifiedChainAlgorithmsUnobserved)
     let prefix = string.into_bytes("GET / HTTP/1.1\r\n")
     let tail = string.into_bytes("Host: alpha.test\r\n\r\n")
     let sent = result.unwrap(host.send_pair(mut write, prefix, tail, Never))
@@ -30,7 +43,7 @@ pub fn main(n: Net, out: Stdout) -> Result[(), Exit] waits {
         Some(index) => string.push_u64(mut text, index),
         None => return Error(Exit(status: 3)),
     }
-    let (a, b, c, d) = handshake.peer
+    let (a, b, c, d) = option.unwrap(handshake.peer)
     for word in [a, b, c, d] {
         string.push_char(mut text, ' ')
         string.push_u64(mut text, word)

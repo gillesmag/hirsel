@@ -50,6 +50,7 @@ pub(crate) enum Handshake {
 }
 
 pub struct Stream {
+    profile: hirsel_tls::TlsProfile,
     name: Name,
     auth: hirsel_tls::PeerAuth,
     trust: Option<platform::Job>,
@@ -62,23 +63,26 @@ pub struct Stream {
 
 impl Stream {
     pub(crate) fn new(
+        profile: hirsel_tls::TlsProfile,
         name: Name,
         config: Arc<ClientConfig>,
         auth: hirsel_tls::PeerAuth,
         presenting: Option<Arc<Presenting>>,
         tx_capacity: usize,
     ) -> Result<Self, Outcome> {
-        Self::with_config(name, config, auth, None, presenting, tx_capacity)
+        Self::with_config(profile, name, config, auth, None, presenting, tx_capacity)
     }
 
     pub(crate) fn platform(
+        profile: hirsel_tls::TlsProfile,
         name: Name,
         alpn: Vec<Vec<u8>>,
         presenting: Option<Arc<Presenting>>,
         tx_capacity: usize,
     ) -> Result<Self, Outcome> {
-        let (config, verifier) = platform::configure(alpn, presenting.clone())?;
+        let (config, verifier) = platform::configure(profile, alpn, presenting.clone())?;
         Self::with_config(
+            profile,
             name,
             config,
             hirsel_tls::PeerAuth::PublicPkix,
@@ -89,6 +93,7 @@ impl Stream {
     }
 
     fn with_config(
+        profile: hirsel_tls::TlsProfile,
         name: Name,
         config: Arc<ClientConfig>,
         auth: hirsel_tls::PeerAuth,
@@ -105,6 +110,7 @@ impl Stream {
         let connection =
             UnbufferedClientConnection::new(config, server_name).map_err(protocol_error)?;
         Ok(Self {
+            profile,
             name,
             auth,
             tls: rustls_stream::RustlsStream::new(connection),
@@ -161,7 +167,7 @@ impl Stream {
         }
         let evidence = hirsel_tls::PeerEvidence::from_tls(
             &self.tls.connection,
-            hirsel_tls::TlsProfile::PublicWeb1,
+            self.profile,
             self.auth,
             Some(self.name.text()),
         )

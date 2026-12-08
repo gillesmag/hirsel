@@ -1,5 +1,93 @@
 pub opaque resource type Hello
 
+pub type TlsProfile: key + send = PublicWeb1 | BridgeHybrid1 | BridgeMlKem1024
+
+pub type Authentication: key + send = SystemPkix | PrivatePkix | NoClientCertificate
+
+/// PKIX confirms the chain and peer identity. The provider does not expose
+/// the issuer signature or CertificateVerify algorithm for these profiles.
+pub type PeerEvidence {
+    profile: TlsProfile,
+    version: u16,
+    group: Option[u16],
+    cipher: u16,
+    authentication: Authentication,
+    protocol: Option[u64],
+    peer: Option[(u64, u64, u64, u64)],
+    resumed: bool,
+    early_data: bool
+}
+
+pub type Validation: key + send = VerifiedCertificate | TransportOnly
+
+pub type CredentialAlgorithms: key + send = VerifiedChainAlgorithmsUnobserved | NoPeerCertificate
+
+pub fn validation(e: PeerEvidence) -> Validation noalloc {
+    match e.authentication {
+        SystemPkix => VerifiedCertificate,
+        PrivatePkix => VerifiedCertificate,
+        NoClientCertificate => TransportOnly,
+    }
+}
+
+pub fn credential_algorithms(e: PeerEvidence) -> CredentialAlgorithms noalloc {
+    match e.authentication {
+        SystemPkix => VerifiedChainAlgorithmsUnobserved,
+        PrivatePkix => VerifiedChainAlgorithmsUnobserved,
+        NoClientCertificate => NoPeerCertificate,
+    }
+}
+
+pub fn profile_code(profile: TlsProfile) -> u16 noalloc {
+    match profile {
+        PublicWeb1 => 0x0100,
+        BridgeHybrid1 => 0x0101,
+        BridgeMlKem1024 => 0x0102,
+    }
+}
+
+fn evidence(profile: TlsProfile, word: u64, h: Handshake) -> PeerEvidence noalloc {
+    let group: u16 = int.truncate(word >> 16)
+    let auth: u8 = int.truncate(word >> 48)
+    let authentication: Authentication = if auth == 1 {
+        SystemPkix
+    } else if auth == 2 {
+        PrivatePkix
+    } else {
+        NoClientCertificate
+    }
+    PeerEvidence(
+        profile: profile,
+        version: int.truncate(word),
+        group: if group == 0 {
+            None
+        } else {
+            Some(group)
+        },
+        cipher: int.truncate(word >> 32),
+        authentication: authentication,
+        protocol: h.protocol,
+        peer: if auth == 3 {
+            None
+        } else {
+            Some(h.peer)
+        },
+        resumed: ((word >> 56) & 1) != 0,
+        early_data: ((word >> 57) & 1) != 0,
+    )
+}
+
+fn connect_raw(
+    n: Net,
+    take s: Socket,
+    name: String,
+    trust: Trust,
+    alpn: List[String],
+    until: Until,
+    requested: u16,
+    mut receipt: u64,
+) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
+
 pub fn connect(
     n: Net,
     take s: Socket,
@@ -7,6 +95,46 @@ pub fn connect(
     trust: Trust,
     alpn: List[String],
     until: Until,
+) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits {
+    let mut receipt: u64 = 0
+    connect_raw(n, take s, name, trust, alpn, until, 0, mut receipt)
+}
+
+pub fn connect_profiled(
+    n: Net,
+    take s: Socket,
+    name: String,
+    trust: Trust,
+    alpn: List[String],
+    profile: TlsProfile,
+    until: Until,
+) -> Result[(ReadHalf, WriteHalf, PeerEvidence), NetError] waits {
+    let mut receipt: u64 = 0
+    let stream = connect_raw(
+        n,
+        take s,
+        name,
+        trust,
+        alpn,
+        until,
+        profile_code(profile),
+        mut receipt,
+    )?
+    let (take r, take w, negotiated) = take stream
+    Ok((take r, take w, evidence(profile, receipt, negotiated)))
+}
+
+fn connect_presenting_raw(
+    n: Net,
+    take s: Socket,
+    name: String,
+    trust: Trust,
+    chain: List[Bytes],
+    key: Secret,
+    alpn: List[String],
+    until: Until,
+    requested: u16,
+    mut receipt: u64,
 ) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
 
 pub fn connect_presenting(
@@ -18,7 +146,38 @@ pub fn connect_presenting(
     key: Secret,
     alpn: List[String],
     until: Until,
-) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
+) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits {
+    let mut receipt: u64 = 0
+    connect_presenting_raw(n, take s, name, trust, chain, key, alpn, until, 0, mut receipt)
+}
+
+pub fn connect_presenting_profiled(
+    n: Net,
+    take s: Socket,
+    name: String,
+    trust: Trust,
+    chain: List[Bytes],
+    key: Secret,
+    alpn: List[String],
+    profile: TlsProfile,
+    until: Until,
+) -> Result[(ReadHalf, WriteHalf, PeerEvidence), NetError] waits {
+    let mut receipt: u64 = 0
+    let stream = connect_presenting_raw(
+        n,
+        take s,
+        name,
+        trust,
+        chain,
+        key,
+        alpn,
+        until,
+        profile_code(profile),
+        mut receipt,
+    )?
+    let (take r, take w, negotiated) = take stream
+    Ok((take r, take w, evidence(profile, receipt, negotiated)))
+}
 
 pub fn send_secret(
     mut w: WriteHalf,
@@ -34,13 +193,44 @@ pub fn server_name(h: Hello) -> View[String] in h noalloc
 
 pub fn alpn_offers(h: Hello) -> View[List[Bytes]] in h noalloc
 
+fn accept_raw(
+    take h: Hello,
+    chain: List[Bytes],
+    key: Secret,
+    alpn: List[String],
+    until: Until,
+    requested: u16,
+    mut receipt: u64,
+) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
+
 pub fn accept(
     take h: Hello,
     chain: List[Bytes],
     key: Secret,
     alpn: List[String],
     until: Until,
-) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
+) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits {
+    let mut receipt: u64 = 0
+    accept_raw(take h, chain, key, alpn, until, 0, mut receipt)
+}
+
+pub fn accept_profiled(
+    take h: Hello,
+    chain: List[Bytes],
+    key: Secret,
+    alpn: List[String],
+    profile: TlsProfile,
+    until: Until,
+) -> Result[(ReadHalf, WriteHalf, PeerEvidence), NetError] waits {
+    let mut receipt: u64 = 0
+    let stream = accept_raw(take h, chain, key, alpn, until, profile_code(profile), mut receipt)?
+    let (take r, take w, negotiated) = take stream
+    Ok((
+        take r,
+        take w,
+        evidence(profile, receipt, Handshake(protocol: negotiated, peer: (0, 0, 0, 0))),
+    ))
+}
 
 pub type TicketKey: send {
     key: Secret,
@@ -57,6 +247,18 @@ pub fn accept_with_tickets(
     until: Until,
 ) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
 
+fn accept_verified_raw(
+    n: Net,
+    take h: Hello,
+    chain: List[Bytes],
+    key: Secret,
+    roots: Bytes,
+    alpn: List[String],
+    until: Until,
+    requested: u16,
+    mut receipt: u64,
+) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
+
 pub fn accept_verified(
     n: Net,
     take h: Hello,
@@ -65,7 +267,36 @@ pub fn accept_verified(
     roots: Bytes,
     alpn: List[String],
     until: Until,
-) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
+) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits {
+    let mut receipt: u64 = 0
+    accept_verified_raw(n, take h, chain, key, roots, alpn, until, 0, mut receipt)
+}
+
+pub fn accept_verified_profiled(
+    n: Net,
+    take h: Hello,
+    chain: List[Bytes],
+    key: Secret,
+    roots: Bytes,
+    alpn: List[String],
+    profile: TlsProfile,
+    until: Until,
+) -> Result[(ReadHalf, WriteHalf, PeerEvidence), NetError] waits {
+    let mut receipt: u64 = 0
+    let stream = accept_verified_raw(
+        n,
+        take h,
+        chain,
+        key,
+        roots,
+        alpn,
+        until,
+        profile_code(profile),
+        mut receipt,
+    )?
+    let (take r, take w, negotiated) = take stream
+    Ok((take r, take w, evidence(profile, receipt, negotiated)))
+}
 
 pub fn verified_name(w: WriteHalf) -> View[String] in w noalloc
 

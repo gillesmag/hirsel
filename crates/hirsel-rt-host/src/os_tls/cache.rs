@@ -2,6 +2,7 @@ use super::protocol_error;
 use crate::host_file::{RunGrants, RunPart};
 use hirsel_core_net::{TlsTrust, secret_aead::SecretBytes};
 use hirsel_rt_kernel::provider::Outcome;
+use hirsel_tls::TlsProfile;
 use rustls::{
     ClientConfig, NamedGroup, RootCertStore, ServerConfig,
     client::{
@@ -256,7 +257,7 @@ impl UnwrapLru {
 struct ServerIdentity {
     leaf_sha256: [u8; 32],
     certified: Arc<CertifiedKey>,
-    configs: Vec<(Vec<Vec<u8>>, Arc<ServerConfig>)>,
+    configs: Vec<(TlsProfile, Vec<Vec<u8>>, Arc<ServerConfig>)>,
 }
 
 /// Host counters for server TLS identity caching and KEK unwraps.
@@ -275,7 +276,7 @@ pub struct ServerStats {
 #[derive(Default)]
 struct Entries {
     roots: Vec<TrustedRoots>,
-    clients: Vec<(Arc<RootCertStore>, Arc<ClientConfig>)>,
+    clients: Vec<(TlsProfile, Arc<RootCertStore>, Arc<ClientConfig>)>,
     servers: HashMap<u64, Vec<ServerIdentity>>,
     unwraps: UnwrapLru,
 }
@@ -402,6 +403,7 @@ impl Cache {
 
     pub(crate) fn client_config(
         &self,
+        profile: TlsProfile,
         roots: Arc<RootCertStore>,
         alpn: Vec<Vec<u8>>,
         retain: bool,
@@ -411,15 +413,14 @@ impl Cache {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if retain
-            && let Some((_, config)) = entries
-                .clients
-                .iter()
-                .find(|(store, config)| Arc::ptr_eq(store, &roots) && config.alpn_protocols == alpn)
+            && let Some((_, _, config)) = entries.clients.iter().find(|(policy, store, config)| {
+                *policy == profile && Arc::ptr_eq(store, &roots) && config.alpn_protocols == alpn
+            })
         {
             return Ok(config.clone());
         }
-        let mut config = ClientConfig::builder_with_provider(hirsel_tls::public_provider())
-            .with_safe_default_protocol_versions()
+        let mut config = ClientConfig::builder_with_provider(profile.provider())
+            .with_protocol_versions(profile.versions())
             .map_err(protocol_error)?
             .with_root_certificates(roots.clone())
             .with_no_client_auth();
@@ -436,7 +437,7 @@ impl Cache {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(bytes);
-        config.resumption = if retain {
+        config.resumption = if retain && profile.owned().is_none() {
             Resumption::store(Arc::new(Tickets {
                 budget: self.budget.clone(),
                 retained: Mutex::default(),
@@ -449,7 +450,7 @@ impl Cache {
         config.enable_secret_extraction = true;
         let config = Arc::new(config);
         if retain {
-            entries.clients.push((roots, config.clone()));
+            entries.clients.push((profile, roots, config.clone()));
         }
         Ok(config)
     }
@@ -459,11 +460,12 @@ impl Cache {
     /// the credential. It is built per handshake and never retained (TLS-1).
     pub(crate) fn presenting_config(
         &self,
+        profile: TlsProfile,
         roots: Arc<RootCertStore>,
         alpn: Vec<Vec<u8>>,
         presenting: Arc<super::Presenting>,
     ) -> Result<Arc<ClientConfig>, Outcome> {
-        let mut config = ClientConfig::builder_with_provider(hirsel_tls::public_provider())
+        let mut config = ClientConfig::builder_with_provider(profile.provider())
             .with_protocol_versions(&[&rustls::version::TLS13])
             .map_err(protocol_error)?
             .with_root_certificates(roots)
@@ -611,6 +613,7 @@ impl Cache {
     /// `want_config` is true, any cached `ServerConfig` for `alpn`.
     pub(crate) fn lookup_server_identity(
         &self,
+        profile: TlsProfile,
         designation: u64,
         leaf_sha256: [u8; 32],
         chain: &[CertificateDer<'static>],
@@ -632,8 +635,10 @@ impl Cache {
                 entry
                     .configs
                     .iter()
-                    .find(|(protocols, _)| protocols.as_slice() == alpn)
-                    .map(|(_, config)| config.clone())
+                    .find(|(policy, protocols, _)| {
+                        *policy == profile && protocols.as_slice() == alpn
+                    })
+                    .map(|(_, _, config)| config.clone())
             })
             .flatten();
         Some((entry.certified.clone(), config))
@@ -668,6 +673,7 @@ impl Cache {
     /// Cache a plain `ServerConfig` (no client auth) for `certified` + `alpn`.
     pub(crate) fn remember_server_config(
         &self,
+        profile: TlsProfile,
         designation: u64,
         leaf_sha256: [u8; 32],
         certified: &Arc<CertifiedKey>,
@@ -690,9 +696,9 @@ impl Cache {
             && !entry
                 .configs
                 .iter()
-                .any(|(protocols, _)| *protocols == alpn)
+                .any(|(policy, protocols, _)| *policy == profile && *protocols == alpn)
         {
-            entry.configs.push((alpn, config));
+            entry.configs.push((profile, alpn, config));
         }
     }
 }

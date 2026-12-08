@@ -637,7 +637,9 @@ impl Machine<'_> {
                         Vocab::Net,
                         1 | 4 | NET_HELLO | NET_DATAGRAM_RECV | udp::RECV | udp::TRY_RECV,
                     ) => call.words[2],
-                    (Vocab::Net, NET_VERIFY) => call.words[5],
+                    (Vocab::Net, 6 | NET_PRESENT | NET_SERVE | NET_VERIFY) => {
+                        hirsel_core_net::tls::negotiation::served_room(&call.words)
+                    }
                     (Vocab::Exec, exec::RECV) => call.words[2].min(call.words[3]),
                     _ => 0,
                 };

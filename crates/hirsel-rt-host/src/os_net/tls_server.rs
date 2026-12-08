@@ -139,11 +139,13 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
                 tickets.push((*at, bytes.clone()));
             }
             let designation = state.key_designation;
+            let profile = state.profile;
             let cache = crate::os_tls::Cache::run(&*state.run);
             let started = hirsel_rt_kernel::units::off_slot(
                 hirsel_rt_kernel::units::HostCall::Bounded,
                 move || {
                     server::start(
+                        profile,
                         cache,
                         fd,
                         &client_hello,
@@ -196,6 +198,11 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
                 if let Err(code) = notsent_lowat(fd) {
                     return accept_finish(tls, key, error(code));
                 }
+                tls.receipt = finished
+                    .stream
+                    .peer_evidence()
+                    .and_then(crate::tls::negotiation)
+                    .unwrap_or_default();
                 (*tls.network.tls).insert(key, finished.stream);
                 sockets.split(key);
                 done(Outcome {

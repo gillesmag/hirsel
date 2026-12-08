@@ -77,3 +77,25 @@ SCRAM-SHA-256 (`secret.scram_sha256`,
 see [cred.md](cred.md).
 
 For HTTP/1.1 over TLS, use [the HTTP client](http_client.md).
+
+## Profiled handshakes
+
+`tls.connect_profiled`, `connect_presenting_profiled`, `accept_profiled` and
+`accept_verified_profiled` take a `tls.TlsProfile` immediately before `until`.
+Each route owner supplies the policy on its side. `PublicWeb1` accepts
+interoperable public TLS. `BridgeHybrid1` requires X25519MLKEM768 and
+`BridgeMlKem1024` requires MLKEM1024. Both bridge profiles require a fresh
+TLS 1.3 handshake with TLS_AES_256_GCM_SHA384 and the route's existing
+identity checks.
+
+Success returns the halves and a `tls.PeerEvidence`. It includes the selected
+ALPN index, the TLS wire identifiers, authentication and the verified leaf
+digest when present. PKIX signature algorithms are unobserved. The write
+half carries the verified name. Legacy operations and tape rows designate
+PublicWeb1 with unobserved negotiation.
+
+A served Net reads `provide.tls_profile(call)`. For a profiled call it stages
+the revision 1 receipt with `provide.fill` before its usual handshake reply
+and, for verified acceptance, before the client name. See the [tape layout](../../../docs/recording.md).
+Missing or inconsistent evidence returns `Tls(UnsupportedProfile)` before
+the caller receives either half.

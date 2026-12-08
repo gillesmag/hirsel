@@ -13,6 +13,28 @@ fn rl4_rl5_replays_tls_without_secret_sources() {
     cli_tls_replay(true);
 }
 
+#[test]
+fn profiled_served_tls_executes_checked_source_on_both_backends() {
+    let source = include_str!("../../../../core/core/tests/tls_profiled.hirsel").to_owned()
+        + "\npub fn main(tasks: Tasks) -> Result[(), Exit] waits { assert(profiled_served(tasks)); Ok(()) }\n";
+    for backend in [Backend::Cranelift, Backend::Llvm] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = source_request(&source, dir.path());
+        let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/core");
+        request.inputs.packages[1] =
+            PackageManifest::directory(&core, package("core"), true).unwrap();
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(request, &mut Meter::new(false))
+            .unwrap();
+        let entry = DefPath::from_full("app@1/main/main").unwrap();
+        let mut options = native_options(backend, dir.path());
+        options.root_limit = 1 << 20;
+        options.grant_mask = 1 << grant_kind("Tasks").unwrap();
+        let built = product.build(&entry, &options).unwrap();
+        hirsel_driver_fixtures::run_clean(&built.executable, 0);
+    }
+}
+
 fn cli_tls_replay(with_secret: bool) {
     use hirsel_native_fixtures::process;
     use rustls::{
@@ -62,17 +84,22 @@ fn cli_tls_replay(with_secret: bool) {
     let response = if with_secret { "Zm9vYmFy" } else { RESPONSE };
     let peer = std::thread::spawn(move || {
         let accept_tls = |leaf, key, alpn| {
-            let mut config = ServerConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![CertificateDer::from_pem_slice(leaf).unwrap()],
-                PrivateKeyDer::from_pem_slice(key).unwrap(),
-            )
-            .unwrap();
+            let provider = if with_secret {
+                rustls::crypto::ring::default_provider()
+            } else {
+                let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+                provider.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768];
+                provider
+            };
+            let mut config = ServerConfig::builder_with_provider(Arc::new(provider))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![CertificateDer::from_pem_slice(leaf).unwrap()],
+                    PrivateKeyDer::from_pem_slice(key).unwrap(),
+                )
+                .unwrap();
             if alpn {
                 config.alpn_protocols = vec![b"http/1.1".to_vec()];
             }
@@ -388,7 +415,8 @@ fn cli_tls_replay(with_secret: bool) {
     let (code, _, error) = process::tape_request(&arguments, dir.path());
     assert_eq!(code, Some(0), "{error}");
     let export = std::fs::read_to_string(destination).unwrap();
-    assert!(export.contains("op=22"), "{export}");
+    let connect_op = if with_secret { 22 } else { 220 };
+    assert!(export.contains(&format!(" op={connect_op} ")), "{export}");
     if with_secret {
         assert!(export.contains("op=23"));
         assert!(export.contains("grant `token` [secret] for tls_send(alpha.test) mac"));

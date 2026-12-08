@@ -597,10 +597,26 @@ impl Out {
             {
                 return Err(Corrupt);
             }
-            if matches!(op, op::TLS_CONNECT | op::TLS_HELLO | op::TLS_ACCEPT) {
+            if matches!(
+                op,
+                op::TLS_CONNECT
+                    | op::TLS_HELLO
+                    | op::TLS_ACCEPT
+                    | op::TLS_CONNECT_PROFILED
+                    | op::TLS_ACCEPT_PROFILED
+            ) {
                 if ok {
+                    let b = if matches!(op, op::TLS_CONNECT_PROFILED | op::TLS_ACCEPT_PROFILED) {
+                        hirsel_core_net::tls::negotiation::Negotiation::decode(b)
+                            .ok_or(Corrupt)?
+                            .1
+                    } else {
+                        b
+                    };
                     let valid = match op {
-                        op::TLS_CONNECT => tls_connect_payload(b).is_ok(),
+                        op::TLS_CONNECT | op::TLS_CONNECT_PROFILED => {
+                            tls_connect_payload(b).is_ok()
+                        }
                         op::TLS_HELLO => tls_hello_payload(b).is_ok(),
                         _ => tls_accept_payload(b).is_ok(),
                     };

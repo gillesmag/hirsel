@@ -548,6 +548,8 @@ impl Machine<'_> {
                 fields[2].len() as u64,
             ]);
         }
+        let requested = if tickets { 0 } else { a[until + 3] };
+        w[6] = requested;
         let row = self.check_cancel(t).and_then(|()| {
             let deadline = self.until(a, until);
             self.port_call_with(t, c, w, fields, None, true, &mut None, deadline)
@@ -563,6 +565,9 @@ impl Machine<'_> {
         };
         if row[1] != 0 {
             return failed(self, row[1], row[2]);
+        }
+        if requested != 0 {
+            self.store(a[until + 4], 8, row[words]);
         }
         self.port_socket_part(key, true);
         // A half from `accept` has no verified name, so it authorizes no
@@ -661,6 +666,7 @@ impl Machine<'_> {
             u64::from(a[3] == 0),
             packed.as_ref().map_or(0, |p| p.len() as u64),
         ]);
+        w[6] = a[9];
         let row = match self.check_cancel(t).and_then(|()| {
             let deadline = self.until(a, 6);
             let mut fields = vec![vec![], canonical, wire];
@@ -675,6 +681,9 @@ impl Machine<'_> {
         };
         if row[1] != 0 {
             return failed(self, row[1], row[2]);
+        }
+        if a[9] != 0 {
+            self.store(a[10], 8, row[8]);
         }
         self.port_socket_part(key, true);
         self.host
