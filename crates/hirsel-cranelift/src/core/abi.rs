@@ -496,7 +496,9 @@ pub(super) fn op_signature(op: HostOp) -> Vec<Ty> {
         .map(|p| match p {
             hirsel_core_ir::RtParam::Value(hirsel_core_ir::RtTy::Scalar(s)) => Ty::Scalar(s),
             hirsel_core_ir::RtParam::Value(hirsel_core_ir::RtTy::Ptr(_)) => RAW_PTR,
-            _ => unreachable!(),
+            _ => {
+                unreachable!("the register-call ABI uses only scalar and pointer value parameters")
+            }
         })
         .collect()
 }

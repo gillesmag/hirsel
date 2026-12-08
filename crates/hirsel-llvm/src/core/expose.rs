@@ -267,7 +267,7 @@ fn expand(
     let range = body.blocks[block].insts;
     let at = range.start as usize + offset;
     let Inst::Call { call } = body.insts[at] else {
-        unreachable!()
+        unreachable!("the inline site was selected by scanning for call instructions")
     };
     let call = body.calls[call.index()].clone();
     let caller_anchor = body.inst_anchors[at];
@@ -847,10 +847,12 @@ fn expose_caller(
         };
         budget -= price(callee).max(1);
         let Inst::Call { call } = body.insts[body.blocks[b].insts.start as usize + offset] else {
-            unreachable!()
+            unreachable!("the candidate scanner recorded the offset of a call instruction")
         };
         let Callee::Direct(f) = body.calls[call.index()].callee else {
-            unreachable!()
+            unreachable!(
+                "the candidate scanner excludes indirect calls before choosing an inline target"
+            )
         };
         room -= slot_bytes[f.index()];
         if depth(&copies, chain[b], f.index()) != 0 {

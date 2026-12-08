@@ -229,7 +229,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 for (i, &child) in c.iter().enumerate() {
                     let t = match self.t.kind(ty) {
                         TyKind::Tuple(ts) => ts[i],
-                        _ => unreachable!(),
+                        _ => unreachable!("the tuple pattern checked its subject kind above"),
                     };
                     let p = self.pattern(child, t);
                     self.patterns.fields[fields.start as usize + i] = p;
@@ -458,7 +458,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         for j in 0..arg_len {
             let a = match self.t.kind(ty) {
                 TyKind::Adt(_, args) => args[j],
-                _ => unreachable!(),
+                _ => unreachable!("the checked constructor has a nominal subject"),
             };
             self.patterns.types.push(a);
         }

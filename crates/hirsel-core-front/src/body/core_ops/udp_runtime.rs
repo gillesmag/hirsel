@@ -48,7 +48,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             HostOp::UdpTryRecv => operands.extend([vals[1]?, vals[2]?]),
             HostOp::UdpLocalAddr => {}
-            _ => unreachable!(),
+            _ => unreachable!("UDP lowering receives a UDP host operation"),
         }
         let args = operands.into_iter().map(Arg::Value).collect::<Vec<_>>();
         let values = self.runtime_outputs::<8>(RtOp::Host(op), &args, n)?;
@@ -79,7 +79,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         HostOp::UdpBindGroup | HostOp::UdpLocalAddr => {
                             cx.net_store_address(payload, ty, &values[4..], n);
                         }
-                        _ => unreachable!(),
+                        _ => unreachable!("the successful result decoder is reached only for the UDP operations handled here"),
                     }
                 }
             },

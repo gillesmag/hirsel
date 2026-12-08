@@ -175,7 +175,9 @@ impl Function<'_, '_, '_> {
             (ArithOp::Sub, false) => self.b.ins().usub_overflow(l, r),
             (ArithOp::Mul, true) => self.b.ins().smul_overflow(l, r),
             (ArithOp::Mul, false) => self.b.ins().umul_overflow(l, r),
-            (ArithOp::Div, _) => unreachable!(),
+            (ArithOp::Div, _) => unreachable!(
+                "division has its own checked path above the add, subtract and multiply dispatch"
+            ),
         };
         if mode != ArithMode::Saturating {
             return (v, over);

@@ -104,7 +104,7 @@ impl Cx<'_, '_, '_> {
                     (args[2], value, at, shape, "set_lanes")
                 }
                 _ => {
-                    unreachable!()
+                    unreachable!("the enclosing arm selects only PutLanes and SetLanes")
                 }
             };
             self.unfreeze(held, |h| match h {
@@ -129,7 +129,7 @@ impl Cx<'_, '_, '_> {
                 SimdCall::PutLanes => self.put_lanes(item, header, value, other, shape, n),
                 SimdCall::SetLanes => self.set_lanes(item, header, other, value, shape, n),
                 _ => {
-                    unreachable!()
+                    unreachable!("lane lowering already selected PutLanes or SetLanes")
                 }
             };
             return (result, value);
@@ -349,7 +349,9 @@ impl Cx<'_, '_, '_> {
                 let result = match result {
                     Ty::Scalar(s) => scalar(s),
                     Ty::Vector(s) => self.vector_type(s),
-                    Ty::Ptr(_) => unreachable!(),
+                    Ty::Ptr(_) => unreachable!(
+                        "the checked SIMD call can produce only a scalar or vector result"
+                    ),
                 };
                 let right = if op.binary() {
                     self.expr(args[1], expect(input)).1
@@ -358,7 +360,9 @@ impl Cx<'_, '_, '_> {
                 };
                 (result, left, right)
             }
-            FromInt | BitAnd | BitOr | BitXor | BitNot | Shl | Shr => unreachable!(),
+            FromInt | BitAnd | BitOr | BitXor | BitNot | Shl | Shr => unreachable!(
+                "packet conversions and bit operations were lowered before generic SIMD selection"
+            ),
         };
         self.builtin_use(f, n);
         self.source_step(n);

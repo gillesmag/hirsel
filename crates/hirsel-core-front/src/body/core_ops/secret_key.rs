@@ -105,7 +105,7 @@ impl Cx<'_, '_, '_> {
                     operands.extend([alg, vals[2]?, vals[3]?, vals[4]?]);
                 }
             }
-            _ => unreachable!(),
+            _ => unreachable!("runtime_net routes only secret key, AEAD, and HSE1 operations here"),
         }
         let args: Vec<_> = operands.into_iter().map(Arg::Value).collect();
         let [value, error, _, written] = self.runtime_row(RtOp::Host(op), &args, n)?;

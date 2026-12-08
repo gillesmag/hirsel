@@ -94,7 +94,7 @@ pub(super) fn verify(
             continue;
         };
         let Inst::Call { call } = body.insts[k] else {
-            unreachable!()
+            unreachable!("callee and transfer sites are discovered from call instructions")
         };
         let call = &body.calls[call.index()];
         let args = call.args.get(&body.pools.args).unwrap();

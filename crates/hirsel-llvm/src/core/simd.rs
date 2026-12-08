@@ -66,7 +66,7 @@ pub(super) trait Packets: FloatPackets {
         let result_ty = self.vty(result);
         let shape = match (result_ty, first_ty) {
             (Ty::Vector(v), _) | (_, Ty::Vector(v)) => v,
-            _ => unreachable!(),
+            _ => unreachable!("CoreIR SIMD admission requires a vector input or result"),
         };
         let float_shape = [first_ty, result_ty].into_iter().find_map(|t| match t {
             Ty::Vector(v) if !v.is_integer() => Some(v),
@@ -117,7 +117,7 @@ pub(super) trait Packets: FloatPackets {
             }
             Swizzle => {
                 let Ty::Vector(table) = first_ty else {
-                    unreachable!()
+                    unreachable!("CoreIR swizzle admission requires a vector table")
                 };
                 self.swizzle(table, shape, &a, &b.unwrap(), second.unwrap())
             }
@@ -126,7 +126,9 @@ pub(super) trait Packets: FloatPackets {
                     Eq => Predicate::Eq,
                     Lt if signed => Predicate::Slt,
                     Lt => Predicate::Ult,
-                    _ => unreachable!(),
+                    _ => {
+                        unreachable!("the enclosing comparison arm selected equality or less-than")
+                    }
                 };
                 let mask = self.cmp(predicate, &ty, &a, &b.unwrap());
                 self.cast(LlvmCast::SExt, &vector_type(count, 1), &mask, &ty)
@@ -139,7 +141,9 @@ pub(super) trait Packets: FloatPackets {
                     BitAnd => Binary::And,
                     BitOr => Binary::Or,
                     BitXor => Binary::Xor,
-                    _ => unreachable!(),
+                    _ => unreachable!(
+                        "the enclosing arm selected wrapping arithmetic or bitwise operations"
+                    ),
                 };
                 self.bin(binary, &ty, &a, &b.unwrap())
             }
@@ -156,7 +160,7 @@ pub(super) trait Packets: FloatPackets {
             // pmaddwd: exact 32-bit products, then adjacent pairs summed modulo 2^32.
             MaddI16 => {
                 let Ty::Vector(from) = first_ty else {
-                    unreachable!()
+                    unreachable!("MaddI16's admitted signature takes vector inputs")
                 };
                 let pairs = from.lanes();
                 let narrow = vector_type(pairs, 16);
@@ -173,7 +177,7 @@ pub(super) trait Packets: FloatPackets {
             // packss/packus: a's lanes then b's, each clamped to the result lane's range.
             PackSaturating => {
                 let Ty::Vector(from) = first_ty else {
-                    unreachable!()
+                    unreachable!("saturating packing's admitted signature takes vector inputs")
                 };
                 let in_bits = from.lane().size() as u32 * 8;
                 let half = vector_type(from.lanes(), in_bits);
@@ -213,7 +217,7 @@ pub(super) trait Packets: FloatPackets {
                     Shl => Binary::Shl,
                     Shr if signed => Binary::AShr,
                     Shr => Binary::LShr,
-                    _ => unreachable!(),
+                    _ => unreachable!("the enclosing arm selected left or right shift"),
                 };
                 self.bin(op, &ty, &a, &count_v)
             }

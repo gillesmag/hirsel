@@ -302,7 +302,7 @@ impl<'a> Facts<'a> {
             Name::Value(v) => self.b.values[v.index()],
             Name::Local(s) => {
                 let PlaceTy::Value(ty) = self.b.slots[s.index()] else {
-                    unreachable!()
+                    unreachable!("the scalar residue map records only value slots")
                 };
                 ty
             }

@@ -69,7 +69,9 @@ impl Keys {
                     LookupScope::Children(m) => (3, self.module_identity(index, m)?),
                     LookupScope::Variants(m) => (4, self.module_identity(index, m)?),
                     LookupScope::QualifiedVariants(m) => (5, self.module_identity(index, m)?),
-                    _ => unreachable!(),
+                    _ => unreachable!(
+                        "the outer match already handles scopes without module or package keys"
+                    ),
                 };
                 let start = bytes.len();
                 bytes.push(match r.namespace {

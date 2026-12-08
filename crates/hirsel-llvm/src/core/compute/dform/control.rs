@@ -191,7 +191,7 @@ impl Dfn<'_, '_> {
     /// the results' own; its low half is returned.
     fn split_return(&mut self, t: &Type, x: &Value, half: &Type, results: usize) -> Value {
         let Type::Vector(lanes, _) = *half else {
-            unreachable!()
+            unreachable!("W3.2 selects split-return lowering only for a vector half")
         };
         let low: Vec<i32> = (0..lanes as i32).collect();
         let high: Vec<i32> = (lanes as i32..2 * lanes as i32).collect();

@@ -93,7 +93,9 @@ impl Function<'_, '_, '_> {
                 let symbol = match op {
                     RtOp::IngressRight => hirsel_core_ingress_right,
                     RtOp::SeatRight => hirsel_core_seat_right,
-                    _ => unreachable!(),
+                    _ => unreachable!(
+                        "the enclosing arm selected one of the two launch privilege operations"
+                    ),
                 };
                 outputs[0] =
                     self.c_call(symbol, &[P, U, U], &[U], &[self.context, args[0], args[1]])?[0];
@@ -104,7 +106,7 @@ impl Function<'_, '_, '_> {
                     RtOp::FrontSession => hirsel_core_front_session,
                     RtOp::LifecycleSession => hirsel_core_lifecycle_session,
                     RtOp::StartupScratch => hirsel_core_startup_scratch,
-                    _ => unreachable!(),
+                    _ => unreachable!("the enclosing arm selected a startup or session operation"),
                 };
                 outputs[0] = self.c_call(symbol, &[P], &[U], &[self.context])?[0];
                 1

@@ -151,6 +151,6 @@ pub(super) fn instruction(c: &mut Ctx, inst: &Inst) -> R {
                 || "put_lanes operand types".into(),
             )
         }
-        _ => unreachable!(),
+        _ => unreachable!("the instruction verifier dispatches only SIMD instructions here"),
     }
 }

@@ -36,7 +36,9 @@ impl Function<'_, '_, '_> {
             RtOp::RsaVerifyPssSha256 => {
                 (hirsel_core_rsa_verify_pss_sha256, &[P, U, P, U, P, U, P, U])
             }
-            _ => unreachable!(),
+            _ => unreachable!(
+                "the verifier-call ABI is used only for the registered signature verifiers"
+            ),
         };
         Ok(self.c_call(name, params, &[U], &args[..params.len()])?[0])
     }

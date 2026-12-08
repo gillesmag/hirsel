@@ -59,7 +59,7 @@ pub(super) fn print(
             operand,
             index,
         } => format!("{} = simd_extract {}, {index}", def(*result), v(operand)),
-        _ => unreachable!(),
+        _ => unreachable!("the instruction printer dispatches only SIMD instructions here"),
     }
 }
 impl BodyParser {

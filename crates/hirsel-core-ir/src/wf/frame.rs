@@ -205,7 +205,7 @@ pub(super) fn obligations(
         }
         if let Some((i, _, on, off)) = branch {
             let Terminator::Branch { yes, no, .. } = b.terminators[bi] else {
-                unreachable!()
+                unreachable!("the active-flag scan records edges only for branch terminators")
             };
             let possibilities = if matches!(insts.last(), Some(Inst::FrameAdmit { .. })) {
                 on | off
@@ -287,6 +287,6 @@ pub(super) fn inst(c: &mut Ctx<'_>, inst: &Inst) -> R {
             c.is(result, Ty::Scalar(Scalar::Bool))
         }
         Inst::FrameRefund { storage } => c.place(storage).map(|_| ()),
-        _ => unreachable!(),
+        _ => unreachable!("the instruction verifier dispatches only frame-charge operations here"),
     }
 }

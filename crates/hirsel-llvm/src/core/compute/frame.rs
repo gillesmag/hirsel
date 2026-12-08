@@ -746,7 +746,9 @@ impl Dfn<'_, '_> {
                 ];
                 self.transfer(&resume, &words, &DROP_CELLS);
             }
-            _ => unreachable!(),
+            _ => unreachable!(
+                "the dispatcher selected only a frame-storage or frame-charge instruction"
+            ),
         }
     }
 
@@ -793,7 +795,9 @@ impl Dfn<'_, '_> {
             result, function, ..
         }) = *inst
         else {
-            unreachable!()
+            unreachable!(
+                "the descriptor writer is called only for function or descriptor references"
+            )
         };
         if module.functions[function.index()].body.is_none() {
             return refuse(format!(

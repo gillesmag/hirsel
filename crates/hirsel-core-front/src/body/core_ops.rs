@@ -1391,7 +1391,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     },
                 )
             }
-            _ => unreachable!(),
+            _ => unreachable!("Kernel::Env selects only environment or TLS lookups"),
         }
     }
 
@@ -1858,7 +1858,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 let (_, signal) = self.runtime_place(operand_ty, vals[1], n)?;
                 args.push(self.exec_tag(signal, n));
             }
-            _ => unreachable!(),
+            _ => unreachable!("runtime_net selects Spawn, Resize, Wait or Signal"),
         }
         let args: Vec<_> = args.into_iter().map(Arg::Value).collect();
         let [value, tag, code, written, stdin, stdout, stderr] =
@@ -2307,7 +2307,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 HostOp::SecretNarrow | HostOp::EnvNarrow => operands.push(vals[1]?),
                 HostOp::NetSplit | HostOp::LocalAddr | HostOp::PeerAddr => {}
                 HostOp::NetJoin => operands.push(self.runtime_key(vals[1]?, n)),
-                _ => unreachable!(),
+                _ => unreachable!("runtime_net already dispatched UDP, exec and key ops"),
             }
         }
         if op.handshake_outcome() || op == HostOp::TlsAccept {

@@ -643,7 +643,7 @@ impl Glue<'_, '_, '_> {
                 .position(|f| f.ty == FieldTy::Scalar(Scalar::U64))
         {
             let Layout::Fixed(layout) = &self.tables.layouts[index].layout else {
-                unreachable!()
+                unreachable!("the selected record has a fixed layout")
             };
             let id = self.load(base, layout.offsets[0][i] as i32);
             self.call(hirsel_core_test_drop_trace, &[U], &[], &[id])?;
@@ -891,7 +891,7 @@ impl Glue<'_, '_, '_> {
                     + field_size(&self.tables.input.types, self.tables.layouts, v).2
                     + 16
             }
-            _ => unreachable!(),
+            _ => unreachable!("buffer cleanup receives only dynamically backed field types"),
         };
         let p = self.load(carrier, 0);
         let cap = self.load(carrier, 16);

@@ -442,7 +442,7 @@ impl FunctionEmitter<'_> {
                     Step::Seq(_) => At::Other,
                     Step::Element(_) => {
                         let At::Array(element, _) = at else {
-                            unreachable!()
+                            unreachable!("verified Element steps operate on arrays")
                         };
                         self.field_kind(&element)
                     }
@@ -450,25 +450,25 @@ impl FunctionEmitter<'_> {
                         At::Node(t) => match field {
                             0 => At::Other,
                             1 => self.kind_of(t),
-                            _ => unreachable!(),
+                            _ => unreachable!("a collection node has only state and payload"),
                         },
                         At::Env(t) => match field {
                             1 => At::Declared(t),
-                            _ => unreachable!(),
+                            _ => unreachable!("the environment link holds one environment field"),
                         },
                         At::Declared(t) => self.field_kind(
                             &self.module.types[t.index()].fields(None).unwrap()[field as usize].ty,
                         ),
-                        _ => unreachable!(),
+                        _ => unreachable!("a Field step requires a record, node or environment"),
                     },
-                    Step::CaseField { case, field } => {
-                        let At::Declared(t) = at else { unreachable!() };
-                        self.field_kind(
+                    Step::CaseField { case, field } => match at {
+                        At::Declared(t) => self.field_kind(
                             &self.module.types[t.index()].fields(Some(case)).unwrap()
                                 [field as usize]
                                 .ty,
-                        )
-                    }
+                        ),
+                        _ => unreachable!("CaseField needs a named variant"),
+                    },
                 };
             }
         }
@@ -846,7 +846,7 @@ impl FunctionEmitter<'_> {
                 };
                 if let Some(token) = region_entry {
                     let Payer::Region(region) = &payer else {
-                        unreachable!()
+                        unreachable!("only region payers have region-entry tokens")
                     };
                     let n = self.counter();
                     let refused = Label::new("entry_refused", n);
@@ -1033,7 +1033,7 @@ impl FunctionEmitter<'_> {
             Inst::Case { result, address } => {
                 let p = self.address(address);
                 let PlaceTy::Declared(t) = self.body.addresses[address.index()].ty else {
-                    unreachable!()
+                    unreachable!("Case reads a declared variant")
                 };
                 let tag = self.fixed(t).tag.unwrap();
                 let x = self.case_value(&tag, &p);
@@ -1042,7 +1042,7 @@ impl FunctionEmitter<'_> {
             Inst::SetCase { address, case } => {
                 let p = self.address(address);
                 let PlaceTy::Declared(t) = self.body.addresses[address.index()].ty else {
-                    unreachable!()
+                    unreachable!("SetCase writes a declared variant")
                 };
                 let tag = self.fixed(t).tag.unwrap();
                 self.set_case(&tag, case, &p);

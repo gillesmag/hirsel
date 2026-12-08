@@ -235,10 +235,12 @@ impl Origins {
                     if let Some(arms) = arms {
                         for &(i, result, indirect) in arms.iter() {
                             let Param::Address { place, .. } = sig.params[i] else {
-                                unreachable!()
+                                unreachable!("view-result arms only reference address parameters")
                             };
                             let Arg::Address(actual) = args[i] else {
-                                unreachable!()
+                                unreachable!(
+                                    "the calling convention supplies an address argument for an address parameter"
+                                )
                             };
                             connect(
                                 nv + actual.index(),

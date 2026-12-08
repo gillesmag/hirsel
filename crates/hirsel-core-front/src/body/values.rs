@@ -509,7 +509,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                             let c = &cs[i as usize];
                             (&c.fields, c.labelled)
                         }
-                        _ => unreachable!(),
+                        _ => unreachable!(
+                            "constructor checking pairs records with no case and variants with a selected case"
+                        ),
                     };
                     self.construct(
                         n,

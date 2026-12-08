@@ -59,7 +59,9 @@ impl FunctionEmitter<'_> {
         let mut args = vec![ptr(CONTEXT)];
         let rest = if sig.dest.is_some() {
             let Arg::Address(dest) = actual[0] else {
-                unreachable!()
+                unreachable!(
+                    "a verified destination-passing pack call supplies the destination as its first address argument"
+                )
             };
             args.push(ptr(self.address(dest)));
             &actual[1..]

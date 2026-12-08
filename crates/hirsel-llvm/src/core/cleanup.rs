@@ -896,7 +896,7 @@ impl FunctionEmitter<'_> {
                 self.store(&Type::I64, &int(point), &at, 0);
                 self.ret(&Type::I1, &FALSE);
             }
-            _ => unreachable!(),
+            _ => unreachable!("the resumable cleanup planner queued a buffer shape"),
         }
         self.block(skip);
         Ok(())

@@ -385,7 +385,7 @@ impl FunctionEmitter<'_> {
         let skip = usize::from(sig.dest.is_some());
         if skip != 0 && abi.record.is_none() {
             let Arg::Address(dest) = actual[0] else {
-                unreachable!()
+                unreachable!("a verified destination-passing call supplies an address first")
             };
             let place = if let Some(cold) = cold {
                 cold
@@ -471,7 +471,9 @@ impl FunctionEmitter<'_> {
                 let at = self.address(addr);
                 self.load(&Type::Ptr, &at, 8)
             }
-            Callee::Runtime(_) | Callee::PackExport(_) => unreachable!(),
+            Callee::Runtime(_) | Callee::PackExport(_) => unreachable!(
+                "runtime and pack-export lowering runs before ordinary callee address selection"
+            ),
         }
     }
     pub(super) fn return_call(
@@ -718,7 +720,9 @@ impl FunctionEmitter<'_> {
         }
         if let (Some(ok), Some(cold)) = (abi.ok, cold) {
             let Arg::Address(dest) = site.args.get(&self.body.pools.args).unwrap()[0] else {
-                unreachable!()
+                unreachable!(
+                    "a fallible address-return call supplies its destination as the first argument"
+                )
             };
             let dest = self.address(dest);
             self.receive_ok(ok, values, &cold, &dest, has_status, site.fail);
@@ -727,7 +731,9 @@ impl FunctionEmitter<'_> {
         self.receive_status(&mut values, has_status, site.fail);
         if let Some(record) = abi.record {
             let Arg::Address(dest) = site.args.get(&self.body.pools.args).unwrap()[0] else {
-                unreachable!()
+                unreachable!(
+                    "the record-passing ABI requires the first argument to carry the record address"
+                )
             };
             let dest = self.address(dest);
             self.store_result(record, abi.ok, &dest, &values);

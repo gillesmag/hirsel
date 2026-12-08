@@ -239,7 +239,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return None;
         }
         let TyKind::Fn(params, result, _, _) = self.t.kind(ty).clone() else {
-            unreachable!()
+            unreachable!(
+                "plain callable emission receives the function type selected by call checking"
+            )
         };
         for ty in params.iter().map(|p| p.1).chain(std::iter::once(result)) {
             if let Err(what) = self.rep(ty) {

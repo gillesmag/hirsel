@@ -131,7 +131,7 @@ impl Function<'_, '_, '_> {
         let result_ty = self.body.values[result.index()];
         let shape = match (result_ty, first_ty) {
             (Ty::Vector(shape), _) | (_, Ty::Vector(shape)) => shape,
-            _ => unreachable!(),
+            _ => unreachable!("CoreIR SIMD admission requires a packet input or result"),
         };
         if matches!(op, From | Lanes) {
             self.load_vector(result, self.get(first).into());
@@ -246,7 +246,9 @@ impl Function<'_, '_, '_> {
                     Shr if signed => self.b.ins().sshr(a, count.unwrap()),
                     Shr => self.b.ins().ushr(a, count.unwrap()),
                     MaddI16 | MulhiI16 => self.signed_word_product(a, b.unwrap(), op),
-                    _ => unreachable!(),
+                    _ => unreachable!(
+                        "this dispatch arm was entered only for the integer packet operations listed here"
+                    ),
                 }
             };
             let value = reinterpret(&mut self.b, types::I8X16, value);
@@ -358,12 +360,12 @@ impl Function<'_, '_, '_> {
 
     fn pack_saturating(&mut self, result: ValueId, shape: Vector, first: ValueId, second: ValueId) {
         let Ty::Vector(from) = self.body.values[first.index()] else {
-            unreachable!()
+            unreachable!("saturating packing accepts vector inputs")
         };
         let input = match from.lane() {
             Scalar::I16 => types::I16X8,
             Scalar::I32 => types::I32X4,
-            _ => unreachable!(),
+            _ => unreachable!("the admitted packing signatures take I16 or I32 lanes"),
         };
         let wide = shape.size() == 32;
         for part in 0..=usize::from(wide) {
@@ -378,7 +380,9 @@ impl Function<'_, '_, '_> {
             let packed = match shape.lane() {
                 Scalar::I8 | Scalar::I16 => self.b.ins().snarrow(low, high),
                 Scalar::U8 | Scalar::U16 => self.b.ins().unarrow(low, high),
-                _ => unreachable!(),
+                _ => unreachable!(
+                    "the admitted packing signatures return signed or unsigned I8 or I16 lanes"
+                ),
             };
             let packed = reinterpret(&mut self.b, types::I8X16, packed);
             self.set_vector_part(result, part, packed);
@@ -412,7 +416,7 @@ impl Function<'_, '_, '_> {
         count: ValueId,
     ) -> Result<()> {
         let Ty::Vector(shape) = self.body.values[vector.index()] else {
-            unreachable!()
+            unreachable!("CoreIR lane storage checks that its source is a vector")
         };
         if let Some(n) = self.constants[count.index()] {
             if n == 0 {

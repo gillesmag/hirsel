@@ -849,7 +849,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     ty = match self.t.kind(collection) {
                         TyKind::Array(elem, _) => *elem,
                         TyKind::Adt(_, args) => args[0],
-                        _ => unreachable!(),
+                        _ => unreachable!("Element is verified on arrays and collections"),
                     };
                     let place = self.place_ty(ty, n)?;
                     address = self.index_address(address, collection, value, place, n)?;
@@ -1645,7 +1645,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let mut current = ty;
         for _ in 0..levels {
             let TyKind::Adt(_, args) = self.t.kind(self.bare(current)) else {
-                unreachable!()
+                unreachable!("levels counts the nominal wrappers above")
             };
             let payload = args[0];
             result = (|| {

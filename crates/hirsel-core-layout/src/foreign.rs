@@ -107,7 +107,7 @@ pub fn next_foreign_handle(
         let (conditions, remaining) = words[2..].split_at(length);
         let active = conditions.chunks_exact(7).all(|condition| {
             let [offset, width, case, dataful, first, last, start] = condition else {
-                unreachable!()
+                unreachable!("chunks_exact divides the condition table into seven-word rows")
             };
             let tag = Tag {
                 offset: *offset,

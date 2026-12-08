@@ -116,7 +116,9 @@ impl Substitution<'_> {
                 ..
             } => *data = self.static_row(text.into_bytes()),
             Inst::Const { bits, .. } => *bits = text.len() as u64,
-            _ => unreachable!(),
+            _ => unreachable!(
+                "locally recorded descriptor placeholders are static carriers or length constants"
+            ),
         }
         Ok(())
     }

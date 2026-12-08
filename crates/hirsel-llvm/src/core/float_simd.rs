@@ -39,7 +39,9 @@ pub(super) trait FloatPackets: Scalars {
                     FSub => Binary::FSub,
                     FMul => Binary::FMul,
                     FDiv => Binary::FDiv,
-                    _ => unreachable!(),
+                    _ => unreachable!(
+                        "the enclosing dispatch selects only the four floating arithmetic operations"
+                    ),
                 };
                 self.bin(binary, &packet, &a, &b.unwrap())
             }
@@ -60,7 +62,7 @@ pub(super) trait FloatPackets: Scalars {
                     Le => Predicate::OLe,
                     Gt => Predicate::OGt,
                     Ge => Predicate::OGe,
-                    _ => unreachable!(),
+                    _ => unreachable!("the enclosing dispatch selects only comparison operations"),
                 };
                 let test = self.cmp(cmp, &packet, &a, &b.unwrap());
                 self.cast(LlvmCast::SExt, &mask, &test, &output)
@@ -117,10 +119,10 @@ pub(super) trait FloatPackets: Scalars {
             }
             FromInt | FWiden | FWidenLow | FWidenHigh | FNarrow | FNarrowPair => {
                 let Ty::Vector(input) = self.vty(first) else {
-                    unreachable!()
+                    unreachable!("CoreIR packet conversion admission requires a vector input")
                 };
                 let Ty::Vector(result) = self.vty(result) else {
-                    unreachable!()
+                    unreachable!("CoreIR packet conversion admission requires a vector result")
                 };
                 self.convert_float_packet(op, input, result, a, b)
             }
@@ -163,7 +165,9 @@ pub(super) trait FloatPackets: Scalars {
                 from = Type::Vector(count as u32, Box::new(ty(lane)));
                 LlvmCast::FPTrunc
             }
-            _ => unreachable!(),
+            _ => {
+                unreachable!("the enclosing conversion arm selected only these packet conversions")
+            }
         };
         self.cast(cast, &from, &a, &ty(Ty::Vector(result)))
     }
@@ -257,7 +261,7 @@ pub(super) trait FloatPackets: Scalars {
             SimdOp::ReduceMin | SimdOp::ReduceMax => {
                 self.number_extreme(op == SimdOp::ReduceMin, lane, count, a, b)
             }
-            _ => unreachable!(),
+            _ => unreachable!("the reduction dispatcher selected sum, dot, min or max"),
         }
     }
 
@@ -270,7 +274,7 @@ pub(super) trait FloatPackets: Scalars {
         c: ValueId,
     ) {
         let Ty::Vector(shape) = self.vty(result) else {
-            unreachable!()
+            unreachable!("CoreIR ternary packet admission requires a vector result")
         };
         let packet = ty(Ty::Vector(shape));
         let mask_type = ty(self.vty(a));

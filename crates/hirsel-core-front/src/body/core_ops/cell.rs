@@ -69,7 +69,9 @@ impl Cx<'_, '_, '_> {
                 };
                 self.call_lowered_entry(callable, vals[2]?, &[Some(pointer), vals[1]], n, entry)
             }
-            CellOp::New | CellOp::IntoInner => unreachable!(),
+            CellOp::New | CellOp::IntoInner => unreachable!(
+                "cell construction and destruction returned before the borrowed-cell dispatch"
+            ),
         }
     }
 

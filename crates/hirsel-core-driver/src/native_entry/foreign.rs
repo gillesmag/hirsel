@@ -631,7 +631,7 @@ fn option(f: &mut Code<'_, '_>, dest: Value, bits: Value) -> Result<()> {
     let recipes = hirsel_core_layout::compute(&[hirsel_core_layout::Row::new(shape)])
         .map_err(|e| format!("{e:?}"))?;
     let Layout::Fixed(layout) = &recipes[0].layout else {
-        unreachable!()
+        unreachable!("the synthetic C return shape is a fixed record of integer fields")
     };
     let tag = layout.tag.expect("Option with a u64 field has a tag");
     let none = f.constant(hirsel_core_layout::case_word(&tag, 0).unwrap());
@@ -642,7 +642,9 @@ fn option(f: &mut Code<'_, '_>, dest: Value, bits: Value) -> Result<()> {
         2 => ir::types::I16,
         4 => I32,
         8 => I64,
-        _ => unreachable!(),
+        _ => unreachable!(
+            "C result words are constructed with widths of one, two, four or eight bytes"
+        ),
     };
     let case = from_word(f, case, width);
     f.store(case, dest, tag.offset as i32);

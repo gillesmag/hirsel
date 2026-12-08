@@ -29,7 +29,9 @@ fn compare(op: SimdOp) -> FloatCC {
         SimdOp::Le => FloatCC::LessThanOrEqual,
         SimdOp::Gt => FloatCC::GreaterThan,
         SimdOp::Ge => FloatCC::GreaterThanOrEqual,
-        _ => unreachable!(),
+        _ => unreachable!(
+            "the float comparison dispatcher passes only ordering or equality operations"
+        ),
     }
 }
 
@@ -239,7 +241,9 @@ impl Function<'_, '_, '_> {
 
     fn extract_packet_lane(&mut self, operand: ValueId, index: u8) -> Value {
         let Ty::Vector(shape) = self.body.values[operand.index()] else {
-            unreachable!()
+            unreachable!(
+                "packet extraction is emitted only after the verifier has checked a vector operand"
+            )
         };
         let lane = ty(Ty::Scalar(shape.lane()));
         let lanes = 16 / shape.lane().size() as u8;
@@ -257,7 +261,7 @@ impl Function<'_, '_, '_> {
     ) {
         use SimdOp::*;
         let Ty::Vector(from) = self.body.values[first.index()] else {
-            unreachable!()
+            unreachable!("float packet conversion requires a vector input in CoreIR")
         };
         let result_ty = self.body.values[result.index()];
         let native = ssa_type(result_ty);
@@ -290,7 +294,9 @@ impl Function<'_, '_, '_> {
                             self.b.ins().fcvt_from_uint(target_lane, value)
                         }
                     }
-                    _ => unreachable!(),
+                    _ => unreachable!(
+                        "the conversion dispatcher selected a supported packet width or integer conversion"
+                    ),
                 };
                 packet = Some(match packet {
                     Some(packet) => self.b.ins().insertlane(packet, value, lane),
@@ -328,7 +334,7 @@ impl Function<'_, '_, '_> {
                     SimdOp::ReduceMin | SimdOp::ReduceMax => {
                         self.number_extreme(op == SimdOp::ReduceMin, a, b)
                     }
-                    _ => unreachable!(),
+                    _ => unreachable!("the reduction dispatcher selected sum, dot, min or max"),
                 };
             }
             leaves.truncate(leaves.len() / 2);

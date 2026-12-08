@@ -89,7 +89,7 @@ impl Cx<'_, '_, '_> {
             cx.jump(test, &[zero, zero], n);
             cx.start(test);
             let [i, j] = cx.block_params(test)[..] else {
-                unreachable!()
+                unreachable!("the loop header was constructed with the outer and inner indices")
             };
             let more = cx.list_compare(CompareOp::Lt, i, total, n);
             cx.list_branch(more, store, commit, n);

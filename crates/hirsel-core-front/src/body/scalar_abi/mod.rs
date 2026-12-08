@@ -572,7 +572,9 @@ fn convert(
                     Change::Nothing(_) => None,
                     Change::Value(t, _) => {
                         let Arg::Address(at) = args[0] else {
-                            unreachable!()
+                            unreachable!(
+                                "scalar result conversion starts from a destination-passing signature"
+                            )
                         };
                         let v = c.value(t);
                         Some((at, v))
@@ -607,14 +609,18 @@ fn convert(
                         }
                         Change::Place(t, _) => {
                             let Arg::Address(at) = arg else {
-                                unreachable!()
+                                unreachable!(
+                                    "place conversion applies only to original address parameters"
+                                )
                             };
                             passed.push(Arg::Address(c.field(at, t)));
                         }
                         Change::Nothing(_) => {}
                         Change::Value(t, _) => {
                             let Arg::Address(at) = arg else {
-                                unreachable!()
+                                unreachable!(
+                                    "scalar argument conversion applies only to original address parameters"
+                                )
                             };
                             passed.push(Arg::Value(c.load(at, t)));
                         }
@@ -649,7 +655,7 @@ fn convert(
     let dest = scalar_dest.map(
         |(address, _)| match c.body.addresses[address.index()].base {
             AddressBase::Slot(s) => s,
-            _ => unreachable!(),
+            _ => unreachable!("the result address was constructed from its newly allocated slot"),
         },
     );
     c.body.insts = c.insts;

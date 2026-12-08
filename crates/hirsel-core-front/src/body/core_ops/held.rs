@@ -57,7 +57,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     .runtime_field(to, &[Step::CaseField { case: 1, field: 0 }], error, n)
                     .unwrap();
                 let TyKind::Tuple(parts) = cx.t.kind(error).clone() else {
-                    unreachable!()
+                    unreachable!(
+                        "the held-runtime error payload is the tuple from its checked result type"
+                    )
                 };
                 if let Some(tag) = cx.runtime_field(pair, &[Step::Field(0)], parts[0], n) {
                     cx.inst(

@@ -178,7 +178,7 @@ fn rewrite(b: &mut Body, mut edits: BTreeMap<usize, Rewrite>) {
         let mut steps = addr.steps.get(&b.pools.steps).unwrap().to_vec();
         let last = steps.last_mut().unwrap();
         let Step::Element(index) = *last else {
-            unreachable!()
+            unreachable!("the array-element rewrite selects a terminal element step")
         };
         if let Some(&(base, displacement)) = offsets.get(&index) {
             *last = Step::Index(base);
@@ -274,7 +274,9 @@ fn rewrite(b: &mut Body, mut edits: BTreeMap<usize, Rewrite>) {
                         .iter()
                         .any(|s| matches!(s, Step::Element(_)));
                     let Inst::Address { fail, .. } = inst else {
-                        unreachable!()
+                        unreachable!(
+                            "the checked instruction was selected for its address failure edge"
+                        )
                     };
                     emit(Inst::Address {
                         address,

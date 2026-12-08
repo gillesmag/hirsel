@@ -211,7 +211,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             )));
         }
         let (Arg::Value(left), Arg::Value(right)) = (args[1], args[3]) else {
-            unreachable!()
+            unreachable!("the step operands contain two scalar lengths")
         };
         let (both, _) = self.list_arith(ArithOp::Add, ArithMode::Wrapping, left, right, n);
         self.charge_work(table::COPY, both, n)?;
@@ -1440,7 +1440,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let block_size = match op {
             hirsel_core_ir::RtOp::Sha1Compress | hirsel_core_ir::RtOp::Sha256Blocks => 64,
             hirsel_core_ir::RtOp::Sha512Blocks => 128,
-            _ => unreachable!(),
+            _ => unreachable!("hash blocks dispatch only SHA compression"),
         };
         let block = self.konst(u64_, block_size, n)?;
         let (bytes, overflow) = self.list_arith(ArithOp::Mul, ArithMode::Checked, count, block, n);

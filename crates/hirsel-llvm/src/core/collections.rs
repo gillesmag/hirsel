@@ -59,7 +59,9 @@ impl<'a> Entries<'a> {
                     columns: None,
                 }
             }
-            _ => unreachable!(),
+            _ => unreachable!(
+                "the collection layout request is made only for a verified collection type"
+            ),
         }
     }
 }

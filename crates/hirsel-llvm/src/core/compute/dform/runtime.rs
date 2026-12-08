@@ -77,7 +77,9 @@ impl Dfn<'_, '_> {
             align,
         } = *inst
         else {
-            unreachable!()
+            unreachable!(
+                "runtime allocation lowering is dispatched only for an Allocate instruction"
+            )
         };
         let constant = |this: &mut Self, word: u64, no_receipt: u64| {
             this.put_as(result, &int(word), &Type::I64);

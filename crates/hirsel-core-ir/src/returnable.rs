@@ -987,7 +987,7 @@ fn build(
     let (_, pointers) = prologue_plan(old);
     for &k in &pointers {
         let Inst::Pointer { address, .. } = old.insts[k] else {
-            unreachable!()
+            unreachable!("the prologue plan records indices of pointer instructions here")
         };
         for a in chain(old, address) {
             b.emit(Inst::Address {
@@ -1162,7 +1162,7 @@ fn build(
             }
             if let Some(&site) = s.sites.get(&k) {
                 let Inst::Call { call } = *inst else {
-                    unreachable!()
+                    unreachable!("returnable sites index calls in the original body")
                 };
                 let i = sites.iter().position(|(x, _)| *x == k).unwrap();
                 let old_call = &old.calls[call.index()];
@@ -1985,7 +1985,7 @@ pub fn apply(module: &mut Module) -> Applied {
             s.sites.iter().filter_map(move |(&k, site)| match *site {
                 Site::Leaf(op) => {
                     let Inst::Call { call } = body.insts[k] else {
-                        unreachable!()
+                        unreachable!("the leaf site table contains only calls to runtime leaves")
                     };
                     Some((op, body.calls[call.index()].signature))
                 }
@@ -2261,7 +2261,7 @@ pub fn apply(module: &mut Module) -> Applied {
     for (f, k, id) in rewrites {
         let body = module.functions[f].body.as_mut().unwrap();
         let Inst::FunctionRef { result, function } = &mut body.insts[k] else {
-            unreachable!()
+            unreachable!("the rewrite list retains indices of function-reference instructions")
         };
         *function = id;
         let result = *result;

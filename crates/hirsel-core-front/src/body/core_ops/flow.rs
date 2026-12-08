@@ -107,7 +107,7 @@ impl Cx<'_, '_, '_> {
         let entry = child.new_block(&arguments);
         child.start(entry);
         let [code, state, key, item, output, present] = child.block_params(entry)[..] else {
-            unreachable!()
+            unreachable!("the flow adapter entry is constructed with exactly these six arguments")
         };
         child.emit_flow_transform(
             x, a, b, option, returned, callable, code, state, key, item, output, present, n,
@@ -441,11 +441,11 @@ impl Cx<'_, '_, '_> {
                     if case == 3 {
                         let DeclBody::Variant(variants) = &cx.p.decls[match cx.t.kind(wire) {
                             TyKind::Adt(id, _) => id.index(),
-                            _ => unreachable!(),
+                            _ => unreachable!("the flow wire type for this operation is supplied by its nominal signature"),
                         }]
                         .body
                         else {
-                            unreachable!()
+                            unreachable!("the flow wire declaration is the variant used by the status decoder")
                         };
                         let capacity = variants[3].fields[0].ty;
                         let out = cx

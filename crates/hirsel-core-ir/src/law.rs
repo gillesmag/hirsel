@@ -234,7 +234,7 @@ fn field(module: &Module, layouts: &[RecipeRow], ty: TypeId, name: &str) -> u64 
 fn found(module: &Module, layouts: &[RecipeRow], ty: TypeId) -> Vec<u64> {
     let i = field_index(module, ty, "class");
     let ShapeBody::Record(fields) = &module.types[ty.index()].body else {
-        unreachable!()
+        unreachable!("the law class tag belongs to the witness record")
     };
     let FieldTy::Inline(class) = fields[i].ty else {
         panic!("expected an inline failure class")
@@ -298,14 +298,14 @@ fn model_outcome(module: &Module, layouts: &[RecipeRow], ty: TypeId) -> Vec<u64>
     let failure = inline(&cases[2].fields[0].ty);
     let limit = inline(&cases[1].fields[1].ty);
     let ShapeBody::Record(stats_fields) = &module.types[stats.index()].body else {
-        unreachable!()
+        unreachable!("the law stats payload is a named record")
     };
     let FieldTy::Seq(pair) = &stats_fields[field_index(module, stats, "witnessed")].ty else {
         panic!("expected a list of model witnesses")
     };
     let pair = fixed(layouts, inline(pair));
     let ShapeBody::Record(failure_fields) = &module.types[failure.index()].body else {
-        unreachable!()
+        unreachable!("the law failure payload is a named record")
     };
     let reason = inline(&failure_fields[field_index(module, failure, "reason")].ty);
 

@@ -58,7 +58,9 @@ impl FunctionEmitter<'_> {
                 let active = Value::Local(Local::FrameActive(storage.index()));
                 self.store(&Type::I8, &int(0), &active, 1);
             }
-            _ => unreachable!(),
+            _ => unreachable!(
+                "frame lowering is selected only for frame charge, reserve and refund instructions"
+            ),
         }
     }
 }

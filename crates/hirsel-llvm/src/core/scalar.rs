@@ -196,7 +196,9 @@ pub(super) trait Scalars: Build {
         let op = match op {
             ArithOp::Add => "add",
             ArithOp::Sub => "sub",
-            ArithOp::Mul | ArithOp::Div => unreachable!(),
+            ArithOp::Mul | ArithOp::Div => unreachable!(
+                "checked multiplication and division return before this add/subtract match"
+            ),
         };
         let sign = if t.int().unwrap().0 { "s" } else { "u" };
         let rt = Type::structure([tt.clone(), Type::I1]);
@@ -246,7 +248,9 @@ pub(super) trait Scalars: Build {
             ArithOp::Add => Binary::Add,
             ArithOp::Sub => Binary::Sub,
             ArithOp::Mul => Binary::Mul,
-            _ => unreachable!(),
+            _ => unreachable!(
+                "division and shifts are lowered before wrapping integer arithmetic selection"
+            ),
         };
         match mode {
             ArithMode::Checked => self.overflow(t, op, a, b),
@@ -310,7 +314,9 @@ pub(super) trait Scalars: Build {
             let name = match op {
                 BinaryOp::Min | BinaryOp::MinNumber => "minimum",
                 BinaryOp::Max | BinaryOp::MaxNumber => "maximum",
-                _ => unreachable!(),
+                _ => unreachable!(
+                    "this arm handles only floating-point minimum and maximum intrinsics"
+                ),
             };
             let ordered = self.intrinsic(
                 &format!("llvm.{name}.{}", if size(t) == 4 { "f32" } else { "f64" }),
@@ -411,7 +417,9 @@ pub(super) trait Scalars: Build {
                 let cmp = self.cmp(predicate, &tt, a, b);
                 self.select(&tt, &cmp, a, b)
             }
-            _ => unreachable!(),
+            _ => unreachable!(
+                "the remaining dispatch handles only integer min and max after other operations return"
+            ),
         })
     }
     fn canonical(&mut self, t: Ty, x: &Value) -> Value {

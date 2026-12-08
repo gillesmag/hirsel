@@ -294,7 +294,7 @@ impl<'a> Lower<'a> {
             let Some(grammar::Continuation::Binary(precedence, _)) =
                 grammar::continuation(operator)
             else {
-                unreachable!()
+                unreachable!("the parser assigns binary nodes only to binary continuation tokens")
             };
             // A leading minus starts a new statement or match arm (LANG-4).
             self.chain(precedence, parts[0], &parts[1..], operator == sym::MINUS)

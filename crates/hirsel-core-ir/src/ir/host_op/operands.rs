@@ -581,7 +581,7 @@ impl HostOp {
             )))))),
             Self::Accept => args.extend([v(byte), v(long), v(long)]),
             Self::LocalAddr | Self::PeerAddr | Self::UdpLocalAddr => {}
-            _ => unreachable!(),
+            _ => unreachable!("this operand table is called only for network socket operations"),
         }
         (args, vec![long, byte, word, long, byte, long, long, short])
     }

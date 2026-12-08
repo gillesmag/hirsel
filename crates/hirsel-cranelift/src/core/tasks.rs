@@ -452,7 +452,9 @@ impl Function<'_, '_, '_> {
                     RtOp::Sha1Compress => hirsel_core_sha1_compress,
                     RtOp::Sha256Blocks => hirsel_core_sha256_blocks,
                     RtOp::Sha512Blocks => hirsel_core_sha512_blocks,
-                    _ => unreachable!(),
+                    _ => unreachable!(
+                        "the enclosing dispatch selected one of the SHA block operations"
+                    ),
                 };
                 self.c_call(symbol, &[P, P, U], &[], &args[..3])?;
                 0

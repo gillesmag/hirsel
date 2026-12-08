@@ -865,7 +865,7 @@ impl Function<'_, '_, '_> {
                     let actual = call.args.get(&self.body.pools.args).unwrap();
                     let rest = if signature.dest {
                         let Arg::Address(dest) = actual[0] else {
-                            unreachable!()
+                            unreachable!("destination-passing calls take an address first")
                         };
                         args.push(self.addr(dest));
                         &actual[1..]
@@ -913,7 +913,7 @@ impl Function<'_, '_, '_> {
                 let actual = call.args.get(&self.body.pools.args).unwrap();
                 let dest = if signature.dest || signature.record.is_some() {
                     let Arg::Address(dest) = actual[0] else {
-                        unreachable!()
+                        unreachable!("a destination or record is passed first by address")
                     };
                     Some(self.addr(dest))
                 } else {
@@ -983,7 +983,7 @@ impl Function<'_, '_, '_> {
                         );
                         self.b.ins().call_indirect(sig, code, &args)
                     }
-                    Callee::Runtime(_) | Callee::PackExport(_) => unreachable!(),
+                    Callee::Runtime(_) | Callee::PackExport(_) => unreachable!("emitted above"),
                 };
                 self.calls.args = args;
                 let mut returned = [Value::from_u32(0); 3];

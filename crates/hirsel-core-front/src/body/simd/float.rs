@@ -130,7 +130,9 @@ impl Cx<'_, '_, '_> {
                     a.and_then(|v| self.packet_to_int(v, shape, item, ty, n)),
                 );
             }
-            _ => unreachable!(),
+            _ => unreachable!(
+                "floating SIMD dispatch has already selected the supported shape operations"
+            ),
         };
         self.builtin_use(f, n);
         self.source_step(n);
@@ -139,7 +141,9 @@ impl Cx<'_, '_, '_> {
                 Inst::SimdTernary { result, .. }
                 | Inst::SimdShuffle { result, .. }
                 | Inst::SimdExtract { result, .. } => result,
-                _ => unreachable!(),
+                _ => unreachable!(
+                    "this result extractor only receives the instructions constructed above"
+                ),
             };
             self.inst(i, n);
             result

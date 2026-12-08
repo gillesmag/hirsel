@@ -444,7 +444,7 @@ impl ConstCx<'_, '_> {
     }
     fn set_field(&mut self, parent: ConstValue, index: usize, value: ConstValue) {
         let ConstData::Fields { start, .. } = parent.data else {
-            unreachable!()
+            unreachable!("constant construction creates its field storage before filling any field")
         };
         self.p.constant_parts[start as usize + index] = value;
     }
@@ -511,7 +511,7 @@ impl ConstCx<'_, '_> {
                     ..value
                 })
             }
-            _ => unreachable!(),
+            _ => unreachable!("the earlier node-kind dispatch selected an array constant"),
         }
     }
     fn gap(&mut self, n: NodeId, what: &'static str) -> Option<ConstValue> {

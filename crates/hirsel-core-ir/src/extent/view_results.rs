@@ -258,7 +258,7 @@ fn lower_calls(b: &mut Body, signatures: &[Signature], changes: &[Option<SigId>]
                 {
                     let args = c.args.get(&b.pools.args).unwrap();
                     let Arg::Address(dest) = args[0] else {
-                        unreachable!()
+                        unreachable!("the old address-return signature takes its destination first")
                     };
                     let ty = signatures[c.signature.index()].dest.unwrap();
                     let borrowed = borrowed_result(b, k, dest, insts.get(j + 1));
@@ -531,7 +531,7 @@ fn infer(m: &Module, imported: &ViewImports, trial: Option<&Trial<'_>>) -> Vec<O
             }
             arms.sort_by_key(|&(i, ty, indirect)| {
                 let PlaceTy::Declared(t) = ty else {
-                    unreachable!()
+                    unreachable!("result candidates are recorded only for declared-place payloads")
                 };
                 (i, t.0, indirect)
             });

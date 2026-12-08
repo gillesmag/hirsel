@@ -821,13 +821,17 @@ fn callable_roots(
             for i in 0..len {
                 let original = match t.kind(ty) {
                     TyKind::Tuple(xs) | TyKind::Adt(_, xs) => xs[i],
-                    _ => unreachable!(),
+                    _ => unreachable!(
+                        "the outer match verified this immutable row is a tuple or nominal application"
+                    ),
                 };
                 let new = callable_roots(t, original, depth, operation);
                 if new != original {
                     match changed.get_or_insert_with(|| t.kind(ty).clone()) {
                         TyKind::Tuple(xs) | TyKind::Adt(_, xs) => xs[i] = new,
-                        _ => unreachable!(),
+                        _ => unreachable!(
+                            "the mutable copy was cloned from the tuple or nominal application"
+                        ),
                     }
                 }
             }
@@ -863,20 +867,22 @@ fn callable_signature_roots(
     operation: RootSubstitution<'_>,
 ) -> TyId {
     let TyKind::Fn(ps, r, w, k) = t.kind(ty) else {
-        unreachable!()
+        unreachable!("callable-root substitution enters this helper only for a function row")
     };
     let (len, r, w, k) = (ps.len(), *r, *w, *k);
     let mut changed: Option<Vec<(Mode, TyId)>> = None;
     for i in 0..len {
         let TyKind::Fn(ps, ..) = t.kind(ty) else {
-            unreachable!()
+            unreachable!("the function row remains immutable while its child types are interned")
         };
         let original = ps[i].1;
         let new = callable_roots(t, original, depth, operation);
         if new != original {
             let ps = changed.get_or_insert_with(|| {
                 let TyKind::Fn(ps, ..) = t.kind(ty) else {
-                    unreachable!()
+                    unreachable!(
+                        "the original function row keeps its parameters after child interning"
+                    )
                 };
                 ps.clone()
             });
@@ -889,7 +895,9 @@ fn callable_signature_roots(
     }
     let ps = changed.unwrap_or_else(|| {
         let TyKind::Fn(ps, ..) = t.kind(ty) else {
-            unreachable!()
+            unreachable!(
+                "the original function row's parameters are retained when only its result changed"
+            )
         };
         ps.clone()
     });

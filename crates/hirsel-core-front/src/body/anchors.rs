@@ -389,7 +389,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     let mut fact = 0;
                     if is_core_prelude(&p.decls[d.index()].path, &["Option", "Result"]) {
                         let DeclBody::Variant(cases) = &p.decls[d.index()].body else {
-                            unreachable!()
+                            unreachable!(
+                                "core prelude Option and Result both declare variant bodies"
+                            )
                         };
                         for (c, case) in cases.iter().enumerate() {
                             for (i, field) in case.fields.iter().enumerate() {

@@ -156,7 +156,7 @@ impl Code<'_> {
     ) {
         if op == NumericOp::TotalOrder {
             let Output::Place(to, _) = out else {
-                unreachable!()
+                unreachable!("TotalOrder's signature defines a destination for its result variant")
             };
             self.total_order(to, args[0], args[1]);
             return;
@@ -172,7 +172,11 @@ impl Code<'_> {
         };
         let ty = self.body.values[result.index()];
         if op == NumericOp::Literal {
-            let Ty::Scalar(s) = ty else { unreachable!() };
+            let Ty::Scalar(s) = ty else {
+                unreachable!(
+                    "literal lowering selects a scalar result row before decoding the bits"
+                )
+            };
             let bits = words
                 .iter()
                 .find(|(tag, _)| *tag == s)
@@ -428,7 +432,9 @@ impl Code<'_> {
                 });
                 None
             }
-            NumericOp::Literal | NumericOp::TotalOrder => unreachable!(),
+            NumericOp::Literal | NumericOp::TotalOrder => unreachable!(
+                "literal and total-order operations were handled before scalar instruction selection"
+            ),
         };
         let Some(ok) = success else { return };
         let yes = self.block(&[]);

@@ -555,7 +555,7 @@ impl Calls {
                         .find(|call| call.id == id)
                         .unwrap();
                     let Target::Indirect(site) = &call.target else {
-                        unreachable!()
+                        unreachable!("the plan retains only indirect call targets")
                     };
                     let (mut targets, closed) = self.resolve(site, &escaped, false);
                     if allow_fallback && !closed {
@@ -586,7 +586,7 @@ impl Calls {
                 .find(|call| call.id == id)
                 .unwrap();
             let Target::Indirect(site) = &call.target else {
-                unreachable!()
+                unreachable!("the call inventory retained only indirect targets")
             };
             let (exact, closed) = self.resolve(site, &escaped, false);
             let targets = if closed {

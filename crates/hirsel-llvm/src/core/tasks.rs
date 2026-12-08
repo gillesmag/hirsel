@@ -77,7 +77,9 @@ impl FunctionEmitter<'_> {
             operands.extend(rec.clone().map(ptr));
             for (p, value) in RtOp::Host(op).descriptor().params.iter().zip(args) {
                 let hirsel_core_ir::RtParam::Value(t) = p else {
-                    unreachable!()
+                    unreachable!(
+                        "the host-call descriptor represents every argument as a value parameter"
+                    )
                 };
                 operands.push(match *t {
                     hirsel_core_ir::RtTy::Ptr(_) => ptr(value.clone()),
@@ -521,7 +523,9 @@ impl FunctionEmitter<'_> {
                     RtOp::P384Verify => hirsel_core_p384_verify,
                     RtOp::P384VerifyDer => hirsel_core_p384_verify_der,
                     RtOp::Mldsa65Verify => hirsel_core_mldsa65_verify,
-                    _ => unreachable!(),
+                    _ => unreachable!(
+                        "the enclosing runtime arm selected a signature verification operation"
+                    ),
                 };
                 self.native_call(
                     name,

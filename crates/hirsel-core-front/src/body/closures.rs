@@ -283,7 +283,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 let (len, r) = (ps.len(), *r);
                 for (i, parameter) in g.params.iter().enumerate().take(len) {
                     let TyKind::Fn(ps, _, _, _) = self.t.kind(w.ty) else {
-                        unreachable!()
+                        unreachable!("the expected row is an immutable function type")
                     };
                     let expected = ps[i].1;
                     self.unify(parameter.ty, expected, &mut scratch.found);
@@ -1114,7 +1114,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             if environment {
                 let kind = expected_kind.unwrap_or(Callable::OwnSend);
                 let TyKind::Fn(ps, r, w, _) = self.t.kind(ty).clone() else {
-                    unreachable!()
+                    unreachable!("closure inference constructed a function type")
                 };
                 let ty = self.t.mk(TyKind::Fn(ps, r, w, kind));
                 let v = code.and_then(|code| self.captureless_callable(ty, code, n));
@@ -1144,7 +1144,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             kind
         };
         let TyKind::Fn(ps, r, w, _) = self.t.kind(ty).clone() else {
-            unreachable!()
+            unreachable!("closure inference constructed a function type")
         };
         let callable = self.t.mk(TyKind::Fn(ps, r, w, kind));
         let Some(own_row) = env_row else {
@@ -1155,7 +1155,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 
     pub(super) fn callable_signature(&mut self, ty: TyId) -> Result<SigId, &'static str> {
         let TyKind::Fn(ps, result, _, _) = self.t.kind(ty).clone() else {
-            unreachable!()
+            unreachable!("callable_signature takes a checked function type")
         };
         self.indirect_signature(&ps, result, &mut vec![])
     }
@@ -1851,8 +1851,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             let address = self.entry_slot(PlaceTy::Declared(env_row), n);
             return Some(self.pointer(address, n));
         }
-        let ptr_ty = self.e.decl_ptr(env_row);
-        let Ty::Ptr(pt) = ptr_ty else { unreachable!() };
+        let pt = self.e.pt(Pointee::Place(PlaceTy::Declared(env_row)));
+        let ptr_ty = Ty::Ptr(pt);
         let (environment, field) = {
             let frame = self
                 .capture_frame

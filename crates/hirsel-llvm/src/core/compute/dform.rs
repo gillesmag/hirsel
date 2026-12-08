@@ -199,7 +199,7 @@ impl Code<'_> {
     /// wrote to [`HIGH_HALF`] (W3.2).
     pub fn join_halves(&mut self, half: &Type, low: &Value) -> Value {
         let Type::Vector(lanes, _) = *half else {
-            unreachable!()
+            unreachable!("W3.2 selects vector halves")
         };
         let upper = self.load(half, &HIGH_HALF.into(), 16);
         let both: Vec<i32> = (0..2 * lanes as i32).collect();
@@ -749,7 +749,7 @@ impl Dfn<'_, '_> {
                             self.store_at(&wt, &w, &p, tag.width);
                         }
                     }
-                    _ => unreachable!(),
+                    _ => unreachable!("variant tags admitted to compute are explicit or niche"),
                 }
             }
             Inst::Alloc { .. } => self.alloc(inst)?,

@@ -78,7 +78,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 vals[2]?,
                 vals[3]?,
             ],
-            _ => unreachable!(),
+            _ => unreachable!("runtime_net_apart routes only the Shared operations here"),
         };
         let args = operands.into_iter().map(Arg::Value).collect::<Vec<_>>();
         let values = self.runtime_outputs::<8>(RtOp::Host(op), &args, n)?;

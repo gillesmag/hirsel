@@ -182,7 +182,9 @@ impl Cx<'_, '_, '_> {
             | HostOp::ClockAdvanceBoot
             | HostOp::ClockSetWall
             | HostOp::CallPayload => None,
-            _ => unreachable!(),
+            _ => unreachable!(
+                "provider lowering dispatches only the registered virtual port operations"
+            ),
         }
     }
 

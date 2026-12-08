@@ -401,7 +401,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         });
         // The message is the carrier before the signature.
         let Arg::Value(msg_len) = args[N - 2][1] else {
-            unreachable!()
+            unreachable!("each verification carrier contributes a pointer and a scalar length")
         };
         let work = match op {
             RtOp::Ed25519Verify => table::ED25519_VERIFY,
@@ -409,7 +409,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             RtOp::P384Verify | RtOp::P384VerifyDer => table::P384_VERIFY,
             RtOp::Mldsa65Verify => table::MLDSA65_VERIFY,
             RtOp::RsaVerifyPkcs1Sha256 | RtOp::RsaVerifyPssSha256 => table::RSA_VERIFY,
-            _ => unreachable!(),
+            _ => unreachable!(
+                "the crypto verifier dispatch selects only these signature verification operations"
+            ),
         };
         self.charge_work(work, msg_len, n)?;
         let word = self.runtime_row(op, args.as_flattened(), n)?[0];

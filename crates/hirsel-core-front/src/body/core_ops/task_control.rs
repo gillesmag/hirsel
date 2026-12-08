@@ -26,7 +26,7 @@ impl Cx<'_, '_, '_> {
                 self.runtime_row(RtOp::Widen, &args, n)?
             }
             Kernel::GiveBack => self.runtime_row(RtOp::GiveBack, &[Arg::Value(vals[0]?)], n)?,
-            _ => unreachable!(),
+            _ => unreachable!("the Kernel arm admits CheckCancel, Cancel, Widen or GiveBack"),
         };
         let requested = vals[usize::from(kernel == Kernel::Widen)]?;
         let ok = self.runtime_nonzero(Ty::Scalar(Scalar::U64), admitted, n)?;

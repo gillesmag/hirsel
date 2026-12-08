@@ -356,7 +356,9 @@ impl Glue<'_, '_, '_> {
                     Some(entry.meta),
                 )
             }
-            _ => unreachable!(),
+            _ => unreachable!(
+                "resumed buffer cleanup accepts only the buffer kinds that can be queued"
+            ),
         };
         if plan.count() != 0 {
             self.resume_array(&plan, [base, rank, cursor, slot, list, len], stride, state)?;
@@ -637,7 +639,9 @@ impl Glue<'_, '_, '_> {
                         self.enqueue_buffer(field, base, node, logical, list)?;
                         yields = false;
                     }
-                    _ => unreachable!(),
+                    _ => unreachable!(
+                        "the resumable field dispatcher selected a managed buffer field"
+                    ),
                 }
                 if yields {
                     let no = self.b.ins().iconst(types::I8, 0);

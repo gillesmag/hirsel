@@ -32,7 +32,7 @@ impl Cx<'_, '_, '_> {
             return true;
         }
         let [inputs @ .., sink] = self.fd.params.as_slice() else {
-            unreachable!()
+            unreachable!("codec walk admission requires a sink parameter")
         };
         let signature = inputs.iter().all(|p| p.mode == Mode::View)
             && sink.mode == Mode::View

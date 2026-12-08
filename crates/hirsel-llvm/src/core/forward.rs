@@ -134,7 +134,7 @@ impl<'a> Forwarding<'a> {
         let insts = self.body.blocks[block].insts.get(&self.body.insts).unwrap();
         let prefix = insts.iter().rposition(|i| matches!(i, Inst::Call { .. }))?;
         let Inst::Call { call } = insts[prefix] else {
-            unreachable!()
+            unreachable!("the previous scan selected the position of a call instruction")
         };
         let site = &self.body.calls[call.index()];
         if matches!(site.callee, Callee::Runtime(_) | Callee::Closure(_)) || site.fail.is_some() {
