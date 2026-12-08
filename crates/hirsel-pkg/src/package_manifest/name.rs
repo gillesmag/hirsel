@@ -57,6 +57,16 @@ pub fn any(name: &str) -> bool {
     scoped(name) || local(name) || identifier(name)
 }
 
+/// Fix dashes only in the final NAME, never in the registry host or tenant.
+pub(super) fn underscore_spelling(name: &str, valid: impl FnOnce(&str) -> bool) -> Option<String> {
+    let (prefix, tail) = name.split_at(name.rfind('/').map_or(0, |at| at + 1));
+    if !tail.contains('-') {
+        return None;
+    }
+    let fixed = format!("{prefix}{}", tail.replace('-', "_"));
+    valid(&fixed).then_some(fixed)
+}
+
 /// An alias: an identifier other than `core`.
 pub fn alias(alias: &str) -> bool {
     identifier(alias) && alias != "core"

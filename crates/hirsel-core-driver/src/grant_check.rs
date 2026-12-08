@@ -215,8 +215,18 @@ fn check_entry(
         }
         let capability = GRANT_NAMES[kind as usize];
         let site = fd.params.get(i).map_or(fd.site, |p| p.site);
+        let remedy = match (kind, fixtures.is_some()) {
+            (GrantKind::Dir, true) => format!(
+                "pass `--fixture {}=<dir>` to `hirsel test`, or add a directory grant to `{manifest_key}` in `{MANIFEST}`",
+                param.name
+            ),
+            (GrantKind::Dir, false) => {
+                format!("add `Dir(\"<dir>\")` to `{manifest_key}` in `{MANIFEST}`")
+            }
+            _ => format!("add `{capability}` to `{manifest_key}` in `{MANIFEST}`"),
+        };
         let message = format!(
-            "grant `{capability}` for parameter `{}` is not in the run's configuration; add `{capability}` to `{manifest_key}` in `{MANIFEST}`",
+            "grant `{capability}` for parameter `{}` is not in the run's configuration; {remedy}",
             param.name
         );
         out.push(Refusal {
