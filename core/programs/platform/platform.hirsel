@@ -1775,7 +1775,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         AssetsFailed(a, why) => assets_failed(mut h, a, why),
         OperatorOffer(_, _, _) => (), // platform_main opens the private handoff.
         WorkloadsSampled(conn, take samples) => workloads_sampled(mut h, conn, take samples),
-        ForkRan(..) => (),
+        ForkRan(attempt, gen, raw) => directory_fork_ran(mut h, attempt, gen, raw, mut out),
         RestoreResult(conn, raw) => restore_reply(mut h, conn, raw),
         LinkEnded(incarnation, fin) => link_ended(mut h, incarnation, fin, now.mono_ns),
         TelemetryRefusedSettings => {

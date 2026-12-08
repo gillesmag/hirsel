@@ -808,6 +808,95 @@ fn catalog_dispatches_capture_only_to_its_registered_holder(
         }
         assert(option.is_some(selecting) == matches)
     }
+    let Some(RunFork(_, _, attempt, gen, _)) = selecting else {
+        fail("missing Directory selector")
+    }
+    let token = store.RestoreToken(
+        parent: store.StoreId(hi, lo),
+        capture_attempt: job.intent.attempt,
+        boundary: store.format.RestoreBoundary(
+            source_kind: 0,
+            base_ordinal: 1,
+            base_digest: 7,
+            unit: 2,
+            epoch: 1,
+            unit_digest: 11,
+            frame_end: 3,
+        ),
+    )
+    let plan = store.ForkRestorePlan(
+        point: store.RestorePoint(
+            token,
+            branch: 0,
+            version: 17,
+            at: 100,
+            main_version: 17,
+            main_at: 100,
+            activation: 1,
+            binding: [13; 32],
+            recipe: [0; 32],
+        ),
+        child: store.StoreId(hi: 99, lo: 101),
+        attempt: job.intent.attempt,
+    )
+    let selected = plan_bytes(runner.DirectoryForkAnswer(
+        generation: gen,
+        outcome: ForkSelected(clone(plan)),
+    ))
+    let prior = catalog_version(r)
+    for (a, generation) in [(launcher.Attempt(hi: 4, lo: 9), gen), (attempt, gen + 1)] {
+        let issued = apply(mut r, Got(ForkRan(a, generation, clone(selected))))
+        assert(catalog_version(r) == prior)
+        for req in issued {
+            if let RunFork(..) = req {
+                fail("foreign selection started a founder")
+            }
+        }
+    }
+    let mut unapproved = clone(plan)
+    unapproved.point.binding = [7; 32]
+    let wrong = plan_bytes(runner.DirectoryForkAnswer(
+        generation: gen,
+        outcome: ForkSelected(take unapproved),
+    ))
+    let refused = apply(mut r, Got(ForkRan(attempt, gen, take wrong)))
+    assert(catalog_version(r) == prior)
+    for req in refused {
+        if let RunFork(..) = req {
+            fail("another approved image binding started a founder")
+        }
+    }
+    let commands = apply(mut r, Got(ForkRan(attempt, gen, clone(selected))))
+    let mut recovered = false
+    for cmd in commands {
+        if let RunFork(_, target, a, g, raw) = cmd {
+            assert(a == attempt && g == gen && target.name == dest)
+            let co: std.codec.Codec[runner.DirectoryForkJob] = std.codec.of()
+            let checked = result.unwrap(std.codec.decode(co, raw))
+            let RecoverFork(p) = checked.step else {
+                fail("pin did not check the destination first")
+            }
+            assert(plan_bytes(p) == plan_bytes(plan))
+            recovered = true
+        }
+    }
+    expect(recovered, "Catalog dropped the selected plan before destination recovery")
+    open_place_ask(mut r, hub, 43, begin_fork_frame(job, approval.withdrawal))
+    let absent = plan_bytes(runner.DirectoryForkAnswer(generation: gen, outcome: ForkNeedsCapture))
+    let mut found = false
+    for cmd in apply(mut r, Got(ForkRan(attempt, gen, take absent))) {
+        if let RunFork(_, target, a, g, raw) = cmd {
+            assert(a == attempt && g == gen && target.name == dest)
+            let co: std.codec.Codec[runner.DirectoryForkJob] = std.codec.of()
+            let checked = result.unwrap(std.codec.decode(co, raw))
+            let FoundFork(p) = checked.step else {
+                fail("missing destination did not use the pinned capture")
+            }
+            assert(plan_bytes(p) == plan_bytes(plan))
+            found = true
+        }
+    }
+    expect(found && !has_group(r, dest), "founder was skipped or published early")
     assert(!has_group(r, dest) && launches(r, dest) == 0)
     let mut again = restart(take r, 8)
     expect(
