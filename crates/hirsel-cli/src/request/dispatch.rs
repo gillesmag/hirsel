@@ -9,6 +9,11 @@ mod envelope;
 mod internal;
 #[path = "replay.rs"]
 mod replay;
+#[path = "show_settings.rs"]
+mod show_settings;
+#[cfg(test)]
+#[path = "show_settings_tests.rs"]
+mod show_settings_tests;
 #[path = "workspace.rs"]
 mod workspace;
 use envelope::{error_to_envelope, structured_execution};
@@ -525,6 +530,9 @@ pub(super) fn run(
         }
         Invocation::Lsp(_) => conclude(Outcome::Exit(crate::lsp::run(compiler)?)),
         Invocation::Eval(request) => conclude(Outcome::Exit(crate::eval::run(compiler, request)?)),
+        Invocation::Compiler(request) if request.options.contains(&Opt::ShowSettings) => {
+            run_compiler(compiler, request, None, false)
+        }
         Invocation::Compiler(request) if remote_test::requested(&request) => {
             conclude(Outcome::Exit(remote_test::client(compiler, request)?))
         }
@@ -596,7 +604,7 @@ pub fn main(compiler: hirsel_core_ids::CompilerIdentity, mut args: Vec<String>) 
     } else {
         None
     };
-    let bypass_resident = structured_execution(&args).is_some();
+    let bypass_resident = structured_execution(&args).is_some() || show_settings::requested(&args);
     if report.is_none()
         && !bypass_resident
         && let Some(code) = crate::resident::submit(&args)
@@ -722,6 +730,7 @@ pub(in crate::request) fn run_compiler(
     dev: Option<compiler::BuildRequest<'_, '_>>,
     sdk_describe: bool,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
+    let show_settings = invocation.options.contains(&Opt::ShowSettings);
     if invocation.command.name == "replay" {
         return conclude(Outcome::Exit(replay::run(compiler, invocation)?));
     }
@@ -731,6 +740,9 @@ pub(in crate::request) fn run_compiler(
             .iter()
             .any(|opt| matches!(opt,Opt::Target(t) if compute::is_target(t)))
     {
+        if show_settings {
+            return Err("--show-settings currently requires a native build target".into());
+        }
         compute::build(compiler, invocation.positional, invocation.options, false)?;
         return conclude(Outcome::Exit(0));
     }
@@ -743,7 +755,7 @@ pub(in crate::request) fn run_compiler(
     }
     let structured = matches!(invocation.command.name, "run" | "prof run")
         && invocation.options.contains(&Opt::Json);
-    let streams = if structured {
+    let streams = if structured && !show_settings {
         match launch::guest_streams() {
             Ok(streams) => Some(streams),
             Err(error) => {
@@ -840,31 +852,24 @@ pub(in crate::request) fn run_compiler(
             remote_settings.insert(&value)?;
         }
     }
-    let checks_source = matches!(command, "check" | "build" | "run");
     let config = hirsel_config_schema::user_config::load()?;
-    if checks_source
-        && let Some(data) = config
-            .as_ref()
-            .and_then(|c| c.host.as_ref())
-            .and_then(|h| h.data.as_ref())
-    {
-        use crate::launch_settings::{SCHEMA_DEPTH, SCHEMA_NODES};
-        for (field, value) in [
-            (SCHEMA_NODES, data.schema_nodes),
-            (SCHEMA_DEPTH, data.schema_depth),
-        ] {
-            if let Some(n) = value {
-                invocation
-                    .options
-                    .push(Opt::Setting(format!("{}={n}", field.key)));
-            }
-        }
+    if let Some(config) = &config {
+        environment::configure_source(&mut invocation, command, config);
     }
     if command == "run" {
         flags::foreign_arguments(
             &mut invocation,
             config.as_ref().and_then(|c| c.foreign.as_ref()),
         )?;
+    }
+    if show_settings {
+        return show_settings::run(
+            invocation,
+            package_mode,
+            package_store,
+            output_kind,
+            emit_recipe,
+        );
     }
     let (remote, verdict_epochs) = flags::remote_session(
         &transport,

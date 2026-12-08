@@ -545,6 +545,7 @@ pub enum DocsOption {
 pub enum CompilerOption {
     SettingsFile(String),
     Setting(String),
+    ShowSettings,
     Backend(String),
     Cc(String),
     CheckAgainst(String),

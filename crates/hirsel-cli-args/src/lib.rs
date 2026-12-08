@@ -155,13 +155,13 @@ commands! {
         New(NewOption), One: HELP, Lib, Place;
     #[first_day]
     "check", "check [package-dir | --workspace [DIR]] [options]", "Check a package, workspace, or explicit input manifest.";
-        [Check] Compiler(CompilerOption), One: Setting as Repeatable,
+        [Check] Compiler(CompilerOption), One: Setting as Repeatable, ShowSettings,
             PackageStore, Locked, Offline, Frozen, HELP, Workspace, Json, SourceCore, SourceStd, CoreProduct, Entry, Libraries,
             Store, Inputs, Metrics, ProfileFront, Image, CheckAgainst as Once;
         exits Finite [NotAPlace] forwards;
     #[first_day]
     "test", "test [package-dir | --workspace [DIR]] [options]", "Run each discovered @test in an independent process. When hirsel.hcfg declares tests, set limit, dirs and grants there.";
-        [Test] Compiler(CompilerOption), One: Setting as Repeatable,
+        [Test] Compiler(CompilerOption), One: Setting as Repeatable, ShowSettings,
             PackageStore, Locked, Offline, Frozen, Replay, Tape, ExpectVerdict, Laws, TestDebug, HELP,
             Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, Entry as Repeatable, TestJobs,
             LinkOnly, TestTimeout, Rerun, TestFailed, TestRemote as Once, TestFixture as Repeatable, FailFast, FailEach, ListTests, TestCache, NoCacheWrite, TestOutputs, ExplainTests, TestSince, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,
@@ -171,7 +171,7 @@ commands! {
         exits Finite [Interrupted];
     #[first_day]
     "run", "run [package-dir] [options] [-- arguments...]", "Build and run a native executable.";
-        [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable, SettingsFile as Once,
+        [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable, SettingsFile as Once, ShowSettings,
             PackageStore, Locked, Offline, Frozen, Record, HELP, Json, SourceCore, SourceStd, CoreProduct,
             Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator,
             Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
@@ -360,7 +360,7 @@ commands! {
     "compute parity", "compute parity [package-dir] [--export DEFINITION]... [--state DEFINITION] (--input HEX... | --inputs FILE)", "Compare encoded calls on native and Wasm32.";
         ComputeParity(ComputeParityOption), One: HELP, ComputeExport as Repeatable, ComputeInput as Repeatable, ComputeInputs as Once, ComputeState as Once;
     "build", "build [package-dir | --workspace [DIR] | --recipe HASH] [options]", "Build native or freestanding Wasm output, or publish a release recipe.";
-        [Build] Compiler(CompilerOption), One: Setting as Repeatable,
+        [Build] Compiler(CompilerOption), One: Setting as Repeatable, ShowSettings,
             PackageStore, Locked, Offline, Frozen, Recipe, CodeStore, ReleaseManifest,
             HELP, Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Output, Entry, Libraries,

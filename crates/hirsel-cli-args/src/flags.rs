@@ -16,6 +16,7 @@ flags! {
     SetupCatalog ["--catalog"] "DIR" => "Read signed release statements from this directory instead of the network.";
     SettingsFile ["--settings"] "FILE" => "Read the host settings for this command from a typed settings file.";
     Setting ["--set"] "KEY=VALUE" => "Set a qualified launch setting. See hirsel settings describe.";
+    ShowSettings ["--show-settings"] => "Show the request settings and exit before compilation.";
     Invitation ["--invitation"] "FILE" => "Use a private operator invitation file (create with up, redeem with login).";
     LocalOperator ["--local"] => "Select the host state directory on this machine.";
     Plan ["--plan"] => "Stop at a reviewable plan before activating the release.";

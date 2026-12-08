@@ -68,7 +68,7 @@ pub(super) fn call(tokens: &[Token], cursor: u32) -> Option<(Span, usize)> {
 }
 
 /// Turn the compiler's written declaration signature into LSP parameter labels.
-pub(super) fn help(signature: &str, argument: usize) -> Option<Value> {
+pub(super) fn help(signature: &str, argument: usize, label_offsets: bool) -> Option<Value> {
     use TokenKind::*;
     let lexed = lex(signature, &mut Symbols::default());
     let mut delimiters = Vec::new();
@@ -80,23 +80,29 @@ pub(super) fn help(signature: &str, argument: usize) -> Option<Value> {
             && matches!(token.kind, Comma | RParen)
             && let Some(start) = start.replace(token.span.end as usize)
         {
-            let label = signature[start..token.span.start as usize].trim();
+            let parameter = &signature[start..token.span.start as usize];
+            let label = parameter.trim();
             if !label.is_empty() {
+                let label = if label_offsets {
+                    // LSP parameter labels always use UTF-16 offsets, independent
+                    // of the negotiated encoding for document positions.
+                    let start = start + parameter.len() - parameter.trim_start().len();
+                    let start = signature[..start].encode_utf16().count();
+                    json!([start, start + label.encode_utf16().count()])
+                } else {
+                    json!(label)
+                };
                 parameters.push(json!({"label": label}));
             }
             if token.kind == RParen {
-                let active = parameters
-                    .len()
-                    .checked_sub(1)
-                    .map(|last| argument.min(last));
-                let mut help = json!({
+                if parameters.is_empty() || argument >= parameters.len() {
+                    return None;
+                }
+                return Some(json!({
                     "signatures": [{"label": signature, "parameters": parameters}],
                     "activeSignature": 0,
-                });
-                if let Some(active) = active {
-                    help["activeParameter"] = json!(active);
-                }
-                return Some(help);
+                    "activeParameter": argument,
+                }));
             }
         }
         if let Some(close) = closing(token.kind) {

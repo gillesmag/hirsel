@@ -976,6 +976,17 @@ resolves a package (`check`, `build`, `run`, `test`, `inspect`, `lock`, `update`
 
 A package supplied this way keeps its toolchain lock row and is not a workspace member.
 
+### Request settings
+
+`hirsel check`, `hirsel build`, `hirsel test` and `hirsel run` take
+`--show-settings`. The command prints its decoded settings and exits before
+reading package sources, resolving dependencies, or opening the stores. The
+preview includes the target, engines, profile, explicit grants, lock mode,
+paths and launch settings selected by the command line and user configuration.
+Settings determined by the package or the selected entry are resolved when the
+command runs. `--json` puts the same settings in the CLI envelope's `result`.
+The build preview accepts native targets.
+
 ## Native build options
 
 `hirsel run` uses a temporary executable in the request's store by default.

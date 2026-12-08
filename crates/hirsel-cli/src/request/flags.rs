@@ -340,6 +340,7 @@ impl CompilerFlags {
                 | Opt::ReplayEntry(_)
                 | Opt::ReplayRelease(_)
                 | Opt::ReplayCandidate(_)
+                | Opt::ShowSettings
                 | Opt::Transitive
                 | Opt::Unused
                 | Opt::TestRemote(_)

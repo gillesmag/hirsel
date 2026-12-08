@@ -5,10 +5,13 @@ use super::*;
 #[test]
 fn stdio_signature_help_and_deferred_fixes_follow_the_current_document() {
     let app = format!(
-        "{P1_APP}fn combine(first: u64, second: u64) -> u64 {{ first + second }}\nfn call() -> u64 {{ combine(width(4u64), 5u64) }}\n"
+        "{P1_APP}fn combine(first: u64, second: u64) -> u64 {{ first + second }}\nfn call() -> u64 {{ combine(width(4u64), 5u64) }}\nfn empty() {{}}\nfn call_empty() {{ empty() }}\n"
     );
     let lib = format!("{LIB_GOOD}\nfn edit(mut xs: List[u64]) {{ list.clear(xs) }}\n");
-    let capabilities = json!({"textDocument": {"codeAction": {"dataSupport": true, "resolveSupport": {"properties": ["edit"]}}}});
+    let capabilities = json!({"textDocument": {
+        "codeAction": {"dataSupport": true, "resolveSupport": {"properties": ["edit"]}},
+        "signatureHelp": {"signatureInformation": {"parameterInformation": {"labelOffsetSupport": true}}},
+    }});
     p1_with_capabilities(&app, &lib, capabilities, |client, app, library, source| {
         client.request(
             2,
@@ -18,14 +21,27 @@ fn stdio_signature_help_and_deferred_fixes_follow_the_current_document() {
         let reply = client.response(2);
         assert_eq!(reply["result"]["activeParameter"], 1, "{reply}");
         let signature = &reply["result"]["signatures"][0];
-        assert!(
-            signature["label"].as_str().unwrap().contains("combine("),
-            "{reply}"
+        let label = signature["label"].as_str().unwrap();
+        assert!(label.contains("combine("), "{reply}");
+        for (parameter, expected) in signature["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(["first: u64", "second: u64"])
+        {
+            let range = parameter["label"].as_array().unwrap();
+            let start = range[0].as_u64().unwrap() as usize;
+            let end = range[1].as_u64().unwrap() as usize;
+            let utf16: Vec<_> = label.encode_utf16().collect();
+            assert_eq!(String::from_utf16(&utf16[start..end]).unwrap(), expected);
+        }
+        assert_eq!(signature["parameters"].as_array().unwrap().len(), 2);
+        client.request(
+            7,
+            "textDocument/signatureHelp",
+            at(app, source, P1_APP.lines().count() + 3, ") }"),
         );
-        assert_eq!(
-            signature["parameters"],
-            json!([{"label": "first: u64"}, {"label": "second: u64"}])
-        );
+        assert_eq!(client.response(7)["result"], Value::Null);
 
         let tail = "fn unfinished() { combine(width(4u64),";
         client.change(app, 2, json!([{"text": format!("{source}{tail}")}]));

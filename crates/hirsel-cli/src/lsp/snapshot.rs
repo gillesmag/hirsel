@@ -171,6 +171,7 @@ impl EditorSnapshot {
         path: &Path,
         position: Position,
         encoding: Encoding,
+        label_offsets: bool,
     ) -> Option<Value> {
         let text = self.origins.get(path)?;
         let cursor = self.offset(path, position, encoding)?;
@@ -194,7 +195,7 @@ impl EditorSnapshot {
             })
             .min_by_key(|(width, _)| *width);
         if let Some((_, signature)) = signature {
-            return super::signature_help::help(signature, argument);
+            return super::signature_help::help(signature, argument, label_offsets);
         }
         // A syntax-refused item has no resolved uses. Completion's lexical
         // lookup still respects the declarations visible at the callee.
@@ -205,7 +206,7 @@ impl EditorSnapshot {
             .as_array()?
             .iter()
             .find(|item| item["label"] == label)?;
-        super::signature_help::help(candidate["detail"].as_str()?, argument)
+        super::signature_help::help(candidate["detail"].as_str()?, argument, label_offsets)
     }
 
     pub(super) fn retain(

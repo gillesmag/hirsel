@@ -23,32 +23,57 @@ pub(super) fn store(
 ) -> io::Result<(PathBuf, hirsel_core_driver::Store)> {
     use hirsel_core_driver::Store;
     let product = matches!(command, "image" | "core-product" | "std-product");
-    let path = match (explicit, install) {
-        (Some(path), _) => path,
-        (_, Some(install)) => install.join(install_layout::PACKAGES),
-        _ => {
-            let root = hirsel_config_schema::user_config::compiler_store()?;
-            let store = Store::cas(&root)?;
-            if !product {
-                return Ok((root, store));
-            }
-            // The products live in the content store's root, so they hold
-            // its lock for `cache clean`.
-            let path = root.join(if command == "image" {
-                "products/image"
-            } else {
-                "products"
-            });
-            let products = store.product_within(&path)?;
-            return Ok((path, products));
-        }
-    };
+    let default_store = explicit.is_none() && install.is_none();
+    let path = store_path(explicit, install)?;
+    if product && default_store {
+        // The products live in the content store's root, so they hold
+        // its lock for `cache clean`.
+        let store = Store::cas(&path)?;
+        let path = path.join(if command == "image" {
+            "products/image"
+        } else {
+            "products"
+        });
+        let products = store.product_within(&path)?;
+        return Ok((path, products));
+    }
     let store = if install.is_some() || product {
         Store::new(&path)?
     } else {
         Store::cas(&path)?
     };
     Ok((path, store))
+}
+
+pub(super) fn configure_source(
+    invocation: &mut hirsel_cli_args::Request<super::Opt>,
+    command: &str,
+    config: &hirsel_config_schema::user_v1::Config,
+) {
+    use super::Opt;
+    use crate::launch_settings::{SCHEMA_DEPTH, SCHEMA_NODES};
+    if matches!(command, "check" | "build" | "run")
+        && let Some(data) = config.host.as_ref().and_then(|host| host.data.as_ref())
+    {
+        for (field, value) in [
+            (SCHEMA_NODES, data.schema_nodes),
+            (SCHEMA_DEPTH, data.schema_depth),
+        ] {
+            if let Some(value) = value {
+                invocation
+                    .options
+                    .push(Opt::Setting(format!("{}={value}", field.key)));
+            }
+        }
+    }
+}
+
+pub(super) fn store_path(explicit: Option<PathBuf>, install: Option<&Path>) -> io::Result<PathBuf> {
+    match (explicit, install) {
+        (Some(path), _) => Ok(path),
+        (_, Some(install)) => Ok(install.join(install_layout::PACKAGES)),
+        _ => hirsel_config_schema::user_config::compiler_store(),
+    }
 }
 
 pub(super) fn core_product(explicit: Option<PathBuf>) -> io::Result<PathBuf> {
