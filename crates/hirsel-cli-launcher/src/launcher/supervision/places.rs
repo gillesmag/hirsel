@@ -7,6 +7,9 @@ use super::super::session::{Child, Event};
 use super::{ChildNotice, ChildSupervisor, WatchTarget};
 use std::io;
 
+#[path = "places_input.rs"]
+mod input;
+
 /// The longest request frame relayed: a `PlacesAsked` carrying it still fits one control
 /// frame.
 const REQUEST_BYTES: usize = super::super::session::MAX_FRAME - (1 << 20);
@@ -19,6 +22,7 @@ const UNAVAILABLE: u8 = 5;
 
 pub(in crate::launcher) struct PlacesStream {
     conn: Conn,
+    input: input::Input,
     /// Each `Places` parameter's position and name, from the image's launch plan.
     grants: hirsel_launch::PlacesService,
     /// The number of the stream's next request.
@@ -31,6 +35,7 @@ impl PlacesStream {
     pub(in crate::launcher) fn new(conn: Conn, grants: hirsel_launch::PlacesService) -> Self {
         Self {
             conn,
+            input: input::Input::default(),
             grants,
             next: 0,
             asked: None,
@@ -48,17 +53,20 @@ impl PlacesStream {
     /// Read the child's requests while none is with the host. A request that names no
     /// parameter of the image, or names none and is not a seed request, is answered here.
     fn read(&mut self, child: &Child, notices: &mut Vec<ChildNotice>) {
-        if self.asked.is_none() {
-            self.conn.fill();
-        }
-        while self.asked.is_none() {
-            let Some(body) = self.frame() else {
-                break;
-            };
-            self.ask(child, body, notices);
-        }
         self.conn.flush();
-        self.conn.paused = self.asked.is_some();
+        if self.asked.is_none() && self.conn.output.is_empty() && !self.conn.closed {
+            match self.input.next(&mut self.conn) {
+                Ok(Some(body)) => self.ask(child, body, notices),
+                Ok(None) => (),
+                Err(_) => self.input.close(&mut self.conn),
+            }
+            self.conn.flush();
+        }
+        self.conn.paused = self.asked.is_some() || !self.conn.output.is_empty();
+    }
+
+    fn deadline(&self) -> Option<u64> {
+        self.input.deadline(&self.conn.input)
     }
 
     fn ask(&mut self, child: &Child, body: Vec<u8>, notices: &mut Vec<ChildNotice>) {
@@ -96,23 +104,14 @@ impl PlacesStream {
     /// A new session: the host will not answer the request it had, so the child hears
     /// `Unavailable` and may call again.
     fn abandon(&mut self) {
+        if self.deadline().is_some() {
+            self.input.close(&mut self.conn);
+        }
         if self.asked.take().is_some() {
             self.reply(&[UNAVAILABLE]);
             self.conn.flush();
             self.conn.paused = false;
         }
-    }
-
-    fn frame(&mut self) -> Option<Vec<u8>> {
-        let size = u64::from_le_bytes(self.conn.input.get(..8)?.try_into().unwrap());
-        if size == 0 || size > REQUEST_BYTES as u64 {
-            self.conn.closed = true;
-            return None;
-        }
-        let size = size as usize;
-        let body = self.conn.input.get(8..8 + size)?.to_vec();
-        self.conn.input.drain(..8 + size);
-        Some(body)
     }
 
     fn reply(&mut self, body: &[u8]) {
@@ -191,8 +190,50 @@ impl ChildSupervisor {
         notices: &mut Vec<ChildNotice>,
     ) -> io::Result<()> {
         if let Some(stream) = self.places_of(child) {
+            let previous = stream.deadline();
             stream.read(child, notices);
             stream.conn.watch()?;
+            let next = stream.deadline();
+            self.update_places_deadline(child, previous, next);
+        }
+        Ok(())
+    }
+
+    fn update_places_deadline(&mut self, child: &Child, previous: Option<u64>, next: Option<u64>) {
+        if previous == next {
+            return;
+        }
+        if let Some(end) = previous {
+            self.places_deadlines.remove(&(end, child.clone()));
+        }
+        if let Some(end) = next {
+            self.places_deadlines.insert((end, child.clone()));
+        }
+    }
+
+    pub(in crate::launcher) fn places_timeout(&self) -> Option<std::time::Duration> {
+        let (end, _) = self.places_deadlines.first()?;
+        let now = hirsel_rt_kernel::tasks::clock::monotonic_ns();
+        Some(std::time::Duration::from_nanos(end.saturating_sub(now)))
+    }
+
+    pub(super) fn expire_places_input(&mut self) -> io::Result<()> {
+        if self.places_deadlines.is_empty() {
+            return Ok(());
+        }
+        let now = hirsel_rt_kernel::tasks::clock::monotonic_ns();
+        while self
+            .places_deadlines
+            .first()
+            .is_some_and(|(end, _)| *end <= now)
+        {
+            let (end, child) = self.places_deadlines.pop_first().expect("checked above");
+            if let Some(stream) = self.places_of(&child)
+                && stream.deadline() == Some(end)
+            {
+                stream.input.close(&mut stream.conn);
+                stream.conn.watch()?;
+            }
         }
         Ok(())
     }
@@ -206,13 +247,17 @@ impl ChildSupervisor {
         notices: &mut Vec<ChildNotice>,
     ) {
         if let Some(stream) = self.places_of(child) {
+            let previous = stream.deadline();
             stream.answered(child, n, reply, notices);
             let _ = stream.conn.watch();
+            let next = stream.deadline();
+            self.update_places_deadline(child, previous, next);
         }
     }
 
     /// Hello: every request a host had is answered `Unavailable`.
     pub(in crate::launcher) fn abandon_places(&mut self) {
+        self.places_deadlines.clear();
         for pack in self.named_packs.values_mut() {
             for prepared in pack.starting.values_mut() {
                 if let Some(stream) = prepared.places.as_mut() {
@@ -247,8 +292,13 @@ impl ChildSupervisor {
             .and_then(|kept| kept.process.as_mut())
             .and_then(|p| p.places.take())
         {
-            self.tokens.remove(&stream.token());
+            self.unwatch_places(child, &stream);
         }
+    }
+
+    pub(super) fn unwatch_places(&mut self, child: &Child, stream: &PlacesStream) {
+        self.tokens.remove(&stream.token());
+        self.update_places_deadline(child, stream.deadline(), None);
     }
 
     fn places_of(&mut self, child: &Child) -> Option<&mut PlacesStream> {

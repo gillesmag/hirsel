@@ -831,7 +831,7 @@ impl ChildSupervisor {
                             self.tokens.remove(&delivery.watch.token());
                         }
                         if let Some(stream) = prepared.places {
-                            self.tokens.remove(&stream.token());
+                            self.unwatch_places(&child, &stream);
                         }
                         self.end_stderr(&child, prepared.stderr, Status::Code(1));
                         self.fail_active_start(&child, Refusal::Spawn(why), notices);
@@ -896,7 +896,7 @@ impl ChildSupervisor {
                     self.tokens.remove(&delivery.watch.token());
                 }
                 if let Some(stream) = prepared.places {
-                    self.tokens.remove(&stream.token());
+                    self.unwatch_places(&child, &stream);
                 }
                 self.end_stderr(&child, prepared.stderr, Status::Signal(libc::SIGKILL));
                 let why = Refusal::Spawn("the pack host was lost".into());

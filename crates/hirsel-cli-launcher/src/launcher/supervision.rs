@@ -145,6 +145,7 @@ pub(super) struct ChildSupervisor {
     group_live: FxHashMap<Group, usize>,
     group_serving: FxHashMap<Group, usize>,
     tokens: FxHashMap<u64, WatchTarget>,
+    places_deadlines: BTreeSet<(u64, Child)>,
     already_exited: Vec<Child>,
     fronts: front::Fronts,
     pack_config: Option<std::sync::Arc<packed::PackConfig>>,
@@ -211,6 +212,7 @@ impl ChildSupervisor {
             group_live: FxHashMap::default(),
             group_serving: FxHashMap::default(),
             tokens: FxHashMap::default(),
+            places_deadlines: BTreeSet::new(),
             already_exited: Vec::new(),
             fronts: front::Fronts::default(),
             pack_config: None,
@@ -786,6 +788,7 @@ impl ChildSupervisor {
         let mut exits = std::mem::take(&mut self.already_exited);
         let mut arrivals = Vec::new();
         self.turn_ingress(poll, events, notices)?;
+        self.expire_places_input()?;
         self.turn_pack_host(events, notices)?;
 
         for event in events {

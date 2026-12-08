@@ -909,6 +909,7 @@ impl<I: Images> Launcher<I> {
         let timeout = [
             timeout,
             self.bootstrap.as_ref().and_then(|b| b.timeout()),
+            self.supervisor.places_timeout(),
             self.supervisor.ingress_timeout(),
             self.supervisor.cleanup_timeout(),
             self.telemetry.as_ref().and_then(telemetry::Unit::timeout),
