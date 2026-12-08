@@ -633,6 +633,7 @@ fn hosted_cold_recovery_waits_for_store_acceptance(
     let (take input, take _output) = net.split(take private)
     let mut lifecycle = take input
     let startup = ServingStartup(
+        places: None,
         front: take front,
         lifecycle: LifecycleStartup(
             stream: take stream,
@@ -939,6 +940,7 @@ fn hosted_row_refusal_releases_pause(
     let mut old_in = take old_read
     let mut old_out = take wr
     let startup = ServingStartup(
+        places: None,
         front: take front,
         lifecycle: LifecycleStartup(
             stream: take stream,
@@ -1304,6 +1306,7 @@ fn held_deploy_case(
     let mut old_in = take old_read
     let mut old_out = take old_write
     let startup = ServingStartup(
+        places: None,
         front: take front,
         lifecycle: LifecycleStartup(
             stream: take stream,

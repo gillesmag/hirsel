@@ -7,6 +7,7 @@ pub type ServedSeat: send {
 }
 
 pub type SeatStartup: send {
+    places: Option[(Socket, Socket)],
     fields: ServingFields,
     front: Socket,
     lifecycle: Socket,
@@ -46,6 +47,7 @@ pub fn serve_simulated_seat[G: send, H: shareable + inert + send, S: send, A: se
     take stop: Receiver[()],
 ) -> Result[Ended, StartError] waits {
     let SeatStartup(
+        places: take places,
         fields: take fields,
         front: take front,
         lifecycle: take lifecycle,
@@ -53,6 +55,7 @@ pub fn serve_simulated_seat[G: send, H: shareable + inert + send, S: send, A: se
         seat: take source,
     ) = take launch
     let startup = ServingStartup(
+        places: take places,
         front: take front,
         lifecycle: LifecycleStartup(
             stream: take lifecycle,

@@ -272,6 +272,7 @@ fn seat_spawn(
         retention: list.new(),
     )
     let startup = runner.SeatStartup(
+        places: None,
         fields: take fields,
         front: take front,
         lifecycle: take lifecycle,

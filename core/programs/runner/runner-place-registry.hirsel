@@ -1150,15 +1150,22 @@ fn start_hub_places_task(
     tasks: Tasks,
     take to_head: Sender[HeadInput],
     classes: List[PlaceClassBound],
+    take supplied: Option[(Socket, Socket)],
 ) -> Option[Task[()]] {
     if list.len(classes) == 0u64 {
         return None
     }
-    let Some(take local) = hub_places_session(0u64) else {
-        return None
-    }
-    let Some(take upstream) = hub_places_session(1u64) else {
-        return None
+    let (take local, take upstream) = match take supplied {
+        Some((take local, take upstream)) => (take local, take upstream),
+        None => {
+            let Some(take local) = hub_places_session(0u64) else {
+                return None
+            }
+            let Some(take upstream) = hub_places_session(1u64) else {
+                return None
+            }
+            (take local, take upstream)
+        },
     }
     let job = HubPlacesTask(
         local: take local,

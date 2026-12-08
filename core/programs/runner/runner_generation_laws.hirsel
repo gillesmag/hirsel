@@ -1607,6 +1607,7 @@ fn runner_host_writer_streams_large_describe(
     fields.n_place = n_place
     fields.n_place_explicit = true
     let startup = ServingStartup(
+        places: None,
         front: take front_end,
         lifecycle: LifecycleStartup(
             stream: take ctrl_place,

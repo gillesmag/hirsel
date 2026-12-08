@@ -76,6 +76,7 @@ type LifecycleStartup: send {
 }
 
 pub opaque type ServingStartup: send {
+    places: Option[(Socket, Socket)],
     front: Socket,
     lifecycle: LifecycleStartup,
     fields: ServingFields,
@@ -98,6 +99,7 @@ fn serving_startup(a: Args, read: HostControlRead) -> Result[Option[ServingStart
         return Error(Missing("scratch"))
     }
     Ok(Some(ServingStartup(
+        places: None,
         front: take front,
         lifecycle: LifecycleStartup(stream: take control, scratch, read_control: read),
         fields: take fields,
