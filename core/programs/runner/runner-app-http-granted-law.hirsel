@@ -876,7 +876,7 @@ fn app_http_granted_calls_follow_the_cut(
         take head_http,
         take serve_http,
         take _stopping,
-    ) = split_place_http(take app, take funds, take unbound, settings, false)
+    ) = split_place_http(take app, take funds, take unbound, settings, false, no_place_admission())
     let mut made_old = activate_place(code.describe(grant_cut_old), n_place)
     let ServingActivation(
         handle: old_handle,
@@ -1048,6 +1048,7 @@ fn app_http_granted_calls_follow_the_cut(
             digest: arc.new(list.new()),
             n_place: n_place,
             rooms,
+            admission: no_place_admission(),
             head: channel.sender(head_to),
             replace_front: false,
             orders: latest.handle(orders),

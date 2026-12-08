@@ -141,6 +141,7 @@ type HttpSource[G: send, H: shareable + inert + send, A: send]: send {
     funds: HttpFunding,
     site: bool,
     policy: operator.HttpPolicy,
+    admission: PlaceAdmission,
 }
 
 // What sizing settles for one registration: the serving task's read allowance and
@@ -377,6 +378,7 @@ fn split_place_http[G: send, H: shareable + inert + send, A: send](
     take binding: Option[BindGrant[G]],
     settings: operator.BoundPlace,
     site: bool,
+    admission: PlaceAdmission,
 ) -> (HeadHttp[G, H, A], ServeHttp[G, H, A], Sender[u64]) {
     let PlaceHttp(
         raw: take raw,
@@ -422,6 +424,7 @@ fn split_place_http[G: send, H: shareable + inert + send, A: send](
             funds: take head_funds,
             site,
             policy: operator.http_policy(settings),
+            admission,
         ),
         prepared: take prepared,
         successor: take successor,
@@ -750,7 +753,7 @@ fn place_http_sizing[G: send, H: shareable + inert + send, A: send](
     ) = quote_place_http_transport(http, layout, funds.state_bytes, upgrade_bound, largest) else {
         return Error(Missing("HTTP configuration"))
     }
-    let sessions = quote_place_http_sessions(http, option.is_some(reg.lifecycle))
+    let sessions = quote_place_http_sessions(source.admission) ?=> hosting_shortage
     let mut reply_max = template_reply_max(reg.t)
     let mut relay_key = relay_key_max(reg.t, list.len(reg.t.rows))
     if let Some(earlier) = previous {
@@ -929,13 +932,21 @@ fn quote_place_http_transport(
     )
 }
 
-fn quote_place_http_sessions(cfg: std.http.Config, lifecycle: bool) -> u64 {
-    if !lifecycle {
+fn http_admission_live(cfg: std.http.Config, managed: bool) -> u64 noalloc {
+    if !managed || cfg.sockets_max == 0u64 || cfg.http_max == 0u64 {
         return 0u64
     }
-    let conns = order.min(WIRE_OWNER_LIMIT, cfg.conns_max)
-    let streams = order.min(WIRE_OWNER_LIMIT, cfg.streams_max)
-    http_session_bytes(order.min(WIRE_OWNER_LIMIT, conns + streams))
+    order.min(WIRE_OWNER_LIMIT, int.saturating_add(cfg.conns_max, cfg.streams_max))
+}
+
+fn place_http_admission_live[G: send, H: shareable + inert + send, A: send](
+    http: Option[PlaceHttp[G, H, A]],
+    bindings: bool,
+) -> u64 noalloc {
+    match http {
+        Some(app) => http_admission_live(app.http, bindings || list.len(app.managed) > 0u64),
+        None => 0u64,
+    }
 }
 
 fn place_http_server_need(transport: u64, sessions: u64, relay: u64) -> Result[u64, Capacity] {
@@ -965,7 +976,8 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
     take app: ServeHttp[G, H, A],
     seed: Registry[G, H],
     handle: u64,
-    session_hooks: bool,
+    take admission: Option[HttpAdmission],
+    telemetry: Option[Telemetry],
     head: Sender[HeadInput],
     released: Sender[ServeInput],
     pub_to: PublisherPost,
@@ -1072,7 +1084,8 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
         released: channel.sender(released),
         reads: take reads,
         rooms,
-        session_hooks,
+        admission: take admission,
+        telemetry,
         relay: take endpoint,
         outcome: http_outcome_plan(),
         head: channel.sender(head),
@@ -1319,7 +1332,8 @@ type HttpPlaceFront[G: send, H: shareable + inert + send, A: send]: send {
     released: Sender[ServeInput],
     reads: HttpReadAccess,
     rooms: RoomPlan,
-    session_hooks: bool,
+    admission: Option[HttpAdmission],
+    telemetry: Option[Telemetry],
     relay: Relay,
     outcome: Arc[std.json.JsonPlan],
     head: Sender[HeadInput],
@@ -1351,7 +1365,8 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
         released: take released,
         reads: take reads,
         rooms,
-        session_hooks,
+        admission: take admission,
+        telemetry,
         relay: take endpoint,
         outcome: take outcome,
         head: take head,
@@ -1378,16 +1393,18 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
     ) = place_http_connection_bytes(state_bytes, bytes[HttpContext[G, H, A]]) else {
         return Error(Transport(Configuration))
     }
-    let slot_limit = order.min(
-        WIRE_OWNER_LIMIT,
-        int.saturating_add(http.conns_max, http.streams_max),
-    )
-    let sessions = if session_hooks {
-        let (limits, take limiter) = start_admission_owner(tasks, clock, slot_limit)
-        let (to, take owner) = start_http_sessions(tasks, head, limits, slot_limit)
-        Some((take to, take owner, take limiter))
-    } else {
-        None
+    let (
+        take sessions,
+        take limiter,
+    ): (Option[(Sender[ServeInput], Task[()])], Option[Task[()]]) = match take admission {
+        Some(
+            SharedAdmission(take limits, live),
+        ) => (Some(start_http_sessions(tasks, head, limits, live, telemetry)), None),
+        Some(OwnAdmission(plan)) => {
+            let (take limits, take owner) = start_admission_owner(tasks, clock, plan, telemetry)
+            (Some(start_http_sessions(tasks, head, limits, plan.live, telemetry)), Some(take owner))
+        },
+        None => (None, None),
     }
     let raw_drive = state.drive
     let serving_ids = match take trace {
@@ -1407,9 +1424,13 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
         }
         let conn_sessions = match view sessions {
             Some(
-                (to, _, _),
+                (to, _),
             ) => Some(box
-                .new(HttpSessions(to: channel.sender(to), phase: latest.new(arc.new(Vacant))))),
+                .new(HttpSessions(
+                to: channel.sender(to),
+                telemetry,
+                phase: latest.new(arc.new(Vacant)),
+            ))),
             None => None,
         }
         let claim_sender = match claims {
@@ -1532,10 +1553,12 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
         Some(take stop),
     )
         ?=> Transport
-    if let Some((take to_sessions, take owner, take limiter)) = take sessions {
+    if let Some((take to_sessions, take owner)) = take sessions {
         let _ = channel.send(to_sessions, ServeRetire)
         result.unwrap(task.join(take owner))
-        result.unwrap(task.join(take limiter))
+    }
+    if let Some(take owner) = take limiter {
+        result.unwrap(task.join(take owner))
     }
     Ok(take served)
 }

@@ -170,6 +170,51 @@ pub fn wire_calls() -> telemetry.Counter[CallTag] noalloc {
     telemetry.Counter(name: telemetry.Name(id: WIRE_CALLS_NAME), first: telemetry.Cell(index: 0))
 }
 
+pub const SESSION_ADMISSION_REFUSED: u32 = 11
+
+const ADMISSION_REFUSED_FIRST: u32 = 8
+
+// The declaration order is the counter's public cell order.
+type AdmissionDimension: key =
+    WireRate
+    | WirePending
+    | WireLive
+    | WireRequestQueue
+    | WireStopped
+    | WireTransportSlots
+    | DialRate
+    | DialPending
+    | DialLive
+    | DialRequestQueue
+    | DialStopped
+    | DialTransportSlots
+    | HttpRate
+    | HttpPending
+    | HttpLive
+    | HttpRequestQueue
+    | HttpStopped
+    | HttpTransportSlots
+
+// None denotes a transport slot refusal after a successful reservation.
+fn note_admission_refusal(
+    configured: Option[Telemetry],
+    transport: AdmissionTransport,
+    reason: Option[AdmissionStop],
+) noalloc {
+    if let Some(sink) = configured {
+        let row: u32 = int.narrow(telemetry.dim(transport))
+        let column: u32 = match reason {
+            Some(stop) => int.narrow(telemetry.dim(stop)),
+            None => 5u32,
+        }
+        telemetry.add(
+            sink,
+            telemetry.Cell(index: ADMISSION_REFUSED_FIRST + row * 6u32 + column),
+            1u64,
+        )
+    }
+}
+
 /// A registry holding the Runner's names at their fixed ids. A Place's own names and
 /// counters are numbered after them.
 pub fn runner_names() -> std.telemetry.Names {
@@ -182,6 +227,13 @@ pub fn runner_names() -> std.telemetry.Names {
         fail("runner_names: wire.calls must be the first counter after the record names")
     }
     let _ = std.telemetry.name(mut r, "http.request")
+    let refusals: telemetry.Counter[
+        AdmissionDimension,
+    ] = std.telemetry.counter(mut r, "session.admission_refused")
+    if refusals.name.id != SESSION_ADMISSION_REFUSED
+        || refusals.first.index != ADMISSION_REFUSED_FIRST {
+        fail("runner_names: session.admission_refused must follow http.request")
+    }
     r
 }
 

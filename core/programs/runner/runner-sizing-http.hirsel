@@ -87,6 +87,7 @@ type SizeHttpServerDemand {
     upgrade_bytes: Option[u64],
     stream_bytes: Option[u64],
     lifecycle: bool,
+    managed: bool,
     relay_min: RelayConfig,
     relay_key_bytes: u64,
     reply_bytes: u64,
@@ -99,6 +100,7 @@ pub type SizeHttpServer {
     server_bytes: u64,
     transport: u64,
     sessions: u64,
+    admission: PlaceAdmission,
     relay: u64,
 }
 
@@ -280,6 +282,8 @@ fn size_http_server(
     demand: SizeHttpDemand,
     server: SizeHttpServerDemand,
     pins: SizeHttpOverrides,
+    wire_live: u64,
+    admission_settings: Option[operator.AdmissionSettings],
 ) -> Result[SizeHttpServer, SizeError] {
     let mut workloads = demand
     if option.is_some(server.upgrade_bytes) {
@@ -342,7 +346,15 @@ fn size_http_server(
     ) else {
         return Error(SizeOverflow(path: "PlaceHttp.server_bytes", operation: "transport quote"))
     }
-    let sessions = quote_place_http_sessions(budget.config, server.lifecycle)
+    let admission = plan_place_admission(
+        wire_live,
+        http_admission_live(budget.config, server.managed),
+        server.lifecycle,
+        admission_settings,
+    )
+        ?=> size_admission_error
+    let sessions = quote_place_http_sessions(admission)
+        ?=> |_| SizeOverflow(path: "PlaceHttp.server_bytes", operation: "session quote")
     let Some(
         (_, _, relay_charge),
     ) = sized_relay(relay, server.relay_key_bytes, server.reply_bytes, server.claims) else {
@@ -357,6 +369,7 @@ fn size_http_server(
         server_bytes,
         transport,
         sessions,
+        admission,
         relay: relay_charge,
     ))
 }

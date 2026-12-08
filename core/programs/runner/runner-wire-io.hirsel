@@ -76,9 +76,6 @@ fn wire_pool_floor_for_target(
     window: operator.Window,
     target_bytes: u64,
 ) -> Result[u64, StartError] {
-    if max_sessions == 0u64 {
-        return Error(Missing("max_sessions"))
-    }
     if max_sessions > WIRE_OWNER_LIMIT {
         return Error(Exceeds(Bound(
             name: "max_sessions",

@@ -29,6 +29,8 @@ pub opaque type SizePlaceBinding {
     park_bytes: u64,
     persistent: bool,
     wire: WireConfig,
+    wire_enabled: bool,
+    admission: Option[operator.AdmissionSettings],
     service_width: u64,
     parked_width: u64,
     bind_bytes: u64,
@@ -43,6 +45,7 @@ pub opaque type SizePlaceBinding {
 
 pub type EffectivePlaceSizes {
     wire: SizeWireQuote,
+    admission: PlaceAdmission,
     http: Option[SizeHttpServer],
     publisher_bytes: u64,
     store: SizeStoreQuote,
@@ -59,6 +62,14 @@ fn size_place_capacity(take _cap: Capacity) -> SizeError {
 pub fn place_sizing[G: send, H: shareable + inert + send, S: send, A: send](
     config: PlaceConfig[G, H, S, A],
     demand: SizePlaceDemand,
+) -> Result[SizePlaceBinding, SizeError] {
+    place_sizing_settled(config, demand, operator.defaults())
+}
+
+pub fn place_sizing_settled[G: send, H: shareable + inert + send, S: send, A: send](
+    config: PlaceConfig[G, H, S, A],
+    demand: SizePlaceDemand,
+    settings: operator.BoundPlace,
 ) -> Result[SizePlaceBinding, SizeError] {
     let n_place = config.n_place
     let reg = placed(config.place, n_place)
@@ -92,6 +103,9 @@ pub fn place_sizing[G: send, H: shareable + inert + send, S: send, A: send](
         fixed = size_sum("place", fixed, term)?
     }
     let mut sized_wire: WireConfig = clone(config.session)
+    sized_wire
+        .room_policy = operator.room_at_open(settings, sized_wire.room_policy) ?=> size_wire_error
+    sized_wire.socket.assembly_ms = operator.ws_assembly_ms(settings, sized_wire.socket.assembly_ms)
     sized_wire.site = None
     sized_wire.socket.origin = std.http_origin.native_origin()
     let (kind, weak) = backing_reservation(config.backing)
@@ -143,12 +157,14 @@ pub fn place_sizing[G: send, H: shareable + inert + send, S: send, A: send](
         park_bytes: parked_head - fixed_head,
         persistent: persistent_backing(config.backing),
         wire: take sized_wire,
+        wire_enabled: config.max_sessions != 0u64,
+        admission: operator.admission(settings),
         service_width: bytes[Service[WireSession[G]]],
         parked_width,
         bind_bytes: wire_owner_bind_bytes(config.wire),
         sockets: listen_sockets(config.listen),
         site: option.is_some(config.session.site),
-        window: operator.call_window(operator.defaults()),
+        window: operator.call_window(settings),
         http: take http,
         direct,
         store: take store,
@@ -186,6 +202,7 @@ fn size_place_http[G: send, H: shareable + inert + send, A: send](
         upgrade_bytes,
         stream_bytes,
         lifecycle: option.is_some(reg.lifecycle),
+        managed: list.len(reg.t.bindings) > 0u64 || list.len(app.managed) > 0u64,
         relay_min: app.relay,
         relay_key_bytes,
         reply_bytes,
@@ -264,21 +281,8 @@ fn quote_size_place(
     ladder: u64,
 ) -> Result[EffectivePlaceSizes, SizeError] {
     let http_pins = size_http_pins(pins.http, binding.direct)?
-    let http = if let Some(app) = view binding.http {
-        Some(size_http_server(app.base, request, ladder, app.demand, app.server, http_pins)?)
-    } else {
-        None
-    }
-    let publisher_bytes = match view http {
-        Some(app) => app.budget.publisher_bytes,
-        None => size_allowance(
-            "place.publisher_bytes",
-            1u64,
-            1048576u64,
-            http_pins.publisher_bytes,
-        )?,
-    }
     let demand = SizeWireDemand(
+        enabled: binding.wire_enabled,
         sessions: binding.demand.sessions,
         pending: binding.demand.pending,
         local_members: binding.demand.local_members,
@@ -295,11 +299,47 @@ fn quote_size_place(
         demand,
         pins.place,
     )?
+    let http = if let Some(app) = view binding.http {
+        Some(
+            size_http_server(
+                app.base,
+                request,
+                ladder,
+                app.demand,
+                app.server,
+                http_pins,
+                sized_wire.sessions,
+                binding.admission,
+            )?,
+        )
+    } else {
+        None
+    }
+    let publisher_bytes = match view http {
+        Some(app) => app.budget.publisher_bytes,
+        None => size_allowance(
+            "place.publisher_bytes",
+            1u64,
+            1048576u64,
+            http_pins.publisher_bytes,
+        )?,
+    }
+    let admission = match view http {
+        Some(app) => app.admission,
+        None => plan_place_admission(
+            sized_wire.sessions,
+            0u64,
+            binding.rooms.session_hooks,
+            binding.admission,
+        )
+            ?=> size_admission_error,
+    }
     let settings = store_size_settings(binding.store)?
     let store_pin = size_direct("store.share", pins.store_share, binding.store_share)?
     let store = size_store(binding.store, store_pin)?
     Ok(EffectivePlaceSizes(
         wire: take sized_wire,
+        admission,
         http: take http,
         publisher_bytes,
         store: take store,
@@ -311,6 +351,7 @@ fn quote_size_place(
 fn size_place_wire_charge(
     binding: SizePlaceBinding,
     sized_wire: SizeWireQuote,
+    admission: PlaceAdmission,
 ) -> Result[u64, SizeError] {
     let rooms = close_rooms(binding.rooms, sized_wire.config)
     Ok(
@@ -320,6 +361,7 @@ fn size_place_wire_charge(
             Some(binding.parked_width),
             sized_wire.sessions,
             rooms,
+            wire_admission(admission),
             binding.bind_bytes,
             binding.sockets,
             binding.site,
@@ -421,7 +463,12 @@ fn add_size_place(
             pinned: option.is_some(pins.place.n_pool),
         ),
     )
-    add_size_owner_row(mut rows, place, "place.wire", size_place_wire_charge(binding, sizes.wire)?)
+    add_size_owner_row(
+        mut rows,
+        place,
+        "place.wire",
+        size_place_wire_charge(binding, sizes.wire, sizes.admission)?,
+    )
     list.push(
         mut pools,
         SizePool(
@@ -450,7 +497,10 @@ fn size_place_growth(
         let grant = size_wire_pool_ceiling(base.wire, binding.window, quota)?
         let mut sized_wire: SizeWireQuote = clone(base.wire)
         sized_wire.config.n_pool = grant
-        return Ok(SizePoolGrowth(grant, own_bytes: size_place_wire_charge(binding, sized_wire)?))
+        return Ok(SizePoolGrowth(
+            grant,
+            own_bytes: size_place_wire_charge(binding, sized_wire, base.admission)?,
+        ))
     }
     let grant = size_sum("store.share", pool.grant, quota)?
     let store = size_store_share(binding.store, base.settings, grant)?
@@ -500,13 +550,21 @@ pub fn apply_place[G: send, H: shareable + inert + send, S: send, A: send](
     take config: PlaceConfig[G, H, S, A],
     plan: SizePlan,
 ) -> Result[PlaceConfig[G, H, S, A], SizeError] {
+    apply_place_settled(take config, plan, operator.defaults())
+}
+
+pub fn apply_place_settled[G: send, H: shareable + inert + send, S: send, A: send](
+    take config: PlaceConfig[G, H, S, A],
+    plan: SizePlan,
+    settings: operator.BoundPlace,
+) -> Result[PlaceConfig[G, H, S, A], SizeError] {
     let Some(binding) = view plan.shape.bindings.place else {
         return Error(InvalidField(path: "place", reason: "the plan does not declare a Place"))
     }
     let Some(selected) = view plan.sizes.place else {
         return Error(InvalidField(path: "place", reason: "the plan has no resolved Place"))
     }
-    let before = place_sizing(config, binding.demand)?
+    let before = place_sizing_settled(config, binding.demand, settings)?
     let actual_target = launch_bytes(launch_target_bytes())
     let reviewed_target = string.as_bytes(plan.shape.target)
     if actual_target != reviewed_target {
@@ -518,6 +576,8 @@ pub fn apply_place[G: send, H: shareable + inert + send, S: send, A: send](
     }
     if before.release != binding.release
         || launch_n_place(config.n_place) != binding.n_place
+        || before.wire_enabled != binding.wire_enabled
+        || before.wire.socket.assembly_ms != binding.wire.socket.assembly_ms
         || before.sockets != binding.sockets
         || before.site != binding.site
         || before.fixed != binding.fixed
@@ -537,6 +597,20 @@ pub fn apply_place[G: send, H: shareable + inert + send, S: send, A: send](
         binding.direct.publisher_bytes,
     )?
     check_size_allowance("store.share", before.store_share, binding.store_share)?
+    let http_live = match (view selected.http, view before.http) {
+        (Some(app), Some(live)) => http_admission_live(app.budget.config, live.server.managed),
+        _ => 0u64,
+    }
+    let live_admission = plan_place_admission(
+        selected.wire.sessions,
+        http_live,
+        before.rooms.session_hooks,
+        before.admission,
+    )
+        ?=> size_admission_error
+    if live_admission != selected.admission {
+        return Error(InvalidField(path: "place.admission", reason: "the admission plan changed"))
+    }
     let mut expanded = take config
     let mut session: WireConfig = clone(selected.wire.config)
     session.site = replace(mut expanded.session.site, None)
@@ -606,7 +680,7 @@ pub fn apply_place[G: send, H: shareable + inert + send, S: send, A: send](
         ) else {
             return Error(SizeOverflow(path: "PlaceHttp.server_bytes", operation: "live transport"))
         }
-        let sessions = quote_place_http_sessions(budget.config, live.server.lifecycle)
+        let sessions = quote_place_http_sessions(live_admission) ?=> size_place_capacity
         let Some(
             (_, _, relay),
         ) = sized_relay(

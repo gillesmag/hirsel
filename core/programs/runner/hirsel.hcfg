@@ -309,6 +309,7 @@ pkg_v1.Package(
             ("runner-wire-protocol-law.hirsel", "runner"),
             ("site-laws.hirsel", "site_laws"),
             ("admission-laws.hirsel", "runner"),
+            ("runner-session-admission-law.hirsel", "runner"),
             ("runner-call-argument-laws.hirsel", "runner"),
             ("runner-call-reply-laws.hirsel", "runner"),
             ("admission-board-laws.hirsel", "runner"),
@@ -682,6 +683,10 @@ pkg_v1.Package(
             (
                 "runner@1/runner_calls/watched_wire_closes_on_revocation_at_write",
                 TestRun(root_limit: Some(1342177280)),
+            ),
+            (
+                "runner@1/runner/admission_http_quote_starts_at_exact_server_grant",
+                TestRun(root_limit: Some(268435456)),
             ),
             (
                 "runner@1/runner/lifecycle_mixed_transport_storm",

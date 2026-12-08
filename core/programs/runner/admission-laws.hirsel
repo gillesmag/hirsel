@@ -1688,340 +1688,6 @@ pub fn hold_session_mismatch_reply(
     }
 }
 
-fn storm_connect(
-    mut tx: store.Tx,
-    h: HttpLawHandles,
-    who: Caller,
-    id: SessionId,
-) -> Result[(), ConnectRefusal] {
-    let valid = result.unwrap(ingress_fixture.named_caller(http_law_credential()))
-    if who != valid.caller {
-        return Error(Denied)
-    }
-    result.unwrap(store.put(mut tx, h.counter, id.version + 100u64, 1u64))
-    Ok(())
-}
-
-fn storm_disconnect(
-    mut tx: store.Tx,
-    h: HttpLawHandles,
-    _who: Caller,
-    id: SessionId,
-    _why: CloseCause,
-) -> Result[(), store.Error] {
-    if store.fetch(tx, h.counter, id.version + 100u64)? != Some(1u64) {
-        return Error(Changed("duplicate or unadmitted cleanup"))
-    }
-    store.put(mut tx, h.counter, id.version + 100u64, 2u64)
-}
-
-fn storm_place(mut reg: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
-    http_law_place(mut reg)?
-    on_connect(mut reg, code.describe(storm_connect), 65536u64, DEFAULT_STEPS)?
-    on_disconnect(mut reg, code.describe(storm_disconnect), 65536u64, DEFAULT_STEPS)
-}
-
-type StormFront: send {
-    head: Sender[HeadInput],
-    publisher: PublisherPost,
-    limits: Sender[AdmissionAsk],
-    tasks: Tasks,
-    clock: Clock,
-    random: Random
-}
-
-fn storm_wire(take job: (StormFront, FrontSource, Sender[ServeInput], Receiver[ServeInput])) waits {
-    let (take front, take intake, take to, take inbox) = take job
-    let reg = result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES))
-    let binds = ingress_fixture.bind_task(front.tasks)
-    let config = storm_wire_config()
-    let (
-        take place,
-        take _front_owner,
-    ) = result.unwrap(start_wire_front(take intake, 3u64, config, front.tasks, front.clock))
-    let make: scoped[view] fn(
-        bool,
-    ) -> Service[WireSession[()]] = fn(_ingress: bool) -> Service[WireSession[()]] {
-        wire_service_seed(
-            front.random,
-            http_law_bind(binds),
-            front.head,
-            front.clock,
-            front.tasks,
-            config,
-            string.new(),
-        )
-    }
-    let transport = ServeTransport(
-        listener: take place,
-        config: clone(config),
-        window: operator.call_window(operator.defaults()),
-        tasks: front.tasks,
-        clock: front.clock,
-        limit: 3u64,
-        room_owner_bytes: 0u64,
-        bind_owner_bytes: 65536u64,
-        proxies: list.new(),
-        publisher: share_post(front.publisher),
-        inbox: take inbox,
-        to: take to,
-        only: None,
-    )
-    let state = new_session_owners(front.head, front.limits, front.tasks)
-    result
-        .unwrap(serve_sockets(
-        take transport,
-        None,
-        make,
-        wire_allocator(take reg, HTTP_LAW_PLACE_BYTES),
-        Some(take state),
-        None,
-    ))
-    stop_grants(Some(take binds))
-}
-
-fn storm_wire_config() -> WireConfig {
-    let mut config = wire_defaults(1048576u64, std.http_origin.native_origin())
-    config.n_pool = 33554432u64
-    take config
-}
-
-fn storm_http(take job: (StormFront, Listener, Receiver[u64])) waits {
-    let (take front, take listener, take stop) = take job
-    let reg = result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES))
-    let (
-        endpoint,
-        take relaying,
-    ) = result
-        .unwrap(start_relay(
-        reg,
-        front.head,
-        front.publisher,
-        front.clock,
-        front.tasks,
-        RelayConfig(
-            http_max: 2u64,
-            sends_max: 2u64,
-            positions_max: 1u64,
-            arg_max: HTTP_LAW_ARG_MAX,
-        ),
-    ))
-    let binds = ingress_fixture.bind_task(front.tasks)
-    let builder: std.router.Builder[HttpConnection[(), HttpLawHandles, ()]] = std.router.builder()
-    let (take routes, plans) = result.unwrap(http_router(reg, None, take builder))
-    let (to, take owner) = start_http_sessions(front.tasks, front.head, front.limits, 3u64)
-    let make: scoped[view] fn() -> HttpConnection[
-        (),
-        HttpLawHandles,
-        (),
-    ] = fn() -> HttpConnection[(), HttpLawHandles, ()] {
-        let registered = result.unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES))
-        let mut state = http_connection(
-            take registered,
-            arc.share(plans),
-            (),
-            http_law_bind(binds),
-            relay_endpoint(endpoint),
-            front.random,
-            front.clock,
-            front.tasks,
-            65536u64,
-        )
-        let conn_sessions = HttpSessions(to: channel.sender(to), phase: latest.new(arc.new(Vacant)))
-        state.connection.sessions = Some(box.new(take conn_sessions))
-        take state
-    }
-    let (
-        take http_front,
-        take _front_owner,
-    ) = http_law_front(take listener, front.tasks, front.clock, http_law_config())
-    result
-        .unwrap(http_serve_connections(
-        take http_front,
-        front.clock,
-        front.tasks,
-        http_law_log(),
-        http_law_config(),
-        take routes,
-        2097152u64,
-        make,
-        Some(take stop),
-    ))
-    result.unwrap(channel.send(to, ServeRetire))
-    result.unwrap(task.join(take owner))
-    stop_grants(Some(take binds))
-    let _ = task.cancel_join(take relaying)
-}
-
-fn storm_post(n: Net, c: Clock, addr: Addr, credential: Bytes, birth: u64) -> HttpLawReply waits {
-    http_law_post(
-        n,
-        c,
-        addr,
-        "/generated",
-        credential,
-        http_law_stream(birth, 7u32),
-        0u64,
-        b"{\"request\":\"Unit\"}",
-        1000u32,
-    )
-}
-
-fn storm_drive(
-    take job: (Sender[HeadInput], Latest[PlaceOrder], PublisherPost, Tasks, Net, Clock, Random),
-) waits {
-    let (take head, take orders, take pub_to, tasks, net, time, random) = take job
-    let (arrival_time, ticks) = provide.clock(0u64, 0u64)
-    let mut refill_hand = take ticks
-    let (limits, take limiter) = start_admission_owner(tasks, arrival_time, 3u64)
-    let front = scoped fn() -> StormFront {
-        StormFront(
-            head: channel.sender(head),
-            publisher: share_post(pub_to),
-            limits: channel.sender(limits),
-            tasks,
-            clock: time,
-            random,
-        )
-    }
-    let address = std.net.localhost(0u16)
-    let (take ws, ws_addr) = result.unwrap(host.listen(net, address, 8u16))
-    let (take http, http_addr) = result.unwrap(host.listen(net, address, 8u16))
-    let (
-        dialing,
-        dialed,
-    ): (
-        core.Client[std.wsock.Dialer],
-        Inbox[std.wsock.Dialer],
-    ) = result.unwrap(conn.new(1u64, bytes 0u64))
-    let (ws_to, ws_in): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(64u64)
-    let (dial_to, dial_in): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(64u64)
-    let (http_stop, stop): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let ws_task = task.spawn(
-        tasks,
-        bytes 67108864u64,
-        (front(), BoundListener(take ws), channel.sender(ws_to), take ws_in),
-        storm_wire,
-    )
-    let dial_task = task.spawn(
-        tasks,
-        bytes 67108864u64,
-        (
-            front(),
-            LocalOpens(3u64, local_socket(storm_wire_config().socket), take dialing),
-            channel.sender(dial_to),
-            take dial_in,
-        ),
-        storm_wire,
-    )
-    let dialer = result.unwrap(conn.receive(dialed))
-    let http_task = task.spawn(
-        tasks,
-        bytes 33554432u64,
-        (front(), take http, take stop),
-        storm_http,
-    )
-    let config = storm_wire_config()
-    let keys = http_law_keys(result
-        .unwrap(placed(code.describe(storm_place), HTTP_LAW_PLACE_BYTES)))
-    let workers = client.worker_cost(SocketWorkers)
-    let client = result
-        .unwrap(wire_client.connect(
-        tasks,
-        workers,
-        net,
-        ws_addr,
-        time,
-        random,
-        keys,
-        Some(fixture.token(http_law_credential())),
-        config.socket,
-    ))
-    let stalled = result.unwrap(std.wsock.local_client(dialer, config.socket, time, random, None))
-    let birth = host.wall_ms(time)
-    let policy = storm_post(net, time, http_addr, b"denied-token-123", birth)
-    if policy.status != 403u16 || list.len(policy.body) != 0u64 {
-        fail("HTTP hook denial")
-    }
-    for _ in 0 .. 61u64 {
-        if storm_post(net, time, http_addr, b"bad", birth).status != 401u16 {
-            fail("admission ran out before the shared burst of 64")
-        }
-    }
-    if storm_post(net, time, http_addr, http_law_credential(), birth).status != 503u16 {
-        fail("HTTP bypassed the shared burst")
-    }
-    if let Error(
-        Http(503u16),
-    ) = std.wsock.local_client(dialer, config.socket, time, random, None) {} else {
-        fail("dial bypassed the shared burst")
-    }
-    if let Error(
-        Transport(Http(503u16)),
-    ) = wire_client.connect(
-        tasks,
-        workers,
-        net,
-        ws_addr,
-        time,
-        random,
-        keys,
-        Some(fixture.token(http_law_credential())),
-        config.socket,
-    ) {} else {
-        fail("socket bypassed the shared burst")
-    }
-    if http_law_count(http_law_wire(
-        client,
-        http_law_stream(birth, 9u32),
-        0u64,
-        0u32,
-        1000u32,
-        b"\x00\x00\x00\x00",
-    ))
-        != 1u64 {
-        fail("storm starved an admitted call")
-    }
-    let _ = wire_client.close(take client)
-    drop(take stalled)
-    result.unwrap(channel.send(ws_to, ServeRetire))
-    result.unwrap(task.join(take ws_task))
-    clock.advance_to(mut refill_hand, 15624999u64)
-    if storm_post(net, time, http_addr, http_law_credential(), birth).status != 503u16 {
-        fail("a close or fractional tick refunded a token")
-    }
-    clock.advance_to(mut refill_hand, 15625000u64)
-    let next = storm_post(net, time, http_addr, http_law_credential(), birth)
-    if next.status != 200u16 || next.body != b"\"2\"" || next.replayed {
-        fail("a rejected call ran or the first refill was unavailable")
-    }
-    if storm_post(net, time, http_addr, b"bad", birth).status != 503u16 {
-        fail("one tick admitted two requests")
-    }
-    clock.advance_to(mut refill_hand, 1015625000u64)
-    let mut incomplete: List[std.wsock.Connected] = list.new()
-    for _ in 0 .. 3u64 {
-        list.push(
-            mut incomplete,
-            result.unwrap(std.wsock.local_client(dialer, config.socket, time, random, None)),
-        )
-    }
-    if storm_post(net, time, http_addr, b"bad", birth).status != 503u16 {
-        fail("unfinished handshakes did not occupy the three Place slots")
-    }
-    drop(take incomplete)
-    result.unwrap(channel.send(dial_to, ServeRetire))
-    result.unwrap(task.join(take dial_task))
-    if storm_post(net, time, http_addr, b"bad", birth).status != 401u16 {
-        fail("drain leaked a slot")
-    }
-    result.unwrap(channel.send(http_stop, std.clock.deadline_after_ms(host.mono_ns(time), 1000u64)))
-    result.unwrap(task.join(take http_task))
-    drop(take limits)
-    result.unwrap(task.join(take limiter))
-    order_head(orders, head, false, false, true)
-}
-
 @test
 fn lifecycle_mixed_transport_storm(
     time: Clock,
@@ -2038,7 +1704,7 @@ fn lifecycle_mixed_transport_storm(
     let work = task.spawn(
         tasks,
         bytes 201326592u64,
-        (take head, latest.handle(orders), post(mail), tasks, net, time, random),
+        (take head, latest.handle(orders), post(mail), tasks, net, time, random, trace_sink),
         storm_drive,
     )
     result
@@ -2151,4 +1817,157 @@ fn one_reply_bound(maximum: u64) -> List[u64] {
     let mut bounds: List[u64] = list.new()
     list.push(mut bounds, maximum)
     take bounds
+}
+
+@test
+fn admission_owner_order(tasks: Tasks) -> Result[(), ()] waits {
+    let (now, take initial) = provide.clock(0u64, 0u64)
+    let mut time = take initial
+    let plan = result
+        .unwrap(admission_plan(
+        3u64,
+        Some(operator.AdmissionSettings(
+            arrival: Some(Bucket(burst: 2u64, refill_ns: 11u64)),
+            pending: Some(1u64),
+        )),
+    ))
+    let (take limits, take owner) = start_admission_owner(tasks, now, plan, None)
+    let mut first = result.unwrap(session_reserve(limits, LocalDial, None))
+    assert(
+        match session_reserve(limits, ManagedHttp, None) {
+            Error(Pending) => true,
+            _ => false
+        },
+    )
+    first.opening = None
+    clock.advance_to(mut time, 10u64)
+    assert(
+        match session_reserve(limits, Wire, None) {
+            Error(Rate) => true,
+            _ => false
+        },
+    )
+    clock.advance_to(mut time, 11u64)
+    let mut second = result.unwrap(session_reserve(limits, Wire, None))
+    second.opening = None
+    clock.advance_to(mut time, 22u64)
+    let mut third = result.unwrap(session_reserve(limits, ManagedHttp, None))
+    third.opening = None
+    clock.advance_to(mut time, 33u64)
+    assert(
+        match session_reserve(limits, LocalDial, None) {
+            Error(Live) => true,
+            _ => false
+        },
+    )
+    drop(take first)
+    drop(take second)
+    drop(take third)
+    let _ = task.cancel_join(take owner)
+    assert(
+        match session_reserve(limits, Wire, None) {
+            Error(Stopped) => true,
+            _ => false
+        },
+    )
+    Ok(())
+}
+
+@test
+fn admission_off_preserves_opening_and_live_credits(tasks: Tasks) -> Result[(), ()] waits {
+    let (now, take _frozen) = provide.clock(0u64, 0u64)
+    let plan = result
+        .unwrap(admission_plan(
+        3u64,
+        Some(operator.AdmissionSettings(arrival: Some(Off), pending: Some(1u64))),
+    ))
+    let (take limits, take owner) = start_admission_owner(tasks, now, plan, None)
+    let mut first = result.unwrap(session_reserve(limits, LocalDial, None))
+    let Error(Pending) = session_reserve(limits, Wire, None) else {
+        return Error(())
+    }
+    first.opening = None
+    let mut second = result.unwrap(session_reserve(limits, Wire, None))
+    second.opening = None
+    let mut third = result.unwrap(session_reserve(limits, ManagedHttp, None))
+    third.opening = None
+    let Error(Live) = session_reserve(limits, ManagedHttp, None) else {
+        return Error(())
+    }
+    drop(take second)
+    for _ in 0 .. 96u64 {
+        let mut grant = result.unwrap(session_reserve(limits, ManagedHttp, None))
+        grant.opening = None
+        drop(take grant)
+    }
+    drop(take first)
+    drop(take third)
+    drop(take limits)
+    result.unwrap(task.join(take owner))
+    Ok(())
+}
+
+@test
+fn admission_full_inbox_spends_no_token(tasks: Tasks) -> Result[(), ()] waits {
+    let (now, take _frozen) = provide.clock(0u64, 0u64)
+    let plan = result
+        .unwrap(admission_plan(
+        1u64,
+        Some(operator.AdmissionSettings(
+            arrival: Some(Bucket(burst: 2u64, refill_ns: 7u64)),
+            pending: None,
+        )),
+    ))
+    let (
+        take limits,
+        take requests,
+    ): (Sender[AdmissionAsk], Receiver[AdmissionAsk]) = channel.new(plan.request_slots)
+    let queued = result.unwrap(ask_session(limits, Wire, None))
+    let Error(RequestQueue) = session_reserve(limits, LocalDial, None) else {
+        return Error(())
+    }
+    let job = AdmissionOwner(requests: take requests, clock: now, plan, telemetry: None)
+    let owner = task.spawn(tasks, bytes plan.task_grant, take job, admission_owner)
+    drop(result.unwrap(result.unwrap(channel.receive(queued))))
+    drop(result.unwrap(session_reserve(limits, ManagedHttp, None)))
+    let Error(Rate) = session_reserve(limits, Wire, None) else {
+        return Error(())
+    }
+    drop(take limits)
+    result.unwrap(task.join(take owner))
+    Ok(())
+}
+
+@test
+fn admission_counter_cells() -> Result[(), ()] {
+    let names = runner_names()
+    let registered = std.telemetry.texts(names)
+    let blocks = std.telemetry.blocks(names)
+    assert(registered[9u64] == "wire.calls")
+    assert(registered[10u64] == "http.request")
+    assert(registered[11u64] == "session.admission_refused")
+    assert(
+        blocks[0u64].name.id == 9u32
+            && blocks[0u64].first.index == 0u32
+            && blocks[0u64].cells == 8u32,
+    )
+    assert(
+        blocks[1u64].name.id == 11u32
+            && blocks[1u64].first.index == 8u32
+            && blocks[1u64].cells == 18u32,
+    )
+    assert(std.telemetry.cells(names) == 26u32)
+    Ok(())
+}
+
+@test
+fn admission_refill_at_integer_limits() -> Result[(), ()] {
+    let mut refill = AdmissionBucket(tokens: 0u64, at: 2u64)
+    assert(spend_arrival(mut refill, int.U64_MAX, int.U64_MAX, 2u64))
+    assert(refill.at == int.U64_MAX - 1u64)
+    assert(refill.tokens == (int.U64_MAX - 2u64) / 2u64 - 1u64)
+    let mut full = AdmissionBucket(tokens: 3u64, at: 90u64)
+    assert(spend_arrival(mut full, 20u64, 3u64, int.U64_MAX))
+    assert(full.at == 90u64 && full.tokens == 2u64)
+    Ok(())
 }

@@ -190,6 +190,16 @@ Runner binds this setting at Place activation. The Place owner can override the 
 
 Sets the longest a desk pin lives from the frame that took it, however often it is named. A frame after that is refused SnapshotExpired. Refuses zero and values above the range.
 
+<a id="place-admission"></a>
+
+## `place.admission`
+
+An `AdmissionSettings` record with optional `arrival` and `pending` fields. The Place instance overrides the template independently for each field. An `arrival` override replaces the entire variant.
+
+`arrival` defaults to `Bucket(burst: 64, refill_ns: 15625000)`. Both fields accept any positive u64. The bucket starts full and spends a token per dequeued attempt. `Off` disables the clock and token check.
+
+`pending` defaults to the smaller of 64 and the tracked live limit. An explicit value must be in 1 through that live limit. Explicit `place.admission` requires a tracked session consumer. Wire, local dial and managed HTTP on one Place share the policy.
+
 <a id="place-upkeep-jobs"></a>
 
 ## `place.upkeep.jobs`

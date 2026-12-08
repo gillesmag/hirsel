@@ -334,7 +334,7 @@ fn refuse_managed_socket(take seed: ManagedRefusal) -> () waits {
 
 fn start_socket_refusal(
     tasks: Tasks,
-    take arrival: Arrival,
+    take arrival: WireArrival,
     clock: Clock,
     at: u64,
     config: WireConfig,

@@ -163,7 +163,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     take options: store.Opening,
     store_bytes: u64,
     take follower_plan: Option[store.FollowerPlan],
-    reserved: (u64, RoomPlan, bool),
+    reserved: (u64, RoomPlan, bool, PlaceAdmission),
     flight: Option[FlightConfig],
     on_ready: scoped fn(u64),
 ) -> Result[Ended, StartError] waits {
@@ -172,7 +172,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
             return Error(InapplicableSetting("Hub call bindings"))
         }
     }
-    let (claims, rooms, park) = reserved
+    let (claims, rooms, park, admission) = reserved
     let ServingRegistries(
         head: take head_registry,
         publisher: take publisher_registry,
@@ -309,12 +309,13 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         wire_config,
         limit,
         rooms,
+        admission,
         supplied_wire,
         has_listener(listen),
     )
         ?=> hosting_shortage
     let serving_total = add_place_bytes(wire_total, app_bytes) ?=> hosting_shortage
-    let serve_slots = session_inbox_capacity(limit, rooms.session_hooks)
+    let serve_slots = session_inbox_capacity(limit, admission.wire)
     // The supervisor allocates this channel before the serving task starts.
     let serving_reserve = serving_total -
         option.unwrap(charge.channel(bytes[ServeInput], serve_slots))
@@ -361,6 +362,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
                 copy_bind_grant(session_binds),
                 settings,
                 option.is_some(wire_config.site),
+                admission,
             )
             (Some(take for_head), Some(take for_serving), Some(take stopping_app))
         },
@@ -520,6 +522,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
             digest: arc.new(take digest),
             n_place,
             rooms,
+            admission,
             head: channel.sender(head_to),
             replace_front,
             orders: latest.handle(orders),
@@ -579,4 +582,257 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         }
     }
     serve_place_loop(take seed, on_ready, start_serving, start_staging)
+}
+
+type ServePlace[G: send, H: shareable + inert + send, A: send]: send {
+    listener: PlaceFront,
+    config: WireConfig,
+    window: operator.Window,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    // The Place's sink, for its Room owners' `room.drop` records.
+    telemetry: Option[Telemetry],
+    wire: Option[BindGrant[G]],
+    grants: Option[CallGrant[G]],
+    max_sessions: u64,
+    proxies: List[std.net.Prefix],
+    target: String,
+    publisher: PublisherPost,
+    registration: Registry[G, H],
+    handle: u64,
+    digest: Arc[Bytes],
+    n_place: u64,
+    rooms: RoomPlan,
+    admission: PlaceAdmission,
+    head: Sender[HeadInput],
+    replace_front: bool,
+    orders: Latest[PlaceOrder],
+    fronts: Receiver[Box[PlaceFront]],
+    inbox: Receiver[ServeInput],
+    to: Sender[ServeInput],
+    events: Sender[LifeEvent],
+    drain: Latest[Option[DrainWindow]],
+    status: Latest[Status],
+    idle: Option[u64],
+    first_write: Option[Sender[u64]],
+    report: Option[Stderr],
+    // Where the serve task leaves its session pool for a generation switch.
+    pool: Option[Sender[SessionPool[WireSession[G]]]],
+    http: Option[ServeHttp[G, H, A]],
+    members: Option[LocalMembers[G, H]],
+    measure_charge: bool,
+}
+
+fn run_serve_place[G: send, H: shareable + inert + send, A: send](
+    take seed: ServePlace[G, H, A],
+) -> () waits {
+    let events = channel.sender(seed.events)
+    let serving = supervise_serve(take seed)
+    let _ = channel.send(events, ServeEnded(take serving))
+}
+
+fn supervise_serve[G: send, H: shareable + inert + send, A: send](
+    take seed: ServePlace[G, H, A],
+) -> Result[u64, StartError] waits {
+    let ServePlace(
+        listener: take listener,
+        config: config,
+        window,
+        tasks: tasks,
+        clock: clock,
+        random: random,
+        telemetry: telemetry,
+        wire: take session_wire,
+        grants: take session_grants,
+        max_sessions: limit,
+        proxies: take proxies,
+        target: take target,
+        publisher: take pub_to,
+        registration: take source,
+        handle,
+        digest: take digest,
+        n_place: n_place,
+        rooms,
+        admission,
+        head: take head_to,
+        replace_front,
+        orders: take orders,
+        fronts: take fronts,
+        inbox: take inbox,
+        to: take to,
+        events: take events,
+        drain: take drain,
+        status: take status,
+        idle: idle,
+        first_write: take first_write,
+        report: report,
+        pool: take announce,
+        http: take app_http,
+        members: take members,
+        measure_charge,
+    ) = take seed
+    let (take sessions, take http_admission, take limiter) = match admission.plan {
+        Some(plan) if admission.wire => {
+            let (take limits, take owner) = start_admission_owner(tasks, clock, plan, telemetry)
+            let tracked = new_session_owners(head_to, limits, tasks, telemetry)
+            let http = if admission.http {
+                Some(SharedAdmission(take limits, plan.live))
+            } else {
+                None
+            }
+            (Some(take tracked), take http, Some(take owner))
+        },
+        Some(plan) => (None, Some(OwnAdmission(plan)), None),
+        None => (None, None, None),
+    }
+    let registered = take source
+    let mut app_tasks = match take app_http {
+        Some(
+            take routes,
+        ) => Some(
+            start_place_http(
+                take routes,
+                registered,
+                handle,
+                take http_admission,
+                telemetry,
+                head_to,
+                to,
+                pub_to,
+                clock,
+                tasks,
+                random,
+                copy_call_grants(session_grants),
+            )?,
+        ),
+        None => None,
+    }
+    let relay = start_room_relay(rooms, config, limit, pub_to, tasks, random, telemetry)?
+    if let Some((ports, _)) = relay {
+        grant_local_members(members, registered, ports, pub_to, config)
+    }
+    let events_enabled = has_event_entries(registered)
+    let origin = wire_service_generation(config, clock, tasks, take target, take digest)
+    let make: scoped[view] fn(
+        bool,
+    ) -> Service[WireSession[G]] = fn(ingress: bool) -> Service[WireSession[G]] {
+        let grants = match session_grants {
+            Some(grant) => Some(copy_call_grant(grant)),
+            None => None
+        }
+        let mut service = wire_service_in_generation(
+            random,
+            copy_bind_grant(session_wire),
+            take grants,
+            LifecycleHead(channel.sender(head_to)),
+            config.budget,
+            arc.share(origin),
+        )
+        service.context.seat.ingress = ingress
+        if events_enabled {
+            enable_event_wire(mut service)
+        }
+        if let Some((ports, _)) = relay {
+            service.context.room_link = Some(copy_room_link(ports))
+        }
+        take service
+    }
+    let owner_term = bind_owner_bytes(session_wire)
+    let transport = ServeTransport(
+        listener: take listener,
+        config: clone(config),
+        window,
+        tasks: tasks,
+        clock: clock,
+        limit: limit,
+        room_owner_bytes: rooms.owner_bytes,
+        bind_owner_bytes: owner_term,
+        proxies: take proxies,
+        publisher: take pub_to,
+        inbox: take inbox,
+        to: take to,
+        only: None,
+    )
+    let resume: scoped[view] fn(
+        mut WireRow[WireSession[G]],
+        take Option[ParkedWireService[G]],
+    ) = fn(mut row: WireRow[WireSession[G]], take parked_service: Option[ParkedWireService[G]]) {
+        let Some(
+            ParkedWireService(seat: take wire_seat, calls: take calls),
+        ) = take parked_service else {
+            return
+        }
+        let grants = copy_call_grants(session_grants)
+        let configured_room_link = match relay {
+            Some((ports, _)) => Some(copy_room_link(ports)),
+            None => None,
+        }
+        let context: WireSession[
+            G,
+        ] = WireSession(
+            room_link: take configured_room_link,
+            wire: copy_bind_grant(session_wire),
+            grants: take grants,
+            head: LifecycleHead(channel.sender(head_to)),
+            origin: arc.share(origin),
+            budget: config.budget,
+            me: Some(copy_port(row.turn.turn_route.to)),
+            publisher: Some(share_post(row.turn.turn_route.pub_to)),
+            seat: take wire_seat,
+            calls: resume_wire_calls(take calls),
+        )
+        row.service = Some(box.new(wire_service_callbacks(take context, events_enabled, None)))
+    }
+    let wake_phase = match telemetry {
+        Some(sink) => Some(ServeWakePhase(sink, note: note_wake_phase)),
+        None => None,
+    }
+    let site_lookup = registered.site_lookup
+    let front_holds: scoped fn(
+        take FrontStep,
+    ) -> bool waits = fn(take asked: FrontStep) -> bool waits {
+        step_place_http(mut app_tasks, take asked)
+    }
+    let served = serve_rows(
+        take transport,
+        Some(ServeDrain(
+            events: take events,
+            head: channel.sender(head_to),
+            replace_front,
+            orders: take orders,
+            fronts: take fronts,
+            window: take drain,
+            status: take status,
+            idle: idle,
+            first_write: take first_write,
+            report: report,
+            wake_phase,
+            measure_charge,
+        )),
+        make,
+        wire_allocator(take registered, n_place),
+        take sessions,
+        take announce,
+        site_lookup,
+        wire_park_service,
+        resume,
+        front_holds,
+        false,
+    )
+    if let Some((_, take relay_task)) = take relay {
+        let _ = task.cancel_join(take relay_task)
+    }
+    if let Some(take running_app) = take app_tasks {
+        finish_place_http(take running_app, clock)?
+    }
+    if let Some(take driver) = take limiter {
+        let _ = task.join(take driver)
+    }
+    match take served {
+        Ok(count) => Ok(count),
+        Error(Allocation(cap)) => Error(hosting_shortage(cap)),
+        Error(Network(problem)) => Error(Listen(problem)),
+        _ => Error(Missing("socket")),
+    }
 }

@@ -598,9 +598,6 @@ fn place_wire_window(
     target_size: u64,
     settings: operator.BoundPlace,
 ) -> Result[operator.Window, StartError] {
-    if max_sessions == 0u64 {
-        return Error(Missing("max_sessions"))
-    }
     if max_sessions > WIRE_OWNER_LIMIT {
         return Error(Exceeds(Bound(
             name: "max_sessions",

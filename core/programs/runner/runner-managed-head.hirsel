@@ -331,7 +331,7 @@ fn serve_managed_place[G: send, H: shareable + inert + send, S: send, A: send](
     take options: store.Opening,
     store_bytes: u64,
     take follower_plan: Option[store.FollowerPlan],
-    reserved: (u64, RoomPlan, bool),
+    reserved: (u64, RoomPlan, bool, PlaceAdmission),
     flight: Option[FlightConfig],
     on_ready: scoped fn(u64),
 ) -> Result[Ended, StartError] waits {

@@ -32,7 +32,7 @@ const CONFIG: Config = Config {
 const RETAINED: usize = 512;
 const SNAPSHOT_BYTES: u64 = 2 << 20;
 const FILE: &str = "trace.json";
-const NAMES: [&str; 11] = [
+const NAMES: [&str; 12] = [
     "wire.call",
     "store.txn",
     "trigger.fire",
@@ -44,7 +44,36 @@ const NAMES: [&str; 11] = [
     "place.end",
     "wire.calls",
     "http.request",
+    "session.admission_refused",
 ];
+
+// Runner's built-in counter block follows the eight wire.calls cells.
+const ADMISSION_FIRST: u32 = 8;
+const ADMISSION_NAME: &str = NAMES[11];
+const ADMISSION_TRANSPORTS: [&str; 3] = ["wire", "local_dial", "managed_http"];
+const ADMISSION_REASONS: [&str; 6] = [
+    "rate",
+    "pending",
+    "live",
+    "request_queue",
+    "stopped",
+    "transport_slots",
+];
+type AdmissionCounts = [u64; ADMISSION_TRANSPORTS.len() * ADMISSION_REASONS.len()];
+
+fn admission_counts(
+    counts: &AdmissionCounts,
+) -> impl Iterator<Item = (&'static str, &'static str, u64)> {
+    ADMISSION_TRANSPORTS
+        .into_iter()
+        .flat_map(|transport| {
+            ADMISSION_REASONS
+                .into_iter()
+                .map(move |reason| (transport, reason))
+        })
+        .zip(counts.iter().copied())
+        .map(|((transport, reason), count)| (transport, reason, count))
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Row {
@@ -114,6 +143,7 @@ struct Snapshot {
     session: String,
     through: u64,
     rows: VecDeque<Row>,
+    admission: AdmissionCounts,
 }
 
 #[derive(Clone)]
@@ -136,6 +166,7 @@ impl Session {
                 session: id,
                 through: 0,
                 rows: VecDeque::new(),
+                admission: AdmissionCounts::default(),
             }),
         }));
         session.save(&session.0.snapshot.lock().unwrap())?;
@@ -156,11 +187,14 @@ impl Session {
         Ok(())
     }
 
-    fn publish(&self, rows: Vec<Row>) -> io::Result<()> {
-        if rows.is_empty() {
+    fn publish(&self, rows: Vec<Row>, delta: AdmissionCounts) -> io::Result<()> {
+        if rows.is_empty() && delta == AdmissionCounts::default() {
             return Ok(());
         }
         let mut snapshot = self.0.snapshot.lock().unwrap();
+        for (total, count) in snapshot.admission.iter_mut().zip(delta) {
+            *total = total.saturating_add(count);
+        }
         let mut people = hirsel_guard::output::stderr().lock();
         for mut row in rows {
             if row.kind == "span" {
@@ -201,6 +235,7 @@ pub struct Reader {
     session: Session,
     source: u64,
     buffer: Vec<u8>,
+    admission: AdmissionCounts,
 }
 
 impl Reader {
@@ -231,6 +266,7 @@ impl Reader {
             session,
             source,
             buffer: vec![0; CONFIG.ring_bytes as usize],
+            admission: AdmissionCounts::default(),
         })
     }
 
@@ -238,8 +274,14 @@ impl Reader {
         let region = self.mapping.region();
         let mut rows = VecDeque::new();
         let mut spilled = 0;
+        let mut admission = AdmissionCounts::default();
         for slot in 0..region.sinks() {
             let sink = region.sink(slot).unwrap();
+            for (offset, total) in admission.iter_mut().enumerate() {
+                if let Some(count) = sink.counter(ADMISSION_FIRST + offset as u32) {
+                    *total = total.wrapping_add(count);
+                }
+            }
             let (len, corrupt) = sink.drain_into(&mut self.buffer);
             let mut raw = &self.buffer[..len];
             while let Some((record, size)) = telemetry::decode(raw) {
@@ -269,7 +311,10 @@ impl Reader {
         if spilled > 0 {
             rows.insert(0, self.loss(0, json!({"reader_dropped":spilled})));
         }
-        self.session.publish(rows)
+        let delta = std::array::from_fn(|i| admission[i].wrapping_sub(self.admission[i]));
+        self.session.publish(rows, delta)?;
+        self.admission = admission;
+        Ok(())
     }
 
     fn loss(&self, stamp_ns: u64, fields: Value) -> Row {
@@ -552,6 +597,7 @@ fn write_tree(output: &mut impl Write, rows: &[&Row]) -> io::Result<()> {
 pub fn observe(project: &Path, follow: bool, json: bool) -> Result<(), Failure> {
     let wait = follow.then(|| Wait::start(None)).transpose()?;
     let mut through = 0;
+    let mut admission = AdmissionCounts::default();
     let mut selected = None;
     loop {
         let live = if follow {
@@ -615,6 +661,30 @@ pub fn observe(project: &Path, follow: bool, json: bool) -> Result<(), Failure> 
             } else {
                 write_tree(&mut output, &rows)?;
             }
+            if snapshot.admission != admission {
+                if json {
+                    let counters: Vec<_> = admission_counts(&snapshot.admission)
+                        .map(|(transport, reason, count)| json!({"transport":transport, "reason":reason, "count":count.to_string()}))
+                        .collect();
+                    let record = hirsel_envelope::StreamRecord {
+                        v: hirsel_envelope::SCHEMA_VERSION,
+                        kind: hirsel_envelope::StreamKind::Snapshot,
+                        subject: subject.clone(),
+                        operation: None,
+                        cursor: None,
+                        observed_at: None,
+                        payload: json!({"name":ADMISSION_NAME, "counters":counters}),
+                    };
+                    serde_json::to_writer(&mut output, &record)?;
+                    output.write_all(b"\n")?;
+                } else {
+                    for (transport, reason, count) in admission_counts(&snapshot.admission) {
+                        if count > 0 {
+                            writeln!(output, "{ADMISSION_NAME} {transport} {reason} {count}")?;
+                        }
+                    }
+                }
+            }
             output.flush()
         };
         match write() {
@@ -624,6 +694,7 @@ pub fn observe(project: &Path, follow: bool, json: bool) -> Result<(), Failure> 
         }
         drop(output);
         through = snapshot.through;
+        admission = snapshot.admission;
         if live.as_deref() != Some(snapshot.session.as_str()) {
             if json {
                 write_trace_end(subject, follow, &snapshot.session, through)

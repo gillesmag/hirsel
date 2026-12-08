@@ -425,7 +425,12 @@ fn started[G: send, H: shareable + inert + send, S: send, A: send](
     }
     // The place's own grant plus a fixed working room for any backing; a larger store
     // declares `sizes.resident_limit`, which raises the minimum (RUNNER-SPEC §12.3).
-    let minimum = runner.operate_task_bytes(p) ?=> |take problem| Start(take problem)
+    let selected = match view settings {
+        Some(held) => clone(held),
+        None => runner.operator.defaults(),
+    }
+    let minimum = runner.operate_task_bytes_settled(p, selected)
+        ?=> |take problem| Start(take problem)
     let Some(need) = int.checked_add(minimum, WORKING_BYTES) else {
         return Error(Start(runner
             .hosting_shortage(Capacity(requested: 18446744073709551615u64, available: 0u64))))

@@ -336,12 +336,34 @@ Each declaration names a static function and its byte and step bounds.
 Activation records the role, function identity, revision and bounds. Hook
 registration adds no callable entry or client Want.
 
-Each open Place with session hooks owns one admission limiter. Its cap covers
-every transport that Place serves, including WebSocket connections, in-process
-dials and managed HTTP requests. A pending handshake, live session or pending
-cleanup holds a session slot. The limiter spends an arrival token before
-binding. It refills from the supplied monotonic clock, in whole tokens.
-Releasing a slot leaves the token balance unchanged.
+An open Place with session hooks and a tracked transport owns one admission
+limiter. Network Wire, local dial and managed HTTP share it. A managed HTTP
+request reserves its own credits on every request. Raw HTTP handlers,
+untracked Wire, and site and status exchanges run outside this limiter.
+[Place admission settings](../../../docs/operator-settings.md#place-admission)
+require a tracked session consumer.
+
+The owner checks arrival rate, then opening credits, then live credits. The
+opening limit and request inbox have the same size, set independently of the
+bucket. A successful reservation holds both credits. Binding or definitive
+refusal releases the opening credit. The live credit covers the session and its
+disconnect cleanup. A later shortage of transport or handshake slots returns
+both credits. A borrowed reply that reaches an abandoned caller also returns
+both credits.
+
+A bucket starts full and earns one token per complete refill interval on the
+monotonic clock. It retains fractional intervals below capacity and discards
+surplus time at capacity. The owner spends one token per dequeued attempt
+while tokens remain, even when a credit is unavailable or the caller has
+abandoned the reply. A full inbox refuses before enqueue. Releasing credits
+leaves the token balance unchanged. `Off` skips the arrival clock and token
+check and still enforces both credit limits.
+
+Wire and local dial keep their existing pre-upgrade refusal, and managed HTTP
+sends an empty 503 for admission refusal. The deciding boundary counts each
+refusal in `session.admission_refused`. A requester deadline keeps its timeout
+semantics. The 18 cells report count by transport and reason regardless of
+trace sampling. An operator can read them with `hirsel dev trace`.
 
 After credential binding and Hello negotiation, the head derives a SessionId
 from the deciding Store transaction. The connect hook receives the transaction,
@@ -942,7 +964,7 @@ Nothing that exists only to debug, replay, witness or audit a call runs or is st
 The Runner writes its telemetry to the Place's `Telemetry` sink (CAP-11). Every write is outside the run: it charges nothing, takes no turn, returns `()`, and writes no journal, checkpoint or row byte, so a run's journal is byte-equal with any sink or none (TEL-8).
 
 - **Ids.** The head draws one 16-byte seed from `Random` when it starts, before it opens the store, its only telemetry provider operation per serving start, and makes every trace and span id from a generator over it, so a replay makes the same ids. A new root is sampled when the low 56 bits of its trace id are below floor(`place.telemetry.sample_ppm` × 2^56 / 10^6).
-- **Names.** The Runner's record names take ids 0 to 8 in this order: `wire.call`, `store.txn`, `trigger.fire`, `call.park`, `call.unpark`, `room.drop`, `place.wake`, `place.idle_stop`, `place.end`. Its counter `wire.calls` is name 9 and cells 0 to 7, one per `CallTag` (`Returned`, `Raised`, `OutOfBytes`, `OutOfTime`, `Gone`, `Conflict`, `Refused`, `ReplyMax`). The `http.request` span is name 10. A Place's own names and counters are numbered after these.
+- **Names.** The Runner's record names take ids 0 to 8 in this order: `wire.call`, `store.txn`, `trigger.fire`, `call.park`, `call.unpark`, `room.drop`, `place.wake`, `place.idle_stop`, `place.end`. Its counter `wire.calls` is name 9 and cells 0 to 7, one per `CallTag` (`Returned`, `Raised`, `OutOfBytes`, `OutOfTime`, `Gone`, `Conflict`, `Refused`, `ReplyMax`). The `http.request` span is name 10. The `session.admission_refused` counter is name 11 and uses cells 8 to 25. Transport is the outer dimension (`wire`, `local_dial`, `managed_http`). The six reasons within each transport are `rate`, `pending`, `live`, `request_queue`, `stopped`, and `transport_slots` in order. Fund all 26 cells to collect both built-in counters. A Place's own names and counters are numbered after these.
 - **`http.request`.** The Place's HTTP socket owner opens a server span for a parsed Front exchange and settles it after the response or at transfer to a stream or upgrade owner. A dropped socket owner settles an open span as peer loss. The record carries the ordinal of the registered route, the method, response status when known, request and response payload byte counts, binding outcome, and the bound issuer number. Public ingress starts a new root and links a valid inbound `traceparent` by its ids. A 4xx or 5xx response or an interrupted exchange carries the failed bit.
 - **`wire.call`.** A served `transact` call is a server span on a new root, opened when the head runs it and closed when it settles, with its record: the `CallTag` ordinal; the `Raised` reason or the `Refusal` variant ordinal; the entry's registration ordinal; the argument length; the version it committed, 0 for none; its deadline; and `replayed`. A record that is not `Returned` carries the failed bit. A parked call keeps its span open across the park; a call cancelled at its deadline while parked closes `Refused` with `Deadline`. A call whose head stops with it open closes with the result tag 255 and the failed bit, from the span's finalizer. Every settled call adds 1 to its `wire.calls` cell, with a sink or without one.
 - **`store.txn`.** Each attempt of a traced call is a child span whose id is derived from the call's span id and the attempt number, so it needs no draw. Its record is the attempt's result (`Committed`, `Kept`, `Conflict`, `Rerun`, `Parked`, `Stopped`, `Abandoned` as 0 to 6), the attempt number from 1 and the version it committed. `Conflict`, `Stopped` and `Abandoned` carry the failed bit.

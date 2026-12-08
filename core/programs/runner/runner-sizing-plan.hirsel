@@ -239,6 +239,7 @@ fn bind_resolved_sizes(mut out: Bytes, sizes: EffectiveSizes) {
             c.max_subs,
             c.socket.max_frame,
             c.socket.pending_max,
+            c.socket.assembly_ms,
             c.budget,
             c.n_service,
             c.n_relay,
@@ -257,6 +258,30 @@ fn bind_resolved_sizes(mut out: Bytes, sizes: EffectiveSizes) {
             place.store.resident.cut_pin_bytes,
         ] {
             std.codec.put_u64(mut out, n)
+        }
+        std.codec.put_bool(mut out, place.admission.wire)
+        std.codec.put_bool(mut out, place.admission.http)
+        if let Some(plan) = place.admission.plan {
+            match plan.arrival {
+                Off => std.codec.put_bool(mut out, false),
+                Bucket(burst: burst, refill_ns: refill_ns) => {
+                    std.codec.put_bool(mut out, true)
+                    std.codec.put_u64(mut out, burst)
+                    std.codec.put_u64(mut out, refill_ns)
+                },
+            }
+            for n in [
+                plan.live,
+                plan.pending,
+                plan.request_slots,
+                plan.pending_bytes,
+                plan.live_bytes,
+                plan.request_bytes,
+                plan.task_grant,
+                plan.task_charge,
+            ] {
+                std.codec.put_u64(mut out, n)
+            }
         }
         std.codec.put_bool(mut out, option.is_some(place.http))
         if let Some(app) = view place.http {

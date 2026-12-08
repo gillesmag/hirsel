@@ -798,7 +798,7 @@ fn resident_head_refuses_candidate_its_http_routes_cannot_bind(
         take head_http,
         take _serve_http,
         take _stopping,
-    ) = split_place_http(take app, take funds, take unbound, settings, false)
+    ) = split_place_http(take app, take funds, take unbound, settings, false, no_place_admission())
     let initial_window: Option[DrainWindow] = None
     let drain = latest.new(arc.new(initial_window))
     let job: ManagedHead[

@@ -173,6 +173,7 @@ pub fn serving_bytes(c: WireConfig, owners: u64) -> Result[u64, Capacity] {
         Some(parked),
         owners,
         no_rooms(),
+        None,
         0u64,
         true,
         option.is_some(c.site),
@@ -198,6 +199,7 @@ fn place_wire_serving_bytes[G: send](
     c: WireConfig,
     owners: u64,
     rooms: RoomPlan,
+    admission: PlaceAdmission,
     supplied: Option[Wire[G]],
     sockets: bool,
 ) -> Result[u64, Capacity] {
@@ -211,6 +213,7 @@ fn place_wire_serving_bytes[G: send](
         Some(parked),
         owners,
         rooms,
+        wire_admission(admission),
         wire_owner_bind_bytes(supplied),
         sockets,
         option.is_some(c.site),
@@ -309,6 +312,7 @@ fn room_serving_bytes(
     parked_service: Option[u64],
     owners: u64,
     rooms: RoomPlan,
+    admission: Option[AdmissionPlan],
     bind_term: u64,
     sockets: bool,
     site: bool,
@@ -345,10 +349,7 @@ fn room_serving_bytes(
     let overhead = order.min(supervisor, WIRE_OVERHEAD)
     let pooled = add_place_bytes(add_place_bytes(overhead, floors)?, c.n_pool)?
     let wires = add_place_bytes(pooled, rooms.relay_bytes)?
-    if rooms.session_hooks {
-        let requests = option
-            .unwrap(charge.channel(bytes[AdmissionAsk], order.min(SESSION_BURST, owners)))
-        let owner = charged_task(admission_task_bytes(owners))
+    if let Some(plan) = admission {
         let inbox = option
             .unwrap(charge.channel(bytes[ServeInput], session_inbox_capacity(owners, true)))
         let plain_inbox = option
@@ -357,8 +358,9 @@ fn room_serving_bytes(
             wires,
             inbox -
                 plain_inbox
-                + owner
-                + requests
+                + plan.task_charge
+                + plan.request_bytes
+                + admission_reply_bytes()
                 + owners
                     * (
                         bytes[SessionCapacity]
@@ -455,8 +457,15 @@ fn shaped_wire_bytes[G: send, H: shareable + inert + send, S: send, A: send](
     wire_config
         .socket
         .assembly_ms = operator.ws_assembly_ms(settings, wire_config.socket.assembly_ms)
+    let bindings = shape_http_bindings(made)
     let (claims, rooms) = place_reservations(made, n_place, wire_config) ?=> hosting_shortage
     check_room_shortage(rooms, wire_config, p.max_sessions)?
+    let admission = plan_place_admission(
+        p.max_sessions,
+        place_http_admission_live(p.http, bindings),
+        rooms.session_hooks,
+        operator.admission(settings),
+    )?
     let transfer_bytes = host_transfer_bytes(p.backing, p.sizes) ?=> hosting_shortage
     Ok(
         operate_reservation(
@@ -470,6 +479,7 @@ fn shaped_wire_bytes[G: send, H: shareable + inert + send, S: send, A: send](
             transfer_bytes,
             claims,
             rooms,
+            admission,
             wire_config,
             n_publisher,
             floor_park(p.backing, p.sizes),
@@ -536,13 +546,21 @@ fn operate_reservation[G: send, H: shareable + inert + send, S: send](
     transfer_bytes: u64,
     claims: u64,
     rooms: RoomPlan,
+    admission: PlaceAdmission,
     wire_config: WireConfig,
     n_publisher: u64,
     park: bool,
 ) -> Result[u64, Capacity] {
     let head = head_bytes(n_publisher, grants, rooms, supplied, park)?
     let funded_head = add_place_bytes(head, claims)?
-    let serving = place_wire_serving_bytes(wire_config, sessions, rooms, supplied, sockets)?
+    let serving = place_wire_serving_bytes(
+        wire_config,
+        sessions,
+        rooms,
+        admission,
+        supplied,
+        sockets,
+    )?
     let tasks = add_place_bytes(funded_head, serving)?
     let local = add_place_bytes(tasks, app_bytes)?
     let hosted = add_place_bytes(local, host_control_bytes(n_place, host_control, transfer_bytes)?)?
@@ -645,15 +663,11 @@ fn minimum_host_grant(
 fn operate_task_bytes_with_wire[G: send, H: shareable + inert + send, S: send, A: send](
     p: PlaceConfig[G, H, S, A],
     session: WireConfig,
+    settings: operator.BoundPlace,
 ) -> Result[u64, StartError] waits {
     let n_place = launch_n_place(p.n_place)
     let keep = add_place_bytes(PLACE_KEEP, n_place) ?=> hosting_shortage
-    let shaped = shaped_wire_bytes(
-        shape_of(placed(p.place, n_place)),
-        operator.defaults(),
-        p,
-        session,
-    )?
+    let shaped = shaped_wire_bytes(shape_of(placed(p.place, n_place)), settings, p, session)?
     let front = front_config_bytes(p.max_sessions, session, p.http)?
     let operating = add_place_bytes(shaped, front) ?=> hosting_shortage
     let reserved = add_place_bytes(operating, keep) ?=> hosting_shortage
@@ -681,7 +695,14 @@ fn operate_task_bytes_with_wire[G: send, H: shareable + inert + send, S: send, A
 pub fn operate_task_bytes[G: send, H: shareable + inert + send, S: send, A: send](
     p: PlaceConfig[G, H, S, A],
 ) -> Result[u64, StartError] waits {
-    operate_task_bytes_with_wire(p, p.session)
+    operate_task_bytes_settled(p, operator.defaults())
+}
+
+pub fn operate_task_bytes_settled[G: send, H: shareable + inert + send, S: send, A: send](
+    p: PlaceConfig[G, H, S, A],
+    settings: operator.BoundPlace,
+) -> Result[u64, StartError] waits {
+    operate_task_bytes_with_wire(p, p.session, settings)
 }
 
 /// Sizes `p.session.n_pool` so `p` fits cleanly inside `root_limit` while leaving headroom for
@@ -697,7 +718,7 @@ pub fn place_wire_for_root[G: send, H: shareable + inert + send, S: send, A: sen
     let pool_floor = wire_pool_floor(p.session, p.max_sessions, window)?
     let mut floor_wire: WireConfig = clone(p.session)
     floor_wire.n_pool = pool_floor
-    let min_total = operate_task_bytes_with_wire(p, floor_wire)?
+    let min_total = operate_task_bytes_with_wire(p, floor_wire, operator.defaults())?
     if root_limit < min_total {
         return Error(Full(StartCapacity(
             grant: ExecutableRoot,
@@ -728,7 +749,7 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send, A: send](
     opening: bool,
     report: scoped fn(store.Shortage, Capacity) -> () waits,
 ) -> Result[
-    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan, bool)),
+    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan, bool, PlaceAdmission)),
     StartError,
 ] waits {
     let hosted = match p.startup {
@@ -775,7 +796,7 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
     opening: bool,
     report: scoped fn(store.Shortage, Capacity) -> () waits,
 ) -> Result[
-    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan, bool)),
+    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan, bool, PlaceAdmission)),
     StartError,
 ] waits {
     let (n_publisher, app_bytes) = place_app_reservation(settings, publisher_bytes, http)?
@@ -784,8 +805,15 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
     wire_config
         .socket
         .assembly_ms = operator.ws_assembly_ms(settings, wire_config.socket.assembly_ms)
+    let bindings = shape_http_bindings(made)
     let (claims, rooms) = place_reservations(made, n_place, wire_config) ?=> hosting_shortage
     check_room_shortage(rooms, wire_config, max_sessions)?
+    let admission = plan_place_admission(
+        max_sessions,
+        place_http_admission_live(http, bindings),
+        rooms.session_hooks,
+        operator.admission(settings),
+    )?
     let transfer_bytes = host_transfer_bytes(backing, sizes) ?=> hosting_shortage
     let front = front_config_bytes(max_sessions, session, http)?
     // The head's park relay follows the Store plan (store_park), and the plan follows the
@@ -804,6 +832,7 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
             transfer_bytes,
             claims,
             rooms,
+            admission,
             wire_config,
             n_publisher,
             park,
@@ -817,7 +846,13 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
             starts,
         ) = fund_place_store(operating, front, held, backing, clock, sizes, opening, report)?
         if park || !starts {
-            return Ok((take options, share, funded_store, take follower, (claims, rooms, park)))
+            return Ok((
+                take options,
+                share,
+                funded_store,
+                take follower,
+                (claims, rooms, park, admission),
+            ))
         }
         park = true
     }

@@ -24,11 +24,6 @@
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
-  "core/programs/runner/admission-laws.hirsel": {
-    "lines": 2154,
-    "raise_revision": 4,
-    "reason": "30494: service transactions add PlaceHttp.services and the worker front holds"
-  },
   "core/programs/runner/client-events-law.hirsel": {
     "lines": 2631,
     "raise_revision": 1,
@@ -85,7 +80,7 @@
     "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
   "core/programs/runner/runner-wire-listener.hirsel": {
-    "lines": 2637,
+    "lines": 2415,
     "raise_revision": 7,
     "reason": "30494: service transactions add PlaceHttp.services and the worker front holds"
   },
@@ -105,7 +100,7 @@
     "reason": "runner-rebind-30385: a publisher join records its HTTP plan, so a switch resets only replaced app HTTP reads"
   },
   "core/programs/runner/session-laws.hirsel": {
-    "lines": 2613,
+    "lines": 2444,
     "raise_revision": 2,
     "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },

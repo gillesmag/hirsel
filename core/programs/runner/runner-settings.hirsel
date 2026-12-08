@@ -14,6 +14,7 @@ pub type Place {
     frame_bytes: Option[u64],
     stream_queue: Option[u64],
     ws_assembly_ms: Option[u64],
+    admission: Option[AdmissionSettings],
     room_msg_blocks: Option[u64],
     room_ring_bytes: Option[u64],
     upkeep: Option[Upkeep],
@@ -22,6 +23,21 @@ pub type Place {
     call_window: Option[CallWindow],
     telemetry: Option[TelemetrySettings],
     desk: Option[Desk],
+}
+
+pub type Arrival: key + shareable + send = Off | Bucket(burst: u64, refill_ns: u64)
+
+pub type AdmissionSettings: shareable + send {
+    arrival: Option[Arrival],
+    pending: Option[u64],
+}
+
+fn empty_admission() -> AdmissionSettings noalloc {
+    AdmissionSettings(arrival: None, pending: None)
+}
+
+pub fn admission(settings: BoundPlace) -> Option[AdmissionSettings] noalloc {
+    settings.admission
 }
 
 /// `place.telemetry.*`: the Runner's own telemetry (RUNNER-SPEC §Telemetry).
@@ -101,6 +117,7 @@ pub opaque type BoundPlace: shareable + send {
     upkeep: UpkeepPolicy,
     http: HttpPolicy,
     ws_assembly_ms: Option[u64],
+    admission: Option[AdmissionSettings],
     recovery_ns: u64,
     max_refusals: u8,
     first_tick: Option[u64],
@@ -347,6 +364,7 @@ pub fn defaults() -> BoundPlace {
         upkeep: upkeep_defaults(),
         http: http_defaults(),
         ws_assembly_ms: None,
+        admission: None,
         recovery_ns: recover_ms().default_value * NS_PER_MS,
         max_refusals: int.narrow(recover_max().default_value),
         first_tick: None,
@@ -505,6 +523,7 @@ pub fn resolve(
         frame_bytes: None,
         stream_queue: None,
         ws_assembly_ms: None,
+        admission: None,
         room_msg_blocks: None,
         room_ring_bytes: None,
         upkeep: None,
@@ -622,6 +641,7 @@ pub fn resolve(
         upkeep: take upkeep,
         http,
         ws_assembly_ms: assembly_override,
+        admission: resolve_admission(instance.admission, template.admission),
         recovery_ns: period_ns,
         max_refusals: count,
         first_tick: Some(first_tick),
@@ -629,6 +649,28 @@ pub fn resolve(
         window_origin: Some(take origin),
         sample_ppm: ppm,
         desk,
+    ))
+}
+
+fn resolve_admission(
+    instance: Option[AdmissionSettings],
+    template: Option[AdmissionSettings],
+) -> Option[AdmissionSettings] noalloc {
+    let Some(own) = instance else {
+        return template
+    }
+    let prior = option.unwrap_or(template, empty_admission())
+    Some(AdmissionSettings(
+        arrival: if option.is_some(own.arrival) {
+            own.arrival
+        } else {
+            prior.arrival
+        },
+        pending: if option.is_some(own.pending) {
+            own.pending
+        } else {
+            prior.pending
+        },
     ))
 }
 
@@ -899,6 +941,19 @@ pub fn reference() -> String {
         )
         string.push(mut output, ".\n\n\(setting.effect) \(setting.refusal)\n")
     }
+    string.push(mut output, "\n<a id=\"place-admission\"></a>\n\n## `place.admission`\n\n")
+    string.push(
+        mut output,
+        "An `AdmissionSettings` record with optional `arrival` and `pending` fields. The Place instance overrides the template independently for each field. An `arrival` override replaces the entire variant.\n\n",
+    )
+    string.push(
+        mut output,
+        "`arrival` defaults to `Bucket(burst: 64, refill_ns: 15625000)`. Both fields accept any positive u64. The bucket starts full and spends a token per dequeued attempt. `Off` disables the clock and token check.\n\n",
+    )
+    string.push(
+        mut output,
+        "`pending` defaults to the smaller of 64 and the tracked live limit. An explicit value must be in 1 through that live limit. Explicit `place.admission` requires a tracked session consumer. Wire, local dial and managed HTTP on one Place share the policy.\n",
+    )
     upkeep_jobs_reference(mut output)
     take output
 }

@@ -174,7 +174,7 @@ fn reserve_local_store[G: send, H: shareable + inert + send, S: send, A: send](
     opening: bool,
     report: scoped fn(store.Shortage, Capacity) -> () waits,
 ) -> Result[
-    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan, bool)),
+    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan, bool, PlaceAdmission)),
     StartError,
 ] waits {
     reserve_store_for_place(
@@ -202,7 +202,7 @@ fn reserve_local_store[G: send, H: shareable + inert + send, S: send, A: send](
 fn place_store[G: send, H: shareable + inert + send, S: send, A: send](
     p: PlaceConfig[G, H, S, A],
 ) -> Result[
-    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan, bool)),
+    (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan, bool, PlaceAdmission)),
     StartError,
 ] waits {
     let n_place = launch_n_place(p.n_place)

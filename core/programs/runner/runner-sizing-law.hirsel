@@ -461,6 +461,7 @@ fn sizing_http_server_prices_a_larger_reply_without_repricing_transport() -> Res
         upgrade_bytes: None,
         stream_bytes: None,
         lifecycle: true,
+        managed: true,
         relay_min: RelayConfig(
             http_max: 1u64,
             sends_max: 1u64,
@@ -474,10 +475,45 @@ fn sizing_http_server_prices_a_larger_reply_without_repricing_transport() -> Res
     let base = std.http.defaults()
     let request = sized(1048576u64)
     let earlier = result
-        .unwrap(size_http_server(base, request, 1u64, demand, server, no_http_overrides()))
+        .unwrap(size_http_server(
+        base,
+        request,
+        1u64,
+        demand,
+        server,
+        no_http_overrides(),
+        0u64,
+        None,
+    ))
+    server.lifecycle = false
+    let untracked = result
+        .unwrap(size_http_server(
+        base,
+        request,
+        1u64,
+        demand,
+        server,
+        no_http_overrides(),
+        0u64,
+        None,
+    ))
+    assert(
+        untracked.sessions == 0u64
+            && untracked.server_bytes == earlier.server_bytes - earlier.sessions,
+    )
+    server.lifecycle = true
     server.reply_bytes = 8192u64
     let later = result
-        .unwrap(size_http_server(base, request, 1u64, demand, server, no_http_overrides()))
+        .unwrap(size_http_server(
+        base,
+        request,
+        1u64,
+        demand,
+        server,
+        no_http_overrides(),
+        0u64,
+        None,
+    ))
     // One position and two delivery rows each keep an encoded reply.
     if later.relay != earlier.relay + 12288u64
         || later.transport != earlier.transport
@@ -490,7 +526,7 @@ fn sizing_http_server_prices_a_larger_reply_without_repricing_transport() -> Res
     pins.server_bytes = Some(later.server_bytes - 1u64)
     let Error(
         Underfunded(path, needed, available),
-    ) = size_http_server(base, request, 1u64, demand, server, pins) else {
+    ) = size_http_server(base, request, 1u64, demand, server, pins, 0u64, None) else {
         fail("the server grant must cover all three operands")
     }
     if path != "PlaceHttp.server_bytes"
@@ -501,7 +537,16 @@ fn sizing_http_server_prices_a_larger_reply_without_repricing_transport() -> Res
     server.reply_bytes = int.U64_MAX - 7u64
     let Error(
         SizeOverflow(path: "PlaceHttp.server_bytes", operation: "relay quote"),
-    ) = size_http_server(base, request, 1u64, demand, server, no_http_overrides()) else {
+    ) = size_http_server(
+        base,
+        request,
+        1u64,
+        demand,
+        server,
+        no_http_overrides(),
+        0u64,
+        None,
+    ) else {
         fail("an unrepresentable retired reply price must refuse before addition wraps")
     }
     Ok(())
@@ -570,6 +615,7 @@ fn sizing_wire_prices_registered_room_rosters_and_pool_floors() -> Result[(), ()
     let window = operator.call_window(operator.defaults())
     let request = sized_as(1073741824u64, RealtimeRoom)
     let mut workloads = SizeWireDemand(
+        enabled: true,
         sessions: 1u64,
         pending: 1u64,
         local_members: 0u64,
@@ -1138,6 +1184,120 @@ fn an_unfunded_phase_need_refuses_the_open_before_it_starts() -> Result[(), Stri
     }
     if over.requested != phase || over.available != usable {
         fail("L60: a W - reserve refusal must report requested P and available W - reserve")
+    }
+    Ok(())
+}
+
+@test
+fn admission_quote_dimensions() -> Result[(), ()] {
+    let one = result
+        .unwrap(admission_plan(
+        3u64,
+        Some(operator.AdmissionSettings(
+            arrival: Some(Bucket(burst: 1u64, refill_ns: 1u64)),
+            pending: Some(1u64),
+        )),
+    ))
+    let huge = result
+        .unwrap(admission_plan(
+        3u64,
+        Some(operator.AdmissionSettings(
+            arrival: Some(Bucket(burst: int.U64_MAX, refill_ns: int.U64_MAX)),
+            pending: Some(1u64),
+        )),
+    ))
+    let off = result
+        .unwrap(admission_plan(
+        3u64,
+        Some(operator.AdmissionSettings(arrival: Some(Off), pending: Some(1u64))),
+    ))
+    assert(one.request_bytes == huge.request_bytes && one.task_charge == huge.task_charge)
+    assert(one.request_bytes == off.request_bytes && one.task_charge == off.task_charge)
+    assert(result.unwrap(quote_place_http_sessions(no_place_admission())) == 0u64)
+    Ok(())
+}
+
+fn admission_quote_connect(
+    mut _tx: store.Tx,
+    _handles: SseLawTables,
+    _caller: Caller,
+    _id: SessionId,
+) -> Result[(), ConnectRefusal] {
+    Ok(())
+}
+
+fn admission_quote_place(mut r: Registry[(), SseLawTables]) -> Result[(), RegisterError] {
+    app_http_law_place(mut r)?
+    on_connect(mut r, code.describe(admission_quote_connect), 65536u64, DEFAULT_STEPS)
+}
+
+@test
+fn admission_http_quote_starts_at_exact_server_grant(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    sink: Telemetry,
+) -> Result[(), String] waits {
+    let settings = result
+        .unwrap(window_settings(
+        b"operator.Settings(place_template: Some(Place(admission: Some(AdmissionSettings(arrival: Some(Off), pending: Some(1))))))",
+        0u64,
+    ))
+    let Error(
+        Start(InapplicableSetting("place.admission")),
+    ) = fixture.start_settled(
+        app_http_law_config(c, r, tasks, n, app_http_law_app(app_http_law_http()), sink),
+        settings,
+        5000u64,
+    ) else {
+        return Error("explicit admission settings accepted without session hooks")
+    }
+    for wire_limit in [0u64, 3u64] {
+        let config = scoped fn(server_bytes: u64) -> PlaceConfig[(), SseLawTables, (), ()] {
+            let mut app = app_http_law_app(app_http_law_http())
+            app.server_bytes = Some(server_bytes)
+            let mut configured = app_http_law_config(c, r, tasks, n, take app, sink)
+            configured.place = code.describe(admission_quote_place)
+            configured.max_sessions = wire_limit
+            configured
+                .session
+                .n_pool = result
+                .unwrap(wire_pool_floor(
+                configured.session,
+                wire_limit,
+                operator.call_window(settings),
+            ))
+            take configured
+        }
+        let quote = match fixture.start_settled(config(1u64), settings, 5000u64) {
+            Error(Start(ServerReserve(quote))) => take quote,
+            Error(
+                Start(problem),
+            ) => return Error("Wire limit \(wire_limit): \(start_text(problem))"),
+            Error(
+                Full(cap),
+            ) => return Error(
+                "Wire limit \(wire_limit), fixture needs \(cap.requested) bytes, has \(cap.available)",
+            ),
+            Error(Deadline(_)) => return Error("Wire limit \(wire_limit), fixture deadline"),
+            Ok(take running) => {
+                app_http_law_end(take running)
+                return Error("Wire limit \(wire_limit), insufficient grant was accepted")
+            },
+        }
+        assert(
+            quote.sessions > 0u64 && quote.needed == quote.transport + quote.sessions + quote.relay,
+        )
+        let Error(
+            Start(ServerReserve(short)),
+        ) = fixture.start_settled(config(quote.needed - 1u64), settings, 5000u64) else {
+            return Error("managed HTTP accepted one byte below the quoted server grant")
+        }
+        assert(short.needed == quote.needed && short.funded == quote.needed - 1u64)
+        let running = fixture.start_settled(config(quote.needed), settings, 5000u64)
+            ?=> |_| string.from("managed HTTP refused its exact server grant")
+        app_http_law_end(take running)
     }
     Ok(())
 }

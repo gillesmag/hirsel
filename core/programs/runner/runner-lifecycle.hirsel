@@ -373,28 +373,29 @@ type SessionOwners {
     reasons: Map[u64, CloseCause],
     limits: Sender[AdmissionAsk],
     tasks: Tasks,
+    telemetry: Option[Telemetry],
     retiring: Map[u64, Task[()]],
     capacity: SeatTable[u64, SessionCapacity]
 }
 
-// One token refills every 1/64 second. Discard time accumulated while full.
 type AdmissionBucket: send {
     tokens: u64,
-    at: u64
+    at: u64,
 }
 
 const SESSION_BURST: u64 = 64u64
 
 const SESSION_TOKEN_NS: u64 = 15625000u64
 
-fn spend_arrival(mut bucket: AdmissionBucket, now: u64) -> bool {
-    let ticks = (now - bucket.at) / SESSION_TOKEN_NS
-    if ticks >= SESSION_BURST - bucket.tokens {
-        bucket.tokens = SESSION_BURST
-        bucket.at = now
+fn spend_arrival(mut bucket: AdmissionBucket, now: u64, burst: u64, refill_ns: u64) -> bool {
+    let elapsed = int.saturating_sub(now, bucket.at)
+    let ticks = elapsed / refill_ns
+    if ticks >= burst - bucket.tokens {
+        bucket.tokens = burst
+        bucket.at = order.max(bucket.at, now)
     } else {
         bucket.tokens += ticks
-        bucket.at += ticks * SESSION_TOKEN_NS
+        bucket.at += ticks * refill_ns
     }
     if bucket.tokens == 0u64 {
         return false
@@ -402,6 +403,130 @@ fn spend_arrival(mut bucket: AdmissionBucket, now: u64) -> bool {
     bucket.tokens -= 1u64
     true
 }
+
+type AdmissionPlan: key + shareable + send {
+    live: u64,
+    pending: u64,
+    request_slots: u64,
+    arrival: operator.Arrival,
+    pending_bytes: u64,
+    live_bytes: u64,
+    request_bytes: u64,
+    task_grant: u64,
+    task_charge: u64,
+}
+
+fn admission_plan(
+    live: u64,
+    settings: Option[operator.AdmissionSettings],
+) -> Result[AdmissionPlan, StartError] {
+    if live == 0u64 {
+        return Error(InapplicableSetting("place.admission"))
+    }
+    let configured = option.unwrap_or(
+        settings,
+        operator.AdmissionSettings(arrival: None, pending: None),
+    )
+    let pending = option.unwrap_or(configured.pending, order.min(SESSION_BURST, live))
+    if pending == 0u64 {
+        return Error(Missing("place.admission.pending"))
+    }
+    if pending > live {
+        return Error(Exceeds(Bound(name: "place.admission.pending", value: pending, limit: live)))
+    }
+    let arrival = option.unwrap_or(
+        configured.arrival,
+        Bucket(burst: SESSION_BURST, refill_ns: SESSION_TOKEN_NS),
+    )
+    if let Bucket(burst: burst, refill_ns: refill_ns) = arrival {
+        if burst == 0u64 {
+            return Error(Missing("place.admission.arrival.burst"))
+        }
+        if refill_ns == 0u64 {
+            return Error(Missing("place.admission.arrival.refill_ns"))
+        }
+    }
+    let pending_bytes = admission_channel_bytes(bytes[()], pending) ?=> hosting_shortage
+    let live_bytes = admission_channel_bytes(bytes[()], live) ?=> hosting_shortage
+    let request_bytes = admission_channel_bytes(bytes[AdmissionAsk], pending) ?=> hosting_shortage
+    let fixed_and_pending = add_place_bytes(4096u64, pending_bytes) ?=> hosting_shortage
+    let task_grant = add_place_bytes(fixed_and_pending, live_bytes) ?=> hosting_shortage
+    let Some(task_charge) = charge.task(bytes[()], task_grant) else {
+        return Error(hosting_shortage(Capacity(requested: task_grant, available: 0u64)))
+    }
+    let _ = add_place_bytes(task_charge, request_bytes) ?=> hosting_shortage
+    Ok(AdmissionPlan(
+        live,
+        pending,
+        request_slots: pending,
+        arrival,
+        pending_bytes,
+        live_bytes,
+        request_bytes,
+        task_grant,
+        task_charge,
+    ))
+}
+
+fn admission_channel_bytes(width: u64, count: u64) -> Result[u64, Capacity] {
+    let Some(n) = charge.channel(width, count) else {
+        return Error(Capacity(requested: int.U64_MAX, available: 0u64))
+    }
+    Ok(n)
+}
+
+type PlaceAdmission: key + shareable + send {
+    plan: Option[AdmissionPlan],
+    wire: bool,
+    http: bool,
+}
+
+fn no_place_admission() -> PlaceAdmission noalloc {
+    PlaceAdmission(plan: None, wire: false, http: false)
+}
+
+fn wire_admission(admission: PlaceAdmission) -> Option[AdmissionPlan] noalloc {
+    if admission.wire {
+        admission.plan
+    } else {
+        None
+    }
+}
+
+fn shape_http_bindings[G: send](shape: Shape[G]) -> bool noalloc {
+    match shape {
+        Shaped(template, _) => list.len(template.bindings) > 0u64,
+        Unshaped(_) => false,
+    }
+}
+
+type HttpAdmission: send = SharedAdmission(Sender[AdmissionAsk], u64) | OwnAdmission(AdmissionPlan)
+
+fn plan_place_admission(
+    wire_live: u64,
+    http_live: u64,
+    hooks: bool,
+    settings: Option[operator.AdmissionSettings],
+) -> Result[PlaceAdmission, StartError] {
+    let has_wire = hooks && wire_live != 0u64
+    let http = hooks && http_live != 0u64
+    if !has_wire && !http {
+        if option.is_some(settings) {
+            return Error(InapplicableSetting("place.admission"))
+        }
+        return Ok(no_place_admission())
+    }
+    let live = if has_wire {
+        wire_live
+    } else {
+        http_live
+    }
+    Ok(PlaceAdmission(plan: Some(admission_plan(live, settings)?), wire: has_wire, http))
+}
+
+type AdmissionTransport: key + send = Wire | LocalDial | ManagedHttp
+
+type AdmissionStop: key + send = Rate | Pending | Live | RequestQueue | Stopped
 
 // The two credits return independently. Each resource owns one space in its
 // return channel, including while a losing caller drops a late response.
@@ -418,20 +543,25 @@ type SessionCapacity: send {
 }
 
 type AdmissionAsk: send {
-    answer: Sender[Option[SessionCapacity]]
+    answer: Sender[Result[SessionCapacity, AdmissionStop]],
+    transport: AdmissionTransport,
 }
 
 type AdmissionOwner: send {
     requests: Receiver[AdmissionAsk],
     clock: Clock,
-    slot_limit: u64
+    plan: AdmissionPlan,
+    telemetry: Option[Telemetry],
 }
 
 fn admission_owner(take owner: AdmissionOwner) waits {
-    let pending_limit = order.min(SESSION_BURST, owner.slot_limit)
-    let (binding_to, bindings): (Sender[()], Receiver[()]) = channel.new(pending_limit)
-    let (live_to, closed): (Sender[()], Receiver[()]) = channel.new(owner.slot_limit)
-    let mut bucket = AdmissionBucket(tokens: SESSION_BURST, at: host.mono_ns(owner.clock))
+    let plan = owner.plan
+    let (binding_to, bindings): (Sender[()], Receiver[()]) = channel.new(plan.pending)
+    let (live_to, closed): (Sender[()], Receiver[()]) = channel.new(plan.live)
+    let mut bucket = match plan.arrival {
+        Off => AdmissionBucket(tokens: 0u64, at: 0u64),
+        Bucket(burst: burst, ..) => AdmissionBucket(tokens: burst, at: host.mono_ns(owner.clock)),
+    }
     let mut pending = 0u64
     let mut live = 0u64
     while let Ok(take request) = channel.receive(owner.requests) {
@@ -441,46 +571,54 @@ fn admission_owner(take owner: AdmissionOwner) waits {
         while let Ok(()) = channel.try_receive(closed) {
             live -= 1u64
         }
-        let spent = spend_arrival(mut bucket, host.mono_ns(owner.clock))
-        let grant: Option[
-            SessionCapacity,
-        ] = if spent && pending < pending_limit && live < owner.slot_limit {
+        let spent = match plan.arrival {
+            Off => true,
+            Bucket(
+                burst: burst,
+                refill_ns: refill_ns,
+            ) => spend_arrival(mut bucket, host.mono_ns(owner.clock), burst, refill_ns),
+        }
+        let grant: Result[SessionCapacity, AdmissionStop] = if !spent {
+            Error(Rate)
+        } else if pending >= plan.pending {
+            Error(Pending)
+        } else if live >= plan.live {
+            Error(Live)
+        } else {
             pending += 1u64
             live += 1u64
-            Some(SessionCapacity(
+            Ok(SessionCapacity(
                 opening: Some(result.unwrap(SessionCredit(returned: channel.sender(binding_to)))),
                 live: result.unwrap(SessionCredit(returned: channel.sender(live_to))),
             ))
-        } else {
-            None
         }
-        // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
-        let _ = channel.try_send(request.answer, take grant)
+        let refused = match grant {
+            Error(reason) => Some(reason),
+            _ => None,
+        }
+        // A bounced grant runs cleanup. An abandoned ask still spent its token.
+        if let Ok(()) = channel.try_send(request.answer, take grant) {
+            if let Some(reason) = refused {
+                note_admission_refusal(owner.telemetry, request.transport, Some(reason))
+            }
+        }
     }
-}
-
-fn admission_task_bytes(slot_limit: u64) -> u64 {
-    4096u64
-        + option.unwrap(charge.channel(bytes[()], slot_limit))
-        + option.unwrap(charge.channel(bytes[()], order.min(SESSION_BURST, slot_limit)))
 }
 
 fn start_admission_owner(
     tasks: Tasks,
     time: Clock,
-    slot_limit: u64,
+    plan: AdmissionPlan,
+    telemetry: Option[Telemetry],
 ) -> (Sender[AdmissionAsk], Task[()]) {
     let (
         to,
         requests,
-    ): (
-        Sender[AdmissionAsk],
-        Receiver[AdmissionAsk],
-    ) = channel.new(order.min(SESSION_BURST, slot_limit))
+    ): (Sender[AdmissionAsk], Receiver[AdmissionAsk]) = channel.new(plan.request_slots)
     let driver = task.spawn(
         tasks,
-        bytes admission_task_bytes(slot_limit),
-        AdmissionOwner(requests: take requests, clock: time, slot_limit: slot_limit),
+        bytes plan.task_grant,
+        AdmissionOwner(requests: take requests, clock: time, plan, telemetry),
         admission_owner,
     )
     (take to, take driver)
@@ -490,6 +628,7 @@ fn new_session_owners(
     head: Sender[HeadInput],
     limits: Sender[AdmissionAsk],
     tasks: Tasks,
+    telemetry: Option[Telemetry],
 ) -> SessionOwners {
     SessionOwners(
         head: channel.sender(head),
@@ -497,22 +636,48 @@ fn new_session_owners(
         reasons: map.new(),
         limits: channel.sender(limits),
         tasks,
+        telemetry,
         retiring: map.new(),
         capacity: seat_table(),
     )
 }
 
-fn admit_transport(limits: Sender[AdmissionAsk]) -> Option[SessionCapacity] waits {
+fn ask_session(
+    limits: Sender[AdmissionAsk],
+    transport: AdmissionTransport,
+    sink: Option[Telemetry],
+) -> Result[Receiver[Result[SessionCapacity, AdmissionStop]], AdmissionStop] {
     let (
         answer,
         grant,
-    ): (Sender[Option[SessionCapacity]], Receiver[Option[SessionCapacity]]) = channel.new(1u64)
-    if let Error(_) = channel.try_send(limits, AdmissionAsk(answer: take answer)) {
-        return None
+    ): (
+        Sender[Result[SessionCapacity, AdmissionStop]],
+        Receiver[Result[SessionCapacity, AdmissionStop]],
+    ) = channel.new(1u64)
+    let stop: AdmissionStop = match channel.try_send(
+        limits,
+        AdmissionAsk(answer: take answer, transport),
+    ) {
+        Ok(()) => return Ok(take grant),
+        Error(Full(_)) => RequestQueue,
+        Error(Closed(_)) => Stopped,
     }
+    note_admission_refusal(sink, transport, Some(stop))
+    Error(stop)
+}
+
+fn session_reserve(
+    limits: Sender[AdmissionAsk],
+    transport: AdmissionTransport,
+    sink: Option[Telemetry],
+) -> Result[SessionCapacity, AdmissionStop] waits {
+    let grant = ask_session(limits, transport, sink)?
     match channel.receive(grant) {
         Ok(take accepted) => take accepted,
-        Error(_) => None
+        Error(_) => {
+            note_admission_refusal(sink, transport, Some(Stopped))
+            Error(Stopped)
+        },
     }
 }
 
@@ -830,19 +995,27 @@ resource type SessionStreamOwner: send {
 
 type HttpSessions: send {
     to: Sender[ServeInput],
+    telemetry: Option[Telemetry],
     phase: Latest[HttpSessionPhase]
 }
 
 fn copy_http_sessions(source: HttpSessions) -> HttpSessions {
-    HttpSessions(to: channel.sender(source.to), phase: latest.handle(source.phase))
+    HttpSessions(
+        to: channel.sender(source.to),
+        telemetry: source.telemetry,
+        phase: latest.handle(source.phase),
+    )
 }
 
 type HttpReservation: send {
     phase: Latest[HttpSessionPhase],
-    answer: Sender[bool]
+    answer: Sender[bool],
+    clock: Clock,
+    deadline: u64,
 }
 
 type HttpSessionHub: send {
+    telemetry: Option[Telemetry],
     head: Sender[HeadInput],
     limits: Sender[AdmissionAsk],
     tasks: Tasks,
@@ -850,15 +1023,42 @@ type HttpSessionHub: send {
     inbox: Receiver[ServeInput]
 }
 
+fn reserve_http_capacity(
+    limits: Sender[AdmissionAsk],
+    ask: HttpReservation,
+    sink: Option[Telemetry],
+    retired: bool,
+) -> Option[SessionCapacity] waits {
+    if host.mono_ns(ask.clock) >= ask.deadline {
+        return None
+    }
+    if retired {
+        note_admission_refusal(sink, ManagedHttp, Some(Stopped))
+        return None
+    }
+    let Ok(take grant) = ask_session(limits, ManagedHttp, sink) else {
+        return None
+    }
+    match channel.receive_until(grant, At(ask.clock, ask.deadline)) {
+        Ok(Ok(take accepted)) => Some(take accepted),
+        Ok(Error(_)) | Error(Empty) => None,
+        Error(Closed) => {
+            note_admission_refusal(sink, ManagedHttp, Some(Stopped))
+            None
+        },
+    }
+}
+
 fn run_http_sessions(take hub: HttpSessionHub) waits {
     let HttpSessionHub(
+        telemetry,
         head: take head,
         limits: take limits,
         tasks,
         to: take to,
         inbox: take inbox,
     ) = take hub
-    let mut state = new_session_owners(head, limits, tasks)
+    let mut state = new_session_owners(head, limits, tasks, telemetry)
     let mut serial = 0u64
     let mut retired = false
     loop {
@@ -870,19 +1070,19 @@ fn run_http_sessions(take hub: HttpSessionHub) waits {
         }
         match take input {
             HttpReserve(take ask) => {
-                if !retired {
-                    if let Some(take capacity) = admit_transport(state.limits) {
-                        let id = serial
-                        serial += 1u64
-                        seat_store(mut state.capacity, id, take capacity)
-                        seat_store(mut state.admissions, id, AwaitBind)
-                        latest.publish(ask.phase, arc.new(Active(id)))
-                        if let Error(_) = channel.try_send(ask.answer, true) {
-                            finish_session_owner(mut state, id, PeerLost, to)
-                            latest.publish(ask.phase, arc.new(Vacant))
-                        }
-                        continue
+                if let Some(
+                    take capacity,
+                ) = reserve_http_capacity(state.limits, ask, telemetry, retired) {
+                    let id = serial
+                    serial += 1u64
+                    seat_store(mut state.capacity, id, take capacity)
+                    seat_store(mut state.admissions, id, AwaitBind)
+                    latest.publish(ask.phase, arc.new(Active(id)))
+                    if let Error(_) = channel.try_send(ask.answer, true) {
+                        finish_session_owner(mut state, id, PeerLost, to)
+                        latest.publish(ask.phase, arc.new(Vacant))
                     }
+                    continue
                 }
                 // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(ask.answer, false)
@@ -929,11 +1129,22 @@ fn http_hub_bytes(slot_limit: u64) -> u64 {
     65536u64 + slot_limit * 512u64
 }
 
-fn http_session_bytes(slot_limit: u64) -> u64 {
-    charged_task(http_hub_bytes(slot_limit))
-        + charged_task(admission_task_bytes(slot_limit))
-        + option.unwrap(charge.channel(bytes[AdmissionAsk], order.min(SESSION_BURST, slot_limit)))
-        + option.unwrap(charge.channel(bytes[ServeInput], session_inbox_capacity(slot_limit, true)))
+fn admission_reply_bytes() -> u64 {
+    option.unwrap(charge.channel(bytes[Result[SessionCapacity, AdmissionStop]], 1u64))
+}
+
+fn quote_place_http_sessions(admission: PlaceAdmission) -> Result[u64, Capacity] {
+    if !admission.http {
+        return Ok(0u64)
+    }
+    let plan = option.unwrap(admission.plan)
+    let inbox = admission_channel_bytes(bytes[ServeInput], session_inbox_capacity(plan.live, true))?
+    let task_and_inbox = add_place_bytes(charged_task(http_hub_bytes(plan.live)), inbox)?
+    let hub = add_place_bytes(task_and_inbox, admission_reply_bytes())?
+    if admission.wire {
+        return Ok(hub)
+    }
+    add_place_bytes(hub, add_place_bytes(plan.task_charge, plan.request_bytes)?)
 }
 
 fn start_http_sessions(
@@ -941,6 +1152,7 @@ fn start_http_sessions(
     head: Sender[HeadInput],
     limits: Sender[AdmissionAsk],
     slot_limit: u64,
+    telemetry: Option[Telemetry],
 ) -> (Sender[ServeInput], Task[()]) {
     let (
         to,
@@ -950,6 +1162,7 @@ fn start_http_sessions(
         Receiver[ServeInput],
     ) = channel.new(session_inbox_capacity(slot_limit, true))
     let job = HttpSessionHub(
+        telemetry,
         head: channel.sender(head),
         limits: channel.sender(limits),
         tasks,
@@ -969,9 +1182,22 @@ fn reserve_http_session(
         return true
     }
     let (answer, result_to): (Sender[bool], Receiver[bool]) = channel.new(1u64)
-    let ask = HttpReservation(phase: latest.handle(link.phase), answer: take answer)
-    if let Error(_) = channel.try_send(link.to, HttpReserve(box.new(take ask))) {
-        return false
+    let ask = HttpReservation(
+        phase: latest.handle(link.phase),
+        answer: take answer,
+        clock,
+        deadline,
+    )
+    match channel.try_send(link.to, HttpReserve(box.new(take ask))) {
+        Ok(()) => (),
+        Error(Full(_)) => {
+            note_admission_refusal(link.telemetry, ManagedHttp, Some(RequestQueue))
+            return false
+        },
+        Error(Closed(_)) => {
+            note_admission_refusal(link.telemetry, ManagedHttp, Some(Stopped))
+            return false
+        },
     }
     match channel.receive_until(result_to, At(clock, deadline)) {
         Ok(true) => true,
