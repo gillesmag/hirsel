@@ -18,7 +18,7 @@ impl NativeInput for c::Module {
             &hirsel_core_layout::compute(&self.types).unwrap(),
             &Options {
                 target: NATIVE_TARGET,
-                optimize,
+                codegen: hirsel_core_ids::CodegenProfile::native_default(optimize),
                 debug_lines: debug,
             },
             hirsel_core_ids::ContentHash([0x90; 32]),
@@ -925,7 +925,7 @@ b0(v0: u64):
             &module,
             &Options {
                 target: NATIVE_TARGET,
-                optimize,
+                codegen: hirsel_core_ids::CodegenProfile::native_default(optimize),
                 debug_lines: true,
             },
             hirsel_core_ids::ContentHash([0x90; 32]),
@@ -959,7 +959,7 @@ b0(v0: u64):
             &module,
             &Options {
                 target: NATIVE_TARGET,
-                optimize,
+                codegen: hirsel_core_ids::CodegenProfile::native_default(optimize),
                 debug_lines: false,
             },
             hirsel_core_ids::ContentHash([0x90; 32]),
@@ -1066,7 +1066,7 @@ b0(v0: u64):
             &module,
             &Options {
                 target: NATIVE_TARGET,
-                optimize,
+                codegen: hirsel_core_ids::CodegenProfile::native_default(optimize),
                 debug_lines: true,
             },
             hirsel_core_ids::ContentHash([0x90; 32]),
@@ -1081,7 +1081,7 @@ b0(v0: u64):
             &module,
             &Options {
                 target: NATIVE_TARGET,
-                optimize,
+                codegen: hirsel_core_ids::CodegenProfile::native_default(optimize),
                 debug_lines: true,
             },
             other_key,

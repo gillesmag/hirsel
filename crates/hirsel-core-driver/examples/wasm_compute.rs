@@ -220,6 +220,7 @@ fn abi(checkout: &Path, kit: &ComputeKit, native: &Path) -> Result<(), Box<dyn E
             memory_pages: 32,
             ..PROFILE
         },
+        hirsel_core_ids::CodegenProfile::Speed,
         128 * 1024,
         &mut Meter::new(false),
     )?;

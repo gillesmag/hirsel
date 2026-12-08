@@ -795,7 +795,7 @@ fn generic_templates_survive_disk_reuse_and_materialize_the_call_closure() {
             &layouts,
             &hirsel_cranelift::core::Options {
                 target: native::TARGET,
-                optimize: false,
+                codegen: hirsel_core_ids::CodegenProfile::Dev,
                 debug_lines: false,
             },
             ContentHash::of_bytes(b"materialized test unit"),

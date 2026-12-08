@@ -123,7 +123,7 @@ fn byte_scope_call_checks_room_and_preserves_a_callees_actual_grant() {
             &module,
             &hirsel_cranelift::core::Options {
                 target: scope_target().triple(),
-                optimize: false,
+                codegen: hirsel_core_ids::CodegenProfile::Dev,
                 debug_lines: false,
             },
             hirsel_core_ids::ContentHash([0; 32]),

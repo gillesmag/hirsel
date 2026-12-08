@@ -79,7 +79,7 @@ fn apple_targets_resolve_the_cranelift_c_abi() {
             &[],
             &Options {
                 target: target.triple(),
-                optimize: false,
+                codegen: hirsel_core_ids::CodegenProfile::Dev,
                 debug_lines: false,
             },
             hirsel_core_ids::ContentHash([0; 32]),
@@ -156,7 +156,7 @@ fn step_chain_frames(ty: &str, chains: usize, steps: usize, optimize: bool) -> V
         &[],
         &Options {
             target: "x86_64-unknown-linux-gnu",
-            optimize,
+            codegen: hirsel_core_ids::CodegenProfile::native_default(optimize),
             debug_lines: false,
         },
         hirsel_core_ids::ContentHash([0x90; 32]),
@@ -260,7 +260,7 @@ fn fixed_append_copy_does_not_spill_the_index_through_a_libc_call() {
                 &[],
                 &Options {
                     target,
-                    optimize,
+                    codegen: hirsel_core_ids::CodegenProfile::native_default(optimize),
                     debug_lines: false,
                 },
                 hirsel_core_ids::ContentHash([0; 32]),
@@ -297,7 +297,7 @@ fn typed_sequence_projections_emit_only_the_memory_offset() {
                         &layouts,
                         &Options {
                             target,
-                            optimize,
+                            codegen: hirsel_core_ids::CodegenProfile::native_default(optimize),
                             debug_lines: false,
                         },
                         hirsel_core_ids::ContentHash([0; 32]),
@@ -468,7 +468,7 @@ b0(v0: ptr(place t2)):
         &hirsel_core_layout::compute(&module.types).unwrap(),
         &Options {
             target: "x86_64-unknown-linux-gnu",
-            optimize: false,
+            codegen: hirsel_core_ids::CodegenProfile::Dev,
             debug_lines: false,
         },
         hirsel_core_ids::ContentHash([0; 32]),
@@ -540,7 +540,7 @@ fn batch_emitter_matches_single_instance_emission_bytes() {
     let target = "x86_64-unknown-linux-gnu";
     let mut single_cleanup = CleanupLog::default();
     let mut batch_cleanup = CleanupLog::default();
-    let mut emitter = BatchEmitter::new(target, false).unwrap();
+    let mut emitter = BatchEmitter::new(target, hirsel_core_ids::CodegenProfile::Dev).unwrap();
     for (index, module) in modules.iter().enumerate() {
         let symbols = module.link_symbols();
         let layouts = hirsel_core_layout::compute(&module.types).unwrap();
@@ -551,7 +551,7 @@ fn batch_emitter_matches_single_instance_emission_bytes() {
             &layouts,
             &Options {
                 target,
-                optimize: false,
+                codegen: hirsel_core_ids::CodegenProfile::Dev,
                 debug_lines: true,
             },
             key,
@@ -581,7 +581,12 @@ fn batch_emitter_matches_single_instance_emission_bytes() {
 #[test]
 fn cranelift_isa_enables_verifier_and_rejects_malformed_clif() {
     for (optimize, single_pass) in [(false, true), (true, false)] {
-        let target_isa = isa(Target::X86_64Linux, optimize, single_pass).unwrap();
+        let target_isa = isa(
+            Target::X86_64Linux,
+            hirsel_core_ids::CodegenProfile::native_default(optimize),
+            single_pass,
+        )
+        .unwrap();
         assert!(
             target_isa.flags().enable_verifier(),
             "verifier must be enabled in debug/test builds (optimize={optimize}, single_pass={single_pass})"
@@ -633,7 +638,7 @@ fn frame_obligation_accesses_pass_the_cranelift_verifier() {
         for optimize in [false, true] {
             let options = Options {
                 target,
-                optimize,
+                codegen: hirsel_core_ids::CodegenProfile::native_default(optimize),
                 debug_lines: false,
             };
             if let Err(e) = emit_object(&input, &options, hirsel_core_ids::ContentHash([0; 32])) {

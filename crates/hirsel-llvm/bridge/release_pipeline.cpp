@@ -1261,8 +1261,16 @@ extern "C" LLVMErrorRef hirsel_llvm_optimize_release_partition(
     return LLVMErrorSuccess;
 }
 
+extern "C" void hirsel_llvm_size_attributes(LLVMModuleRef module) {
+    for (Function &f : *unwrap(module)) {
+        if (f.isDeclaration() || f.hasFnAttribute(Attribute::OptimizeNone)) continue;
+        f.addFnAttr(Attribute::OptimizeForSize);
+        f.addFnAttr(Attribute::MinSize);
+    }
+}
+
 extern "C" LLVMErrorRef hirsel_llvm_optimize_release(
-    LLVMModuleRef raw_module, LLVMTargetMachineRef raw_machine, LLVMBool prune,
+    LLVMModuleRef raw_module, LLVMTargetMachineRef raw_machine, LLVMBool size, LLVMBool prune,
     LLVMBool prepay_steps, CounterRangeReport report, hirsel_llvm::SourceRemark source, void *receiver, const uint8_t *lent,
     size_t lent_len) {
     limit_recursive_entry_inlining(*unwrap(raw_module));
@@ -1287,9 +1295,9 @@ extern "C" LLVMErrorRef hirsel_llvm_optimize_release(
     if (auto error = builder.parsePassPipeline(pipeline, "always-inline,function(shared-frame-check)"))
         return wrap(std::move(error));
 
-    // Keep LLVM's O3 inline advisor and devirtualization iterations. A parsed
-    // cgscc(inline) would use the default inline threshold instead.
-    ModuleInlinerWrapperPass inliner(getInlineParamsFromOptLevel(3), /*MandatoryFirst=*/false,
+    // Select the pinned Oz or O3 threshold before running the inliner.
+    auto params = size ? getInlineParams(InlineConstants::OptMinSizeThreshold) : getInlineParamsFromOptLevel(3);
+    ModuleInlinerWrapperPass inliner(params, /*MandatoryFirst=*/false,
         InlineContext{ThinOrFullLTOPhase::None, InlinePass::CGSCCInliner},
         InliningAdvisorMode::Default, /*MaxDevirtIterations=*/4);
     ModulePassManager inline_analyses;
@@ -1297,6 +1305,7 @@ extern "C" LLVMErrorRef hirsel_llvm_optimize_release(
         "require<globals-aa>,function(invalidate<aa>),require<profile-summary>"))
         return wrap(std::move(error));
     inliner.addModulePass(std::move(inline_analyses));
+    const auto growth = [size](const char *passes) { return size ? std::string() : std::string(passes); };
     if (auto error = builder.parsePassPipeline(inliner.getPM(),
         "function-attrs<skip-non-recursive-function-attrs>,argpromotion,"
         "function<eager-inv;no-rerun>("
@@ -1305,10 +1314,10 @@ extern "C" LLVMErrorRef hirsel_llvm_optimize_release(
             "aggressive-instcombine,libcalls-shrinkwrap,tailcallelim,frame-check-hoist,"
             "simplifycfg<switch-range-to-icmp>,reassociate,constraint-elimination,"
             "loop-mssa(loop-instsimplify,loop-simplifycfg,licm<no-allowspeculation>,"
-                      "loop-rotate,licm<allowspeculation>,priced-unswitch),"
+                      "loop-rotate,licm<allowspeculation>" + growth(",priced-unswitch") + "),"
             "simplifycfg<switch-range-to-icmp>,instcombine<no-verify-fixpoint>,counted-exit-split,bulk-copy-unroll-limit,"
-            "loop(loop-idiom,indvars,simple-loop-unswitch<trivial>,extra-unswitch,loop-deletion,full-unroll),counter-range,"
-            "sroa<modify-cfg>,early-vector-combine,mldst-motion,gvn,shared-tag-forward,sccp,bdce,instcombine<no-verify-fixpoint>,"
+            "loop(loop-idiom,indvars,simple-loop-unswitch<trivial>," + growth("extra-unswitch,") + "loop-deletion" + growth(",full-unroll") + "),counter-range,"
+            "sroa<modify-cfg>," + growth("early-vector-combine,") + "mldst-motion,gvn,shared-tag-forward,sccp,bdce,instcombine<no-verify-fixpoint>,"
             "dfa-jump-threading,jump-threading,correlated-propagation,adce,memcpyopt,dse,"
             "loop-mssa(licm<allowspeculation>),"
             "simplifycfg<switch-range-to-icmp;switch-to-arithmetic;hoist-common-insts;sink-common-insts>,"
@@ -1324,13 +1333,13 @@ extern "C" LLVMErrorRef hirsel_llvm_optimize_release(
         "deadargelim,globalopt,globaldce,rpo-function-attrs,recompute-globalsaa,"
         "function<eager-inv>("
             "drop-unnecessary-assumes,float2int,lower-constant-intrinsics,"
-            "loop(loop-rotate<check-exit-count>,loop-deletion,loop-interchange),masked-cell-unroll,counter-range<version>,"
-            "inject-tli-mappings,loop-vectorize,drop-unnecessary-assumes<drop-deref>,"
+            "loop(loop-rotate<check-exit-count>,loop-deletion,loop-interchange)," + growth("masked-cell-unroll,") + "counter-range<version>,"
+             + growth("inject-tli-mappings,loop-vectorize,") + "drop-unnecessary-assumes<drop-deref>,"
             "infer-alignment,loop-load-elim,instcombine<no-verify-fixpoint>,"
             "simplifycfg<forward-switch-cond;switch-range-to-icmp;switch-to-arithmetic;"
                         "switch-to-lookup;no-keep-loops;hoist-common-insts;sink-common-insts>,"
-            "slp-vectorizer,vector-combine,instcombine<no-verify-fixpoint>,"
-            "defer-specialized-unroll,loop-unroll<O3>,"
+             + growth("slp-vectorizer,vector-combine,") + "instcombine<no-verify-fixpoint>,"
+             + growth("defer-specialized-unroll,loop-unroll<O3>,") +
             "sroa<preserve-cfg;aggregate-to-vector>,instcombine<no-verify-fixpoint>,"
             "loop-mssa(licm<allowspeculation>),alignment-from-assumptions,"
             "loop-sink,instsimplify,div-rem-pairs,mergeicmps,expand-memcmp,tailcallelim,frame-check-hoist,"
@@ -1382,7 +1391,7 @@ extern "C" LLVMErrorRef hirsel_llvm_drop_lent(LLVMModuleRef module, LLVMTargetMa
 }
 
 extern "C" LLVMErrorRef hirsel_llvm_cleanup_release(LLVMModuleRef module,
-                                                   LLVMTargetMachineRef machine) {
+                                                   LLVMTargetMachineRef machine, LLVMBool size) {
     // Specialize inlining leaves internal functions with no callers; dropping
     // them here spares each its release tail and its own part's code
     // generation. The tail (`hirsel_llvm_release_tail`) then runs per function.
@@ -1390,7 +1399,7 @@ extern "C" LLVMErrorRef hirsel_llvm_cleanup_release(LLVMModuleRef module,
     // entry check into the frame its recursive caller already checked.
     ReleasePipeline release(module, machine);
     ModulePassManager pipeline;
-    pipeline.addPass(createModuleToFunctionPassAdaptor(DeferredUnrollPass()));
+    if (!size) pipeline.addPass(createModuleToFunctionPassAdaptor(DeferredUnrollPass()));
     pipeline.addPass(createModuleToFunctionPassAdaptor(SharedFrameCheckPass()));
     if (auto error = release.builder.parsePassPipeline(pipeline, "cgscc(argpromotion),globaldce"))
         return wrap(std::move(error));

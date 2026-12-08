@@ -164,7 +164,7 @@ commands! {
         [Test] Compiler(CompilerOption), One: Setting as Repeatable, ShowSettings,
             PackageStore, Locked, Offline, Frozen, Replay, Tape, ExpectVerdict, Laws, TestDebug, DebugReportBytes as Once, HELP,
             Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, RebindDir as Repeatable, Grant as Repeatable, Filter, TestExact as Repeatable, Entry as Repeatable, TestJobs,
-            LinkOnly, TestTimeout, Rerun, TestFailed, TestRemote as Once, TestFixture as Repeatable, FailFast, FailEach, ListTests, TestCache, NoCacheWrite, TestOutputs, ExplainTests, TestSince, PropertyCorpus, Sim, SimSeeds, SimSeed, Release,
+            LinkOnly, TestTimeout, Rerun, TestFailed, TestRemote as Once, TestFixture as Repeatable, FailFast, FailEach, ListTests, TestCache, NoCacheWrite, TestOutputs, ExplainTests, TestSince, PropertyCorpus, Sim, SimSeeds, SimSeed, Release, OptGoal as Once,
             DebugLines, TestBackend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Output,
             Libraries, Store, Inputs, Metrics, Image, Coverage, CoverageOut, CoverageBase, CoverageTargets,
             CoverageRuns, SeedBase, Emit;
@@ -173,7 +173,7 @@ commands! {
     "run", "run [package-dir] [options] [-- arguments...]", "Build and run a native executable.";
         [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable, SettingsFile as Once, ShowSettings,
             PackageStore, Locked, Offline, Frozen, Record, HELP, Json, SourceCore, SourceStd, CoreProduct,
-            Dir as Repeatable, RebindDir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator,
+            Dir as Repeatable, RebindDir as Repeatable, Grant as Repeatable, Release, OptGoal as Once, DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator,
             Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
         exits Finite [] forwards;
     #[first_day]
@@ -277,8 +277,8 @@ commands! {
         Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, Libraries, HELP;
     "cache", "cache <stats|gc|clean|info|export|verdict>", "Manage the compilation store and signed depot.";
         Simple(NoOption), Namespace: HELP;
-    "cache info", "cache info [--json] [-C DIR] [--target TRIPLE] [--release] [--backend ENGINE] [--set KEY=VALUE]", "Show the remote cache's scope, signer, trusted builders and cache key.";
-        [CacheRead] Cache(CacheOption), None: HELP, Json as Once, WorkingDirectory as Once, Target as Repeatable, Release as Once, Backend as Once, Setting as Repeatable;
+    "cache info", "cache info [--json] [-C DIR] [--target TRIPLE] [--release] [--opt-goal speed|size] [--backend ENGINE] [--set KEY=VALUE]", "Show the remote cache's scope, signer, trusted builders and cache key.";
+        [CacheRead] Cache(CacheOption), None: HELP, Json as Once, WorkingDirectory as Once, Target as Repeatable, Release as Once, OptGoal as Once, Backend as Once, Setting as Repeatable;
     "cache stats", "cache stats [--json]", "Show pack counts and bytes by generation, kind and origin.";
         [CacheRead] Cache(CacheOption), None: HELP, Json as Once;
     "cache gc", "cache gc [--max-bytes N | --test-reports [--test-cache DIR]]", "Sweep stale test locks and expire old disputes, rotate pack generations, evict least recently used images, products, slab hosts and guest archives, and report bytes freed.";
@@ -362,7 +362,7 @@ commands! {
     "build", "build [package-dir | --workspace [DIR] | --recipe HASH] [options]", "Build native or freestanding Wasm output, or publish a release recipe.";
         [Build] Compiler(CompilerOption), One: Setting as Repeatable, ShowSettings,
             PackageStore, Locked, Offline, Frozen, Recipe, CodeStore, ReleaseManifest,
-            HELP, Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
+            HELP, Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release, OptGoal as Once,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Output, Entry, Libraries,
             Store, Inputs, Metrics, ProfileFront, Image, Emit, ComputeState, NoDebugBundle;
     "manifest", "manifest <show>", "Read a release manifest.";
@@ -655,7 +655,7 @@ commands! {
     "sdk ts", "sdk ts <program> [-o DIR] [options]", "Generate TypeScript bindings for a Place or the selected freestanding Wasm exports.";
         Sdk(SdkOption), One: Setting as Repeatable,
             PackageStore, Locked, Offline, Frozen, HELP, SourceCore, SourceStd, CoreProduct,
-            Release, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store,
+            Release, OptGoal as Once, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store,
             Inputs, Emit, ComputeState, Package, BrowserOnly;
     "sdk ts-protocol", "sdk ts-protocol -o DIR [--browser-only]", "Generate the shared TypeScript protocol codecs.";
         Sdk(SdkOption), None: HELP, Output, BrowserOnly;

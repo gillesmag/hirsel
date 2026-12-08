@@ -243,6 +243,7 @@ pub(super) fn payer_scopes(checkout: &Path, kit: &super::ComputeKit, output: &Pa
         None,
         kit,
         profile,
+        hirsel_core_ids::CodegenProfile::Speed,
         64,
         &mut meter,
     )?;

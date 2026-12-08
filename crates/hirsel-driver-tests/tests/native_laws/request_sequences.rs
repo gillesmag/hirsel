@@ -155,7 +155,7 @@ fn llvm(options: &mut NativeOptions) {
     options.backend = Backend::Llvm;
 }
 fn optimize(options: &mut NativeOptions) {
-    options.optimize = true;
+    options.codegen = hirsel_core_ids::CodegenProfile::Speed;
 }
 fn debug_lines(options: &mut NativeOptions) {
     options.debug_lines = true;

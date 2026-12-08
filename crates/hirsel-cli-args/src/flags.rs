@@ -214,7 +214,7 @@ flags! {
     ListTests ["--list"] => "Print the selected test instances without running tests or refusal cases. With --workspace, show every member and give a reason for each skip. Combine with --json for a structured listing.";
     ExplainTests ["--explain"] => "Explain which test instances would execute without launching them.";
     TestSince ["--since"] "BASE" => "Compare the explained plan to a snapshot digest or Git revision.";
-    TestBackend ["--backend"] "ENGINE[,ENGINE...]" => "Run each selected test on these engines: eval, cranelift, llvm (default cranelift; llvm with --release). A test passes only when it passes on every one.";
+    TestBackend ["--backend"] "ENGINE[,ENGINE...]" => "Run each selected test on these engines: eval, cranelift, llvm (default cranelift; llvm with --release or --opt-goal). A test passes only when it passes on every one.";
     TestCache ["--test-cache"] "DIR" => "Read and write recorded passes under DIR instead of the user's cache.";
     NoCacheWrite ["--no-cache-write"] => "Reuse recorded passes, local and remote, but record no pass or dispute and upload nothing.";
     TestOutputs ["--test-outputs"] "DIR" => "Write each reported run's standard output and error to DIR/DEFINITION[.SEED].stdout and .stderr.";
@@ -268,6 +268,7 @@ flags! {
     FleetPartitions ["--partitions"] "K" => "Number of keyspace-partitioned Directory[K] Places.";
     FleetPlacement ["--placement"] => "Run the logical-worker placement gate.";
     FleetScript ["--script"] "SCRIPT" => "Draw every simulated fault from this std.sim.world Script, as `Script(3056, [[], [0, 9]])`.";
+    OptGoal ["--opt-goal"] "speed|size" => "Select the code generation goal.";
     Release ["--release"] => "Optimize native code; defaults to LLVM.";
     DebugLines ["--debug-lines"] "on|off" => "Native executable builds write detached DWARF. Set on to also embed it on ELF (default off). On macOS keep the .dSYM. Failure positions stay enabled.";
     NoDebugBundle ["--no-debug-bundle"] => "Skip the .hirsel-debug bundle when building an executable from source.";

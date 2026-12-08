@@ -117,13 +117,20 @@ fn lower_native_module(
     native.finish().map_err(Error::Llvm)
 }
 
+#[cfg(hirsel_lazy_core)]
+impl super::Optimization {
+    pub(super) fn codegen(self) -> hirsel_core_ids::CodegenProfile {
+        hirsel_core_ids::CodegenProfile::native_default(matches!(self, Self::Speed))
+    }
+}
+
 /// Emit the caller object and publish the cleanup definitions it imports.
 #[cfg(hirsel_lazy_core)]
 pub fn emit_instance(
     module: &Module,
     symbols: &[String],
     target: Target,
-    speed: bool,
+    profile: hirsel_core_ids::CodegenProfile,
     observe_charge: bool,
     pack: bool,
     test_hooks: bool,
@@ -151,7 +158,7 @@ pub fn emit_instance(
         pack,
     )?;
     native
-        .extract_cleanup(target, speed, cache)
+        .extract_cleanup(target, profile, cache)
         .map_err(Error::Llvm)?;
-    crate::loader::compile_module(native, speed, target).map_err(Error::Llvm)
+    crate::loader::compile_module(native, profile, target).map_err(Error::Llvm)
 }

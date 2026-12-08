@@ -41,6 +41,7 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
     let mut targets = BTreeSet::new();
     let mut assignments = Assignments::default();
     let mut release = false;
+    let mut goal = None;
     let mut backend = None;
     for option in options {
         match option {
@@ -50,6 +51,7 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
                     .ok_or_else(|| format!("unknown target {target}"))?;
                 targets.insert(target.triple().to_owned());
             }
+            CacheOption::OptGoal(value) => goal = Some(value.parse()?),
             CacheOption::Release => release = true,
             CacheOption::Backend(engine) => backend = Some(engine.parse::<Backend>()?),
             CacheOption::Setting(value) => assignments.insert(&value)?,
@@ -59,6 +61,24 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
     }
     if targets.is_empty() {
         targets.insert(cap.host.to_owned());
+    }
+    let mut profiles = BTreeMap::new();
+    for target in &targets {
+        let selection = if target == BuildTarget::Wasm32.triple() {
+            if release {
+                return Err("--release is unavailable for compute: omit for the default speed goal or use --opt-goal size".into());
+            }
+            if backend == Some(Backend::Cranelift) {
+                return Err("compute requires LLVM".into());
+            }
+            (
+                Backend::Llvm,
+                goal.unwrap_or(hirsel_core_ids::CodegenProfile::Speed),
+            )
+        } else {
+            Backend::resolve(backend, release, goal)
+        };
+        profiles.insert(target.clone(), selection);
     }
     let overrides = (
         assignments.number(launch::BUILD_ROOT)?,
@@ -97,12 +117,13 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
                 )
             })
             .collect();
-        let engine = backend.unwrap_or(if release {
-            Backend::Llvm
-        } else {
-            Backend::Cranelift
-        });
-        let settings = Digest::of(&serde_json::to_vec(&(engine, release, overrides, members))?);
+        let settings = Digest::of(&serde_json::to_vec(&(
+            "codegen.v1",
+            &profiles,
+            release && overrides.0.is_none() && members.values().any(|(root, _, _)| root.is_none()),
+            overrides,
+            members,
+        ))?);
         key = Some(
             CacheKey {
                 format: cap.format,
@@ -122,6 +143,7 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
         );
     }
     let mut result = serde_json::to_value(&cap)?;
+    result["codegen"] = serde_json::to_value(profiles)?;
     result["host_archive_sha256"] = serde_json::to_value(archive)?;
     let prefix = format!(
         "hirsel-{}-{}-{}-",

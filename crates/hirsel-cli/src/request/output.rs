@@ -1,10 +1,11 @@
+use super::Opt;
 use super::flags::CompilerFlags;
 use super::{Meter, Outcome, PathBuf};
 use hirsel_core_driver::installation::{Flavour, Observation};
 use hirsel_core_ids::launch::TestSweep;
 use hirsel_core_layout::OutputKind;
 
-use hirsel_core_driver::BuildProduct;
+use hirsel_core_driver::{Backend, BuildProduct};
 use serde::Serialize;
 
 pub(super) mod fix;
@@ -288,11 +289,66 @@ pub(super) fn default_path(kind: OutputKind) -> std::path::PathBuf {
     .into()
 }
 
+pub(super) fn take_emit(options: &mut Vec<Opt>) -> Result<Option<String>, String> {
+    let emit = options
+        .extract_if(.., |option| matches!(option, Opt::Emit(_)))
+        .filter_map(|option| match option {
+            Opt::Emit(value) => Some(value),
+            _ => None,
+        })
+        .last();
+    if emit.as_deref() == Some("recipe") && options.iter().any(|o| matches!(o, Opt::OptGoal(_))) {
+        return Err("--opt-goal is unavailable for --emit recipe".into());
+    }
+    Ok(emit)
+}
+
+impl CompilerFlags {
+    pub(super) fn test_recording(&self) -> bool {
+        self.test_replay || self.test_laws || self.test_schedule.debug
+    }
+
+    pub(super) fn admit_opt_goal(
+        &self,
+        specialized: bool,
+        output_kind: OutputKind,
+    ) -> Result<(), String> {
+        if self.opt_goal.is_some()
+            && (specialized
+                || output_kind != OutputKind::Executable
+                || self.recipe_root.is_some()
+                || self.release_manifest.is_some()
+                || self.coverage.on()
+                || self.test_schedule.test_sweep.is_some()
+                || self
+                    .test_schedule
+                    .engines
+                    .contains(&hirsel_test_runner::test_run::Engine::Eval)
+                || self.test_recording()
+                || self.recording_build == Some(true)
+                || self.logical_charge_report.is_some())
+        {
+            return Err("--opt-goal requires an ordinary source native executable".into());
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn validate_target_and_flags(
     command: &str,
     output: OutputKind,
     flags: &CompilerFlags,
 ) -> Result<(), String> {
+    if flags.install_root.is_some() && (flags.store.is_some() || flags.image_path.is_some()) {
+        return Err("--install cannot be combined with --store or --image".into());
+    }
+    if flags.install_root.is_none()
+        && ((command == "core-product" && (flags.explicit_runtime || flags.explicit_target))
+            || (command == "std-product" && flags.explicit_runtime)
+            || !flags.additional_runtimes.is_empty())
+    {
+        return Err("product --runtime, core-product --target and runtime variant options require --install".into());
+    }
     if flags.no_debug_bundle && (output != OutputKind::Executable || flags.recipe_root.is_some()) {
         return Err("--no-debug-bundle requires a source executable build".into());
     }
@@ -508,4 +564,20 @@ pub(super) fn emit_product(command: &str, value: serde_json::Value, rebuilt: boo
     } else {
         println!("{value}");
     }
+}
+
+/// The backend recorded by the recipe.
+pub(super) fn recipe_backend(
+    recipe: hirsel_core_ir::release_recipe::Backend,
+    flag: Option<Backend>,
+) -> Result<Backend, String> {
+    use hirsel_core_ir::release_recipe::Backend as RecipeBackend;
+    let backend = match recipe {
+        RecipeBackend::Cranelift => Backend::Cranelift,
+        RecipeBackend::Llvm => Backend::Llvm,
+    };
+    if flag.is_some_and(|flag| flag != backend) {
+        return Err("--backend differs from the recipe".into());
+    }
+    Ok(backend)
 }

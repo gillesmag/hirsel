@@ -65,18 +65,39 @@ pub struct Toolchain {
     pub engine: hirsel_core_ids::ContentHash,
 }
 
-/// The one pipeline every compute object compiles under (W13), as the bridge
-/// receives it: the pass pipeline, the code generation level
+/// The pipeline shared by compute object identity and emission (W13).
+/// The bridge receives the pass pipeline, the code generation level
 /// (`LLVMCodeGenOptLevel`) and the relocation model (`LLVMRelocMode`).
 #[derive(Clone, Copy, Debug)]
 pub struct Pipeline {
     pub passes: &'static str,
+    pub min_size: bool,
     pub codegen: u32,
     pub reloc: u32,
 }
 
+impl Pipeline {
+    pub fn identity(self) -> (&'static str, bool, u32, u32) {
+        (self.passes, self.min_size, self.codegen, self.reloc)
+    }
+
+    pub fn for_goal(goal: hirsel_core_ids::CodegenProfile) -> std::io::Result<Self> {
+        match goal {
+            hirsel_core_ids::CodegenProfile::Speed => Ok(PIPELINE),
+            hirsel_core_ids::CodegenProfile::Size => Ok(Self {
+                min_size: true,
+                ..PIPELINE
+            }),
+            hirsel_core_ids::CodegenProfile::Dev => {
+                Err(std::io::Error::other("compute requires speed or size"))
+            }
+        }
+    }
+}
+
 pub const PIPELINE: Pipeline = Pipeline {
     passes: "default<O2>",
+    min_size: false,
     // LLVMCodeGenLevelDefault, LLVMRelocStatic.
     codegen: 2,
     reloc: 1,
@@ -107,18 +128,13 @@ pub struct ObjectKey<'a> {
 
 impl ObjectKey<'_> {
     pub fn hash(&self) -> std::io::Result<hirsel_core_ids::ContentHash> {
-        let Pipeline {
-            passes,
-            codegen,
-            reloc,
-        } = self.pipeline;
         let Toolchain { compiler, engine } = self.toolchain;
         hirsel_core_ids::encoding::hash_fixed(
-            "hirsel.compute-partition-input.v3",
+            "hirsel.compute-partition-input.v5",
             &(
                 self.ir,
                 (self.triple, self.cpu, self.features),
-                (passes, codegen, reloc),
+                self.pipeline.identity(),
                 (compiler, engine),
                 (self.max_transfer, self.site_rank, self.drop_numbering),
             ),
@@ -133,6 +149,7 @@ pub const TRACE_CAP: u64 = 4096;
 
 /// A closed compute module and what lowering it reads beside it.
 pub struct Input<'a> {
+    pub pipeline: Pipeline,
     pub module: &'a Module,
     /// The module's Wasm32 recipes.
     pub recipes: &'a [RecipeRow],
@@ -517,12 +534,15 @@ mod tests {
             site_rank: SITE_RANK,
             drop_numbering: DROP_NUMBERING,
         };
-        let changes: [(&str, fn(&mut ObjectKey<'_>)); 13] = [
+        let changes: [(&str, fn(&mut ObjectKey<'_>)); 14] = [
             ("ir", |k| k.ir = "define void @g() {\n  ret void\n}\n"),
             ("triple", |k| k.triple = "wasm64-unknown-unknown"),
             ("cpu", |k| k.cpu = "mvp"),
             ("features", |k| k.features = "-simd128"),
             ("passes", |k| k.pipeline.passes = "default<O3>"),
+            ("min_size", |k| {
+                k.pipeline = Pipeline::for_goal(hirsel_core_ids::CodegenProfile::Size).unwrap()
+            }),
             ("codegen", |k| k.pipeline.codegen += 1),
             ("reloc", |k| k.pipeline.reloc += 1),
             ("compiler", |k| k.toolchain.compiler = ContentHash([3; 32])),

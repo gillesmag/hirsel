@@ -62,7 +62,7 @@ fn unit_key(
         .0
         .finalize();
     Ok(ContentHash::of_parts(
-        "hirsel.core-release-unit.v8",
+        "hirsel.core-release-unit.v9",
         [digest.as_slice()],
     ))
 }
@@ -266,6 +266,7 @@ fn emit_release_image(
     let target =
         hirsel_core_layout::Target::from_triple(&options.target).expect("supported native target");
     let generator = (
+        options.codegen,
         compiler,
         llvm,
         &options.target,
@@ -360,7 +361,7 @@ fn emit_release_image(
                     .key
                     .map(|input| {
                         crate::native::key(
-                            "hirsel.core-release-partition.v4",
+                            "hirsel.core-release-partition.v5",
                             &(
                                 &generator,
                                 partition.exported(&exports),
@@ -419,7 +420,10 @@ fn emit_release_image(
                             probe.sample("lowering", active, *bytes);
                         }
                         generation
-                            .parts(|held| lowered.emit(&exports, jobs, held, lend), &emit)
+                            .parts(
+                                |held| lowered.emit(options.codegen, &exports, jobs, held, lend),
+                                &emit,
+                            )
                             .map(|parts| (parts, sites))
                     });
                 running.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
@@ -678,7 +682,7 @@ mod tests {
         let digest = Sha256::digest(encoded);
         assert_eq!(
             unit_key(&inputs, &consumed).unwrap(),
-            ContentHash::of_parts("hirsel.core-release-unit.v8", [digest.as_slice()])
+            ContentHash::of_parts("hirsel.core-release-unit.v9", [digest.as_slice()])
         );
     }
 

@@ -9,7 +9,7 @@
 extern "C" {
 void hirsel_llvm_inline_snapshot_calls(void *module);
 LLVMErrorRef hirsel_llvm_optimize_release(LLVMModuleRef module, LLVMTargetMachineRef machine,
-    LLVMBool prune, LLVMBool prepay_steps, HirselLlvmCounterRangeReport report,
+    LLVMBool size, LLVMBool prune, LLVMBool prepay_steps, HirselLlvmCounterRangeReport report,
     HirselLlvmSourceRemark source, void *receiver, const uint8_t *lent, size_t lent_len);
 LLVMErrorRef hirsel_llvm_specialize_release(LLVMModuleRef module, LLVMTargetMachineRef machine,
     LLVMBool has_lent);
@@ -17,7 +17,7 @@ void hirsel_llvm_inline_recursive_leaves(void *module);
 void hirsel_llvm_guard_copy_loops(void *module, void *machine) noexcept;
 void hirsel_llvm_promote_step_window(void *module);
 LLVMErrorRef hirsel_llvm_drop_lent(LLVMModuleRef module, LLVMTargetMachineRef machine);
-LLVMErrorRef hirsel_llvm_cleanup_release(LLVMModuleRef module, LLVMTargetMachineRef machine);
+LLVMErrorRef hirsel_llvm_cleanup_release(LLVMModuleRef module, LLVMTargetMachineRef machine, LLVMBool size);
 void hirsel_llvm_release_tail(LLVMModuleRef module, LLVMTargetMachineRef machine);
 LLVMErrorRef hirsel_llvm_sweep_release(LLVMModuleRef module, LLVMTargetMachineRef machine);
 void hirsel_llvm_if_convert_guarded_checks(LLVMModuleRef module);
@@ -61,7 +61,7 @@ static void initialize_targets() {
 }
 
 extern "C" LLVMTargetMachineRef hirsel_llvm_target_machine(const char *triple, const char *cpu,
-    const char *features, LLVMBool speed, char **message) {
+    const char *features, int profile, char **message) {
     unsigned major, minor, patch;
     LLVMGetVersion(&major, &minor, &patch);
     if (major != 23 || minor != 1 || patch != 5) {
@@ -71,39 +71,40 @@ extern "C" LLVMTargetMachineRef hirsel_llvm_target_machine(const char *triple, c
     LLVMTargetRef target = nullptr;
     if (LLVMGetTargetFromTriple(triple, &target, message)) return nullptr;
     auto machine = LLVMCreateTargetMachine(target, triple, cpu, features,
-        speed ? LLVMCodeGenLevelAggressive : LLVMCodeGenLevelNone, LLVMRelocPIC, LLVMCodeModelDefault);
+        profile == HIRSEL_CODEGEN_SIZE ? LLVMCodeGenLevelDefault :
+        profile == HIRSEL_CODEGEN_SPEED ? LLVMCodeGenLevelAggressive : LLVMCodeGenLevelNone, LLVMRelocPIC, LLVMCodeModelDefault);
     if (!machine) *message = LLVMCreateMessage("LLVM could not create the target machine");
     return machine;
 }
 
 extern "C" LLVMErrorRef hirsel_llvm_run_release(LLVMModuleRef module, LLVMTargetMachineRef machine,
-    LLVMBool prune, HirselLlvmCounterRangeReport report, HirselLlvmSourceRemark source,
+    LLVMBool size, LLVMBool prune, HirselLlvmCounterRangeReport report, HirselLlvmSourceRemark source,
     void *receiver, const uint8_t *lent, size_t lent_len, HirselLlvmRunTail tail, void *tail_request) {
     auto context = LLVMGetModuleContext(module);
     const auto hint = LLVMGetEnumAttributeKindForName("inlinehint", 10);
     const auto never = LLVMGetEnumAttributeKindForName("noinline", 8);
     // A cold fn's noinline definition takes no hint (LANG-8).
     for (auto f = LLVMGetFirstFunction(module); f; f = LLVMGetNextFunction(f))
-        if (LLVMCountBasicBlocks(f) &&
+        if (!size && LLVMCountBasicBlocks(f) &&
             !LLVMGetEnumAttributeAtIndex(f, LLVMAttributeFunctionIndex, never))
             LLVMAddAttributeAtIndex(f, LLVMAttributeFunctionIndex,
                 LLVMCreateEnumAttribute(context, hint, 0));
 
     hirsel_llvm_inline_snapshot_calls(module);
     const auto refill = LLVMGetNamedFunction(module, "hirsel_core_step_out");
-    if (auto error = hirsel_llvm_optimize_release(module, machine, prune,
+    if (auto error = hirsel_llvm_optimize_release(module, machine, size, prune,
             refill && LLVMGetFirstUse(refill), report, source, receiver, lent, lent_len))
         return error;
     if (auto error = hirsel_llvm_specialize_release(module, machine, lent_len != 0)) return error;
 
-    hirsel_llvm_inline_recursive_leaves(module);
+    if (!size) hirsel_llvm_inline_recursive_leaves(module);
     hirsel_llvm_guard_copy_loops(module, machine);
     hirsel_llvm_promote_step_window(module);
     if (lent_len)
         if (auto error = hirsel_llvm_drop_lent(module, machine)) return error;
 
     hirsel_scalarize_aggregate_phis(module, context);
-    if (auto error = hirsel_llvm_cleanup_release(module, machine)) return error;
+    if (auto error = hirsel_llvm_cleanup_release(module, machine, size)) return error;
     if (tail) tail(module, machine, tail_request);
     else hirsel_llvm_release_tail(module, machine);
     if (auto error = hirsel_llvm_sweep_release(module, machine)) return error;
@@ -117,13 +118,13 @@ extern "C" LLVMErrorRef hirsel_llvm_run_release(LLVMModuleRef module, LLVMTarget
 
 extern "C" LLVMErrorRef hirsel_llvm_run_standalone_release(
     LLVMModuleRef module, LLVMTargetMachineRef machine) {
-    return hirsel_llvm_run_release(module, machine, 0, nullptr, nullptr, nullptr,
+    return hirsel_llvm_run_release(module, machine, 0, 0, nullptr, nullptr, nullptr,
         nullptr, 0, nullptr, nullptr);
 }
 
-extern "C" void hirsel_llvm_prepare_codegen(LLVMModuleRef module, LLVMBool speed, uint64_t frame_limit) {
-    if (speed) hirsel_llvm_align_release_functions(module);
-    else hirsel_llvm_promote_development_slots(module);
+extern "C" void hirsel_llvm_prepare_codegen(LLVMModuleRef module, int profile, uint64_t frame_limit) {
+    if (profile == HIRSEL_CODEGEN_SPEED) hirsel_llvm_align_release_functions(module);
+    if (profile == HIRSEL_CODEGEN_DEV) hirsel_llvm_promote_development_slots(module);
 #ifdef HIRSEL_PROFILE_FRAME_POINTERS
     hirsel_llvm_configure_codegen(module, 1, frame_limit);
 #else

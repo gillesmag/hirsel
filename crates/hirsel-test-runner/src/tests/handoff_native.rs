@@ -113,7 +113,7 @@ fn adds() -> Result[(), ()] {
     let product = check();
     let weak = Arc::downgrade(&product);
     let mut llvm_opts = native_options(Backend::Llvm, dir.path());
-    llvm_opts.optimize = false;
+    llvm_opts.codegen = hirsel_core_ids::CodegenProfile::Dev;
     let mut batch = make_prepare(
         product,
         llvm_opts.clone(),
@@ -143,7 +143,7 @@ fn adds() -> Result[(), ()] {
     // A queued release still assembles its original closure after the ordinary
     // cache loses every published recipe and body. Both cache and scratch are private to this test.
     let mut release = llvm_opts.clone();
-    release.optimize = true;
+    release.codegen = hirsel_core_ids::CodegenProfile::Speed;
     release.cas = dir.path().join("release-cas");
     let cache_packs = release.cas.join("packs");
     let mut batch = make_prepare(check(), release, vec![Engine::Native(Backend::Llvm)], false);

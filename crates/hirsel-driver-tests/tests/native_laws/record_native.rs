@@ -182,7 +182,7 @@ fn dev_cranelift_uses_single_pass_for_core_and_batched_matches_serial() {
     assert!(!options::optimized(&dev, &core_fn));
     assert!(!options::optimized(&dev, &std_fn));
     let mut opt = dev.clone();
-    opt.optimize = true;
+    opt.codegen = hirsel_core_ids::CodegenProfile::Speed;
     assert!(options::optimized(&opt, &core_fn));
     assert!(options::optimized(&opt, &std_fn));
 

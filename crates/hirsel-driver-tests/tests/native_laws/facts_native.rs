@@ -6,7 +6,8 @@ fn program_facts_source_changes(backend: Backend) {
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let caller = DefPath::from_full("app@1/main/caller").unwrap();
     let mut options = native_options(backend, dir.path());
-    options.optimize = matches!(backend, Backend::Llvm);
+    options.codegen =
+        hirsel_core_ids::CodegenProfile::native_default(matches!(backend, Backend::Llvm));
     let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let mut caller_key = None;
     let mut consumed = Vec::new();

@@ -49,7 +49,7 @@ fn execute_runs(module: &c::Module, runs: &[Run], optimize: bool) {
         &layouts,
         &Options {
             target: NATIVE_TARGET,
-            optimize,
+            codegen: hirsel_core_ids::CodegenProfile::native_default(optimize),
             debug_lines: false,
         },
         hirsel_core_ids::ContentHash([0x90; 32]),

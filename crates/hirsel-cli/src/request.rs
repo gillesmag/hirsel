@@ -75,8 +75,10 @@ fn run_compiler_request(
     let native_command = recipe_command || command == "run" || replay_command || test_command;
     let mut run_args = invocation.arguments;
     let flags = CompilerFlags::read(invocation.options, command)?;
-    let test_recording = flags.test_replay || flags.test_laws || flags.test_schedule.debug;
+    let test_recording = flags.test_recording();
     output::validate_target_and_flags(command, module::admitted_kind(output_kind), &flags)?;
+    let specialized = emit_recipe || sdk_describe || profile.is_some();
+    flags.admit_opt_goal(specialized, output_kind)?;
     let CompilerFlags {
         compiler_args,
         libraries,
@@ -111,6 +113,7 @@ fn run_compiler_request(
         test_seed,
         backend,
         release,
+        opt_goal,
         debug_lines,
         no_debug_bundle,
         mut runtime,
@@ -291,6 +294,10 @@ fn run_compiler_request(
         || record_path.is_some()
         || replay_command
         || test_recording;
+    if opt_goal.is_some() && needs_recording {
+        return Err("--opt-goal is unavailable for recording builds".into());
+    }
+    let (native_backend, codegen) = Backend::resolve(backend, release, opt_goal);
     let standalone = (profile.is_some() || recipe_command && !emit_recipe && dev.is_none())
         && output_kind == OutputKind::Executable;
     let stored_recipe = if let Some(root) = recipe_root {
@@ -357,16 +364,6 @@ fn run_compiler_request(
         )?;
         return conclude(Outcome::Exit(0));
     }
-    if install_root.is_some() && (store.is_some() || image_path.is_some()) {
-        return Err("--install cannot be combined with --store or --image".into());
-    }
-    if install_root.is_none()
-        && ((command == "core-product" && (explicit_runtime || explicit_target))
-            || (command == "std-product" && explicit_runtime)
-            || !additional_runtimes.is_empty())
-    {
-        return Err("product --runtime, core-product --target and runtime variant options require --install".into());
-    }
     let mut meter = output::meter(metrics.is_some(), profile_front)?;
     let installed_std = output::installed_std_image(
         compiler,
@@ -417,9 +414,10 @@ fn run_compiler_request(
         options.require_entry_grants = output_kind == OutputKind::Executable;
         options.standalone = standalone;
         flags::bind_native_request(&mut options, &remote, &verdict_epochs, instance_limit);
-        options.backend = flags::recipe_backend(recipe.launch.backend, backend)?;
-        options.optimize =
-            release || (matches!(options.backend, Backend::Llvm) && backend.is_none());
+        options.backend = output::recipe_backend(recipe.launch.backend, backend)?;
+        options.codegen = hirsel_core_ids::CodegenProfile::native_default(
+            release || (matches!(options.backend, Backend::Llvm) && backend.is_none()),
+        );
         options.debug_lines = debug_lines.unwrap_or(options.debug_lines);
         options.logical_charge_report = logical_charge_report;
         options.recording = needs_recording;
@@ -557,7 +555,7 @@ fn run_compiler_request(
     meter.result.package_layer = package_stages.into_stages();
     if !emit_recipe
         && native_command
-        && (backend.map_or(release, |b| b == Backend::Llvm) || test_schedule.runs_llvm())
+        && (native_backend == Backend::Llvm || test_schedule.runs_llvm())
     {
         hirsel_llvm_lazy::llvm_library()?;
     }
@@ -601,7 +599,7 @@ fn run_compiler_request(
             &mut request,
             image,
             image_path.as_deref(),
-            installed_std,
+            installed_std.clone(),
             package_owner.as_ref(),
             !(source_core || source_std),
             &product,
@@ -657,11 +655,11 @@ fn run_compiler_request(
                 recipe_command && !emit_recipe && output_kind == OutputKind::Executable;
             options.standalone = standalone;
             flags::bind_native_request(&mut options, &remote, &verdict_epochs, instance_limit);
-            if release {
-                options.backend = Backend::Llvm;
-                options.optimize = true;
+            options.backend = native_backend;
+            options.codegen = codegen;
+            if native_backend == Backend::Llvm || test_schedule.runs_llvm() {
+                options.require_llvm_size_std(installed_std.as_deref())?;
             }
-            options.backend = backend.unwrap_or(options.backend);
             options.debug_lines = debug_lines.unwrap_or(options.debug_lines);
             options.sizing = sizing_entry.clone();
             options.root_limit =

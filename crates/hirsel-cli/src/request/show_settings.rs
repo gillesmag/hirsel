@@ -31,6 +31,8 @@ pub(super) fn run(
     });
     let flags = CompilerFlags::read(invocation.options, command)?;
     output::validate_target_and_flags(command, module::admitted_kind(output_kind), &flags)?;
+    flags.admit_opt_goal(emit_recipe, output_kind)?;
+    let (backend, codegen) = Backend::resolve(flags.backend, flags.release, flags.opt_goal);
     let store = environment::store_path(flags.store, flags.install_root.as_deref())?;
     let package_store = PackageStore::new(package_store)?;
     let installed = Installed::discover(&hirsel_host_tools::compiler_executable()?)?;
@@ -50,16 +52,7 @@ pub(super) fn run(
         .map(|engine| engine.name())
         .collect();
     if engines.is_empty() {
-        engines.push(
-            hirsel_test_runner::test_run::Engine::Native(flags.backend.unwrap_or(
-                if flags.release {
-                    Backend::Llvm
-                } else {
-                    Backend::Cranelift
-                },
-            ))
-            .name(),
-        );
+        engines.push(hirsel_test_runner::test_run::Engine::Native(backend).name());
     }
     let directory = if flags.manifest.is_none() && flags.recipe_root.is_none() {
         Some(absolute(invocation.positional.as_deref().unwrap_or("."))?)
@@ -79,6 +72,7 @@ pub(super) fn run(
         "recipe": flags.recipe_root,
         "target": flags.target,
         "engines": engines,
+        "codegen": codegen,
         "profile": if flags.release { "release" } else { "development" },
         "output_kind": kind,
         "entry": flags.entry,

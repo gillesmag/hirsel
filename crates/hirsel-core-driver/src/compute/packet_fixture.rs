@@ -294,6 +294,7 @@ fn packet_boundary() -> Result<(), Box<dyn std::error::Error>> {
         Some(&path("Keys")),
         &kit,
         profile,
+        hirsel_core_ids::CodegenProfile::Speed,
         Some(4096),
         true,
         None,

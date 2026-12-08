@@ -8,7 +8,7 @@ pub const COMPUTE_PARTITION_INSTRUCTIONS: usize = 32_000;
 
 /// One object of a compute module as [`emit_compute_unit`] visits it: its
 /// place in link order (the closing unit is last), its key, and its
-/// compilation, which runs [`compute::PIPELINE`] and emits the object on the
+/// compilation, which runs the selected [`compute::Pipeline`] and emits the object on the
 /// calling thread. The key ([`compute::ObjectKey`]) is the hash of the
 /// object's constructed module and of what compiles it, so equal keys compile
 /// to equal bytes (V2 P2).
@@ -76,7 +76,7 @@ pub fn emit_compute_unit<R: Send>(
             triple: target.llvm_triple(),
             cpu: target.cpu(),
             features: &target.llvm_features(),
-            pipeline: compute::PIPELINE,
+            pipeline: input.pipeline,
             toolchain: input.toolchain,
             max_transfer: plan.max_transfer(),
             site_rank: compute::SITE_RANK,
@@ -86,7 +86,7 @@ pub fn emit_compute_unit<R: Send>(
         each(ComputeVisit {
             index,
             key,
-            compile: Box::new(move || crate::loader::compute(sink.finish()?, compute::PIPELINE)),
+            compile: Box::new(move || crate::loader::compute(sink.finish()?, input.pipeline)),
         })
     };
     hirsel_guard::in_order_on(

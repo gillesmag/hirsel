@@ -55,7 +55,7 @@ fn native_allocator_refusals_are_reported_run_stops() {
                 &hirsel_core_layout::compute(&module.types).unwrap(),
                 &Options {
                     target: "x86_64-unknown-linux-gnu",
-                    optimize: false,
+                    codegen: hirsel_core_ids::CodegenProfile::Dev,
                     debug_lines: false,
                 },
                 hirsel_core_ids::ContentHash([0x90; 32]),
@@ -387,7 +387,7 @@ fn slot_kernels_match_evaluator_and_marks_emit_nothing() {
                 &layouts,
                 &Options {
                     target: "x86_64-unknown-linux-gnu",
-                    optimize,
+                    codegen: hirsel_core_ids::CodegenProfile::native_default(optimize),
                     debug_lines: false,
                 },
                 hirsel_core_ids::ContentHash([0x90; 32]),
@@ -869,7 +869,7 @@ b0(v0: ptr(node t0)):
         &layouts,
         &Options {
             target: "x86_64-unknown-linux-gnu",
-            optimize: false,
+            codegen: hirsel_core_ids::CodegenProfile::Dev,
             debug_lines: false,
         },
         hirsel_core_ids::ContentHash([0x90; 32]),
@@ -971,7 +971,7 @@ b0:
         &layouts,
         &Options {
             target: "x86_64-unknown-linux-gnu",
-            optimize: false,
+            codegen: hirsel_core_ids::CodegenProfile::Dev,
             debug_lines: false,
         },
         hirsel_core_ids::ContentHash([0x90; 32]),
@@ -1048,7 +1048,7 @@ b3:
         &layouts,
         &Options {
             target: "x86_64-unknown-linux-gnu",
-            optimize: false,
+            codegen: hirsel_core_ids::CodegenProfile::Dev,
             debug_lines: false,
         },
         hirsel_core_ids::ContentHash([0x90; 32]),
@@ -1190,7 +1190,7 @@ fn inlined_arc_updates_keep_the_provider_event_order() {
         &layouts,
         &Options {
             target: "x86_64-unknown-linux-gnu",
-            optimize: false,
+            codegen: hirsel_core_ids::CodegenProfile::Dev,
             debug_lines: false,
         },
         hirsel_core_ids::ContentHash([0x90; 32]),
@@ -1237,7 +1237,7 @@ fn inlined_count_increment_overflow_is_the_runtime_stop() {
             &layouts,
             &Options {
                 target: "x86_64-unknown-linux-gnu",
-                optimize: false,
+                codegen: hirsel_core_ids::CodegenProfile::Dev,
                 debug_lines: false,
             },
             hirsel_core_ids::ContentHash([0x90; 32]),

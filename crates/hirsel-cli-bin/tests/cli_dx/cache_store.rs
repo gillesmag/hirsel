@@ -84,7 +84,7 @@ impl Home {
 }
 
 #[test]
-fn cache_info_canonicalizes_the_wasm32_alias() {
+fn opt_goal_cache_info_canonicalizes_the_wasm32_alias() {
     let home = Home::new();
     fs::write(
         home.path("work/hirsel.hcfg"),
@@ -121,25 +121,43 @@ fn cache_info_canonicalizes_the_wasm32_alias() {
     let run = |args: &[&str]| home.hirsel(store.to_str().unwrap(), args);
     let lock = run(&["lock", "."]);
     assert!(lock.status.success(), "{lock:?}");
-    let info = |targets: &[&str]| {
+    let info = |targets: &[&str], flags: &[&str]| {
         let mut args = vec!["cache", "info", "--json"];
         for target in targets {
             args.extend(["--target", target]);
         }
+        args.extend_from_slice(flags);
         run(&args)
     };
-    let key = |targets: &[&str]| {
-        let output = info(targets);
+    let key = |targets: &[&str], flags: &[&str]| {
+        let output = info(targets, flags);
         assert!(output.status.success(), "{output:?}");
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
         report["result"]["cache_key"].as_str().unwrap().to_owned()
     };
-    let canonical = key(&["wasm32-unknown-unknown"]);
-    assert_eq!(key(&["wasm32"]), canonical);
-    assert_eq!(key(&["wasm32", "wasm32-unknown-unknown"]), canonical);
-    assert_ne!(key(&[]), canonical);
+    let canonical = key(&["wasm32-unknown-unknown"], &[]);
+    assert_eq!(key(&["wasm32"], &[]), canonical);
+    assert_eq!(key(&["wasm32", "wasm32-unknown-unknown"], &[]), canonical);
+    assert_ne!(key(&[], &[]), canonical);
 
-    let refused = info(&["riscv64gc-unknown-linux-gnu"]);
+    assert_eq!(key(&["wasm32"], &["--opt-goal", "speed"]), canonical);
+    assert_ne!(key(&["wasm32"], &["--opt-goal", "size"]), canonical);
+    let native = key(&[], &["--opt-goal", "size"]);
+    assert_eq!(
+        native,
+        key(&[], &["--backend", "llvm", "--opt-goal", "size"])
+    );
+    assert_ne!(
+        native,
+        key(&[], &["--backend", "cranelift", "--opt-goal", "size"])
+    );
+    assert_ne!(native, key(&[], &["--opt-goal", "speed"]));
+
+    let explicit = ["--opt-goal", "speed", "--set", "build.root_limit=67108864"];
+    let mut released = explicit.to_vec();
+    released.push("--release");
+    assert_eq!(key(&[], &explicit), key(&[], &released));
+    let refused = info(&["riscv64gc-unknown-linux-gnu"], &[]);
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
     let report: Value = serde_json::from_slice(&refused.stdout).unwrap();
     assert_eq!(

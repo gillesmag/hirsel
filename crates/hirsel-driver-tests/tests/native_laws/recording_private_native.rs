@@ -105,7 +105,7 @@ fn u4d_helper_streams_replay_as_units() {
         let mut options = native_options(backend, dir.path());
         options.runtime = env_record_runtime();
         options.recording = true;
-        options.optimize = build != "dev";
+        options.codegen = hirsel_core_ids::CodegenProfile::native_default(build != "dev");
         options.grant_mask = ["Tasks", "Stdout"]
             .iter()
             .fold(0, |m, g| m | 1 << grant_kind(g).unwrap());

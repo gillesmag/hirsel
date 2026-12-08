@@ -16,8 +16,9 @@ Interface (`core`):
   return a relocatable object whose symbols are CoreIR instance identities.
   `emit_object_profiled` and `emit_object_with_charge_observation` are the measurement
   and charge-observation variants.
-- `Options { target, optimize, debug_lines }`: x86-64 or AArch64 Linux
-  (`supports_target`); `optimize` is Cranelift's `speed`, otherwise `none`;
+- `Options { target, codegen, debug_lines }` selects x86-64 or AArch64 Linux
+  (`supports_target`). Dev, Speed and Size select the Cranelift levels
+  `none`, `speed` and `speed_and_size`.
   `debug_lines` emits source-independent line and subprogram rows for link-time binding.
 
 Invariants:

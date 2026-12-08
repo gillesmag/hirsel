@@ -453,7 +453,7 @@ fn step_bounds_replay_across_engines() {
     ] {
         let tape = dir.path().join(format!("{backend:?}-{optimize}.tape"));
         let mut options = native_options(backend, dir.path());
-        options.optimize = optimize;
+        options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
         options.runtime = env_record_runtime();
         options.cas = dir.path().join(format!("{backend:?}-{optimize}-record"));
         options.output = dir

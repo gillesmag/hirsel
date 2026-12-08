@@ -371,7 +371,7 @@ fn every_admitted_tag_lowers_in_both_engines() {
             &layouts,
             &hirsel_cranelift::core::Options {
                 target: "x86_64-unknown-linux-gnu",
-                optimize: false,
+                codegen: hirsel_core_ids::CodegenProfile::Dev,
                 debug_lines: false,
             },
             ContentHash([0; 32]),

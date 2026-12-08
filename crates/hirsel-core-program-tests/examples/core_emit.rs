@@ -52,7 +52,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &layouts,
             &Options {
                 target: "x86_64-unknown-linux-gnu",
-                optimize: args.iter().any(|a| a == "--speed"),
+                codegen: hirsel_core_ids::CodegenProfile::native_default(
+                    args.iter().any(|a| a == "--speed"),
+                ),
                 debug_lines: false,
             },
             hirsel_core_ids::ContentHash([0x90; 32]),

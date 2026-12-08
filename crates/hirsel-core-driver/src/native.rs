@@ -70,6 +70,23 @@ pub enum Backend {
     Llvm,
 }
 impl Backend {
+    pub fn resolve(
+        backend: Option<Self>,
+        release: bool,
+        goal: Option<hirsel_core_ids::CodegenProfile>,
+    ) -> (Self, hirsel_core_ids::CodegenProfile) {
+        let profile =
+            goal.unwrap_or_else(|| hirsel_core_ids::CodegenProfile::native_default(release));
+        (
+            backend.unwrap_or(if profile.optimized() {
+                Self::Llvm
+            } else {
+                Self::Cranelift
+            }),
+            profile,
+        )
+    }
+
     pub fn supports_target(self, triple: &str) -> bool {
         match self {
             Self::Cranelift => hirsel_cranelift::core::supports_target(triple),
@@ -143,7 +160,7 @@ pub(crate) fn native_inputs(
         })
         .transpose()?;
     // LLVM development objects keep the v4 key, and LLVM release reads full IR.
-    let records = if matches!(options.backend, Backend::Cranelift) && !options.optimize {
+    let records = if matches!(options.backend, Backend::Cranelift) && !options.codegen.optimized() {
         let env = environment(options, toolchain.runtime)?;
         Some(crate::instances::Records {
             digest: ContentHash::of_parts("hirsel.core-environment.v1", [&env[..]]),
@@ -232,7 +249,7 @@ impl CheckProduct {
     ) -> Result<(Vec<ObjectProduct>, Option<Table>), NativeStop> {
         let inputs = reached.native.as_ref().expect("a build's reachable set");
         let instances = reached.require_native(self, entry, options)?;
-        if matches!(options.backend, Backend::Llvm) && options.optimize {
+        if matches!(options.backend, Backend::Llvm) && options.codegen.optimized() {
             return Err(NativeStop::Entry(
                 "an optimised LLVM build is assembled from its recipe over the release std".into(),
             ));
@@ -263,7 +280,7 @@ impl CheckProduct {
             )));
         }
         let store = Store::cas(&options.cas)?;
-        if matches!(options.backend, Backend::Llvm) && options.optimize {
+        if matches!(options.backend, Backend::Llvm) && options.codegen.optimized() {
             return Err(NativeStop::Entry(
                 "an optimised LLVM build is assembled from its recipe over the release std".into(),
             ));

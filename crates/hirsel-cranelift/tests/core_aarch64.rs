@@ -104,7 +104,7 @@ fn consuming_growth_host_memory_refusal_is_a_reported_run_stop() {
                 &hirsel_core_layout::compute(&module.types).unwrap(),
                 &Options {
                     target: NATIVE_TARGET,
-                    optimize: true,
+                    codegen: hirsel_core_ids::CodegenProfile::Speed,
                     debug_lines: false,
                 },
                 hirsel_core_ids::ContentHash([0x90; 32]),

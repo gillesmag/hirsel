@@ -1182,8 +1182,8 @@ fn emit_object_site_binding(
     {
         let context = std::rc::Rc::new(crate::construction::Context::new().map_err(Error::Llvm)?);
         let native = native_module(module, target, context, observe_charge, source, provided)?;
-        crate::loader::compile_module(native, matches!(opt, Optimization::Speed), target)
-            .map_err(Error::Llvm)
+        let profile = opt.codegen();
+        crate::loader::compile_module(native, profile, target).map_err(Error::Llvm)
     }
 }
 

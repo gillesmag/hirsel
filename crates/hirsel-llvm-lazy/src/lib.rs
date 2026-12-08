@@ -24,7 +24,11 @@ pub fn compile_ir_for_target(
     speed: bool,
     target: hirsel_core_layout::Target,
 ) -> Result<Vec<u8>, String> {
-    loader::compile(ir, speed, target)
+    loader::compile(
+        ir,
+        hirsel_core_ids::CodegenProfile::native_default(speed),
+        target,
+    )
 }
 
 /// A Core unit of the program, or foreign LLVM text. `Text` is for hand-written
@@ -72,6 +76,7 @@ pub fn emit_program_with_counter_range_folds_for_test(
 ) -> Result<(Vec<u8>, CounterRangeFolds), String> {
     let mut folds = CounterRangeFolds::new();
     let mut program = loader::program(
+        hirsel_core_ids::CodegenProfile::Speed,
         lower_program_units(units, target)?,
         exports,
         target,
@@ -163,6 +168,7 @@ pub fn generate_parts(
 ) -> Result<Vec<Vec<u8>>, String> {
     let mut objects = Vec::with_capacity(codes.len());
     loader::generate(
+        hirsel_core_ids::CodegenProfile::Speed,
         loader::DeferredInput::Borrowed(codes),
         target,
         jobs,
@@ -175,6 +181,7 @@ pub fn generate_parts(
 /// Deliver deferred parts in input order after checking backend errors.
 /// Each object is borrowed for one call to `deliver`.
 pub fn generate_parts_into(
+    profile: hirsel_core_ids::CodegenProfile,
     lengths: &[usize],
     read: &(dyn Fn(usize, &mut [u8]) -> bool + Sync),
     target: hirsel_core_layout::Target,
@@ -183,6 +190,7 @@ pub fn generate_parts_into(
     deliver: &mut dyn FnMut(&[u8]),
 ) -> Result<(), String> {
     loader::generate(
+        profile,
         loader::DeferredInput::Read { lengths, read },
         target,
         jobs,
@@ -385,7 +393,13 @@ pub fn emit_program_parts(
     held: &mut dyn Held,
     lend: Lend<'_>,
 ) -> Result<Program, String> {
-    lower_program(units, target)?.emit(exports, jobs, held, lend)
+    lower_program(units, target)?.emit(
+        hirsel_core_ids::CodegenProfile::Speed,
+        exports,
+        jobs,
+        held,
+        lend,
+    )
 }
 
 /// A release program's units built as LLVM modules for `target`. They no
@@ -412,12 +426,22 @@ impl Lowered {
     /// [`emit_program_parts`] does.
     pub fn emit(
         self,
+        profile: hirsel_core_ids::CodegenProfile,
         exports: &[String],
         jobs: u32,
         held: &mut dyn Held,
         lend: Lend<'_>,
     ) -> Result<Program, String> {
-        loader::program(self.units, exports, self.target, jobs, held, None, lend)
+        loader::program(
+            profile,
+            self.units,
+            exports,
+            self.target,
+            jobs,
+            held,
+            None,
+            lend,
+        )
     }
 }
 

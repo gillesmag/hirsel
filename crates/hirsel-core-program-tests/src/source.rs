@@ -193,7 +193,7 @@ impl SourceProgram {
                     &hirsel_core_layout::compute(&m.types).unwrap(),
                     &hirsel_cranelift::core::Options {
                         target,
-                        optimize: speed,
+                        codegen: hirsel_core_ids::CodegenProfile::native_default(speed),
                         debug_lines: debug,
                     },
                     hirsel_core_ids::ContentHash::of_bytes(&i.to_le_bytes()),
@@ -230,7 +230,7 @@ impl SourceProgram {
 
         let options = Options {
             target: target.triple(),
-            optimize: true,
+            codegen: hirsel_core_ids::CodegenProfile::Speed,
             debug_lines: false,
         };
         let mut objects = self

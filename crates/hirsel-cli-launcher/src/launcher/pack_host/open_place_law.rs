@@ -202,7 +202,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
         module.clone(),
         dir.join("assembly-store"),
     );
-    options.optimize = optimize;
+    options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
     let first = packed_module(
         &CodeStore::new(&code),
         root,

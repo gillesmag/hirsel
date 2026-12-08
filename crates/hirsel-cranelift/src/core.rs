@@ -85,7 +85,7 @@ pub fn supports_target(triple: &str) -> bool {
 /// Target and optimization policy for CoreIR emission.
 pub struct Options<'a> {
     pub target: &'a str,
-    pub optimize: bool,
+    pub codegen: hirsel_core_ids::CodegenProfile,
     /// Emit source-independent line and subprogram rows for link-time binding.
     pub debug_lines: bool,
 }
@@ -280,7 +280,7 @@ fn define(
 /// backtracking register allocator.
 fn isa(
     target: Target,
-    optimize: bool,
+    profile: hirsel_core_ids::CodegenProfile,
     single_pass: bool,
 ) -> Result<cranelift_codegen::isa::OwnedTargetIsa> {
     let refuse = |message: String| Error::Target(format!("{}: {message}", target.triple()));
@@ -300,7 +300,14 @@ fn isa(
         ("enable_pinned_reg", "true"),
         // A scalar pair and the internal failure status can occupy three GPRs.
         ("enable_llvm_abi_extensions", "true"),
-        ("opt_level", if optimize { "speed" } else { "none" }),
+        (
+            "opt_level",
+            match profile {
+                hirsel_core_ids::CodegenProfile::Dev => "none",
+                hirsel_core_ids::CodegenProfile::Speed => "speed",
+                hirsel_core_ids::CodegenProfile::Size => "speed_and_size",
+            },
+        ),
         (
             "regalloc_algorithm",
             if single_pass {
@@ -656,7 +663,7 @@ fn emit(
         .ok_or_else(|| Error::Target(format!("{}: not a Hirsel target", options.target)))?;
     let isas = {
         let _span = observer.enter("isa_setup");
-        reused_isas(target, options.optimize)?
+        reused_isas(target, options.codegen)?
     };
     let mut scratch = REUSED.with_borrow_mut(|reused| reused.scratch.take());
     let result = emit_with(

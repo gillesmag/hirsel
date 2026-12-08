@@ -44,6 +44,7 @@ pub(super) struct CompilerFlags {
     pub(super) test_seed: Option<u64>,
     pub(super) backend: Option<Backend>,
     pub(super) release: bool,
+    pub(super) opt_goal: Option<hirsel_core_ids::CodegenProfile>,
     pub(super) debug_lines: Option<bool>,
     pub(super) no_debug_bundle: bool,
     pub(super) runtime: Option<PathBuf>,
@@ -276,6 +277,7 @@ impl CompilerFlags {
                     }
                     flags.test_timeout = Some(std::time::Duration::from_secs(seconds));
                 }
+                Opt::OptGoal(value) => flags.opt_goal = Some(value.parse()?),
                 Opt::Release => flags.release = true,
                 Opt::NoDebugBundle => flags.no_debug_bundle = true,
                 Opt::DebugLines(value) => {
@@ -644,22 +646,6 @@ pub(super) fn workers(
         }
         _ => Ok(workers),
     }
-}
-
-/// The recipe's backend, refusing a `--backend` that differs from it.
-pub(super) fn recipe_backend(
-    recipe: hirsel_core_ir::release_recipe::Backend,
-    flag: Option<Backend>,
-) -> Result<Backend, String> {
-    use hirsel_core_ir::release_recipe::Backend as RecipeBackend;
-    let backend = match recipe {
-        RecipeBackend::Cranelift => Backend::Cranelift,
-        RecipeBackend::Llvm => Backend::Llvm,
-    };
-    if flag.is_some_and(|flag| flag != backend) {
-        return Err("--backend differs from the recipe".into());
-    }
-    Ok(backend)
 }
 
 pub(super) fn foreign_arguments(

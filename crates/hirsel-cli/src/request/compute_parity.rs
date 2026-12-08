@@ -221,6 +221,7 @@ pub(in super::super) fn parity(
         state.as_ref(),
         &kit(&installed)?,
         profile,
+        hirsel_core_ids::CodegenProfile::Speed,
         &mut meter,
     )?;
     let (native, sources) = driver.compile_compute_native(

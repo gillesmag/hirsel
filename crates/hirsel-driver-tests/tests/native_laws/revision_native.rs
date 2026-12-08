@@ -416,7 +416,7 @@ fn revision_build(
         product.incomplete
     );
     let options = configured(native_options(backend, dir), |configured_options| {
-        configured_options.optimize = optimize;
+        configured_options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
         configured_options.root_limit = root_limit;
         configured_options.coverage = (switch == Switch::Coverage).then(|| [package("app")].into());
     });
@@ -613,7 +613,7 @@ fn revision_engines_agree() {
     );
     for (backend, optimize) in [(Backend::Cranelift, false), (Backend::Llvm, true)] {
         let options = configured(native_options(backend, dir.path()), |configured_options| {
-            configured_options.optimize = optimize;
+            configured_options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
         });
         let built = product.build(&entry, &options).unwrap();
         assert_eq!(
@@ -739,7 +739,7 @@ fn weak_adapter_link_orders() {
     // order they were reached in; its image has the development build's revision.
     let at = dir.path().join("Llvm-release");
     let options = configured(native_options(Backend::Llvm, &at), |configured_options| {
-        configured_options.optimize = true;
+        configured_options.codegen = hirsel_core_ids::CodegenProfile::Speed;
     });
     let built = product.build(&main.definition, &options).unwrap();
     run_clean(&built.executable, 0);

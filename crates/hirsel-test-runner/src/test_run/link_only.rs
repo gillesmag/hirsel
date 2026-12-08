@@ -58,7 +58,7 @@ pub fn link_all(
             let mut shared = StagedBatch::default();
             let batch = tests.len() > 1;
             let mut staged = Vec::with_capacity(tests.len());
-            if batch && !options.optimize {
+            if batch && !options.codegen.optimized() {
                 if let Some((first, rest)) = tests.split_first() {
                     staged.push(stage_one_llvm_objects(
                         &product,
@@ -143,7 +143,7 @@ pub fn link_all(
         // tests in parallel.
         let t0 = std::time::Instant::now();
         let batch = tests.len() > 1;
-        if batch && !options.optimize {
+        if batch && !options.codegen.optimized() {
             let shared = StagedBatch::default();
             let mut staged = Vec::with_capacity(tests.len());
             if let Some((first, rest)) = tests.split_first() {

@@ -352,7 +352,7 @@ fn cranelift_unit(name: &str, byte: u8, value: u8) -> Vec<u8> {
     let module = hirsel_core_ir::text::parse(&text).unwrap();
     let options = hirsel_cranelift::core::Options {
         target: TARGET,
-        optimize: false,
+        codegen: hirsel_core_ids::CodegenProfile::Dev,
         debug_lines: false,
     };
     hirsel_cranelift::core::emit_object(&module, &options, ContentHash::of_bytes(text.as_bytes()))

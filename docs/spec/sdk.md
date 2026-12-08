@@ -1439,7 +1439,8 @@ added, less that of the storage it freed.
 writes ES modules and `compute.wasm`. The default output is `sdk/compute/`.
 The build and SDK commands use the same checked exports, including the package's
 `compute_exports` when no `--entry` options are given, state type, codecs, fixed
-memory profile and linker inputs. The generator publishes the directory after
+memory profile, optimization goal and linker inputs. Both default to speed.
+Pass `--opt-goal size` to generate the companion for the size-optimized module. The generator publishes the directory after
 all files have been produced. The directory contains `compute.wasm`, `index.js`,
 `codec.js`, `index.d.ts`, `codec.d.ts` and `modules.json`. For freestanding Wasm
 exports, `--package NAME` also emits `package.json` with the package name and ES

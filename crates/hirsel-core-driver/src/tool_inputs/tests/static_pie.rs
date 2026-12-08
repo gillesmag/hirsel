@@ -421,7 +421,7 @@ fn ordinary_linux_place_static_pie() {
             let mut options =
                 crate::test_fixtures::native_options(hirsel_compiler_id::IDENTITY, backend, dir);
             options.root_limit = hirsel_config_schema::launch::DEVELOPMENT_ROOT;
-            options.optimize = optimize;
+            options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
             options.link = Link::Installed(prefix.join(&installed));
             options.target = target.triple().into();
             options.runtime = runtime.clone();

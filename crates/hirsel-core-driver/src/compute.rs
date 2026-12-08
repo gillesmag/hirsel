@@ -139,7 +139,17 @@ impl Driver {
         meter: &mut Meter,
     ) -> io::Result<(ComputeDescriptor, Vec<u8>)> {
         self.compile_compute_boundary(
-            request, package, roots, None, kit, profile, None, false, None, meter,
+            request,
+            package,
+            roots,
+            None,
+            kit,
+            profile,
+            hirsel_core_ids::CodegenProfile::Speed,
+            None,
+            false,
+            None,
+            meter,
         )
     }
 
@@ -189,6 +199,7 @@ impl Driver {
         state: Option<&DefPath>,
         kit: &ComputeKit,
         profile: ComputeProfile,
+        goal: hirsel_core_ids::CodegenProfile,
         input_bytes: u32,
         meter: &mut Meter,
     ) -> io::Result<(ComputeDescriptor, Vec<u8>)> {
@@ -199,6 +210,7 @@ impl Driver {
             state,
             kit,
             profile,
+            goal,
             Some(input_bytes),
             false,
             None,
@@ -216,6 +228,7 @@ impl Driver {
         state: Option<&DefPath>,
         kit: &ComputeKit,
         profile: ComputeProfile,
+        goal: hirsel_core_ids::CodegenProfile,
         input_bytes: u32,
         meter: &mut Meter,
     ) -> io::Result<(Vec<u8>, Vec<RetainedSymbol>)> {
@@ -227,6 +240,7 @@ impl Driver {
             state,
             kit,
             profile,
+            goal,
             Some(input_bytes),
             false,
             Some(&mut symbols),
@@ -244,6 +258,7 @@ impl Driver {
         state: Option<&DefPath>,
         kit: &ComputeKit,
         profile: ComputeProfile,
+        goal: hirsel_core_ids::CodegenProfile,
         input_bytes: Option<u32>,
         packet_fixture: bool,
         symbols: Option<&mut Vec<RetainedSymbol>>,
@@ -330,10 +345,10 @@ impl Driver {
             fingerprints,
             map_key,
         )?;
-        let pipeline = hirsel_llvm_lazy::core::compute::PIPELINE;
+        let pipeline = hirsel_llvm_lazy::core::compute::Pipeline::for_goal(goal)?;
         // K3: every input of the link, beside the objects' own keys (P2).
         let key = crate::native::key(
-            "hirsel.compute.product.v3",
+            "hirsel.compute.product.v4",
             &(
                 &descriptor,
                 profile,
@@ -344,7 +359,7 @@ impl Driver {
                     |path| crate::tool_inputs::recipe_file(path).map(|file| file.content),
                 )?,
                 hirsel_compute::LINK_PROFILE,
-                (pipeline.passes, pipeline.codegen, pipeline.reloc),
+                pipeline.identity(),
                 (self.compiler.0, crate::tool_inputs::llvm_library()?),
                 &section,
             ),
@@ -365,6 +380,7 @@ impl Driver {
             return Ok((descriptor, wasm));
         }
         let build = ModuleBuild {
+            pipeline,
             cache: Some(ObjectCache::Store(&store)),
             ..module_build(self.compiler.0)
         };

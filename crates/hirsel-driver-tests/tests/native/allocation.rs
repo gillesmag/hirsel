@@ -484,7 +484,7 @@ fn finalizer_cancel(backend: Backend, optimize: bool) {
         .unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let mut options = core_ops_options(backend, dir.path());
-    options.optimize = optimize;
+    options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
     options.grant_mask = ["Clock", "Stdout", "Tasks"]
         .into_iter()
         .fold(0, |mask, kind| {

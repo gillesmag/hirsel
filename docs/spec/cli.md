@@ -614,8 +614,16 @@ native command that runs what it builds (`run`, `test`, `sdk ts`, `sdk json`) ta
 `sdk swift` <!-- doc-ref: planned --> builds static libraries itself and refuses `--emit` <!-- doc-ref: planned -->.
 Any other pair is refused at request validation, before installation lookup or work.
 
+Source executable builds, runs and native tests accept `--opt-goal speed|size`.
+An explicit goal selects LLVM unless the caller selects Cranelift. LLVM size
+uses size-aware inlining and a matching release std. Cranelift uses its
+`speed_and_size` optimization level. Release root requirements apply with
+`--release`. Recipes, libraries, modules, evaluator tests and instrumentation
+that selects its own code generation mode refuse an explicit goal.
+
 For `wasm32` (the `wasm32-unknown-unknown` target), `build` emits a freestanding
-module by default. It accepts `--emit wasm` and uses LLVM. Select at least one
+module by default. It accepts `--emit wasm` and uses LLVM O2 for the default speed goal.
+For `--opt-goal size`, LLVM 23 runs O2 with `optsize` and `minsize` on definitions. Both build and SDK generation refuse `--release` on this target. Select at least one
 public definition with the package manifest field `compute_exports`, for
 example `compute_exports: Some(["ledger.read", "ledger.write"])`. Each name is
 the dotted module and function path within the package. Repeated `--entry`
@@ -1382,7 +1390,7 @@ sorted builder IDs (trusted keys plus the signer), sorted trusted checker IDs, c
 host triple, installed receipt's archive SHA-256 (null for a local compiler),
 sorted target set, build-settings fingerprint, and SHA-256 of the exact
 workspace lock bytes. The default target is the host. Pass repeatable
-`--target TRIPLE`, `--backend ENGINE`, `--release` and build `--set KEY=VALUE`
+`--target TRIPLE`, `--backend ENGINE`, `--opt-goal speed|size`, `--release` and build `--set KEY=VALUE`
 choices to describe the job. Settings cover the backend, release mode,
 root limit, native instance limit, stack reservation, Place allowance and recording, including
 the workspace members' declared launch settings. An ordinary source edit
@@ -2046,7 +2054,7 @@ under `summary`, with keys `passed`, `failed`, `timed_out`, `cached` and `not_ru
 
 `--backend ENGINE[,ENGINE…]` runs each selected instance on each named engine, in the
 order given: `eval` (the CoreIR evaluator, inside the `hirsel test` process), `cranelift`
-and `llvm`. Without it a test runs on Cranelift, or on LLVM with `--release`. An unknown
+and `llvm`. Without it a test runs on Cranelift, or on LLVM with `--release` or an explicit optimization goal. An unknown
 or repeated engine is a usage error. The package is checked once; each engine lowers the
 checked product and runs it: each run is its own unit on the request's `-j` workers, a
 native one through the executor's launches and an evaluated one on its worker. A test

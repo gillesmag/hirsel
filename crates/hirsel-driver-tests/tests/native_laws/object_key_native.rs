@@ -669,3 +669,166 @@ fn staged_link_reads_objects_published_before_a_concurrent_flip() {
         Some(7)
     );
 }
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn opt_goal_separates_std_and_preserves_step_limits_and_failures() {
+    use hirsel_core_ids::CodegenProfile::{Size, Speed};
+    use object::{Object, ObjectSection};
+    let dir = tempfile::tempdir().unwrap();
+    let (name, source) = STD_FAILS;
+    let project = dir.path().join(name);
+    let product = std_checked(dir.path(), name, source, "cache");
+    let mut options = standalone_options(Backend::Llvm, &project);
+    options.grant_mask = 1 << 4;
+    options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
+    let entry = DefPath::from_full("local/app@1/main/main").unwrap();
+    let reached = product.reachable_recipe(&entry, &options).unwrap();
+    let code = crate::code_store::CodeStore::new(project.join("code"));
+    let mut rows = Vec::new();
+    for goal in [Speed, Size, Speed] {
+        options.codegen = goal;
+        let mut publication = product
+            .publish_release(&entry, &reached, &options, &code, 16 << 20)
+            .unwrap();
+        let std = std_of(&options, &mut publication, None).unwrap();
+        assert_eq!(std.lowered > 0, rows.len() < 2);
+        let key = std.key;
+        let exe = assemble_over(publication, &options, reached.counters, Some(std), None)
+            .unwrap()
+            .executable;
+        let bytes = std::fs::read(&exe).unwrap();
+        let obj = object::File::parse(&*bytes).unwrap();
+        let text = obj
+            .sections()
+            .filter(|s| s.kind() == object::SectionKind::Text)
+            .map(|s| s.size())
+            .sum::<u64>();
+        let run = Command::new(exe).output().unwrap();
+        assert!(!run.stdout.is_empty(), "{run:?}");
+        rows.push((key, text, run.status, run.stdout, run.stderr));
+    }
+    assert_eq!(rows[0], rows[2]);
+    assert_ne!(rows[0].0, rows[1].0);
+    assert_eq!(
+        (&rows[0].2, &rows[0].3, &rows[0].4),
+        (&rows[1].2, &rows[1].3, &rows[1].4)
+    );
+    eprintln!(
+        "native executable text: speed {} bytes, size {} bytes",
+        rows[0].1, rows[1].1
+    );
+    assert!(rows[1].1 < rows[0].1);
+
+    // Prebuild one plain std entry that this program calls. Check the installed
+    // record itself so a warm locally lowered side cannot satisfy this witness.
+    let image = product.image.as_deref().unwrap();
+    let library = image.store_root();
+    let shipped =
+        Store::cas_artifact(&library.join(native_support::std_release::PREBUILT)).unwrap();
+    let finite =
+        hirsel_core_ir::Identity::plain(DefPath::from_full("std@1/float/is_finite").unwrap());
+    prebuild_std_roots(
+        &product,
+        &options.target,
+        shipped.clone(),
+        vec![finite.clone()],
+    )
+    .unwrap();
+    let mut keys = Vec::new();
+    for goal in [Speed, Size] {
+        options.codegen = goal;
+        options.require_llvm_size_std(Some(image)).unwrap();
+        let publication = product
+            .publish_release(&entry, &reached, &options, &code, 16 << 20)
+            .unwrap();
+        let std = std_side(&publication, &options, Some(&library))
+            .unwrap()
+            .unwrap();
+        assert_eq!(std.lowered, 0);
+        assert!(
+            std.roots.contains(&finite),
+            "{goal:?} roots: {:?}",
+            std.roots
+        );
+        assert!(
+            shipped.get(std.key).unwrap().is_some(),
+            "{goal:?} selected a local std side"
+        );
+        keys.push(std.key);
+        let exe = assemble_over(
+            publication,
+            &options,
+            reached.counters,
+            Some(std),
+            Some(&library),
+        )
+        .unwrap()
+        .executable;
+        let run = Command::new(exe).output().unwrap();
+        assert_eq!(
+            (run.status, run.stdout, run.stderr),
+            (rows[0].2, rows[0].3.clone(), rows[0].4.clone())
+        );
+    }
+    assert_ne!(keys[0], keys[1]);
+    shipped.forget_record(keys[1]);
+    drop(shipped);
+    let shipped =
+        Store::cas_artifact(&library.join(native_support::std_release::PREBUILT)).unwrap();
+    assert!(shipped.get(keys[1]).unwrap().is_none());
+    assert!(shipped.get(keys[0]).unwrap().is_some());
+    let error = options.require_llvm_size_std(Some(image)).unwrap_err();
+    assert!(
+        error.to_string().contains("missing LLVM size std product"),
+        "{error}"
+    );
+    let publication = product
+        .publish_release(&entry, &reached, &options, &code, 16 << 20)
+        .unwrap();
+    let error = std_side(&publication, &options, Some(&library))
+        .err()
+        .unwrap();
+    assert!(
+        error.to_string().contains("missing LLVM size std product"),
+        "{error}"
+    );
+    options.codegen = Speed;
+    assert_eq!(
+        std_side(&publication, &options, Some(&library))
+            .unwrap()
+            .unwrap()
+            .key,
+        keys[0]
+    );
+}
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn opt_goal_cranelift_objects_miss_across_goals_and_hit_on_return() {
+    use hirsel_core_ids::CodegenProfile::{Size, Speed};
+    let dir = tempfile::tempdir().unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(
+            object_request(SHAPE, dir.path(), "store"),
+            &mut Meter::new(false),
+        )
+        .unwrap();
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let mut options = native_options(Backend::Cranelift, dir.path());
+    let mut first = Vec::new();
+    for (goal, cold) in [(Speed, true), (Size, true), (Speed, false)] {
+        options.codegen = goal;
+        let objects = product.emit_reachable(&entry, &options).unwrap();
+        assert!(!objects.is_empty());
+        assert!(objects.iter().all(|obj| obj.compiled == cold), "{goal:?}");
+        if goal == Speed {
+            let bytes: Vec<_> = objects.iter().map(|obj| obj.read()).collect();
+            if cold {
+                first = bytes;
+            } else {
+                assert_eq!(first, bytes);
+            }
+        }
+    }
+}

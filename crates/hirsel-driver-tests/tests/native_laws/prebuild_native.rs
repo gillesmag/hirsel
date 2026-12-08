@@ -282,7 +282,7 @@ fn prebuilt_package_release_is_reproducible_and_refuses_a_damaged_pack() {
         configured(
             standalone_options(Backend::Llvm, &root.join(cas)),
             |options| {
-                options.optimize = true;
+                options.codegen = hirsel_core_ids::CodegenProfile::Speed;
                 options.platform = Some(pack.clone());
             },
         )

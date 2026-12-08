@@ -361,3 +361,111 @@ fn terminal_diagnostics_show_primary_and_causal_source_excerpts() {
     assert_eq!(diagnostic["declared"], "bool");
     assert_eq!(diagnostic["required"], "u16");
 }
+
+#[test]
+fn opt_goal_compute_release_refuses_before_writing_an_output() {
+    let dir = tempfile::tempdir().unwrap();
+    for args in [
+        vec!["build", "--emit", "wasm"],
+        vec!["build", "--target", "wasm32"],
+        vec!["sdk", "ts", "--target", "wasm32-unknown-unknown"],
+    ] {
+        let output = Command::new(hirsel_bin())
+            .current_dir(dir.path())
+            .args(args)
+            .args(["--release", "-o", "result"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(
+            stderr(&output).contains("omit for the default speed goal or use --opt-goal size"),
+            "{output:?}"
+        );
+        assert!(!dir.path().join("result").exists());
+    }
+}
+
+#[test]
+fn opt_goal_builds_runnable_native_executables_independently_of_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let libraries = workspace.join("core").canonicalize().unwrap();
+    let runtime = workspace
+        .join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap())
+        .canonicalize()
+        .unwrap();
+    std::fs::write(
+        dir.path().join("main.hirsel"),
+        "pub fn main() -> Result[(), Exit] { Error(Exit(status: 7u8)) }\n",
+    )
+    .unwrap();
+    let build = |args: &[&str]| {
+        Command::new(hirsel_bin())
+            .current_dir(dir.path())
+            .env("HIRSEL_NO_RESIDENT", "1")
+            .env("XDG_CONFIG_HOME", dir.path().join("config"))
+            .args([
+                "build",
+                ".",
+                "--no-debug-bundle",
+                "-o",
+                "result",
+                "--runtime",
+            ])
+            .arg(&runtime)
+            .arg("--libraries")
+            .arg(&libraries)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for goal in ["speed", "size"] {
+        let shown = build(&["--show-settings", "--opt-goal", goal]);
+        assert!(shown.status.success(), "{shown:?}");
+        let settings: Value = serde_json::from_slice(&shown.stdout).unwrap();
+        assert_eq!(settings["engines"], serde_json::json!(["llvm"]));
+        assert_eq!(settings["codegen"], goal);
+        assert_eq!(settings["profile"], "development");
+        assert!(settings["settings"]["root_bytes"].is_null());
+        let missing = build(&["--release", "--opt-goal", goal]);
+        assert!(
+            stderr(&missing).contains("required for release builds"),
+            "{missing:?}"
+        );
+        for backend in ["llvm", "cranelift"] {
+            for release in [false, true] {
+                let mut args = vec!["--backend", backend, "--opt-goal", goal];
+                if release {
+                    args.extend(["--release", "--set", "build.root_limit=67108864"]);
+                }
+                let built = build(&args);
+                assert!(built.status.success(), "{args:?} {built:?}");
+                assert_eq!(
+                    Command::new(dir.path().join("result"))
+                        .status()
+                        .unwrap()
+                        .code(),
+                    Some(7)
+                );
+            }
+        }
+    }
+    for (args, reason) in [
+        (
+            vec!["--opt-goal", "dev"],
+            "--opt-goal expects speed or size",
+        ),
+        (
+            vec!["--opt-goal", "speed", "--opt-goal", "size"],
+            "duplicate option",
+        ),
+        (
+            vec!["--opt-goal", "size", "--emit", "recipe"],
+            "--opt-goal is unavailable for --emit recipe",
+        ),
+    ] {
+        let refused = build(&args);
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        assert!(stderr(&refused).contains(reason), "{refused:?}");
+    }
+}

@@ -591,9 +591,7 @@ def check_machine_sdk(compiler, scratch, env, node):
     root = 'app.example/parity@1/parity/'
     entries = [part for name in ('open', 'spend', 'inspect', 'decline', 'rows')
                for part in ('--entry', root + name)]
-    subprocess.run([compiler, 'sdk', 'ts', scratch / 'parity', '--target', 'wasm32',
-                    '--state', root + 'Counter', *entries, '-o', scratch / 'machine-sdk'],
-                   cwd=scratch, env=env, check=True)
+    selection = [scratch / 'parity', '--target', 'wasm32', '--state', root + 'Counter', *entries]
     (scratch / 'machine.mjs').write_text("""
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
@@ -626,7 +624,20 @@ peer.close();
 assert.equal(peer.retired, false);
 assert.equal(peer.held, 0n);
 """)
-    subprocess.run([node, scratch / 'machine.mjs'], check=True)
+    modules = []
+    for goal in ['speed', 'size', None]:
+        flags = ['--opt-goal', goal] if goal else []
+        wasm = scratch / 'machine.wasm'
+        subprocess.run([compiler, 'build', *selection, '--emit', 'wasm', *flags, '-o', wasm],
+                       cwd=scratch, env=env, check=True)
+        subprocess.run([compiler, 'sdk', 'ts', *selection, *flags, '-o', scratch / 'machine-sdk'],
+                       cwd=scratch, env=env, check=True)
+        modules.append(wasm.read_bytes())
+        assert modules[-1] == (scratch / 'machine-sdk/compute.wasm').read_bytes()
+        subprocess.run([node, scratch / 'machine.mjs'], check=True)
+    assert modules[0] == modules[2]
+    print(f'compute SDK module: speed {len(modules[0])} bytes, size {len(modules[1])} bytes', flush=True)
+    assert len(modules[1]) < len(modules[0])
 
 
 def check(compiler, work):

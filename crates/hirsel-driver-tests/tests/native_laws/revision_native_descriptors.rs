@@ -36,7 +36,7 @@ fn described_build(
         product.incomplete
     );
     let options = configured(native_options(backend, dir), |configured_options| {
-        configured_options.optimize = optimize;
+        configured_options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
         configured_options.root_limit = root_limit;
         configured_options.grant_mask = 1 << 4;
     });

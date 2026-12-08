@@ -133,7 +133,7 @@ fn sends(tasks: Tasks) -> Result[(), Exit] waits {
     options.root_limit = 1 << 24;
     let entry = DefPath::from_full("app@1/main/sends").unwrap();
     for optimize in [false, true] {
-        options.optimize = optimize;
+        options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
         options.output = dir.path().join(format!("sends-{optimize}"));
         match TestProduct(&product).run_test(&entry, &options) {
             Err(error) => {
@@ -193,7 +193,7 @@ fn fail17_stack_laws(backend: Backend) {
         .join(std::env::var_os("HIRSEL_CORE_RT_SCRIPTED_ARCHIVE").unwrap());
     options.grant_mask = 1 << grant_kind("Tasks").unwrap();
     for optimize in [false, true] {
-        options.optimize = optimize;
+        options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
         // The walk laws hold two values a million levels deep at once.
         for (name, code, limit) in [
             ("main_laws", 0, 1 << 20),

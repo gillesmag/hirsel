@@ -602,7 +602,7 @@ fn simd_versions_preserve_run_tape_and_revision() {
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let mut options = native_options(Backend::Llvm, dir.path());
     options.runtime = env_record_runtime();
-    options.optimize = true;
+    options.codegen = hirsel_core_ids::CodegenProfile::Speed;
     options.grant_mask = 1 << grant_kind("Stdout").unwrap();
     options.recording = true;
     let mut run = |replay: bool, cap: &str| {
@@ -935,14 +935,13 @@ fn coverage_changes_nothing(dir: &Path, root: &Path, release_rt: &Path, record_r
     ] {
         let build = |recording: bool, coverage: bool| {
             let name = format!("cov-{backend:?}-{optimize}-{recording}-{coverage}");
-            let options = configured(native_options(backend, dir), |configured_options| {
-                configured_options.runtime =
-                    if recording { record_rt } else { release_rt }.to_owned();
-                configured_options.recording = recording;
-                configured_options.coverage = coverage.then(|| scope.clone());
-                configured_options.optimize = optimize;
-                configured_options.grant_mask = (1 << 4) | (1 << grant_kind("Tasks").unwrap());
-                configured_options.output = dir.join(&name);
+            let options = configured(native_options(backend, dir), |options| {
+                options.runtime = if recording { record_rt } else { release_rt }.to_owned();
+                options.recording = recording;
+                options.coverage = coverage.then(|| scope.clone());
+                options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
+                options.grant_mask = (1 << 4) | (1 << grant_kind("Tasks").unwrap());
+                options.output = dir.join(&name);
             });
             (product.build(&entry, &options).unwrap().executable, options)
         };

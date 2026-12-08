@@ -308,7 +308,7 @@ fn reach_two_cores_release() {
     let [a, b] =
         [("core-a", 0), ("core-b", 1)].map(|(name, bump)| reach_core(dir.path(), name, bump));
     let mut options = native_options(Backend::Llvm, dir.path());
-    options.optimize = true;
+    options.codegen = hirsel_core_ids::CodegenProfile::Speed;
     // A link-slot hit skips release parts entirely. Exercise the unit store.
     options.keep_image = false;
     let store = Store::cas(&options.cas).unwrap();
@@ -347,7 +347,7 @@ fn release_part_constant_names_its_own_function() {
     const APP: &str = "type N: shareable + send {\n    value: u64,\n    tail: Option[Arc[N]]\n}\nfn sum(node: Arc[N]) -> u64 {\n    node.value + match node.tail {\n        Some(t) => sum(t),\n        None => 0u64\n    }\n}\npub fn main() -> Result[(), Exit] {\n    let mut root: Option[Arc[N]] = None\n    for i in 1u64 .. 5u64 {\n        let old = replace(mut root, None)\n        root = Some(arc.new(N(value: i, tail: take old)))\n    }\n    let total = match root {\n        Some(r) => sum(r),\n        None => 0u64\n    }\n    Error(Exit(status: int.truncate(total)))\n}\n";
     let dir = tempfile::tempdir().unwrap();
     let mut options = native_options(Backend::Llvm, dir.path());
-    options.optimize = true;
+    options.codegen = hirsel_core_ids::CodegenProfile::Speed;
     let (_, _, status) = reach_build(
         &record_check(APP, &core_sources(), dir.path(), "store"),
         &options,
@@ -368,7 +368,7 @@ fn release_compact_width_is_each_blobs_own() {
     const APP: &str = "@compact(u16)\ntype E {\n    xs: FixedSpan[u32],\n    id: u16\n}\n\nfn value(e: E) -> u64 {\n    match span.get(e.xs, 2) {\n        Some(k) => {\n            let id: u64 = int.widen(e.id)\n            let x: u64 = int.widen(k)\n            id * 1000 + span.len(e.xs) * 100 + x\n        },\n        None => 0\n    }\n}\n\nfn three() -> List[u32] {\n    let mut xs: List[u32] = list.new()\n    let _ = list.push(mut xs, 4)\n    let _ = list.push(mut xs, 6)\n    let _ = list.push(mut xs, 9)\n    xs\n}\n\nfn alone(r: Region) -> Result[E in r, BuildError] {\n    match build_stream_in(r, bytes 64, fn(take w: Writer[E, in r]) -> Result[Child[E], BuildError] {\n        emit(take w, E(xs: three(), id: 7))\n    }) {\n        Ok(take b) => Ok(finish(take b)),\n        Error(e) => Error(e),\n    }\n}\n\nfn many(r: Region) -> Result[SeqSpan[E] in r, BuildError] {\n    match build_stream_in(r, bytes 256, fn(take w: Writer[SeqSpan[E], in r]) -> Result[Child[SeqSpan[E]], BuildError] {\n        writer.append(mut w, fn(take x: Writer[E, in r]) -> Result[Child[E], BuildError] {\n            emit(take x, E(xs: three(), id: 5))\n        })?\n        writer.append(mut w, fn(take x: Writer[E, in r]) -> Result[Child[E], BuildError] {\n            emit(take x, E(xs: three(), id: 8))\n        })?\n        writer.close(take w)\n    }) {\n        Ok(take b) => Ok(finish(take b)),\n        Error(e) => Error(e),\n    }\n}\n\npub fn main() -> Result[(), Exit] {\n    let got = region r {\n        let a = match alone(r) {\n            Ok(e) => value(e),\n            Error(_) => 1,\n        }\n        let b = match many(r) {\n            Ok(xs) => match seq.get(seq.index_in(r, xs), 1) {\n                Some(e) => value(e),\n                None => 2,\n            },\n            Error(_) => 4,\n        }\n        let ok_a: u64 = if a == 7309 { 1 } else { 0 }\n        let ok_b: u64 = if b == 8309 { 2 } else { 0 }\n        ok_a + ok_b\n    }\n    Error(Exit(status: int.truncate(got)))\n}\n";
     let dir = tempfile::tempdir().unwrap();
     let mut options = native_options(Backend::Llvm, dir.path());
-    options.optimize = true;
+    options.codegen = hirsel_core_ids::CodegenProfile::Speed;
     let (_, _, status) = reach_build(
         &record_check(APP, &core_sources(), dir.path(), "store"),
         &options,
@@ -395,7 +395,7 @@ fn release_part_alone_is_the_part_beside_other_misses() {
         let dir = tempfile::tempdir().unwrap();
         let [first, second] = ["6u64", "7u64"].map(|last| P.replace("LAST", last));
         let mut options = native_options(Backend::Llvm, dir.path());
-        options.optimize = true;
+        options.codegen = hirsel_core_ids::CodegenProfile::Speed;
         options.debug_lines = debug_lines;
         // Exits: a = 1 + .. + (LAST - 1), b = 1 + 2, then the suffixes of "{a} {b}" parsed as i64:
         // "15 3", "5 3" and " 3" do not parse (1 each), "3" is 3; so 15 + 3 + 6 = 24, and
@@ -424,7 +424,7 @@ fn release_part_alone_is_the_part_beside_other_misses() {
                 |configured_options| {
                     configured_options.cas = fresh_parts.clone();
                     configured_options.output = dir.path().join("fresh-program");
-                    configured_options.optimize = true;
+                    configured_options.codegen = hirsel_core_ids::CodegenProfile::Speed;
                     configured_options.debug_lines = debug_lines;
                 },
             ),
@@ -617,7 +617,8 @@ fn parallel_builds_launch_at_once() {
                         let mut options =
                             configured(native_options(backend, &here), |configured_options| {
                                 configured_options.cas = dir.join("shared-cas");
-                                configured_options.optimize = optimize;
+                                configured_options.codegen =
+                                    hirsel_core_ids::CodegenProfile::native_default(optimize);
                             });
                         barrier.wait();
                         let mut refused = 0;

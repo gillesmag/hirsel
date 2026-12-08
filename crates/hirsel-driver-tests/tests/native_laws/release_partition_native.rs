@@ -54,7 +54,7 @@ fn release_partitions_edit_is_the_cold_build() {
         "fn scale(x: u64) -> u64 { x / x }",
     );
     let mut options = native_options(Backend::Llvm, dir.path());
-    options.optimize = true;
+    options.codegen = hirsel_core_ids::CodegenProfile::Speed;
     let apart = |name: &str| {
         configured(options.clone(), |configured_options| {
             configured_options.cas = dir.path().join(format!("{name}-cas"));
@@ -210,7 +210,7 @@ fn release_edit_is_the_cold_build() {
             ("std-visible", &signature, &b, 85),
         ];
         let mut options = native_options(Backend::Llvm, dir.path());
-        options.optimize = true;
+        options.codegen = hirsel_core_ids::CodegenProfile::Speed;
         options.debug_lines = debug_lines;
         for (n, (kind, app, core, exit)) in steps.into_iter().enumerate() {
             let check_tails = debug_lines && n == 0;
@@ -273,7 +273,7 @@ fn release_edit_is_the_cold_build() {
                     |configured_options| {
                         configured_options.cas = dir.path().join(format!("fresh-cas{n}"));
                         configured_options.output = dir.path().join(format!("fresh-program{n}"));
-                        configured_options.optimize = true;
+                        configured_options.codegen = hirsel_core_ids::CodegenProfile::Speed;
                         configured_options.debug_lines = debug_lines;
                     },
                 ),
@@ -314,7 +314,7 @@ fn release_partitions_define_a_shared_descriptor_once() {
     let dir = tempfile::tempdir().unwrap();
     let core = reach_core(dir.path(), "core", 0);
     let mut options = native_options(Backend::Llvm, dir.path());
-    options.optimize = true;
+    options.codegen = hirsel_core_ids::CodegenProfile::Speed;
     super::release::RELEASE_PARTITION.set(Some(1));
     let (_, bytes, status) =
         reach_build(&record_check(SHARED, &core, dir.path(), "store"), &options);
@@ -486,7 +486,7 @@ fn serve(dir: Dir, clock: Clock, random: Random, tasks: Tasks, args: Args) -> Re
         dir.path().join("cas"),
     );
     options.backend = Backend::Llvm;
-    options.optimize = true;
+    options.codegen = hirsel_core_ids::CodegenProfile::Speed;
 
     let peak = super::release::PARTITION_PEAK;
     super::release::RELEASE_PARTITION.set(Some(512));

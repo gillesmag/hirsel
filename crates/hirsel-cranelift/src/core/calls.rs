@@ -277,7 +277,12 @@ mod tests {
             (Ty::Scalar(Scalar::U8), types::I8),
             (Ty::Scalar(Scalar::U64), types::I64),
         ] {
-            let target_isa = isa(Target::X86_64Linux, false, false).unwrap();
+            let target_isa = isa(
+                Target::X86_64Linux,
+                hirsel_core_ids::CodegenProfile::Dev,
+                false,
+            )
+            .unwrap();
             let mut object = object_module(target_isa, "calls-arity-test").unwrap();
             let imports = RefCell::new(Imports::default());
             let mut calls = Calls {

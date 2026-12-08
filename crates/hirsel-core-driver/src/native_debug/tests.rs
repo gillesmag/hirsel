@@ -477,7 +477,7 @@ fn cranelift_unwind_links_into_pie_from_whole_and_cached_objects() {
         let dead_name = linked_name(whole.functions[1].instance);
         let options = hirsel_cranelift::core::Options {
             target: target.triple(),
-            optimize: false,
+            codegen: hirsel_core_ids::CodegenProfile::Dev,
             debug_lines: false,
         };
         let modes: &[bool] = match target {

@@ -30,7 +30,7 @@ fn failure_sites_rebind(backend: Backend, optimize: bool, debug_lines: bool) {
         product
     };
     let mut options = native_options(backend, dir.path());
-    options.optimize = optimize;
+    options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
     options.standalone = true;
     let macho = site_fixture_is_macho();
     options.debug_lines = debug_lines && !macho;
@@ -428,7 +428,7 @@ fn failure_sites_relocated(backend: Backend) {
             product.resources
         );
         let mut options = native_options(backend, &project);
-        options.optimize = true;
+        options.codegen = hirsel_core_ids::CodegenProfile::Speed;
         let built = product.build(&entry, &options).unwrap();
         let output = Command::new(&built.executable).output().unwrap();
         (std::fs::read(&built.executable).unwrap(), output)
@@ -578,7 +578,7 @@ fn failure_sites_discarded_by_linker() {
     let bytes = input.write().unwrap();
     objects.push(fixture_object(main.clone(), bytes));
     let options = configured(dev, |configured_options| {
-        configured_options.optimize = true;
+        configured_options.codegen = hirsel_core_ids::CodegenProfile::Speed;
     });
     let (abi, cleanup) =
         bind_entry_native(&product, &entry, &options, inputs, &BTreeSet::new()).unwrap();
@@ -717,7 +717,7 @@ fn failure_sites_adapter(backend: Backend, optimize: bool, debug_lines: bool) {
                 product.incomplete
             );
             let mut options = native_options(backend, dir.path());
-            options.optimize = optimize;
+            options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
             options.debug_lines = debug_lines && !macho;
             let built = product.build(&entry, &options).unwrap();
             if request_number == 1 {

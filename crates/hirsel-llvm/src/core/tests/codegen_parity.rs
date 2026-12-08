@@ -32,7 +32,7 @@ fn packed_elf_units_keep_each_defined_function_in_its_own_section() {
         &module,
         &module.link_symbols(),
         Target::X86_64Linux,
-        false,
+        hirsel_core_ids::CodegenProfile::Dev,
         false,
         true,
         false,

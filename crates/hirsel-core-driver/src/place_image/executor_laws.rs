@@ -221,7 +221,7 @@ fn llvm_packed_module_refuses_single_unit_loop() {
         dir.path().join("cas"),
     );
     options.backend = Backend::Llvm;
-    options.optimize = true;
+    options.codegen = hirsel_core_ids::CodegenProfile::Speed;
     options.output_kind = OutputKind::Module;
 
     let store = Store::cas(&options.cas).unwrap();

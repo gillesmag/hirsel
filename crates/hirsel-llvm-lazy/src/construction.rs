@@ -221,7 +221,7 @@ impl NativeModule {
     pub(crate) fn extract_cleanup(
         &mut self,
         target: hirsel_core_layout::Target,
-        speed: bool,
+        profile: hirsel_core_ids::CodegenProfile,
         cache: &mut dyn hirsel_core_ir::source::CleanupObjects,
     ) -> Result<(), String> {
         for key in self.share_cleanup(target) {
@@ -230,7 +230,7 @@ impl NativeModule {
                 // Its clone belongs to the same context and is consumed by codegen.
                 let raw =
                     unsafe { (self.context.api.cleanup_definition)(self.raw, key.0.as_ptr()) };
-                crate::loader::compile_module(Self::new(self.context.clone(), raw), speed, target)
+                crate::loader::compile_module(Self::new(self.context.clone(), raw), profile, target)
             })?;
             // SAFETY: the stored object now provides this definition at link time.
             unsafe { (self.context.api.import_cleanup)(self.raw, key.0.as_ptr()) };

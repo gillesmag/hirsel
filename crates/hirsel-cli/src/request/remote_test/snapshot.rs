@@ -14,7 +14,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path};
 
-pub(super) const VERSION: u32 = 1;
+pub(super) const VERSION: u32 = 2;
 pub(super) const FILES: usize = 8192;
 pub(super) const BYTES: usize = 32 << 20;
 pub(super) const HEADER: usize = 2 << 20;
@@ -28,6 +28,8 @@ pub(super) struct Input {
     pub checker: String,
     pub member: String,
     pub options: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal: Option<hirsel_core_ids::CodegenProfile>,
     pub failed: Option<Vec<Selection>>,
     /// Each logical binding has a private subtree under fixtures/.
     pub fixtures: BTreeSet<String>,
@@ -321,6 +323,7 @@ impl Files {
         checker: String,
         member: String,
         options: Vec<String>,
+        goal: Option<hirsel_core_ids::CodegenProfile>,
         failed: Option<Vec<Selection>>,
         fixtures: BTreeSet<String>,
     ) -> Result<Encoded, Error> {
@@ -338,6 +341,7 @@ impl Files {
             checker,
             member,
             options,
+            goal,
             failed,
             fixtures,
             directories: self.directories,

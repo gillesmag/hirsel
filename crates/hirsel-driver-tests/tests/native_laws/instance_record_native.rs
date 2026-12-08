@@ -399,7 +399,7 @@ fn each_plan_input_builds_a_fresh_stores_executable() {
         (
             "optimize",
             configured(base(), |configured_options| {
-                configured_options.optimize = true;
+                configured_options.codegen = hirsel_core_ids::CodegenProfile::Speed;
             }),
         ),
         (

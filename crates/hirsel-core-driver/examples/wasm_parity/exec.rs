@@ -329,7 +329,7 @@ pub fn run_native(
                 &layouts,
                 &CraneliftOptions {
                     target: "x86_64-unknown-linux-gnu",
-                    optimize: false,
+                    codegen: hirsel_core_ids::CodegenProfile::Dev,
                     debug_lines: false,
                 },
                 ContentHash([0x90; 32]),

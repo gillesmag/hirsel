@@ -50,7 +50,7 @@ impl crate::code_admission::RuntimeRelease {
         let (mut options, _) = launch_options(self.recipe(), parameters, None, options)?;
         options.output_kind = OutputKind::Module;
         if options.backend == Backend::Llvm {
-            options.optimize = true;
+            options.codegen = hirsel_core_ids::CodegenProfile::Speed;
         }
         let environment =
             ContentHash::of_bytes(&crate::native::environment(&options, hirsel_mod::abi())?);
@@ -88,7 +88,7 @@ impl crate::code_admission::RuntimeRelease {
         let (mut options, decl) = launch_options(self.recipe(), parameters, None, options)?;
         options.output_kind = OutputKind::Module;
         if options.backend == Backend::Llvm {
-            options.optimize = true;
+            options.codegen = hirsel_core_ids::CodegenProfile::Speed;
         }
 
         let place = self

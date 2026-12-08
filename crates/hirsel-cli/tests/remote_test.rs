@@ -287,7 +287,7 @@ fn contents(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
 /// the supervisor's key and token, which it never opens, and neither a miss
 /// that executes nor a hit writes to the Depot.
 #[test]
-fn second_attempt_on_an_unchanged_test_is_served_from_the_signed_depot() {
+fn opt_goal_separates_signed_depot_passes_across_remote_attempts() {
     use hirsel_core_net::key_wrap;
     let law = PackageLaw::new();
     law.write("ca.pem", CA);
@@ -337,36 +337,47 @@ fn second_attempt_on_an_unchanged_test_is_served_from_the_signed_depot() {
             .to_owned()
     };
 
+    fn test_options(goal: &str) -> [&str; 7] {
+        [
+            "--locked",
+            "--backend",
+            "cranelift",
+            "--opt-goal",
+            goal,
+            "-j",
+            "1",
+        ]
+    }
+
     // The client's snapshot. The first attempt on it misses and executes.
-    let server = Server::new();
-    let endpoint = server.url();
-    let root = law.dir.path().to_owned();
-    let (worker_path, depot) = (worker.clone(), mirror.clone());
-    let runner = thread::spawn(move || {
-        let (method, path, body, stream) = server.receive();
-        assert_eq!(method, "PUT");
-        reply(stream, 201, b"");
-        let page = attempt(&worker_path, &root, &body, Some(&depot));
-        let (method, cursor, _, stream) = server.receive();
-        assert_eq!(
-            (method.as_str(), cursor),
-            ("GET", format!("{path}/results?after=0"))
-        );
-        reply(stream, 200, &serde_json::to_vec(&page).unwrap());
-        let (method, cancelled, _, stream) = server.receive();
-        assert_eq!((method.as_str(), cancelled), ("DELETE", path));
-        reply(stream, 204, b"");
-        body
-    });
-    let (status, out, err) = client(
-        &law,
-        &endpoint,
-        &["--locked", "--backend", "cranelift", "-j", "1"],
-    );
-    assert_eq!(status, Some(0), "{out}\n{err}");
-    let report = serde_json::from_str::<Value>(&out).unwrap()["result"].take();
-    assert_eq!(report["tests"][0]["source"], "executed", "{report}");
-    let body = runner.join().unwrap();
+    let run_remote = |goal: &str| {
+        let server = Server::new();
+        let endpoint = server.url();
+        let root = law.dir.path().to_owned();
+        let (worker_path, depot) = (worker.clone(), mirror.clone());
+        let runner = thread::spawn(move || {
+            let (method, path, body, stream) = server.receive();
+            assert_eq!(method, "PUT");
+            reply(stream, 201, b"");
+            let page = attempt(&worker_path, &root, &body, Some(&depot));
+            let (method, cursor, _, stream) = server.receive();
+            assert_eq!(
+                (method.as_str(), cursor),
+                ("GET", format!("{path}/results?after=0"))
+            );
+            reply(stream, 200, &serde_json::to_vec(&page).unwrap());
+            let (method, cancelled, _, stream) = server.receive();
+            assert_eq!((method.as_str(), cancelled), ("DELETE", path));
+            reply(stream, 204, b"");
+            body
+        });
+        let (status, out, err) = client(&law, &endpoint, &test_options(goal));
+        assert_eq!(status, Some(0), "{out}\n{err}");
+        let report = serde_json::from_str::<Value>(&out).unwrap()["result"].take();
+        (runner.join().unwrap(), report["tests"][0]["source"].clone())
+    };
+    let (body, first) = run_remote("speed");
+    assert_eq!(first, "executed");
     assert!(
         contents(&mirror.join("depot")).is_empty(),
         "an attempt without a Depot credential wrote to the Depot"
@@ -383,16 +394,8 @@ fn second_attempt_on_an_unchanged_test_is_served_from_the_signed_depot() {
         ),
     );
     let signed = Command::new(&worker)
-        .args([
-            "test",
-            "work/app",
-            "--json",
-            "--locked",
-            "--backend",
-            "cranelift",
-            "-j",
-            "1",
-        ])
+        .args(["test", "work/app", "--json"])
+        .args(test_options("speed"))
         .current_dir(law.dir.path())
         .env("XDG_CACHE_HOME", law.path("signer-cache"))
         .env("XDG_CONFIG_HOME", law.path("signer-config"))
@@ -407,6 +410,7 @@ fn second_attempt_on_an_unchanged_test_is_served_from_the_signed_depot() {
     // The second attempt on the unchanged snapshot is served from the Depot
     // and leaves it as it was.
     let root = law.dir.path();
+    assert_eq!(run_remote("size").1, "executed");
     let warm = attempt(&worker, root, &body, Some(&mirror));
     assert_eq!(source(&warm), "cached", "{warm}");
     assert_eq!(warm["rows"][0]["result"]["passed"], true, "{warm}");
@@ -423,16 +427,8 @@ fn second_attempt_on_an_unchanged_test_is_served_from_the_signed_depot() {
     let leaf = |name: &str, extra: &[&str]| {
         let home = law.path(name);
         let output = Command::new(&worker)
-            .args([
-                "test",
-                "work/app",
-                "--json",
-                "--locked",
-                "--backend",
-                "cranelift",
-                "-j",
-                "1",
-            ])
+            .args(["test", "work/app", "--json"])
+            .args(test_options("speed"))
             .args(extra)
             .current_dir(root)
             .env("HOME", &home)

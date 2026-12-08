@@ -50,7 +50,7 @@ pub fn link_objects(
     };
     // The executable key includes the mode-specific lld options.
     let atom_executable = options.backend == Backend::Cranelift
-        && !options.optimize
+        && !options.codegen.optimized()
         && !options.debug_lines
         && options.output_kind == OutputKind::Executable
         && options.coverage.is_none()
@@ -64,7 +64,7 @@ pub fn link_objects(
         })
         && recipe.uses_hirsel_launcher(&options.link)
         && !crate::resident_link::trace_full();
-    let link_mode = if options.optimize {
+    let link_mode = if options.codegen.optimized() {
         "release-link-gc-icf-source-points"
     } else if slab.is_some() {
         "development-slab"
@@ -264,7 +264,7 @@ pub fn link_objects(
             .collect();
         let (runtime_sources, uses) =
             crate::native_entry::runtime_sources(&sources, sources_key, &members, &keys)?;
-        let linked_sites = elf && options.optimize;
+        let linked_sites = elf && options.codegen.optimized();
         let write_entry = || -> Result<Vec<u8>, NativeStop> {
             let _phase = crate::meter::trace::span("entry object");
             let bytes = entry_plan
@@ -290,7 +290,7 @@ pub fn link_objects(
                 temp.path(),
             )?);
         }
-        let incremental = !options.optimize
+        let incremental = !options.codegen.optimized()
             && !options.debug_lines
             && options.coverage.is_none()
             && crate::working_sets::serving()
@@ -391,7 +391,11 @@ pub fn link_objects(
                     &inputs,
                     &bundle,
                     &output,
-                    (options.optimize, options.debug_lines, linked_sites),
+                    (
+                        options.codegen.optimized(),
+                        options.debug_lines,
+                        linked_sites,
+                    ),
                     incremental,
                 )
             };
@@ -425,7 +429,7 @@ pub fn link_objects(
         };
         let private_variants = objects.iter().map(|o| o.private_variants).sum();
         let mut binary = link::finalize_image(
-            options.optimize && elf,
+            options.codegen.optimized() && elf,
             assembly.is_some(),
             bytes,
             &rows,

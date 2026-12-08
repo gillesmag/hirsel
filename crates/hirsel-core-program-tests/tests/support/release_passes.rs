@@ -81,7 +81,7 @@ fn check_result_case_reachability(
         &recipes,
         &hirsel_cranelift::core::Options {
             target: target.triple(),
-            optimize: true,
+            codegen: hirsel_core_ids::CodegenProfile::Speed,
             debug_lines: false,
         },
         hirsel_core_ids::ContentHash([0; 32]),
@@ -411,7 +411,7 @@ fn compare_loop_prefixes(inputs: &[(u32, u64, u64)]) {
         &layouts,
         &hirsel_cranelift::core::Options {
             target: target.triple(),
-            optimize: false,
+            codegen: hirsel_core_ids::CodegenProfile::Dev,
             debug_lines: false,
         },
         hirsel_core_ids::ContentHash::of_bytes(b"reservation"),
@@ -531,7 +531,7 @@ fn frozen_cursor_preserves_the_failure_index_and_written_prefix() {
         &layouts,
         &hirsel_cranelift::core::Options {
             target: target.triple(),
-            optimize: true,
+            codegen: hirsel_core_ids::CodegenProfile::Speed,
             debug_lines: false,
         },
         hirsel_core_ids::ContentHash::of_bytes(b"frozen cursor"),

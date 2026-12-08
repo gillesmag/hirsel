@@ -392,7 +392,7 @@ fn prog4_pass_cache(backend: Backend) {
             "optimize",
             {
                 let mut configured = limited.clone();
-                configured.optimize = true;
+                configured.codegen = hirsel_core_ids::CodegenProfile::Speed;
                 configured
             },
             None,
@@ -671,7 +671,7 @@ fn coverage_off_and_known_arms(backend: Backend, optimize: bool) -> BTreeMap<Str
     let test = DefPath::from_full("app@1/main/arms").unwrap();
     let plain = {
         let mut configured = native_options(backend, dir.path());
-        configured.optimize = optimize;
+        configured.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
         configured
     };
     let scope: hirsel_core_ir::coverage::Scope = [package("app")].into();

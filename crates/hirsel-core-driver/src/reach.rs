@@ -814,7 +814,7 @@ pub(crate) fn patched(live: &WalkRows<'_>, prior: &Reach, changed: &[bool]) -> D
     }
 }
 
-/// The selection: `hirsel.core-reach.v7` over the environment digest, the
+/// The selection: `hirsel.core-reach.v8` over the environment digest, the
 /// image, the entry and its declaration part, whether it is a test, the
 /// entry policy and the instance limit.
 pub(crate) fn selection(
@@ -833,7 +833,7 @@ pub(crate) fn selection(
         return Ok(None);
     };
     crate::native::key(
-        "hirsel.core-reach.v7",
+        "hirsel.core-reach.v8",
         &(
             records.digest,
             product.environment,

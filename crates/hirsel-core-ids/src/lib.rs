@@ -38,6 +38,39 @@ hirsel_guard::install!();
 
 use sha2::{Digest, Sha256};
 
+/// Effective code generation policy. The discriminants are the native LLVM bridge ABI.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[repr(u8)]
+pub enum CodegenProfile {
+    #[default]
+    Dev = 0,
+    Speed = 1,
+    Size = 2,
+}
+
+impl CodegenProfile {
+    pub fn optimized(self) -> bool {
+        self != Self::Dev
+    }
+
+    pub fn native_default(release: bool) -> Self {
+        if release { Self::Speed } else { Self::Dev }
+    }
+}
+
+impl std::str::FromStr for CodegenProfile {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "speed" => Ok(Self::Speed),
+            "size" => Ok(Self::Size),
+            _ => Err("--opt-goal expects speed or size"),
+        }
+    }
+}
+
 /// Version byte of PROG-9 code identities.
 pub const CODE_IDENTITY_VERSION: u8 = 3;
 

@@ -50,7 +50,7 @@ pub(super) fn dedicated_setup(
     use std::os::unix::ffi::OsStrExt;
     let image = archive::toolchain_image(&options, tools.image)?;
     let codegen = key(
-        "hirsel.release-codegen.v1",
+        "hirsel.release-codegen.v2",
         &(
             std.map(|std| std.key),
             // The bodies the program imports shape its code.

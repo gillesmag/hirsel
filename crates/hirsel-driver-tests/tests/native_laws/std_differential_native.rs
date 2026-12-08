@@ -103,7 +103,7 @@ fn std_differential(modes: &[&str]) -> usize {
         }
         let project = dir.path().join(name);
         let mut base = native_options(Backend::Llvm, &dir.path().join("shared"));
-        base.optimize = true;
+        base.codegen = hirsel_core_ids::CodegenProfile::Speed;
         base.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
         base.debug_lines = true;
         // The grants the program's main takes.

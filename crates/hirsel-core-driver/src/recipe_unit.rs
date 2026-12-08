@@ -409,7 +409,7 @@ impl Memos {
         code: &CodeStore,
     ) -> Result<Option<Self>, NativeStop> {
         // A coverage build reads each unit's decisions off its body.
-        if matches!(options.backend, Backend::Llvm) && options.optimize
+        if matches!(options.backend, Backend::Llvm) && options.codegen.optimized()
             || options.coverage.is_some()
         {
             return Ok(None);

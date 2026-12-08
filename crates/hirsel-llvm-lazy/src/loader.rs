@@ -116,6 +116,7 @@ type Program = unsafe extern "C" fn(
 );
 type ReadCode = unsafe extern "C" fn(*const libc::c_void, usize, *mut u8, usize) -> libc::c_int;
 type Generate = unsafe extern "C" fn(
+    u8,
     *const Input,
     usize,
     *const libc::c_char,
@@ -136,6 +137,7 @@ type Compute = unsafe extern "C" fn(
     *const libc::c_char,
     *const libc::c_char,
     *const libc::c_char,
+    libc::c_uint,
     libc::c_uint,
     libc::c_uint,
     *mut Output,
@@ -274,10 +276,10 @@ fn load() -> Result<Backend, String> {
     // engine.c built in this same artifact. No foreign component is selected.
     let compile = unsafe { libc::dlsym(handle, c"hirsel_llvm_compile_v4".as_ptr()) };
     let free = unsafe { libc::dlsym(handle, c"hirsel_llvm_output_free_v1".as_ptr()) };
-    let program = unsafe { libc::dlsym(handle, c"hirsel_llvm_program_v15".as_ptr()) };
-    let generate = unsafe { libc::dlsym(handle, c"hirsel_llvm_generate_v2".as_ptr()) };
+    let program = unsafe { libc::dlsym(handle, c"hirsel_llvm_program_v16".as_ptr()) };
+    let generate = unsafe { libc::dlsym(handle, c"hirsel_llvm_generate_v3".as_ptr()) };
     let join_lent = unsafe { libc::dlsym(handle, c"hirsel_llvm_join_lent_v1".as_ptr()) };
-    let compute = unsafe { libc::dlsym(handle, c"hirsel_llvm_compute_v2".as_ptr()) };
+    let compute = unsafe { libc::dlsym(handle, c"hirsel_llvm_compute_v3".as_ptr()) };
     // SAFETY: the table getter is part of the same embedded component ABI.
     let construction = unsafe { libc::dlsym(handle, c"hirsel_llvm_builder_v2".as_ptr()) };
     let out_of_memory = unsafe { libc::dlsym(handle, c"hirsel_llvm_out_of_memory_v1".as_ptr()) };
@@ -361,7 +363,7 @@ pub(crate) unsafe fn take_output(output: Output, free: Free) -> Result<Vec<u8>, 
 
 pub(crate) fn compile(
     ir: &str,
-    speed: bool,
+    profile: hirsel_core_ids::CodegenProfile,
     target: hirsel_core_layout::Target,
 ) -> Result<Vec<u8>, String> {
     let triple = CString::new(target.llvm_triple()).unwrap();
@@ -379,7 +381,7 @@ pub(crate) fn compile(
         (backend.compile)(
             ir.as_ptr(),
             ir.len(),
-            u8::from(speed),
+            profile as u8,
             VERIFY_IR,
             hirsel_core_layout::stack::FRAME_CEILING,
             triple.as_ptr(),
@@ -394,13 +396,13 @@ pub(crate) fn compile(
 /// Compile one natively constructed module standalone, keeping its order.
 pub(crate) fn compile_module(
     module: crate::construction::NativeModule,
-    speed: bool,
+    profile: hirsel_core_ids::CodegenProfile,
     target: hirsel_core_layout::Target,
 ) -> Result<Vec<u8>, String> {
     let mut program = emit(
         vec![ProgramUnit::Native(module)],
         &[],
-        speed,
+        profile,
         target,
         0,
         &mut crate::Unheld,
@@ -417,6 +419,7 @@ pub(crate) fn compile_module(
 /// `held` did not hold: one per part on `jobs` threads, or with
 /// `jobs` 0 one for them all.
 pub(crate) fn program(
+    profile: hirsel_core_ids::CodegenProfile,
     units: Vec<ProgramUnit>,
     exports: &[String],
     target: hirsel_core_layout::Target,
@@ -425,7 +428,7 @@ pub(crate) fn program(
     folds: Option<&mut crate::CounterRangeFolds>,
     lend: crate::Lend<'_>,
 ) -> Result<crate::Program, String> {
-    emit(units, exports, true, target, jobs, held, folds, lend)
+    emit(units, exports, profile, target, jobs, held, folds, lend)
 }
 
 struct Receiver<'a> {
@@ -663,7 +666,7 @@ unsafe extern "C" fn report_source_remark(
 fn emit(
     mut units: Vec<ProgramUnit>,
     exports: &[String],
-    speed: bool,
+    profile: hirsel_core_ids::CodegenProfile,
     target: hirsel_core_layout::Target,
     jobs: u32,
     held: &mut dyn crate::Held,
@@ -733,7 +736,7 @@ fn emit(
             inputs.len(),
             pointers.as_ptr(),
             pointers.len(),
-            u8::from(speed),
+            profile as u8,
             VERIFY_IR,
             hirsel_core_layout::stack::FRAME_CEILING,
             triple.as_ptr(),
@@ -819,6 +822,7 @@ pub(crate) fn compute(
             passes.as_ptr(),
             pipeline.codegen,
             pipeline.reloc,
+            pipeline.min_size.into(),
             &mut output,
         );
         take_output(output, backend.free)
@@ -841,6 +845,7 @@ pub(crate) enum DeferredInput<'a> {
 
 /// Deliver the objects of the deferred parts in input order.
 pub(crate) fn generate(
+    profile: hirsel_core_ids::CodegenProfile,
     code: DeferredInput<'_>,
     target: hirsel_core_layout::Target,
     jobs: u32,
@@ -907,6 +912,7 @@ pub(crate) fn generate(
     // joined its workers and delivered all objects on this thread.
     unsafe {
         (backend.generate)(
+            profile as u8,
             inputs.as_ptr(),
             inputs.len(),
             triple.as_ptr(),

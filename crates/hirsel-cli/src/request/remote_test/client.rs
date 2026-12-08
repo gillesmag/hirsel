@@ -67,7 +67,7 @@ pub(in crate::request) fn client(
     let mut failed = false;
     for (option, words) in &request.typed {
         match option {
-            Opt::TestRemote(_) | Opt::DebugReportBytes(_) => {}
+            Opt::TestRemote(_) | Opt::DebugReportBytes(_) | Opt::OptGoal(_) => {}
             Opt::Json => json = true,
             Opt::TestCache(path) => test_cache = Some(PathBuf::from(path)),
             Opt::Store(path) => store = Some(PathBuf::from(path)),
@@ -106,6 +106,8 @@ pub(in crate::request) fn client(
         )
     });
     let flags = super::super::flags::CompilerFlags::read(validated, "test")?;
+    flags.admit_opt_goal(false, hirsel_core_layout::OutputKind::Executable)?;
+    let goal = flags.opt_goal;
     let cache_path = match test_cache.or(store) {
         Some(path) => path,
         None => hirsel_config_schema::user_config::compiler_store()?,
@@ -126,6 +128,7 @@ pub(in crate::request) fn client(
         checker.clone(),
         member,
         options,
+        goal,
         failed,
         fixtures.into_keys().collect(),
     )?;

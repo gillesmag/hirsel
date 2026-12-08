@@ -43,6 +43,9 @@ impl Options {
             match option {
                 Opt::Output(text) => out = Some(PathBuf::from(text)),
                 Opt::BrowserOnly => ts_output = TsOutput::BrowserOnly,
+                Opt::OptGoal(_) => {
+                    return Err("sdk ts --opt-goal requires a Wasm compute target".into());
+                }
                 Opt::Package(_) => {
                     return Err("sdk ts --package applies only to Wasm exports".into());
                 }

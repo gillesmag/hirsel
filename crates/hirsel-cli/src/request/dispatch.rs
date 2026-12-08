@@ -752,12 +752,7 @@ pub(in crate::request) fn run_compiler(
     if invocation.command.name == "replay" {
         return conclude(Outcome::Exit(replay::run(compiler, invocation)?));
     }
-    if invocation.command.name == "build"
-        && invocation
-            .options
-            .iter()
-            .any(|opt| matches!(opt,Opt::Target(t) if compute::is_target(t)))
-    {
+    if invocation.command.name == "build" && compute::requested(&invocation.options) {
         if show_settings {
             return Err("--show-settings currently requires a native build target".into());
         }
@@ -787,14 +782,7 @@ pub(in crate::request) fn run_compiler(
     } else {
         None
     };
-    let emit = invocation
-        .options
-        .extract_if(.., |option| matches!(option, Opt::Emit(_)))
-        .filter_map(|option| match option {
-            Opt::Emit(value) => Some(value),
-            _ => None,
-        })
-        .last();
+    let emit = output::take_emit(&mut invocation.options)?;
     let emit_recipe = emit.as_deref() == Some("recipe");
     if emit_recipe
         && (invocation.command.name != "build"

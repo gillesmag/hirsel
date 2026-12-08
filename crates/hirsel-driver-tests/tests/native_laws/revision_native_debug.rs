@@ -16,7 +16,7 @@ fn debug_side(
     let product = record_check(app, &core_sources(), dir, "store");
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let options = configured(native_options(backend, dir), |configured_options| {
-        configured_options.optimize = optimize;
+        configured_options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
         configured_options.root_limit = root_limit;
     });
     let built = product.build(&entry, &options).unwrap();
@@ -301,7 +301,7 @@ fn capture_reaches_no_revision_or_ordinary_key() {
     assert!(product.accepted(), "{:?}", product.diagnostics);
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let plain = configured(native_options(config.0, &at), |configured_options| {
-        configured_options.optimize = config.1;
+        configured_options.codegen = hirsel_core_ids::CodegenProfile::native_default(config.1);
         configured_options.root_limit = config.2;
     });
     let capture = configured(plain.clone(), |configured_options| {

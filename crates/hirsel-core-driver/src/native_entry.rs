@@ -452,7 +452,9 @@ impl<'a> Plan<'a> {
                 "replay takes Exec grants from its tape".into(),
             ));
         }
-        if options.capture && !(matches!(options.backend, Backend::Llvm) && options.optimize) {
+        if options.capture
+            && !(matches!(options.backend, Backend::Llvm) && options.codegen.optimized())
+        {
             return Err(NativeStop::Entry(
                 "a capture build is an optimized LLVM build".into(),
             ));

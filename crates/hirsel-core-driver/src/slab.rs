@@ -92,7 +92,7 @@ pub(super) fn runs(
 ) -> bool {
     options.output_kind == hirsel_core_layout::OutputKind::Executable
         && !options.standalone
-        && !options.optimize
+        && !options.codegen.optimized()
         && !options.debug_lines
         && options.coverage.is_none()
         && options.backend == super::Backend::Cranelift

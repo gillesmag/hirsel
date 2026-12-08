@@ -64,7 +64,7 @@ impl Beside {
         )?;
         drop(product);
         let bundle = pending.finish()?;
-        debug_bundle::Staged::new(path, &bundle, options.optimize).map(Some)
+        debug_bundle::Staged::new(path, &bundle, options.codegen.optimized()).map(Some)
     }
 
     pub(super) fn finish(

@@ -2016,7 +2016,7 @@ struct ReleaseTail {
       splitCountedExits(F);
     }
     auto &LI = FAM.getResult<LoopAnalysis>(F);
-    if (llvm::any_of(LI.getLoopsInPreorder(), [&](Loop *L) { return specializesInnerCompare(*L, LI); }))
+    if (!F.hasMinSize() && llvm::any_of(LI.getLoopsInPreorder(), [&](Loop *L) { return specializesInnerCompare(*L, LI); }))
       Specialize.run(F, FAM);
     FAM.clear(F, F.getName());
   }

@@ -541,7 +541,7 @@ HirselCoreHostOutcome __wrap_hirsel_core_host_io(
     );
     options.link = Link::Driver(linker);
     options.runtime = runtime;
-    options.optimize = true;
+    options.codegen = hirsel_core_ids::CodegenProfile::Speed;
     options.instance_limit = DEFAULT_INSTANCE_LIMIT;
     options.root_limit = 16 << 20;
     options.grant_mask = ["Stdout", "Tasks"]
@@ -599,7 +599,7 @@ fn std_executable(
     let code = crate::code_store::CodeStore::new(dir.join("code"));
     let dev = configured(options.clone(), |configured_options| {
         configured_options.backend = Backend::Cranelift;
-        configured_options.optimize = false;
+        configured_options.codegen = hirsel_core_ids::CodegenProfile::Dev;
     });
     let options = if matches!(build, StdBuild::Dev) {
         &dev
@@ -709,7 +709,7 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
         hirsel_core_ir::Identity::plain(DefPath::from_full("core@1/map/first_lane").unwrap());
     let exp = hirsel_core_ir::Identity::plain(DefPath::from_full("std@1/float/exp").unwrap());
     let mut options = native_options(Backend::Llvm, &dir.path().join(name));
-    options.optimize = true;
+    options.codegen = hirsel_core_ids::CodegenProfile::Speed;
     options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
     options.grant_mask = if source.contains("out: Stdout") {
         1 << 4
@@ -823,7 +823,7 @@ fn a_separate_std_is_lowered_once_for_the_roots_a_program_reaches() {
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("main.hirsel"), source).unwrap();
     let mut options = native_options(Backend::Llvm, &project);
-    options.optimize = true;
+    options.codegen = hirsel_core_ids::CodegenProfile::Speed;
     options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
     options.grant_mask = 1 << 4;
     let run = |label: &str| {
@@ -884,7 +884,7 @@ fn the_engine_file_keys_the_std_side_but_not_elf_debug_aliases() {
         std::fs::write(&library, [0x5a, 0x5a, 0x5a, stand_in]).unwrap();
         let base = dir.path().join(format!("build-{stand_in}"));
         let mut options = native_options(Backend::Llvm, &base);
-        options.optimize = true;
+        options.codegen = hirsel_core_ids::CodegenProfile::Speed;
         options.instance_limit = crate::native::DEFAULT_INSTANCE_LIMIT;
         options.grant_mask = 1 << 4;
         crate::tool_inputs::LLVM_LIBRARY.set(Some(library));
@@ -961,7 +961,7 @@ fn failure_sites_release_reproduces_across_checkout_roots() {
             .unwrap();
         assert!(product.accepted(), "{:?}", product.diagnostics);
         let mut options = native_options(Backend::Llvm, &root);
-        options.optimize = true;
+        options.codegen = hirsel_core_ids::CodegenProfile::Speed;
         let entry = DefPath::from_full("app@1/main/main").unwrap();
         let built = product.build(&entry, &options).unwrap();
         let stripped = Command::new(&objcopy)

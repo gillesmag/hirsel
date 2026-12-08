@@ -54,6 +54,7 @@ impl hirsel_llvm_lazy::Held for Deferred<'_> {
 }
 
 pub(super) fn generate<'a>(
+    profile: hirsel_core_ids::CodegenProfile,
     codes: impl Iterator<Item = &'a Code>,
     directory: &Path,
     target: hirsel_core_layout::Target,
@@ -72,6 +73,7 @@ pub(super) fn generate<'a>(
         }
     };
     hirsel_llvm_lazy::generate_parts_into(
+        profile,
         &lengths,
         &read,
         target,

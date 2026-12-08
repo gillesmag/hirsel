@@ -147,6 +147,7 @@ pub const PREBUILT: &str = "release-std";
 /// variant its key names. A side is lowered under `SIDE_INSTANCE_LIMIT`,
 /// whatever a program's own limit.
 pub(super) struct Generator<'a> {
+    pub(super) codegen: hirsel_core_ids::CodegenProfile,
     pub(super) compiler: hirsel_core_ids::CompilerIdentity,
     pub(super) target: &'a str,
     pub(super) observe_charge: bool,
@@ -161,6 +162,7 @@ pub(super) struct Generator<'a> {
 impl<'a> Generator<'a> {
     pub(super) fn of(options: &'a NativeOptions) -> Self {
         Self {
+            codegen: options.codegen,
             compiler: options.compiler,
             target: &options.target,
             observe_charge: options.logical_charge_report.is_some(),
@@ -177,12 +179,13 @@ impl<'a> Generator<'a> {
     pub(super) fn kin(&self, llvm: ContentHash) -> io::Result<ContentHash> {
         let compiler = self.compiler.0;
         let mut kin = crate::native::key(
-            "hirsel.core-std-kin.v1",
+            "hirsel.core-std-kin.v2",
             &(
                 STD_SCHEMA,
                 compiler,
                 llvm,
                 self.target,
+                self.codegen,
                 self.observe_charge,
                 self.recording,
                 self.track_pack_owners,
@@ -190,12 +193,12 @@ impl<'a> Generator<'a> {
             ),
         )?;
         if self.pack_module {
-            kin = crate::native::key("hirsel.core-std-kin.v1", &(kin, "hirsel.pack-module.v1"))?;
+            kin = crate::native::key("hirsel.core-std-kin.v2", &(kin, "hirsel.pack-module.v1"))?;
         }
         // A capture build appends its tag; any other kin is as it was.
         if self.capture {
             return crate::native::key(
-                "hirsel.core-std-kin.v1",
+                "hirsel.core-std-kin.v2",
                 &(kin, hirsel_core_ir::capture::KEY_TAG),
             );
         }

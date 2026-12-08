@@ -20,6 +20,14 @@ pub(super) fn is_target(target: &str) -> bool {
     BuildTarget::from_cli(target) == Some(BuildTarget::Wasm32)
 }
 
+pub(super) fn requested(options: &[Opt]) -> bool {
+    options.iter().any(|opt| match opt {
+        Opt::Target(target) => is_target(target),
+        Opt::Emit(kind) => kind == "wasm",
+        _ => false,
+    })
+}
+
 pub(super) fn sdk(
     compiler: hirsel_core_ids::CompilerIdentity,
     request: Request<hirsel_cli_args::SdkOption>,
@@ -48,6 +56,7 @@ pub(super) fn sdk(
             S::Offline => Opt::Offline,
             S::Frozen => Opt::Frozen,
             S::Release => Opt::Release,
+            S::OptGoal(v) => Opt::OptGoal(v),
             S::SourceStd => Opt::SourceStd,
             S::SourceCore => Opt::SourceCore,
             other => return Err(format!("sdk ts: unsupported compute option {other:?}").into()),
@@ -93,6 +102,7 @@ fn build_selected(
     let (mut roots, mut state) = (Vec::new(), None);
     let (mut output, mut libraries, mut store, mut packages) = (None, None, None, None);
     let (mut locked, mut offline, mut frozen) = (false, false, false);
+    let mut goal = hirsel_core_ids::CodegenProfile::Speed;
     let mut source = false;
     let mut json = false;
     for opt in options {
@@ -101,7 +111,8 @@ fn build_selected(
             Opt::Emit(v) if !sdk && v == "wasm" => {}
             Opt::Json if !sdk => json = true,
             Opt::Backend(v) if v == "llvm" => {}
-            Opt::Release => {}
+            Opt::Release => return Err("--release is unavailable for compute: omit for the default speed goal or use --opt-goal size".into()),
+            Opt::OptGoal(v) => goal = v.parse()?,
             Opt::SourceStd | Opt::SourceCore => source = true,
             Opt::Output(v) => output = Some(PathBuf::from(v)),
             Opt::Libraries(v) => libraries = Some(PathBuf::from(v)),
@@ -162,6 +173,7 @@ fn build_selected(
             state.as_ref(),
             &kit,
             profile,
+            goal,
             WIRE_BYTES,
             &mut meter,
         )?;
@@ -193,6 +205,7 @@ fn build_selected(
         state.as_ref(),
         &kit,
         profile,
+        goal,
         &mut meter,
     )?;
     if let ComputeOutput::Sdk { package } = output_kind {
@@ -337,10 +350,11 @@ fn build_wasm(
     state: Option<&DefPath>,
     kit: &ComputeKit,
     profile: ComputeProfile,
+    goal: hirsel_core_ids::CodegenProfile,
     meter: &mut Meter,
 ) -> Result<(hirsel_core_driver::compute::ComputeDescriptor, Vec<u8>), Error> {
     Ok(driver.compile_compute_abi(
-        request, package, roots, state, kit, profile, WIRE_BYTES, meter,
+        request, package, roots, state, kit, profile, goal, WIRE_BYTES, meter,
     )?)
 }
 

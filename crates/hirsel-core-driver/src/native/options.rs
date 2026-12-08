@@ -150,7 +150,7 @@ pub struct NativeOptions {
     pub coverage: Option<hirsel_core_ir::coverage::Scope>,
     pub replay: Option<ReplayPlan>,
     pub backend: Backend,
-    pub optimize: bool,
+    pub codegen: hirsel_core_ids::CodegenProfile,
     pub debug_lines: bool,
     pub target: String,
     pub runtime: PathBuf,
@@ -269,7 +269,7 @@ impl NativeOptions {
     }
 
     pub fn llvm_release(&self) -> bool {
-        matches!(self.backend, Backend::Llvm) && self.optimize
+        matches!(self.backend, Backend::Llvm) && self.codegen.optimized()
     }
 
     /// The link-slot key under which this build's executable bytes are stored.
@@ -314,7 +314,7 @@ impl NativeOptions {
         Self {
             compiler,
             backend: Backend::Cranelift,
-            optimize: false,
+            codegen: hirsel_core_ids::CodegenProfile::Dev,
             debug_lines: false,
             target,
             runtime,
@@ -404,7 +404,7 @@ impl BuildProduct {
 }
 
 pub fn optimized(options: &NativeOptions, _instance: &Identity) -> bool {
-    options.optimize
+    options.codegen.optimized()
 }
 
 fn cranelift_hooks(options: &NativeOptions) -> hirsel_cranelift::core::TestHooks {
@@ -423,12 +423,11 @@ fn emit_cranelift_with_layouts(
     layouts: &[hirsel_core_layout::RecipeRow],
     options: &NativeOptions,
     object_key: ContentHash,
-    instance: &Identity,
     cache: &mut dyn hirsel_cranelift::core::CleanupObjects,
 ) -> Result<hirsel_core_ir::source::NativeObject, String> {
     let emission = hirsel_cranelift::core::Options {
         target: &options.target,
-        optimize: optimized(options, instance),
+        codegen: options.codegen,
         debug_lines: true,
     };
     hirsel_cranelift::core::emit_instance(
@@ -517,7 +516,7 @@ pub fn environment(options: &NativeOptions, runtime: ContentHash) -> io::Result<
         engine_library(options.backend)?,
         &options.target,
         options.backend,
-        options.optimize,
+        ("hirsel.native-codegen.v1", options.codegen),
         options.recording,
         options.logical_charge_report.is_some(),
         !options.foreign_grants.is_empty(),
@@ -582,11 +581,11 @@ pub(super) fn emit_bound(
         prepare_bound(module.into_owned(), &mut symbols, imported, options, reach)?;
     let module = &shared;
     match options.backend {
-        Backend::Cranelift => emit_cranelift_with_layouts(
-            module, &symbols, &recipes, options, object_key, instance, cache,
-        ),
+        Backend::Cranelift => {
+            emit_cranelift_with_layouts(module, &symbols, &recipes, options, object_key, cache)
+        }
         Backend::Llvm => {
-            if options.optimize && options.output_kind == OutputKind::Module {
+            if options.codegen.optimized() && options.output_kind == OutputKind::Module {
                 return Err(
                     "optimised LLVM modules assemble through partitioned release emission".into(),
                 );
@@ -597,7 +596,7 @@ pub(super) fn emit_bound(
                 module,
                 &symbols,
                 target,
-                options.optimize,
+                options.codegen,
                 options.logical_charge_report.is_some(),
                 options.output_kind == OutputKind::Module,
                 options.test_sweep == Some(hirsel_core_ids::launch::TestSweep::Admission),

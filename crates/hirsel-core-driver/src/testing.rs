@@ -134,6 +134,15 @@ pub fn prebuilt_std(
     product.prebuilt_std(target)
 }
 
+pub fn prebuild_std_roots(
+    product: &CheckProduct,
+    target: &str,
+    store: crate::Store,
+    roots: Vec<Identity>,
+) -> Result<(), NativeStop> {
+    product.prebuilt_std_into(target, store, roots)?.lower(None)
+}
+
 pub fn bump_inline_builtin(publication: &mut Publication, store: &crate::code_store::CodeStore) {
     publication.bump_inline_builtin(store);
 }

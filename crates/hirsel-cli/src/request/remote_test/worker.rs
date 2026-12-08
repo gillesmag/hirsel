@@ -198,6 +198,16 @@ fn plan(compiler: CompilerIdentity, root: &Path, input: snapshot::Input) -> Resu
     {
         return Err("option unavailable in a target test request".into());
     }
+    if let Some(goal) = input.goal {
+        let value = match goal {
+            hirsel_core_ids::CodegenProfile::Speed => "speed",
+            hirsel_core_ids::CodegenProfile::Size => "size",
+            hirsel_core_ids::CodegenProfile::Dev => {
+                return Err("unsupported remote optimization goal".into());
+            }
+        };
+        invocation.options.push(Opt::OptGoal(value.into()));
+    }
     if let Some(failed) = &input.failed {
         if failed
             .iter()

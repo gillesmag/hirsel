@@ -166,7 +166,7 @@ pub(super) fn build_key(
     link_mode: &str,
 ) -> std::io::Result<ContentHash> {
     key(
-        "hirsel.core-build.v2",
+        "hirsel.core-build.v3",
         &(
             options.compiler.0,
             toolchain,
@@ -176,7 +176,7 @@ pub(super) fn build_key(
             sources,
             &options.target,
             options.backend,
-            options.optimize,
+            options.codegen,
             options.debug_lines,
             link_mode,
             options.output_kind,
@@ -464,7 +464,11 @@ pub(super) fn link_bundled_once(
             &inputs,
             &bundle_path,
             output,
-            (options.optimize, options.debug_lines, linked_sites),
+            (
+                options.codegen.optimized(),
+                options.debug_lines,
+                linked_sites,
+            ),
             None,
         )
     };

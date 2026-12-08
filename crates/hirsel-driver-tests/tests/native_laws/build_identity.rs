@@ -90,7 +90,7 @@ mod build_identity {
         let dir = tempfile::tempdir().unwrap();
         let code = CodeStore::new(dir.path().join("code"));
         let mut options = native_options(backend, dir.path());
-        options.optimize = optimize;
+        options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
         let source = "pub fn main() -> Result[(), Exit] { Error(Exit(status: 7u8)) }\n";
         let release = publish(source, dir.path(), &options, &code);
         let root = release.root();
@@ -328,7 +328,7 @@ mod assembly_environment {
         let dir = tempfile::tempdir().unwrap();
         let code = CodeStore::new(dir.path().join("code"));
         let mut options = native_options(Backend::Llvm, dir.path());
-        options.optimize = true;
+        options.codegen = hirsel_core_ids::CodegenProfile::Speed;
         let assemble = |status, options: &NativeOptions, standalone| {
             let source = format!(
                 "fn apply[T: plain](x: T, f: fn(T) -> T) -> T {{ f(x) }}\n\

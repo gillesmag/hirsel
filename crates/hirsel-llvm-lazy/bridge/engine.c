@@ -481,12 +481,12 @@ static int public_body(LLVMValueRef f) {
     return LLVMCountBasicBlocks(f) && (linkage == LLVMExternalLinkage || linkage == LLVMWeakODRLinkage);
 }
 
-// The pinned LLVM's machine for `triple`, optimizing when `speed`, or NULL
+// The pinned LLVM's machine for `triple`, optimizing when `profile`, or NULL
 // with `out` holding the error.
 static LLVMTargetMachineRef target_machine(const char *triple, const char *cpu, const char *features,
-                                           uint8_t speed, HirselLlvmOutput *out) {
+                                           uint8_t profile, HirselLlvmOutput *out) {
     char *message = NULL;
-    LLVMTargetMachineRef machine = hirsel_llvm_target_machine(triple, cpu, features, speed, &message);
+    LLVMTargetMachineRef machine = hirsel_llvm_target_machine(triple, cpu, features, profile, &message);
     if (!machine) {
         error(out, message ? message : "LLVM could not create the target machine");
         if (message) LLVMDisposeMessage(message);
@@ -509,14 +509,14 @@ static void run_release_tails(LLVMModuleRef module, LLVMTargetMachineRef machine
 
 static void emit_program(const HirselLlvmUnit *units, size_t count,
                           const char *const *exports, size_t export_count,
-                          uint8_t speed, uint8_t verify, uint64_t frame_limit, const char *triple, const char *cpu,
+                          uint8_t profile, uint8_t verify, uint64_t frame_limit, const char *triple, const char *cpu,
                           const char *features, unsigned jobs, const char *spool_directory,
                           HirselLlvmFindTail find, HirselLlvmKeepTail keep,
                           HirselLlvmReuse reuse, HirselLlvmDeliver deliver,
                           HirselLlvmCounterRangeReport report, HirselLlvmSourceRemark source, void *receiver,
                           const uint8_t *lent, size_t lent_len, size_t lend_limit, const char *own,
                           HirselLlvmDeliver lend, HirselLlvmCode code, HirselLlvmOutput *out) {
-    LLVMTargetMachineRef machine = target_machine(triple, cpu, features, speed, out);
+    LLVMTargetMachineRef machine = target_machine(triple, cpu, features, profile, out);
     if (!machine) return;
     char *message = NULL;
     LLVMContextRef context = NULL;
@@ -583,7 +583,7 @@ static void emit_program(const HirselLlvmUnit *units, size_t count,
             }
         }
     }
-    if (speed && export_count) {
+    if (profile != HIRSEL_CODEGEN_DEV && export_count) {
         hirsel_llvm_merge_glue(module);
         int x86 = !strncmp(triple, "x86_64", 6), arm = !strncmp(triple, "aarch64", 7) ||
             !strncmp(triple, "arm64", 5);
@@ -604,18 +604,19 @@ static void emit_program(const HirselLlvmUnit *units, size_t count,
     LLVMErrorRef e = LLVMErrorSuccess;
     // A library (`lend`) is optimised whole however large: every program
     // runs its code and inlines its lent bodies, and it is lowered once.
-    if (speed && !lend && partition) {
+    if (profile == HIRSEL_CODEGEN_SIZE) hirsel_llvm_size_attributes(module);
+    if (profile != HIRSEL_CODEGEN_DEV && !lend && partition) {
         e = hirsel_llvm_optimize_release_partition(module, machine, source, receiver);
-    } else if (speed) {
+    } else if (profile != HIRSEL_CODEGEN_DEV) {
         ReleaseTailRequest tail = { jobs, export_count ? find : NULL, keep, receiver };
-        e = hirsel_llvm_run_release(module, machine, export_count != 0, report, source,
+        e = hirsel_llvm_run_release(module, machine, profile == HIRSEL_CODEGEN_SIZE, export_count != 0, report, source,
                                    receiver, lent, lent_len, export_count ? run_release_tails : NULL, &tail);
     }
     if (e) {
         char *text = LLVMGetErrorMessage(e); error(out, text);
         LLVMDisposeErrorMessage(text); goto done;
     }
-    hirsel_llvm_prepare_codegen(module, speed, frame_limit);
+    hirsel_llvm_prepare_codegen(module, profile, frame_limit);
     if (verify) {
         if (LLVMVerifyModule(module, LLVMReturnStatusAction, &message)) {
             error(out, message ? message : "LLVM rejected the module after codegen preparation");
@@ -660,19 +661,19 @@ done:
 // `lend`, this program is such a library, and `lend` gets its bodies of up to
 // `lend_limit` instructions, local names suffixed with `own`. With `code`,
 // no part is generated: `code` gets each part's name, whether its object
-// defines the name strong, and its bitcode, which `hirsel_llvm_generate_v2`
+// defines the name strong, and its bitcode, which `hirsel_llvm_generate_v3`
 // generates.
 __attribute__((visibility("default")))
-void hirsel_llvm_program_v15(const HirselLlvmUnit *units, size_t count,
+void hirsel_llvm_program_v16(const HirselLlvmUnit *units, size_t count,
                           const char *const *exports, size_t export_count,
-                          uint8_t speed, uint8_t verify, uint64_t frame_limit, const char *triple, const char *cpu,
+                          uint8_t profile, uint8_t verify, uint64_t frame_limit, const char *triple, const char *cpu,
                           const char *features, unsigned jobs, const char *spool_directory,
                           HirselLlvmFindTail find, HirselLlvmKeepTail keep,
                           HirselLlvmReuse reuse, HirselLlvmDeliver deliver,
                           HirselLlvmCounterRangeReport report, HirselLlvmSourceRemark source, void *receiver,
                           const uint8_t *lent, size_t lent_len, size_t lend_limit, const char *own,
                           HirselLlvmDeliver lend, HirselLlvmCode code, HirselLlvmOutput *out) {
-    emit_program(units, count, exports, export_count, speed, verify, frame_limit, triple, cpu, features, jobs, spool_directory, find, keep,
+    emit_program(units, count, exports, export_count, profile, verify, frame_limit, triple, cpu, features, jobs, spool_directory, find, keep,
                  reuse, deliver, report, source, receiver, lent, lent_len, lend_limit, own, lend, code, out);
 }
 
@@ -681,11 +682,11 @@ void hirsel_llvm_program_v15(const HirselLlvmUnit *units, size_t count,
 // generates a part it does not defer: `deliver` gets each part's object, in
 // order, and `out` is empty or holds the error.
 __attribute__((visibility("default")))
-void hirsel_llvm_generate_v2(const HirselLlvmUnit *parts, size_t count, const char *triple, const char *cpu,
+void hirsel_llvm_generate_v3(uint8_t profile, const HirselLlvmUnit *parts, size_t count, const char *triple, const char *cpu,
                              const char *features, unsigned jobs, const char *spool_directory,
                              HirselLlvmReadCode read, const void *input, HirselLlvmDeliver deliver, void *receiver,
                              HirselLlvmOutput *out) {
-    LLVMTargetMachineRef machine = target_machine(triple, cpu, features, 1, out);
+    LLVMTargetMachineRef machine = target_machine(triple, cpu, features, profile, out);
     if (!machine) return;
     const uint8_t **codes = malloc(sizeof *codes * (count ? count : 1));
     size_t *lens = malloc(sizeof *lens * (count ? count : 1));
@@ -701,10 +702,10 @@ done:
     LLVMDisposeTargetMachine(machine);
 }
 __attribute__((visibility("default")))
-void hirsel_llvm_compile_v4(const uint8_t *ir, size_t len, uint8_t speed, uint8_t verify, uint64_t frame_limit, const char *triple,
+void hirsel_llvm_compile_v4(const uint8_t *ir, size_t len, uint8_t profile, uint8_t verify, uint64_t frame_limit, const char *triple,
                            const char *cpu, const char *features, HirselLlvmOutput *out) {
     HirselLlvmUnit unit = { ir, len, NULL };
-    emit_program(&unit, 1, NULL, 0, speed, verify, frame_limit, triple, cpu, features, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+    emit_program(&unit, 1, NULL, 0, profile, verify, frame_limit, triple, cpu, features, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
                  NULL, NULL, 0, 0, NULL, NULL, NULL, out);
 }
 
@@ -718,9 +719,9 @@ const void *hirsel_llvm_builder_v2(void) { return hirsel_llvm_no_folder_api(); }
 // `reloc`, none of the native carrier, release or bounded-frame passes. `out`
 // holds the object or the error.
 __attribute__((visibility("default")))
-void hirsel_llvm_compute_v2(const HirselLlvmUnit *unit, const char *triple, const char *cpu,
+void hirsel_llvm_compute_v3(const HirselLlvmUnit *unit, const char *triple, const char *cpu,
                             const char *features, const char *passes, unsigned codegen,
-                            unsigned reloc, HirselLlvmOutput *out) {
+                            unsigned reloc, unsigned min_size, HirselLlvmOutput *out) {
     char *message = NULL;
     LLVMModuleRef module = unit->module;
     LLVMContextRef context = NULL;
@@ -763,6 +764,8 @@ void hirsel_llvm_compute_v2(const HirselLlvmUnit *unit, const char *triple, cons
     }
     if (message) { LLVMDisposeMessage(message); message = NULL; }
     LLVMPassBuilderOptionsRef options = LLVMCreatePassBuilderOptions();
+    // LLVM 23 expresses the Oz preset as O2 with size attributes on definitions.
+    if (min_size) hirsel_llvm_size_attributes(module);
     LLVMErrorRef e = LLVMRunPasses(module, passes, machine, options);
     LLVMDisposePassBuilderOptions(options);
     if (e) {

@@ -114,7 +114,9 @@ pub(super) fn assemble<'a>(
     native.platform = installed
         .platform_pack(ad.identity, &launch_target)
         .map_err(|e| unassembled(&e))?;
-    native.optimize = launch_backend == hirsel_core_ir::release_recipe::Backend::Llvm;
+    native.codegen = hirsel_core_ids::CodegenProfile::native_default(
+        launch_backend == hirsel_core_ir::release_recipe::Backend::Llvm,
+    );
     native.recording = recording;
 
     let wants_packed = executor == ServingExecutor::Packed;
@@ -225,7 +227,7 @@ pub(super) fn assemble<'a>(
         )?;
         return Ok((note(&record, hub_image)?, guard));
     }
-    let library = if native.optimize {
+    let library = if native.codegen.optimized() {
         installed
             .product(ad.identity, "std")
             .map_err(|e| unassembled(&e))?

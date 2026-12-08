@@ -104,7 +104,7 @@ impl Request {
         self.remote.as_deref()
     }
     pub(crate) fn key(&self, snapshot: ContentHash) -> ContentHash {
-        ContentHash::of_parts("hirsel.request-record.v9", [&snapshot.0[..], &self.tuple])
+        ContentHash::of_parts("hirsel.request-record.v10", [&snapshot.0[..], &self.tuple])
     }
 }
 /// Every native option, by name: those that change the executable enter the
@@ -122,7 +122,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         coverage,
         replay,
         backend,
-        optimize,
+        codegen,
         debug_lines,
         target,
         // The runtime archive and the link enter by the toolchain's
@@ -176,7 +176,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
     let (toolchain, _) = observed.as_deref().expect("observed above");
     let mut tuple = encode(&(
         backend,
-        optimize,
+        codegen,
         debug_lines,
         (compiler.0, target, output_kind, module_exports),
         (root_limit, default_place_root),

@@ -57,7 +57,7 @@ impl CheckProduct {
         reach: Option<&std::sync::Arc<hirsel_core_ir::law::Tripwires>>,
     ) -> Result<Vec<Emitted>, NativeStop> {
         let mut emitter =
-            hirsel_cranelift::core::BatchEmitter::new(&options.target, options.optimize)
+            hirsel_cranelift::core::BatchEmitter::new(&options.target, options.codegen)
                 .map_err(|error| NativeStop::Entry(error.to_string()))?;
         let mut glue_cache = glue::BatchCache::default();
         let empty = Default::default();

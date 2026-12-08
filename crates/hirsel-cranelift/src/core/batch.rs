@@ -21,12 +21,15 @@ thread_local! {
 
 #[derive(Default)]
 pub(super) struct Reused {
-    isas: Vec<((Target, bool), Isas)>,
+    isas: Vec<((Target, hirsel_core_ids::CodegenProfile), Isas)>,
     pub scratch: Option<Compilation>,
 }
 
-pub(super) fn reused_isas(target: Target, optimize: bool) -> Result<Isas> {
-    let key = (target, optimize);
+pub(super) fn reused_isas(
+    target: Target,
+    profile: hirsel_core_ids::CodegenProfile,
+) -> Result<Isas> {
+    let key = (target, profile);
     let held = REUSED.with_borrow(|reused| {
         reused
             .isas
@@ -37,14 +40,14 @@ pub(super) fn reused_isas(target: Target, optimize: bool) -> Result<Isas> {
     if let Some(isas) = held {
         return Ok(isas);
     }
-    let module = isa(target, optimize, !optimize)?;
+    let module = isa(target, profile, !profile.optimized())?;
     let cie = crate::unwind::systemv_cie(&*module)?;
     let isas = Isas {
         module,
-        fallback: if optimize {
+        fallback: if profile.optimized() {
             None
         } else {
-            Some(isa(target, false, false)?)
+            Some(isa(target, hirsel_core_ids::CodegenProfile::Dev, false)?)
         },
         cie,
     };
@@ -69,10 +72,10 @@ impl BatchEmitter {
         });
     }
 
-    pub fn new(target: &str, optimize: bool) -> Result<Self> {
+    pub fn new(target: &str, profile: hirsel_core_ids::CodegenProfile) -> Result<Self> {
         let target = Target::from_triple(target)
             .ok_or_else(|| Error::Target(format!("{target}: not a Hirsel target")))?;
-        let isas = reused_isas(target, optimize)?;
+        let isas = reused_isas(target, profile)?;
         let scratch = REUSED.with_borrow_mut(|reused| reused.scratch.take());
         Ok(Self {
             target,

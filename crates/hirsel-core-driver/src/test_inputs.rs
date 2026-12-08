@@ -179,7 +179,7 @@ pub fn test_launch_inputs_without_reach(
     let bytes = crate::native::environment(options, toolchain.runtime)?;
     let environment = ContentHash::of_parts("hirsel.core-environment.v1", [bytes.as_slice()]);
     let digest = crate::native::key(
-        "hirsel.test-launch-inputs.v1",
+        "hirsel.test-launch-inputs.v2",
         &(
             environment,
             toolchain.image,
@@ -210,7 +210,7 @@ pub fn test_launch_inputs(
         }
     };
     let digest = crate::native::key(
-        "hirsel.test-launch-inputs.v1",
+        "hirsel.test-launch-inputs.v2",
         &(
             environment,
             inputs.toolchain.image,

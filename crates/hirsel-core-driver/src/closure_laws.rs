@@ -641,7 +641,7 @@ fn release_publication_binds_the_same_borrowed_option_as_development() {
         Backend::Llvm,
         dir.path(),
     );
-    options.optimize = true;
+    options.codegen = hirsel_core_ids::CodegenProfile::Speed;
     let dev = product.reachable(&entry, 256).unwrap();
     let reached = product.reachable_recipe(&entry, &options).unwrap();
     let store = crate::code_store::CodeStore::new(dir.path().join("code"));

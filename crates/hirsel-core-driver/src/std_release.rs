@@ -255,6 +255,46 @@ pub(crate) fn std_side(
     side(&store, key, record, lowered)
 }
 
+const MISSING_SIZE_STD: &str =
+    "missing LLVM size std product: rebuild the toolchain with std-product";
+
+impl NativeOptions {
+    /// Resolve the installed size product before a cached executable can satisfy the request.
+    /// Source-only builds construct the std side from their checked units.
+    pub fn require_llvm_size_std(&self, image: Option<&crate::CoreImage>) -> io::Result<()> {
+        if self.codegen != hirsel_core_ids::CodegenProfile::Size {
+            return Ok(());
+        }
+        let store = if let Some(pack) = &self.platform {
+            pack.release_store()
+        } else if let Some(image) = image {
+            let root = image.store_root().join(PREBUILT);
+            if !root.is_dir() {
+                return Err(io::Error::other(MISSING_SIZE_STD));
+            }
+            Store::cas_artifact(&root)?
+        } else {
+            return Ok(());
+        };
+        let kin = Generator::of(self).kin(crate::tool_inputs::llvm_library()?)?;
+        installed_record(&store, kin)?.ok_or_else(|| io::Error::other(MISSING_SIZE_STD))?;
+        Ok(())
+    }
+}
+
+fn installed_record(
+    store: &Store,
+    kin: ContentHash,
+) -> io::Result<Option<(ContentHash, StdRecord)>> {
+    let Some(key) = store
+        .get(prebuilt_name(kin)?)?
+        .and_then(|bytes| decode::<ContentHash>(&bytes))
+    else {
+        return Ok(None);
+    };
+    Ok(load_record(store, key, kin)?.map(|record| (key, record)))
+}
+
 /// The side `library`'s store holds prebuilt for `kin`, when each unit it
 /// holds that `units` also holds has the same owner, and each file it binds
 /// that `rows` also name has the same digest.
@@ -277,13 +317,10 @@ fn prebuilt_side(
         };
         Store::cas_artifact(&path)?
     };
-    let Some(key) = store
-        .get(prebuilt_name(kin)?)?
-        .and_then(|bytes| decode::<ContentHash>(&bytes))
-    else {
-        return Ok(None);
-    };
-    let Some(mut record) = load_record(&store, key, kin)? else {
+    let Some((key, mut record)) = installed_record(&store, kin)? else {
+        if options.codegen == hirsel_core_ids::CodegenProfile::Size {
+            return Err(NativeStop::Entry(MISSING_SIZE_STD.into()));
+        }
         return Ok(None);
     };
     for (identity, owner) in &record.units {
@@ -365,16 +402,15 @@ impl PrebuiltStd {
     /// Lower the side, generate every part's object, and publish them.
     pub fn lower(self, consumer_llvm: Option<&Path>) -> Result<(), NativeStop> {
         let llvm = crate::tool_inputs::release_std_llvm(consumer_llvm)?;
-        // Publish both the shipping executable side and the packed-module side
-        // so packed Places reuse prebuilt std objects without re-lowering them.
-        // Clone only for the first pass so the second moves without doubling
-        // resident Core units during LLVM optimization.
-        let publish = |track_pack_owners: bool,
+        use hirsel_core_ids::CodegenProfile::{Size, Speed};
+        let publish = |codegen,
+                       track_pack_owners: bool,
                        pack_module: bool,
                        units: SideUnits<StagedStdUnit>,
                        modules: Vec<ModuleRoots>|
          -> Result<(), NativeStop> {
             let generator = Generator {
+                codegen,
                 compiler: self.compiler,
                 target: &self.target,
                 observe_charge: false,
@@ -388,8 +424,16 @@ impl PrebuiltStd {
             self.store.put_keyed(prebuilt_name(kin)?, &encode(&key)?)?;
             Ok(())
         };
-        publish(false, false, self.units.clone(), self.modules.clone())?;
-        publish(true, true, self.units, self.modules)?;
+        for codegen in [Speed, Size] {
+            publish(
+                codegen,
+                false,
+                false,
+                self.units.clone(),
+                self.modules.clone(),
+            )?;
+        }
+        publish(Speed, true, true, self.units, self.modules)?;
         Ok(self.store.commit()?)
     }
 }
@@ -604,6 +648,7 @@ fn lower_module<U: LowerUnit>(
     };
     let program = lowered
         .emit(
+            options.codegen,
             &exports,
             hirsel_guard::jobs() as u32,
             &mut deferred,
@@ -634,20 +679,27 @@ fn lower_module<U: LowerUnit>(
         let private_names = private_names(&record.parts, &record.exports);
         // Keep the existing batch-level ordering of generation and publication.
         for (batch, codes) in deferred.chunks(256).enumerate() {
-            deferred::generate(codes.iter(), store.root(), target, &emit, |j, object| {
-                let i = offset + batch * 256 + j;
-                let part_key = part_name(key, i)?;
-                let (object, adjacency) = finish(
-                    codes[j].alias,
-                    &record.parts[i],
-                    object,
-                    &record.exports[index],
-                    &private_names[index],
-                )
-                .map_err(emit)?;
-                write_prebuilt_object(store, part_key, &object, &adjacency)?;
-                Ok(())
-            })?;
+            deferred::generate(
+                options.codegen,
+                codes.iter(),
+                store.root(),
+                target,
+                &emit,
+                |j, object| {
+                    let i = offset + batch * 256 + j;
+                    let part_key = part_name(key, i)?;
+                    let (object, adjacency) = finish(
+                        codes[j].alias,
+                        &record.parts[i],
+                        object,
+                        &record.exports[index],
+                        &private_names[index],
+                    )
+                    .map_err(emit)?;
+                    write_prebuilt_object(store, part_key, &object, &adjacency)?;
+                    Ok(())
+                },
+            )?;
             // A product store retains unpublished objects on the heap. The
             // side's selection is published only after all batches succeed.
             store.commit()?;
@@ -863,6 +915,7 @@ impl StdSide {
                 let private_names = private_names
                     .get_or_insert_with(|| self::private_names(&parts.parts, &parts.exports));
                 deferred::generate(
+                    options.codegen,
                     bitcode.iter(),
                     scratch.root(),
                     target,

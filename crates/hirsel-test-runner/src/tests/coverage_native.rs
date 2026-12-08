@@ -39,7 +39,7 @@ fn coverage_across_waits(backend: Backend, optimize: bool) -> BTreeMap<String, b
     let test = DefPath::from_full("app@1/main/waits").unwrap();
     let mut options = {
         let mut configured = native_options(backend, dir.path());
-        configured.optimize = optimize;
+        configured.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
         configured.coverage = Some([package("app")].into());
         configured
     };
@@ -127,7 +127,7 @@ fn core_leaves_coverage(backend: Backend, optimize: bool) -> BTreeMap<String, bo
     let test = DefPath::from_full("app@1/main/leaves").unwrap();
     let options = {
         let mut configured = native_options(backend, dir.path());
-        configured.optimize = optimize;
+        configured.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
         configured.coverage = Some([package("app"), package("core")].into());
         configured
     };
@@ -206,7 +206,7 @@ fn warm_matches_fresh(backend: Backend, optimize: bool) {
     let test = DefPath::from_full("app@1/main/law").unwrap();
     let mut options = {
         let mut configured = native_options(backend, dir.path());
-        configured.optimize = optimize;
+        configured.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
         configured.coverage = Some([package("app")].into());
         configured
     };
@@ -432,7 +432,7 @@ fn reordered_blocks_refused() {
     let test = DefPath::from_full("app@1/main/arms").unwrap();
     let options = {
         let mut configured = native_options(Backend::Llvm, dir.path());
-        configured.optimize = true;
+        configured.codegen = hirsel_core_ids::CodegenProfile::Speed;
         configured.coverage = Some([package("app")].into());
         configured
     };

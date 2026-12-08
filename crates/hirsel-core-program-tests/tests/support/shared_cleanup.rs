@@ -54,7 +54,7 @@ fn emit_cranelift_or_llvm(
             module,
             &symbols,
             NATIVE,
-            false,
+            hirsel_core_ids::CodegenProfile::Dev,
             false,
             false,
             true,
@@ -68,7 +68,7 @@ fn emit_cranelift_or_llvm(
             &hirsel_core_layout::compute(&module.types).unwrap(),
             &Options {
                 target,
-                optimize: false,
+                codegen: hirsel_core_ids::CodegenProfile::Dev,
                 debug_lines: false,
             },
             ContentHash([index as u8; 32]),

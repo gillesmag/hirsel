@@ -271,7 +271,9 @@ and lock when finished with the local checkout.
 `hirsel build DIR -o OUT` builds a native executable from the definitions `main`
 reaches; `hirsel run DIR [-- arguments...]` builds it and runs it. Development builds
 default to Cranelift and `--release` to LLVM; `--backend cranelift|llvm` selects the
-engine explicitly. Release builds require a logical root limit in bytes from
+engine explicitly. On source executables, `--opt-goal speed|size` selects optimized
+code independently of release policy and defaults the backend to LLVM. An explicit
+Cranelift backend supports both goals. Release builds require a logical root limit in bytes from
 `--set build.root_limit=BYTES` or the manifest's `build.root_limit`; without one the build is
 refused with both spellings and the development default as a starting value. The limit is an
 operator choice that is part of the executable's identity, so a release build never picks one.

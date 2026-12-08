@@ -273,7 +273,7 @@ fn descriptor_build(
         product.incomplete
     );
     let mut options = standalone_options(backend, dir);
-    options.optimize = optimize;
+    options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
     options.cas = dir.join(store).join("native");
     options.output = dir.join(store).join("program");
     let built = product

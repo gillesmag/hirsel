@@ -85,7 +85,7 @@ capability_entries!(
 fn product_entry(backend: Backend, optimize: bool) {
     let dir = tempfile::tempdir().unwrap();
     let mut options = native_options(backend, dir.path());
-    options.optimize = optimize;
+    options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
     let source = "pub fn main() -> Result[(), Exit] { Error(Exit(status: identity(answer()))) }\n";
     let mut request = source_request(source, dir.path());
     use std::io::Write;
@@ -141,7 +141,7 @@ fn product_entry(backend: Backend, optimize: bool) {
     // the same program is already in the user's content store, so it
     // compiles and generates none and links no library object.
     let mut other_options = native_options(backend, dir.path());
-    other_options.optimize = optimize;
+    other_options.codegen = hirsel_core_ids::CodegenProfile::native_default(optimize);
     if optimize {
         let built = installed.build(&entry, &other_options).unwrap();
         assert_eq!(built.identity, native.identity);
@@ -344,7 +344,8 @@ fn exercise(backend: Backend) {
     options.directories.clear();
     // A declared record crosses result and view-argument ABIs between units.
     // Its u64 field has padding before it, so reading it at byte 1 is wrong.
-    options.optimize = matches!(backend, Backend::Llvm);
+    options.codegen =
+        hirsel_core_ids::CodegenProfile::native_default(matches!(backend, Backend::Llvm));
     let record = "type Pair { a: u8, b: u64 }\nfn make() -> Pair { Pair(a: 7u8, b: 300u64) }\nfn read(p: Pair) -> u8 { if p.b == 300u64 { p.a } else { 1u8 } }\npub fn main() -> Result[(), Exit] { let p = make(); Error(Exit(status: read(p))) }\n";
     let product = driver
         .check(source_request(record, dir.path()), &mut Meter::new(false))
@@ -360,7 +361,7 @@ fn exercise(backend: Backend) {
     );
     let built = product.build(&entry, &options).unwrap();
     // A development build compiles one unit per reached instance.
-    if !options.optimize {
+    if !options.codegen.optimized() {
         assert_eq!(built.compiled, 3);
     }
     run_clean(&built.executable, 7);
@@ -370,7 +371,7 @@ fn exercise(backend: Backend) {
         .unwrap();
     let built = product.build(&entry, &options).unwrap();
     run_clean(&built.executable, 1);
-    if options.optimize {
+    if options.codegen.optimized() {
         // Release counts the definitions left out of line after optimization.
         assert!(
             built.compiled > 0,

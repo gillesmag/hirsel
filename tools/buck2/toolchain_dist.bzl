@@ -329,7 +329,8 @@ def _dist_compiler(ctx):
 DIST_COMPILER_ATTRS = {"_bolt_compiler": attrs.source(default = "root//tools/toolchain-dist:hirsel-bolt")} if DIST_BOLT == "use" else {}
 
 def _std_release_impl(ctx):
-    # The release std of the compiler's std image, lowered for one target per
+    # Speed and size executable std products share a store with the packed-module side.
+    # The release std of the compiler's std image is lowered for one target per
     # action: <image>/release-std as an archive the bundle unpacks into its
     # core-packages, where `std-product --install` finds the side whole and
     # lowers none of it. The side is a function of the compiler and the target

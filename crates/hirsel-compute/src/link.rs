@@ -314,6 +314,7 @@ impl ObjectCache<'_> {
 
 /// How a link cuts its module, what compiles it, and which objects it holds.
 pub struct ModuleBuild<'a> {
+    pub pipeline: compute::Pipeline,
     /// The partition bound in Core instructions
     /// ([`compute::COMPUTE_PARTITION_INSTRUCTIONS`]).
     pub bound: usize,
@@ -333,6 +334,7 @@ impl ModuleBuild<'_> {
     /// The release bound and the build's worker count, with no cache.
     pub fn new(compiler: ContentHash, workers: usize) -> Self {
         Self {
+            pipeline: compute::PIPELINE,
             bound: compute::COMPUTE_PARTITION_INSTRUCTIONS,
             workers,
             compiler,
@@ -465,6 +467,7 @@ pub fn link(
         }
     );
     let input = compute::Input {
+        pipeline: build.pipeline,
         module,
         recipes: &recipes,
         failures: &failures,

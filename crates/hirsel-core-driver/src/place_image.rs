@@ -267,7 +267,7 @@ impl VerifiedRelease {
         let (mut options, decl) = launch_options(self.recipe(), &parameters, None, options)?;
         options.output_kind = OutputKind::Module;
         if options.backend == Backend::Llvm {
-            options.optimize = true;
+            options.codegen = hirsel_core_ids::CodegenProfile::Speed;
         }
         let phase = crate::meter::trace::span("Place verified projection");
         let ordinary = self.place_bodies().expect("verified Place projection");

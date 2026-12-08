@@ -11,12 +11,12 @@ pub(super) fn emitter(
 ) -> io::Result<ContentHash> {
     let emission = environment(options, runtime)?;
     key(
-        "hirsel.recipe-emitter.v1",
+        "hirsel.recipe-emitter.v2",
         &(
             &emission,
             target.cpu(),
             target.llvm_features(),
-            options.optimize
+            options.codegen.optimized()
                 && matches!(options.backend, Backend::Llvm)
                 && hirsel_core_ids::dev_diag::DevDiag::LlvmPrintedOracle.is_set(),
         ),

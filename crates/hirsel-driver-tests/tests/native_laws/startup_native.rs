@@ -35,7 +35,7 @@ fn prog3_recipe_build_writes_the_error_line() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
     let mut options = native_options(Backend::Llvm, dir.path());
-    options.optimize = true;
+    options.codegen = hirsel_core_ids::CodegenProfile::Speed;
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     for (name, source, status, stderr) in [
         (

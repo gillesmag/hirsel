@@ -51,7 +51,7 @@ impl Build {
                 hirsel_core_driver::Backend::Llvm => "llvm",
             }
             .to_owned(),
-            optimize: options.optimize,
+            optimize: options.codegen.optimized(),
             target: options.target.clone(),
         }
     }

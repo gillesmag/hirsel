@@ -54,7 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             Backend::Llvm
         };
-        options.optimize = true;
+        options.codegen = hirsel_core_ids::CodegenProfile::Speed;
         options.root_limit = 1 << 30;
         options.logical_charge_report = args
             .get(5)

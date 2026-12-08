@@ -181,7 +181,7 @@ fn module_options(
         output_kind: OutputKind::Module,
         require_entry_grants: false,
         standalone: false,
-        optimize: false,
+        codegen: hirsel_core_ids::CodegenProfile::Dev,
         recording: false,
         store_teardown: false,
         capture: false,
