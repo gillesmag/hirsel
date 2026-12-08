@@ -1605,7 +1605,10 @@ expected Directory StoreId and copies the immutable stamped export within the
 supplied byte allowance while the head keeps serving. These are private Runner
 lifecycle commands, not caller operations or broker authentication. The host owns
 class approval, authenticated job relay, the durable point and expected child ID,
-and publication after verified seating (STORE-SPEC §§12.11.11, 15.3).
+and publication after verified seating (STORE-SPEC §§12.11.11, 15.3). The holder answers a successful Directory capture with
+`PlaceForkCaptured(attempt, store_hi, store_lo, head)`. Both holder operations
+return `PlaceForkRefused(attempt, refusal)` for a refused job, using the
+`places.ensure_from` refusal bytes. An operator backup retains its own reply.
 
 **A host restart (the launcher lives).** Only the host's process ended, and the launcher starts it again as its first group: at once the first time, then after a doubling delay from [`host.restart.backoff_first`](../../../docs/launch-settings.md#host-restart-backoff-first) up to [`host.restart.max`](../../../docs/launch-settings.md#host-restart-max), reset by a run lasting [`host.restart.healthy_reset`](../../../docs/launch-settings.md#host-restart-healthy-reset), and never after status 64 or 74 (launch.md "Starting the host"). Live groups keep serving, and cold listeners keep their backlogs. The host reconciles in this order:
 1. It opens a session and takes the inventory.

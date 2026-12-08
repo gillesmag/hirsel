@@ -802,10 +802,7 @@ impl<I: Images> Launcher<I> {
             // The generation cannot flush its report without a live endpoint.
             self.supervisor.signal(&child, libc::SIGKILL);
         } else if *command != HostCommand::StoreAccepted {
-            self.emit(Event::Placed(
-                child,
-                HostReply::Refused("the child has no live endpoint".into()),
-            ));
+            self.emit(Event::Placed(child, command.missing_endpoint()));
         }
     }
 

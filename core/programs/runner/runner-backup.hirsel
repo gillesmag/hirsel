@@ -50,9 +50,9 @@ fn host_backup(
     scratch: Dir,
     attempt: Bytes,
     fork: Option[(store.StoreId, u64)],
-) -> HostReply waits {
+) -> Result[(store.ExportStamp, String), store.DeployError] waits {
     if list.len(attempt) != 16u64 {
-        return PlaceRefused("ExportMismatch")
+        return Error(ExportMismatch)
     }
     let mut name = string.with_capacity(64u64)
     let opened = if option.is_some(fork) {
@@ -62,7 +62,7 @@ fn host_backup(
         // Refuse redelivery until the host reconciles and removes the capture.
         match host.mkdir(scratch, name) {
             Ok(()) => host.open_dir(scratch, name),
-            Error(Exists) => return PlaceRefused("Busy"),
+            Error(Exists) => return Error(AttemptBusy),
             Error(e) => Error(e),
         }
     } else {
@@ -71,7 +71,7 @@ fn host_backup(
     }
     let target = match opened {
         Ok(d) => d,
-        Error(_) => return PlaceRefused("Scratch"),
+        Error(e) => return Error(Scratch(Io(e))),
     }
     let response = host_head(
         head,
@@ -90,13 +90,13 @@ fn host_backup(
     )
     let Some(take started) = take response else {
         let _ = std.dir.remove_all(scratch, name)
-        return PlaceRefused("Busy")
+        return Error(AttemptBusy)
     }
     let job = match take started {
         Ok(take job_copy) => take job_copy,
         Error(why) => {
             let _ = std.dir.remove_all(scratch, name)
-            return PlaceRefused(host_refusal(why))
+            return Error(take why)
         },
     }
     let copied = match fork {
@@ -105,12 +105,10 @@ fn host_backup(
     }
     release_backup_lease(head, attempt)
     match take copied {
-        Ok(
-            take done,
-        ) => PlaceBackedUp(done.stamp.store_hi, done.stamp.store_lo, done.stamp.head, take name),
+        Ok(store.Exported(stamp: take stamp, ..)) => Ok((take stamp, take name)),
         Error(why) => {
             let _ = std.dir.remove_all(scratch, name)
-            PlaceRefused(host_refusal(why))
+            Error(take why)
         },
     }
 }
@@ -151,4 +149,27 @@ fn head_snapshot(db: store.Db) -> Result[Bytes, store.Error] waits {
     let mut out: Bytes = list.new()
     std.codec.encode(snapshot_codec, mut out, taken) ?=> |_| Missing("catalog snapshot output")
     Ok(take out)
+}
+
+fn directory_capture_reply(
+    head: Sender[HeadInput],
+    scratch: Dir,
+    expected: store.StoreId,
+    attempt: Bytes,
+    allowance: u64,
+) -> HostReply waits {
+    match host_backup(head, scratch, attempt, Some((expected, allowance))) {
+        Ok(
+            (stamp, _),
+        ) => PlaceForkCaptured(clone(attempt), stamp.store_hi, stamp.store_lo, stamp.head),
+        Error(take why) => fork_holder_refused(attempt, take why),
+    }
+}
+
+fn fork_holder_refused(attempt: Bytes, take why: store.DeployError) -> HostReply {
+    let refusal: places.ForkRefused = match take why {
+        Unsettled => Busy,
+        take other => directory_fork_refusal(take other),
+    }
+    PlaceForkRefused(clone(attempt), fork_refused_reply(refusal))
 }

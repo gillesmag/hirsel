@@ -141,3 +141,24 @@ fn missing_hub_endpoint_refuses_only_the_unforwarded_ticket() {
         )]
     );
 }
+
+#[test]
+fn unavailable_fork_holder_preserves_each_attempt() {
+    let mut rig = rig(&[]);
+    let target = serving(1);
+    for (command, attempt) in [
+        (HostCommand::SettleForFork(1, 2, [7; 16]), [7; 16]),
+        (
+            HostCommand::CaptureForkDirectory(1, 2, [8; 16], 4096),
+            [8; 16],
+        ),
+    ] {
+        assert_eq!(
+            rig.ask(Request::Command(target.clone(), command)),
+            [Event::Placed(
+                target.clone(),
+                HostReply::ForkRefused(attempt, vec![5])
+            )]
+        );
+    }
+}

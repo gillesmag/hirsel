@@ -264,6 +264,8 @@ pub enum HostReply {
     RegistryCounts(Vec<u8>, Option<(Vec<u32>, bool)>),
     HubAnswer(HubTicket, Vec<u8>),
     MailboxDepth(u64, u64),
+    ForkCaptured([u8; 16], u64, u64, u64),
+    ForkRefused([u8; 16], Vec<u8>),
 }
 
 pub use super::places::InstallRefusal;

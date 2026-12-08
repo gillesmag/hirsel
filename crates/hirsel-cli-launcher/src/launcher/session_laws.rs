@@ -856,29 +856,6 @@ fn session_vectors() {
         assert_eq!(value.encode(), hex(expected), "{value:?}");
         assert_eq!(&Event::decode(&hex(expected)).unwrap(), value);
     }
-    let reply_prefix = hex("09000000010000006703000000000000000100000007000000000000001c000000");
-    let fork_reply = |attempt_len: usize, witness_len: usize| {
-        let mut bytes = reply_prefix.clone();
-        bytes.extend_from_slice(&(attempt_len as u32).to_le_bytes());
-        bytes.resize(bytes.len() + attempt_len, 0xab);
-        bytes.extend_from_slice(&(witness_len as u32).to_le_bytes());
-        bytes.resize(bytes.len() + witness_len, 0x5a);
-        bytes
-    };
-    let settled = Event::Placed(
-        serving(),
-        HostReply::ForkSettled([0xab; 16], vec![0x5a; 152]),
-    );
-    let expected = fork_reply(16, 152);
-    assert_eq!(settled.encode(), expected);
-    assert_eq!(Event::decode(&expected).unwrap(), settled);
-    for (attempt_len, witness_len) in [(15, 152), (17, 152), (16, 151), (16, 153)] {
-        assert!(Event::decode(&fork_reply(attempt_len, witness_len)).is_err());
-    }
-    assert!(Event::decode(&expected[..expected.len() - 1]).is_err());
-    let mut trailing = expected;
-    trailing.push(0);
-    assert!(Event::decode(&trailing).is_err());
     // Start, group, assembly, args, install tag, gen 1, genesis tag.
     let prefix = hex(
         "030000000100000067030000000000000020000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f01000000010000006100000000010000000000000000000000",
@@ -994,3 +971,6 @@ fn fleet_journal_start_wire() {
 
 #[path = "session_hub_laws.rs"]
 mod hub;
+
+#[path = "session_fork_law.rs"]
+mod fork;

@@ -708,9 +708,14 @@ fn read_lifecycle_commands(take reader: HostReader, mut hub: HubIntake) -> () wa
             HostStoreAccepted => continue,
             HostStoreAcceptedFront => continue,
             HostDrain => continue,
-            HostBackup(attempt) => host_backup(head, scratch, attempt, None),
+            HostBackup(attempt) => match host_backup(head, scratch, attempt, None) {
+                Ok(
+                    (stamp, take name),
+                ) => PlaceBackedUp(stamp.store_hi, stamp.store_lo, stamp.head, take name),
+                Error(why) => PlaceRefused(host_refusal(why)),
+            },
             HostCaptureForkDirectory(hi, lo, attempt, allowance) => {
-                host_backup(head, scratch, attempt, Some((store.StoreId(hi, lo), allowance)))
+                directory_capture_reply(head, scratch, store.StoreId(hi, lo), attempt, allowance)
             },
             HostSettleForFork(hi, lo, attempt) => {
                 if list.len(attempt) != 16 {
@@ -722,10 +727,15 @@ fn read_lifecycle_commands(take reader: HostReader, mut hub: HubIntake) -> () wa
                             let mut raw: Bytes = list.with_capacity(152)
                             match std.codec.encode(codec, mut raw, observed) {
                                 Ok(()) => PlaceForkSettled(clone(attempt), take raw),
-                                Error(_) => PlaceRefused("fork observation"),
+                                Error(
+                                    _,
+                                ) => PlaceForkRefused(
+                                    clone(attempt),
+                                    fork_refused_reply(Unavailable),
+                                ),
                             }
                         },
-                        Error(problem) => PlaceRefused(host_refusal(problem)),
+                        Error(take problem) => fork_holder_refused(attempt, take problem),
                     }
                 }
             },
@@ -1373,3 +1383,5 @@ pub type HostReply: codec + send =
     | PlaceRegistryCounts(Bytes, Option[RegistryCounts])
     | PlaceHubAnswer(HubTicket, Bytes)
     | PlaceMailboxDepth(u64, u64)
+    | PlaceForkCaptured(Bytes, u64, u64, u64)
+    | PlaceForkRefused(Bytes, Bytes)

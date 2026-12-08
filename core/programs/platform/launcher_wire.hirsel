@@ -607,6 +607,22 @@ fn session_vectors() -> Result[(), ()] {
         "09000000010000006703000000000000000100000007000000000000001b0000000900000000000000",
     )
         && ok
+    ok = vector_event(
+        Placed(
+            serving(),
+            PlaceForkCaptured(hex_bytes(b"abababababababababababababababab"), 11, 12, 13),
+        ),
+        "09000000010000006703000000000000000100000007000000000000002000000010000000abababababababababababababababab0b000000000000000c000000000000000d00000000000000",
+    )
+        && ok
+    ok = vector_event(
+        Placed(
+            serving(),
+            PlaceForkRefused(hex_bytes(b"abababababababababababababababab"), b"\x13"),
+        ),
+        "09000000010000006703000000000000000100000007000000000000002100000010000000abababababababababababababababab0100000013",
+    )
+        && ok
     let mut fork_reply = string.from(
         "09000000010000006703000000000000000100000007000000000000001c00000010000000abababababababababababababababab98000000",
     )

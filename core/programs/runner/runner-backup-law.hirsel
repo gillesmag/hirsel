@@ -8,9 +8,9 @@ fn backup_law_attempt(byte: u8) -> Bytes {
 }
 
 fn backup_law_drive(
-    take args: (WriteHalf, Receiver[LifeEvent], Receiver[HostOut], store.StoreId),
+    take args: (WriteHalf, Receiver[LifeEvent], Receiver[HostOut], store.StoreId, store.StoreId),
 ) -> (HostReply, HostReply, HostReply, HostReply) waits {
-    let (take output, take life, take replies, expected) = take args
+    let (take output, take life, take replies, expected, other) = take args
     let mut control = take output
     deploy_law_send(mut control, HostStoreAccepted)
     let StoreAccepted(take done, false) = result.unwrap(channel.receive(life)) else {
@@ -19,13 +19,22 @@ fn backup_law_drive(
     result.unwrap(channel.send(done, ()))
     deploy_law_send(mut control, HostBackup(backup_law_attempt(1u8)))
     let r1 = backup_law_reply(replies)
+    let wrong = backup_law_attempt(3u8)
+    deploy_law_send(
+        mut control,
+        HostCaptureForkDirectory(other.hi, other.lo, clone(wrong), 268435456),
+    )
+    match backup_law_reply(replies) {
+        PlaceForkRefused(tag, reason) if tag == wrong && reason == b"\x04" => (),
+        _ => fail("wrong holder produced a capture or an unattributed refusal"),
+    }
     let attempt = backup_law_attempt(2u8)
     deploy_law_send(
         mut control,
         HostCaptureForkDirectory(expected.hi, expected.lo, clone(attempt), 0),
     )
     match backup_law_reply(replies) {
-        PlaceRefused(reason) if reason == "Full(ForkPhysicalBytes)" => (),
+        PlaceForkRefused(tag, reason) if tag == attempt && reason == b"\x13" => (),
         _ => fail("capture exceeding the physical allowance was not refused"),
     }
     let capture = HostCaptureForkDirectory(expected.hi, expected.lo, take attempt, 268435456u64)
@@ -92,6 +101,13 @@ fn runner_online_backup_copies_without_stopping_head(
     let snap1 = store.snapshot(db)
     let expected_head1 = store.version(snap1)
     let expected_id = store.snapshot_identity(snap1)
+    let other_db = store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 268435456u64, store.default_settings()),
+    )?
+    let other = store.identity(other_db)
+    store.close(take other_db)?
     let (to_head, from_head): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(4u64)
     let Mailbox(to: take out, from: _published, ..) = result.unwrap(mailbox(8u64, RowsOnly))
     let entries: Registry[(), ()] = registry()
@@ -147,7 +163,7 @@ fn runner_online_backup_copies_without_stopping_head(
     let driving = task.spawn(
         tasks,
         bytes 1048576u64,
-        (take output, take events, take replies, expected_id),
+        (take output, take events, take replies, expected_id, other),
         backup_law_drive,
     )
     let mut no_triggers: Option[triggers.Tables] = None
@@ -175,20 +191,25 @@ fn runner_online_backup_copies_without_stopping_head(
     if hi1 != expected_id.hi || lo1 != expected_id.lo || head1 != expected_head1 {
         fail("first online backup stamped wrong store identity or head")
     }
-    let PlaceBackedUp(hi2, lo2, head2, name2) = take reply2 else {
+    let PlaceForkCaptured(tag, hi2, lo2, head2) = take reply2 else {
         fail("second online backup failed: lease was not released or head stopped")
     }
-    if hi2 != expected_id.hi || lo2 != expected_id.lo || head2 != expected_head1 || name1 == name2 {
+    let name2 = "backup-fork-02020202020202020202020202020202"
+    if tag != backup_law_attempt(2u8)
+        || hi2 != expected_id.hi
+        || lo2 != expected_id.lo
+        || head2 != expected_head1
+        || name1 == name2 {
         fail("second online backup produced wrong metadata or collided directory")
     }
     match take replay {
-        PlaceRefused(reason) if reason == "Busy" => (),
-        PlaceBackedUp(
+        PlaceForkRefused(again, reason) if again == tag && reason == b"\x0a" => (),
+        PlaceForkCaptured(
+            again,
             hi,
             lo,
             head,
-            name,
-        ) if hi == hi2 && lo == lo2 && head == head2 && name == name2 => (),
+        ) if again == tag && hi == hi2 && lo == lo2 && head == head2 => (),
         _ => fail("Directory capture replay did not reuse or preserve the first export"),
     }
     let mut scratch_entries: List[std.dir.Entry] = list.new()

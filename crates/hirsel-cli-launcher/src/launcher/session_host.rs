@@ -223,6 +223,17 @@ fn fork_attempt(reader: &mut Reader<'_>) -> io::Result<[u8; 16]> {
         .map_err(|_| malformed("fork attempt"))
 }
 
+impl HostCommand {
+    pub(in crate::launcher) fn missing_endpoint(&self) -> HostReply {
+        match self {
+            Self::SettleForFork(_, _, attempt) | Self::CaptureForkDirectory(_, _, attempt, _) => {
+                HostReply::ForkRefused(*attempt, vec![5])
+            }
+            _ => HostReply::Refused("the child has no live endpoint".into()),
+        }
+    }
+}
+
 impl Wire for HostCommand {
     fn put(&self, w: &mut Writer) {
         match self {
@@ -737,6 +748,18 @@ impl Wire for HostReply {
                 w.u64(*at);
                 w.u64(*depth);
             }
+            Self::ForkCaptured(attempt, hi, lo, head) => {
+                w.u32(32);
+                w.bytes(attempt);
+                w.u64(*hi);
+                w.u64(*lo);
+                w.u64(*head);
+            }
+            Self::ForkRefused(attempt, reason) => {
+                w.u32(33);
+                w.bytes(attempt);
+                w.bytes(reason);
+            }
             Self::ForkSettled(attempt, witness) => {
                 w.u32(28);
                 w.bytes(attempt);
@@ -834,6 +857,15 @@ impl Wire for HostReply {
                 Self::HubAnswer(ticket, reply.to_vec())
             }
             31 => Self::MailboxDepth(r.u64()?, r.u64()?),
+            32 => Self::ForkCaptured(fork_attempt(r)?, r.u64()?, r.u64()?, r.u64()?),
+            33 => {
+                let attempt = fork_attempt(r)?;
+                let reason = r.slice()?;
+                if !matches!(reason, [2..=6 | 10 | 13..=14 | 16..=19] | [15, 0..=5]) {
+                    return Err(malformed("fork holder refusal"));
+                }
+                Self::ForkRefused(attempt, reason.to_vec())
+            }
             _ => return Err(malformed("host reply tag")),
         })
     }
