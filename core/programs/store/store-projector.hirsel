@@ -60,6 +60,144 @@ pub type Live {
     position: u64
 }
 
+// Checked pin slot for a published image: only slots 0 and 1 exist.
+type PinSlot: key = Slot0 | Slot1
+
+fn pin_slot_byte(slot: PinSlot) -> u8 noalloc {
+    match slot {
+        Slot0 => 0u8,
+        Slot1 => 1u8,
+    }
+}
+
+fn other_pin_slot(slot: PinSlot) -> PinSlot noalloc {
+    match slot {
+        Slot0 => Slot1,
+        Slot1 => Slot0,
+    }
+}
+
+fn admit_pin_slot(raw: u8) -> Result[PinSlot, Error] {
+    match raw {
+        0u8 => Ok(Slot0),
+        1u8 => Ok(Slot1),
+        _ => Error(failure_from_rep(pages.malformed(0))),
+    }
+}
+
+// Checked internal owner of published coverage: pin slot in {0, 1} and a
+// nonempty contiguous generation chain starting at 0. Coverage position is
+// derived in O(1) as the final generation's `to`.
+type PublishedImage: key {
+    slot: PinSlot,
+    generations: List[Generation]
+}
+
+type PublishedState: key = UnpublishedCoverage | PublishedCoverage(PublishedImage)
+
+type AdmittedProjection: key {
+    binding: Option[Binding],
+    published: PublishedState,
+    pass: Option[Pass],
+    merge: Option[Merge],
+    retiring: List[u32],
+    next: u32,
+    again: bool
+}
+
+fn published_position(img: PublishedImage) -> u64 noalloc {
+    img.generations[list.len(img.generations) - 1].to
+}
+
+fn admit_published(
+    image: Option[Image],
+    take generations: List[Generation],
+) -> Result[PublishedState, Error] {
+    let Some(img) = image else {
+        if list.len(generations) != 0 {
+            return Error(failure_from_rep(pages.malformed(0)))
+        }
+        return Ok(UnpublishedCoverage)
+    }
+    let slot = admit_pin_slot(img.slot)?
+    let valid = maintenance.generations_contiguous(
+        list.len(generations),
+        Some(img.position),
+        scoped fn(k: u64) -> (u64, u64) {
+            (generations[k].from, generations[k].to)
+        },
+    )
+    if !valid {
+        return Error(failure_from_rep(pages.malformed(0)))
+    }
+    Ok(PublishedCoverage(PublishedImage(slot: slot, generations: take generations)))
+}
+
+fn admit_projection(take row: Projection) -> Result[AdmittedProjection, Error] {
+    let Projection(
+        binding: binding,
+        image: image,
+        generations: take generations,
+        pass: take pass,
+        merge: take merge,
+        retiring: take retiring,
+        next: next,
+        again: again,
+    ) = take row
+    let published = admit_published(image, take generations)?
+    Ok(AdmittedProjection(
+        binding: binding,
+        published: take published,
+        pass: take pass,
+        merge: take merge,
+        retiring: take retiring,
+        next: next,
+        again: again,
+    ))
+}
+
+fn project_projection(take state: AdmittedProjection) -> Projection {
+    let AdmittedProjection(
+        binding: binding,
+        published: take published,
+        pass: take pass,
+        merge: take merge,
+        retiring: take retiring,
+        next: next,
+        again: again,
+    ) = take state
+    let (image, take generations): (Option[Image], List[Generation]) = match take published {
+        UnpublishedCoverage => (None, list.new()),
+        PublishedCoverage(take img) => {
+            let at = published_position(img)
+            let PublishedImage(slot: slot, generations: take gens) = take img
+            (Some(Image(position: at, slot: pin_slot_byte(slot))), take gens)
+        },
+    }
+    Projection(
+        binding: binding,
+        image: image,
+        generations: take generations,
+        pass: take pass,
+        merge: take merge,
+        retiring: take retiring,
+        next: next,
+        again: again,
+    )
+}
+
+fn admitted_projection_empty() -> AdmittedProjection {
+    AdmittedProjection(
+        binding: None,
+        published: UnpublishedCoverage,
+        pass: None,
+        merge: None,
+        retiring: list.new(),
+        next: 0,
+        again: false,
+    )
+}
+
 // `tail` is t, the backlog a step folds into a new generation; a smaller one
 // stays in the tail. A merge starts at the oldest generation whose rows are at
 // most `ratio` times the rows of the generations after it (§1.14
@@ -92,7 +230,7 @@ type Projector[K, V] {
     steps: u64,
     base: Option[Snapshot],
     target: Option[Snapshot],
-    observed: Option[Projection]
+    observed: Option[AdmittedProjection]
 }
 
 pub type Delta[K, V] {
@@ -174,19 +312,6 @@ pub type Stepped =
 
 pub type ProjectError[A] = Store(Error) | Apply(A) | Stopped(OutOfTime) | Raised(Causes)
 
-fn projection_empty() -> Projection {
-    Projection(
-        binding: None,
-        image: None,
-        generations: list.new(),
-        pass: None,
-        merge: None,
-        retiring: list.new(),
-        next: 0,
-        again: false,
-    )
-}
-
 pub fn projection(mut d: Declare, name: String) -> Result[ProjectionDecl, Error] {
     let _ = checked_name(pages.projector_pin_name(name, 0))?
     let rows_name = "hirsel.projections"
@@ -223,7 +348,7 @@ type ProjectorState {
     steps: u64,
     base: Option[Snapshot],
     target: Option[Snapshot],
-    observed: Option[Projection]
+    observed: Option[AdmittedProjection]
 }
 
 type DeclaredProjector {
@@ -395,32 +520,45 @@ pub fn live(row: Projection, b: Binding) -> Option[Live] {
     if row.binding != Some(b) {
         return None
     }
-    match row.image {
-        Some(image) => Some(Live(generations: clone(row.generations), position: image.position)),
-        None => None,
+    let Ok(PublishedCoverage(take img)) = admit_published(row.image, clone(row.generations)) else {
+        return None
+    }
+    let at = published_position(img)
+    let PublishedImage(generations: take gens, ..) = take img
+    Some(Live(generations: take gens, position: at))
+}
+
+fn admitted_projection_row(tx: Tx, decl: ProjectionDecl) -> Result[AdmittedProjection, Error] {
+    let t = view decl.rows
+    let mut key = prepare_table_fetch_any(tx, t.store, t.id, t.catalog_key, t.catalog_page)?
+    std.codec.encode_key(t.key, mut key, decl.name)
+    match finish_table_fetch_bytes(tx, take key)? {
+        Some(raw) => admit_projection(row_value(t.readers, t.id, raw)?),
+        None => Ok(admitted_projection_empty()),
     }
 }
 
 // The application reads its projection's row by its declaration, so a `look` over an
 // application Reader reads it though `hirsel.projections` is reserved (§1.2).
 pub fn projection_row(tx: Tx, decl: ProjectionDecl) -> Result[Projection, Error] {
-    let t = view decl.rows
-    let mut key = prepare_table_fetch_any(tx, t.store, t.id, t.catalog_key, t.catalog_page)?
-    std.codec.encode_key(t.key, mut key, decl.name)
-    match finish_table_fetch_bytes(tx, take key)? {
-        Some(raw) => Ok(row_value(t.readers, t.id, raw)?),
-        None => Ok(projection_empty()),
-    }
+    Ok(project_projection(admitted_projection_row(tx, decl)?))
 }
 
 // The row is read from the projection's Memory table, so this reader needs
 // no pager pool (§1.14 "The row").
-fn read_projection(db: Db, decl: ProjectionDecl) -> Result[Projection, Error] waits {
+fn read_admitted_projection(
+    db: Db,
+    decl: ProjectionDecl,
+) -> Result[AdmittedProjection, Error] waits {
     let current = snapshot(db)
     match get(plain_reader(db.store, open_number(db))?, current, decl.rows, decl.name)? {
-        Some(take row) => Ok(take row),
-        None => Ok(projection_empty()),
+        Some(take row) => admit_projection(take row),
+        None => Ok(admitted_projection_empty()),
     }
+}
+
+fn read_projection(db: Db, decl: ProjectionDecl) -> Result[Projection, Error] waits {
+    Ok(project_projection(read_admitted_projection(db, decl)?))
 }
 
 fn project_target[K, V](mut p: Projector[K, V], db: Db) -> Result[Snapshot, Error] waits {
@@ -465,21 +603,26 @@ fn borrowed_projection_base[K, V](
     mut p: Projector[K, V],
     db: Db,
     b: Binding,
-    image: Image,
+    image: PublishedImage,
 ) -> Result[Option[Snapshot], Error] waits {
+    let position = published_position(image)
     if let Some(held) = p.base {
-        if same_project_snapshot(held, b, image.position) {
+        if same_project_snapshot(held, b, position) {
             return Ok(Some(clone(held)))
         }
     }
     let selected = match p.from {
-        Local => owned_pin(db, ProjectorPin, pages.projector_pin_name(p.decl.name, image.slot)),
-        Follower(mut remote) => exact_follower_checkpoint(mut remote, image.position)?,
+        Local => owned_pin(
+            db,
+            ProjectorPin,
+            pages.projector_pin_name(p.decl.name, pin_slot_byte(image.slot)),
+        ),
+        Follower(mut remote) => exact_follower_checkpoint(mut remote, position)?,
     }
     match take selected {
         Some(
             take retained,
-        ) if same_project_snapshot(retained, b, image.position) => Ok(Some(take retained)),
+        ) if same_project_snapshot(retained, b, position) => Ok(Some(take retained)),
         _ => Ok(None),
     }
 }
@@ -605,22 +748,17 @@ fn pin_work_stands(found: PinWork) -> bool {
 fn pin_projection_target[K, V](
     p: Projector[K, V],
     mut db: Db,
-    row: Projection,
+    row: AdmittedProjection,
     target: Snapshot,
-) -> Result[Option[u8], Error] {
-    let slot = match row.image {
-        Some(image) => {
-            if image.slot > 1 {
-                return Error(failure_from_rep(pages.malformed(0)))
-            }
-            1u8 - image.slot
-        },
-        None => 0u8,
+) -> Result[Option[PinSlot], Error] {
+    let slot = match view row.published {
+        PublishedCoverage(image) => other_pin_slot(image.slot),
+        UnpublishedCoverage => Slot0,
     }
     let Local = p.from else {
-        return Ok(Some(0))
+        return Ok(Some(Slot0))
     }
-    let name = pages.projector_pin_name(p.decl.name, slot)
+    let name = pages.projector_pin_name(p.decl.name, pin_slot_byte(slot))
     let found = projector_pin_work(db, name, target)
     // The image is about to name this slot, so its pin is no longer stale. A
     // release already in a cut drops the pin at its install, and the pin is
@@ -663,16 +801,16 @@ fn projector_pin_holds(db: Db, name: String, target: Snapshot) -> bool {
     held.branch == target.branch && held.version == target.head
 }
 
-fn generations_contiguous(row: Projection) -> bool {
-    let image_position = match row.image {
-        Some(image) => Some(image.position),
-        None => None,
+fn published_chain_contiguous(generations: List[Generation]) -> bool {
+    if list.len(generations) == 0 {
+        return false
     }
+    let end = generations[list.len(generations) - 1].to
     maintenance.generations_contiguous(
-        list.len(row.generations),
-        image_position,
+        list.len(generations),
+        Some(end),
         scoped fn(slot: u64) -> (u64, u64) {
-            (row.generations[slot].from, row.generations[slot].to)
+            (generations[slot].from, generations[slot].to)
         },
     )
 }
@@ -690,52 +828,56 @@ fn merge_start(generations: List[Generation], c: Cadence) -> Option[u64] {
 
 // Replaces a finished merge's inputs, a contiguous span of the generations, by
 // the generation they merged into, and retires them, in one commit.
-fn publish_merge(mut row: Projection, merge: Merge) -> Result[(), Error] {
+fn publish_merge(mut row: AdmittedProjection, merge: Merge) -> Result[(), Error] {
     let span = list.len(merge.inputs)
-    let total = list.len(row.generations)
     if span < 2 {
         return Error(failure_from_rep(pages.malformed(0)))
     }
-    let mut start = total
-    for k in 0 .. total {
-        if row.generations[k].id == merge.inputs[0] {
-            start = k
-            break
+    if let PublishedCoverage(mut published) = row.published {
+        let total = list.len(published.generations)
+        let mut start = total
+        for k in 0 .. total {
+            if published.generations[k].id == merge.inputs[0] {
+                start = k
+                break
+            }
         }
-    }
-    if start == total || span > total - start {
-        return Error(failure_from_rep(pages.malformed(0)))
-    }
-    let mut rows = 0u64
-    for j in 0 .. span {
-        if row.generations[start + j].id != merge.inputs[j] {
+        if start == total || span > total - start {
             return Error(failure_from_rep(pages.malformed(0)))
         }
-        rows = int.saturating_add(rows, row.generations[start + j].rows)
-    }
-    let merged = Generation(
-        id: merge.into,
-        from: row.generations[start].from,
-        to: row.generations[start + span - 1].to,
-        rows: rows,
-    )
-    let mut kept: List[Generation] = list.new()
-    for k in 0 .. total {
-        if k == start {
-            list.push(mut kept, merged)
+        let mut rows = 0u64
+        for j in 0 .. span {
+            if published.generations[start + j].id != merge.inputs[j] {
+                return Error(failure_from_rep(pages.malformed(0)))
+            }
+            rows = int.saturating_add(rows, published.generations[start + j].rows)
         }
-        if k < start || k >= start + span {
-            list.push(mut kept, row.generations[k])
+        let merged = Generation(
+            id: merge.into,
+            from: published.generations[start].from,
+            to: published.generations[start + span - 1].to,
+            rows: rows,
+        )
+        let mut kept: List[Generation] = list.new()
+        for k in 0 .. total {
+            if k == start {
+                list.push(mut kept, merged)
+            }
+            if k < start || k >= start + span {
+                list.push(mut kept, published.generations[k])
+            }
         }
+        if !published_chain_contiguous(kept) {
+            return Error(failure_from_rep(pages.malformed(0)))
+        }
+        published.generations = take kept
+    } else {
+        return Error(failure_from_rep(pages.malformed(0)))
     }
-    row.generations = take kept
     for j in 0 .. span {
         list.push(mut row.retiring, merge.inputs[j])
     }
     row.merge = None
-    if !generations_contiguous(row) {
-        return Error(failure_from_rep(pages.malformed(0)))
-    }
     Ok(())
 }
 
@@ -749,7 +891,7 @@ type PassPage {
     changes: List[Change],
     postings: u64,
     folded: u64,
-    paged: Projection
+    paged: AdmittedProjection
 }
 
 type ProjectionAction =
@@ -761,8 +903,8 @@ type ProjectionAction =
 type ProjectionWork[K, V, E: inert + send, A] {
     decl: ProjectionDecl,
     input: Table[K, V],
-    expected: Projection,
-    replacement: Projection,
+    expected: AdmittedProjection,
+    replacement: AdmittedProjection,
     action: ProjectionAction,
     fold: Fold[E, K, V, A]
 }
@@ -772,12 +914,13 @@ type ProjectionAbort[A] = ProjectionMoved | ProjectionFailed(ProjectError[A])
 fn write_projection[K, V, E: inert + send, A](
     mut tx: Tx,
     work: ProjectionWork[K, V, E, A],
-) -> Result[Projection, ProjectionAbort[A]] {
-    let observed = projection_row(tx, work.decl) ?=> |problem| ProjectionFailed(Store(take problem))
+) -> Result[AdmittedProjection, ProjectionAbort[A]] {
+    let observed = admitted_projection_row(tx, work.decl)
+        ?=> |problem| ProjectionFailed(Store(take problem))
     if observed != work.expected {
         return Error(ProjectionMoved)
     }
-    let mut replacement: Projection = clone(work.replacement)
+    let mut replacement: AdmittedProjection = clone(work.replacement)
     match work.action {
         SetProjection => (),
         ApplyPage(page) => {
@@ -806,7 +949,7 @@ fn write_projection[K, V, E: inert + send, A](
                 return Error(ProjectionFailed(Store(failure_from_rep(pages.malformed(0)))))
             }
             if taken < n {
-                let mut stopped: Projection = clone(page.paged)
+                let mut stopped: AdmittedProjection = clone(page.paged)
                 stopped
                     .pass = Some(Pass(
                     generation: page.generation,
@@ -849,7 +992,7 @@ fn write_projection[K, V, E: inert + send, A](
             }
         },
     }
-    put(mut tx, work.decl.rows, work.decl.name, replacement)
+    put(mut tx, work.decl.rows, work.decl.name, project_projection(clone(replacement)))
         ?=> |problem| ProjectionFailed(Store(take problem))
     Ok(take replacement)
 }
@@ -857,8 +1000,8 @@ fn write_projection[K, V, E: inert + send, A](
 fn project_commit[K, V, E: inert + send, A](
     mut p: Projector[K, V],
     mut db: Db,
-    expected: Projection,
-    take replacement: Projection,
+    expected: AdmittedProjection,
+    take replacement: AdmittedProjection,
     take action: ProjectionAction,
     fold: Fold[E, K, V, A],
 ) -> Result[bool, ProjectError[A]] waits {
@@ -906,11 +1049,11 @@ fn forget_projector[K, V](mut p: Projector[K, V]) -> Stepped {
 fn discard_projection_pass[K, V, E: inert + send, A](
     mut p: Projector[K, V],
     mut db: Db,
-    row: Projection,
+    row: AdmittedProjection,
     pass: Pass,
     fold: Fold[E, K, V, A],
 ) -> Result[Stepped, ProjectError[A]] waits {
-    let mut ready: Projection = clone(row)
+    let mut ready: AdmittedProjection = clone(row)
     ready.pass = None
     list.push(mut ready.retiring, pass.generation)
     ready.again = row.again || !pass.delta
@@ -921,11 +1064,11 @@ fn discard_projection_pass[K, V, E: inert + send, A](
 fn discard_merge[K, V, E: inert + send, A](
     mut p: Projector[K, V],
     mut db: Db,
-    row: Projection,
+    row: AdmittedProjection,
     merge: Merge,
     fold: Fold[E, K, V, A],
 ) -> Result[Stepped, ProjectError[A]] waits {
-    let mut ready: Projection = clone(row)
+    let mut ready: AdmittedProjection = clone(row)
     ready.merge = None
     list.push(mut ready.retiring, merge.into)
     let _ = project_commit(mut p, mut db, row, take ready, SetProjection, fold)?
@@ -935,7 +1078,7 @@ fn discard_merge[K, V, E: inert + send, A](
 fn retire_projection[K, V, E: inert + send, A](
     mut p: Projector[K, V],
     mut db: Db,
-    row: Projection,
+    row: AdmittedProjection,
     generation: u32,
     limits: Limits,
     fold: Fold[E, K, V, A],
@@ -949,7 +1092,7 @@ fn retire_projection[K, V, E: inert + send, A](
 fn rebind_projection[K, V, E: inert + send, A](
     mut p: Projector[K, V],
     mut db: Db,
-    row: Projection,
+    row: AdmittedProjection,
     source_binding: Binding,
     limits: Limits,
     fold: Fold[E, K, V, A],
@@ -963,13 +1106,14 @@ fn rebind_projection[K, V, E: inert + send, A](
     if list.len(row.retiring) > 0 {
         return retire_projection(mut p, mut db, row, row.retiring[0], limits, fold)
     }
-    let mut ready: Projection = clone(row)
+    let mut ready: AdmittedProjection = clone(row)
     ready.binding = Some(source_binding)
-    ready.image = None
-    for k in 0 .. list.len(row.generations) {
-        list.push(mut ready.retiring, row.generations[k].id)
+    if let PublishedCoverage(published) = view row.published {
+        for k in 0 .. list.len(published.generations) {
+            list.push(mut ready.retiring, published.generations[k].id)
+        }
     }
-    ready.generations = list.new()
+    ready.published = UnpublishedCoverage
     let _ = project_commit(mut p, mut db, row, take ready, SetProjection, fold)?
     Ok(forget_projector(mut p))
 }
@@ -980,7 +1124,7 @@ fn rebind_projection[K, V, E: inert + send, A](
 fn publish_projection_page[K, V, E: inert + send, A](
     mut p: Projector[K, V],
     mut db: Db,
-    row: Projection,
+    row: AdmittedProjection,
     target: Snapshot,
     generation: u32,
     take page: ChangePage,
@@ -994,7 +1138,7 @@ fn publish_projection_page[K, V, E: inert + send, A](
     let at = version(target)
     let n = list.len(page_rows)
     let rows = int.saturating_add(folded, n)
-    let mut ready: Projection = clone(row)
+    let mut ready: AdmittedProjection = clone(row)
     if opening {
         let Some(next_generation) = int.checked_add(row.next, 1u32) else {
             return Error(Store(Limit(Ids)))
@@ -1004,9 +1148,9 @@ fn publish_projection_page[K, V, E: inert + send, A](
             ready.again = false
         }
     }
-    let mut paged: Projection = clone(ready)
+    let mut paged: AdmittedProjection = clone(ready)
     paged.pass = None
-    let mut published_slot: Option[u8] = None
+    let mut published_slot: Option[PinSlot] = None
     let advanced: Stepped = if let Some(take key) = take resume {
         ready
             .pass = Some(Pass(
@@ -1027,16 +1171,27 @@ fn publish_projection_page[K, V, E: inert + send, A](
         published_slot = Some(slot)
         ready.pass = None
         if delta {
-            let Some(image) = row.image else {
+            if let PublishedCoverage(mut img) = ready.published {
+                let from = published_position(img)
+                if at < from {
+                    return Error(Store(failure_from_rep(pages.malformed(0))))
+                }
+                list.push(
+                    mut img.generations,
+                    Generation(id: generation, from: from, to: at, rows: rows),
+                )
+                img.slot = slot
+                if !published_chain_contiguous(img.generations) {
+                    return Error(Store(failure_from_rep(pages.malformed(0))))
+                }
+            } else {
                 return Error(Store(failure_from_rep(pages.malformed(0))))
             }
-            list.push(
-                mut ready.generations,
-                Generation(id: generation, from: image.position, to: at, rows: rows),
-            )
         } else {
-            for k in 0 .. list.len(row.generations) {
-                list.push(mut ready.retiring, row.generations[k].id)
+            if let PublishedCoverage(old_img) = view row.published {
+                for k in 0 .. list.len(old_img.generations) {
+                    list.push(mut ready.retiring, old_img.generations[k].id)
+                }
             }
             if let Some(merge) = row.merge {
                 list.push(mut ready.retiring, merge.into)
@@ -1044,11 +1199,7 @@ fn publish_projection_page[K, V, E: inert + send, A](
             ready.merge = None
             let mut only: List[Generation] = list.new()
             list.push(mut only, Generation(id: generation, from: 0, to: at, rows: rows))
-            ready.generations = take only
-        }
-        ready.image = Some(Image(position: at, slot: slot))
-        if !generations_contiguous(ready) {
-            return Error(Store(failure_from_rep(pages.malformed(0))))
+            ready.published = PublishedCoverage(PublishedImage(slot: slot, generations: take only))
         }
         if delta {
             Folded(rows)
@@ -1085,7 +1236,10 @@ fn publish_projection_page[K, V, E: inert + send, A](
     // the stale slot's pin for release in a cut whose Pin drains the journal.
     if let Local = p.from {
         if let Some(slot) = published_slot {
-            request_pin_release(mut db, pages.projector_pin_name(p.decl.name, 1u8 - slot))
+            request_pin_release(
+                mut db,
+                pages.projector_pin_name(p.decl.name, pin_slot_byte(other_pin_slot(slot))),
+            )
         }
     }
     p.base = Some(clone(target))
@@ -1096,7 +1250,7 @@ fn publish_projection_page[K, V, E: inert + send, A](
 fn continue_projection[K, V, E: inert + send, A](
     mut p: Projector[K, V],
     mut db: Db,
-    row: Projection,
+    row: AdmittedProjection,
     source_binding: Binding,
     pass: Pass,
     limits: Limits,
@@ -1106,7 +1260,7 @@ fn continue_projection[K, V, E: inert + send, A](
         return discard_projection_pass(mut p, mut db, row, pass, fold)
     }
     let base: Option[Snapshot] = if pass.delta {
-        let Some(image) = row.image else {
+        let PublishedCoverage(image) = view row.published else {
             return Error(Store(failure_from_rep(pages.malformed(0))))
         }
         match borrowed_projection_base(mut p, db, source_binding, image) ?=> Store {
@@ -1141,19 +1295,22 @@ fn continue_projection[K, V, E: inert + send, A](
 fn merge_projection[K, V, E: inert + send, A](
     mut p: Projector[K, V],
     mut db: Db,
-    row: Projection,
+    row: AdmittedProjection,
     start: u64,
     limits: Limits,
     fold: Fold[E, K, V, A],
 ) -> Result[Stepped, ProjectError[A]] waits {
-    let mut ready: Projection = clone(row)
+    let mut ready: AdmittedProjection = clone(row)
     if row.merge == None {
+        let PublishedCoverage(published) = view row.published else {
+            return Error(Store(failure_from_rep(pages.malformed(0))))
+        }
         let Some(next_generation) = int.checked_add(row.next, 1u32) else {
             return Error(Store(Limit(Ids)))
         }
         let mut inputs: List[u32] = list.new()
-        for k in start .. list.len(row.generations) {
-            list.push(mut inputs, row.generations[k].id)
+        for k in start .. list.len(published.generations) {
+            list.push(mut inputs, published.generations[k].id)
         }
         ready
             .merge = Some(Merge(
@@ -1182,15 +1339,17 @@ fn merge_projection[K, V, E: inert + send, A](
 fn tend_projection[K, V, E: inert + send, A](
     mut p: Projector[K, V],
     mut db: Db,
-    row: Projection,
+    row: AdmittedProjection,
     limits: Limits,
     fold: Fold[E, K, V, A],
 ) -> Result[Stepped, ProjectError[A]] waits {
     if row.merge != None {
         return merge_projection(mut p, mut db, row, 0, limits, fold)
     }
-    if let Some(start) = merge_start(row.generations, p.cadence) {
-        return merge_projection(mut p, mut db, row, start, limits, fold)
+    if let PublishedCoverage(published) = view row.published {
+        if let Some(start) = merge_start(published.generations, p.cadence) {
+            return merge_projection(mut p, mut db, row, start, limits, fold)
+        }
     }
     if list.len(row.retiring) > 0 {
         return retire_projection(mut p, mut db, row, row.retiring[0], limits, fold)
@@ -1212,7 +1371,7 @@ fn step_projector[K, V, E: inert + send, A](
     if limits.postings == 0 {
         return Error(Store(Missing("postings")))
     }
-    let row = read_projection(db, p.decl) ?=> Store
+    let row = read_admitted_projection(db, p.decl) ?=> Store
     let first_step = option.is_none(p.observed)
     let moved = match p.observed {
         Some(previous) => previous != row,
@@ -1230,13 +1389,14 @@ fn step_projector[K, V, E: inert + send, A](
     // inactive slot by a crash before the release cut published.
     if first_step {
         if let Local = p.from {
-            if let Some(image) = row.image {
-                if image.slot <= 1 {
-                    request_pin_release(
-                        mut db,
-                        pages.projector_pin_name(p.decl.name, 1u8 - image.slot),
-                    )
-                }
+            if let PublishedCoverage(image) = view row.published {
+                request_pin_release(
+                    mut db,
+                    pages.projector_pin_name(
+                        p.decl.name,
+                        pin_slot_byte(other_pin_slot(image.slot)),
+                    ),
+                )
             }
         }
     }
@@ -1244,7 +1404,7 @@ fn step_projector[K, V, E: inert + send, A](
         return continue_projection(mut p, mut db, row, source_binding, pass, limits, fold)
     }
     let target = project_target(mut p, db) ?=> Store
-    if let Some(image) = row.image {
+    if let PublishedCoverage(image) = view row.published {
         if !row.again {
             if let Some(
                 take base,
@@ -1262,7 +1422,7 @@ fn step_projector[K, V, E: inert + send, A](
                         // At the most generations the tail waits for a merge
                         // to publish, so writes between quanta cannot add a
                         // generation per quantum.
-                        if !due || list.len(row.generations) >= p.cadence.generations {
+                        if !due || list.len(image.generations) >= p.cadence.generations {
                             return tend_projection(mut p, mut db, row, limits, fold)
                         }
                         if row.next == 4294967295u32 {
@@ -1320,7 +1480,7 @@ pub fn rebuild(mut db: Db, name: String) -> Result[Ticket, Error] waits {
     let _ = map.remove(mut db.tend.refused, name)
     let _ = map.remove(mut db.tend.quiet, name)
     let decl: ProjectionDecl = clone(db.projectors[k].state.decl)
-    let row = read_projection(db, decl)?
+    let row = read_admitted_projection(db, decl)?
     if row.again {
         return Ok(Ticket(
             store: db.store,
@@ -1328,7 +1488,7 @@ pub fn rebuild(mut db: Db, name: String) -> Result[Ticket, Error] waits {
             mark: Journal(db.frame_seq, 0, pages.holder_heads(db.holders)[0].head),
         ))
     }
-    let request_env: (ProjectionDecl, Projection) = (take decl, row)
+    let request_env: (ProjectionDecl, AdmittedProjection) = (take decl, row)
     // The store's own body: it reads and writes only the projection's row,
     // so it runs unbounded on every store.
     journal_poll(mut db)?
@@ -1339,13 +1499,13 @@ pub fn rebuild(mut db: Db, name: String) -> Result[Ticket, Error] waits {
         0,
         None,
         keep,
-        scoped fn(mut tx: Tx) -> Result[Projection, Error] {
-            let mut updated = projection_row(tx, request_env.0)?
+        scoped fn(mut tx: Tx) -> Result[AdmittedProjection, Error] {
+            let mut updated = admitted_projection_row(tx, request_env.0)?
             if updated != request_env.1 {
                 return Error(Foreign)
             }
             updated.again = true
-            put(mut tx, request_env.0.rows, request_env.0.name, updated)?
+            put(mut tx, request_env.0.rows, request_env.0.name, project_projection(clone(updated)))?
             Ok(take updated)
         },
     )?

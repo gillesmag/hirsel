@@ -1912,9 +1912,9 @@ fn projector_debt(db: Db) -> (u64, u64, u64) {
             tail += 1
             continue
         }
-        let at = match row.image {
-            Some(image) => image.position,
-            None => 0,
+        let at = match view row.published {
+            PublishedCoverage(image) => published_position(image),
+            UnpublishedCoverage => 0,
         }
         tail += order.max(1, int.saturating_sub(head, at))
         if let Some(_) = row.merge {

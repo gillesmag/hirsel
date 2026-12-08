@@ -1,0 +1,330 @@
+fn assert_projector_malformed[T](outcome: Result[T, Error], label: String) -> Result[(), Error] {
+    match outcome {
+        Error(Corrupt(fault)) => match fault.why {
+            Malformed => Ok(()),
+            _ => Error(Missing(clone(label))),
+        },
+        _ => Error(Missing(clone(label))),
+    }
+}
+
+fn write_raw_projection_row(
+    mut db: Db,
+    decl: ProjectionDecl,
+    take row: Projection,
+) -> Result[(), Error] waits {
+    let keep: Option[fn(Error) -> bool] = None
+    let env: (ProjectionDecl, Projection) = (clone(decl), take row)
+    let outcome = store_body_on(
+        mut db,
+        0,
+        None,
+        keep,
+        scoped fn(mut tx: Tx) -> Result[(), Error] {
+            put(mut tx, env.0.rows, env.0.name, clone(env.1))
+        },
+    )?
+    let Committed(_) = take outcome else {
+        return Error(MigrationFault)
+    }
+    Ok(())
+}
+
+fn read_projection_via_tx(db: Db, decl: ProjectionDecl) -> Result[Projection, Error] waits {
+    let looked = look(
+        reader(db)?,
+        snapshot(db),
+        None,
+        copy_env(decl),
+        fn(tx: Tx, d: ProjectionDecl) -> Result[Projection, Error] {
+            projection_row(tx, d)
+        },
+    )?
+    let Seen(Seen(value: take res, ..)) = take looked else {
+        return Error(MigrationFault)
+    }
+    take res
+}
+
+fn read_tail_via_tx(
+    db: Db,
+    decl: ProjectionDecl,
+    source: Table[u64, u64],
+) -> Result[Option[Tail[u64, u64]], Error] waits {
+    let limits = Limits(rows: 64, byte_limit: 65536, postings: 65536)
+    let looked = look(
+        reader(db)?,
+        snapshot(db),
+        None,
+        (copy_env(decl), copy_env(source), limits),
+        fn(
+            tx: Tx,
+            env: (ProjectionDecl, Table[u64, u64], Limits),
+        ) -> Result[Option[Tail[u64, u64]], Error] {
+            read_tail(tx, env.0, env.1, None, env.2)
+        },
+    )?
+    let Seen(Seen(value: take res, ..)) = take looked else {
+        return Error(MigrationFault)
+    }
+    take res
+}
+
+fn projector_pin_version(db: Db, name: String, slot: u8) -> Option[u64] {
+    let pin_name = pages.projector_pin_name(name, slot)
+    let k = pin_index(db, ProjectorPin, pin_name)
+    if k == list.len(pages.holder_pins(db.holders)) {
+        return None
+    }
+    Some(pages.holder_pins(db.holders)[k].version)
+}
+
+@test
+fn projector_published_coverage_is_chain_end(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    // 1. Checked admission at both Store read paths (projection_row & read_projection),
+    //    read_tail, and fail-closed public live(row, b) on incoherent rows vs legal 6/6
+    //    with a zero-length interval.
+    let quick = Cadence(tail: 1, ratio: 1, generations: 16)
+    {
+        let mut db = test_db(c, 1073741824)
+        let fixture = projector_fixture(mut db, Migrate, Own, quick)?
+        let source_binding = binding(fixture.source_table, main_branch(db))
+        let bad_rows: List[
+            (String, Projection),
+        ] = [
+            (
+                string.from("none image with nonempty generations"),
+                Projection(
+                    binding: Some(source_binding),
+                    image: None,
+                    generations: [Generation(id: 1, from: 0, to: 6, rows: 1)],
+                    pass: None,
+                    merge: None,
+                    retiring: list.new(),
+                    next: 2,
+                    again: false,
+                ),
+            ),
+            (
+                string.from("some image with empty generations"),
+                Projection(
+                    binding: Some(source_binding),
+                    image: Some(Image(position: 7, slot: 0)),
+                    generations: list.new(),
+                    pass: None,
+                    merge: None,
+                    retiring: list.new(),
+                    next: 2,
+                    again: false,
+                ),
+            ),
+            (
+                string.from("image position 7 vs chain end 6"),
+                Projection(
+                    binding: Some(source_binding),
+                    image: Some(Image(position: 7, slot: 0)),
+                    generations: [Generation(id: 1, from: 0, to: 6, rows: 1)],
+                    pass: None,
+                    merge: None,
+                    retiring: list.new(),
+                    next: 2,
+                    again: false,
+                ),
+            ),
+            (
+                string.from("discontinuous chain"),
+                Projection(
+                    binding: Some(source_binding),
+                    image: Some(Image(position: 6, slot: 0)),
+                    generations: [
+                        Generation(id: 1, from: 0, to: 3, rows: 1),
+                        Generation(id: 2, from: 4, to: 6, rows: 1),
+                    ],
+                    pass: None,
+                    merge: None,
+                    retiring: list.new(),
+                    next: 3,
+                    again: false,
+                ),
+            ),
+            (
+                string.from("out-of-range pin slot"),
+                Projection(
+                    binding: Some(source_binding),
+                    image: Some(Image(position: 6, slot: 2)),
+                    generations: [Generation(id: 1, from: 0, to: 6, rows: 1)],
+                    pass: None,
+                    merge: None,
+                    retiring: list.new(),
+                    next: 2,
+                    again: false,
+                ),
+            ),
+        ]
+        for (label, bad_row) in bad_rows {
+            // Public live(row, b) fails closed without advertising false coverage.
+            if let Some(_) = live(bad_row, source_binding) {
+                return Error(Missing(clone(label)))
+            }
+            write_raw_projection_row(mut db, fixture.decl, clone(bad_row))?
+            assert_projector_malformed(read_projection(db, fixture.decl), label)?
+            assert_projector_malformed(read_projection_via_tx(db, fixture.decl), label)?
+            assert_projector_malformed(
+                read_tail_via_tx(db, fixture.decl, fixture.source_table),
+                label,
+            )?
+        }
+        // Legal 6/6 chain including a zero-length interval [6, 6] must pass everywhere.
+        let valid_zero_interval = Projection(
+            binding: Some(source_binding),
+            image: Some(Image(position: 6, slot: 1)),
+            generations: [
+                Generation(id: 1, from: 0, to: 6, rows: 1),
+                Generation(id: 2, from: 6, to: 6, rows: 0),
+            ],
+            pass: None,
+            merge: None,
+            retiring: list.new(),
+            next: 3,
+            again: false,
+        )
+        let Some(shown_valid) = live(valid_zero_interval, source_binding) else {
+            return Error(Missing("valid 6/6 with zero-length interval"))
+        }
+        assert(shown_valid.position == 6 && list.len(shown_valid.generations) == 2)
+        write_raw_projection_row(mut db, fixture.decl, clone(valid_zero_interval))?
+        let got_upkeep = read_projection(db, fixture.decl)?
+        let got_tx = read_projection_via_tx(db, fixture.decl)?
+        assert(got_upkeep == valid_zero_interval && got_tx == valid_zero_interval)
+    }
+
+    // 2. Directory whole publish -> delta publish -> merge -> reopen -> live+tail vs direct read.
+    let directory = disk_test_directory(d)
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let wide = Limits(rows: 64, byte_limit: 65536, postings: 65536)
+    let mut v1 = 0u64
+    let mut v2 = 0u64
+    {
+        let mut db = open_funded(tasks, directory, c, r, clone(options))?
+        let fixture = projector_fixture(mut db, Migrate, Own, quick)?
+        let source_binding = binding(fixture.source_table, main_branch(db))
+        // Before first publish: unpublished, live == None.
+        assert(option.is_none(live(read_projection(db, fixture.decl)?, source_binding)))
+        assert(option.is_none(live(read_projection_via_tx(db, fixture.decl)?, source_binding)))
+
+        // Whole publish at v1 (rebind advances the shared store head before the whole pass targets it).
+        bounded_put(mut db, fixture.source_table, 0u64, 100u64)?
+        bounded_put(mut db, fixture.source_table, 1u64, 200u64)?
+        let seeded_v1 = version(snapshot(db))
+        let mut saw_whole = false
+        for _ in 0u64 .. 32 {
+            let stepped = project_step_law(mut db, wide)?
+            if let Published(at) = stepped {
+                if !saw_whole {
+                    let cur = read_projection(db, fixture.decl)?
+                    if let Some(_) = cur.image {
+                        v1 = at
+                        saw_whole = true
+                    }
+                }
+            }
+            if let Idle = stepped {
+                break
+            }
+        }
+        assert(saw_whole && v1 >= seeded_v1)
+        let after_whole = read_projection(db, fixture.decl)?
+        let Some(whole_img) = after_whole.image else {
+            return Error(Missing("whole image"))
+        }
+        let Some(whole_live) = live(after_whole, source_binding) else {
+            return Error(Missing("whole live"))
+        }
+        assert(whole_img.position == v1 && whole_live.position == v1)
+        assert(list.len(whole_live.generations) == 1)
+        assert(whole_live.generations[0].from == 0 && whole_live.generations[0].to == v1)
+        assert(projector_pin_version(db, string.from("fixture"), whole_img.slot) == Some(v1))
+
+        // Delta publish at v2, then merge down to idle.
+        bounded_put(mut db, fixture.source_table, 1u64, 201u64)?
+        bounded_put(mut db, fixture.source_table, 2u64, 300u64)?
+        v2 = version(snapshot(db))
+        assert(v2 > v1)
+        let mut saw_delta = false
+        let mut saw_merge = false
+        for _ in 0u64 .. 32 {
+            let stepped = project_step_law(mut db, wide)?
+            if let Folded(_) = stepped {
+                saw_delta = true
+                let mid = read_projection(db, fixture.decl)?
+                let Some(mid_live) = live(mid, source_binding) else {
+                    return Error(Missing("delta live"))
+                }
+                assert(mid_live.position == v2)
+                assert(mid_live.generations[list.len(mid_live.generations) - 1].to == v2)
+            }
+            if let Merged(_) = stepped {
+                saw_merge = true
+            }
+            if let Idle = stepped {
+                break
+            }
+        }
+        assert(saw_delta && saw_merge)
+        let settled = read_projection(db, fixture.decl)?
+        let Some(settled_img) = settled.image else {
+            return Error(Missing("settled image"))
+        }
+        assert(settled_img.position == v2)
+        assert(settled.generations[list.len(settled.generations) - 1].to == v2)
+        assert(projector_pin_version(db, string.from("fixture"), settled_img.slot) == Some(v2))
+        let _ = close(take db)?
+    }
+
+    // Reopen Directory store cleanly without schema/byte migration.
+    let mut reopened = open_funded(tasks, directory, c, r, options)?
+    let loaded = projector_fixture(mut reopened, Open, Own, quick)?
+    let reopened_binding = binding(loaded.source_table, main_branch(reopened))
+    let reopened_row = read_projection(reopened, loaded.decl)?
+    let reopened_tx_row = read_projection_via_tx(reopened, loaded.decl)?
+    assert(reopened_row == reopened_tx_row)
+    let Some(reopened_img) = reopened_row.image else {
+        return Error(Missing("reopened image"))
+    }
+    let Some(reopened_live) = live(reopened_row, reopened_binding) else {
+        return Error(Missing("reopened live"))
+    }
+    assert(reopened_img.position == v2 && reopened_live.position == v2)
+    assert(reopened_live.generations[list.len(reopened_live.generations) - 1].to == v2)
+    assert(projector_pin_version(reopened, string.from("fixture"), reopened_img.slot) == Some(v2))
+
+    // One further source edit without folding: tail returns exact changed keys,
+    // and live generations + tail match direct source reads across 0..4.
+    bounded_put(mut reopened, loaded.source_table, 2u64, 301u64)?
+    bounded_put(mut reopened, loaded.source_table, 3u64, 400u64)?
+    let Some(tail) = read_tail_via_tx(reopened, loaded.decl, loaded.source_table)? else {
+        return Error(Missing("tail after reopen"))
+    }
+    assert(tail.next == None && list.len(tail.rows) == 2)
+    assert(tail.rows[0] == (2u64, Some(301u64)) && tail.rows[1] == (3u64, Some(400u64)))
+    let mut tail_map: Map[u64, Option[u64]] = map.new()
+    for (k, val) in tail.rows {
+        map.insert(mut tail_map, k, val)
+    }
+    let rd = reader(reopened)?
+    let snap = snapshot(reopened)
+    for key in 0u64 .. 4 {
+        let combined = match option.copied(map.get(tail_map, key)) {
+            Some(changed) => changed,
+            None => projected_row(reopened, loaded.image_table, reopened_live.generations, key)?,
+        }
+        assert(combined == get(rd, snap, loaded.source_table, key)?)
+    }
+    let _ = close(take reopened)?
+    Ok(())
+}

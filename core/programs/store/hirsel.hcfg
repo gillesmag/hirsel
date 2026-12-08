@@ -457,6 +457,7 @@ pkg_v1.Package(
             ("store_seq_laws.hirsel", "store"),
             ("store_fingerprint_laws.hirsel", "store"),
             ("store_projector_laws.hirsel", "store"),
+            ("store_projector_coverage_laws.hirsel", "store"),
             ("store_projector_pin_laws.hirsel", "store"),
             ("projector_release_object_crash_laws.hirsel", "store"),
             ("store_changes_page_law.hirsel", "store"),
@@ -1209,6 +1210,10 @@ pkg_v1.Package(
                 ),
             ),
             ("store@1/store/test_local_projector_laws", TestRun(root_limit: Some(536870912))),
+            (
+                "store@1/store/projector_published_coverage_is_chain_end",
+                TestRun(root_limit: Some(536870912)),
+            ),
             (
                 "store@1/store/test_projector_stale_pin_release_keeps_snapshot",
                 TestRun(root_limit: Some(268435456)),

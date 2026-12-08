@@ -37,7 +37,7 @@ pub fn read_tail[K, V](
             return Error(Stale(source.id))
         }
     }
-    let row = projection_row(tx, decl)?
+    let row = admitted_projection_row(tx, decl)?
     let wanted_binding = Binding(
         store: tx.info.id.store,
         branch: tx.info.id.branch,
@@ -46,7 +46,7 @@ pub fn read_tail[K, V](
     if row.binding != Some(wanted_binding) {
         return Ok(None)
     }
-    let Some(image) = row.image else {
+    let PublishedCoverage(image) = view row.published else {
         return Ok(None)
     }
     let Some(bases) = txn.tx_bases(tx.inner) else {
@@ -54,7 +54,13 @@ pub fn read_tail[K, V](
     }
     let Some(
         slot,
-    ) = pages.tail_base(bases, decl.name, image.slot, image.position, wanted_binding.branch) else {
+    ) = pages.tail_base(
+        bases,
+        decl.name,
+        pin_slot_byte(image.slot),
+        published_position(image),
+        wanted_binding.branch,
+    ) else {
         return Ok(None)
     }
     let base = view bases[slot]
