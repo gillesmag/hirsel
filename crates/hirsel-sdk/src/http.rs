@@ -15,6 +15,7 @@ wire_enum! {
         0 => Path = "path",
         1 => Query = "query",
         2 => Body = "body",
+        3 => Form = "form",
     }
 }
 

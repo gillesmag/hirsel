@@ -6,6 +6,7 @@ type HttpOperation: shareable + send {
     query: Option[u64],
     kind: Kind,
     alias: bool,
+    media: HttpBodyMedia,
     retention_ms: Option[u64],
     claim_headers: List[String],
 }
@@ -277,6 +278,7 @@ fn compile_http_operation(
         query: query_index,
         kind: entry.described.kind,
         alias: alias,
+        media: http_body_media(saved.binding)?,
         retention_ms: None,
         claim_headers: list.new(),
     ))
@@ -318,6 +320,7 @@ fn compile_keyed_operation(
         deadline_ms: record.deadline_ms,
         steps: record.s_e,
     )
+    let media = http_body_media(binding)?
     Ok(HttpOperation(
         reply_max: policy.reply_max + DONE_POSITION_BYTES,
         binding: take binding,
@@ -326,6 +329,7 @@ fn compile_keyed_operation(
         query: None,
         kind: Transact,
         alias: alias,
+        media: media,
         retention_ms: Some(policy.retention_ms),
         claim_headers: clone(record.headers),
     ))
@@ -844,7 +848,7 @@ fn http_generated_handler[G: send, H: shareable + inert + send, A: send](
     if binding.mode == Subscribe && !http_accepts_events(req) {
         return Ok(Reply(http_reply(406u16, "", false, None, false)?))
     }
-    let payload = match http_assemble(req, mut resp, operation.input, binding, operation.alias) {
+    let payload = match http_assemble(req, mut resp, operation) {
         Ok(take arg) => take arg,
         Error(take problem) => return Ok(Reply(http_assembly_error(take problem, retry_s)?)),
     }
@@ -1199,27 +1203,13 @@ fn http_keyed_handler[G: send, H: shareable + inert + send, A: send](
             return Ok(Reply(http_reply(400u16, "", false, None, false)?))
         }
     }
-    let (
-        take arguments,
-        has_body,
-    ) = http_argument_sources(operation.input, binding, operation.alias)
-    if has_body && !http_json_content_type(req) {
+    if !http_request_media(req, operation.media) {
         return Ok(Reply(http_assembly_error(MediaType, retry_s)?))
     }
-    if !has_body && list.len(body) != 0 {
+    if operation.media == EmptyBody && list.len(body) != 0 {
         return Ok(Reply(http_assembly_error(BadArgument(1u32), retry_s)?))
     }
-    let Ok(take text) = string.from_utf8(take body) else {
-        return Ok(Reply(http_assembly_error(BadArgument(2u32), retry_s)?))
-    }
-    let raw = match http_assemble_fields(
-        req,
-        operation.input,
-        binding,
-        take arguments,
-        text,
-        has_body,
-    ) {
+    let raw = match http_assemble_fields(req, operation, body) {
         Ok(take value) => take value,
         Error(take problem) => return Ok(Reply(http_assembly_error(take problem, retry_s)?)),
     }

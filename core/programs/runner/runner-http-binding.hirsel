@@ -2,7 +2,25 @@ pub type Method: codec + key + send = Get | Post | Put | Patch | Delete
 
 pub type Mode: codec + key + send = Read | Subscribe | Stream | Keyed
 
-pub type Source: codec + key + send = Path | Query | Body
+pub type Source: codec + key + send = Path | Query | Body | Form
+
+type HttpBodyMedia: key + shareable + send = EmptyBody | JsonBody | FormBody
+
+fn http_body_media(binding: HttpBinding) -> Result[HttpBodyMedia, BindCheck] noalloc {
+    let mut media = EmptyBody
+    for field in binding.fields {
+        let next: HttpBodyMedia = match field.source {
+            Path | Query => continue,
+            Body => JsonBody,
+            Form => FormBody,
+        }
+        if binding.method == Get || (media != EmptyBody && media != next) {
+            return Error(Fields)
+        }
+        media = next
+    }
+    Ok(media)
+}
 
 pub type FieldSource: codec + shareable + send {
     field: String,
@@ -332,6 +350,7 @@ fn check_bounded_schema(schema: Bytes) -> Result[(), BindCheck] {
 }
 
 fn check_argument_fields(plan: std.json.JsonPlan, binding: HttpBinding) -> Result[(), BindCheck] {
+    let _ = http_body_media(binding)?
     let (take names, is_tail) = std.router.captures(binding.path) ?=> |_| Path
     if is_tail {
         return Error(Path)
@@ -359,12 +378,10 @@ fn check_argument_fields(plan: std.json.JsonPlan, binding: HttpBinding) -> Resul
                         }
                         captures += 1u64
                     },
-                    Query => if !query_shape(plan, member.shape) {
+                    Query | Form => if !query_shape(plan, member.shape) {
                         return Error(Fields)
                     },
-                    Body => if binding.method == Get {
-                        return Error(Fields)
-                    },
+                    Body => (),
                 }
             }
             if captures != list.len(names) {

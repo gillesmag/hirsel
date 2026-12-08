@@ -186,7 +186,7 @@ export function queueWaiter(clock: Clock, args: Omit<QueuedCall, 'resolve' | 're
 
 function httpKey(want: Want, request: HttpRequest): string {
   return JSON.stringify([want.args_fp.toString(), want.result_fp.toString(), Array.from(want.identity),
-    want.recovery.tag === 'Some' ? want.recovery.value.tag : null, request.path, request.body]);
+    want.recovery.tag === 'Some' ? want.recovery.value.tag : null, request.path, request.body, request.contentType]);
 }
 
 export class HttpWaiters {

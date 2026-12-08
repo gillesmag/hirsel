@@ -117,10 +117,44 @@ function faultAfterCommit(mode) {
   };
 }
 
-export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
+export async function realRecoveryLaws(runtime, compiler, executable, sdk, only) {
   const {Frame} = await import(pathToFileURL(join(runtime.dir, 'protocol/frame.js')));
   const {bind, want, kind, identity} = await import(pathToFileURL(join(sdk, 'entries.js')));
   const tests = {
+    async form_pending_reopen(h) {
+      const {bindHttp} = await import(pathToFileURL(join(sdk, 'http.js')));
+      const fault = faultAfterCommit('lost');
+      const recorded = [];
+      const replayed = Promise.withResolvers();
+      const fetchForm = async (url, init) => {
+        assert.equal(url.pathname, '/.hirsel/op/formbump');
+        assert.equal(init.method, 'POST');
+        assert.equal(init.headers.get('Content-Type'), 'application/x-www-form-urlencoded');
+        assert.equal(init.body, 'value=21');
+        recorded.push(init.headers.get('Idempotency-Key'));
+        const reply = await fault.fetch(url, init);
+        replayed.resolve(reply.headers.get('Idempotent-Replayed'));
+        return reply;
+      };
+      const a = await h.client('http-form', {fetch: fetchForm});
+      const answer = bindHttp(a.client, {url: h.http()}).formbump({value: 21});
+      const key = await within(committedKey(fault), 'form commit');
+      const state = await a.storage.read();
+      assert.deepEqual(state.streams[state.directory[0]].pending.http, {
+        path: '/.hirsel/op/formbump', body: 'value=21', contentType: 'application/x-www-form-urlencoded',
+      });
+      await a.client.close();
+      fault.release();
+      assert.deepEqual(await answer, unknown);
+      const settled = Promise.withResolvers();
+      await h.client('http-form', {fetch: fetchForm, ready: false,
+        onPublication(unit) { if (unit.fates?.length) settled.resolve(unit.fates[0].outcome.tag); },
+      });
+      assert.equal(await within(replayed.promise, 'form replay'), 'true');
+      assert.equal(await within(settled.promise, 'form publication'), 'Returned');
+      assert.deepEqual(recorded, [key, key]);
+      await h.checkEffects([1, 0, 0]);
+    },
     // Only a stored (transact) call consumes its position: the compute and granted calls
     // after the first bump go at p1 and leave it for the second bump (STORE-SPEC §1.8 P1).
     async positions_move_only_on_stored_calls(h) {
@@ -405,7 +439,9 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
     },
   };
 
+  if (only !== undefined) assert(Object.hasOwn(tests, only), `unknown recovery law ${only}`);
   for (const [name, test] of Object.entries(tests)) {
+    if (only !== undefined && name !== only) continue;
     const directory = join(name, 'disk');
     await mkdir(directory, {recursive: true});
     const quota = !['fresh_installations_share_caller', 'concurrent_same_caller_bridge',
@@ -420,6 +456,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
     };
     const h = {
       ws: () => place.ws,
+      http: () => place.http,
       start: async () => { place = await startPlace(executable, quota ? 'quota-one' : 'serve', directory); },
       stop,
       client: async (label, options = {}) => {

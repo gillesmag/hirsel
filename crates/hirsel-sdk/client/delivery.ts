@@ -9,13 +9,17 @@ export interface HttpOptions { url: string; fetch?: typeof fetch }
 export const authorization = (credential: Uint8Array | undefined) =>
   credential && Array.from(credential, b => String.fromCharCode(b)).join('');
 
+export function setHttpContentType(headers: Headers, request: HttpRequest): void {
+  if (request.body !== undefined) headers.set('Content-Type', request.contentType ?? 'application/json');
+}
+
 // One delivery of a pending HTTP operation under its idempotency key.
 export async function sendHttp(options: HttpOptions, credential: Uint8Array | undefined, request: HttpRequest,
   id: StreamId, p: bigint, caller: Caller, signal: AbortSignal): Promise<HttpAttempt> {
   const headers = new Headers();
   const auth = authorization(credential);
   if (auth !== undefined) headers.set('Authorization', auth);
-  if (request.body !== undefined) headers.set('Content-Type', 'application/json');
+  setHttpContentType(headers, request);
   const key = `"${streamHex(id)}.${p}"`;
   headers.set('Idempotency-Key', key);
   headers.set('Hirsel-Expected-Caller', btoa(String.fromCharCode(caller.issuer, caller.subject.length, ...caller.subject)));

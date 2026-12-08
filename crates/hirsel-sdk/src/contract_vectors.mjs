@@ -39,7 +39,7 @@ assert.equal(JSON.parse(readFileSync('protocol/package.json')).clientContractDig
 
 // Generated bindings decode the branch marker independently of HTTP status
 // and of the durable client's delivery verdict.
-const {bindHttp, bindDirectHttp} = await import('../place-http/http.js');
+const {bindHttp, bindDirectHttp, httpBindings} = await import('../place-http/http.js');
 const {sendHttp, httpVerdict} = await import('../client/delivery.js');
 const endpoint = 'https://example.test';
 let response;
@@ -83,3 +83,39 @@ response = () => new Response('null', {status: 503, headers: {'Hirsel-Result': '
 const uncommitted = await sendHttp(options, undefined, {path: '/stream503'}, id, 0n, caller, new AbortController().signal);
 assert.equal(uncommitted.applicationError, true);
 assert.deepEqual(httpVerdict(uncommitted, undefined), {tag: 'Retry', proven: false});
+
+// A reopened pending record sends its saved media with the exact body text.
+const {CorruptState, decodeState, encodeState, fresh, streamHex} = await import('../client/persistence.js');
+const formMedia = 'application/x-www-form-urlencoded';
+const formArgs = {count: 9007199254740993n, names: ['a+b', ' ', '', '&=%é'], note: {tag: 'None'}};
+const encodedForm = 'count=9007199254740993&names=a%2Bb&names=+&names=&names=%26%3D%25%C3%A9';
+assert.deepEqual(httpBindings.form.request(formArgs), {path: '/form', body: encodedForm, contentType: formMedia});
+const directForm = bindDirectHttp({url: endpoint, fetch: async (url, init) => {
+  assert.equal(url.pathname, '/form');
+  assert.equal(init.method, 'POST');
+  assert.equal(init.headers.get('Content-Type'), formMedia);
+  assert.equal(init.body, encodedForm);
+  return new Response('"9"', {status: 200});
+}});
+assert.equal((await directForm.form(formArgs)).value, 9n);
+
+const pendingRequest = {path: '/.hirsel/op/form', body: 'name=a%2Bb&name=', contentType: formMedia};
+const installation = fresh(1n);
+const lane = streamHex(id);
+installation.directory.push(lane);
+installation.streams[lane] = {
+  id, caller, next: 0n, retired: false, minter: 1n, sent: true,
+  pending: {p: 0n, intent: 1n, order: 0n, want: want[0], args: new Uint8Array(), slot: 0,
+    http: pendingRequest, inflight: true, untouched: false, remintsLeft: 1},
+};
+const reopenedRequest = decodeState(encodeState(installation)).streams[lane].pending.http;
+await sendHttp({url: endpoint, fetch: async (_url, init) => {
+  assert.equal(init.headers.get('Content-Type'), formMedia);
+  assert.equal(init.body, 'name=a%2Bb&name=');
+  return new Response(null, {status: 200});
+}}, undefined, reopenedRequest, id, 0n, caller, new AbortController().signal);
+pendingRequest.contentType = 'text/plain';
+assert.throws(() => decodeState(encodeState(installation)), CorruptState);
+pendingRequest.contentType = formMedia;
+delete pendingRequest.body;
+assert.throws(() => decodeState(encodeState(installation)), CorruptState);

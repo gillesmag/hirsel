@@ -352,7 +352,7 @@ export function queueWaiter(clock, args, signal, deadlineMs, drop) {
  */
 function httpKey(want, request) {
     return JSON.stringify([want.args_fp.toString(), want.result_fp.toString(), Array.from(want.identity),
-        want.recovery.tag === 'Some' ? want.recovery.value.tag : null, request.path, request.body]);
+        want.recovery.tag === 'Some' ? want.recovery.value.tag : null, request.path, request.body, request.contentType]);
 }
 export class HttpWaiters {
     pending = (/**

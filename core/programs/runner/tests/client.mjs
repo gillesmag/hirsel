@@ -235,10 +235,10 @@ export async function loadRuntime(mutant) {
   }
 }
 
-export async function recoveryLaws(compiler, executable, sdk) {
+export async function recoveryLaws(compiler, executable, sdk, only) {
   const runtime = await loadRuntime();
   try {
-    await realRecoveryLaws(runtime, compiler, executable, sdk);
+    await realRecoveryLaws(runtime, compiler, executable, sdk, only);
   } finally {
     await runtime.dispose();
   }

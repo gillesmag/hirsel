@@ -1144,9 +1144,11 @@ describe (exit 2) and prevents startup.
    for retirement, with K-1's open checks.
 3. A durable endpoint binds one entry. Every op satisfies B-12 and is unique, including
    across active and retired registrations.
-4. Every argument field has exactly one Path, Query or Body source. No two fields share a
-   capture, parameter or member. Path fields and captures correspond exactly. Path and Query
-   require B-4 forms. GET permits no Body fields.
+4. Every argument field has exactly one Path, Query, Body or Form source. No two fields
+   share a capture, parameter or member. Path fields and captures correspond exactly.
+   Path, Query and Form require B-4 scalar forms. Query and Form also accept the options
+   and lists specified in B-4. GET forbids Body and Form. A route that mixes Body and
+   Form fails with `InvalidBinding(BindError(op, Fields))`.
 5. Argument and result schemas must have B-4 forms and pass B-5's analysis. On failure
    identify the opcode or cycle.
 6. Query Read, Query Subscribe and Event Subscribe require success status 200.
@@ -1157,7 +1159,9 @@ describe (exit 2) and prevents startup.
    on both statuses. A mismatch names both ops.
 7. Build all routes together under HTTP-11's conflict rule.
 
-Describe appends a u32 little-endian binding count after its tables. Each binding is encoded
+Describe version 12 adds Form with source tag 3. The u32 little-endian source tags for
+Path, Query and Body remain 0, 1 and 2. Describe appends a u32 little-endian binding
+count after its tables. Each binding is encoded
 in declaration order, then a u32 little-endian default count. Each default consists of its
 canonical argument definition number (u64 LE), UTF-8 field name and pre-encoded codec value
 (both u32 LE length-prefixed). Defaults occupy `4 + Σ(16 + name_bytes + value_bytes)`.
@@ -1196,9 +1200,11 @@ via a validator. A gone alias can check only the encoded keys.
 | 19 | via | the form of the type it is written as | that type's form |
 | 20 | Never | no JSON value is accepted | refused |
 
-A query is application/x-www-form-urlencoded (WHATWG URL §5): pairs split on `&` and at the
-first `=`, `+` decodes to a space, then percent escapes decode. Path segments are RFC 3986:
-`+` is literal.
+A query and a form body both use application/x-www-form-urlencoded (WHATWG URL §5).
+Split pairs on `&`, skip empty pieces and split each remaining pair at the first `=`.
+A bare name has an empty value. Decode `+` as a space and `%2B` as a literal plus.
+Names and values require well-formed percent escapes and UTF-8. Path segments follow
+RFC 3986, where `+` is literal.
 
 Nullability follows nominal and `via` definitions down to unit or Option. Refuse `Option[T]`
 at bind when T itself admits `null`.
@@ -1212,13 +1218,18 @@ above. `"NaN"` means the codec's canonical quiet NaN.
 Map insertion order is part of the value and its digest. The TypeScript client uses pair
 arrays or insertion-ordered ES Maps.
 
-Unknown names and repeated non-list parameters give 400. A list repeats its scalar parameter
-in order and defaults to empty. `name=` gives one empty string for String
-and 400 for other list element types. For an optional scalar, absence is None and presence
-is Some with that scalar's form.
+Unknown names, names declared for another source and repeated non-list parameters give
+400. Query and Form accept bool, char, fixed-width integers and String, including through
+`via`. They accept optional scalars and lists of scalars other than Bytes. Repeats occur in
+arrival order and an absent list is empty. `name=` gives an empty string for String and
+400 for other scalars. An omitted scalar uses its declared default, then None for an
+optional scalar, or gives 400 if required.
 
-Body fields require `application/json` with optional `charset=utf-8` (415 otherwise). With
-no Body field require an empty body (400 otherwise). Assemble the record within `arg_max`.
+Body fields select `application/json`. Form fields select
+`application/x-www-form-urlencoded`. A declared body requires exactly one matching
+Content-Type, optionally with `charset=utf-8`. Missing or unsupported media gives 415.
+A route without a body source requires an empty body (400 otherwise). Read under the
+body byte limit and deadline, then assemble the record within `arg_max` and `steps`.
 Validation in B-2 uses the entry's real decoder. Assembly or validation refusal gives 400
 with `Bad.kind`.
 
@@ -1470,14 +1481,19 @@ mapping and B-5's reply encoding.
 The TypeScript client exports one function per binding. Stream calls use the alias and share
 the WebSocket SDK's [durable installation store](sdk.md#shared-client-runtime). Across
 transports one installation never reuses a position for a different request. After a crash a
-pending call retains its bytes and identity. Stream and Keyed clients decode the error
+pending call retains its bytes, identity and request media. JSON is the stored default
+for a request with a body. A form request carries its media through every retry. A
+request without a body sends no Content-Type. Stream and Keyed clients decode the error
 branch of the registered Result when the status matches `error_status` and
 `Hirsel-Result` equals `error`. Durable Stream delivery still requires
 `Idempotent-Outcome: committed`. Use B-4's Maps and B-9's row envelopes.
 
 Serve deterministic immutable OpenAPI bytes at `GET /.hirsel/openapi.json`. The document
 describes B-4 schemas, row envelopes, Idempotency-Key, Authorization, B-7 responses, keyed
-claim header names and K-6's retention extensions. Each numeric status has one response
+claim header names and K-6's retention extensions. A request body advertises its one
+selected media type. Form schemas describe present scalar values and repeated fields
+with form/explode encoding. Optional fields, omitted lists and fields with defaults
+are excluded from the required list. Each numeric status has one response
 object. A collision lists the headers from all outcomes and uses `anyOf` for alternative
 JSON schemas, which can accept the same body. `x-hirsel-outcomes` describes each origin,
 the presence of `Hirsel-Result`, possible empty bodies, commitment and retry behavior.

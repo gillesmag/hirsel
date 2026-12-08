@@ -68,7 +68,7 @@ fn openapi_binding(
                 result.unwrap(find_http_source(binding.fields, field.name)),
                 op.alias,
             )
-            if source == Body {
+            if source == Body || source == Form {
                 list.push(mut body_fields, clone(field))
                 continue
             }
@@ -93,14 +93,17 @@ fn openapi_binding(
         }
     }
     string.push(mut doc, "]")
-    if list.len(body_fields) != 0u64 {
-        let mut body_plan: std.json.JsonPlan = clone(input)
-        body_plan.shapes[root] = Record(take body_fields)
-        string.push(
-            mut doc,
-            ",\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":",
-        )
-        openapi_write_schema(mut doc, body_plan, index, "request")
+    if op.media != EmptyBody {
+        string.push(mut doc, ",\"requestBody\":{\"required\":true,\"content\":{")
+        std.json.push_quoted(mut doc, http_body_content_type(op.media))
+        string.push(mut doc, ":{\"schema\":")
+        if op.media == FormBody {
+            openapi_form(mut doc, input, root, body_fields, index)
+        } else {
+            let mut body_plan: std.json.JsonPlan = clone(input)
+            body_plan.shapes[root] = Record(take body_fields)
+            openapi_write_schema(mut doc, body_plan, index, "request")
+        }
         string.push(mut doc, "}}}")
     }
     string.push(mut doc, ",\"responses\":{")
@@ -163,6 +166,59 @@ fn openapi_binding(
         )
     }
     string.push(mut doc, "}}")
+}
+
+fn openapi_form(
+    mut doc: String,
+    input: std.json.JsonPlan,
+    root: u64,
+    fields: List[std.json.Field],
+    index: u64,
+) {
+    string.push(mut doc, "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{")
+    let mut required: List[String] = list.new()
+    let mut repeated: List[String] = list.new()
+    for i in 0u64 .. list.len(fields) {
+        let field = view fields[i]
+        if i != 0u64 {
+            string.push(mut doc, ",")
+        }
+        std.json.push_quoted(mut doc, field.name)
+        string.push(mut doc, ":")
+        let shape = match input.shapes[input.facts[field.shape].form] {
+            Optional(inner) => inner,
+            Array(_) => {
+                list.push(mut repeated, string.from(field.name))
+                field.shape
+            },
+            _ => {
+                if std.codec.schema_default(input.description, root, field.name) == None {
+                    list.push(mut required, string.from(field.name))
+                }
+                field.shape
+            },
+        }
+        openapi_schema(mut doc, input, shape, index, "form-\(i)")
+    }
+    string.push(mut doc, "},\"required\":[")
+    for i in 0u64 .. list.len(required) {
+        if i != 0u64 {
+            string.push(mut doc, ",")
+        }
+        std.json.push_quoted(mut doc, required[i])
+    }
+    string.push(mut doc, "]}")
+    if list.len(repeated) != 0u64 {
+        string.push(mut doc, ",\"encoding\":{")
+        for i in 0u64 .. list.len(repeated) {
+            if i != 0u64 {
+                string.push(mut doc, ",")
+            }
+            std.json.push_quoted(mut doc, repeated[i])
+            string.push(mut doc, ":{\"style\":\"form\",\"explode\":true}")
+        }
+        string.push(mut doc, "}")
+    }
 }
 
 fn openapi_commit_headers(mut doc: String, mode: Mode) {

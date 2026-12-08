@@ -133,12 +133,12 @@ fn runner_describe_capture_matches_reply_schema() {
         &report.stdout[4..8],
         &hirsel_core_ids::launch::DESCRIBE_VERSION.to_le_bytes()
     );
-    for old in [3u32, 4, 5, 6, 7, 8, 9, 10] {
+    for old in [3u32, 4, 5, 6, 7, 8, 9, 10, 11, 13] {
         let mut raw = report.stdout.clone();
         raw[4..8].copy_from_slice(&old.to_le_bytes());
         assert_eq!(
             hirsel_sdk::Describe::read(&raw).err().unwrap().to_string(),
-            format!("UnsupportedDescribeVersion({old}, 11)")
+            format!("UnsupportedDescribeVersion({old}, 12)")
         );
     }
     let hooked = run_runner_launch(&product, "law_hooked", 1024 * 1024, true);

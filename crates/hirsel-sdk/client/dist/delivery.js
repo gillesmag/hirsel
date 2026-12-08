@@ -22,6 +22,15 @@ export const authorization = (/**
  * @param {Uint8Array | undefined} credential
  */
 (credential) => credential && Array.from(credential, b => String.fromCharCode(b)).join(''));
+/**
+ * @param {Headers} headers
+ * @param {HttpRequest} request
+ * @returns {void}
+ */
+export function setHttpContentType(headers, request) {
+    if (request.body !== undefined)
+        headers.set('Content-Type', request.contentType ?? 'application/json');
+}
 // One delivery of a pending HTTP operation under its idempotency key.
 /**
  * @param {HttpOptions} options
@@ -38,8 +47,7 @@ export async function sendHttp(options, credential, request, id, p, caller, sign
     const auth = authorization(credential);
     if (auth !== undefined)
         headers.set('Authorization', auth);
-    if (request.body !== undefined)
-        headers.set('Content-Type', 'application/json');
+    setHttpContentType(headers, request);
     const key = `"${streamHex(id)}.${p}"`;
     headers.set('Idempotency-Key', key);
     headers.set('Hirsel-Expected-Caller', btoa(String.fromCharCode(caller.issuer, caller.subject.length, ...caller.subject)));

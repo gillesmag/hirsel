@@ -1,3 +1,6 @@
+import {setHttpContentType} from '../client/delivery.js';
+import {formContentType} from '../client/persistence.js';
+
 /** @import {Client, HttpRequest, HttpReply, Want} from '../client/live.js' */
 /** @import {CodecShape, CodecDefinition} from './codec.js' */
 /** @import {Descriptor, Projection, WireBatch, WireGroup, WireRow, SseBinding, SseOptions, HttpOptions, Bookmark} from '../client/http-subscribe.js' */
@@ -140,12 +143,19 @@ function fieldsFor(binding, args) {
   const query = [];
   /** @type {[string, unknown][]} */
   const body = [];
+  /** @type {URLSearchParams | undefined} */
+  let form;
   let hasBody = false;
   for (const [field, source] of binding.fields) {
     const value = assemble[field];
     if (source === 'body') {
       hasBody = true;
       if (own(assemble, field)) body.push([field, value]);
+    } else if (source === 'form') {
+      form ??= new URLSearchParams();
+      if (own(assemble, field) && value !== null && value !== undefined) {
+        for (const item of Array.isArray(value) ? value : [value]) form.append(field, String(item));
+      }
     } else if (source === 'path' && binding.mode !== 'stream') {
       if (value === undefined) throw new TypeError('missing path field ' + field);
       path = path.replace('{' + field + '}', encodeComponent(value));
@@ -156,6 +166,7 @@ function fieldsFor(binding, args) {
     }
   }
   if (query.length !== 0) path += '?' + query.join('&');
+  if (form !== undefined) return {path, body: form.toString(), contentType: formContentType};
   return {path, body: hasBody ? json(Object.fromEntries(body)) : undefined};
 }
 
@@ -291,7 +302,7 @@ export function makeHttpBinding(binding) {
       }
       const headers = new Headers();
       if (options.credential !== undefined) headers.set('Authorization', options.credential);
-      if (request.body !== undefined) headers.set('Content-Type', 'application/json');
+      setHttpContentType(headers, request);
       // B-13 takes Freshness on Query entries only.
       const sent = binding.query ? bookmark.sent() : [];
       if (sent.length !== 0) headers.set('Hirsel-Freshness', 'at-least=' + sent.join(','));

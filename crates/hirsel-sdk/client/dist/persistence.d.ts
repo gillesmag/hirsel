@@ -1,9 +1,11 @@
 import type { Caller, StreamId, Want } from './protocol/frame.js';
 export type { Caller, StreamId } from './protocol/frame.js';
 import type { Outcome } from './outcome.js';
+export declare const formContentType = "application/x-www-form-urlencoded";
 export interface HttpRequest {
     readonly path: string;
     readonly body?: string;
+    readonly contentType?: typeof formContentType;
 }
 export interface Pending {
     p: bigint;

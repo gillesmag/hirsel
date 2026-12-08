@@ -5,8 +5,9 @@ import { equal } from './image.js';
 /**
  * @import {Outcome} from './outcome.js'
  */
+export const formContentType = 'application/x-www-form-urlencoded';
 /**
- * @typedef {{ readonly path: string; readonly body?: string }} HttpRequest
+ * @typedef {{ readonly path: string; readonly body?: string; readonly contentType?: typeof formContentType }} HttpRequest
  */
 /**
  * @typedef {{ p: bigint; readonly intent: bigint; readonly order: bigint; readonly want: Want; readonly args: Uint8Array; slot: number; readonly http?: HttpRequest; inflight: boolean; untouched: boolean; remintsLeft: 0 | 1; readonly queue?: string }} Pending
@@ -241,7 +242,9 @@ export function validCaller(c) {
 export function validHttpRequest(request) {
     return !!request && typeof request.path === 'string'
         && /^\/\.hirsel\/op\/[a-z0-9][a-z0-9_.-]{0,63}(\?[^#\s]*)?$/.test(request.path)
-        && (request.body === undefined || typeof request.body === 'string');
+        && (request.body === undefined || typeof request.body === 'string')
+        && (request.contentType === undefined
+            || (request.contentType === formContentType && request.body !== undefined));
 }
 /**
  * @extends {Error}

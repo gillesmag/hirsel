@@ -71,6 +71,8 @@ def main():
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--runtime', type=Path, default=os.environ.get('HIRSEL_CORE_RT_ARCHIVE'))
     parser.add_argument('--node', type=Path, required=True)
+    parser.add_argument('--backend', choices=['cranelift', 'llvm'], default='cranelift')
+    parser.add_argument('--exact', help='run one named client recovery law')
     parser.add_argument('--case', choices=['dev_reload', 'chromium_reload'],
                         help='run a dev reload law with an installed --compiler')
     parser.add_argument('--playwright', type=Path, help='path to the Playwright node package for chromium_reload')
@@ -101,8 +103,10 @@ def main():
                                 [('replay', 'runner', 'recovery_replay')])
         executable = work / 'place'
         command = [compiler, 'build', *package, '--source-core', '--source-std',
-                   '--runtime', args.runtime.resolve(),
-                   '--store', work / 'compiler', '--set', 'build.root_limit=268435456', '--dir', work, '-o', executable]
+                   '--backend', args.backend, '--runtime', args.runtime.resolve(),
+                   '--set', 'build.root_limit=268435456', '--dir', work, '-o', executable]
+        if args.exact is None:
+            command.extend(['--store', work / 'compiler'])
         for capability in ('Clock', 'Random', 'Tasks', 'Stdin', 'Stdout', 'Telemetry',
                            'Net=Listen 127.0.0.0/8 0-65535'):
             command.extend(['--grant', capability])
@@ -112,8 +116,10 @@ def main():
                        cwd=work, check=True)
         partner = tests / 'client.mjs'
         program = f'import {{recoveryLaws}} from {json.dumps(partner.as_uri())}; await recoveryLaws(...process.argv.slice(1));'
-        subprocess.run([args.node.resolve(), '--input-type=module', '--eval', program, compiler, executable, sdk],
-                       cwd=work, check=True)
+        invocation = [args.node.resolve(), '--input-type=module', '--eval', program, compiler, executable, sdk]
+        if args.exact is not None:
+            invocation.append(args.exact)
+        subprocess.run(invocation, cwd=work, check=True)
 
 
 if __name__ == '__main__':

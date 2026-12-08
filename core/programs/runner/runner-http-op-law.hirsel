@@ -97,13 +97,64 @@ fn http_op_compute(take input: HttpOpInput) -> Result[u64, Capacity] {
     Ok(string.byte_len(input.name))
 }
 
+type HttpFormInput: codec {
+    count: u64,
+    names: List[String],
+    blank: String,
+    note: Option[String],
+    limit: u16 = 7u16
+}
+
+fn http_form_echo(take input: HttpFormInput) -> Result[HttpFormInput, Capacity] {
+    Ok(take input)
+}
+
+fn http_form_routes(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
+    compute(mut r, code.describe(http_form_echo), 65536u64, DEFAULT_STEPS)?
+    let mut form = http_op_binding(r, "form", "/form", 200u16)
+    form.entry = http_law_key(r.t.exported[3u64])
+    form.mode = Read
+    form.body_max = 128u64
+    form
+        .fields = [
+        FieldSource(field: "count", source: Form),
+        FieldSource(field: "names", source: Form),
+        FieldSource(field: "blank", source: Form),
+        FieldSource(field: "note", source: Form),
+        FieldSource(field: "limit", source: Form),
+    ]
+    let mut mixed = clone(form)
+    mixed.fields[0u64].source = Body
+    if let Error(
+        InvalidBinding(BindError(op: "form", check: Fields)),
+    ) = bind(mut r, take mixed) {} else {
+        fail("form route admitted a JSON member")
+    }
+    let mut get = clone(form)
+    get.method = Get
+    if let Error(
+        InvalidBinding(BindError(op: "form", check: Fields)),
+    ) = bind(mut r, take get) {} else {
+        fail("GET admitted a form body")
+    }
+    let mut json = clone(form)
+    json.op = "form-json"
+    json.path = "/form-json"
+    for i in 0u64 .. list.len(json.fields) {
+        json.fields[i].source = Body
+    }
+    bind(mut r, take form)?
+    bind(mut r, take json)
+}
+
 fn http_op_accepted(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
     http_op_register(mut r, 202u16, 503u16)?
     compute(mut r, code.describe(http_op_compute), 65536u64, DEFAULT_STEPS)?
     let mut read = http_op_binding(r, "measure", "/measure", 202u16)
     read.entry = http_law_key(r.t.exported[2u64])
     read.mode = Read
-    bind(mut r, take read)
+    bind(mut r, take read)?
+    http_form_routes(mut r)
 }
 
 fn http_op_moved(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
@@ -145,6 +196,100 @@ fn http_op_openapi_law(document: String) {
             if std.json.as_text(origin) != Some(expected) {
                 fail("L-op OpenAPI lost a response outcome")
             }
+        }
+        let contents = option
+            .unwrap(std.json.pointer(api, "/paths/~1form/post/requestBody/content"))
+        let form = option.unwrap(std.json.pointer(contents, "/application~1x-www-form-urlencoded"))
+        let style = option.unwrap(std.json.pointer(form, "/encoding/names/style"))
+        let count = option.unwrap(std.json.pointer(form, "/schema/required/0"))
+        let blank = option.unwrap(std.json.pointer(form, "/schema/required/1"))
+        if option.is_some(std.json.pointer(contents, "/application~1json"))
+            || option.is_some(std.json.pointer(form, "/schema/properties/note/anyOf"))
+            || std.json.as_text(style) != Some("form")
+            || std.json.as_text(count) != Some("count")
+            || std.json.as_text(blank) != Some("blank")
+            || option.is_some(std.json.pointer(form, "/schema/required/2")) {
+            fail("OpenAPI changed the form field or media contract")
+        }
+        if let Some(True) = std.json.pointer(form, "/encoding/names/explode") {} else {
+            fail("OpenAPI did not describe repeated form fields")
+        }
+    }
+}
+
+fn http_form_post(
+    n: Net,
+    c: Clock,
+    address: Addr,
+    fields: Bytes,
+    body: Bytes,
+) -> HttpLawReply waits {
+    let mut request = std
+        .http
+        .copy_bytes(string.as_bytes(
+        "POST /form HTTP/1.1\r\nHost: a\r\nConnection: close\r\nAuthorization: token\r\nContent-Length: \(list.len(body))\r\n",
+    ))
+    list.append(mut request, fields)
+    list.append(mut request, b"\r\n")
+    list.append(mut request, body)
+    http_law_exchange(n, c, address, request)
+}
+
+fn http_form_exchange(n: Net, c: Clock, address: Addr, stream: store.StreamId) waits {
+    let media = b"Content-Type: Application/X-Www-Form-Urlencoded; charset=\"UTF-8\"\r\n"
+    let form_body = b"&count=9007199254740993&names=a%2Bb&&names=a+b&names=&blank&"
+    let json = http_law_post(
+        n,
+        c,
+        address,
+        "/form-json",
+        b"token",
+        stream,
+        0u64,
+        b"{\"count\":\"9007199254740993\",\"names\":[\"a+b\",\"a b\",\"\"],\"blank\":\"\"}",
+        1000u32,
+    )
+    let mut exact = std.http.copy_bytes(form_body)
+    for _ in list.len(exact) .. 128u64 {
+        list.push(mut exact, b'&')
+    }
+    let form = http_form_post(n, c, address, media, exact)
+    if json.status != 200u16
+        || form.status != 200u16
+        || form.body != json.body
+        || form.body
+            != b"{\"count\":\"9007199254740993\",\"names\":[\"a+b\",\"a b\",\"\"],\"blank\":\"\",\"note\":null,\"limit\":7}" {
+        fail("form and JSON did not reach the same typed arguments")
+    }
+    let omitted = http_form_post(n, c, address, media, b"count=1&blank=")
+    if omitted.status != 200u16
+        || omitted.body
+            != b"{\"count\":\"1\",\"names\":[],\"blank\":\"\",\"note\":null,\"limit\":7}" {
+        fail("form lost the empty list or optional member defaults")
+    }
+    list.push(mut exact, b'&')
+    if http_form_post(n, c, address, media, exact).status != 413u16 {
+        fail("form accepted a body above its byte limit")
+    }
+    for invalid in [
+        b"count=1&blank=&unknown",
+        b"count=1&count=2&blank=",
+        b"count=1&blank=%",
+        b"count=1&blank=%FF",
+        b"blank=",
+    ] {
+        if http_form_post(n, c, address, media, invalid).status != 400u16 {
+            fail("form accepted a malformed argument")
+        }
+    }
+    for wrong in [
+        b"",
+        b"Content-Type: application/json\r\n",
+        b"Content-Type: application/x-www-form-urlencoded; charset=latin1\r\n",
+        b"Content-Type: application/x-www-form-urlencoded\r\nContent-Type: application/x-www-form-urlencoded\r\n",
+    ] {
+        if http_form_post(n, c, address, wrong, form_body).status != 415u16 {
+            fail("form accepted the wrong request media")
         }
     }
 }
@@ -533,6 +678,7 @@ fn http_op_drive(take d: HttpOpDrive) waits {
                 fail("L-op OpenAPI route did not serve the registry")
             }
             http_op_openapi_law(document)
+            http_form_exchange(net, clock, address, stream)
             let measured = http_law_post(
                 net,
                 clock,

@@ -3,7 +3,12 @@ export type {Caller, StreamId} from './protocol/frame.js';
 import {equal} from './image.js';
 import type {Outcome} from './outcome.js';
 
-export interface HttpRequest { readonly path: string; readonly body?: string }
+export const formContentType = 'application/x-www-form-urlencoded';
+export interface HttpRequest {
+  readonly path: string;
+  readonly body?: string;
+  readonly contentType?: typeof formContentType;
+}
 export interface Pending {
   p: bigint; readonly intent: bigint; readonly order: bigint; readonly want: Want; readonly args: Uint8Array; slot: number; readonly http?: HttpRequest;
   inflight: boolean; untouched: boolean; remintsLeft: 0 | 1;
@@ -155,7 +160,9 @@ export function validCaller(c: Caller): boolean {
 export function validHttpRequest(request: HttpRequest): boolean {
   return !!request && typeof request.path === 'string'
     && /^\/\.hirsel\/op\/[a-z0-9][a-z0-9_.-]{0,63}(\?[^#\s]*)?$/.test(request.path)
-    && (request.body === undefined || typeof request.body === 'string');
+    && (request.body === undefined || typeof request.body === 'string')
+    && (request.contentType === undefined
+      || (request.contentType === formContentType && request.body !== undefined));
 }
 
 export class CorruptState extends Error {}
