@@ -31,8 +31,10 @@ export async function openPlace(path, options = {}) {
     }
   }
   const url = new URL(path, location.href);
-  const {profile, ...clientOptions} = options;
+  const {profile, credential: requestedCredential, ...clientOptions} = options;
   const dev = profile === 'dev';
+  const anonymous = requestedCredential === 'anonymous';
+  const credential = anonymous ? undefined : requestedCredential;
   const loopback = url.hostname === 'localhost' || url.hostname === '[::1]' ||
     /^127(?:\.[0-9]{1,3}){3}$/.test(url.hostname);
   /** @param {URL} endpoint @param {string} origin */
@@ -40,8 +42,7 @@ export async function openPlace(path, options = {}) {
     !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash;
   if ((dev ? !loopback || !['http:', 'https:'].includes(url.protocol) : url.protocol !== 'https:') ||
       !allowed(url, location.origin)) throw new ClientError('InvalidPlaceOrigin');
-  const {credential} = clientOptions;
-  if (!dev && typeof credential !== 'function') throw new ClientError('CredentialNeeded');
+  if (!dev && !anonymous && typeof credential !== 'function') throw new ClientError('CredentialNeeded');
   const socket = new URL(url);
   socket.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   const {
@@ -76,12 +77,14 @@ export async function openPlace(path, options = {}) {
       return fetchPlace(request, {headers, signal: AbortSignal.any([request.signal, current.signal]),
         mode: 'same-origin', credentials: 'omit', redirect: 'error'});
     }
-    return fetchPlace(request, {mode: 'same-origin', credentials: 'same-origin', redirect: 'error'});
+    if (anonymous && headers.has('Authorization')) throw new ClientError('CredentialNeeded');
+    return fetchPlace(request, {mode: 'same-origin', credentials: anonymous ? 'omit' : 'same-origin',
+      redirect: 'error'});
   };
 
   const httpOptionsForClient = {...httpOptions, url: httpUrl.href, fetch: send};
   const connection = await Client.open({
-    ...forwarded, crashDurable, url: socketUrl, storage: installStorage, wants, kinds, stubs, identity: expected,
+    ...forwarded, credential, crashDurable, url: socketUrl, storage: installStorage, wants, kinds, stubs, identity: expected,
     http: httpOptionsForClient,
   });
   client = connection;

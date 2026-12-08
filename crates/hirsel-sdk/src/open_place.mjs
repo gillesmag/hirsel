@@ -42,18 +42,36 @@ const connection = {
   async acknowledge(intent) {
     calls.push(['acknowledge', intent]);
   },
+  async httpSubscribeCredential() {
+    return {authorization: 'Bearer example', signal: new AbortController().signal};
+  },
   async close() {},
 };
 await assert.rejects(openPlace('/hirsel'), {code: 'CredentialNeeded'});
+await assert.rejects(openPlace('/hirsel', {credential: 'missing'}), {code: 'CredentialNeeded'});
 await assert.rejects(openPlace('/hirsel', {profile: 'dev'}), {code: 'InvalidPlaceOrigin'});
-Client.open = async ({url, credential}) => {
+let http;
+const auth = async () => new TextEncoder().encode('Bearer example');
+const requests = [];
+const fetchPlace = async (input, init) => {
+  const request = new Request(input, init);
+  requests.push([request.url, request.mode, request.credentials, request.redirect,
+    request.headers.get('Authorization')]);
+  return new Response(null, {status: 204});
+};
+Client.open = async ({url, credential, http: endpoint}) => {
   assert.equal(url, 'wss://place.test/hirsel');
-  assert.equal(new TextDecoder().decode(await credential()), 'Bearer example');
+  http = endpoint;
+  assert.equal(credential, auth);
   return connection;
 };
+const httpOptions = {url: 'https://place.test/hirsel', fetch: fetchPlace};
 const place = await openPlace('/hirsel', {
-  credential: async () => new TextEncoder().encode('Bearer example'),
+  credential: auth,
+  http: httpOptions,
 });
+await http.fetch(http.url);
+await assert.rejects(http.fetch('https://other.test/hirsel'), {code: 'InvalidPlaceOrigin'});
 
 assert.equal(place.room?.berths.admit(17n), membership);
 await place.whenOpen();
@@ -101,3 +119,28 @@ publish({tag: 'Ended', reason: 'BindingRevoked', fates: []});
 assert.deepEqual(ended, [reason]);
 assert.equal(unsubscribed, 1);
 await place.close();
+
+Client.open = async ({credential, http: endpoint}) => {
+  assert.equal(credential, undefined);
+  http = endpoint;
+  return connection;
+};
+const anonymous = await openPlace('/hirsel', {credential: 'anonymous', http: httpOptions});
+try {
+  await http.fetch(http.url);
+  await assert.rejects(http.fetch(http.url, {headers: {Authorization: 'Bearer example'}}),
+    {code: 'CredentialNeeded'});
+  await assert.rejects(http.fetch('https://other.test/hirsel'), {code: 'InvalidPlaceOrigin'});
+  assert.deepEqual(requests, [
+    [httpOptions.url, 'same-origin', 'omit', 'error', 'Bearer example'],
+    [httpOptions.url, 'same-origin', 'omit', 'error', null],
+  ]);
+} finally {
+  await anonymous.close();
+}
+
+Client.open = async () => assert.fail('an invalid endpoint must be rejected before connecting');
+await assert.rejects(openPlace('/hirsel', {credential: auth, url: 'wss://other.test/hirsel'}),
+  {code: 'InvalidPlaceOrigin'});
+await assert.rejects(openPlace('/hirsel', {credential: auth, http: {url: 'https://other.test/hirsel'}}),
+  {code: 'InvalidPlaceOrigin'});

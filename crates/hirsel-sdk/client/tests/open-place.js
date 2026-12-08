@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {setImmediate} from 'node:timers/promises';
 import {MemoryStorage} from './client/memory.js';
+import {Frame} from './client/protocol/frame.js';
+import {identity, want} from './generated/entries.js';
 import {openPlace, passkeyChallenge} from './generated/place.js';
 
 const bytes = Uint8Array.from({length: 32}, (_, i) => 255 - i);
@@ -46,4 +48,95 @@ try {
   assert.equal(place.lastCloseCode, 4402);
 } finally {
   await place.close();
+}
+
+const protectedSockets = [];
+const refused = await openPlace('/hirsel', {
+  credential: 'anonymous',
+  storage: new MemoryStorage(),
+  crashDurable: false,
+  socket(url, protocols) {
+    assert.equal(url, 'wss://client.test/hirsel');
+    assert.deepEqual(protocols, ['hirsel.11', 'hirsel']);
+    const socket = {binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null,
+      send() {}, close() {}};
+    protectedSockets.push(socket);
+    return socket;
+  },
+});
+try {
+  const denied = Promise.withResolvers();
+  refused.observeState((state, code) => denied.resolve([state, code]));
+  protectedSockets[0].onopen();
+  protectedSockets[0].onclose({code: 4403});
+  assert.deepEqual(await denied.promise, ['ConnectDenied', 4403]);
+} finally {
+  await refused.close();
+}
+
+const storage = new MemoryStorage();
+const grant = {calls: 0n, byte_count: 0n, share_calls: 16, share_bytes: 262144n};
+function session(caller) {
+  const sent = Promise.withResolvers();
+  const calls = [];
+  return {
+    calls, sent: sent.promise,
+    socket() {
+      const emit = frame => queueMicrotask(() => socket.onmessage?.({data: Frame.encode(frame)}));
+      const socket = {
+        binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null,
+        send(data) {
+          const frame = Frame.decode(data);
+          if (frame.tag === 'Hello') {
+            emit({tag: 'Welcome', values: [caller, 1n, grant, 262144, 0n, identity.digest,
+              identity.target, identity.n_place, 14000000n, 5184000000n, {hi: 0n, lo: 0n}, 0]});
+            want.forEach((_, i) => emit({tag: 'Placed', value: {tag: 'Ready', value: i}}));
+          } else if (frame.tag === 'Window') {
+            const [epoch, requested, usedCalls, usedBytes] = frame.values;
+            emit({tag: 'Credit', values: [epoch, {...grant, calls: usedCalls + BigInt(requested.calls),
+              byte_count: usedBytes + requested.byte_count}]});
+          } else if (frame.tag === 'Call') {
+            calls.push(...frame.values[0]);
+            sent.resolve();
+          }
+        },
+        close() {},
+      };
+      queueMicrotask(() => socket.onopen?.());
+      return socket;
+    },
+  };
+}
+
+// Keep a real stored intent in flight under one Caller, then reuse the installation.
+const previous = session({issuer: 2, subject: new Uint8Array(16).fill(1)});
+const authenticated = await openPlace('/hirsel', {
+  credential: async () => bytes, storage, crashDurable: false, socket: previous.socket,
+});
+try {
+  await authenticated.whenReady();
+  const pending = authenticated.call.packed_consumer.packed_recovered(undefined);
+  void pending.catch(() => {});
+  await pending.stored;
+  await previous.sent;
+} finally {
+  await authenticated.close();
+}
+
+const next = session({issuer: 1, subject: new Uint8Array(16).fill(2)});
+const anonymous = await openPlace('/hirsel', {
+  credential: 'anonymous', storage, crashDurable: false, socket: next.socket,
+});
+try {
+  await anonymous.whenReady();
+  assert.deepEqual(anonymous.pending(), []);
+  const fresh = anonymous.call.packed_consumer.packed_recovered(undefined);
+  void fresh.catch(() => {});
+  await fresh.stored;
+  await next.sent;
+  await setImmediate();
+  assert.equal(next.calls.length, 1);
+  assert.notDeepEqual(next.calls[0].stream, previous.calls[0].stream);
+} finally {
+  await anonymous.close();
 }

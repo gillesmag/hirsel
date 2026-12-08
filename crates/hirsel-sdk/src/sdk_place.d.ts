@@ -5,7 +5,7 @@ import type {bind} from './entries.js';
 export function passkeyChallenge(text: string): Uint8Array<ArrayBuffer>;
 
 export type PlaceOptions = Partial<Omit<Options, 'credential'>> & (
-  | {profile?: 'production'; credential: NonNullable<Options['credential']>}
+  | {profile?: 'production'; credential: NonNullable<Options['credential']> | 'anonymous'}
   | {profile: 'dev'; credential?: Options['credential']}
 );
 

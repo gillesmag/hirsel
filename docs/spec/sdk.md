@@ -131,10 +131,14 @@ intents for [L3 reconciliation](#l3-reconciliation), and refuses a list of
 another length with `InvalidBindings`. A client opened without `stubs` decodes no
 stored intent, so each of its intents shows only as pending.
 
-The production profile is the default. It requires an HTTPS page and endpoint
-with the same origin and a `credential` source for the token each WebSocket upgrade presents.
-Subscriptions and calls use the same credential. HTTP bindings send it only
-to that origin and refuse redirects.
+The production profile is the default. It requires an HTTPS page and endpoints
+on the same origin. Supply a `credential` factory for the token used by
+WebSocket upgrades, subscriptions and calls, or pass `credential: 'anonymous'`
+to omit the client credential. Anonymous upgrades offer no bearer subprotocol.
+The browser controls any cookies on the upgrade, and the Place decides how to
+bind the Caller. For anonymous HTTP requests, the client omits browser
+credentials and refuses a supplied `Authorization` header. HTTP bindings stay
+on the page's origin and refuse redirects in both modes.
 
 The explicit `{profile: 'dev'}` profile accepts HTTP or HTTPS on loopback
 (`localhost`, IPv4 127/8, or IPv6 ::1). The page and endpoint must have the same
