@@ -11,6 +11,7 @@ export_file(name = "test_catalog.py", mode = "reference", visibility = ["PUBLIC"
 export_file(name = "notices.py", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "release_version.py", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "version_stamp.py", mode = "reference", visibility = ["PUBLIC"])
+export_file(name = "test_build.py", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "verified_kit.py", mode = "reference", visibility = ["PUBLIC"])
 export_file(name = "test_verified_kit.py", mode = "reference", visibility = ["PUBLIC"])
 

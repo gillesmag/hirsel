@@ -704,8 +704,13 @@ def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None, target=HOST_
     def command(*args):
         return subprocess.check_output(args, cwd=ROOT, text=True).strip()
     commit = command('git', 'rev-parse', 'HEAD')
+    version = release_tag.removeprefix('v')
+    build_record = output / 'hirsel-build.json'
     try:
         stamp(output / "hirsel", release_tag, darwin=darwin_llvm is not None)
+        # Package resolution checks the installed version against the compiler stamp.
+        # Complete the record after the compiler produces the packs and optional docs.
+        build_record.write_text(json.dumps({'version': version}, indent=2) + '\n')
         docs_manifest = produce_docs_sidecar(
             output, release_tag, commit,
             target=target,
@@ -730,8 +735,8 @@ def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None, target=HOST_
         raise
     digest = notices.sha256
     rustc = str(ROOT / 'tools/buck2/toolchains/rust-files/bin/rustc') if darwin_llvm is None else 'rustc'
-    record = dict(version=release_tag.removeprefix('v'),
-                  embedded_version=release_tag.removeprefix('v'),
+    record = dict(version=version,
+                  embedded_version=version,
                   commit=commit,
                   patch_sha256=hashlib.sha256(command('git', 'diff', 'HEAD').encode()).hexdigest(),
                   rustc=command(rustc, '-vV'),
@@ -749,7 +754,7 @@ def manifest(output, release_tag, mode, fdata, *, darwin_llvm=None, target=HOST_
     if mode == 'use':
         record['profdata_sha256'] = digest(output / 'hirsel.profdata')
     record['fdata_sha256'] = digest(fdata) if fdata else None
-    (output / 'hirsel-build.json').write_text(json.dumps(record, indent=2) + '\n')
+    build_record.write_text(json.dumps(record, indent=2) + '\n')
 
 
 @contextmanager

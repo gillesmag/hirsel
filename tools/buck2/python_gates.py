@@ -322,6 +322,11 @@ def python_gates(out, reads, root):
     out.append("\n" + call("hirsel_script_test", name="test-verified-figments-kit",
                             script="//tools/toolchain-dist:test_verified_kit.py", needs_llvm=False,
                             data=["//tools/toolchain-dist:verified_kit.py"]))
+    out.append("\n" + call("hirsel_script_test", name="test-toolchain-build-record",
+                            script="//tools/toolchain-dist:test_build.py", needs_llvm=False,
+                            data=["//tools/toolchain-dist:" + path for path in (
+                                "build", "compute_smoke.py", "hcfg.py", "notices.py", "product.py",
+                                "release_version.py", "version_stamp.py")]))
     out.append("\n" + call("hirsel_script_test", name="test-release-catalog",
                             script="//tools/toolchain-dist:test_catalog.py",
                             data=product + ["//tools/toolchain-dist:catalog", "//tools/toolchain-dist:sign-release",
