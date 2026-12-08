@@ -4,7 +4,8 @@
 keeps track of a Hub's Place-class children ([Launch, "Place classes"](launch.md#place-classes)). The platform owns what must
 commit together or be approved: a child's identity, store, charge, route and removal. The
 package owns what is policy and lives in the Hub's own Store: which children the Hub wants,
-under which keys, in which state, and how a child proves itself to the Hub.
+under which keys and in which state. The platform identifies the calling birth on an
+approved child-to-Hub call.
 
 | concern | owner |
 |---|---|
@@ -13,13 +14,13 @@ under which keys, in which state, and how a child proves itself to the Hub.
 | `Creating`, `Active`, `Suspended`, `Removed` | `hirsel.ai/tenants@1` (TEN-3) |
 | calling `places.ensure` and `places.remove` durably | `hirsel.ai/tenants@1` (TEN-4) |
 | drift between the directory and the class | `hirsel.ai/tenants@1` (TEN-5) |
-| a child's credential for calling the Hub | `hirsel.ai/tenants@1` (TEN-6) |
-| which template each child of an open class runs, and moving it | `hirsel.ai/tenants@1` (TEN-2, TEN-8) |
+| the calling `PlaceKey` on a granted child-to-Hub call | the platform |
+| which template each child of a Published class runs, and moving it | `hirsel.ai/tenants@1` (TEN-2, TEN-8) |
 
 The package is pure Hirsel. Its modules are `keys`, `lifecycle`, `directory`, `effects`,
-`reconcile`, `rollout` and `child`. `keys`, `lifecycle` and `child` take no capability but a `Secret`
-and use no Store. Billing, plans, onboarding flows and the Hub's own credential for calling a
-child are the application's.
+`reconcile` and `rollout`. `keys` and `lifecycle` take no capabilities and use no Store.
+Billing, plans, onboarding flows and the Hub's own credential for calling a child are
+the application's.
 
 ### TEN-1: Keys
 
@@ -61,15 +62,14 @@ See the [`directory` module](https://github.com/hirsel-lang/durable/blob/main/te
 - **Class key.** The id is the complete class key, including when a removed entry is
   added again. The platform allocates a fresh PlaceKey and Store on each new birth.
 - **Membership epoch.** The directory retains its `Removed` policy row and advances its
-  epoch on re-add. Jobs, callbacks and credentials carry this application version.
-- **Seed.** `add` records the application's seed bytes. They are part of what the child is
-  created with (TEN-6) and are the same bytes on every later `ensure` of that epoch, which
-  the platform requires ([Launch, "The seed"](launch.md#place-classes)).
-- **Template.** The row is the only record of which template an entry's child runs. In a
-  directory of an open class ([Launch, "Published classes"](launch.md#published-classes)), `add`
-  takes the template its child is ensured on, and the row names it until a move of the
-  child to another template answers `Ok` (TEN-8). In a directory of a fixed class,
-  whose children all run the class line's template, every row's `template` is `None`.
+  epoch on re-add. Jobs and callbacks carry this application version.
+- **Seed.** `add` records the application's seed bytes. Every `ensure` for that epoch
+  passes those bytes unchanged ([Launch, "The seed"](launch.md#what-ensure-supplies)).
+- **Template.** In a directory of a `Code::Published` class
+  ([Launch, "Published classes"](launch.md#published-classes)), `add` takes the template
+  its child is ensured on. The row names it until a move to another template answers
+  `Ok` (TEN-8). For `Code::Pinned`, the class line selects the template and every row's
+  `template` is `None`.
   `unmoved` holds the refusal of the last move the child was asked to make, with the
   template it was asked to move to, until a move answers `Ok`. An entry added again
   after its removal takes the template `add` names and no refusal.
@@ -109,9 +109,8 @@ See the [`lifecycle` module](https://github.com/hirsel-lang/durable/blob/main/te
 - `Suspend` of an entry that is not `Active` answers `Error(NotActive)`, and `Resume` of
   one that is not `Suspended` answers `Error(NotSuspended)`. `Add` of a `Removed` entry
   at the last epoch answers `Error(Epochs)`.
-- `Suspended` is the Hub's own state. The platform does not know it: the child stays
-  registered, and what the Hub withholds from it is the Hub's reach (TEN-2) and its
-  credential check (TEN-6).
+- `Suspended` leaves the child registered. The directory withholds its `Reach` (TEN-2).
+  A Hub can require an `Active` membership when it handles a call from that birth (TEN-7).
 - The effect is what the transaction that applied the event must schedule (TEN-4).
 - `wanted` answers whether an entry intends a child: every state but `Removed` (TEN-5).
 
@@ -139,7 +138,7 @@ See the [`effects` module](https://github.com/hirsel-lang/durable/blob/main/tena
   and `drive` and `census` run there. A transact or query entry never holds `Places`:
   `stage` and `repair` only write jobs, and a Hub that wants a `census` before `repair`
   runs it in a granted entry and passes the keys on.
-- **`Ensure`** calls `places.ensure(p, key, seed)` with the seed of TEN-6, through
+- **`Ensure`** calls `places.ensure(p, key, seed)` with the application's seed bytes, through
   `places.on(p, template)` when the row names a template. `Created` and `Exists` both
   answer `Reached(reach)`. **`Remove`** calls `places.remove(p, key, expected)` and answers
   `Removed`. A refusal answers `Refused(r)`. **`Upgrade(template, fates)`** calls
@@ -182,66 +181,31 @@ See the [`reconcile` module](https://github.com/hirsel-lang/durable/blob/main/te
   a Hub calls `census` and `plan`, which change nothing, and decides before it calls
   `repair`.
 
-### TEN-6: A child calls the Hub
-
-The platform attests nothing about a caller
-([Launch, "Front route"](launch.md#place-classes)), so a Hub entry that a child calls
-authenticates the child itself. The Hub holds one `Secret`, the **hub secret**, and stores
-no secret per child.
-
-See the [`child` module](https://github.com/hirsel-lang/durable/blob/main/tenants/child.hirsel) for its public declarations.
-
-- **The child's key.** `mac_key` computes HMAC-SHA256 with the hub secret. Its input
-  starts with the ASCII bytes of `tenants.v1.child`, followed by
-  `keys.join([directory, key, epoch])`. Here `key` is the class key and `epoch` is the
-  four-byte big-endian membership epoch. The 32-byte result is the membership's key `k`.
-- **The seed carries `k`.** The seed a child is created with is
-  `keys.join([directory, epoch, k, body])`, with `body` the application's seed bytes (TEN-2).
-  `effects` builds it at the call, so `k` is in no row of the Hub. The child reads it with
-  `open(places.seed_bytes(s))`. The Hub's origin is not in the seed: it reaches the child
-  through its class line's `Net` grant, which is the same for every child and changes by
-  deploy, while a seed binds once.
-- **The child signs.** `credential` is
-  `keys.join([directory, key, epoch, expires, tag])`, with `expires` the expiry in wall
-  milliseconds as eight bytes, most significant first, and
-  `tag = HMAC-SHA256(k, "tenants.v1.call" ‖ keys.join([directory, key, epoch, expires]))`. The
-  child presents it as the credential of its wire session.
-- **The Hub recomputes.** In its `Wire.bind`, the Hub calls `verify`. It reads the four
-  leading components, recomputes `k` from the hub secret, and checks the tag. It answers
-  `Bound(directory, key, epoch, expires_ms)` or `Malformed`, `Mac` or `Expired` (an expiry at or
-  before `now_ms`). The binding the Hub makes names `(directory, key, epoch)` and ends at the
-  expiry.
-- **What a credential proves.** That its presenter holds the `k` of exactly that directory
-  and class key. A child of one directory cannot present as a child of another, or as
-  another key of its own directory. `verify` reads no row: a Hub that suspends or removes
-  an entry checks that the directory row is active and its epoch equals the verified epoch (TEN-3).
-- Rotating the hub secret changes every `k`, and a seed binds once, so the hub secret is
-  not rotated while a child lives.
-
 ### TEN-7: The Hub in the middle
 
-A child never holds a `Places` grant
-([Launch, "The class line"](launch.md#place-classes)). A child that needs a sibling of
-another class calls an entry of the Hub, and the Hub serves it with its own grant, narrowed
-to the caller first:
+The operator can approve a `Hub(parameter, entry)` grant for a typed entry of the child's
+owning Hub ([Launch, "Child calls to the Hub"](launch.md#child-calls-to-the-hub)). The
+handler receives the platform-stamped birth `PlaceKey` separately from the request data.
+When a call requires an active membership, the Hub checks that its directory row is
+`Active` and its recorded `Reach.place` matches that `PlaceKey` (TEN-3). An application key
+can name a later birth, so it cannot substitute for that check. Calls over the Front keep
+the callee's application authentication.
 
-```text
-// Hub entry, called by a Tenant child. `tenant` is the component the binding of TEN-6 names.
-let scoped = places.ensure_only(places.within(sessions, keys.prefix([tenant])))
-let reach = places.ensure(scoped, keys.join([tenant, session]), seed)
-```
-
-The narrowing is the fence, not the Hub's own argument checking: a session key of another
-tenant answers `Error(Denied)` before any host effect (TEN-1). One approval line per class
-and one directory per class stay the only places where a child is created.
+A child can also hold delegated `Places(parameter, class)` for `ensure` and `list` in
+another approved class of the same Hub. `places.delegated_prefix` gives the child its
+birth prefix. To name a session, append `keys.join([session])` to that prefix and pass
+the complete key to `ensure`. The registry checks the prefix and any narrower `within`
+or `on` selection. Every delegated creation counts against the target class's ordinary
+bound. The Hub can require application policy such as `Active` membership by exposing a
+typed Hub entry that checks the directory before using its own class grant.
 
 ### TEN-8: Rollout
 
-A Hub moves the children of an open class from template `old` to template `new` with a
-**rollout**: steps it calls, each over one page of the children that run `old`. The
-platform has no rollout of an open class ([Launch, "`upgrade`"](launch.md#published-classes)),
-so the Hub decides when each step runs, the fates of each move and what to do with a
-refusal.
+A Hub moves the children of a `Code::Published` class from template `old` to template
+`new` with a **rollout**. Each step covers one page of children that run `old`. The
+platform's `upgrade` moves one child at a time, so the Hub chooses when each step runs,
+the fates of each move and how to handle a refusal.
+([Launch, "Published classes"](launch.md#published-classes))
 
 See the [`rollout` module](https://github.com/hirsel-lang/durable/blob/main/tenants/rollout.hirsel) for its public declarations.
 

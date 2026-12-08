@@ -1689,10 +1689,10 @@ store. Grants are approved per group at each deploy.
 - **Tenants.** A **tenant** is a billing and quota owner. A tenant owns any number of groups,
   and a group belongs to exactly one tenant. Groups of one tenant are separate by default. Two
   agents that act for separately authorised principals are two groups, even when one tenant
-  pays for both, because one store and one process cannot keep their authority apart. Groups
-  share nothing: no store, no process, no grant and no listener. Where one group serves
-  another, it is a wire call between two places, under the callee's `Caller` policy
-  (RUNNER-SPEC rule 13).
+  pays for both. Each group has its own Store and grant bindings. A class
+  child's Room governs process sharing ("The class line" below). Ordinary wire calls
+  between groups follow the callee's `Caller` policy (RUNNER-SPEC rule 13). A class child
+  with an approved called grant can also call its owning Hub ("Child calls to the Hub").
 - **What an untrusted author submits.** An author whom the operator has not named a trusted
   publisher submits source only. The platform publishes that source itself with the normal
   checker, under its own compiler caches and package images and the limits of "Authority"
@@ -1707,8 +1707,9 @@ store. Grants are approved per group at each deploy.
   built from source, and is the property a publisher of raw CoreIR is still trusted for. The
   source checker also enforces language-level capabilities, grants and module visibility. The
   verifier's trusted base is the engines, the layout rules, the runtime operations and the
-  allocator. Admission refuses foreign code, an `Exec` grant and a recording build for source
-  submitted by an untrusted author (FFI-1, EXEC-1).
+  allocator. Ordinary deploy admission refuses foreign code, an `Exec` grant and a recording
+  build for source submitted by an untrusted author (FFI-1, EXEC-1). Class publication
+  checks the operator-approved ceiling and Room ("Published classes" below).
 
 The Platform library's `add_restored_bucket_group` verifies a standalone Bucket successor with its
 caller's scoped object client. Enrollment refuses while the parent StoreId has a registered Catalog
@@ -2438,7 +2439,7 @@ is separate from publishing.
 
 *Specified 2026-11-25 (self-edit-gate-spec-2794, with RUNNER-SPEC v2.81), amended 2026-11-26
 (self-edit-build-1c-2808, RUNNER-SPEC v2.82) and 2026-12-01 (retire-editor-principal-9067:
-the editor principal is deleted, and an open Place class is the one way to delegate code).
+the editor principal is deleted, and a Published class is the one way to delegate code).
 Built: the law gate (a Begin source's `gate`, self-edit-begin-source-2849), operator-decided
 holds with `hirsel op decide`, the migration and runs facts from OLD's report of the bound
 PREPARED with its settlement check, and source by content with per-group package roots. The
@@ -2454,10 +2455,10 @@ deploy path above.
 - `Operator`: the authenticated Uid or enrolled Key that submitted Begin or Register ("The operator socket"). The
   operator is the only principal that approves authority, confirms approval text or decides
   a hold.
-- `Hub(class)`: an `upgrade` of a child of an open Place class ("Published classes"). A Hub
+- `Hub(class)`: an `upgrade` of a child of a Published class ("Published classes"). A Hub
   submits source through `places.publish` and has no reach to the operator socket.
 
-There is no third principal. Code that no person approved runs only as a child of an open
+There is no third principal. Code that no person approved runs only as a child of a Published
 class, under grants the operator approved for that class ("Self-editing" under "Place
 classes"). No socket, UID or catalog field lets an agent or a tool submit source for an
 operator's group. No entry of any group approves authority, because NEW's code could rewrite
@@ -2805,23 +2806,25 @@ L48 `deploy_admission_policy` keeps its hold and decision cases, which now use t
 A **Place class** lets a group, the **Hub**, register Places. Each child has its own
 Store, entry bindings and identity. The Hub holds the class as a `Places` entry grant and
 uses it through `places.ensure`, `places.remove` and `places.list`
-([CAP-5](capabilities.md#cap-5-provider-operations)). A child template cannot declare a
-`Places` parameter.
+([CAP-5](capabilities.md#cap-5-provider-operations)). A child template can request a
+delegated `Places` parameter for another approved class of its owning Hub. Classes stay
+flat. The child has no class declaration or manager grant of its own.
 
 #### The class line
 
 The Hub's Deploy declaration binds each `Places` parameter with a `Class` entry in
-`places`. Its `code` chooses the source of the child's recipe. `Pinned(template)` names an
-attested recipe through a Template member. `Published(template, templates)` names a
+`places`. Its `code` chooses the source of the child's recipe. `Code::Pinned(template)` names an
+attested recipe through a Template member. `Code::Published(template, templates)` names a
 Template member's package roots and sets the maximum number of templates the Hub can hold.
 Both forms take the valued grant ceiling from that member's `Program.grants`. Omitting
 those grants gives an empty ceiling. The child's own Store directory and seed are
-identity-bound inputs.
+identity-bound inputs. Both code sources admit the same kinds of grants, subject to the
+approved values and verified executor requirements.
 
 `children` bounds registrations, `memory_bytes` bounds each child's release, and `retire`
 sets what removal does with the Store. `Keep` detaches the Store from the child. `Delete`
-drains the child and frees its Store bytes. The class also declares an optional `room` and
-the default-off `fork` permission.
+drains the child and frees its Store bytes. The class also declares an optional `room`
+(`Room::Pool(name)` or `Room::Process`) and the default-off `fork` permission.
 
 The operator approves the class line in the deploy decision before the host admits
 templates. Changing any of the approved facts holds for a new decision. The CLI's
@@ -2835,9 +2838,9 @@ Preview shows the maximum authority. Net rules print their actual IP ranges, por
 and public-address restriction where present. DNS and TLS rules do not bind the
 application protocol or HTTP origin on a socket. A Secret with `tls_send` lets the
 peer return the secret bytes to the child. Pool neighbours share memory, side
-channels, and seed bytes. Foreign, Exec, Stdin, Env, Compiler, Loader and unrouted
-UDP or Unix sockets require `room: Process` and refuse an explicit `Pool(name)` in
-preview. The warning on this host is literal:
+channels, and seed bytes. Process-owning grants (Foreign, Exec, Stdin, Env, Compiler,
+Loader and unrouted UDP or Unix sockets) force `Room::Process` and cause preview to
+refuse an explicit `Room::Pool(name)`. Preview reports the host enclosure warning.
 
 ```text
 HOST: this code can act as this host's operator
@@ -2863,7 +2866,7 @@ image the packed executor can serve.
 `ensure(p, key, seed)` supplies an application key and seed bytes. Through a published
 class's selected template, it also selects which admitted recipe the child runs.
 
-- **The seed.** A template declares a `places.Seed` entry parameter
+- **The seed.** A template can declare a `places.Seed` entry parameter
   ([CAP-4](capabilities.md#cap-4-entry-grants)). The host grants it at every start of the
   child, not only at genesis, with the seed bytes of the first `ensure`, the child's
   application key and its `PlaceKey`. A template registered by hand as an ordinary group
@@ -2975,8 +2978,9 @@ arrival fills the Catalog's cache row (`HostChild` -> `PlaceChild`).
   crash leaves the row or nothing. The Catalog creates its cache row on the child's first
   arrival (`sought` -> `HostChild` -> `PlaceChild`), in the same transaction that asks Fleet
   for a Place on a bucket host.
-- **No in-doubt creation.** A caller that lost its answer calls again and gets `Exists`
-  with the same `Reach`.
+- **Retrying creation.** A manager that lost the answer can repeat the same `ensure` and
+  gets `Exists` with the same `Reach` if the row survived. Delegated calls can report
+  `InDoubt` ("Child calls to the Hub").
 - **The seed binds once.** The first `ensure` fixes the seed. No operation replaces it.
 - **A new birth has a fresh identity.** After removal, ensuring the same application key
   creates a new PlaceKey, route and empty Store. A bucket seat receives a new Fleet
@@ -2989,7 +2993,7 @@ retiring or removed one. It reads one committed catalog state and wakes no child
 
 #### Front route
 
-A class child has no listener and no SNI name. Its only way in is the Front's Place
+A class child has no listener and no SNI name. Its public ingress is the Front's Place
 route, `/place/<PlaceKey>/hirsel*`, and `Reach.base` is that URL. `Reach` is data: no
 code branches on its shape. The route exists from the commit that creates the child and
 ends at the commit that marks it retiring. The Place route meets three requirements for
@@ -3010,8 +3014,38 @@ rule of that route: a registered cold Place used to answer 404 or 503.
 
 The Front does not authorize. The Hub calls a child by an ordinary wire call to
 `Reach.base` under the child's own `Caller` policy, dialled with the Hub's `Net` grant.
-The platform attests nothing about the caller. There is no host-local path from a Hub to
-its children.
+The platform attests nothing about a caller on that route.
+
+#### Child calls to the Hub
+
+For either code source the operator can approve calls to the Hub in the class ceiling.
+`Hub(parameter: "vendor", entry: "complete")` binds the child's typed `places.Hub[A, R]`
+parameter to one host-only entry of its owning Hub. The Hub registers that entry with
+`runner.hub_entry` and includes its exact entry key in a bounded call mint. The host checks
+the entry and both codec schemas against the ceiling, the template request and the serving
+assignment. Preview names the source class, parameter and types, owning Hub, destination
+and call bounds. A child can send anything it can read and receive anything the Hub returns.
+
+`places.hub_call` sends one bounded request and gets one bounded reply through the
+child's execution-bound `places` stream. The Catalog derives the caller from the accepted
+serving generation and supplies its birth `PlaceKey` to the Hub separately from the
+application arguments. The Hub checks the live birth and the entry grant before dispatch.
+The application still decides what that birth may do. A cold Hub can wake for the call.
+If the host cannot establish whether a dispatched call completed, it returns `InDoubt`
+without retrying it. Only a serving assignment can confer a called grant, and `Seed`
+access requires its own installed grant.
+
+`Places(parameter: "sessions", class: "session_pool")` uses that same call path to
+the Hub's registry. It gives the child `ensure` and `list` for a birth-specific key partition
+of the named class. Every handle shares the target class's existing bounds. The prefix
+returned by `places.delegated_prefix` is the canonical length-prefixed `PlaceKey` of the
+calling birth. Keys are absolute and must append at least one complete canonical key
+component ([TEN-1](tenants.md#ten-1-keys)). A replacement birth gets a new prefix.
+`within` and `on` can only narrow the delegated grant. Manager operations through a
+delegated grant answer `Denied` before any effect. A Published target requires an
+admitted template for `ensure`. The registry checks an existing row's selected template
+before it can return `Exists`. `Created` requires a positive durability acknowledgement.
+If a creation may have committed and confirmation is lost, the call reports `InDoubt`.
 
 #### Cold children
 
@@ -3073,10 +3107,10 @@ removes a class without that decision. On approval the host:
 The children end before the Hub does. A refusal leaves the class, its children and the
 Hub as they were.
 
-#### A new template
+#### Updating a Pinned template
 
-The class pins a template. Changing it is a deploy of the Hub's group document. The Hub
-and the template can change in one submission under one decision.
+Changing a `Code::Pinned` template takes a deploy of the Hub's group document. One
+submission can change the Hub and the template under the same operator decision.
 
 - A template whose grants or executor differ from the approved line holds for a decision.
   One that keeps them proceeds.
@@ -3087,7 +3121,7 @@ and the template can change in one submission under one decision.
   of the selected module ([PACK-17](packing.md#cold-class-install)). A child's
   first wake selects the approved release for genesis.
 - A live child whose install fails keeps serving its old template. A failed cold wake
-  leaves the stored selection in place and the Front route unavailable. The fixed class's
+  leaves the stored selection in place and the Front route unavailable. The Pinned class's
   approval names recipe and grants. An install that also needs a migration or held-run
   decision reports the refusal for that child.
 - Workload status for the Hub reports the approved recipe, the assembly once described,
@@ -3162,9 +3196,11 @@ computed, a refusal at any step records nothing, and nothing holds for a person:
 3. **The law gate** uses its test grant allowance. A test granted more than the gate
    allows answers `Error(Denied(text))` and runs no test. A red gate answers
    `Error(Red(rows))`. A lost gate answers `Error(Unavailable)`.
-4. **The recipe.** The host reads the verified bindings of R. It refuses a binding
-   outside the approved ceiling or a `Places` parameter. A root limit over the class's
-   `memory_bytes` answers `Error(Full(Memory(n)))`.
+4. **The recipe.** The host checks each verified binding of R against the approved valued
+   ceiling. A `Places` parameter requires a matching delegated binding to another approved
+   class of this Hub. A typed `Hub` parameter requires its approved entry and schemas
+   ("Child calls to the Hub"). A root limit over the class's `memory_bytes` answers
+   `Error(Full(Memory(n)))`.
 5. **The image.** The launcher assembles R. An image over [`host.places.image_bytes`](../launch-settings.md#host-places-image-bytes)
    answers `Error(Full(ImageBytes(n)))`. For a packed image, the serving pool's mask must admit its
    complete import table ([PACK-7](packing.md#pack-7-the-import-mask)); an import
@@ -3276,32 +3312,32 @@ in the clearing check.
 | stored recipes and images | the tenant's byte quota (`quotas`) | the Hub's tenant | `Full(TenantBytes(n))` |
 | children, and each child's memory | the line's `children` and `memory_bytes`, and the tenant's group quota | the class and the tenant | `Full(Class(n))`, `Full(Tenant(n))` |
 
-A child's own processor and bytes while it runs are its Place allowance, as for any
-packed Place ([In-process code loading](packing.md)). A build that reaches a cap ends its
+A child's own processor and bytes while it runs are its Place allowance, in either Room
+([In-process code loading](packing.md)). A build that reaches a cap ends its
 child and leaves the launcher, the host and every other admission as they were.
 
 **Laws** (planned). Each names the bug it catches and the harness it joins:
 
-- `open_class_never_widens`, as cases of `class_never_widens` in
-  `platform_preview_laws.hirsel`. Trees whose recipes bind `Net`, a `Secret`, a
-  `Places` parameter, reach Foreign through a dependency, select a dedicated executor,
-  or import a row outside the serving mask each refuse at `publish` and record no
-  template; so does a tree whose `grants` state less than its recipe binds. Over every
-  sequence of publish, `ensure`, `upgrade` and a narrowed line, each child that starts
-  binds only grants the line stated at that start. Oracle: the class line and the
-  decision log. Bug: a Hub's user gains authority the operator never approved.
-- `open_upgrade_settles_or_refuses`, beside `settler_holds_each_fact`. One template adds
+- **Class grants stay within the approved ceiling.** The same cases apply to Pinned
+  admission and publication. An omitted ceiling grants nothing. Approved `Net`, `Secret`
+  and delegated bindings can be admitted within their exact approved values. A binding
+  outside those values, an invalid called slot, or an import outside the serving pool's
+  mask refuses admission and records no template. Preview holds for operator approval,
+  selects `Room::Process` for process-owning grants, displays the host warning and rejects
+  an explicitly requested pool for those grants. After any publish, `ensure`, `upgrade`
+  or ceiling change, the class line and decision log bound what each starting child receives.
+- **A Published upgrade settles or refuses**, beside `settler_holds_each_fact`. One template adds
   a table and moves with no person. One holds a run with no fate: `Unsettled`, OLD
   serves and its store is unchanged; with a fate it moves and PREPARED applies exactly
   that fate. One fails its migration: `Failed`. No `Hub` request reaches
   `AwaitDecision`. Bug: a Hub's move waits for an operator nobody asks, or applies a
   fate nobody gave.
-- `open_template_held`, in `platform_class_laws.hirsel`. At the `templates` bound a
+- **A selected Published template stays held.** At the `templates` bound a
   publish drops only a template no child runs or moves to, and a child wakes on its
   template after any number of later publishes and a launcher collection. Publishing a
   dropped tree gives the same `Template`. Bug: an image is collected under a cold
   child.
-- `open_publish_bounded` (launcher). A tree whose build spins, or allocates past the
+- **Publication is bounded** (launcher). A tree whose build spins, or allocates past the
   cap, ends at the cap with its typed answer while a second admission completes; with
   every Hub slot taken an operator's Begin still admits. Bug: a Hub's user stalls the
   host's deploys.
@@ -3366,9 +3402,7 @@ fate the move answers `Unsettled` and the child serves on, unchanged. After `Mov
 starts a fresh turn against the new template. Every refusal of a move leaves the child on
 the template it had, so a Rejected proposal needs no undo.
 
-**Laws.** Self-editing adds none: `open_class_never_widens`,
-`open_upgrade_settles_or_refuses`, `open_template_held` and `open_publish_bounded` cover a
-class of one child as they cover any class.
+The Published class laws also cover a self-editing class of one child.
 
 ### The launcher
 
@@ -4206,7 +4240,7 @@ executable these services:
 |---|---|---|
 | resolver | descriptor 4 and `HIRSEL_RESOLVER_INSTANCE` (32 hexadecimal digits) | a `Net` parameter whose grant has a `Resolve` rule; a `Cred` parameter whose STS endpoint is a DNS name |
 | compiler worker | `HIRSEL_LAUNCH_COMPILER` (an absolute path) | a `Compiler` parameter |
-| places | `HIRSEL_PLACES` (the decimal number of an inherited descriptor, a connected Unix stream to the platform host) | a `Places` parameter; a `places.Seed` parameter |
+| places | `HIRSEL_PLACES` (the decimal number of an inherited descriptor, a connected Unix stream to the platform host) | `Places`, `places.Seed` or `places.Hub[A, R]` |
 | Store | `HIRSEL_STORE` (the decimal number of an inherited descriptor, the group's directory) | the first `Dir` grant of a deployed Place's install or seatless serving start ("Group directories") |
 | staged assets | `HIRSEL_ASSETS` (the decimal number of an inherited descriptor, the read-only `tree` directory of the asset generation the start names) | a read-only `Dir` grant over a `deploy.assets` root ([hcfg](hcfg.md)) |
 
@@ -4242,16 +4276,17 @@ open`, `the places descriptor is not a Unix stream socket`, or `HIRSEL_PLACES is
 this program has no grant that uses it`. No lookup, compiler call or `places` operation
 ever runs without its service.
 
-**The `places` service.** Only a platform host serves it. The serving launcher gives
-each install, prepare and serving child whose image has a `Places` or `places.Seed`
-parameter its own stream, at descriptor 8 of a dedicated child or with a packed child's
-start to its pack host, and relays each request to the host (RUNNER-SPEC §14.5 "The
-places relay"). A describe or preview child binds no grant and gets none. The stream is bound to one group and incarnation: the host answers each
-operation for the classes of that group only, whatever the request says. A class child's `Seed` is
-read from the same service at startup. `hirsel dev` and `hirsel test` supply a harness
-provider, the installation's `places_harness` helper, which keeps the classes and their
-children in memory with the platform host's own catalog code, under the rules of "Place
-classes" below. Each test with a `Places` or `places.Seed` parameter gets its own harness,
+**The `places` service.** The launcher gives each execution that needs the service its own
+stream, at descriptor 8 of a Process child or with the packed execution's start to its pack
+host, and relays requests to the platform host (RUNNER-SPEC §14.5 "The places relay").
+Manager operations address classes of the group that holds the grant. A class child with
+`Seed` reads its own seed at startup. A serving execution keeps the stream for an installed
+`places.Hub[A, R]` or delegated `Places` grant, including when it declares no `Seed`.
+The host resolves those calls from the accepted serving execution and its slot assignment
+("Child calls to the Hub"). A describe or preview child binds no grant and gets no stream.
+`hirsel dev` and `hirsel test` supply the installation's `places_harness` helper. It keeps
+classes and their children in memory with the platform host's catalog code. Each test
+with a `Places` or `places.Seed` parameter gets its own harness,
 so a test never sees another test's Places. `hirsel dev` starts a harness the first time
 an image needs one. Each start of the program gets a new stream to it, so the session's
 Places outlive a restart. The class of a request is the program's `Places` parameter at
@@ -4263,13 +4298,13 @@ choose its application key and seed bytes in its named `TestRun` in `hirsel.hcfg
 example `place_seed: Some(PlaceSeed(key: b"repo", body: b"seed"))`. Both byte strings
 are empty when the field is omitted and in dev sessions. At the first seed request the
 harness registers the child with the catalog's `ensure`. Every start reads that row.
-Classes default to fixed in the harness (`publish` answers `Denied("the class pins its code")`,
-and `upgrade` and `places.on` answer `Denied`). A test can approve specific `Places`
-parameters as open classes in its named `TestRun` with `open_places: Some(["apps"])`,
-allowing `publish`, `places.on`, and `upgrade` against the harness catalog with the
-open-class grant allow list (`Clock`, `Random`, `Tasks`) while undeclared parameters stay
-fixed. A test with a `Cred` parameter whose grant source is `sealed:<name>` can supply its
-fixture JSON file in its named `TestRun` with `sealed_creds: Some([("credential",
+Classes default to `Code::Pinned` in the harness (`publish` answers
+`Denied("the class pins its code")`, and `upgrade` and operations through `places.on` answer
+`Denied`). A named `TestRun` can select `Code::Published` for specific `Places` parameters
+with `open_places: Some(["apps"])`. Those classes support `publish`, `places.on` and
+`upgrade` against the harness catalog with an empty grant ceiling. A test with a `Cred`
+parameter whose grant source is `sealed:<name>` can supply its fixture JSON file in its
+named `TestRun` with `sealed_creds: Some([("credential",
 "fixtures/cred.json")])`; the test runner delivers each fixture over `HIRSEL_SECRET_RIGHTS`
 as `ENTRY_CRED` without opening a socket or baking the bytes into the test binary. `hirsel run` and `hirsel launcher run` supply no `places` service, so a program with a
 `Places` or `Seed` parameter does not start there.
