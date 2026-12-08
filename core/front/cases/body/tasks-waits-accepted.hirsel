@@ -1,4 +1,4 @@
-// LANG-8: nonwaiting callbacks fit spawn's waits type; cleanup never adds waits.
+// LANG-8: waits is an upper bound. Nonwaiting callbacks still fit waiting types.
 // expect: accept
 fn child(take n: u64) -> u64 {
     n
@@ -31,4 +31,15 @@ resource type Indirect {
     f: fn() -> u64 waits
 } drop(s) {
     let _ = s.f()
+}
+
+fn twice(x: u64) -> u64 waits {
+    x * 2
+}
+
+fn conservative_closure() waits {
+    let f = fn() -> u64 waits {
+        42
+    };
+    let _ = f()
 }

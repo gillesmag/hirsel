@@ -398,8 +398,9 @@ fn report(caps: Caps) -> Result[(), WriteError] waits {
 fn stamp(c: Clock) -> u64 { host.mono_ns(c) }
 ```
 
-Any function except `main` is `waits` exactly when it calls something that is `waits`, and
-a needless `waits` is refused. A waiting call may observe cancellation. Tasks share nothing:
+A function that calls a `waits` function declares `waits`. A function may also declare
+`waits` as a conservative bound on its behavior. Program entry and finalizers have their
+own rules. A waiting operation may observe cancellation. Tasks share nothing:
 `task.spawn(tasks, bytes n, take payload, f)` moves a `send` payload into a new task, and
 channels carry values between tasks. To isolate work into a separate **unit** (no shared
 mutable memory, charging transferred `List`/`String` bytes to the helper's limit), use
@@ -415,7 +416,7 @@ fn run_helper(tasks: Tasks, take xs: List[u64]) -> Result[Task[u64], (Capacity, 
 ```
 
 ```hirsel
-fn twice(x: u64) -> u64 waits { x * 2 }                   // refused: LANG-8, waits with no waiting call
+fn twice(x: u64) -> u64 waits { x * 2 }
 ```
 
 ## 9. Tests and packages

@@ -547,26 +547,6 @@ fn refused_library_never_publishes_an_image() {
     );
 }
 
-#[test]
-fn entry_waits_policy_is_an_explicit_cached_request_input() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = "pub fn main() waits {}\n";
-    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
-    let mut req = request(source, dir.path());
-    req.entry = Some(DefPath::from_full("app@1/main/main").unwrap());
-    let entry = driver.check(req, &mut Meter::new(false)).unwrap();
-    // PROG-3 now refuses unit main. Entry still suppresses the unused-waits
-    // refusal; checking this same body as an ordinary function must restore it.
-    assert!(entry.diagnostics.iter().any(|d| d.rule == "PROG-3"));
-    assert!(!entry.diagnostics.iter().any(|d| d.rule == "LANG-8"));
-    let library = driver
-        .check(request(source, dir.path()), &mut Meter::new(false))
-        .unwrap();
-    assert!(!library.accepted());
-    assert_eq!(names(&library), ["main"]);
-    assert!(library.diagnostics.iter().any(|d| d.rule == "LANG-8"));
-}
-
 /// A request given an image declares over the image's declarations whether
 /// its program reads them or not (OPTION-L L2), so a damaged declaration
 /// section refuses both, never answers over a silently missing library.

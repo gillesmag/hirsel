@@ -808,11 +808,45 @@ fn resource_budget(fact: &RepairFact) -> Option<hirsel_core_front::ResourceBudge
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::request;
 
+    #[test]
+    fn entry_waits_policy_is_an_explicit_cached_request_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = "\
+pub fn main() { helper() }
+fn helper() waits {
+    let f = fn() -> u64 waits { 42 };
+    let _ = f()
+}
+";
+        let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+        let mut req = request(source, dir.path());
+        req.entry = Some(DefPath::from_full("app@1/main/main").unwrap());
+        let entry = driver.check(req, &mut Meter::new(false)).unwrap();
+        // PROG-3 refuses unit main. Only the entry is allowed to call the
+        // waiting signature without declaring waits.
+        assert!(entry.diagnostics.iter().any(|d| d.rule == "PROG-3"));
+        assert!(!entry.diagnostics.iter().any(|d| d.rule == "LANG-8"));
+        let library = driver
+            .check(request(source, dir.path()), &mut Meter::new(false))
+            .unwrap();
+        assert!(!library.accepted());
+        assert_eq!(
+            library.rechecked,
+            [DefPath::from_full("app@1/main/main").unwrap()]
+        );
+        let [refusal] = library.diagnostics.as_slice() else {
+            panic!("{:?}", library.diagnostics);
+        };
+        assert_eq!(refusal.rule, "LANG-8");
+        assert_eq!(refusal.declared.as_deref(), Some("not waits"));
+        assert_eq!(refusal.required.as_deref(), Some("waits"));
+    }
     #[test]
     fn request_hit_preserves_diagnostic_edit_coordinates() {
         let dir = tempfile::tempdir().unwrap();
-        let source = "// é\r\nfn idle() -> u64 waits { 42 }\r\n";
+        let source = "// é\r\nfn f() -> u64 { let n = 7; n }\r\n";
         let product = Driver::new(hirsel_compiler_id::IDENTITY)
             .check(
                 crate::tests::request(source, dir.path()),
@@ -828,7 +862,7 @@ mod tests {
             reach: None,
             native: None,
         })
-        .expect("a check with an unused waits mark is recordable");
+        .expect("a check with an untyped integer literal is recordable");
         let request = Request {
             tuple: Vec::new(),
             native: false,
@@ -856,15 +890,15 @@ mod tests {
         for diagnostics in [&rows, &rendered.diagnostics] {
             let edit = &diagnostics
                 .iter()
-                .find(|row| row.rule.as_deref() == Some("LANG-8"))
-                .unwrap_or_else(|| panic!("expected an unused waits refusal: {diagnostics:?}"))
+                .find(|row| row.rule.as_deref() == Some("LANG-11"))
+                .unwrap_or_else(|| panic!("expected an untyped literal refusal: {diagnostics:?}"))
                 .fixes[0]
                 .edits[0];
-            assert_eq!(edit.old, "waits");
-            assert!(edit.text.is_empty());
-            assert_eq!((edit.span.start, edit.span.end), (24, 29));
-            assert_eq!((edit.line, edit.column), (Some(2), Some(18)));
-            assert_eq!((edit.end_line, edit.end_column), (Some(2), Some(23)));
+            assert!(edit.old.is_empty());
+            assert_eq!(edit.text, ": u64");
+            assert_eq!((edit.span.start, edit.span.end), (28, 28));
+            assert_eq!((edit.line, edit.column), (Some(2), Some(22)));
+            assert_eq!((edit.end_line, edit.end_column), (Some(2), Some(22)));
         }
     }
 }

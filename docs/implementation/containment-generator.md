@@ -117,8 +117,8 @@ The rules the predicates encode, each with the rule that requires it:
   the scope, read-only. The checker refused a bound body in which a nested `isolate` callback
   captured a local of the bound body next to a spawn and join. The narrow rule stays until
   the exact condition is pinned against the checker.
-- **LANG-8:** a callback is `waits` exactly when its body spawns, joins or calls something
-  that `waits`. Over- and under-declaring are both refused.
+- **LANG-8:** a callback whose body spawns, joins or calls something that is `waits`
+  must declare `waits`. The same mark is valid on a body that makes no waiting calls.
 - **LANG-12:** every integer literal whose type a generic call leaves open gets a suffix.
 - **LANG-21:** `==` and ordering apply only to `key` and `ordered` types.
 - **LANG-2:** names are drawn from a generated alphabet that never hits a reserved word.

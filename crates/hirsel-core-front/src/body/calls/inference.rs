@@ -442,7 +442,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let saved_depth = self.depth;
         let saved_born = self.born;
         let saved_frame_level = self.frame_level;
-        let saved_waited = self.waited;
         let saved_has_work_code = self.has_work_code;
         let saved_anchors_last = self.anchors.last;
         let saved_anchors_place = self.anchors.place.take();
@@ -494,7 +493,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.depth = saved_depth;
         self.born = saved_born;
         self.frame_level = saved_frame_level;
-        self.waited = saved_waited;
         self.has_work_code = saved_has_work_code;
         self.anchors.last = saved_anchors_last;
         self.anchors.place = saved_anchors_place;

@@ -587,13 +587,8 @@ impl CheckProduct {
                 })
                 .collect());
         }
-        let edit = if r.rule == "LANG-8"
-            && r.declared.as_deref() == Some("waits")
-            && r.required.as_deref() == Some("not waits")
-            && span_text(r.primary.span) == Some("waits")
-        {
-            Some((Applicability::Safe, r.primary.span, String::new()))
-        } else if let Some(RefusalDetail::MissingPattern { pattern, close }) = r.detail.as_deref() {
+        let detail = r.detail.as_deref();
+        let edit = if let Some(RefusalDetail::MissingPattern { pattern, close }) = detail {
             let close = Span {
                 start: close.start,
                 end: close.start,

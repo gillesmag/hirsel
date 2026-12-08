@@ -289,12 +289,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         {
             return self.push_interpolation(f, dest, literal, n);
         }
-        if g.waits {
-            self.waited = true;
-            if !self.fd.waits && !self.entry {
-                let message = "calls a `waits` function but is not declared `waits`";
-                self.refuse_compared("LANG-8", n, "not waits", "waits", message);
-            }
+        if g.waits && !self.fd.waits && !self.entry {
+            let message = "calls a `waits` function but is not declared `waits`";
+            self.refuse_compared("LANG-8", n, "not waits", "waits", message);
         }
         if flags & crate::FN_STD_FORMAT_WRITE != 0 {
             return self.format_write(f, args[0], args[1], n);

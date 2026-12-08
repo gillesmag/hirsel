@@ -638,9 +638,7 @@ pub(super) const LAUNCH_HAS_PLACES: u16 =
 pub(super) const ADOPT_BINDINGS: u16 = u16::MAX - 19;
 pub(super) const RELEASE_BINDINGS: u16 = u16::MAX - 20;
 
-pub(in crate::body) fn runner_call(
-    binding: u16,
-) -> Option<hirsel_core_ids::binding::BindingOperation> {
+pub(super) fn runner_call(binding: u16) -> Option<hirsel_core_ids::binding::BindingOperation> {
     hirsel_core_ids::binding::BindingOperation::from_word(u32::from(
         FIRST_RUNNER_CALL.checked_sub(binding)?,
     ))

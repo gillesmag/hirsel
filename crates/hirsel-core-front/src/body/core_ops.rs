@@ -37,7 +37,7 @@ mod with_unique;
 #[cfg(test)]
 use binding::OPERATIONS;
 pub(crate) use binding::binding;
-pub(super) use binding::{runner_call, simd_call};
+pub(super) use binding::simd_call;
 #[cfg(test)]
 pub(crate) use declarations::{assert_declarations, assert_no_ambient_input};
 

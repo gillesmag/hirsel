@@ -443,12 +443,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if self.pack_waits_call_refused(marks.waits, entry, dispatch, n) {
             return (ERROR, None);
         }
-        if marks.waits {
-            self.waited = true;
-            if !self.fd.waits && !self.entry {
-                let message = "invokes a waits callable but is not declared waits";
-                self.refuse_compared("LANG-8", n, "not waits", "waits", message);
-            }
+        if marks.waits && !self.fd.waits && !self.entry {
+            let message = "invokes a waits callable but is not declared waits";
+            self.refuse_compared("LANG-8", n, "not waits", "waits", message);
         }
         self.invokes_marked(marks, n);
         let abi = self.value_call_abi(ty, result, n, scratch);

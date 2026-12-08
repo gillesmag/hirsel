@@ -224,8 +224,9 @@ fn apply_json_fix(source: &str, fix: &serde_json::Value) -> String {
 }
 
 fn core_image() -> Arc<CoreImage> {
-    static IMAGE: std::sync::OnceLock<Arc<CoreImage>> = std::sync::OnceLock::new();
-    Arc::clone(IMAGE.get_or_init(|| {
+    static IMAGE: std::sync::OnceLock<(tempfile::TempDir, Arc<CoreImage>)> =
+        std::sync::OnceLock::new();
+    let (_, image) = IMAGE.get_or_init(|| {
         let dir = tempfile::tempdir().unwrap();
         let req = CheckRequest {
             manifest: None,
@@ -240,8 +241,9 @@ fn core_image() -> Arc<CoreImage> {
         let (_, image) = Driver::new(hirsel_compiler_id::IDENTITY)
             .produce_image(req, &mut Meter::new(false))
             .unwrap();
-        image.expect("core image")
-    }))
+        (dir, image.expect("core image"))
+    });
+    Arc::clone(image)
 }
 
 fn core_request(source: &str, dir: &Path) -> CheckRequest {
@@ -915,7 +917,6 @@ fn h(mut m: Inbox) {
 }
 fn stamp() -> u64 { host.mono_ns() }
 fn literal() -> u64 { let n = 7; n }
-fn twice(x: u64) -> u64 waits { x * 2 }
 ";
     let dir = tempfile::tempdir().unwrap();
     let req = core_request(source, dir.path());
@@ -923,7 +924,7 @@ fn twice(x: u64) -> u64 waits { x * 2 }
         .check(req.clone(), &mut Meter::new(false))
         .unwrap();
     let rows = product.machine_diagnostics().unwrap();
-    for rule in ["OWN-7", "OWN-5", "OWN-10", "CAP-1", "LANG-11", "LANG-8"] {
+    for rule in ["OWN-7", "OWN-5", "OWN-10", "CAP-1", "LANG-11"] {
         let row = rows
             .iter()
             .find(|r| r.rule.as_deref() == Some(rule))

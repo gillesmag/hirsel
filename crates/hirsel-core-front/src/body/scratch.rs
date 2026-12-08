@@ -338,7 +338,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
             frames: s.frames,
             joins: s.joins,
             synth: s.synth,
-            waited: false,
             entry: fd.is_test || p.entry.as_ref() == Some(&fd.path),
             dest: None,
             return_place: None,

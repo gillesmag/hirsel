@@ -1271,7 +1271,6 @@ struct Cx<'c, 'a, 'e> {
     joins: Vec<Join>,
     /// Per node: 0 unknown, 1 synthesises a type, 2 needs an expected type.
     synth: Vec<u8>,
-    waited: bool,
     /// The program's entry, which is always `waits` (LANG-8, PROG-3).
     entry: bool,
     /// The destination a declared result is written to: the entry block's first
@@ -2218,24 +2217,6 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
         self.ret(v, body);
         self.debug_bindings();
         self.frame_ceiling();
-        // A private Runner call enters its checked adapter. The stub body
-        // contains no source call from which to infer that adapter's effect.
-        self.waited |= self.p.core_operations[self.definition]
-            .and_then(core_ops::runner_call)
-            .is_some_and(|op| op.waits());
-        // Only a body checked to its end shows that nothing it calls waits.
-        if self.fd.waits && !self.waited && !self.entry && self.fd.drop_of.is_none() && !self.broken
-        {
-            let root = self.header;
-            let w = self
-                .kids(root)
-                .iter()
-                .copied()
-                .find(|&c| self.kind(c) == NodeKind::Waits)
-                .unwrap_or(root);
-            let message = "declared `waits` but calls nothing that waits";
-            self.refuse_compared("LANG-8", w, "waits", "not waits", message);
-        }
     }
     fn finish(mut self) -> CoreCheck {
         crate::cost_scope!("phase", "body finish");

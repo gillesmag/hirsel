@@ -4,6 +4,4 @@ fn run(mut ts: Tasks, xs: List[u64]) -> Result[Result[u64, Causes], Capacity] wa
 pub fn main() -> Result[(), ()] { Ok(()) }
 
 // expect: refuse OWN-7 at 2:50
-// expect: refuse LANG-8 at 2:86
 // expect: compared OWN-7 at 2:50 | unmarked | bytes
-// expect: compared LANG-8 at 2:86 | waits | not waits

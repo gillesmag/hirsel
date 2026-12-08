@@ -188,9 +188,9 @@ result type may be omitted when the expected type gives it.
 with or without a written `waits` ([PROG-3](programs.md#prog-3-entry)). A bodiless core
 function's or foreign function's
 ([FFI-2](foreign.md#ffi-2-foreign-modules)) `waits` is as written.
-Every other function or closure is declared `waits`
-exactly when its body calls a function, or invokes a callable, whose type is `waits`; one
-declared `waits` without such a call is refused too. Cleanup never counts: finalizers and the
+A function or closure that invokes a callable whose type is `waits` must declare
+`waits`, subject to the entry and cleanup rules. The mark is an upper bound and
+is valid even when the body makes no waiting calls. Cleanup never counts: finalizers and the
 cleanup of task handles run shielded and observe no cancellation
 ([FAIL-11](failure.md#fail-11-resources), [CONC-8](tasks.md#conc-8-abandoned-handles)), so a
 finalizer may call `waits` operations without being marked, and no implicit cleanup makes a
@@ -249,7 +249,7 @@ cannot be cold. Core and std mark their own slow paths the same way.
 fn twice(x: u64) -> u64 { x * 2 }
 ```
 ```hirsel
-fn twice(x: u64) -> u64 waits { x * 2 }                   // refused: LANG-8, waits with no waiting call
+fn twice(x: u64) -> u64 waits { x * 2 }
 ```
 ```hirsel
 fn sum(xs: List[u64]) -> u64 noalloc {
@@ -604,7 +604,8 @@ same parameters and result, losing its promise; a `scoped fn` never fits a `scop
 fn`. Its result names no anchor (OWN-20). An owning closure is never `shareable`
 ([OWN-4](ownership.md#own-4-bounds)). A callable type also says whether it is `waits` and whether it is `noalloc` (LANG-8). A callable fits a callable type
 when its parameter modes and types and its result are identical, its kind is admitted, and
-it is `waits` only if the type is; one that does not fit is refused here, at the callable.
+the expected type admits its declared `waits` mark. A callable that does not fit is
+refused here, at the callable.
 The refusal names the expected and the found callable type and the first part that differs:
 a parameter by position, the result, the marks, or the kind.
 A result's written anchors ([OWN-20](ownership.md#own-20-scoped-results-name-their-anchor))
