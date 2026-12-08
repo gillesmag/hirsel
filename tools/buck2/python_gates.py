@@ -316,6 +316,9 @@ def python_gates(out, reads, root):
                                   "//tools/toolchain-dist:release_record.py", "//tools/toolchain-dist:release_version.py",
                                   "//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py",
                                   "deploy/toolchain-canary/hirsel-canary.service", "deploy/toolchain-canary/hirsel-canary.timer"]))
+    out.append("\n" + call("hirsel_script_test", name="test-verified-figments-kit",
+                            script="//tools/toolchain-dist:test_verified_kit.py", needs_llvm=False,
+                            data=["//tools/toolchain-dist:verified_kit.py"]))
     out.append("\n" + call("hirsel_script_test", name="test-release-catalog",
                             script="//tools/toolchain-dist:test_catalog.py",
                             data=product + ["//tools/toolchain-dist:catalog", "//tools/toolchain-dist:sign-release",
