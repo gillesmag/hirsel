@@ -521,6 +521,7 @@ pub type ControlTables {
     registrations: store.Table[Bytes, RegisteredRow],
     host_requested: store.Table[u64, HostRequest],
     fork_holds: store.Table[u64, platform.operator.ForkReservation],
+    fork_orders: store.Table[u64, (platform.operator.ForkFinish, Bytes)],
     host_request_counts: store.Table[u64, u64],
     host_retained_counts: store.Table[u64, u64],
     removal_due: store.Table[(u64, u64), u8],
@@ -611,6 +612,13 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         std.codec.key_u64(),
         take fork_codec,
     )?
+    let seat_codec: std.codec.Codec[(platform.operator.ForkFinish, Bytes)] = std.codec.of()
+    let fork_orders = store.declare_table(
+        mut d,
+        "fleet.restored_fork_orders",
+        std.codec.key_u64(),
+        take seat_codec,
+    )?
     let host_request_counts = store.declare_table(
         mut d,
         "fleet.host_request_counts",
@@ -661,6 +669,7 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         registrations: store.finish(mut d, take reg)?,
         host_requested: store.finish(mut d, take host_requested)?,
         fork_holds: store.finish(mut d, take fork_holds)?,
+        fork_orders: store.finish(mut d, take fork_orders)?,
         host_request_counts: store.finish(mut d, take host_request_counts)?,
         host_retained_counts: store.finish(mut d, take host_retained_counts)?,
         removal_due: store.finish(mut d, take removal_due)?,

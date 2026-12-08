@@ -47,3 +47,35 @@ pub fn aborted_fork_message(q: ForkReservation, removal_generation: u64) -> Byte
     result.unwrap(std.codec.encode(co, mut raw, (clone(q), removal_generation)))
     take raw
 }
+
+// plan is the encoded, pinned ForkRestorePlan. The Catalog's receipt digest
+// binds its verified release and Describe to the order Fleet returns.
+pub type ForkFinish: codec + key + send {
+    reservation: ForkReservation,
+    plan: Bytes,
+    predecessor: store.Claim,
+    receipt: Inline[u8, 32]
+}
+
+pub fn finish_fork_message(body: ForkFinish) -> Bytes {
+    let co: std.codec.Codec[ForkFinish] = std.codec.of()
+    let mut raw = b"hirsel fleet fork finish v1\x00"
+    result.unwrap(std.codec.encode(co, mut raw, body))
+    take raw
+}
+
+pub fn restored_fork_order_message(body: ForkFinish) -> Bytes {
+    let co: std.codec.Codec[ForkFinish] = std.codec.of()
+    let mut raw = b"hirsel fleet restored fork order v1\x00"
+    result.unwrap(std.codec.encode(co, mut raw, body))
+    take raw
+}
+
+pub type ForkFinishWhy: codec + key + send = SeatDenied | SeatConflict | SeatUnavailable
+
+pub fn refused_fork_order_message(body: ForkFinish, why: ForkFinishWhy) -> Bytes {
+    let co: std.codec.Codec[(ForkFinish, ForkFinishWhy)] = std.codec.of()
+    let mut raw = b"hirsel fleet fork finish refused v1\x00"
+    result.unwrap(std.codec.encode(co, mut raw, (clone(body), why)))
+    take raw
+}

@@ -227,6 +227,9 @@ pub fn stream_message(
     data: Bytes,
 ) -> Result[(), MoveError] waits {
     let decoded = stream_frame(mut d.frames, from, incarnation, data)
+    if let Some(FinishFork(body, sig)) = decoded {
+        return finish_fork(mut c, d, mut db, mut hub, from, incarnation, body, sig)
+    }
     if let Some(AbortFork(q, proof, sig)) = decoded {
         return abort_fork(mut c, mut d, mut db, mut hub, from, incarnation, q, proof, sig)
     }

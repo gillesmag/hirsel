@@ -1,0 +1,158 @@
+// A lost reply replays the committed private order without a second check of
+// the Bucket head, which the first opener may already have claimed.
+fn finish_fork(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    from: u64,
+    incarnation: u64,
+    body: platform.operator.ForkFinish,
+    signature: Bytes,
+) -> Result[(), MoveError] waits {
+    let q = view body.reservation
+    if !host_links.can_configure(hub)
+        || q.node != from
+        || q.incarnation != incarnation
+        || q.fleet != d.signer.public
+        || list.len(signature) != 64 {
+        return Ok(())
+    }
+    let Some(member) = host_links.member(hub, from) else {
+        return Ok(())
+    }
+    if member.status != Serving || placement_incarnation(c, member) != incarnation {
+        return Ok(())
+    }
+    let snap = store.snapshot(db)
+    let reader = store.reader(db) ?=> |_| Storage
+    let Some(key) = store.get(reader, snap, d.tables.catalog_keys, from) ?=> |_| Storage else {
+        return Ok(())
+    }
+    if !ed25519.verify(key, platform.operator.finish_fork_message(body), signature) {
+        return Ok(())
+    }
+    let answer = resolve_fork_seat(mut c, d, mut db, body)
+    let reply: Wire = match take answer {
+        Ok(Ok(take proof)) => RestoredForkOrder(clone(body), take proof),
+        refused => {
+            let why: platform.operator.ForkFinishWhy = match refused {
+                Ok(Error(reason)) => reason,
+                _ => SeatUnavailable,
+            }
+            let proof = sign_bytes(
+                d.signer,
+                platform.operator.refused_fork_order_message(body, why),
+            )
+                ?=> |_| Storage
+            ForkFinishRefused(clone(body), why, take proof)
+        },
+    }
+    send_stream(mut hub, from, take reply)
+    Ok(())
+}
+
+fn resolve_fork_seat(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    body: platform.operator.ForkFinish,
+) -> Result[Result[Bytes, platform.operator.ForkFinishWhy], MoveError] waits {
+    let q = view body.reservation
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    if option.is_some(store.get(reader, snap, c.tables.revoked_buckets, q.node) ?=> |_| Storage)
+        || option.is_some(store.get(reader, snap, c.tables.removals, q.place) ?=> |_| Storage)
+        || store.get(reader, snap, c.tables.fork_holds, q.place) ?=> |_| Storage != Some(clone(q)) {
+        return Ok(Error(SeatDenied))
+    }
+    if let Some(
+        (saved, proof),
+    ) = store.get(reader, snap, c.tables.fork_orders, q.place) ?=> |_| Storage {
+        if saved == body {
+            return Ok(Ok(take proof))
+        }
+        return Ok(Error(SeatConflict))
+    }
+    if c.unprotected != None || !(stream_history_complete(snap) ?=> |_| Storage) {
+        return Ok(Error(SeatUnavailable))
+    }
+    if std.sha256.hash(body.plan) != q.plan {
+        return Ok(Error(SeatConflict))
+    }
+    let co: std.codec.Codec[store.ForkRestorePlan] = std.codec.of()
+    let Ok(plan) = std.codec.decode(co, body.plan) else {
+        return Ok(Error(SeatConflict))
+    }
+    if plan.child != q.child
+        || plan.attempt != q.attempt
+        || plan.point.branch != 0
+        || plan.point.activation == 0
+        || plan.point.binding != q.binding {
+        return Ok(Error(SeatConflict))
+    }
+    let Some(take client) = take_turn_client(mut c, q.place) else {
+        return Error(NoHead)
+    }
+    let mut dst = take client
+    let receipt = store.Restored(child: plan.child, point: clone(plan.point), attempt: plan.attempt)
+    let checked = store.verify_restored_bucket(mut dst, receipt, HEAD_OP_MS)
+    return_turn_client(mut c, take dst)
+    let Ok(pair) = checked else {
+        return Ok(Error(SeatUnavailable))
+    }
+    if pair != body.predecessor {
+        return Ok(Error(SeatConflict))
+    }
+    let proof = sign_bytes(d.signer, platform.operator.restored_fork_order_message(body))
+        ?=> |_| Storage
+    let entry = platform.operator.StreamEntry(
+        place: q.place,
+        node: q.node,
+        incarnation: q.incarnation,
+        root: clone(q.stream.0),
+        stream_hi: q.stream.1,
+        stream_lo: q.stream.2,
+    )
+    let ran = store.run(
+        mut db,
+        None,
+        (
+            store.copy_env(c.tables),
+            store.copy_env(d.tables),
+            store.copy_env(body),
+            clone(proof),
+            take entry,
+        ),
+        fn(
+            mut tx: store.Tx,
+            e: (
+                ControlTables,
+                DeliveryTables,
+                platform.operator.ForkFinish,
+                Bytes,
+                platform.operator.StreamEntry,
+            ),
+        ) -> Result[bool, store.Error] {
+            let held = view e.2.reservation
+            if store.fetch(tx, e.0.fork_holds, held.place)? != Some(clone(held))
+                || option.is_some(store.fetch(tx, e.0.removals, held.place)?)
+                || option.is_some(store.fetch(tx, e.0.fork_orders, held.place)?)
+                || !stream_root_matches(tx, e.1, e.4)? {
+                return Ok(false)
+            }
+            store.put(mut tx, e.0.fork_orders, held.place, (clone(e.2), clone(e.3)))?
+            store.put(mut tx, e.1.streams, clone(e.4), held.generation)?
+            Ok(true)
+        },
+    )
+        ?=> |_| Storage
+    let Committed(store.Done(value: issued, ticket, ..)) = ran else {
+        return Error(Storage)
+    }
+    if issued {
+        store.durable(mut db, ticket) ?=> |_| Storage
+        return Ok(Ok(take proof))
+    }
+    Ok(Error(SeatConflict))
+}

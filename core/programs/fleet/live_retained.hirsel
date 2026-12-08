@@ -124,6 +124,7 @@ fn pin_retained(
             ack_class_removal(mut tx, e.0, e.1)?
             let charged_node = match store.fetch(tx, e.0.fork_holds, e.1)? {
                 Some(q) => {
+                    let _ = store.delete(mut tx, e.0.fork_orders, e.1)?
                     let _ = store.delete(mut tx, e.0.fork_holds, e.1)?
                     Some(q.node)
                 },

@@ -1,0 +1,266 @@
+fn fork_law_dir(parent: Dir) -> Dir waits {
+    let mut name = string.with_capacity(64)
+    string.push(mut name, "fork-")
+    result.unwrap(host.mkdtemp(parent, mut name))
+}
+
+fn fork_law_source(
+    dir: Dir,
+    capture: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> store.StoreId waits {
+    let mut opening = store.writer_opening(Directory, 268435456u64, store.default_settings())
+    opening.settings.create = Some(true)
+    let mut db = result.unwrap(store.open(tasks, dir, clock, random, opening))
+    let desc = runner.Describe(
+        digest: unhex(FLEET_PUBLIC),
+        target: "t",
+        n_place: 1048576,
+        revision: unhex(FLEET_PUBLIC),
+        exported: [],
+        tables: [],
+        bindings: [],
+        hooks: [],
+        sizing: None,
+    )
+    let identity = result.unwrap(runner.identity_digest(desc))
+    let record = runner.ReleaseRecord(
+        release: result.unwrap(runner.described_release(desc)),
+        digest: clone(desc.digest),
+        binding: clone(identity),
+        n_place: desc.n_place,
+        prepared: [],
+    )
+    let mut staged = result.unwrap(store.stage_migration(db))
+    let codec: std.codec.Codec[runner.ReleaseRecord] = std.codec.of()
+    result
+        .unwrap(store.stage_activation(
+        mut staged,
+        1,
+        None,
+        result.unwrap(runner.encode_describe(desc)),
+        codec,
+        record,
+    ))
+    result.unwrap(store.install_bound_activation(mut db, take staged, 1, identity))
+    let nonce = unhex(KID_A)
+    let job = result.unwrap(store.begin_backup(mut db, capture, clone(nonce)))
+    let _ = result.unwrap(store.export_copy(take job))
+    store.release_export(mut db, nonce)
+    let id = store.identity(db)
+    result.unwrap(store.close(take db))
+    id
+}
+
+fn submit_finish(
+    mut cl: MoveCluster,
+    r: Random,
+    key: Secret,
+    completion: platform.operator.ForkFinish,
+) {
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(
+        key,
+        Ed25519,
+        r,
+        platform.operator.finish_fork_message(completion),
+        mut sig,
+    ))
+    live.send_stream(mut cl.b.hub, 0, FinishFork(clone(completion), take sig))
+}
+
+@test
+fn fleet_finishes_only_the_reserved_unclaimed_fork(
+    parent: Dir,
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let key = want_key(mut cl, random)
+    let a = signed_want(key, random, "kid-a", KID_A, KID_A_PLACE)
+    let capture = fork_law_dir(parent)
+    let source = fork_law_source(fork_law_dir(parent), capture, clock, random, tasks)
+    let opening = store.writer_opening(Directory, 268435456u64, store.default_settings())
+    let budget = store.ForkRestoreBytes(capture: 134217728, reseal: 134217728)
+    let RestorePresent(
+        point,
+    ) = result
+        .unwrap(store.plan_directory_fork(
+        tasks,
+        capture,
+        fork_law_dir(parent),
+        clock,
+        opening,
+        source,
+        Latest,
+        budget.capture,
+        runner.verified_fork_release,
+    )) else {
+        fail("missing captured activation")
+    }
+    let plan = store.ForkRestorePlan(
+        point: clone(point),
+        child: result.unwrap(store.fork_restore_identity(random, source)),
+        attempt: [23; 16],
+    )
+    let co: std.codec.Codec[store.ForkRestorePlan] = std.codec.of()
+    let mut encoded: Bytes = list.new()
+    result.unwrap(std.codec.encode(co, mut encoded, plan))
+    let q = platform.operator.ForkReservation(
+        fleet: unhex(FLEET_PUBLIC),
+        request: clone(a.request),
+        place: a.place,
+        group: clone(a.group),
+        group_incarnation: a.group_incarnation,
+        candidate: 0,
+        node: a.node,
+        incarnation: a.incarnation,
+        scope: clone(a.scope),
+        stream: clone(a.stream),
+        attempt: plan.attempt,
+        generation: 1,
+        plan: std.sha256.hash(encoded),
+        binding: point.binding,
+        child: plan.child,
+    )
+    assert(send_fork_reserve(mut cl, clock, random, key, q) == ForkHeld)
+    let mut dst = result
+        .unwrap(live.place_client(
+        place_bucket(network, cl.port, cl.key, a.place),
+        tasks,
+        clock,
+        random,
+    ))
+    let receipt = result
+        .unwrap(runner.found_class_bucket(
+        tasks,
+        Some(StampedBackup(capture)),
+        mut dst,
+        "bucket",
+        store.RestoreNamespaces(source_place: None, host_stream: None),
+        fork_law_dir(parent),
+        clock,
+        random,
+        opening,
+        plan,
+        budget,
+        15000,
+    ))
+    let pair = result.unwrap(store.verify_restored_bucket(mut dst, receipt, 15000))
+    let completion = platform.operator.ForkFinish(
+        reservation: clone(q),
+        plan: take encoded,
+        predecessor: clone(pair),
+        receipt: [41; 32],
+    )
+    let mut public: Bytes = list.with_capacity(32)
+    let wrong = law_attestation(random, mut public)
+    law_enroll_catalog(mut cl, 2, take public)
+    submit_finish(mut cl, random, wrong, completion)
+    let mut changed = clone(completion)
+    changed.predecessor.holder = unhex(KID_B)
+    submit_finish(mut cl, random, key, changed)
+    assert(send_fork_reserve(mut cl, clock, random, key, q) == ForkHeld)
+    let entry = platform.operator.StreamEntry(
+        place: q.place,
+        node: q.node,
+        incarnation: q.incarnation,
+        root: clone(q.stream.0),
+        stream_hi: q.stream.1,
+        stream_lo: q.stream.2,
+    )
+    assert(
+        result
+            .unwrap(store.get(
+            result.unwrap(store.reader(cl.db)),
+            store.snapshot(cl.db),
+            cl.deliveries.tables.streams,
+            entry,
+        ))
+            == None,
+    )
+    let mut refused = false
+    for message in cl.wires1 {
+        if let ForkFinishRefused(body, why, sig) = message {
+            assert(body == changed && why == SeatConflict)
+            assert(ed25519.verify(
+                q.fleet,
+                platform.operator.refused_fork_order_message(body, why),
+                sig,
+            ))
+            refused = true
+        }
+    }
+    assert(refused)
+    for delivery in 0u64 .. 2 {
+        let start = host.mono_ns(clock)
+        let first = list.len(cl.wires1)
+        submit_finish(mut cl, random, key, completion)
+        let mut got = false
+        while !got {
+            move_step(mut cl, clock, random)
+            for i in first .. list.len(cl.wires1) {
+                if let RestoredForkOrder(body, sig) = cl.wires1[i] {
+                    assert(body == completion)
+                    assert(ed25519.verify(
+                        q.fleet,
+                        platform.operator.restored_fork_order_message(body),
+                        sig,
+                    ))
+                    got = true
+                }
+            }
+            check_time(clock, start, "no verified restored seat")
+        }
+        assert(
+            result
+                .unwrap(store.get(
+                result.unwrap(store.reader(cl.db)),
+                store.snapshot(cl.db),
+                cl.deliveries.tables.streams,
+                entry,
+            ))
+                == Some(q.generation),
+        )
+        assert(
+            orders_for(cl, q.group, q.place) == 0
+                && !status_lists(mut cl, q.place)
+                && held_count(cl) == 1,
+        )
+        if delivery == 0 {
+            let at = place_bucket(network, cl.port, cl.key, a.place)
+            let client = result.unwrap(live.place_client(at, tasks, clock, random))
+            let mut opts = store.writer_opening(Bucket(Lanes(at.lanes)), at.share, clone(at.sizes))
+            opts.settings.create = Some(false)
+            opts.expect = Some(plan.child)
+            opts.binding = Some(clone(bytebuf.view_inline(point.binding, 0, 32)))
+            opts
+                .claim_auth = Some(store.ClaimAuth(
+                expect: Some(clone(pair)),
+                expect_progress: None,
+                attempt: unhex(KID_B),
+                class: Continue,
+            ))
+            let opened = result
+                .unwrap(store.open_authority(
+                tasks,
+                store.object_authority(take client, "bucket", at.op_ms),
+                clock,
+                random,
+                opts,
+            ))
+            assert(store.identity(opened) == plan.child)
+            result.unwrap(store.close(take opened))
+            if let Ok(_) = store.verify_restored_bucket(mut dst, receipt, 15000) {
+                fail("opener did not claim the restored head")
+            }
+        }
+        reopen_controller(mut cl, random)
+    }
+    move_done(take cl)
+}

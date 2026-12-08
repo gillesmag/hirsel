@@ -1264,6 +1264,14 @@ The hold issues no stream grant or genesis Order. A matching retry can recover i
 capacity. A different intent or ordinary want for that number receives `Taken`.
 Controller startup rebuilds reserved load for holds whose terminal head has yet to pin.
 
+To finish a reservation, the Catalog signs `FinishFork` over the reservation, encoded
+pinned plan, exact predecessor and receipt digest. Fleet checks the plan against the
+reserved digest and verifies the unclaimed child through its own client at the reserved
+Place number. It compares the verified predecessor before committing the signed
+`RestoredForkOrder` and stream inventory together. Replaying the same finish retrieves
+this private order even after first open has claimed the head. A conflicting finish
+cannot replace it. The restored order grants no public route or ordinary genesis.
+
 The Catalog signs `AbortFork` over the same reservation in its own domain and
 returns Fleet's reservation signature. Fleet signs
 `Aborted` over the reservation and the durable removal generation. An issued hold
