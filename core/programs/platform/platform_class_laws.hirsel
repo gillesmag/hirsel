@@ -93,6 +93,10 @@ fn class_on_image(mut r: Rig, children: u32, take built: ClassImage) waits {
         memory: None,
         retire: Keep,
     )
+    approve_class_image(mut r, line, take built)
+}
+
+fn approve_class_image(mut r: Rig, line: ClassLine, take built: ClassImage) waits {
     let made = {
         let t = view r.h.t
         store.run(

@@ -637,6 +637,16 @@ fn directory_fork_ran(
                         || !approved_fork_point(line, job, plan.point) {
                         return Ok(None)
                     }
+                    // A legacy pinned image has no admission witness for a first open.
+                    if option.is_none(grant.template) {
+                        if let Some(image) = view line.image {
+                            if option.is_none(image.descriptions) {
+                                work.refusal = Some(AfterPin(Unverified))
+                                st(store.put(mut tx, t.directory_forks, e.1, take work))?
+                                return Ok(None)
+                            }
+                        }
+                    }
                     let Some(verified) = verified_directory_seat(line, job, work, plan, raw) else {
                         return Ok(None)
                     }
@@ -695,21 +705,33 @@ fn verified_directory_seat(
     raw: Bytes,
 ) -> Option[(runner.ForkReceipt, RestoredLaunch)] {
     let point = view plan.point
-    let assembly = match view job.handoff.grant.template {
-        Some(recipe) => clone(line.published[held_template(line, recipe)?].assembly),
+    let (assembly, descriptions) = match view job.handoff.grant.template {
+        Some(recipe) => {
+            let item = view line.published[held_template(line, recipe)?]
+            let Ok(take admitted) = runner.decode_description(item.describe) else {
+                return None
+            }
+            (clone(item.assembly), class_describe_digests(take admitted, item.describe))
+        },
         None => match view line.image {
-            Some(image) => clone(image.assembly),
+            Some(image) => (clone(image.assembly), clone(image.descriptions)?),
             None => return None,
         },
+    }
+    let captured = digest_of(raw)
+    if captured != descriptions.opened && captured != descriptions.without_tables {
+        return None
     }
     let Ok(desc) = runner.decode_description(raw) else {
         return None
     }
     let Ok(
-        launch,
+        take selected,
     ) = restored_launch(assembly, point.activation, point.activation, point.binding, desc) else {
         return None
     }
+    let mut launch = take selected
+    launch.describe_digest = clone(descriptions.opened)
     let origin = store.manifest.RestoreOrigin(
         parent: store.types.StoreKey(hi: point.token.parent.hi, lo: point.token.parent.lo),
         branch: point.branch,

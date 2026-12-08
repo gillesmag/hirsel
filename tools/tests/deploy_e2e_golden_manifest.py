@@ -3,7 +3,7 @@
 SECRET_NAME = "golden_api_key"
 
 
-def render_stack_manifest(hub_recipe, hub_version, sidecar_recipe, sidecar_version, item_recipe, item_version):
+def render_stack_manifest(hub_recipe, hub_version, sidecar_recipe, sidecar_version, item_recipe, item_version, *, allow_fork=False):
     return f"""pkg_v1.Stack(
     members: [
         ("hub", StackMember(
@@ -36,7 +36,8 @@ def render_stack_manifest(hub_recipe, hub_version, sidecar_recipe, sidecar_versi
                     memory_bytes: Some(536870912),
                     places: [Class(
                         param: "items",
-                        template: Some("item_worker"),
+                        code: Pinned("item_worker"),
+                        fork: Some({str(allow_fork).lower()}),
                         children: 4,
                         memory_bytes: Some(268435456),
                         retire: Keep,

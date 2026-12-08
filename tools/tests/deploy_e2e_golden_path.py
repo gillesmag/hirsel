@@ -550,7 +550,7 @@ def run_golden_path(hirsel, work):
         assert create["spread"] == ["local-eu"], create
         assert create["fronts"][0]["names"][0]["name"] == front_host, create
     assert roots_by_name["hub"]["create"]["places"][0]["param"] == "items"
-    assert roots_by_name["hub"]["create"]["places"][0]["template"] == item_v1
+    assert roots_by_name["hub"]["create"]["places"][0]["code"]["pinned"] == item_v1
 
     # 3. Initialize host seal, boot ephemeral launcher, and pair with `hirsel login STATE --local`.
     recovery_pub, _ = run_cli(hirsel, env, "secret", "recovery-public", binary_stdin=os.urandom(32))

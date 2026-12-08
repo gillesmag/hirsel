@@ -113,6 +113,65 @@ fn spawn_route(
     }
 }
 
+fn fork_route(
+    req: std.http.Request,
+    _scratch: Region,
+    mut _out: std.http.Responder,
+    state: runner.HttpConnection[(), Handles, HubApp],
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let Some(key) = std.http.field(req, b"x-item-key") else {
+        return Ok(Reply(std.http.response(400u16, b"missing destination", false)?))
+    }
+    let Some(parent) = std.http.field(req, b"x-item-parent") else {
+        return Ok(Reply(std.http.response(400u16, b"missing source", false)?))
+    }
+    let p = runner.http_app(state).items
+    let grant = match std.http.field(req, b"x-item-scope") {
+        Some(scope) => places.within(p, scope),
+        None => p,
+    }
+    let body = match places.ensure_from(grant, key, b"fork-seed", parent, Latest) {
+        Ok(Created(reach)) => "{\"status\":\"created\",\"base\":\"\(reach.base)\"}",
+        Ok(Exists(reach)) => "{\"status\":\"exists\",\"base\":\"\(reach.base)\"}",
+        Error(Denied) => "{\"status\":\"denied\"}",
+        Error(Conflict) => "{\"status\":\"conflict\"}",
+        Error(Busy) => "{\"status\":\"busy\"}",
+        Error(take why) => {
+            let co: std.codec.Codec[places.ForkRefused] = std.codec.of()
+            let mut raw: Bytes = b""
+            result.unwrap(std.codec.encode(co, mut raw, why))
+            let mut label = string.new()
+            std.hex.encode(mut label, raw)
+            "{\"refused\":\"\(label)\"}"
+        },
+    }
+    Ok(Reply(std.http.response(200u16, string.into_bytes(take body), false)?))
+}
+
+fn remove_route(
+    req: std.http.Request,
+    _scratch: Region,
+    mut _out: std.http.Responder,
+    state: runner.HttpConnection[(), Handles, HubApp],
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let Some(key) = std.http.field(req, b"x-item-key") else {
+        return Ok(Reply(std.http.response(400u16, b"missing key", false)?))
+    }
+    let p = runner.http_app(state).items
+    let Ok(rows) = places.list(p, None, 16u32) else {
+        return Ok(Reply(std.http.response(503u16, b"list unavailable", false)?))
+    }
+    for row in rows {
+        if row.key == key {
+            let Ok(()) = places.remove(p, key, row.reach.place) else {
+                return Ok(Reply(std.http.response(503u16, b"remove refused", false)?))
+            }
+            return Ok(Reply(std.http.response(200u16, b"true", false)?))
+        }
+    }
+    Ok(Reply(std.http.response(404u16, b"missing child", false)?))
+}
+
 fn children_route(
     _req: std.http.Request,
     _scratch: Region,
@@ -148,6 +207,8 @@ fn hub_http(
     ] = std.router.builder()
     result.unwrap(std.router.add(mut raw, "GET", "/info", std.router.raw(info_route)))
     result.unwrap(std.router.add(mut raw, "POST", "/spawn", std.router.raw(spawn_route)))
+    result.unwrap(std.router.add(mut raw, "POST", "/fork", std.router.raw(fork_route)))
+    result.unwrap(std.router.add(mut raw, "POST", "/remove", std.router.raw(remove_route)))
     result.unwrap(std.router.add(mut raw, "GET", "/children", std.router.raw(children_route)))
     let limits = std.http.Config(
         sockets_max: 4u64,

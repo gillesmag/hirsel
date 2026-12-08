@@ -34,6 +34,27 @@ pub type ClassImage: codec + send {
     target: String,
     n_place: u64,
     selection: ClassSelection,
+    descriptions: Option[ClassDescribeDigests] = None,
+}
+
+// The activation record can omit the schema projection. PlaceOpened always
+// reports the admitted executable's full Describe, including its declared tables.
+type ClassDescribeDigests: codec + send {
+    opened: Bytes,
+    without_tables: Bytes,
+}
+
+fn class_describe_digests(take desc: runner.Describe, raw: Bytes) -> ClassDescribeDigests {
+    let opened = digest_of(raw)
+    if list.len(desc.tables) == 0 {
+        return ClassDescribeDigests(opened: clone(opened), without_tables: take opened)
+    }
+    let mut activation = take desc
+    activation.tables = list.new()
+    ClassDescribeDigests(
+        opened: take opened,
+        without_tables: digest_of(result.unwrap(runner.encode_describe(activation))),
+    )
 }
 
 type ClassSelection: codec + send {
@@ -305,6 +326,7 @@ fn harness_class_image(assembly: Bytes) -> ClassImage {
             binding: clone(assembly),
             called: None,
         ),
+        descriptions: None,
     )
 }
 

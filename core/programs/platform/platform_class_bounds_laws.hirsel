@@ -770,7 +770,10 @@ fn exercise_directory_capture(
     let mut r = take configured
     let mut db = take registry
     let mut line = approved_line(repos_class())
-    let description = describe_of(image())
+    let activation = describe_of(image())
+    let saved = result.unwrap(runner.encode_describe(activation))
+    let mut description = take activation
+    description.tables = [store.DeclaredCollection(name: "kv", id: 1, owner: 0, kind: 1)]
     let described = result.unwrap(runner.encode_describe(description))
     let identity = result.unwrap(runner.identity_digest(description))
     let mut binding: Inline[u8, 32] = [0; 32]
@@ -782,7 +785,9 @@ fn exercise_directory_capture(
     if let RetiredAfterPin(true) = scenario {
         line.retire = Delete
     }
-    must(class_approve(mut r.h, repos(), line), "approve fork")
+    let mut built = harness_class_image(identity)
+    built.descriptions = Some(class_describe_digests(clone(description), described))
+    approve_class_image(mut r, line, take built)
     let _ = seek_via_hub(mut r, mut db, hub, PLACE_R1)
     answer_opened(mut r, PLACE_R1, 1)
     let holder = last(r, PLACE_R1)
@@ -1190,7 +1195,7 @@ fn exercise_directory_capture(
     ) in [
         (take impostor, clone(described), false),
         (clone(plan), result.unwrap(runner.encode_describe(describe_of(identity))), false),
-        (clone(plan), clone(described), true),
+        (clone(plan), clone(saved), true),
     ] {
         let version = catalog_version(r)
         let answer = plan_bytes(runner.DirectoryForkAnswer(
