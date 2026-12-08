@@ -1044,7 +1044,12 @@ pub type PlaceRegistryOp: send =
         Option[Bytes],
         Sender[Result[RegistryEnsure, store.Error]],
     )
-    | RegistryForkRequestOp(PlaceClassBound, HubForkRequest, Sender[Result[Bytes, store.Error]])
+    | RegistryForkRequestOp(
+        PlaceClassBound,
+        ForkGrant,
+        HubForkRequest,
+        Sender[Result[Bytes, store.Error]],
+    )
     | RegistryRemoveOp(PlaceClassBound, Bytes, String, Sender[Result[RegistryRemove, store.Error]])
     | RegistryListOp(
         PlaceClassBound,
@@ -1105,11 +1110,11 @@ fn handle_place_registry(
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take res)
         },
-        RegistryForkRequestOp(take class, take request, take reply) => {
+        RegistryForkRequestOp(take class, take grant, take request, take reply) => {
             let answer = if map.contains(fences, place_class_number(class.tag)) {
                 Ok(hub_place_tag_reply(10u8))
             } else {
-                fork_request_in_registry(db, class, request)
+                fork_request_in_registry(db, class, grant, request)
             }
             // try_send-drop-ok: requester-owned reply
             let _ = channel.try_send(reply, take answer)

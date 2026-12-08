@@ -425,7 +425,7 @@ fn exchange_registry_turn_with_read_failure(
                 let problem = option.unwrap(replace(mut next_read, None))
                 result.unwrap(channel.send(reply, Error(take problem)))
             },
-            RegistryForkRequestOp(_, _, take reply) if option.is_some(next_read) => {
+            RegistryForkRequestOp(_, _, _, take reply) if option.is_some(next_read) => {
                 let problem = option.unwrap(replace(mut next_read, None))
                 result.unwrap(channel.send(reply, Error(take problem)))
             },
@@ -878,6 +878,33 @@ fn scoped_fork_request(dest: Bytes, source: Bytes, param_pos: u64) -> Bytes {
     take out
 }
 
+fn exchange_fork_grant(
+    db: store.Db,
+    class: PlaceClassBound,
+    owner: Bytes,
+    template: Option[Bytes],
+) -> Bytes {
+    let co: std.codec.Codec[ForkGrant] = std.codec.of()
+    let mut reply: Bytes = b"\x00"
+    result
+        .unwrap(std.codec.encode(
+        co,
+        mut reply,
+        ForkGrant(
+            catalog: clone(owner),
+            hub_store: store.identity(db),
+            hub_incarnation: 1,
+            class_tag: clone(class.tag),
+            fence: clone(class.fence),
+            template: clone(template),
+            class_incarnation: 1,
+            revision: 1,
+            tenant: "alpha",
+        ),
+    ))
+    take reply
+}
+
 @test
 fn fork_ingress_checks_both_keys_and_approved_slot(
     c: Clock,
@@ -888,6 +915,24 @@ fn fork_ingress_checks_both_keys_and_approved_slot(
     let (take hub, take bound, take parent) = exchange_hub(c, r)
     let mut db = take hub
     let mut class = take bound
+    let owner = exchange_bytes(16u64, 1u8)
+    let grant = exchange_fork_grant(db, class, owner, None)
+    let (other_hub, _, _) = exchange_hub(c, r)
+    let other_grant = exchange_fork_grant(other_hub, class, owner, None)
+    let version = store.version(store.snapshot(db))
+    let absent_name = scoped_fork_request(b"r-2", b"r-0", 0u64)
+    let (
+        foreign,
+        _,
+    ) = exchange_registry_turn(
+        mut db,
+        n,
+        tasks,
+        class,
+        [clone(absent_name), clone(absent_name)],
+        [other_grant, b"\x00"],
+    )
+    assert(foreign == [b"\x04", b"\x05"] && store.version(store.snapshot(db)) == version)
     let fork_frame = scoped_fork_request(b"r-2", b"r-1", 0u64)
     let (
         off,
@@ -945,7 +990,7 @@ fn fork_ingress_checks_both_keys_and_approved_slot(
         tasks,
         class,
         [clone(absent), clone(absent), clone(absent)],
-        [b"\x04", b"\x00", b""],
+        [b"\x04", clone(grant), b""],
     )
     assert(observed == [b"\x04", b"\x0d", b"\x05"])
     assert(sent == [clone(private_ask), clone(private_ask), clone(private_ask)])
@@ -958,15 +1003,31 @@ fn fork_ingress_checks_both_keys_and_approved_slot(
         tasks,
         class,
         [clone(absent), take absent],
-        [b"\x00", b"\x00"],
+        [clone(grant), clone(grant)],
         Some(Foreign),
     )
     assert(retried == [b"\x05", b"\x0d"])
     let children = result.unwrap(place_registry_list(db, class, None, 2u64, [], None))
     assert(list.len(children) == 1u64 && children[0u64].place == parent)
+    let (
+        fresh,
+        _,
+    ) = exchange_registry_turn(mut db, n, tasks, class, [clone(fork_frame)], [clone(grant)])
+    assert(fresh == [b"\x0e"])
+    let ChildLive(ChildFill(handed: First, ..)) = exchange_host_child(mut db, parent, owner) else {
+        fail("could not hand the uninitialized control to its first Catalog")
+    }
+    let wrong = exchange_fork_grant(db, class, exchange_bytes(16u64, 2u8), None)
+    let watermark = store.version(store.snapshot(db))
+    let (
+        wrong_owner,
+        _,
+    ) = exchange_registry_turn(mut db, n, tasks, class, [clone(fork_frame)], [take wrong])
+    assert(wrong_owner == [b"\x0d"] && store.version(store.snapshot(db)) == watermark)
     let first_template = exchange_bytes(32u64, 11u8)
     let other_template = exchange_bytes(32u64, 22u8)
     result.unwrap(place_registry_set_template(mut db, parent, clone(first_template)))
+    let template_grant = exchange_fork_grant(db, class, owner, Some(clone(other_template)))
     let mut template_request = scoped_fork_request(b"r-2", b"r-1", 0u64)
     list.truncate(mut template_request, list.len(fork_frame) - 8u64)
     list.put_word_le(mut template_request, 1u64)
@@ -974,8 +1035,15 @@ fn fork_ingress_checks_both_keys_and_approved_slot(
     let (
         hidden,
         _,
-    ) = exchange_registry_turn(mut db, n, tasks, class, [take template_request], [b"\x00"])
-    assert(hidden == [b"\x0d"])
+    ) = exchange_registry_turn(
+        mut db,
+        n,
+        tasks,
+        class,
+        [clone(template_request), take template_request],
+        [clone(grant), take template_grant],
+    )
+    assert(hidden == [b"\x04", b"\x0d"])
     let RemovedChild(
         _,
         _,
@@ -985,8 +1053,15 @@ fn fork_ingress_checks_both_keys_and_approved_slot(
     let (
         removed,
         _,
-    ) = exchange_registry_turn(mut db, n, tasks, class, [take fork_frame], [b"\x00\x00", b"\x00"])
-    assert(removed == hidden)
+    ) = exchange_registry_turn(
+        mut db,
+        n,
+        tasks,
+        class,
+        [take fork_frame],
+        [b"\x00\x00", clone(grant)],
+    )
+    assert(removed == [b"\x0d"])
     Ok(())
 }
 
@@ -1058,6 +1133,20 @@ fn fork_receipt_never_authorizes_an_empty_cache_fill(
         fail("source remained registered")
     }
     place_registry_mark_retired(mut db, source)?
+    let grant = exchange_fork_grant(db, class, owner, None)
+    let wrong = exchange_fork_grant(db, class, other, None)
+    let (
+        stale,
+        _,
+    ) = exchange_registry_turn(
+        mut db,
+        n,
+        tasks,
+        class,
+        [scoped_fork_request(b"r-2", b"r-1", 0)],
+        [take wrong],
+    )
+    assert(stale == [b"\x04"])
     let (
         answers,
         _,
@@ -1067,7 +1156,7 @@ fn fork_receipt_never_authorizes_an_empty_cache_fill(
         tasks,
         class,
         [scoped_fork_request(b"r-2", b"r-1", 0)],
-        [b"\x00"],
+        [take grant],
     )
     assert(
         list.len(answers) == 1

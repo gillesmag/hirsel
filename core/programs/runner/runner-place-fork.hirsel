@@ -1,5 +1,17 @@
 // The private application frame ends at the Hub. Its keys are application keys
 // within the parameter's class. Only a durable Hub handoff can start Catalog work.
+pub type ForkGrant: codec + send {
+    catalog: Bytes,
+    hub_store: store.StoreId,
+    hub_incarnation: u64,
+    class_tag: Bytes,
+    fence: Bytes,
+    template: Option[Bytes],
+    class_incarnation: u64,
+    revision: u64,
+    tenant: String,
+}
+
 type HubForkRequest: send {
     destination: Bytes,
     seed: Bytes,
@@ -77,11 +89,24 @@ fn hub_fork_frame(
     let Some(answer) = hub_exchange_upstream(mut up_w, mut up_r, approval) else {
         return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
     }
-    if answer != b"\x00" {
+    if list.len(answer) == 0u64 || answer[0u64] != 0u8 {
         if answer == b"\x03" || answer == b"\x04" || answer == b"\x06" {
             return take answer
         }
         return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+    }
+    let co: std.codec.Codec[ForkGrant] = std.codec.of()
+    let Ok(grant) = std.codec.decode(co, list.slice(answer, 1u64, list.len(answer))) else {
+        return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+    }
+    if grant.class_tag != class.tag
+        || grant.fence != class.fence
+        || grant.template != request.template
+        || list.len(grant.catalog) != 16u64
+        || grant.hub_incarnation == 0u64
+        || grant.class_incarnation == 0u64
+        || grant.revision == 0u64 {
+        return hub_place_tag_reply(PLACE_REPLY_DENIED)
     }
     if request.source == request.destination {
         return hub_place_tag_reply(PLACE_REPLY_CONFLICT)
@@ -93,6 +118,7 @@ fn hub_fork_frame(
             Ok(PlaceRegistryCommand(box
                 .new(RegistryForkRequestOp(
                 clone(class),
+                clone(grant),
                 option.unwrap(replace(mut args, None)),
                 take done,
             ))))
@@ -121,6 +147,7 @@ fn same_fork_request(intent: ForkIntent, request: HubForkRequest) -> bool {
 fn fork_request_in_registry(
     db: store.Db,
     class: PlaceClassBound,
+    grant: ForkGrant,
     request: HubForkRequest,
 ) -> Result[Bytes, store.Error] waits {
     let (classes, children) = place_registry(db)?
@@ -130,7 +157,9 @@ fn fork_request_in_registry(
     let Some(record) = store.get(reader, snap, classes, number)? else {
         return Ok(hub_place_tag_reply(PLACE_REPLY_DENIED))
     }
-    if record.store != store.identity(db) || record.fence != class.fence {
+    if record.store != store.identity(db)
+        || record.store != grant.hub_store
+        || record.fence != class.fence {
         return Ok(hub_place_tag_reply(PLACE_REPLY_DENIED))
     }
     let names = store.place_names(db)?
@@ -138,6 +167,12 @@ fn fork_request_in_registry(
         let dest = place_key_from(class.tag, record.secret, birth, request.destination)
         let Some(row) = store.get(reader, snap, children, dest)? else {
             return Error(Conflict("Place name has no child"))
+        }
+        match view row.fate {
+            Live(Empty) => (),
+            _ => if row.handed != Some(clone(grant.catalog)) {
+                return Ok(hub_place_tag_reply(PLACE_REPLY_DENIED))
+            },
         }
         return Ok(
             match view row.fate {
@@ -166,11 +201,19 @@ fn fork_request_in_registry(
     let Some(source) = store.get(reader, snap, children, src)? else {
         return Error(Conflict("Place name has no child"))
     }
-    let Live(_) = view source.fate else {
-        return Ok(hub_place_tag_reply(13u8))
-    }
     if source.template != request.template {
         return Ok(hub_place_tag_reply(13u8))
+    }
+    let Live(found) = view source.fate else {
+        return Ok(hub_place_tag_reply(13u8))
+    }
+    match view source.handed {
+        Some(owner) if owner != grant.catalog => return Ok(hub_place_tag_reply(13u8)),
+        None => match found {
+            Empty => return Ok(hub_place_tag_reply(14u8)),
+            Fork(_, _) => return Error(Conflict("seated fork has no Catalog")),
+        },
+        _ => (),
     }
     Ok(hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE))
 }

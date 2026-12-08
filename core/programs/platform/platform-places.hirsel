@@ -443,7 +443,33 @@ fn fork_grant(
     if class_fence != field_bytes(f.raw, fence) {
         return place_tag(PLACE_DENIED)
     }
-    ensure_admission(h, class, f)
+    let allowed = ensure_admission(h, class, f)
+    if allowed != b"\x00" {
+        return take allowed
+    }
+    let Some((hi, lo)) = hub.store_id else {
+        return place_unavailable()
+    }
+    let grant = runner.ForkGrant(
+        catalog: clone(h.catalog_instance),
+        hub_store: store.StoreId(hi, lo),
+        hub_incarnation: hub.incarnation,
+        class_tag: take key,
+        fence: take class_fence,
+        template: match f.template {
+            Some(field) => Some(clone(field_bytes(f.raw, field))),
+            None => None,
+        },
+        class_incarnation: row.incarnation,
+        revision: row.retirement_revision,
+        tenant: string.from(hub.tenant),
+    )
+    let co: std.codec.Codec[runner.ForkGrant] = std.codec.of()
+    let mut reply = take allowed
+    if let Error(_) = std.codec.encode(co, mut reply, grant) {
+        return place_unavailable()
+    }
+    take reply
 }
 
 // The seed reply of group `place`: the seed bytes and application key from its cached
