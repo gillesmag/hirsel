@@ -174,3 +174,38 @@ fn abort_fork(
     send_stream(mut hub, from, Aborted(clone(q), generation, take proof))
     Ok(())
 }
+
+// A finished private order occupies its reservation as an incumbent. The
+// reserved total includes held Places, so the single slot remains occupied.
+fn charge_fork(mut c: Control, node: u64, seated: bool, up: bool) {
+    shift(
+        mut c.load,
+        node,
+        NodeLoad(
+            held: if seated {
+                1
+            } else {
+                0
+            },
+            incoming: 0,
+            reserved: 1,
+        ),
+        up,
+    )
+}
+
+type ForkLedgerTables = (
+    store.Table[u64, platform.operator.ForkReservation],
+    store.Table[u64, (platform.operator.ForkFinish, Bytes)],
+)
+
+fn fork_charge(
+    tx: store.Tx,
+    t: ForkLedgerTables,
+    place: u64,
+) -> Result[Option[(u64, bool)], store.Error] {
+    let Some(q) = store.fetch(tx, t.0, place)? else {
+        return Ok(None)
+    }
+    Ok(Some((q.node, option.is_some(store.fetch(tx, t.1, place)?))))
+}

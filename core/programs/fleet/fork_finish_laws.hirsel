@@ -129,6 +129,7 @@ fn fleet_finishes_only_the_reserved_unclaimed_fork(
         binding: point.binding,
         child: plan.child,
     )
+    let incumbent_count = drain_of(cl, q.node).held
     assert(send_fork_reserve(mut cl, clock, random, key, q) == ForkHeld)
     let mut dst = result
         .unwrap(live.place_client(
@@ -197,7 +198,7 @@ fn fleet_finishes_only_the_reserved_unclaimed_fork(
             refused = true
         }
     }
-    assert(refused)
+    assert(refused && drain_of(cl, q.node).held == incumbent_count)
     for delivery in 0u64 .. 2 {
         let start = host.mono_ns(clock)
         let first = list.len(cl.wires1)
@@ -233,6 +234,9 @@ fn fleet_finishes_only_the_reserved_unclaimed_fork(
                 && !status_lists(mut cl, q.place)
                 && held_count(cl) == 1,
         )
+        if drain_of(cl, q.node).held != incumbent_count + 1 {
+            fail("the verified private seat is missing from the incumbent node's drain status")
+        }
         if delivery == 0 {
             let at = place_bucket(network, cl.port, cl.key, a.place)
             let client = result.unwrap(live.place_client(at, tasks, clock, random))
@@ -262,6 +266,7 @@ fn fleet_finishes_only_the_reserved_unclaimed_fork(
             }
         }
         reopen_controller(mut cl, random)
+        assert(drain_of(cl, q.node).held == incumbent_count + 1)
     }
     // The verified private order survives a later 404, even before a public Place row.
     let saved_head = option.unwrap(law_fetch(mut dst, "head"))
@@ -279,7 +284,11 @@ fn fleet_finishes_only_the_reserved_unclaimed_fork(
         cl.control.tables.erase_orders,
         q.place,
     ))))
-    assert(held_count(cl) == 1 && retained_count(cl) == 0)
+    assert(
+        held_count(cl) == 1
+            && retained_count(cl) == 0
+            && drain_of(cl, q.node).held == incumbent_count + 1,
+    )
     law_store(mut dst, "head", take saved_head)
     let (_, detach, _, _) = erase_order_for(mut cl, clock, random, q.place, 1, 1)
     assert(detach.store == Some(plan.child) && detach.auth.expect != None)

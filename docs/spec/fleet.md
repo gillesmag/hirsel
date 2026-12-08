@@ -1280,7 +1280,10 @@ host caps and the node's placement capacity. Before replying with a signed `Rese
 Fleet persists the exclusive hold and charges one host request and one reserved node slot.
 The hold issues no stream grant or genesis Order. A matching retry can recover it at
 capacity. A different intent or ordinary want for that number receives `Taken`.
-Controller startup rebuilds reserved load for holds whose terminal head has yet to pin.
+An outstanding hold consumes one reserved slot. A private restored order makes that
+slot count as held in the incumbent node's score and drain status. Controller startup
+rebuilds both counts from the durable hold and order. The verified terminal pin
+removes the slot from node load and transfers the host request charge to retained.
 
 To finish a reservation, the Catalog signs `FinishFork` over the reservation, encoded
 pinned plan, exact predecessor and receipt digest. Fleet checks the plan against the

@@ -114,16 +114,22 @@ fn resolve_fork_seat(
         stream_hi: q.stream.1,
         stream_lo: q.stream.2,
     )
-    let ran = store.run(
+    let env = (
+        store.copy_env(c.tables),
+        store.copy_env(d.tables),
+        store.copy_env(body),
+        clone(proof),
+        take entry,
+    )
+    let (
+        ticket,
+        issued,
+    ) = commit_place(
+        mut c,
         mut db,
-        None,
-        (
-            store.copy_env(c.tables),
-            store.copy_env(d.tables),
-            store.copy_env(body),
-            clone(proof),
-            take entry,
-        ),
+        q.place,
+        ForkLedger,
+        env,
         fn(
             mut tx: store.Tx,
             e: (
@@ -145,11 +151,7 @@ fn resolve_fork_seat(
             store.put(mut tx, e.1.streams, clone(e.4), held.generation)?
             Ok(true)
         },
-    )
-        ?=> |_| Storage
-    let Committed(store.Done(value: issued, ticket, ..)) = ran else {
-        return Error(Storage)
-    }
+    )?
     if issued {
         store.durable(mut db, ticket) ?=> |_| Storage
         return Ok(Ok(take proof))

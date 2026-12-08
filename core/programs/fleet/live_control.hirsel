@@ -373,6 +373,7 @@ type PlaceWrite =
     | Deleted
     | Ended
     | Untouched
+    | ForkLedger
     | ReserveFork(platform.operator.ForkReservation)
 
 /// The one function that commits a `fleet.places` row, or the `removals` row that ends a
@@ -392,43 +393,70 @@ fn commit_place[E: inert, R](
     let tables = (
         store.copy_env(c.tables.places),
         store.copy_env(c.tables.removals),
-        store.copy_env(c.tables.fork_holds),
+        (store.copy_env(c.tables.fork_holds), store.copy_env(c.tables.fork_orders)),
     )
     let ran = store.run(
         mut db,
         None,
         ((also, store.copy_env(env)), take tables, place, store.copy_env(write)),
-        fn(mut tx, e) -> Result[(Option[PlaceRow], bool, R), store.Error] {
+        fn(
+            mut tx,
+            e,
+        ) -> Result[
+            (Option[PlaceRow], bool, Option[(u64, bool)], Option[(u64, bool)], R),
+            store.Error,
+        ] {
             let ended = match e.3 {
-                Untouched => false,
+                Untouched | ForkLedger | ReserveFork(_) => false,
                 _ => option.is_some(store.fetch(tx, e.1.1, e.2)?),
             }
             let old: Option[PlaceRow] = match e.3 {
-                Untouched => None,
+                Untouched | ForkLedger | ReserveFork(_) => None,
                 _ if ended => None,
                 _ => store.fetch(tx, e.1.0, e.2)?,
             }
+            let fork = match e.3 {
+                ReserveFork(_) | ForkLedger => true,
+                _ => false
+            }
+            let before = if fork {
+                fork_charge(tx, e.1.2, e.2)?
+            } else {
+                None
+            }
             match e.3 {
                 Put(row) => store.put(mut tx, e.1.0, e.2, clone(row))?,
-                ReserveFork(q) => store.put(mut tx, e.1.2, e.2, clone(q))?,
+                ReserveFork(q) => store.put(mut tx, e.1.2.0, e.2, clone(q))?,
                 Deleted => {
                     let _ = store.delete(mut tx, e.1.0, e.2)?
                 },
                 _ => (),
             }
             let value = (e.0.0)(mut tx, e.0.1)?
-            Ok((take old, ended, take value))
+            let after = if fork {
+                fork_charge(tx, e.1.2, e.2)?
+            } else {
+                None
+            }
+            Ok((take old, ended, before, after, take value))
         },
     )
         ?=> |_| Storage
-    let Committed(store.Done(value: (take old, ended, take value), ticket, ..)) = take ran else {
+    let Committed(
+        store.Done(value: (take old, ended, before, after, take value), ticket, ..),
+    ) = take ran else {
         return Error(Storage)
     }
     if let Some(was) = old {
         charge(mut c, was, false)
     }
-    if let ReserveFork(q) = write {
-        shift(mut c.load, q.node, NodeLoad(held: 0, incoming: 0, reserved: 1), true)
+    if before != after {
+        if let Some((node, seated)) = before {
+            charge_fork(mut c, node, seated, false)
+        }
+        if let Some((node, seated)) = after {
+            charge_fork(mut c, node, seated, true)
+        }
     }
     if let Put(row) = write {
         if !ended {
@@ -852,8 +880,11 @@ pub fn places_open(mut c: Control, mut d: Deliveries, db: store.Db) -> Result[()
     let snap = store.snapshot(db)
     let mut holds = store.scan(reader, snap, c.tables.fork_holds, Unbounded, Unbounded)
         ?=> |_| Storage
-    while let Some((_, q)) = store.next(reader, mut holds) ?=> |_| Storage {
-        shift(mut c.load, q.node, NodeLoad(held: 0, incoming: 0, reserved: 1), true)
+    while let Some((place, q)) = store.next(reader, mut holds) ?=> |_| Storage {
+        let seated = option.is_some(
+            store.get(reader, snap, c.tables.fork_orders, place) ?=> |_| Storage,
+        )
+        charge_fork(mut c, q.node, seated, true)
     }
     let mut places_cur = store.scan(reader, snap, c.tables.places, Unbounded, Unbounded)
         ?=> |_| Storage

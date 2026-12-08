@@ -106,42 +106,34 @@ fn pin_retained(
         retired_at_ms,
         end_ms,
     ))
-    let ran = store.run(
+    let env = (store.copy_env(c.tables), place, take next, (end_ms, place))
+    let (
+        ticket,
+        pinned,
+    ) = commit_place(
+        mut c,
         mut db,
-        None,
-        (store.copy_env(c.tables), place, take next, (end_ms, place)),
-        fn(mut tx, e) -> Result[(bool, Option[u64]), store.Error] {
+        place,
+        ForkLedger,
+        env,
+        fn(mut tx, e) -> Result[bool, store.Error] {
             let Some(pending) = store.fetch(tx, e.0.removals, e.1)? else {
-                return Ok((false, None))
+                return Ok(false)
             }
             if pending.generation != e.2.generation || pending.phase != Erasing {
-                return Ok((false, None))
+                return Ok(false)
             }
             store.put(mut tx, e.0.removals, e.1, clone(e.2))?
             store.put(mut tx, e.0.removal_due, e.3, 0u8)?
             release_host_slot(mut tx, e.0, e.1)?
             shift_retained_slot(mut tx, e.0, e.1, true)?
             ack_class_removal(mut tx, e.0, e.1)?
-            let charged_node = match store.fetch(tx, e.0.fork_holds, e.1)? {
-                Some(q) => {
-                    let _ = store.delete(mut tx, e.0.fork_orders, e.1)?
-                    let _ = store.delete(mut tx, e.0.fork_holds, e.1)?
-                    Some(q.node)
-                },
-                None => None,
-            }
-            Ok((true, charged_node))
+            let _ = store.delete(mut tx, e.0.fork_orders, e.1)?
+            let _ = store.delete(mut tx, e.0.fork_holds, e.1)?
+            Ok(true)
         },
-    )
-        ?=> |_| Storage
-    let Committed(done) = ran else {
-        return Error(Storage)
-    }
-    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
-    let (pinned, charged_node) = done.value
-    if let Some(node) = charged_node {
-        shift(mut c.load, node, NodeLoad(held: 0, incoming: 0, reserved: 1), false)
-    }
+    )?
+    store.durable(mut db, ticket) ?=> |_| Storage
     if pinned {
         let _ = map.remove(mut c.erases, place)
     }
