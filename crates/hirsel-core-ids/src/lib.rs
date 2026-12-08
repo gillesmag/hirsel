@@ -39,7 +39,7 @@ hirsel_guard::install!();
 use sha2::{Digest, Sha256};
 
 /// Version byte of PROG-9 code identities.
-pub const CODE_IDENTITY_VERSION: u8 = 2;
+pub const CODE_IDENTITY_VERSION: u8 = 3;
 
 /// Thread pin declaration of a native foreign module (FFI-2, FFI-7).
 /// Encoded as one byte in canonical package content `C`, the foreign leaf,

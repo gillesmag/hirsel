@@ -316,7 +316,8 @@ shift       = additive, { ( "<<" | ">>" ), additive } ;
 additive    = product, { ( "+" | "-" ), product } ;
 product     = prefix, { ( "*" | "/" | "%" ), prefix } ;
 prefix      = ( "-" | "!" | "~" | "take" | "mut" | "copy" | "view" ), prefix | postfix ;
-postfix     = primary, { "(", list(argument), ")" | "[", expression, "]"
+explicit-call = type-path, "::", "[", nonempty(type), "]", "(", list(argument), ")" ;
+postfix     = ( primary | explicit-call ), { "(", list(argument), ")" | "[", expression, "]"
                        | ".", ( member-name | digits(digit) ) | "?" }, [ "?=>", mapper ] ;
 mapper      = type-path | "|", pattern-atom, "|", prefix ;
 argument    = [ member-name, ":" ], expression | ( "bytes" | "steps" ), expression ;
@@ -390,8 +391,9 @@ Precedence, strongest first:
 | assignment | statement only, no chaining |
 
 The grammar is context-free. Parsing needs no names or types: types appear only after
-`:` and `->`, an **ascription** `(e : T)` included, inside `[ ]` after a type path or after the keyword `bytes` ([MEM-33](budgets.md#mem-33-reading-a-logical-charge); as an argument, `bytes [` always begins that form, so a marked argument that starts with an array literal, such as `[a, b][i]`, is parenthesized) and on the right of a type definition; expressions never carry type
-arguments, so postfix `[ ]` always indexes; a `?=>` ends its postfix chain, so a call, index, field
+`:` and `->`, an **ascription** `(e : T)` included, inside `[ ]` after a type path or after the keyword `bytes` ([MEM-33](budgets.md#mem-33-reading-a-logical-charge); as an argument, `bytes [` always begins that form, so a marked argument that starts with an array literal, such as `[a, b][i]`, is parenthesized) and on the right of a type definition; only a direct path immediately followed by `::[types](args)` takes explicit call types.
+`::` is one token; it and the required `(` obey the call continuation newline rule.
+Postfix `[ ]` without `::` always indexes, including in `f[T](x)`; a `?=>` ends its postfix chain, so a call, index, field
 or `?` after its mapper is refused, at that token, and is written `(e ?=> m).f`; constructors, variants and calls share call
 syntax and are told apart by name resolution; braces after a condition begin a block,
 because records are built with parentheses. On the right of a type definition, two or more

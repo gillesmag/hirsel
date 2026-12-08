@@ -1,6 +1,147 @@
 use super::*;
 
 impl Cx<'_, '_, '_> {
+    pub(in crate::body) fn opaque_method_detail(
+        &mut self,
+        before: usize,
+        callee: NodeId,
+        n: NodeId,
+        arity: usize,
+    ) {
+        let callee = self.cause(callee);
+        let call = self.span(n);
+        if let Some(r) = self.out.refusals[before..].last_mut()
+            && r.primary == callee
+            && let Some(RefusalDetail::OpaqueField {
+                receiver_type,
+                receiver,
+                member,
+            }) = r.detail.as_deref()
+            && member.end == callee.span.end
+        {
+            r.detail = Some(Box::new(RefusalDetail::OpaqueMethod {
+                receiver_type: receiver_type.clone(),
+                receiver: *receiver,
+                member: *member,
+                call,
+                arity,
+            }));
+        }
+    }
+
+    pub(in crate::body) fn shown_callee(&self, callee: DiagnosticCallee) -> String {
+        use std::fmt::Write;
+        let index = match callee {
+            DiagnosticCallee::Named(index) => index,
+            DiagnosticCallee::Value(ty) => return self.shown(ty),
+        };
+        let function = &self.p.fns[index];
+        let symbols = &self.p.index.symbols;
+        let mut text = format!("{}(", function.path);
+        for (i, parameter) in function.params.iter().enumerate() {
+            if i != 0 {
+                text.push_str(", ");
+            }
+            if parameter.bytes {
+                text.push_str("bytes ");
+            } else if parameter.mode != Mode::View {
+                write!(text, "{} ", parameter.mode.keyword()).unwrap();
+            }
+            write!(
+                text,
+                "{}: {}",
+                symbols.text(parameter.name),
+                self.shown_in(parameter.ty, function)
+            )
+            .unwrap();
+        }
+        write!(text, ") -> {}", self.shown_in(function.result, function)).unwrap();
+        if function.waits {
+            text.push_str(" waits");
+        }
+        text
+    }
+
+    /// LANG-18: a mapper takes its one argument, the error payload, by `take`.
+    pub(in crate::body) fn mapper_mode(&mut self, n: NodeId, mode: Option<Mode>) -> bool {
+        if !self.mapped_error.is_some_and(|(node, ..)| node == n) {
+            return true;
+        }
+        if let Some(mode) = mode
+            && mode != Mode::Take
+        {
+            let message = "a `?=>` mapper takes the error payload by `take`";
+            self.refuse_compared("LANG-18", n, mode.keyword(), "take", message);
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn refuse_explicit_callee(&mut self, head: NodeId) {
+        self.refuse_at(
+            "LANG-12",
+            self.op_span(head),
+            "explicit type arguments require a named generic function",
+        );
+    }
+
+    pub(in crate::body) fn seed_call(
+        &mut self,
+        f: usize,
+        head: NodeId,
+        types: &[NodeId],
+        scratch: &mut CallScratch,
+    ) -> bool {
+        let g = &self.p.fns[f];
+        scratch.found.clear();
+        scratch.found.resize(g.generics.len(), None);
+        scratch.checked.clear();
+        scratch.checked.resize(g.generics.len(), false);
+        if types.is_empty() {
+            return true;
+        }
+        let count = g.generics.iter().filter(|g| !g.region).count();
+        if count == 0 {
+            self.refuse_explicit_callee(head);
+            return false;
+        }
+        if types.len() != count {
+            let at = types
+                .get(count)
+                .map_or_else(|| self.close_brace(head), |&n| self.span(n));
+            self.refuse_compared_at(
+                "LANG-12",
+                at,
+                types.len().to_string(),
+                count.to_string(),
+                format!("expected {count} type arguments"),
+            );
+            return false;
+        }
+        for ((slot, _), &site) in g
+            .generics
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| !g.region)
+            .zip(types)
+        {
+            let ty = self.ty(site);
+            if ty == ERROR {
+                return false;
+            }
+            scratch.found[slot] = Some(ty);
+            let before = self.out.refusals.len();
+            self.determined(f, &scratch.found, &mut scratch.checked, site, site);
+            if let Some(r) = self.out.refusals.get_mut(before) {
+                if let Some(callee) = r.callee.as_deref_mut() {
+                    callee.formal = Some(slot as u32);
+                }
+                return false;
+            }
+        }
+        true
+    }
+
     pub(super) fn refuse_missing_call_arguments(
         &mut self,
         n: NodeId,

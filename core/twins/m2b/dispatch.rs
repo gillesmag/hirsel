@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 const PERIOD: Duration = Duration::from_millis(1);
 const BUDGET: Duration = Duration::from_secs(10);
 const DOUBLE: &[u8] =
-    b"\x02rpc@1/handlers/double(core@1/core/List[u8])->core@1/core/Result[core@1/core/List[u8],core@1/core/Capacity]";
+    b"\x03rpc@1/handlers/double(core@1/core/List[u8])->core@1/core/Result[core@1/core/List[u8],core@1/core/Capacity]";
 
 type Handler = fn(&[u8]) -> Vec<u8>;
 

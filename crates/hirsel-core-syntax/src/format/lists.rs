@@ -20,8 +20,13 @@ pub(super) fn delimiters(tree: &Tree, id: NodeId) -> Option<Delimiters> {
             children,
             matches!(node.kind, Parameters | Generics | Array) || children.len() > 1,
         ),
-        Call | TypeArguments | ConstructorPattern | Index | Match => {
-            let open = next_significant(tree, tree.node(children[0]).origin.tokens.end, range.end)?;
+        Call | ExplicitCallee | TypeArguments | ConstructorPattern | Index | Match => {
+            let start = if node.kind == ExplicitCallee {
+                node.token?.0 + 1
+            } else {
+                tree.node(children[0]).origin.tokens.end
+            };
+            let open = next_significant(tree, start, range.end)?;
             let delimiter = match node.kind {
                 Call | ConstructorPattern => TokenKind::LParen,
                 Match => TokenKind::LBrace,

@@ -130,7 +130,7 @@ pub fn ts_frame_describe(out: Stdout) -> Result[(), Exit] waits {
     let value: std.codec.Codec[u64] = std.codec.of()
     let toggle = fixture_entry(
         Compute,
-        b"\x02fixture@1/main/toggle(take u64)->u64",
+        b"\x03fixture@1/main/toggle(take u64)->u64",
         value,
         schema_of(value),
         None,
@@ -145,7 +145,7 @@ pub fn ts_frame_describe(out: Stdout) -> Result[(), Exit] waits {
     let reply: std.codec.Codec[Result[Reply, Problem]] = std.codec.of()
     let commit = fixture_entry(
         Transact,
-        b"\x02fixture@1/main/commit(take u64)->core@1/core/Result[fixture@1/main/Reply,fixture@1/main/Problem]",
+        b"\x03fixture@1/main/commit(take u64)->core@1/core/Result[fixture@1/main/Reply,fixture@1/main/Problem]",
         value,
         schema_of(reply),
         Some(Recovered),
@@ -158,7 +158,7 @@ pub fn ts_frame_describe(out: Stdout) -> Result[(), Exit] waits {
     let event_value: std.codec.Codec[EventValue] = std.codec.of()
     let events = fixture_entry(
         Query,
-        b"\x02fixture@1/main/events(take ())->EventValue",
+        b"\x03fixture@1/main/events(take ())->EventValue",
         std.codec.of_unit(),
         result.unwrap(runner.query_result_schema(event_value, slots)),
         None,
@@ -174,7 +174,7 @@ pub fn ts_frame_describe(out: Stdout) -> Result[(), Exit] waits {
     let feed_fp = std.codec.fingerprint_of(feed_result)
     let feed = fixture_entry(
         Event,
-        b"\x02fixture@1/main/feed(take ())->EventValue",
+        b"\x03fixture@1/main/feed(take ())->EventValue",
         std.codec.of_unit(),
         take feed_result,
         None,
@@ -217,7 +217,7 @@ pub fn ts_frame_describe(out: Stdout) -> Result[(), Exit] waits {
         mut exported,
         fixture_entry(
             Query,
-            b"\x02fixture@1/main/rows(take u32)->Bytes",
+            b"\x03fixture@1/main/rows(take u32)->Bytes",
             std.codec.of_u32(),
             take rows,
             None,

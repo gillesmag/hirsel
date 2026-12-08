@@ -206,7 +206,10 @@ impl<'a> Lower<'a> {
             false
         } else if right.left == Ascription {
             true
-        } else if matches!(b, Comma | Colon | Semicolon | RParen | RBracket | Question) {
+        } else if matches!(
+            b,
+            Comma | Colon | DoubleColon | Semicolon | RParen | RBracket | Question
+        ) {
             false
         } else if b == Dot {
             left.right != TupleIndex && matches!(a, Integer | Float)

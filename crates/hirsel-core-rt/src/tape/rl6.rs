@@ -577,7 +577,7 @@ fn entry_and_end() {
     let mut value = varint(2 << 20);
     value.extend(vec![0x2a; 2 << 20]);
     value.push(0);
-    let mut joined = vec![1, 2];
+    let mut joined = vec![1, 3];
     joined.extend(16u64.to_le_bytes());
     joined.push(0);
     joined.extend(&value);
@@ -623,7 +623,7 @@ fn entry_and_end() {
         let frames = decoder.block(payload, flags == 2).unwrap();
         if let Some(entry) = decoder.take_entry() {
             let body = entry.body();
-            assert_eq!(body.descriptor, [2]);
+            assert_eq!(body.descriptor, [3]);
             assert_eq!(body.n, 16);
             assert_eq!(body.value.bytes(), value);
             let mut encoded = Vec::new();

@@ -47,7 +47,7 @@ fn scalar(op: u8) -> Vec<u8> {
 fn entry(module: &str, name: &str) -> Exported {
     Exported {
         kind: EntryKind::Compute,
-        identity: format!("\x02app@1/{module}/{name}(take u64)->u64").into_bytes(),
+        identity: format!("\x03app@1/{module}/{name}(take u64)->u64").into_bytes(),
         args: scalar(6),
         result: scalar(6),
         recovery: None,
@@ -136,9 +136,9 @@ import assert from 'node:assert/strict';
 import {bind} from './entries.js';
 const {call} = bind({call: (want, args, decode) =>
   [new TextDecoder().decode(want.identity), decode(args)]});
-assert.deepEqual(call.a.get(123n), ['\x02app@1/a/get(take u64)->u64', 123n]);
-assert.deepEqual(call.b.get(321n), ['\x02app@1/b/get(take u64)->u64', 321n]);
-assert.deepEqual(call.x.y.get(42n), ['\x02app@1/x/y/get(take u64)->u64', 42n]);
+assert.deepEqual(call.a.get(123n), ['\x03app@1/a/get(take u64)->u64', 123n]);
+assert.deepEqual(call.b.get(321n), ['\x03app@1/b/get(take u64)->u64', 321n]);
+assert.deepEqual(call.x.y.get(42n), ['\x03app@1/x/y/get(take u64)->u64', 42n]);
 "#,
             ])
             .status()
@@ -153,19 +153,19 @@ assert.deepEqual(call.x.y.get(42n), ['\x02app@1/x/y/get(take u64)->u64', 42n]);
         ["x", "toggle"]
     );
     assert_eq!(
-        stub_path(b"\x02runner@1/runner_launch/echo(take u64)->u64").unwrap(),
+        stub_path(b"\x03runner@1/runner_launch/echo(take u64)->u64").unwrap(),
         ["runner_launch", "echo"]
     );
     let generic_cases: &[(&[u8], [&str; 2])] = &[
         (
-            b"\x02app@1/main/pick[u64]{plain[u64]}($0,$0)->$0",
+            b"\x03app@1/main/pick[u64]{plain[u64]}($0,$0)->$0",
             ["main", "pick"],
         ),
         (
-            b"\x02app@1/main/swap[u64,core@1/core/Text]{send[u64]}(take($0,$1))->($1,$0)",
+            b"\x03app@1/main/swap[u64,core@1/core/Text]{send[u64]}(take($0,$1))->($1,$0)",
             ["main", "swap"],
         ),
-        (b"\x02app@1/main/a%5Bb(u64)->u64", ["main", "a[b"]),
+        (b"\x03app@1/main/a%5Bb(u64)->u64", ["main", "a[b"]),
     ];
     for &(identity, expected) in generic_cases {
         assert_eq!(stub_path(identity).unwrap(), expected);
@@ -180,7 +180,7 @@ assert.deepEqual(call.x.y.get(42n), ['\x02app@1/x/y/get(take u64)->u64', 42n]);
     assert!(!out.exists());
     d.exported.truncate(2);
     d.exported[0].identity = generic_cases[0].0.to_vec();
-    d.exported[1].identity = b"\x02app@1/main/pick[u32]{plain[u32]}($0,$0)->$0".to_vec();
+    d.exported[1].identity = b"\x03app@1/main/pick[u32]{plain[u32]}($0,$0)->$0".to_vec();
     assert_eq!(
         write(&d, &out).unwrap_err().to_string(),
         "DuplicateStubName(main::pick, main::pick)"
@@ -376,7 +376,7 @@ fn sdk_describe_names_or_refuses_every_collection_kind_hook_role_and_http_mode()
         wire.extend(0u32.to_le_bytes());
         wire.extend(1u32.to_le_bytes());
         wire.extend(role.to_le_bytes());
-        blob(&mut wire, b"\x02app@1/main/leave");
+        blob(&mut wire, b"\x03app@1/main/leave");
         blob(&mut wire, &[1; 32]);
         wire.extend(8192u64.to_le_bytes());
         wire.extend(50u64.to_le_bytes());
@@ -525,7 +525,7 @@ fn sdk_event_entry_contract() {
     wire.truncate(hooks_start);
     wire.extend_from_slice(&1u32.to_le_bytes());
     wire.extend_from_slice(&0u32.to_le_bytes());
-    blob(&mut wire, b"\x02app@1/main/admit");
+    blob(&mut wire, b"\x03app@1/main/admit");
     blob(&mut wire, &[1; 32]);
     wire.extend_from_slice(&8192u64.to_le_bytes());
     wire.extend_from_slice(&50u64.to_le_bytes());
@@ -546,7 +546,7 @@ fn sdk_event_entry_contract() {
                 "identity":feed.identity, "revision":feed.revision, "args_fp":"7465576384521540656",
                 "result_fp":fp.to_string(), "slots":[], "args":scalar_ast(0),
                 "result":scalar_ast(0), "event":{"payload":scalar_ast(3)}}],
-            "hooks":[{"role":"connect","identity":b"\x02app@1/main/admit".to_vec(),
+            "hooks":[{"role":"connect","identity":b"\x03app@1/main/admit".to_vec(),
                 "revision":vec![1;32], "byte_limit":"8192", "step_limit":"50"}]
         })
     );

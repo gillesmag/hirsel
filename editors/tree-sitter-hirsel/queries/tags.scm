@@ -10,9 +10,9 @@
 (constant_definition
   name: (identifier) @name) @definition.constant
 
-(call_expression
+(_
   function: (identifier) @name) @reference.call
 
-(call_expression
+(_
   function: (field_expression
     field: (identifier) @name)) @reference.call

@@ -1,9 +1,9 @@
 //! PROG-9 identity bytes: the one encoder of `code.identity`.
 //!
-//! Version 2 is the byte `0x02` followed by the UTF-8 text `D A S`. `D` is the definition
+//! Version 3 is the byte `0x03` followed by the UTF-8 text `D A S`. `D` is the definition
 //! identity, with every byte of a component other than an ASCII letter, digit or `_`
 //! written `%XX`. `A` is the type arguments and their declared dictionaries, in the order
-//! their parameters first occur in `S`. `S` is the header's meaning: no parameter names; the default mode is
+//! their parameters first occur in `S`, then absent slots in declaration order. `S` is the header's meaning: no parameter names; the default mode is
 //! not written; no generics list; roots `^i` (a region generic, numbered by first
 //! naming in the parameters then the result, any named in neither next in declared
 //! order) and `#i` (a parameter by its position); type paths are definition identities, aliases expanded; a missing result is
@@ -87,9 +87,7 @@ fn identity_recipe(
         w.punct(":");
         w.written_root(*b);
     }
-    if w.parameters.len() != type_count {
-        return None;
-    }
+    complete_type_order(fd, &mut w.parameters);
     let mut prefix = Words::new(decls, false);
     prefix.recipe = Some(DescriptorRecipe::default());
     prefix.definition(key.map_or(&fd.path, |key| &key.definition));
@@ -103,21 +101,10 @@ fn identity_recipe(
         }
         prefix.punct("]");
         let mut separator = "{";
-        let mut dictionaries = Vec::new();
-        if let Some(key) = key {
-            let mut selected = key.dictionaries.iter();
-            dictionaries.extend(fd.generics.iter().map(|generic| {
-                // The instance key stores dictionaries by slot, then bound bit.
-                (0..u16::BITS)
-                    .filter(|&bit| generic.bounds & (1 << bit) != 0)
-                    .filter_map(|_| selected.next()?.split_once('[').map(|(bound, _)| bound))
-                    .collect::<Vec<_>>()
-            }));
-        }
+        // PROG-10's flattened rows include implied bounds and internal dictionaries.
+        // PROG-9 projects the written bounds of each owning slot instead.
         for &slot in &w.parameters {
-            for bound in declared_bound_names(fd.generics[slot as usize].bounds)
-                .filter(|bound| key.is_none() || dictionaries[slot as usize].contains(bound))
-            {
+            for bound in declared_bound_names(fd.generics[slot as usize].written_bounds) {
                 prefix.punct(separator);
                 prefix.word(bound);
                 prefix.punct("[");
@@ -487,5 +474,14 @@ pub(crate) fn type_parameter_order(
     };
     let mut words = Words::new(decls, true);
     words.callable(t, ps, *result, *waits)?;
+    complete_type_order(fd, &mut words.parameters);
     Some(words.parameters)
+}
+
+fn complete_type_order(fd: &FnDecl, encountered: &mut Vec<u32>) {
+    for (slot, generic) in fd.generics.iter().enumerate() {
+        if !generic.region && !encountered.contains(&(slot as u32)) {
+            encountered.push(slot as u32);
+        }
+    }
 }

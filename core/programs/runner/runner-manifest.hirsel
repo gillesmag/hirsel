@@ -316,7 +316,7 @@ fn manifest_slot(mut out: String, raw: Bytes, entry: ManifestSlot) -> Result[(),
 // An entry's stub path (docs/spec/sdk.md section 4): its PROG-9 definition path without the
 // package, each component percent-decoded.
 fn manifest_path(identity: Bytes) -> Result[List[String], ManifestError] {
-    if list.len(identity) == 0u64 || identity[0u64] != 2u8 {
+    if list.len(identity) == 0u64 || identity[0u64] != 3u8 {
         return Error(MalformedDescribe())
     }
     let mut end = 1u64

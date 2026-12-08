@@ -1,0 +1,44 @@
+// library: std
+type Word = u64
+
+fn tag[T]() -> u64 {
+    9
+}
+
+fn pick[T: plain](x: T) -> T {
+    x
+}
+
+fn rigid[T: plain](x: T) -> T {
+    pick::[T](x)
+}
+
+fn mixed[B, in r, A](a: A, b: B) -> u64 {
+    1
+}
+
+fn seven() -> u64 {
+    7
+}
+
+fn index(mut n: u64) -> u64 {
+    n += 1;
+    0
+}
+
+const N: u64 = tag::[u16]()
+
+fn run() -> u64 {
+    let mut count = 0u64
+    let fs: List[fn() -> u64] = [seven]
+    let _ = std.codec.of::[List[Word]]()
+    let _ = code.identity::[fn(u64) -> u64](code.describe(pick))
+    tag::[u8]()
+        + N
+        + rigid::[Word](7)
+        + pick(7u64)
+        + mixed::[Inline[u8, 2], u64](1, [1, 2])
+        + fs[index(mut count)]()
+        + count
+}
+// expect: run run() = 41

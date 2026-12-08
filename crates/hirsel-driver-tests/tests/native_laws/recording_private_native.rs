@@ -178,7 +178,7 @@ fn u4d_helper_streams_replay_as_units() {
         let stream = paths["root.1"];
         let descriptor = streams[3].0.as_ref().unwrap().body().descriptor;
         assert_eq!(
-            descriptor, b"\x02app@1/main/next(take u64)->u64",
+            descriptor, b"\x03app@1/main/next(take u64)->u64",
             "{backend}: root.1 records the PROG-9 identity of next"
         );
         let unknown = u4_patched(&tape, &header.tape_id, stream, |payload| {

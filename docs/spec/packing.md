@@ -225,7 +225,8 @@ records the operation and closed capture type of each binding candidate. ABI rev
 to its closed result type and same-image descriptor. ABI revision 18 freezes the task and
 funding offsets used by native reusable-slot byte bounds (PACK-11). ABI revision 19 binds
 role 5 to the checked Serve member and its startup declaration. ABI revision 20 adds root
-Prepare. Installation requires the matching ABI digest.
+Prepare. ABI revision 21 uses PROG-9 version `0x03` for identities embedded in native code
+and descriptors. Installation requires the matching ABI digest; older identities are not rewritten.
 
 ### Fixups
 

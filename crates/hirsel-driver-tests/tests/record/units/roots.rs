@@ -106,11 +106,11 @@ fn rl7_helpers_record_their_own_streams() {
         .concat();
         let expected: [(&[u8], Vec<u8>, Vec<u8>); 2] = [
             (
-                b"\x02app@1/main/draw(take app@1/main/Draw)->u64",
+                b"\x03app@1/main/draw(take app@1/main/Draw)->u64",
                 draw_x,
                 word(11),
             ),
-            (b"\x02app@1/main/twice(take u64)->u64", word(21), word(42)),
+            (b"\x03app@1/main/twice(take u64)->u64", word(21), word(42)),
         ];
         for (spawn, (descriptor, x, r)) in expected.iter().enumerate() {
             let (entry, frames) = &streams[spawn + 1];
@@ -327,7 +327,7 @@ fn rl9_sent_items_match_their_takes() {
         x.insert(12, 1);
         assert_eq!(body.value.bytes(), x.as_slice(), "{backend:?}");
         assert!(
-            body.descriptor.starts_with(b"\x02app@1/main/produce("),
+            body.descriptor.starts_with(b"\x03app@1/main/produce("),
             "{backend:?}: {:?}",
             String::from_utf8_lossy(body.descriptor)
         );

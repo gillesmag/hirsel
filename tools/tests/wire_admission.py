@@ -70,12 +70,12 @@ RECOVERED = 0
 # PROG-9 encodes the entire function signature, including the transaction's
 # Caller parameter. RUNNER-SPEC rule 3 puts those identity bytes in the key.
 ENTRIES = {
-    'put': (b'\x02hirsel%2Eai%2Fwire@1/admission/put(mut store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Caller,take u32)->core@1/core/Result[u64,u32]', fingerprint(5), fingerprint(17, 6, 5), RECOVERED),
-    'large': (b'\x02hirsel%2Eai%2Fwire@1/admission/large(mut store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Caller,take u32)->core@1/core/Result[core@1/core/List[u8],u32]', fingerprint(5), fingerprint(17, 14, 3, 5), RECOVERED),
-    'big': (b'\x02hirsel%2Eai%2Fwire@1/admission/big(take u32)->core@1/core/Result[core@1/core/List[u8],core@1/core/Capacity]', fingerprint(5), fingerprint(14, 3), None),
-    'read': (b'\x02hirsel%2Eai%2Fwire@1/admission/read(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,take u32)->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', fingerprint(5), READ_RESULT_FP, None),
-    'stream_q': (b'\x02hirsel%2Eai%2Fwire@1/admission/stream_q(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,take store@1/store/StreamId)->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', 0x206fba08206543bf, READ_RESULT_FP, None),
-    'stamps_q': (b'\x02hirsel%2Eai%2Fwire@1/admission/stamps_q(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Caller,take core@1/core/List[store@1/store/ExportStamp])->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', STAMPS_ARGS_FP, READ_RESULT_FP, None),
+    'put': (b'\x03hirsel%2Eai%2Fwire@1/admission/put(mut store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Caller,take u32)->core@1/core/Result[u64,u32]', fingerprint(5), fingerprint(17, 6, 5), RECOVERED),
+    'large': (b'\x03hirsel%2Eai%2Fwire@1/admission/large(mut store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Caller,take u32)->core@1/core/Result[core@1/core/List[u8],u32]', fingerprint(5), fingerprint(17, 14, 3, 5), RECOVERED),
+    'big': (b'\x03hirsel%2Eai%2Fwire@1/admission/big(take u32)->core@1/core/Result[core@1/core/List[u8],core@1/core/Capacity]', fingerprint(5), fingerprint(14, 3), None),
+    'read': (b'\x03hirsel%2Eai%2Fwire@1/admission/read(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,take u32)->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', fingerprint(5), READ_RESULT_FP, None),
+    'stream_q': (b'\x03hirsel%2Eai%2Fwire@1/admission/stream_q(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,take store@1/store/StreamId)->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', 0x206fba08206543bf, READ_RESULT_FP, None),
+    'stamps_q': (b'\x03hirsel%2Eai%2Fwire@1/admission/stamps_q(store@1/store/Tx,hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Caller,take core@1/core/List[store@1/store/ExportStamp])->core@1/core/Result[runner@1/runner/Answer[()],core@1/core/Capacity]', STAMPS_ARGS_FP, READ_RESULT_FP, None),
     'gone': (b'retired', 0, 0, None),
     'unknown': (b'unknown', 0, 0, None),
 }
@@ -903,7 +903,7 @@ def cli_dev_restores_subscription():
             with connect(port) as client:
                 client.settimeout(180)
                 wants = (
-                    blob(b'\x02local%2Fboard@1/main/current(store@1/store/Tx,(),take())->core@1/core/Result[runner@1/runner/Answer[u64],core@1/core/Capacity]')
+                    blob(b'\x03local%2Fboard@1/main/current(store@1/store/Tx,(),take())->core@1/core/Result[runner@1/runner/Answer[u64],core@1/core/Capacity]')
                     + u64(fingerprint(0)) + u64(crc64(blob(b'\x03\0\0\0\0\x06') + u32(0))) + u32(0)
                 )
                 hello_frame = u32(0) + u32(1) + wants + HELLO_DEMAND + u32(0)

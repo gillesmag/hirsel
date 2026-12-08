@@ -33,7 +33,10 @@ impl Program<'_> {
             let kids = item.tree.children(n);
             match node.kind {
                 NodeKind::Call => {
-                    let head = kids[0];
+                    let (head, types) = item.tree.callee_parts(kids[0]);
+                    if !types.is_empty() {
+                        return true; // Only a function call can carry explicit types.
+                    }
                     let constructs = match names(head) {
                         Some(Target::Definition(id)) => {
                             matches!(self.by_definition[id.0 as usize], Some(Def::Type(_)))

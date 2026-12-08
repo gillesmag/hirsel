@@ -39,8 +39,8 @@ fn spawn_entries_start_each_helper_as_its_spawn_does() {
     let word = |v: u8| [vec![8, v], vec![0; 7], vec![0]].concat();
     let flag = |v: u8| vec![1, v, 0];
     let expected: [(&[u8], Vec<u8>, Vec<u8>); 2] = [
-        (b"\x02app@1/main/above(take u64)->bool", word(21), flag(1)),
-        (b"\x02app@1/main/pick(take bool)->u64", flag(1), word(7)),
+        (b"\x03app@1/main/above(take u64)->bool", word(21), flag(1)),
+        (b"\x03app@1/main/pick(take bool)->u64", flag(1), word(7)),
     ];
     for backend in [Backend::Cranelift, Backend::Llvm] {
         let path = rl9_record(SPAWN_ENTRIES, dir.path(), "entries", backend, "entries");

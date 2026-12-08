@@ -611,7 +611,7 @@ const ID: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
 fn entry_body() -> Vec<u8> {
     let mut out = Vec::new();
-    put_bytes(&mut out, &[2]);
+    put_bytes(&mut out, &[3]);
     out.extend_from_slice(&0u64.to_le_bytes());
     out.push(0);
     out.extend_from_slice(&[0, 0]);

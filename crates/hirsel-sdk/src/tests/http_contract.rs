@@ -21,7 +21,7 @@ pub(super) fn assert_form_with_host_entry(prefix: &[u8], entry: &[u8]) {
     wire.extend([0; 8]); // no defaults or session hooks
     let args = scalar(3);
     let result = scalar(5);
-    let mut key = b"\x02app@1/m/ping(take u8)->u32".to_vec();
+    let mut key = b"\x03app@1/m/ping(take u8)->u32".to_vec();
     key.extend(crate::codec_fingerprint(&args).to_le_bytes());
     key.extend(crate::codec_fingerprint(&result).to_le_bytes());
     key.push(0); // recovery: None
@@ -65,7 +65,7 @@ pub(super) fn add_http_form(description: &mut Describe) {
     args.extend([19, 0, 0, 0, 0]);
     let mut form = entry("main", "form");
     form.args = args;
-    form.identity = b"\x02app@1/main/form(take Form)->u64".to_vec();
+    form.identity = b"\x03app@1/main/form(take Form)->u64".to_vec();
     let mut key = form.identity.clone();
     key.extend(form.args_fp.to_le_bytes());
     key.extend(form.result_fp.to_le_bytes());
@@ -116,7 +116,7 @@ pub(super) fn add_http_transactions(description: &mut Describe) {
         tx.args = scalar(0);
         tx.result = error_result.clone();
         tx.identity =
-            format!("\x02app@1/main/{name}(take ())->Result[u64,StatusError]").into_bytes();
+            format!("\x03app@1/main/{name}(take ())->Result[u64,StatusError]").into_bytes();
         let mut key = tx.identity.clone();
         key.extend(tx.args_fp.to_le_bytes());
         key.extend(tx.result_fp.to_le_bytes());

@@ -95,7 +95,7 @@ pub(super) fn parameters(
         let Some((callee, args)) = item.tree.children(call).split_first() else {
             continue;
         };
-        let Some(Target::Definition(def)) = targets.get(callee) else {
+        let Some(Target::Definition(def)) = targets.get(&item.tree.callee_parts(*callee).0) else {
             continue;
         };
         let Some(names) = names(*def) else { continue };

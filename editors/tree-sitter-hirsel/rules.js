@@ -92,6 +92,7 @@ module.exports = (name, entry, data = false) => grammar({
     $._expression_newline, $._entry_newline, $._exit_newline, $._trivia_newline,
     $._item_newline, $.steps_mode, $._projection_dot, $._error_recovery, $._bytes_mode,
     $.raw_line, $._raw_line_break,
+    ...(data ? [] : [$._statement_type_arguments, $._nested_type_arguments, $._call_type_close]),
   ],
 
   conflicts: $ => [
@@ -228,10 +229,18 @@ module.exports = (name, entry, data = false) => grammar({
       field('operator', choice('-', '!', '~', 'take', 'mut', 'copy', 'view')),
       field('operand', $._prefix),
     ),
-    _postfix: $ => choice(
-      $._primary, $.call_expression, $.index_expression, $.field_expression, $.try_expression,
-    ),
+    _postfix: $ => data ? choice($._primary, $.call_expression, $.index_expression, $.field_expression, $.try_expression)
+      : choice($._value_path, $._other_postfix),
     call_expression: $ => prec.left(seq(field('function', $._postfix), $.arguments)),
+    ...(data ? {} : {
+      _other_postfix: $ => choice($._primary, $.call_expression, $.explicit_call, $.index_expression, $.field_expression, $.try_expression),
+      _value_path: $ => choice($.identifier, alias('bound', $.identifier), alias($._dotted_value_path, $.field_expression)),
+      _dotted_value_path: $ => prec.left(seq(field('object', $._value_path), alias($._projection_dot, '.'), field('field', $._member_name))),
+      explicit_call: $ => prec.left(seq(field('function', $._value_path), choice(
+        seq(alias($._statement_type_arguments, '::'), '[', nonempty($.type), alias($._call_type_close, ']')),
+        seq(alias($._nested_type_arguments, '::'), '[', nonempty($.type), ']'),
+      ), $.arguments)),
+    }),
     arguments: $ => seq('(', commaList($._argument), ')'),
     _argument: $ => choice($._expression, $.named_argument, $.marked_argument),
     named_argument: $ => seq(field('name', $._member_name), ':', field('value', $._expression)),
@@ -241,10 +250,10 @@ module.exports = (name, entry, data = false) => grammar({
     index_expression: $ => prec.left(seq(
       field('object', $._postfix), '[', field('index', $._expression), ']',
     )),
-    field_expression: $ => prec.left(seq(
-      field('object', $._postfix), alias($._projection_dot, '.'),
+    field_expression: $ => prec.left(choice(seq(
+      field('object', data ? $._postfix : $._other_postfix), alias($._projection_dot, '.'),
       field('field', choice($._member_name, $.tuple_index)),
-    )),
+    ), ...(data ? [] : [seq(field('object', $._value_path), alias($._projection_dot, '.'), field('field', $.tuple_index))]))),
     tuple_index: _ => /[0-9]+/,
     try_expression: $ => prec.left(seq(field('value', $._postfix), '?')),
     try_map_expression: $ => seq(
@@ -254,8 +263,7 @@ module.exports = (name, entry, data = false) => grammar({
     mapper_arm: $ => seq('|', field('pattern', $._pattern_atom), '|', field('value', $._prefix)),
 
     _primary: $ => choice(
-      $._literal, ...(data ? [] : [$.format_literal, $.raw_string_lines]), $.identifier,
-      alias('bound', $.identifier),
+      $._literal, ...(data ? [$.identifier, alias('bound', $.identifier)] : [$.format_literal, $.raw_string_lines]),
       $.parenthesized_expression, $.ascription_expression, $.bytes_expression,
       $.tuple_expression, $.array_expression, $.repeat_array_expression,
       $.block, $.labelled_expression, $._loop, $.if_expression, $.match_expression,

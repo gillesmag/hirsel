@@ -80,6 +80,7 @@ pub enum TokenKind {
     Eq = 74,
     Lt = 75,
     Gt = 76,
+    DoubleColon = 80,
     Ident = 128,
     Label,
     Integer,
@@ -109,7 +110,7 @@ impl TokenKind {
     }
     #[inline]
     pub fn symbol(self) -> Symbol {
-        if (self as u8) <= 76 {
+        if (self as u8) <= 76 || self == Self::DoubleColon {
             Symbol(self as u32)
         } else {
             sym::NONE
@@ -151,7 +152,8 @@ impl TokenKind {
         (self as u8) <= 29 && self != Self::QuestionFatArrow
     }
     pub fn is_punctuation(self) -> bool {
-        (30..=76).contains(&(self as u8)) || self == Self::QuestionFatArrow
+        (30..=76).contains(&(self as u8))
+            || matches!(self, Self::QuestionFatArrow | Self::DoubleColon)
     }
     pub fn is_trivia(self) -> bool {
         matches!(self, Self::LineComment | Self::DocLine)

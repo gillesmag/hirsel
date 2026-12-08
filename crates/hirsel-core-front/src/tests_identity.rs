@@ -94,7 +94,7 @@ fn code_identity_bytes_follow_prog9() {
     ];
     let mut failures = vec![];
     for &(module, header, expected) in cases {
-        let mut want = vec![2u8];
+        let mut want = vec![3u8];
         want.extend_from_slice(expected.as_bytes());
         // The function under test is the one the expected identity names.
         let name = expected
@@ -195,7 +195,7 @@ fn code_identity_bytes_follow_prog9() {
             .find(|fd| fd.path.package_is("app", "1") && fd.path.0.name == "arguments")
             .unwrap();
         let args: Vec<_> = args.params.iter().map(|p| p.ty).collect();
-        let want = [&[2][..], expected.as_bytes()].concat();
+        let want = [&[3][..], expected.as_bytes()].concat();
         let got = crate::identity::code_identity(&program.decls, &program.types, target, &args);
         if got.as_deref() != Some(&want) {
             failures.push(format!(
@@ -204,4 +204,95 @@ fn code_identity_bytes_follow_prog9() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn explicit_generic_calls_and_descriptor_projection() {
+    use hirsel_core_ids::module_build::ExportSelection;
+    use hirsel_core_layout::Scalar;
+    let source = "fn numeric[T: integer](x:T)->T { x }\n\
+        fn both[T: integer + key](x:T)->T { x }\n\
+        fn multi[A,B:plain](a:A,b:B)->B { let k: std.codec.Key[u64] = std.codec.key_of(); b }\n\
+        fn tag[T]()->u64 { 9 }\n\
+        fn reorder[P: plain,B,A: send,Q: plain](a:A,b:B)->u64 { 0 }\n\
+        fn run()->u64 { let _ = numeric(7u64); let _ = numeric::[u64](7); tag::[u8]() + tag::[u16]() + tag::[u8]() }\n\
+        fn describe_numeric()->StaticFn[fn(u64)->u64] { code.describe(numeric) }\n\
+        fn describe_both()->StaticFn[fn(u64)->u64] { code.describe::[fn(u64)->u64](both) }\n\
+        fn describe_multi()->StaticFn[fn(u8,u16)->u16] { code.describe(multi) }\n";
+    let (index, modules) = inputs_with_std(source, "main");
+    let p = Program::declare(&index, &modules);
+    assert!(p.refusals.is_empty(), "{:?}", p.refusals);
+    let mut e = Emitter::new();
+    for (f, fd) in p
+        .fns
+        .iter()
+        .enumerate()
+        .filter(|(_, fd)| fd.path.package_is("app", "1"))
+    {
+        let check = p.check_lower(f, &mut e);
+        assert!(
+            check.refusals.is_empty() && check.gaps.is_empty(),
+            "{}: {:?} {:?}",
+            fd.path,
+            check.refusals,
+            check.gaps
+        );
+    }
+    let cases = [
+        ("tag", "tag[u8]()->u64", vec![Scalar::U8]),
+        ("tag", "tag[u16]()->u64", vec![Scalar::U16]),
+        (
+            "reorder",
+            "reorder[u32,u16,u8,u64]{send[u32],plain[u8],plain[u64]}($0,$1)->u64",
+            vec![Scalar::U8, Scalar::U16, Scalar::U32, Scalar::U64],
+        ),
+        (
+            "reorder",
+            "reorder[u32,u16,u64,u8]{send[u32],plain[u64],plain[u8]}($0,$1)->u64",
+            vec![Scalar::U64, Scalar::U16, Scalar::U32, Scalar::U8],
+        ),
+    ];
+    for (name, text, declared) in cases {
+        let f = p
+            .fns
+            .iter()
+            .position(|g| g.path.package_is("app", "1") && g.path.0.name == name)
+            .unwrap();
+        let bytes = format!("\x03app@1/main/{text}").into_bytes();
+        let selection = ExportSelection::from_descriptor(&bytes).unwrap();
+        assert_eq!(
+            e.pack_selection(&p, f, &selection).unwrap(),
+            declared.iter().copied().map(scalar).collect::<Vec<_>>()
+        );
+        let mut old = bytes;
+        old[0] = 2;
+        assert!(ExportSelection::from_descriptor(&old).is_none());
+    }
+    e.seal();
+    for (name, count) in [("numeric", 1), ("tag", 2)] {
+        assert_eq!(
+            e.module
+                .instances
+                .iter()
+                .filter(|key| key.definition.package_is("app", "1")
+                    && key.definition.0.name == name
+                    && !key.arguments.is_empty())
+                .count(),
+            count
+        );
+    }
+    for text in [
+        "numeric[u64]{integer[u64]}($0)->$0",
+        "both[u64]{key[u64],integer[u64]}($0)->$0",
+        "multi[u8,u16]{plain[u16]}($0,$1)->$1",
+    ] {
+        let bytes = format!("\x03app@1/main/{text}").into_bytes();
+        assert!(
+            e.module
+                .statics
+                .iter()
+                .any(|s| s.literal_bytes() == Some(&bytes)),
+            "missing {text}"
+        );
+    }
 }

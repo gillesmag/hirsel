@@ -51,6 +51,7 @@ impl Program<'_> {
             let Some(&callee) = tree.children(node).first() else {
                 continue;
             };
+            let (callee, _) = tree.callee_parts(callee);
             if tree.node(callee).kind != NodeKind::Path {
                 continue;
             }

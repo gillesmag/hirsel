@@ -407,6 +407,49 @@ fn a_resident_driver_builds_each_universe_like_a_fresh_one() {
 }
 
 #[test]
+fn explicit_generic_calls_rebind_phantom_slots_in_resident_and_image_reach() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut resident = Driver::new(hirsel_compiler_id::IDENTITY);
+    let mut image = Driver::new(hirsel_compiler_id::IDENTITY);
+    let mut previous = None;
+    for actual in ["u8", "u16", "u8"] {
+        let source =
+            format!("fn tag[T]() -> u64 {{ 9 }}\nfn root() -> u64 {{ tag::[{actual}]() }}\n");
+        let warm = check(&source, dir.path(), &mut resident);
+        let cold_dir = tempfile::tempdir().unwrap();
+        let cold = check(
+            &source,
+            cold_dir.path(),
+            &mut Driver::new(hirsel_compiler_id::IDENTITY),
+        );
+        let mut request = CheckRequest::program(
+            &dir.path().join("app"),
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core"),
+            &dir.path().join("image-store"),
+        )
+        .unwrap();
+        request.entry = None;
+        let published = image
+            .check_with_product(
+                request,
+                &dir.path().join("products"),
+                &mut Meter::new(false),
+            )
+            .unwrap();
+        let root = "local/app@1/main/root";
+        let expected = snapshot(&cold, root);
+        assert_eq!(snapshot(&warm, root), expected);
+        assert_eq!(snapshot(&published, root), expected);
+        let tag = expected
+            .keys()
+            .find(|k| k.definition.0.name == "tag")
+            .unwrap()
+            .clone();
+        assert_ne!(previous.replace(tag.clone()), Some(tag));
+    }
+}
+
+#[test]
 fn a_resident_recipe_reaches_added_and_removed_calls_like_a_fresh_walk() {
     let dir = tempfile::tempdir().unwrap();
     let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);

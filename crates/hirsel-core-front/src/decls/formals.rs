@@ -1,6 +1,14 @@
 use super::*;
 use hirsel_core_syntax::Span;
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Generic {
+    pub name: hirsel_core_syntax::Symbol,
+    pub written_bounds: u16,
+    pub bounds: u16,
+    pub region: bool,
+}
+
 impl Program<'_> {
     pub(super) fn root_ty(&mut self, at: ItemRef, n: NodeId) -> TyId {
         let Some(site) = self.binder_site(at, n) else {

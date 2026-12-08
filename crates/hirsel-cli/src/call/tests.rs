@@ -15,7 +15,7 @@ fn call_wrong_typed_flags_refuse_before_any_connection() {
     args.extend([0, 5, 0, 0, 0]);
     args.extend(b"label");
     args.extend([13, 19, 0, 0, 0, 0]);
-    let identity = b"\x02app@1/m/record(take app@1/m/R)->u64";
+    let identity = b"\x03app@1/m/record(take app@1/m/R)->u64";
     let mut describe = Vec::new();
     let blob = |out: &mut Vec<u8>, b: &[u8]| {
         out.extend((b.len() as u32).to_le_bytes());

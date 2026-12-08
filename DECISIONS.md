@@ -1,5 +1,9 @@
 # Hirsel decisions
 
+- **2026-12-08 · 01-F2.** `f::[T](args)` fixes a named function's type slots; `f[i](args)` indexes and calls.
+  Explicit and inferred calls to the same instance share a key. PROG-9 `0x03` encodes header-occurring slots first,
+  then phantom slots in declaration order, and only dictionaries for written bounds. Readers refuse `0x02`.
+
 - **2026-12-08 · 01-F4.** Value names are lexical: a later local may hide an earlier binding, module value or prelude function.
   Its initializer sees the old environment; simultaneous parameter and pattern bindings remain unique.
   Shadowing changes lookup, not the identity, loans, destruction or debugger location of either binding.

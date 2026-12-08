@@ -235,7 +235,7 @@ impl CheckProduct {
         let callee_site = refusal.callee.as_deref().and_then(|callee| {
             self.headers
                 .get(&callee.path)
-                .map(|header| (header.site, callee.signature.as_str()))
+                .map(|header| (header.callee_site(callee.formal), callee.signature.as_str()))
         });
         for cause in &refusal.causal {
             let rendered_site = self.render_site(&cause.site)?;
@@ -312,9 +312,9 @@ impl CheckProduct {
                 );
                 diag.primary = Some(self.source_site(&r.primary)?);
                 let callee_site = r.callee.as_deref().and_then(|callee| {
-                    self.headers
-                        .get(&callee.path)
-                        .map(|header| (header.site, callee.signature.as_str()))
+                    self.headers.get(&callee.path).map(|header| {
+                        (header.callee_site(callee.formal), callee.signature.as_str())
+                    })
                 });
                 diag.secondary = r
                     .causal
@@ -425,6 +425,17 @@ impl CheckProduct {
     }
 }
 
+impl crate::reuse::Header {
+    fn callee_site(&self, formal: Option<u32>) -> Site {
+        Site {
+            span: formal
+                .and_then(|i| self.formals.get(i as usize).copied())
+                .unwrap_or(self.site.span),
+            ..self.site
+        }
+    }
+}
+
 impl crate::reuse::Keys {
     pub(crate) fn bind_body_refusal(&self, anchors: &BTreeMap<ItemAt, DefPath>, r: &mut Refusal) {
         self.bind_site(anchors, &mut r.primary);
@@ -440,13 +451,15 @@ impl crate::reuse::Keys {
         }
         if let Some(callee) = r.callee.as_deref()
             && let Some(header) = self.headers.get(&callee.path)
-            && !r
+        {
+            let site = header.callee_site(callee.formal);
+            if !r
                 .causal
                 .iter()
-                .any(|c| c.role == CausalRole::DeclaredHere && c.site == header.site)
-        {
-            r.causal
-                .push(hirsel_core_resolve::Cause::declared(header.site));
+                .any(|c| c.role == CausalRole::DeclaredHere && c.site == site)
+            {
+                r.causal.push(hirsel_core_resolve::Cause::declared(site));
+            }
         }
     }
 }

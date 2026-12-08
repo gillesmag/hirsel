@@ -43,6 +43,7 @@ impl Cx<'_, '_, '_> {
         n: NodeId,
         args: &[NodeId],
         want: Option<Want>,
+        found: &mut [Option<TyId>],
     ) -> (TyId, Option<ValueId>) {
         let g = &self.p.fns[f];
         if args.len() != g.params.len() {
@@ -58,7 +59,7 @@ impl Cx<'_, '_, '_> {
             .and_then(|w| self.vector_shape(w.ty));
         if let SimdCall::InlineLanes | SimdCall::InlineSetLanes = op {
             let shape = expected;
-            return self.inline_lane_call(op == SimdCall::InlineSetLanes, f, n, args, shape);
+            return self.inline_lane_call(op == SimdCall::InlineSetLanes, f, n, args, shape, found);
         }
         if matches!(
             op,
@@ -85,10 +86,10 @@ impl Cx<'_, '_, '_> {
             let call = self.call_seq;
             let held = self.freezes.len();
             let mut header = None;
-            let mut found = vec![None; g.generics.len()];
+
             let (param, result) = (g.params[0].ty, g.result);
             self.column_mut = op == SimdCall::SetLanes;
-            self.argument(Mode::Mut, param, call, 0, args[0], &mut found, &mut header);
+            self.argument(Mode::Mut, param, call, 0, args[0], found, &mut header);
             self.column_mut = false;
             let (value_arg, value, other, shape, label) = match op {
                 SimdCall::PutLanes => {
@@ -191,12 +192,12 @@ impl Cx<'_, '_, '_> {
                 let call = self.call_seq;
                 let held = self.freezes.len();
                 let input = g.params[0].ty;
-                let mut found = vec![None; g.generics.len()];
+
                 let mut header = None;
-                if !self.argument(Mode::View, input, call, 0, a, &mut found, &mut header) {
+                if !self.argument(Mode::View, input, call, 0, a, found, &mut header) {
                     let (ty, value) = self.expr(a, None);
                     let ty = self.bare(ty);
-                    self.arg_ty_rooted(input, ty, a, &mut found, &[]);
+                    self.arg_ty_rooted(input, ty, a, found, &[]);
                     header = value;
                 }
                 let (_, offset) = self.expr(args[1], expect(scalar(Scalar::U64)));
@@ -533,6 +534,7 @@ impl Cx<'_, '_, '_> {
         n: NodeId,
         args: &[NodeId],
         expected: Option<Vector>,
+        found: &mut [Option<TyId>],
     ) -> (TyId, Option<ValueId>) {
         if write && self.patterns.guard {
             self.refuse("LANG-17", n, "a match guard cannot call a mut parameter");
@@ -542,16 +544,15 @@ impl Cx<'_, '_, '_> {
             return self.simd_expected(n);
         }
         let g = &self.p.fns[f];
-        let (param, result, generics) = (g.params[0].ty, g.result, g.generics.len());
+        let (param, result) = (g.params[0].ty, g.result);
         self.call_seq += 1;
         let call = self.call_seq;
         let held = self.freezes.len();
-        let mut found = vec![None; generics];
         let mut data = None;
         let mode = if write { Mode::Mut } else { Mode::View };
-        if !self.argument(mode, param, call, 0, args[0], &mut found, &mut data) {
+        if !self.argument(mode, param, call, 0, args[0], found, &mut data) {
             let (ty, value) = self.expr(args[0], None);
-            found[0] = Some(ty);
+            self.arg_ty(param, ty, args[0], found);
             data = value;
         }
         let (_, at) = self.expr(args[1], expect(scalar(Scalar::U64)));

@@ -1403,7 +1403,7 @@ occur in `DATA` frames at the start of the stream's following blocks, before any
 
 | field | width |
 |---|---|
-| descriptor | `bytes`: `f`'s [code identity bytes](spec/programs.md#prog-9-code-descriptors), version byte `0x02` first |
+| descriptor | `bytes`: `f`'s [code identity bytes](spec/programs.md#prog-9-code-descriptors), version byte `0x03` first |
 | `n` | `u64` |
 | bound | `u8` 0 when the helper received no step bound; `u8` 1 followed by the bound as a `u64` |
 | `x` | a value (below) |

@@ -336,6 +336,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         callee: NodeId,
         args: &[NodeId],
         dispatch: bool,
+        slot_hint: Option<Want>,
         scratch: &mut CallScratch,
     ) -> (TyId, Option<ValueId>) {
         self.call_seq += 1;
@@ -347,31 +348,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.use_place(at, Use::View(Hold::CallView(call, u32::MAX)), callee);
                 (at.ty, self.emit_place(at, callee))
             }
-            Ok(None) => self.expr(callee, None),
+            Ok(None) => self.expr_hinted(callee, slot_hint),
             Err(()) => {
-                let callee = self.cause(callee);
-                let call = self.span(n);
-                if let Some(r) = self
-                    .out
-                    .refusals
-                    .get_mut(before..)
-                    .and_then(|new| new.last_mut())
-                    && r.primary == callee
-                    && let Some(RefusalDetail::OpaqueField {
-                        receiver_type,
-                        receiver,
-                        member,
-                    }) = r.detail.as_deref()
-                    && member.end == callee.span.end
-                {
-                    r.detail = Some(Box::new(RefusalDetail::OpaqueMethod {
-                        receiver_type: receiver_type.clone(),
-                        receiver: *receiver,
-                        member: *member,
-                        call,
-                        arity: args.len(),
-                    }));
-                }
+                self.opaque_method_detail(before, callee, n, args.len());
                 return (ERROR, None);
             }
         };
@@ -389,7 +368,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         // Views carry the referent's bytes (FORM #56), including a callable's
         // code/environment pair; invoking one borrows the same callable.
         let ty = self.bare(ty);
-        let Ok(entry) = self.pack_callee(ty, dispatch, callee) else {
+        let Ok(entry) = self.pack_callee(ty, dispatch, callee, slot_hint) else {
             return (ERROR, None);
         };
         let ty = entry.unwrap_or(ty);

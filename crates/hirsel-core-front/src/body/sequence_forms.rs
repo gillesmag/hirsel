@@ -432,6 +432,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if wants_callee && let calls::DiagnosticCallee::Named(index) = callee {
             r.callee = Some(Box::new(hirsel_core_resolve::CalleeRefusal {
                 path: self.p.fns[index].path.clone(),
+                formal: None,
                 signature,
             }));
         }

@@ -56,7 +56,7 @@ pub(super) fn punctuation(bytes: &[u8]) -> Option<(usize, TokenKind)> {
         b'{' => (1, TokenKind::LBrace),
         b'}' => (1, TokenKind::RBrace),
         b',' => (1, TokenKind::Comma),
-        b':' => (1, TokenKind::Colon),
+        b':' => two(b':', TokenKind::DoubleColon, TokenKind::Colon),
         b';' => (1, TokenKind::Semicolon),
         b'@' => (1, TokenKind::At),
         b'?' => match (at(1), at(2)) {

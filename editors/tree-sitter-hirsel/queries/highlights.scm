@@ -102,10 +102,10 @@
 (function_signature
   name: (identifier) @function)
 
-(call_expression
+(_
   function: (identifier) @function.call)
 
-(call_expression
+(_
   function: (field_expression
     field: (identifier) @function.call))
 

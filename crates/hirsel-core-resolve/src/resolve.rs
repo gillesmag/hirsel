@@ -614,44 +614,6 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
             self.visit(n);
         }
     }
-    fn indexed_callee(&mut self, n: NodeId) {
-        if self.depth >= RESOLVE_NESTING_LIMIT {
-            self.out.resource_refusal = Some((self.site(n), RESOLVE_NESTING_LIMIT));
-            return;
-        }
-        self.depth += 1;
-        let c = self.item.tree.children(n);
-        let before = self.out.names.len();
-        self.visit(c[0]);
-        let target = self.out.names[before..]
-            .iter()
-            .find(|u| u.node == c[0])
-            .map(|u| u.target);
-        if matches!(target, Some(Target::Definition(id)) if self.index.get(id).kind == DefinitionKind::Function)
-        {
-            let base = self.item.tree.node(c[0]);
-            let bracket = self.item.tree.tokens[base.origin.tokens.end as usize..]
-                .iter()
-                .find(|t| t.symbol == sym::LBRACKET)
-                .unwrap();
-            let mut site = self.site(n);
-            site.span.start = bracket.span.start - self.item.file_offset;
-            // Carry the refusal into semantic recovery so this callee is not
-            // checked again as a generic function value.
-            self.out.names[before..]
-                .iter_mut()
-                .find(|u| u.node == c[0])
-                .unwrap()
-                .target = Target::Missing;
-            self.out.diagnostics.push(Refusal::new("LANG-12", site,
-            "type arguments are not written at a call; give the result type in an ascription `(callee() : ResultType)` or a binding, or give it in a typed argument"));
-        } else {
-            for &child in &c[1..] {
-                self.visit(child);
-            }
-        }
-        self.depth -= 1;
-    }
     fn visit(&mut self, mut n: NodeId) {
         let initial_depth = self.depth;
         loop {
@@ -770,13 +732,15 @@ impl<'a, const RECORD_LOCAL: bool> Resolver<'a, '_, RECORD_LOCAL> {
                 }),
                 NodeKind::Call => {
                     if let Some((&callee, args)) = c.split_first() {
+                        let (callee, types) = self.item.tree.callee_parts(callee);
                         let before = self.out.names.len();
                         if self.item.tree.node(callee).kind == NodeKind::Path {
                             self.use_path::<false, true, true>(callee);
-                        } else if self.item.tree.node(callee).kind == NodeKind::Index {
-                            self.indexed_callee(callee);
                         } else {
                             self.visit(callee);
+                        }
+                        for &ty in types {
+                            self.visit(ty);
                         }
                         for &arg in args {
                             self.visit(arg);

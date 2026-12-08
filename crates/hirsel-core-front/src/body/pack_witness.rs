@@ -757,6 +757,22 @@ impl Cx<'_, '_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Reflection accepts either handle. A pin fixes its payload, not the private
+    /// operation's whole-handle slot. Give an open producer its declared carrier.
+    pub(super) fn reflect_operand_hint(&mut self, source: usize, mut e: NodeId, pin: TyId) -> TyId {
+        while self.kind(e) == NodeKind::Group {
+            e = self.kids(e)[0];
+        }
+        if self.kind(e) == NodeKind::Call
+            && let Some(f) = self.named_callee(self.kids(e)[0])
+            && let TyKind::Adt(d, _) = *self.t.kind(self.p.fns[f].result)
+            && self.p.decls[d.index()].path.is_core("core.Code")
+        {
+            return self.t.mk(TyKind::Adt(d, vec![pin]));
+        }
+        subst(&mut self.t, self.p.fns[source].params[0].ty, &[pin])
+    }
+
     pub(super) fn pack_reflect_call(
         &mut self,
         source_function: usize,
@@ -795,6 +811,7 @@ impl Cx<'_, '_, '_> {
         ty: TyId,
         dispatch: bool,
         callee: NodeId,
+        slot_hint: Option<Want>,
     ) -> Result<Option<TyId>, ()> {
         let entry = match self.t.kind(ty) {
             TyKind::Adt(id, args)
@@ -808,6 +825,9 @@ impl Cx<'_, '_, '_> {
             }
             _ => None,
         };
+        if let Some(slot) = slot_hint {
+            self.coerce(ty, slot, callee);
+        }
         if dispatch && entry.is_none() {
             self.refuse("PACK-14", callee, "dispatch requires a typed code slot");
             return Err(());

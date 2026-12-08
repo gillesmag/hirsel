@@ -1,12 +1,44 @@
 type Parcel { n: u64 }
-fn make[T]() -> T { loop {} }
-fn bad() -> Parcel { make[Parcel]() }
-// LANG-12 forbids call type arguments; LANG-11 fixes them from the expected type.
-// expect: refuse LANG-12 at 3:26
-// expect: message LANG-12 at 3:26 | type arguments are not written at a call
-// expect: message LANG-12 at 3:26 | (callee() : ResultType)
-// library: std
-fn listed() -> std.codec.Codec[List[Parcel]] { std.codec.of_list[Parcel]() }
-fn indexed(fs: List[fn() -> u64]) -> u64 { fs[0u64]() }
-// expect: refuse LANG-12 at 9:65
-// expect: message LANG-12 at 9:65 | type arguments are not written at a call
+fn pick[T: plain](x: T) -> T { x }
+fn tag[T]() -> u64 { 9 }
+fn pair[A: plain, B](x: A) -> A { x }
+fn mono() -> u64 { 0 }
+fn indexed(fs: List[fn() -> u64], i: u64) -> u64 { fs[i]() }
+fn no_pin() -> u64 { tag() }
+fn local(pick: fn(u8) -> u8) -> u8 { pick::[u8](7) }
+fn constructor() -> Parcel { Parcel::[u64](n: 1) }
+fn monomorphic() -> u64 { mono::[u8]() }
+fn short() -> u8 { pair::[u8](0) }
+fn extra() -> u8 { pick::[u8, u16](0) }
+fn unbounded[T](x: T) -> T { pick::[T](x) }
+fn argument() -> u8 { pick::[u8](1u64) }
+fn result_type() -> u64 { pick::[u8](1) }
+fn simd_pin(xs: List[u16]) -> Simd[u8, 16] { list.lanes::[u8](xs, 0) }
+fn not_types() -> u64 { pick[unknown](1) }
+// expect: refuse LANG-12 at 7:22
+// expect: message LANG-12 at 7:22 | tag::[Type]
+// expect: refuse LANG-12 at 8:42
+// expect: refuse LANG-12 at 9:36
+// expect: refuse LANG-12 at 10:31
+// expect: refuse LANG-12 at 11:29
+// expect: refuse LANG-12 at 12:31
+// expect: refuse LANG-12 at 13:37
+// expect: cause LANG-12 at 7:22 from 3:4
+// expect: cause LANG-12 at 10:31 from 5:4
+// expect: cause LANG-12 at 11:29 from 4:4
+// expect: cause LANG-12 at 12:31 from 2:4
+// expect: cause LANG-12 at 13:37 from 2:9
+// expect: compared LANG-12 at 11:29 | 1 | 2
+// expect: compared LANG-12 at 12:31 | 2 | 1
+// expect: compared LANG-12 at 13:37 | $0 | plain
+// expect: refuse LANG-11 at 14:34
+// expect: refuse LANG-11 at 15:27
+// expect: refuse LANG-11 at 16:63
+// expect: cause LANG-11 at 14:34 from 2:4
+// expect: cause LANG-11 at 15:27 from 2:4
+// expect: cause LANG-11 at 16:63 from core/list
+// expect: compared LANG-11 at 14:34 | u64 | u8
+// expect: compared LANG-11 at 15:27 | u8 | u64
+// expect: compared LANG-11 at 16:63 | core@1/core/List[u16] | core@1/core/List[u8]
+// expect: refuse LANG-12 at 17:25
+// expect: refuse LANG-7 at 17:30

@@ -163,6 +163,7 @@ pub struct Header {
     pub(crate) contextual_candidates: Option<Vec<DefinitionId>>,
     pub(crate) has_body: bool,
     pub(crate) site: Site,
+    pub(crate) formals: Box<[hirsel_core_syntax::Span]>,
     /// The item's module, its file and its ordinal in that file.
     pub anchor: (ModuleId, SourceId, u32),
 }

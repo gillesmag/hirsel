@@ -174,6 +174,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                             let g = &p.fns[f];
                             if g.result == NEVER {
                                 Tail::Leaves
+                            } else if !self.item.tree.callee_parts(c[0]).1.is_empty() {
+                                Tail::Valued
                             } else {
                                 self.open_tail(&g.generics, g.params.iter().map(|pd| pd.ty))
                             }
@@ -215,7 +217,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if self.kind(n) != NodeKind::Call {
             return false;
         }
-        let Some(f) = self.named_callee(self.kids(n)[0]) else {
+        let (head, types) = self.item.tree.callee_parts(self.kids(n)[0]);
+        if !types.is_empty() {
+            return false;
+        }
+        let Some(f) = self.named_callee(head) else {
             return false;
         };
         let g = &self.p.fns[f];

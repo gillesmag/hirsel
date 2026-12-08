@@ -146,7 +146,8 @@ pub fn rows_digest() -> ContentHash {
 /// Revision 18 freezes the reusable-slot byte-bound fast path offsets in Context and SlotState.
 /// Revision 19 binds the private class Install entry to the checked Serve member.
 /// Revision 20 adds the one-shot Packed root Prepare entry.
-pub const ABI: u32 = 20;
+/// Revision 21 uses PROG-9 version 3 identities in native code and descriptors.
+pub const ABI: u32 = 21;
 
 /// The runtime ABI digest of this build: [`ABI`] and the row table.
 pub fn abi() -> ContentHash {

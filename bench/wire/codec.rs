@@ -587,14 +587,14 @@ pub fn checkbox_wants() -> Vec<Want> {
     }
     vec![
         Want {
-            identity: b"\x02checkbox@1/main/toggle".to_vec(),
+            identity: b"\x03checkbox@1/main/toggle".to_vec(),
             args_fp: fp(5),
             result_fp: fp(1),
             recovery: Some(Recovery::Recovered),
         },
         // Cover is erased into rows, and its nominal schema is supplied by --wants for Hirsel.
         Want {
-            identity: b"\x02checkbox@1/main/board".to_vec(),
+            identity: b"\x03checkbox@1/main/board".to_vec(),
             args_fp: fp(0),
             result_fp: 0,
             recovery: None,

@@ -14,7 +14,7 @@ fn schema(mut d: store.Declare) -> Result[H, store.Error] {
 fn schema_descriptor() -> StaticFn[fn(mut store.Declare) -> Result[H, store.Error]] {
     let descriptor = code.describe(schema)
     if code.identity(descriptor)
-        != b"\x02hirsel%2Eai%2Fwire@1/admission/schema(mut store@1/store/Declare)->core@1/core/Result[hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Error]" {
+        != b"\x03hirsel%2Eai%2Fwire@1/admission/schema(mut store@1/store/Declare)->core@1/core/Result[hirsel%2Eai%2Fwire@1/admission/H,store@1/store/Error]" {
         fail("wire admission: schema descriptor changed")
     }
     descriptor
@@ -70,7 +70,7 @@ fn query_table(h: H) -> store.Table[u64, u32] {
 fn query_slots() -> Result[runner.Slots[H], runner.RegisterError] {
     let selector = code.describe(query_table)
     if code.identity(selector)
-        != b"\x02hirsel%2Eai%2Fwire@1/admission/query_table(hirsel%2Eai%2Fwire@1/admission/H)->store@1/store/Table[u64,u32]" {
+        != b"\x03hirsel%2Eai%2Fwire@1/admission/query_table(hirsel%2Eai%2Fwire@1/admission/H)->store@1/store/Table[u64,u32]" {
         fail("wire admission: table selector descriptor changed")
     }
     runner.table_slot("data", selector)

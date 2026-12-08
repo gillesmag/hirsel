@@ -65,7 +65,7 @@ fn runner_describe_launch_is_bounded_and_precedes_serve() {
     let duplicate = run_runner_launch(&product, "law_duplicate", 1024 * 1024, true);
     assert_eq!(duplicate.outcome, eval::Outcome::Returned(vec![2]));
     assert_eq!(&duplicate.stdout[..4], &1u32.to_le_bytes());
-    assert!(duplicate.stdout[8..].starts_with(b"\x02runner@1/runner_launch/echo("));
+    assert!(duplicate.stdout[8..].starts_with(b"\x03runner@1/runner_launch/echo("));
     let denied = run_runner_launch(&product, "law_capability", 1024 * 1024, true);
     assert_eq!(denied.outcome, eval::Outcome::Stopped("DescribeCapability"));
     assert!(denied.stdout.is_empty());

@@ -871,10 +871,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             }
             match next {
                 Continuation::Call if minimum <= 12 => {
-                    self.bump();
-                    let mut c: Nodes = smallvec![left];
-                    self.list_into(sym::RPAREN, &mut c, Self::call_argument)?;
-                    left = self.node(s, NodeKind::Call, None, &c)?;
+                    left = self.call_suffix(s, left, word)?;
                 }
                 Continuation::Index if minimum <= 12 => {
                     self.bump();

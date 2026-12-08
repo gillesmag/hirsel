@@ -36,6 +36,37 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
         self.at(sym::BYTES) && self.word(1) != sym::LBRACKET
     }
 
+    pub(super) fn call_suffix(
+        &mut self,
+        s: usize,
+        mut left: NodeId,
+        word: Symbol,
+    ) -> Parsed<NodeId> {
+        if word == sym::DOUBLE_COLON {
+            if self.mode == ParseMode::Data || self.tree.node(left).kind != NodeKind::Path {
+                return self.fail(
+                    "LANG-5",
+                    "explicit type arguments require a named function call",
+                );
+            }
+            let separator = self.bump();
+            self.expect(sym::LBRACKET)?;
+            let mut head: Nodes = smallvec![left];
+            self.list_into(sym::RBRACKET, &mut head, Self::ty)?;
+            if head.len() == 1 || !self.continuing() || !self.at(sym::LPAREN) {
+                return self.fail(
+                    "LANG-5",
+                    "expected a nonempty type list followed by call arguments",
+                );
+            }
+            left = self.node(s, NodeKind::ExplicitCallee, Some(separator), &head)?;
+        }
+        self.bump();
+        let mut c: Nodes = smallvec![left];
+        self.list_into(sym::RPAREN, &mut c, Self::call_argument)?;
+        self.node(s, NodeKind::Call, None, &c)
+    }
+
     pub(super) fn call_argument(&mut self) -> Parsed<NodeId> {
         let st = self.pos;
         let mut token = None;

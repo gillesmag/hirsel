@@ -549,23 +549,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some((blob, start))
     }
 
-    /// `n` is `emit(f)`: the callback node.
-    fn emit_callback(&self, a: NodeId) -> Option<NodeId> {
-        if self.kind(a) != NodeKind::Call {
-            return None;
-        }
-        let c = self.kids(a);
-        if c.len() != 2 || self.kind(c[0]) != NodeKind::Path {
-            return None;
-        }
-        match self.p.target(self.at, c[0]) {
-            Some(Target::Definition(id)) => match self.p.by_definition[id.0 as usize].as_ref() {
-                Some(Def::Fn(f)) if self.is_emit(*f as usize) => Some(c[1]),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
     pub(super) fn is_emit(&self, f: usize) -> bool {
         let g = &self.p.fns[f];
         g.body.is_none()
@@ -587,7 +570,23 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> Option<()> {
         // A field's anchor to its holder's region (MEM-6) is not part of its writer.
         let ty = self.bare(ty);
-        if let Some(f) = self.emit_callback(a) {
+        if let Some((emit, head, f)) = self.emit_callback(a) {
+            let (_, types) = self.item.tree.callee_parts(head);
+            if !types.is_empty() {
+                let mut scratch = self.call_scratch.pop().unwrap_or_default();
+                let previous = self
+                    .diagnostic_callee
+                    .replace(calls::DiagnosticCallee::Named(emit));
+                let seeded = self.seed_call(emit, head, types, &mut scratch);
+                if seeded {
+                    self.coerce(ty, Want::new(scratch.found[0].unwrap()), a);
+                }
+                self.diagnostic_callee = previous;
+                self.call_scratch.push(scratch);
+                if !seeded {
+                    return None;
+                }
+            }
             let fty = self.writer_fn(writer, ty)?;
             let (_, fv) = self.expr(f, Some(Want::new(fty)));
             return self.run_callback(state, ty, fty, fv?, sinks, a);
@@ -799,6 +798,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         f: usize,
         args: &[NodeId],
         want: Option<Want>,
+        found: &mut [Option<TyId>],
     ) -> (TyId, Option<ValueId>) {
         let g = &self.p.fns[f];
         if args.len() == 1 {
@@ -819,24 +819,23 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
             return (ERROR, None);
         }
-        let mut found = vec![None; g.generics.len()];
         if let Some(w) = want
             && let Some(result) = self.expected_part(g.result, w)
         {
-            self.unify(result, w.ty, &mut found);
+            self.unify(result, w.ty, found);
         }
         self.call_seq += 1;
         let call = self.call_seq;
         let mut writer = None;
         let pt = g.params[0].ty;
-        if !self.argument(Mode::Take, pt, call, 0, args[0], &mut found, &mut writer) {
+        if !self.argument(Mode::Take, pt, call, 0, args[0], found, &mut writer) {
             let (t, v) = self.expr(args[0], None);
-            self.arg_ty(pt, t, args[0], &mut found);
+            self.arg_ty(pt, t, args[0], found);
             writer = v;
         }
         let Some(ty) = found[0].filter(|&t| t != ERROR) else {
             if !self.broken {
-                self.refuse_open_type_parameters(n, g, &found, &[0]);
+                self.refuse_open_type_parameters(n, g, found, &[0]);
             }
             return (ERROR, None);
         };
@@ -1489,6 +1488,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         f: usize,
         args: &[NodeId],
         want: Option<Want>,
+        found: &mut [Option<TyId>],
     ) -> (TyId, Option<ValueId>) {
         let g = &self.p.fns[f];
         if args.len() != 2 {
@@ -1500,20 +1500,19 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
             return (ERROR, None);
         }
-        let mut found = vec![None; g.generics.len()];
         if let Some(w) = want
             && let Some(result) = self.expected_part(g.result, w)
         {
-            self.unify(result, w.ty, &mut found);
+            self.unify(result, w.ty, found);
         }
         self.call_seq += 1;
         let call = self.call_seq;
         let holds = self.freezes.len();
         let mut dest = None;
         let pt = g.params[0].ty;
-        if !self.argument(Mode::Mut, pt, call, 0, args[0], &mut found, &mut dest) {
+        if !self.argument(Mode::Mut, pt, call, 0, args[0], found, &mut dest) {
             let (t, v) = self.expr(args[0], None);
-            self.arg_ty(pt, t, args[0], &mut found);
+            self.arg_ty(pt, t, args[0], found);
             dest = v;
         }
         let out = self.put_typed(n, f, args, found, dest);
@@ -1529,14 +1528,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         n: NodeId,
         f: usize,
         args: &[NodeId],
-        found: Vec<Option<TyId>>,
+        found: &[Option<TyId>],
         dest: Option<ValueId>,
     ) -> (TyId, Option<ValueId>) {
         let g = &self.p.fns[f];
         let Some(t) = found[0].filter(|&t| t != ERROR) else {
             let _ = self.expr(args[1], None);
             if !self.broken {
-                self.refuse_open_type_parameters(n, g, &found, &[0]);
+                self.refuse_open_type_parameters(n, g, found, &[0]);
             }
             return (ERROR, None);
         };

@@ -1,6 +1,15 @@
 use super::{root, run_case};
 
 #[test]
+fn explicit_generic_calls_evaluate_and_refuse() {
+    let mut failures = run_case(&root().join("cases/body/explicit-generic-calls.hirsel"));
+    failures.extend(run_case(
+        &root().join("cases/body/diag-call-type-arguments.hirsel"),
+    ));
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
 fn literal_aggregate_call_inference() {
     let failures: Vec<_> = [
         "generic-instances",

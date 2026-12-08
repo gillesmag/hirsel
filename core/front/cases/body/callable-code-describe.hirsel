@@ -91,7 +91,7 @@ fn e[T: key]() -> StaticFn[fn(T, T) -> bool] { code.describe(same) }
 fn generic_body_descriptors() -> u64 {
     let generic32: StaticFn[fn(u32, u32) -> bool] = e()
     if described_same() == e()
-        && code.identity(generic32) == b"\x02app@1/main/same[u32]{key[u32]}($0,$0)->bool"
+        && code.identity(generic32) == b"\x03app@1/main/same[u32]{key[u32]}($0,$0)->bool"
         && (code.callable(generic32))(7u32, 7u32) {
         1
     } else {

@@ -111,7 +111,7 @@ fn packed_describe_uses_the_grant_free_entry_and_reaps_early_exit() {
             assert!(
                 description.exported[0]
                     .identity
-                    .starts_with(b"\x02local%2Fhosted_open_place@1/main/answer(")
+                    .starts_with(b"\x03local%2Fhosted_open_place@1/main/answer(")
             );
             let mut preview = Command::new(&pack_host);
             preview

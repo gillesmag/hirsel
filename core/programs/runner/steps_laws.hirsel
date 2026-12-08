@@ -567,7 +567,7 @@ pub fn journal_law_steps_fingerprint(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     // A compact `fn law_outside(clock:Clock,take n:u64)->Result[u64,LawError] waits`
     // has these identity bytes by PROG-9. Replay against the commented source above.
     let mut prior_identity: Bytes = list.new()
-    list.push(mut prior_identity, 2u8)
+    list.push(mut prior_identity, 3u8)
     list.append(
         mut prior_identity,
         string.as_bytes(

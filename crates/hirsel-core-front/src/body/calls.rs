@@ -71,22 +71,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         result
     }
 
-    /// LANG-18: a mapper takes its one argument, the error payload, by `take`.
-    pub(super) fn mapper_mode(&mut self, n: NodeId, mode: Option<Mode>) -> bool {
-        if !self.mapped_error.is_some_and(|(node, ..)| node == n) {
-            return true;
-        }
-        if let Some(mode) = mode
-            && mode != Mode::Take
-        {
-            let message = "a `?=>` mapper takes the error payload by `take`";
-            self.refuse_compared("LANG-18", n, mode.keyword(), "take", message);
-            return false;
-        }
-        true
-    }
-
     pub(super) fn call_target(&self, callee: NodeId) -> Option<&'c Target> {
+        let (callee, _) = self.item.tree.callee_parts(callee);
         if self.kind(callee) != NodeKind::Path {
             return None;
         }
@@ -107,39 +93,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Some(Def::Fn(f)) => Some(f as usize),
             _ => None,
         }
-    }
-
-    pub(super) fn shown_callee(&self, callee: DiagnosticCallee) -> String {
-        use std::fmt::Write;
-        let index = match callee {
-            DiagnosticCallee::Named(index) => index,
-            DiagnosticCallee::Value(ty) => return self.shown(ty),
-        };
-        let function = &self.p.fns[index];
-        let symbols = &self.p.index.symbols;
-        let mut text = format!("{}(", function.path);
-        for (i, parameter) in function.params.iter().enumerate() {
-            if i != 0 {
-                text.push_str(", ");
-            }
-            if parameter.bytes {
-                text.push_str("bytes ");
-            } else if parameter.mode != Mode::View {
-                write!(text, "{} ", parameter.mode.keyword()).unwrap();
-            }
-            write!(
-                text,
-                "{}: {}",
-                symbols.text(parameter.name),
-                self.shown_in(parameter.ty, function)
-            )
-            .unwrap();
-        }
-        write!(text, ") -> {}", self.shown_in(function.result, function)).unwrap();
-        if function.waits {
-            text.push_str(" waits");
-        }
-        text
     }
 
     fn lend_direct_argument(&self, call: u32, at: At) -> bool {
@@ -163,7 +116,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     fn call_inner(
         &mut self,
         n: NodeId,
-        callee: NodeId,
+        head: NodeId,
         target: Option<&'c Target>,
         args: &[NodeId],
         want: Option<Want>,
@@ -172,12 +125,20 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.out.counts.calls += 1;
         self.out.counts.uses += 1;
         let p: &'c Program<'a> = self.p;
+        let (callee, types) = self.item.tree.callee_parts(head);
+        if !types.is_empty()
+            && !matches!(target, Some(Target::Missing))
+            && self.named_callee(callee).is_none()
+        {
+            self.refuse_explicit_callee(head);
+            return (ERROR, None);
+        }
         let f = match target {
             Some(Target::Definition(id)) => match p.by_definition[id.0 as usize].as_ref() {
                 Some(Def::Fn(f)) => *f as usize,
                 Some(Def::Type(d)) => return self.construct_record(n, *d, want),
                 // A constant is a value, so use the ordinary callable type check.
-                None => return self.call_value(n, callee, args, false, scratch),
+                None => return self.call_value(n, callee, args, false, None, scratch),
             },
             Some(Target::Missing) => {
                 self.halt();
@@ -186,7 +147,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Some(&Target::ContextualConstructor { name, module }) => {
                 return self.construct_variant(n, name, module, args, want);
             }
-            _ => return self.call_value(n, callee, args, false, scratch),
+            _ => return self.call_value(n, callee, args, false, None, scratch),
         };
         if p.fns[f].private_kernel && !self.fd.private_kernel {
             self.refuse(
@@ -196,13 +157,29 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             );
             return (ERROR, None);
         }
+        self.diagnostic_callee = Some(DiagnosticCallee::Named(f));
+        if !self.seed_call(f, head, types, scratch) {
+            return (ERROR, None);
+        }
         let source_function = f;
         let (f, reflect) = self.pack_call_overload(f, want);
+        // Reflection's private slot is the handle, not the source declaration's F.
+        let reflect_pin = if reflect && f != source_function && !types.is_empty() {
+            scratch.checked[0] = false;
+            scratch.found[0].take()
+        } else {
+            None
+        };
+        if f != source_function && !reflect && !types.is_empty() {
+            scratch.checked.fill(false);
+            self.determined(f, &scratch.found, &mut scratch.checked, types[0], types[0]);
+        }
         let source_flags = p.fn_flags(source_function);
         if source_flags & crate::FN_CORE_CODE_DISPATCH != 0
             && let Some((&slot, arguments)) = args.split_first()
         {
-            return self.call_value(n, slot, arguments, true, scratch);
+            let hint = self.known_rooted(p.fns[f].params[0].ty, &scratch.found, &[]);
+            return self.call_value(n, slot, arguments, true, hint.and_then(expect), scratch);
         }
         let flags = if f == source_function {
             source_flags
@@ -227,16 +204,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         // MEM-4: `emit(take w, x)` writes the literal `x` in place; it is a form.
         if flags & crate::FN_CORE_EMIT != 0 {
             self.builtin_use(f, n);
-            return self.emit_form(n, f, args, want);
+            return self.emit_form(n, f, args, want, &mut scratch.found);
         }
         if flags & crate::FN_CORE_PUT != 0 {
             self.builtin_use(f, n);
-            return self.put_form(n, f, args, want);
+            return self.put_form(n, f, args, want, &mut scratch.found);
         }
         if g.body.is_none()
             && let Some(op) = core_ops::simd_call(p.core_operations[f])
         {
-            return self.simd_call(op, f, n, args, want);
+            return self.simd_call(op, f, n, args, want, &mut scratch.found);
         }
         if flags & crate::FN_CORE_CODE_CALLABLE != 0 {
             self.flow_callable(n);
@@ -282,15 +259,32 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return (ERROR, None);
         }
         if flags & (crate::FN_CORE_CODE_BIND | crate::FN_RUNNER_BOUND_ADAPTER) != 0 {
-            return self.code_bind(f, args[0], want, flags & crate::FN_CORE_CODE_BIND == 0, n);
+            let fixed = (!types.is_empty()).then(|| self.partial(g.result, &scratch.found));
+            let (ty, value) = self.code_bind(
+                f,
+                args[0],
+                fixed.and_then(expect).or(want),
+                flags & crate::FN_CORE_CODE_BIND == 0,
+                n,
+            );
+            if let Some(fixed) = fixed {
+                self.coerce(ty, Want::new(fixed), args[0]);
+            }
+            return (ty, value);
         }
         if flags & crate::FN_CORE_CODE_DESCRIBE != 0 {
             self.builtin_use(f, n);
             let want = want.and_then(|w| self.expected_part(g.result, w).map(|_| w.ty));
-            return self.code_describe(g.result, args[0], want, n);
+            let fixed = (!types.is_empty()).then(|| self.partial(g.result, &scratch.found));
+            let (ty, value) = self.code_describe(g.result, args[0], fixed.or(want), n);
+            if let Some(fixed) = fixed {
+                self.coerce(ty, Want::new(fixed), args[0]);
+            }
+            return (ty, value);
         }
         if flags & crate::FN_STD_STORAGE_TO != 0 {
-            return self.storage_to_descriptor(g.result, args[0], args[1], n);
+            let owner = (!types.is_empty()).then(|| self.partial(g.params[0].ty, &scratch.found));
+            return self.storage_to_descriptor(g.result, args[0], args[1], n, owner);
         }
         if flags & crate::FN_CORE_STRING_PUSH != 0
             && let Some((dest, literal)) = self.push_literal_args(f, args)
@@ -318,10 +312,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             tys,
             ..
         } = scratch;
-        found.clear();
-        found.resize(g.generics.len(), None);
-        checked.clear();
-        checked.resize(g.generics.len(), false);
         vals.clear();
         vals.resize(args.len(), None);
         later.clear();
@@ -438,7 +428,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             // A bracket literal may admit storage. Emit it in argument order
             // once sibling discovery has supplied its expected element type.
-            if fixed.is_none() && self.defer_call_argument(e) {
+            if fixed.is_none() && reflect_pin.is_none() && self.defer_call_argument(e) {
                 later.push((i, e));
                 continue;
             }
@@ -514,8 +504,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     value
                 }
                 None => {
-                    let (at, mut v) =
-                        self.open_argument(e, g, i, want, contextual.unwrap_or(found), roots);
+                    let (at, mut v) = if let Some(pin) = reflect_pin {
+                        let hint = self.reflect_operand_hint(source_function, e, pin);
+                        self.expr_hinted(e, expect(hint))
+                    } else {
+                        self.open_argument(e, g, i, want, contextual.unwrap_or(found), roots)
+                    };
                     let inferred = self.inference_operand_type(g, i, at);
                     if !self.unify_rooted(pt, inferred, found, roots) {
                         let before = self.partial_rooted(pt, found, roots);
@@ -677,6 +671,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return pack;
         }
         let v = if f != source_function && reflect && !undetermined {
+            if let Some(pin) = reflect_pin
+                && let TyKind::Adt(_, a) = self.t.kind(self.bare(tys[0]))
+                && let Some(&actual) = a.first()
+            {
+                self.coerce(actual, Want::new(pin), args[0]);
+            }
             self.pack_reflect_call(source_function, f, tys, vals, args[0], result, n)
         } else if let Some(insertion) = map_insertion {
             self.builtin_use(f, n);
@@ -1135,7 +1135,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 return;
             }
             if crate::foreign::holds_raw_handle(&p.decls, &self.t, t) {
-                let message = "a raw handle cannot be an inferred type argument";
+                let message = "a raw handle cannot be a type argument";
                 self.refuse("FFI-6", use_site, message);
                 return;
             }

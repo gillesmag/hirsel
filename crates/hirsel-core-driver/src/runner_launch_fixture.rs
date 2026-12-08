@@ -155,7 +155,7 @@ fn runner_describe_capture_matches_reply_schema() {
     assert!(
         connect
             .identity
-            .starts_with(b"\x02runner@1/runner_launch/connect(")
+            .starts_with(b"\x03runner@1/runner_launch/connect(")
     );
     assert_eq!(connect.byte_limit, 65536);
 
@@ -169,7 +169,7 @@ fn runner_describe_capture_matches_reply_schema() {
     assert!(
         host.entry
             .key
-            .starts_with(b"\x02runner@1/runner_launch/hub_ping(")
+            .starts_with(b"\x03runner@1/runner_launch/hub_ping(")
     );
     assert!(
         with_hooks
@@ -194,14 +194,14 @@ fn runner_describe_capture_matches_reply_schema() {
     assert!(
         compute
             .identity
-            .starts_with(b"\x02runner@1/runner_launch/echo(")
+            .starts_with(b"\x03runner@1/runner_launch/echo(")
     );
     assert!(compute.recovery.is_none());
     assert_eq!(transact.kind, hirsel_sdk::EntryKind::Transact);
     assert!(
         transact
             .identity
-            .starts_with(b"\x02runner@1/runner_launch/transaction(")
+            .starts_with(b"\x03runner@1/runner_launch/transaction(")
     );
     assert!(matches!(
         transact.recovery,

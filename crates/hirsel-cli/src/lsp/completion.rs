@@ -372,6 +372,7 @@ fn expected<'a>(
                 return None;
             }
             let (callee, args) = item.tree.children(id).split_first()?;
+            let (callee, _) = item.tree.callee_parts(*callee);
             let parameter = args.iter().position(|arg| {
                 let span = item.tree.node(*arg).origin.span;
                 span.start <= relative && relative <= span.end
@@ -379,7 +380,7 @@ fn expected<'a>(
             let target = resolutions
                 .names
                 .iter()
-                .find(|usage| usage.node == *callee)?
+                .find(|usage| usage.node == callee)?
                 .target;
             let Target::Definition(def) = target else {
                 return None;

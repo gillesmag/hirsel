@@ -179,6 +179,7 @@ pub enum NodeKind {
     Array,
     RepeatArray,
     Call,
+    ExplicitCallee,
     LabelledArgument,
     BytesArgument,
     Index,
@@ -267,6 +268,15 @@ impl Tree {
     pub fn children(&self, id: NodeId) -> &[NodeId] {
         let r = &self.node(id).children;
         &self.edges[r.start as usize..r.end as usize]
+    }
+    /// Split a call head without mixing type nodes with runtime arguments.
+    pub fn callee_parts(&self, head: NodeId) -> (NodeId, &[NodeId]) {
+        if self.node(head).kind == NodeKind::ExplicitCallee {
+            let (path, types) = self.children(head).split_first().unwrap();
+            (*path, types)
+        } else {
+            (head, &[])
+        }
     }
     #[inline(always)]
     pub fn token_text<'a>(&self, text: &'a str, token: TokenId) -> &'a str {

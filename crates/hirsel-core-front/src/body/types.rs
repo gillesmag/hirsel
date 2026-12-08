@@ -156,7 +156,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }) {
             message.push_str(" Supply a typed argument that constrains the parameter.");
         } else {
-            message.push_str(" This parameter appears in neither the argument types nor the result type. Remove it from the declaration or use it in the signature.");
+            let list = function
+                .generics
+                .iter()
+                .filter(|g| !g.region)
+                .map(|_| "Type")
+                .collect::<Vec<_>>()
+                .join(", ");
+            message.push_str(&format!(" This parameter appears in neither the argument types nor the result type. Select the instance with `{callee}::[{list}](…)`."));
         }
         let mut refusal = refusal("LANG-12", self.cause(call), message);
         if !numeric.is_empty() {

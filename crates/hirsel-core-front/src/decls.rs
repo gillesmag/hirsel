@@ -3,6 +3,7 @@
 
 mod assertions;
 mod formals;
+pub use formals::Generic;
 pub(crate) use formals::formal_root;
 mod named_types;
 mod noalloc;
@@ -160,13 +161,6 @@ use type_queries::kind_row;
 pub use type_queries::{Def, collect_roots, copyable, holds_vector, kind};
 pub(crate) use type_queries::{LayoutKinds, literal_length};
 pub use validation::{SourceMapRow, ValidateHook, ValidationHook};
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct Generic {
-    pub name: hirsel_core_syntax::Symbol,
-    pub bounds: u16,
-    pub region: bool,
-}
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FieldDecl {
@@ -735,6 +729,7 @@ impl Program<'_> {
             }
             out.push(Generic {
                 name,
+                written_bounds: bounds,
                 bounds: implied(bounds),
                 region: gn.kind == NodeKind::RegionGeneric,
             });

@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn explicit_generic_calls_keep_index_and_colon_roles() {
+    let text = formatted(
+        "fn f(){p.f :: [ List[u8], u16, ](x)[0]; fs[i](x); G(x: f::[u8](1)); \"\\(f::[u8](1):x)\"}",
+        ParseMode::Source,
+    );
+    assert!(text.contains("p.f::[List[u8], u16](x)[0]"), "{text}");
+    assert!(text.contains("fs[i](x)"));
+    for expr in [
+        "f::[]()",
+        "f::[_]()",
+        "f::[u8]",
+        "f::[u8]\n()",
+        "f\n::[u8]()",
+        "(f)::[u8]()",
+        "f: :[u8]()",
+        "f::[in here]()",
+        "f::[4]()",
+    ] {
+        let p = parse(&format!("fn f() {{ {expr} }}"), ParseMode::Source);
+        assert!(!p.diagnostics.is_empty(), "accepted {expr}");
+    }
+    assert!(!parse("f::[u8]()", ParseMode::Data).diagnostics.is_empty());
+}
+
+#[test]
 fn formatter_wraps_at_syntax_boundaries() {
     let first = "a".repeat(42);
     let below = "b".repeat(45);

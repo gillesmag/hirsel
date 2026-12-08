@@ -102,9 +102,9 @@ pub fn string_identity() -> u64 {
     let entry = register(mut registry, code.describe(repeat))
     identity_sum(entry)
 }
-// PROG-9: the identity bytes are the version byte 0x02 and then
+// PROG-9: the identity bytes are the version byte 0x03 and then
 // `app@1/main/number(take u64)->core@1/core/Result[u64,core@1/core/Capacity]` (or `repeat`
-// with `core@1/core/String` for both u64s); the sum of octet * (i + 1) over them is 249055
-// for number and 502578 for repeat.
-// expect: run number_identity() = 249055
-// expect: run string_identity() = 502578
+// with `core@1/core/String` for both u64s); the sum of octet * (i + 1) over them is 249056
+// for number and 502579 for repeat.
+// expect: run number_identity() = 249056
+// expect: run string_identity() = 502579

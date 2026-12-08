@@ -181,6 +181,15 @@ impl Keys {
                     source,
                     has_body,
                     site: index.get(definition).site,
+                    formals: item
+                        .tree
+                        .children(item.root)
+                        .iter()
+                        .find(|&&node| item.tree.node(node).kind == NodeKind::Generics)
+                        .into_iter()
+                        .flat_map(|&node| item.tree.children(node))
+                        .map(|&node| item.tree.node(node).origin.span)
+                        .collect(),
                     body_reads: body_reads.clone(),
                     contextual_candidates: contextual.then(|| candidates.clone()),
                     reads: reads.clone(),

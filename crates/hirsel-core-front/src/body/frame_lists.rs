@@ -91,20 +91,11 @@ pub(super) struct FrameList {
 }
 
 impl<'c, 'a> Cx<'c, 'a, '_> {
-    fn core_fn_at(&self, callee: NodeId) -> Option<usize> {
-        match self.p.target(self.at, callee)? {
-            Target::Definition(id) => match self.p.by_definition[id.0 as usize] {
-                Some(Def::Fn(f)) => Some(f as usize),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
     fn is_list_new(&self, value: NodeId) -> bool {
         self.kind(value) == NodeKind::Call
             && self.kids(value).len() == 1
             && self
-                .core_fn_at(self.kids(value)[0])
+                .named_callee(self.kids(value)[0])
                 .is_some_and(|f| self.p.fns[f].path.is_core("list.new"))
     }
     /// The binders of this body's lists that never escape, by the rule above.
@@ -213,7 +204,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                         }
                         let args = self.kids(c);
                         if args.get(1) == Some(&p)
-                            && let Some(f) = self.core_fn_at(args[0])
+                            && let Some(f) = self.named_callee(args[0])
                         {
                             let callee = &self.p.fns[f];
                             let path = &callee.path;

@@ -224,7 +224,7 @@ pub fn refused() -> Result[u64, m2b.journal.Diverged] {
 // PROG-9's own example bytes for double, compared through code.identity.
 pub fn identity() -> Result[u64, m2b.journal.Diverged] {
     let mut want: Bytes = list.new()
-    list.push(mut want, 2u8)
+    list.push(mut want, 3u8)
     list.append(
         mut want,
         string.as_bytes(

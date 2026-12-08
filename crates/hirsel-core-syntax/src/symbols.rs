@@ -96,6 +96,7 @@ pub mod sym {
     pub const LBRACE: Symbol = Symbol(56);
     pub const RBRACE: Symbol = Symbol(57);
     pub const COMMA: Symbol = Symbol(58);
+    pub const DOUBLE_COLON: Symbol = Symbol(80);
     pub const COLON: Symbol = Symbol(59);
     pub const SEMICOLON: Symbol = Symbol(60);
     pub const DOT: Symbol = Symbol(61);
@@ -322,7 +323,7 @@ impl Default for Symbols {
             Arc::from("_"),
             Arc::from("drop"),
             Arc::from("compact"),
-            Arc::from(""), // Unused terminal ID.
+            Arc::from("::"),
             Arc::from("test"),
             Arc::from("grant"),
             Arc::from("own"),

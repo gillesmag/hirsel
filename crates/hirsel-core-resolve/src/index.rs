@@ -223,6 +223,7 @@ impl RefusalDetail {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CalleeRefusal {
     pub path: DefPath,
+    pub formal: Option<u32>,
     pub signature: String,
 }
 

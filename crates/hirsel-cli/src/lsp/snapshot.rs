@@ -479,7 +479,10 @@ impl Context<'_> {
             .map(hirsel_core_syntax::NodeId)
             .filter_map(|id| {
                 let node = item.tree.node(id);
-                (node.kind == NodeKind::Call).then(|| (item.tree.children(id)[0], node.origin.span))
+                (node.kind == NodeKind::Call).then(|| {
+                    let (head, _) = item.tree.callee_parts(item.tree.children(id)[0]);
+                    (head, node.origin.span)
+                })
             })
             .collect::<BTreeMap<_, _>>();
         for &usage in &resolution.names {

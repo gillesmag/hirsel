@@ -385,8 +385,10 @@ plain, `shareable`, `send` and `key`, 8 bytes, and making one admits nothing.
 **Type arguments.** A generic `f`'s type arguments are found from the expected type of the
 `code.describe` call alone, at the point LANG-11 types it, and from nothing else: not from
 `f`'s body, its bounds, a later argument or a later statement. That expected type must be
-`StaticFn[G]`, and `f`'s callable type must fit `G` as a function item fits an expected
-callable type (LANG-13). Every type parameter of `f` must be fixed by a part of `G` that is
+`StaticFn[G]`. Writing `code.describe::[G](f)` supplies that same expected type; it pins
+`describe`'s callable type argument, not `f`'s type parameters directly. In either spelling,
+`f`'s callable type must fit `G` as a function item fits an expected callable type
+(LANG-13). Every type parameter of `f` must be fixed by a part of `G` that is
 already fixed there. A part of `G` that is still open, such as a type argument of an
 enclosing call that a later argument would fix, fixes nothing, and a type parameter that
 only such a part would fix is open. A type parameter of the enclosing definition is fixed;
@@ -411,7 +413,7 @@ first such type parameter in declared order and `f` the function's name:
 `StaticFn` values are equal exactly when their identity bytes are, and nothing else about a
 function takes part in that equality. The bytes are produced once for each function or instance, by the front end, from
 the checked declarations, and are the same on every engine and build
-([SEM-8](semantics.md#sem-8-determinism)). They are one version byte, `0x02`, which versions
+([SEM-8](semantics.md#sem-8-determinism)). They are one version byte, `0x03`, which versions
 this encoding and nothing else, followed by the UTF-8 text `D A S`:
 
 - `D` is the definition identity (PROG-1): `package@major/module/../name`, the package's
@@ -423,9 +425,11 @@ this encoding and nothing else, followed by the UTF-8 text `D A S`:
 - `A` is empty for a function without type parameters. For an instance of a generic
   function it is `[`, the closed type arguments, each written as `S` writes a type and
   separated by `,`, then `]`, followed, when any type parameter declares a bound, by `{`,
-  the **dictionary texts**, separated by `,`, then `}`. Type parameter `i` is the one `S`
-  writes `$i`, so the arguments come in that order. There is one dictionary text for each
-  bound each type parameter declares, in that order of the parameters and, within one, in
+  the **dictionary texts**, separated by `,`, then `}`. Arguments come first in the order
+  `S` first names their slots (`$0`, `$1`, …), then in declaration order for every still
+  unnamed non-region slot. An absent slot adds no parameter or marker to `S`. Explicit and
+  inferred calls have the same identity. There is one dictionary text for each written
+  bound, in that order of the parameters and, within one, in
   the order of the `bound-name` production; it is the bound's name, `[`, the type argument
   as `S` writes it, and `]`. A bound only implied by another, as `key` is by `integer`, has
   no text. In v1 a bound has exactly one implementation for each type that has it
@@ -475,10 +479,10 @@ front end renders it once per closed instance, and nothing at run time inspects 
 [SEM-10](semantics.md#sem-10-codecs) orders a storage group's members by it.
 
 So `fn double(b: Bytes) -> Bytes` in module `main` of package `local/app`
-version 1 has the identity bytes `0x02` followed by
+version 1 has the identity bytes `0x03` followed by
 `local%2Fapp@1/main/double(core@1/core/List[u8])->core@1/core/List[u8]`.
 And `fn edges[in b, in a](s: Region, r: Region, t: Text in a, u: Text in b) -> u64 where
-a: r, r: s` there, or the same header with `[in a, in b]`, has `0x02` followed by
+a: r, r: s` there, or the same header with `[in a, in b]`, has `0x03` followed by
 `local%2Fapp@1/main/edges(core@1/core/Region,core@1/core/Region,core@1/core/Text in ^0,core@1/core/Text in ^1)->u64 where ^0:#0,^0:#1,#1:#0`.
 A change to a function's package, version, module path, name, parameter modes or types,
 result, anchors, `waits` or outlives clauses changes its identity; a change to its
@@ -487,16 +491,16 @@ identity, and no alias connects the two.
 
 For an instance, a change to its type arguments, to the bounds `f` declares or to the
 definition identity of a type an argument names changes its identity; a change to a type
-parameter's name or declared order, to the fields or body of a type an argument names, or to
+parameter's name, to the declared order of header-occurring slots, to the fields or body of a type an argument names, or to
 the call site, the enclosing instance or the package that describes it does not. The bytes
 hold no closure hash, layout name, source position, ordinal or build product, so the same
 source gives the same bytes in every build. So `fn pick[T: plain](a: T, b: T) -> T` in module
-`main` of package `app` version 1, described at `u64` and at `u32`, has `0x02` followed by
+`main` of package `app` version 1, described at `u64` and at `u32`, has `0x03` followed by
 `local%2Fapp@1/main/pick[u64]{plain[u64]}($0,$0)->$0` and by
 `local%2Fapp@1/main/pick[u32]{plain[u32]}($0,$0)->$0`: two instances, two descriptors, each calling
 its own instance. `fn swap[B, A: send](take p: (A, B)) -> (B, A)` at `A` = `u64` and `B` =
 `Text` writes `A` as `$0`, since the parameters name it first, whatever the declared order:
-it has `0x02` followed by
+it has `0x03` followed by
 `local%2Fapp@1/main/swap[u64,core@1/core/Text]{send[u64]}(take($0,$1))->($1,$0)`. A
 function without type parameters has an empty `A` and no `$i`, so its bytes are the ones
 this section gave before generic descriptors.
@@ -585,7 +589,10 @@ length-framed bytes `x`.
 
 **Instance identities.** An instance's identity is its definition, the canonical text of the
 implementation chosen for each of its constraints, in order, and the closure hash of each of
-its type arguments, in order. A type's **closure hash** is `H("hirsel.core-closure.v3", c)`,
+its type arguments in definition-slot order, including slots absent from the signature.
+This key includes implication-closed and internal dictionaries selected by the compiler;
+it does not use PROG-9's permutation or record whether the caller wrote the types.
+A type's **closure hash** is `H("hirsel.core-closure.v3", c)`,
 where `c` is the closure wire encoding of the rows the type reaches, in first-visit order from
 the type, over fields, then held parts, then hook type arguments, then hook signatures. That
 encoding is frozen as it stands at this version of the section: a change to it, including one

@@ -337,11 +337,6 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
                     self.emit(start, TokenKind::Comma, sym::COMMA);
                     return;
                 }
-                b':' => {
-                    self.pos = pos + 1;
-                    self.emit(start, TokenKind::Colon, sym::COLON);
-                    return;
-                }
                 b';' => {
                     self.pos = pos + 1;
                     self.emit(start, TokenKind::Semicolon, sym::SEMICOLON);
@@ -360,7 +355,8 @@ impl<N: Names, const DATA: bool> Scanner<'_, N, DATA> {
                 self.holes.pop();
                 self.string_fragment(false, true)
             }
-            b':' if self.holes.last().is_some_and(|&(_, depth)| depth == 0)
+            b':' if !self.starts(b"::")
+                && self.holes.last().is_some_and(|&(_, depth)| depth == 0)
                 && !self
                     .output
                     .tokens

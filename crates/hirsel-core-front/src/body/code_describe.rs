@@ -39,8 +39,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         witness: NodeId,
         argument: NodeId,
         n: NodeId,
+        owner_hint: Option<TyId>,
     ) -> (TyId, Option<ValueId>) {
-        let (owner, _) = self.expr(witness, None);
+        let (owner, _) = self.expr(witness, owner_hint.and_then(expect));
         let TyKind::Adt(_, arguments) = self.t.kind(self.bare(owner)).clone() else {
             return self.gap_ty(witness, "codec storage revision has no owner type");
         };

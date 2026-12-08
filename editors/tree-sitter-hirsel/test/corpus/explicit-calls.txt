@@ -1,0 +1,74 @@
+==================
+Only double colon supplies types; plain brackets index the callee
+==================
+fn run() {
+  pkg.pick :: [List[u8], u64, ](x)[0]
+  fs[i](x)
+  outer(f::[T]
+    ())
+}
+---
+
+(source_file
+  (function_definition
+    (identifier)
+    (parameters)
+    (block
+      (index_expression
+        (explicit_call
+          (field_expression
+            (identifier)
+            (identifier))
+          (type
+            (generic_type
+              (type_path
+                (identifier))
+              (type
+                (type_path
+                  (identifier)))))
+          (type
+            (type_path
+              (identifier)))
+          (arguments
+            (identifier)))
+        (integer_literal))
+      (call_expression
+        (index_expression
+          (identifier)
+          (identifier))
+        (arguments
+          (identifier)))
+      (call_expression
+        (identifier)
+        (arguments
+          (explicit_call
+            (identifier)
+            (type
+              (type_path
+                (identifier)))
+            (arguments)))))))
+
+==================
+The value operand list may not start a new statement
+:error
+==================
+fn run() { pkg.pick::[T]
+  () }
+---
+
+
+
+==================
+Double colon may not start a new statement
+:error
+==================
+fn run() { f
+  ::[T]() }
+---
+
+==================
+Instantiation is not a function value
+:error
+==================
+fn run() { let f = pkg.pick::[T] }
+---

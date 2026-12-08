@@ -376,9 +376,8 @@ initializer: the type is complete, a conversion below applies against it, and an
 does not then have type `T` is refused here, at the innermost expression `T` reached. It is
 not a cast: `(x : u64)` with `x: u8` is refused. It changes nothing else, so `(e : T)` is
 evaluated, moved, viewed and cleaned as `e` is, and an ascribed place is that place. It
-fixes a call's type parameters from its result, the one way to fix them inside an
-expression: type arguments are never written at a call ([LANG-12](#lang-12-generics)), so
-`f.[T](..)` is not syntax.
+can fix a call's type parameters from its result. Alternatively, `f::[T](args)` fixes the
+types directly ([LANG-12](#lang-12-generics)). Neither is a cast.
 
 A closure omits its parameter types all together or not at all: one that writes some and
 omits others is refused here, at the first parameter without a type. It may omit them only
@@ -523,11 +522,16 @@ and `core@1/core/Socket` remain distinct even though both are named `Socket`.
 
 A definition may take type parameters with bounds, `[T: key + send]`. A generic body is
 checked once and uses only the bounds it declares
-([OWN-23](ownership.md#own-23-generic-bodies)). Type arguments are never written at a
-call: they are found from that one call, as LANG-11 orders it, or the call is refused here.
-A type argument that lacks a bound its
-parameter declares is refused when it is fixed, at what fixed it in LANG-11's order: at the
-call when the expected result fixed it, otherwise at the argument that did. An argument that
+([OWN-23](ownership.md#own-23-generic-bodies)). A direct call to a named generic function
+may write `path::[T, U](args)`. The list fixes every non-region formal in declaration order;
+region formals are still inferred. Types are resolved at the call, checked against their
+formal's bounds there, and add no value operands. A local callable, field, constructor or
+monomorphic function cannot take this list. Missing or extra types are refused at `]` or
+at the first extra type. Without a list, types are found from that one call, as LANG-11
+orders it, or the call is refused here. In either case the substituted parameters and
+result must fit under LANG-11.
+A type argument that lacks a declared bound is refused at the written type if explicit,
+otherwise at the call when the expected result fixed it, or at the value argument that did. An argument that
 later agrees with it is not a second site. A type argument written in a type, as in
 `Rc[HostFile]` for `Rc[T: shareable]`, that lacks a bound its parameter declares is refused
 here, at that argument. A record or variant constructor is typed exactly as such a

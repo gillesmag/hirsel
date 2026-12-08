@@ -88,7 +88,7 @@ pub fn line_continuation(word: Symbol) -> bool {
 #[inline(always)]
 pub fn continuation(word: Symbol) -> Option<Continuation> {
     Some(match word {
-        sym::LPAREN => Continuation::Call,
+        sym::LPAREN | sym::DOUBLE_COLON => Continuation::Call,
         sym::LBRACKET => Continuation::Index,
         sym::DOT => Continuation::Projection,
         sym::QUESTION => Continuation::Try,
