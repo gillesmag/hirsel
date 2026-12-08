@@ -256,7 +256,7 @@ dropped draws or excluded a new feature.
 - A run that checked no case is `vacuous`, never `held` or `sampled`. That covers
   `Held(0, d)` with every path discarded, and `Passed(0)`.
 - A `std.model` walk cannot be vacuous, because `init` is never empty and every model has
-  a `sometimes`.
+  a state witness (`sometimes`) or a transition witness (`sometimes_step`).
 
 A swallowed result shows in its row. A law with a catch-all arm, `_ => Ok(())`, that
 receives `Truncated` passes, but its row is `truncated`. A law that never reaches its
@@ -285,7 +285,7 @@ true. A law opts in by calling it, and `sometimes` is never required in `std.pro
 with no `sometimes` shows `no witness declared`, which is not red. A witness records a
 situation the law names. Tripwire reach records a place, with no label and no opt-in.
 They are separate observations, and neither stands in for the other. A `std.model` model
-declares its own `sometimes`, which are required there, and they appear in its row as
+must declare at least one state or transition witness. Their counts appear in its row as
 `witnessed`.
 
 **Reused passes.** A pass reused under PROG-4 has no run to observe. Under `--laws`, the

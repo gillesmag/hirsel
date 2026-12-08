@@ -54,12 +54,11 @@ pub type Bounds { depth: u64, states: u64, step_steps: u64, step_bytes: u64 }
   `(s, start, s)`, so a law over `next` alone also covers initial states. A law that
   matches on the action sees `start` there.
 - **`sometimes`** are reach laws. They are counted on real edges only, never on initial
-  states: a state the model starts in is not one that behaviour reached. At least one is
-  required.
-- **`sometimes_step`** are optional transition coverage laws. They match `(prev, action,
-  next)` on real edges, including edges into previously visited states. Use them to
-  require a particular action or transition branch even when other edges reach the same
-  successor.
+  states: a state the model starts in is not one that behaviour reached.
+- **`sometimes_step`** are transition coverage laws. They match `(prev, action, next)`
+  on real edges, including edges into previously visited states. Use them to require a
+  particular action or transition branch even when other edges reach the same successor.
+  A model must declare at least one witness in `sometimes` or `sometimes_step`.
 - **`show`** renders an action in reports.
 
 `Bounds` has no defaults and no constructor function: a law writes all four fields.

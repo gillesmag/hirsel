@@ -114,11 +114,21 @@ fn explore_counter_closed() -> bool {
     closed_stats(stats, 3, 3, 2, "wrap") && model.check(counter(false), model_bounds()) == Ok(())
 }
 
-// expect: run explore_unwitnessed_step() = true
-fn explore_unwitnessed_step() -> bool {
+fn step_counter() -> model.Model[u64, CounterAction] {
     let mut m = counter(false)
-    list.push(
-        mut m.sometimes_step,
+    list.clear(mut m.sometimes)
+    m
+        .sometimes_step = [
+        model.SometimesStep(
+            label: string.from("increment"),
+            holds: fn(_prev: u64, action: CounterAction, _next: u64) -> bool {
+                if let Inc = action {
+                    true
+                } else {
+                    false
+                }
+            },
+        ),
         model.SometimesStep(
             label: string.from("wrap by increment"),
             holds: fn(prev: u64, action: CounterAction, next: u64) -> bool {
@@ -128,7 +138,46 @@ fn explore_unwitnessed_step() -> bool {
                 prev == 2 && next == 0
             },
         ),
-    )
+    ]
+    take m
+}
+
+// expect: run step_only_explore_and_replay() = true
+fn step_only_explore_and_replay() -> bool {
+    let m = step_counter()
+    let Closed(stats) = model.explore(m, model_bounds()) else {
+        return false
+    }
+    let NoLongerFails = model.replay(m, model_bounds(), "AQAEAAAAAA==") else {
+        return false
+    }
+    stats.states == 3
+        && stats.edges == 3
+        && stats.depth == 2
+        && list.len(stats.witnessed) == 2
+        && stats.witnessed[0] == (string.from("increment"), 3u64)
+        && stats.witnessed[1] == (string.from("wrap by increment"), 1u64)
+}
+
+// expect: run step_only_without_init() = fail Fail
+fn step_only_without_init() -> bool {
+    let mut m = step_counter()
+    list.clear(mut m.init)
+    let _ = model.explore(m, model_bounds())
+    false
+}
+
+// expect: run no_witnesses() = fail Fail
+fn no_witnesses() -> bool {
+    let mut m = step_counter()
+    list.clear(mut m.sometimes_step)
+    let _ = model.explore(m, model_bounds())
+    false
+}
+
+// expect: run explore_unwitnessed_step() = true
+fn explore_unwitnessed_step() -> bool {
+    let mut m = step_counter()
     list.push(
         mut m.sometimes_step,
         model.SometimesStep(
@@ -581,7 +630,18 @@ fn pipe_trace() -> List[model.Seen[PipeAction, u64]] {
 // T1
 // expect: run conforms_pipe() = true
 fn conforms_pipe() -> bool {
-    if let Conforms(4, 3) = model.conforms(pipe(), model_bounds(), pipe_boundary(), pipe_trace()) {
+    let mut m = pipe()
+    list.clear(mut m.sometimes)
+    list.push(
+        mut m.sometimes_step,
+        model.SometimesStep(
+            label: string.from("second receive"),
+            holds: fn(_prev: Pipe, action: PipeAction, next: Pipe) -> bool {
+                action == Recv && next.got == 2
+            },
+        ),
+    )
+    if let Conforms(4, 3) = model.conforms(m, model_bounds(), pipe_boundary(), pipe_trace()) {
         return true
     }
     false
