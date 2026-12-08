@@ -891,6 +891,7 @@ fn check_restored_launch(
         || (intent.activation != 0 && ready.version != intent.activation)
         || (g.activation != 0 && g.activation != ready.version)
         || ready.release != intent.release
+        || digest_of(ready.describe) != intent.describe_digest
         || read.binding != intent.binding.identity
         || read.n_place != Some(intent.binding.n_place)
         || read.store_hi != ready.store_hi

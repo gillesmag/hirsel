@@ -19,6 +19,7 @@ pub type RestoredLaunch: codec + send {
     assembly: Bytes,
     binding: Binding,
     release: Bytes,
+    describe_digest: Bytes,
     accepted: bool
 }
 
@@ -606,6 +607,9 @@ fn restored_launch(
         assembly: clone(assembly),
         binding: take binding,
         release: take release,
+        describe_digest: digest_of(
+            runner.encode_describe(description) ?=> |_| Denied("restore Describe"),
+        ),
         accepted: false,
     ))
 }

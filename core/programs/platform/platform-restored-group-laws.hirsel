@@ -156,7 +156,7 @@ fn restored_report_of(
         ready_ns: 0,
         ingress_sockets: 0u64,
         read: take payload,
-        describe: list.new(),
+        describe: result.unwrap(runner.encode_describe(desc)),
     )
 }
 
@@ -367,10 +367,10 @@ fn test_la11_host_adopts_restored_child(
     }
     let _ = take refused_client
     unplug(mut rejected)
-    for case in 0 .. 4u64 {
+    for case in 0 .. 5u64 {
         let mut before = rig(c, rnd, 2)
         let mut client = restored_client(sim, tasks, 3350 + case)
-        if case == 3 {
+        if case == 4 {
             finish_restored_parent(mut before, restored, desc, mut client)
         }
         let mut after_retirement = restart(take before, 2)
@@ -379,7 +379,7 @@ fn test_la11_host_adopts_restored_child(
         expect(!restored_routed(after_retirement.h), "restored group was routed before PlaceOpened")
         let ch = last(after_retirement, "restored")
         let mut fixture = restart(take after_retirement, 2)
-        let claim = if case == 3 {
+        let claim = if case == 4 {
             Some(open_restored_claim(tasks, rnd, sim, restored, auth))
         } else if case == 2 {
             None
@@ -397,13 +397,18 @@ fn test_la11_host_adopts_restored_child(
         if case == 1 {
             report.release = image_two()
         }
+        if case == 3 {
+            // Same Store, release contract and claim. The worker reports the
+            // Describe of a different admitted executable.
+            report.describe = result.unwrap(runner.encode_describe(describe_of(image_two())))
+        }
         let replies = apply(mut fixture, Got(Placed(clone(ch), PlaceOpened(clone(report)))))
         expect(
-            saw_accept(replies) == (case == 3),
+            saw_accept(replies) == (case == 4),
             "identity, release or claim acceptance after host restart",
         )
-        expect(restored_routed(fixture.h) == (case == 3), "route did not follow durable acceptance")
-        if case == 3 {
+        expect(restored_routed(fixture.h) == (case == 4), "route did not follow durable acceptance")
+        if case == 4 {
             // The launcher replays the child's retained PlaceOpened after the host's Hello.
             let mut recovered_host = restart(take fixture, 2)
             expect(
