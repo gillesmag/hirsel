@@ -592,6 +592,10 @@ impl Wire for ChildAnswer {
             }
             Self::None => w.u32(1),
             Self::Unavailable => w.u32(2),
+            Self::Seated(digest) => {
+                w.u32(3);
+                w.bytes(digest);
+            }
         }
     }
 
@@ -600,6 +604,7 @@ impl Wire for ChildAnswer {
             0 => Self::Live(ChildFill::get(r)?),
             1 => Self::None,
             2 => Self::Unavailable,
+            3 => Self::Seated(r.bytes()?),
             _ => return Err(malformed("child answer tag")),
         })
     }

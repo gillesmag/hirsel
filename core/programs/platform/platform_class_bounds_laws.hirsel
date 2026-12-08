@@ -954,6 +954,72 @@ fn catalog_dispatches_capture_only_to_its_registered_holder(
             && origin.version == 17
             && !has_group(r, dest),
     )
+    let QuotaAnswer(
+        _,
+        _,
+        before_open,
+    ) = observe_answer(mut r, QuotaGetAsk(string.from(job.grant.tenant))) else {
+        fail("missing precharged group")
+    }
+    let mut at_cap = clone(limits)
+    at_cap.groups = before_open.groups
+    let capped = pinned_quota(r, QuotaSetAsk(string.from(job.grant.tenant), at_cap))
+    let QuotaAnswer(_, Some(_), _) = observe_answer(mut r, capped) else {
+        fail("missing capped quota")
+    }
+    for (
+        proof,
+        valid,
+    ) in [(digest_of(plan_bytes(plan)), false), (digest_of(plan_bytes(receipt)), true)] {
+        let start = list.len(r.asked)
+        let _ = sought_as(mut r, dest)
+        let Some((ask, _)) = asked_lookup(r, start, hub, dest) else {
+            fail("first demand skipped the Hub")
+        }
+        feed(
+            mut r,
+            [Placed(clone(hub), PlaceChild(string.from(dest), ask, ChildSeated(clone(proof))))],
+        )
+        assert(has_group(r, dest) == valid)
+        if valid {
+            let group = option.unwrap(result.unwrap(group_row(r.h, dest)))
+            assert(
+                group.store_id == Some((plan.child.hi, plan.child.lo))
+                    && group.activation == plan.point.activation
+                    && group.class_key == job.key
+                    && group.class_seed == job.seed,
+            )
+            let count = launches(r, dest)
+            if count != 1 {
+                let v = vol_read(r.h, dest)
+                fail("expected one restored start, got \(count) with \(v.last)")
+            }
+        } else {
+            assert(launches(r, dest) == 0)
+        }
+    }
+    let destination = last(r, dest)
+    let restored = store.Restored(
+        child: plan.child,
+        point: clone(plan.point),
+        attempt: plan.attempt,
+    )
+    let first_open = apply(
+        mut r,
+        Got(Placed(clone(destination), PlaceOpened(restored_report(restored, description, None)))),
+    )
+    if !saw_accept(first_open) {
+        fail("restored first open did not receive Store acceptance")
+    }
+    pump(mut r, take first_open)
+    let QuotaAnswer(
+        _,
+        _,
+        after_open,
+    ) = observe_answer(mut r, QuotaGetAsk(string.from(job.grant.tenant))) else {
+        fail("missing accepted group charge")
+    }
+    assert(after_open.groups == before_open.groups)
     let mut again = restart(take r, 8)
     expect(
         retire_child_on(mut again, dest, Some(clone(job.grant.catalog))) == Done,

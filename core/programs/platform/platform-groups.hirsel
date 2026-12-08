@@ -171,6 +171,7 @@ fn add_group_turn[E: inert](
                     call_env.3,
                     None,
                     call_env.4,
+                    None,
                 )?
                 st((call_env.0.0)(mut tx, call_env.0.1))?
                 Ok(g)
@@ -339,6 +340,7 @@ fn add_group_rows(
     restore: Option[BucketEnrollment],
     class: Option[ClassId],
     claim: Option[((u64, Bytes), Bytes)],
+    reserved: Option[u64],
 ) -> Result[GroupRow, Refused] {
     if option.is_none(class) && place_key_named(spec.name) {
         return Error(Denied(PLACE_KEY_RESERVED))
@@ -351,13 +353,24 @@ fn add_group_rows(
         return Error(Retiring)
     }
     check_front_registration(tx, t, spec.name, spec.listen, spec.fronts)?
-    let mut u = usage_of(tx, t, spec.tenant)?
-    if let Some(q) = quota_of(tx, t, spec.tenant)? {
-        if u.groups >= q.groups {
-            return Error(Full(Groups(string.from(spec.tenant), q.groups)))
-        }
+    let incarnation = match reserved {
+        Some(held) => held,
+        None => {
+            let mut u = usage_of(tx, t, spec.tenant)?
+            if let Some(q) = quota_of(tx, t, spec.tenant)? {
+                if u.groups >= q.groups {
+                    return Error(Full(Groups(string.from(spec.tenant), q.groups)))
+                }
+            }
+            u.groups += 1u64
+            st(store.put(mut tx, t.usage, spec.tenant, u))?
+            let mut meta = meta_of(tx, t)?
+            let next = meta.next_incarnation
+            meta.next_incarnation = int.checked_add(next, 1u64) ?=> |_| Busy(0u64)
+            st(store.put(mut tx, t.meta, 0u64, meta))?
+            next
+        },
     }
-    let mut meta = meta_of(tx, t)?
     let (store_claim, claim_attempt): (Option[(u64, (u64, Bytes))], Bytes) = match claim {
         Some((pair, attempt)) => (Some((0u64, clone(pair))), clone(attempt)),
         None => (None, list.new()),
@@ -377,7 +390,7 @@ fn add_group_rows(
         store_claim: take store_claim,
         claim_attempt: take claim_attempt,
         moved: list.new(),
-        incarnation: meta.next_incarnation,
+        incarnation,
         retiring: None,
         args: clone(spec.args),
         capture_gen: None,
@@ -401,16 +414,12 @@ fn add_group_rows(
     if let Some(selected) = restore {
         enroll_restored_bucket(mut tx, t, spec.name, mut g, 0u64, selected)?
     }
-    meta.next_incarnation += 1u64
-    st(store.put(mut tx, t.meta, 0u64, meta))?
     st(store.put(mut tx, t.name_generations, spec.name, g.incarnation))?
     st(store.put(mut tx, t.groups, spec.name, g))?
     if list.len(g.assembly) > 0u64 {
         index_release(mut tx, t, g, g.activation, g.assembly)?
     }
     st(store.put(mut tx, t.wake, spec.name, WakeRow(wake: Clean(None), gen: 0u64)))?
-    u.groups += 1u64
-    st(store.put(mut tx, t.usage, spec.tenant, u))?
     Ok(g)
 }
 

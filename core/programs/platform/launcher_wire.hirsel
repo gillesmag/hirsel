@@ -578,6 +578,11 @@ fn session_vectors() -> Result[(), ()] {
     )
         && ok
     ok = vector_event(
+        Placed(serving(), PlaceChild("c1234", 9u64, ChildSeated(hex_bytes(b"abcd")))),
+        "09000000010000006703000000000000000100000007000000000000001900000005000000633132333409000000000000000300000002000000abcd",
+    )
+        && ok
+    ok = vector_event(
         Placed(serving(), PlaceChild("c1234", 9u64, ChildUnavailable)),
         "090000000100000067030000000000000001000000070000000000000019000000050000006331323334090000000000000002000000",
     )

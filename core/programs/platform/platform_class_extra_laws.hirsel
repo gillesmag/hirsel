@@ -475,7 +475,10 @@ fn law14_restored_lookup(
             match child_answer {
                 ChildNone => (),
                 ChildUnavailable => fail("Law 14: restored Hub could not look up \(place)"),
-                ChildLive(_) => fail("Law 14: restored Hub kept a live record for \(place)"),
+                ChildLive(_)
+                    | ChildSeated(
+                        _,
+                    ) => fail("Law 14: restored Hub kept a live record for \(place)"),
             }
             expect(key == place && answer_to == ask, "Law 14: restored lookup correlation")
             feed(mut r, [Placed(clone(hub), clone(reply))])

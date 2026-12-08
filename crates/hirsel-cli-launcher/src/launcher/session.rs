@@ -201,6 +201,7 @@ pub(crate) enum ChildAnswer {
     None,
     /// The Hub did not answer the lookup; the host asks again at the next arrival.
     Unavailable,
+    Seated(Vec<u8>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

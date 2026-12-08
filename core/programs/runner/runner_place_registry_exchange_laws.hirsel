@@ -1181,8 +1181,17 @@ fn fork_receipt_never_authorizes_an_empty_cache_fill(
             && pos == list.len(answers[0]),
     )
     let before = store.version(store.snapshot(db))
-    let ChildUnavailable = exchange_host_child(mut db, dest, owner) else {
-        fail("ordinary HostChild gave the owning Catalog a fresh cache fill for a restored Place")
+    let actual = exchange_host_child(mut db, dest, owner)
+    let wire: std.codec.Codec[ChildAnswer] = std.codec.of()
+    let mut raw: Bytes = b""
+    result.unwrap(std.codec.encode(wire, mut raw, actual))
+    let rc: std.codec.Codec[ForkReceipt] = std.codec.of()
+    let mut encoded: Bytes = b""
+    result.unwrap(std.codec.encode(rc, mut encoded, receipt))
+    let mut expected: Bytes = b"\x03\x00\x00\x00\x20\x00\x00\x00"
+    list.append(mut expected, sha256_bytes(encoded))
+    if raw != expected {
+        fail("the Hub omitted the owning Catalog's exact seated receipt")
     }
     let ChildLive(ChildFill(handed: Other, ..)) = exchange_host_child(mut db, dest, other) else {
         fail("a replacement Catalog lost the original handoff diagnosis")

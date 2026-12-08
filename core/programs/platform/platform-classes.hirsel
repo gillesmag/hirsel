@@ -1019,6 +1019,9 @@ fn cache_fill_child(
                     }
                     return Ok((existing, false))
                 }
+                if option.is_some(st(store.fetch(tx, env.0.fork_jobs, env.2))?) {
+                    return Error(Denied("a fork requires its verified seat"))
+                }
                 let mut c = st(store.fetch(tx, env.0.classes, env.1))? ?=> |_| Retiring
                 if option.is_some(c.ending) {
                     return Error(Retiring)
@@ -1067,22 +1070,16 @@ fn cache_fill_child(
                     args: list.new(),
                     record: None,
                 )
-                let mut g = add_group_rows(mut tx, env.0, spec, None, Some(clone(env.1)), None)?
-                g.class_key = clone(env.3.key)
-                g.class_seed = clone(env.3.seed)
-                let line = row_line(env.1.param, c)
-                g.room = Some(class_room(line, hub.tenant, env.1.hub))
-                if let Some(template_at) = chosen {
-                    template_touch(mut c, template_at)
-                    g.class_template = clone(env.3.template)
-                    g.class_root_limit = c.published[template_at].root_limit
-                    st(store.put(mut tx, env.0.classes, env.1, c))?
-                } else if let Some(built) = view c.image {
-                    g.class_root_limit = built.selection.root_limit
-                    g.class_binding = clone(built.selection.binding)
-                    g.class_has_seed = built.selection.has_seed
-                    g.class_called = clone(built.selection.called)
-                }
+                let mut g = add_group_rows(
+                    mut tx,
+                    env.0,
+                    spec,
+                    None,
+                    Some(clone(env.1)),
+                    None,
+                    None,
+                )?
+                fill_class_settings(mut tx, env.0, env.1, env.3, hub, mut c, chosen, mut g)?
                 st(store.put(mut tx, env.0.groups, env.2, clone(g)))?
                 if let Some((fkey, node)) = view env.4 {
                     want_place_in_tx(mut tx, env.0, env.2, g.incarnation, fkey, node)?
@@ -1092,6 +1089,34 @@ fn cache_fill_child(
         )
     }
     decided(mut h, take made)
+}
+
+fn fill_class_settings(
+    mut tx: store.Tx,
+    t: Tables,
+    class: ClassId,
+    fill: runner.ChildFill,
+    hub: GroupRow,
+    mut c: ClassRow,
+    chosen: Option[u64],
+    mut g: GroupRow,
+) -> Result[(), Refused] {
+    g.class_key = clone(fill.key)
+    g.class_seed = clone(fill.seed)
+    let line = row_line(class.param, c)
+    g.room = Some(class_room(line, hub.tenant, class.hub))
+    if let Some(template_at) = chosen {
+        template_touch(mut c, template_at)
+        g.class_template = clone(fill.template)
+        g.class_root_limit = c.published[template_at].root_limit
+        st(store.put(mut tx, t.classes, class, clone(c)))?
+    } else if let Some(built) = view c.image {
+        g.class_root_limit = built.selection.root_limit
+        g.class_binding = clone(built.selection.binding)
+        g.class_has_seed = built.selection.has_seed
+        g.class_called = clone(built.selection.called)
+    }
+    Ok(())
 }
 
 // Applies a Hub's PlaceChild(PlaceKey, ChildAnswer) reply (9424 §11.3).
@@ -1116,13 +1141,15 @@ fn place_child_answered(
     let Some(take lookup) = map.remove(mut h.sought_lookups, place_key) else {
         return
     }
-    match take child_reply {
+    let filled = match take child_reply {
         ChildNone => {
             list.push(mut out, PlaceFound(string.from(place_key), Unregistered))
+            return
         },
         // The Hub did not answer: the lookup is released, and the next arrival asks again.
         ChildUnavailable => {
             list.push(mut out, PlaceFound(string.from(place_key), Unwakeable))
+            return
         },
         ChildLive(take fill) => {
             if fill.handed == Other {
@@ -1134,30 +1161,40 @@ fn place_child_answered(
                 list.push(mut out, PlaceFound(string.from(place_key), Unwakeable))
                 return
             }
-            match cache_fill_child(mut h, lookup.class, place_key, take fill) {
-                Ok((g, created)) => {
-                    if created {
-                        list.push(mut out, bind_request(place_key, g))
-                    }
-                    if option.is_none(fleet_bucket(h)) {
-                        match wake_cause(mut h, place_key, Arrival, now, mut out) {
-                            Ok(
-                                (),
-                            ) if option.is_some(run_gen(h, place_key))
-                                || option.is_some(vol_read(h, place_key).class_install)
-                                || option.is_some(vol_read(h, place_key).control)
-                                || option.is_some(queued_at(h, place_key)) => (),
-                            _ => list.push(mut out, PlaceFound(string.from(place_key), Unwakeable)),
-                        }
-                    } else if place_asking(h, place_key) {
-                        list.push(mut out, PlaceFound(string.from(place_key), Waking))
-                    }
-                },
-                Error(why) => {
-                    place_failed(mut h, place_key, refused_text(why), now)
-                    list.push(mut out, PlaceFound(string.from(place_key), Unwakeable))
-                },
+            cache_fill_child(mut h, lookup.class, place_key, take fill)
+        },
+        ChildSeated(proof) => match cache_directory_fork(mut h, lookup.class, place_key, proof) {
+            Ok(take group) => Ok(take group),
+            Error(_) => {
+                // A failed receipt lookup concerns a private reservation. There is
+                // no running group to fail or place into restart backoff.
+                list.push(mut out, PlaceFound(string.from(place_key), Unwakeable))
+                return
+            },
+        },
+    }
+    match take filled {
+        Ok((g, created)) => {
+            if created {
+                list.push(mut out, bind_request(place_key, g))
             }
+            if option.is_none(fleet_bucket(h)) {
+                match wake_cause(mut h, place_key, Arrival, now, mut out) {
+                    Ok(
+                        (),
+                    ) if option.is_some(run_gen(h, place_key))
+                        || option.is_some(vol_read(h, place_key).class_install)
+                        || option.is_some(vol_read(h, place_key).control)
+                        || option.is_some(queued_at(h, place_key)) => (),
+                    _ => list.push(mut out, PlaceFound(string.from(place_key), Unwakeable)),
+                }
+            } else if place_asking(h, place_key) {
+                list.push(mut out, PlaceFound(string.from(place_key), Waking))
+            }
+        },
+        Error(why) => {
+            place_failed(mut h, place_key, refused_text(why), now)
+            list.push(mut out, PlaceFound(string.from(place_key), Unwakeable))
         },
     }
 }

@@ -1163,7 +1163,11 @@ pub type ChildFill: codec + send {
 // no answer at all (the Hub's Store refused or failed the lookup, or its head never
 // replied). Only `ChildNone` says the key is unregistered; `ChildUnavailable`
 // is a failed exchange the host retries at the next arrival.
-pub type ChildAnswer: codec + send = ChildLive(ChildFill) | ChildNone | ChildUnavailable
+pub type ChildAnswer: codec + send =
+    ChildLive(ChildFill)
+    | ChildNone
+    | ChildUnavailable
+    | ChildSeated(Bytes)
 
 pub type AwakeWhy: codec + key + send =
     Session

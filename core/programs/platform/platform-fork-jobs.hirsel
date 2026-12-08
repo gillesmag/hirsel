@@ -667,3 +667,98 @@ fn verified_directory_seat(
     )
     Some((take receipt, take launch))
 }
+
+// A matching Live answer to an outstanding HostChild lookup transfers the existing
+// birth and quota charge to a normal group. An ordinary cache miss cannot do this.
+fn cache_directory_fork(
+    mut h: Host,
+    class: ClassId,
+    place: String,
+    proof: Bytes,
+) -> Result[(GroupRow, bool), Refused] waits {
+    let made = store.run(
+        mut h.db,
+        None,
+        (
+            store.copy_env(h.t),
+            store.copy_env(class),
+            string.from(place),
+            store.copy_env(proof),
+            store.copy_env(h.catalog_instance),
+        ),
+        fn(mut tx, e) -> Result[(GroupRow, bool), Refused] {
+            let t = view e.0
+            let job = st(store.fetch(tx, t.fork_jobs, e.2))? ?=> |_| Unknown
+            let w = view job.handoff
+            let nonce = bytebuf.view_inline(w.intent.attempt, 0, 16)
+            let artifact = st(store.fetch(tx, t.directory_forks, nonce))? ?=> |_| Unknown
+            let Some((receipt, launch)) = view artifact.verified else {
+                return Error(Unknown)
+            }
+            let Some(plan) = view artifact.pinned else {
+                return Error(Unknown)
+            }
+            let mut line = st(store.fetch(tx, t.classes, e.1))? ?=> |_| Retiring
+            let hub = st(store.fetch(tx, t.groups, e.1.hub))? ?=> |_| Retiring
+            if !same_class(artifact.class, e.1)
+                || artifact.target.name != e.2
+                || artifact.target.incarnation != job.incarnation
+                || w.grant.catalog != e.4
+                || w.grant.hub_incarnation != hub.incarnation
+                || hub.store_id != Some((w.grant.hub_store.hi, w.grant.hub_store.lo))
+                || hub.tenant != w.grant.tenant
+                || line.incarnation != w.grant.class_incarnation
+                || option.is_some(hub.retiring)
+                || option.is_some(line.ending)
+                || option.is_some(line.pending)
+                || digest_of(plan_bytes(receipt)) != e.3
+                || !approved_fork_point(line, job, plan.point) {
+                return Error(Denied("fork seat no longer matches the Hub lookup"))
+            }
+            let chosen = match view w.grant.template {
+                None => None,
+                Some(key) => held_template(line, key)
+            }
+            let spec = NewGroup(
+                name: string.from(e.2),
+                tenant: string.from(hub.tenant),
+                author: if option.is_some(chosen) {
+                    Untrusted
+                } else {
+                    hub.author
+                },
+                listen: "",
+                fronts: [],
+                memory: line.memory,
+                assembly: clone(launch.assembly),
+                activation: receipt.activation,
+                args: [],
+                record: None,
+            )
+            let mut g = add_group_rows(
+                mut tx,
+                t,
+                spec,
+                None,
+                Some(clone(e.1)),
+                None,
+                Some(job.incarnation),
+            )?
+            let fill = runner.ChildFill(
+                key: clone(w.key),
+                seed: clone(w.seed),
+                digest: clone(w.intent.seed_digest),
+                template: clone(w.grant.template),
+                handed: Same,
+            )
+            fill_class_settings(mut tx, t, e.1, fill, hub, mut line, chosen, mut g)?
+            g.store_id = Some((receipt.child.hi, receipt.child.lo))
+            g.open_binding = Some(clone(launch.binding))
+            st(store.put(mut tx, t.groups, e.2, clone(g)))?
+            st(store.put(mut tx, t.restored_groups, g.incarnation, clone(launch)))?
+            let _ = st(store.delete(mut tx, t.fork_jobs, e.2))?
+            Ok((take g, true))
+        },
+    )
+    decided(mut h, take made)
+}

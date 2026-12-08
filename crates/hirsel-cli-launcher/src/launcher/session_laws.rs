@@ -593,6 +593,13 @@ fn session_vectors() {
         (
             Event::Placed(
                 serving(),
+                HostReply::Child("c1234".into(), 9, ChildAnswer::Seated(vec![0xab, 0xcd])),
+            ),
+            "09000000010000006703000000000000000100000007000000000000001900000005000000633132333409000000000000000300000002000000abcd",
+        ),
+        (
+            Event::Placed(
+                serving(),
                 HostReply::Child("c1234".into(), 9, ChildAnswer::Unavailable),
             ),
             "090000000100000067030000000000000001000000070000000000000019000000050000006331323334090000000000000002000000",

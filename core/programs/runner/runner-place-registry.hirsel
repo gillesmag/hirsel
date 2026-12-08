@@ -877,7 +877,14 @@ pub fn place_registry_host_child(
                 Live(Empty) => (),
                 // Only the durable fork job can supply the verified seat and historical
                 // release. An ordinary cache miss must never start a fresh installation.
-                Live(Fork(_, _)) => match view child.handed {
+                Live(Fork(_, receipt)) => match view child.handed {
+                    Some(owner) if owner == env.2 => {
+                        let co: std.codec.Codec[ForkReceipt] = std.codec.of()
+                        let mut raw: Bytes = b""
+                        std.codec.encode(co, mut raw, receipt)
+                            ?=> |_| HostChildStore(Conflict("unencodable fork receipt"))
+                        return Error(HostChildDone(ChildSeated(sha256_bytes(raw))))
+                    },
                     Some(owner) if owner != env.2 => (),
                     _ => return Error(HostChildDone(ChildUnavailable)),
                 },
