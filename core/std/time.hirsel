@@ -241,18 +241,19 @@ pub fn nanos(c: Civil) -> u32 noalloc {
     c.nanos
 }
 
-fn offset_seconds(offset: i32) -> i64 noalloc {
-    assert(offset >= -1439)
-    assert(offset <= 1439)
+fn offset_seconds(offset: i32) -> Option[i64] noalloc {
+    if offset < -1439 || offset > 1439 {
+        return None
+    }
     let minutes: i64 = int.widen(offset)
-    minutes * 60
+    Some(minutes * 60)
 }
 
 /// The wall-clock reading at offset minutes east of UTC.
-/// Fails: Fail("assert") outside -1439..=1439, None when the reading leaves years 0-9999.
+/// Returns None for an offset outside -1439..=1439 or a reading outside years 0-9999.
 /// Alloc: nothing. Cost: O(1).
 pub fn civil(t: Timestamp, offset: i32) -> Option[Civil] noalloc {
-    let secs = t.secs + offset_seconds(offset)
+    let secs = t.secs + offset_seconds(offset)?
     let epoch_day = floor_div(secs, DAY_SECONDS)
     let d = from_days(epoch_day)?
     let clock = secs - epoch_day * DAY_SECONDS
@@ -266,10 +267,10 @@ pub fn civil(t: Timestamp, offset: i32) -> Option[Civil] noalloc {
 }
 
 /// The UTC instant at which a clock at offset minutes east of UTC reads c.
-/// Fails: Fail("assert") outside -1439..=1439, None outside the timestamp range.
+/// Returns None for an offset outside -1439..=1439 or an instant outside the timestamp range.
 /// Alloc: nothing. Cost: O(1). Ex: `time.timestamp(time.civil(t, o)?, o) == Some(t)`.
 pub fn timestamp(c: Civil, offset: i32) -> Option[Timestamp] noalloc {
-    let east = offset_seconds(offset)
+    let east = offset_seconds(offset)?
     let h: i64 = int.widen(c.hour)
     let m: i64 = int.widen(c.minute)
     let s: i64 = int.widen(c.second)
@@ -496,8 +497,8 @@ fn write_rfc3339(mut out: String, c: Civil, offset: i32, digits: u64) {
 
 /// Appends YYYY-MM-DDThh:mm:ss, exactly digits fraction digits (truncated), and Z
 /// for offset zero or signed hh:mm. Omits the dot when digits is zero.
-/// Fails: Fail("assert") when digits > 9 or offset is outside -1439..=1439, Range when the
-/// wall reading leaves years 0-9999. Raises Capacity. The append is atomic.
+/// Fails: Fail("assert") when digits > 9, Range before append for an offset outside
+/// -1439..=1439 or a wall reading outside years 0-9999. Raises Capacity. The append is atomic.
 /// Alloc: reserves the exact additional length first. Cost: O(1).
 /// Ex: `time.push_rfc3339(mut line, now, 0, 3)?` gives 2026-11-18T09:30:00.250Z.
 pub fn push_rfc3339(mut out: String, t: Timestamp, offset: i32, digits: u8) -> Result[(), Error] {

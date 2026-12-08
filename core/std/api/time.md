@@ -34,8 +34,8 @@ pub type Tick { deadline: u64, dropped: u64 }
 - A **duration** is an `i64` count of nanoseconds, as Go's `time.Duration`: about ±292
   years. No wrapper type is used. Arithmetic on durations is `int`'s checked arithmetic.
 - An **offset** is an `i32` count of minutes east of UTC, `-1439 ..= 1439`, as RFC 3339
-  writes `±hh:mm`. Functions that take one fail with `Fail("assert")` outside that range:
-  an offset is either parsed (so already in range) or written by the program.
+  writes `±hh:mm`. Outside that range, `civil` and `timestamp` return `None`,
+  and `push_rfc3339` returns `Error(Range)` without appending.
 - `Invalid(i)` gives the byte offset of the first byte the grammar refuses. `Range` means
   the text is well formed but names a value outside its type, such as 2023-02-29, hour 24,
   or a duration past `i64`. A refused allocation raises Capacity rather than returning it.
@@ -83,8 +83,8 @@ This is tokio's `Interval` with `MissedTickBehavior::Burst` bounded by `catch_up
   and libc++ use: O(1), and branch-free over 400-year eras.
 - **The range is the RFC 3339 range.** Go's `Time` spans ±292 billion years. jiff spans years
   -9999 to 9999. Here every `Timestamp` has a text form and every text form has a
-  `Timestamp`. No `Range` error can come from `push_rfc3339` except through an offset at the
-  very ends. Years 10000 and above are refused (REPLACED).
+  `Timestamp`. `push_rfc3339` returns `Range` when the offset is invalid or moves the
+  wall reading outside years 0–9999. Years 10000 and above are refused (REPLACED).
 - **No time zones.** IANA zones need a tzdb that changes several times a year. That is data
   plus a capability, not a pure library. Programs store UTC and an offset, and render with
   `civil` (NOT TAKEN; a later zone library builds on `Civil`).

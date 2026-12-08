@@ -524,17 +524,21 @@ fn civil_round_trip() -> bool {
             == None
 }
 
-// T8. Offset contract in core/std/api/time.md. Mutant: permit a 24-hour offset.
-// expect: run civil_offset_bounds() = fail Fail
-fn civil_offset_bounds() -> bool {
-    time.civil(stamp(0, 0), 1440) == None
-}
-
-// T8. Offset contract in core/std/api/time.md. Mutant: check only the upper bound.
-// expect: run timestamp_offset_bounds() = fail Fail
-fn timestamp_offset_bounds() -> bool {
-    let c = option.unwrap(time.civil(stamp(0, 0), 0))
-    time.timestamp(c, -1440) == None
+// expect: run invalid_offsets_leave_output_unchanged() = true
+fn invalid_offsets_leave_output_unchanged() -> bool {
+    let t = option.unwrap(time.from_unix(0, 0))
+    let c = option.unwrap(time.civil(t, 0))
+    let offsets: Inline[i32, 4] = [-2147483648, -1440, 1440, 2147483647]
+    for offset in offsets {
+        let mut out = string.from("prefix:")
+        let Error(Range) = time.push_rfc3339(mut out, t, offset, 0) else {
+            return false
+        }
+        if out != "prefix:" || time.civil(t, offset) != None || time.timestamp(c, offset) != None {
+            return false
+        }
+    }
+    true
 }
 
 // The primary cause of a caught failure, when it is a refused admission.
