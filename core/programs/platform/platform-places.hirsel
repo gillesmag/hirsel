@@ -340,7 +340,7 @@ fn places_asked(
                 StartFork(
                     field,
                     serial,
-                ) => begin_catalog_fork(mut h, c, row, class, f, field, serial),
+                ) => begin_catalog_fork(mut h, c, row, class, f, field, serial, mut out),
                 CheckForkGrant(
                     tag,
                     fence,

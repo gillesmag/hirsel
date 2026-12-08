@@ -703,3 +703,136 @@ fn workload_quota(
 ) -> Quota {
     Quota(groups: groups, live: live, template_bytes: templates, deploy_rate: rate, fork: None)
 }
+
+@test
+fn catalog_dispatches_capture_only_to_its_registered_holder(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    let (take configured, take registry, hub) = lookup_rig(c, rnd)
+    let mut r = take configured
+    let mut db = take registry
+    let mut line = approved_line(repos_class())
+    line.fork = Some(true)
+    must(class_approve(mut r.h, repos(), line), "approve fork")
+    let _ = seek_via_hub(mut r, mut db, hub, PLACE_R1)
+    answer_opened(mut r, PLACE_R1, 1)
+    let holder = last(r, PLACE_R1)
+    open_place_ask(mut r, hub, 40, fork_approval_frame("hub", 0))
+    let raw = option.unwrap(open_place_answer(r, hub, 40))
+    let co: std.codec.Codec[runner.ForkApproval] = std.codec.of()
+    let approval = result.unwrap(std.codec.decode(co, list.slice(raw, 1, list.len(raw))))
+    let dest = runner.place_key_from(repos_tag(), fixed_test_secret(), 2, b"r-2")
+    let job = runner.ForkHandoff(
+        grant: clone(approval.grant),
+        destination: string.from(dest),
+        birth: 2,
+        key: b"r-2",
+        seed: b"seed",
+        intent: runner.ForkIntent(
+            parent_key: b"r-1",
+            at: Version(17),
+            seed_digest: digest_of(b"seed"),
+            requested_template: None,
+            source: PLACE_R1,
+            attempt: runner.fork_attempt(dest),
+        ),
+    )
+    let budget = operator.ForkBudget(
+        capture_bytes: 4096,
+        reseal_bytes: 8192,
+        workers: 1,
+        job_capture_bytes: 3072,
+        job_reseal_bytes: 6144,
+    )
+    let limits = operator.QuotaLimits(
+        groups: 8,
+        live: 8,
+        template_bytes: None,
+        deploy_rate: None,
+        fork: Some(budget),
+    )
+    let pinned = pinned_quota(r, QuotaSetAsk(string.from(approval.grant.tenant), limits))
+    let QuotaAnswer(_, Some(_), _) = observe_answer(mut r, pinned) else {
+        fail("missing tenant quota")
+    }
+    open_place_ask(mut r, hub, 42, begin_fork_frame(job, approval.withdrawal))
+    let mut capture: Option[(u64, u64, Bytes)] = None
+    for request in r.asked {
+        if let Command(child, HostCaptureForkDirectory(hi, lo, attempt, allowance)) = request {
+            assert(capture == None && launcher.same_child(child, holder) && allowance == 3072)
+            capture = Some((hi, lo, clone(attempt)))
+        }
+    }
+    let Some((hi, lo, tag)) = capture else {
+        fail("admitted fork issued no bounded capture to the live Directory holder")
+    }
+    let mut selecting: Option[launcher.Request] = None
+    let other = runner.fork_attempt(PLACE_R3)
+    let other_tag = clone(bytebuf.view_inline(other, 0, 16))
+    for (
+        from,
+        receipt,
+    ) in [(clone(hub), clone(tag)), (clone(holder), take other_tag), (clone(holder), clone(tag))] {
+        let version = catalog_version(r)
+        let actual = apply(
+            mut r,
+            Got(Placed(clone(from), PlaceForkCaptured(clone(receipt), hi, lo, 19))),
+        )
+        let matches = launcher.same_child(from, holder) && receipt == tag
+        assert((catalog_version(r) != version) == matches)
+        for req in actual {
+            if let RunFork(src, dst, attempt, gen, raw) = req {
+                assert(
+                    matches
+                        && option.is_none(selecting)
+                        && src == holder.group
+                        && dst.name == dest
+                        && attempt_bytes(attempt) == tag,
+                )
+                let co: std.codec.Codec[runner.DirectoryForkJob] = std.codec.of()
+                let work = result.unwrap(std.codec.decode(co, raw))
+                let SelectFork(id, Version(v), nonce) = work.step else {
+                    fail("unselected job could write a child")
+                }
+                assert(
+                    id == store.StoreId(hi, lo)
+                        && v == 17
+                        && nonce == job.intent.attempt
+                        && work.generation == gen
+                        && work.capture == 3072
+                        && work.reseal == 6144,
+                )
+                selecting = Some(clone(req))
+            }
+        }
+        assert(option.is_some(selecting) == matches)
+    }
+    assert(!has_group(r, dest) && launches(r, dest) == 0)
+    let mut again = restart(take r, 8)
+    expect(
+        retire_child_on(mut again, dest, Some(clone(job.grant.catalog))) == Done,
+        "Catalog did not accept the withdrawal",
+    )
+    let QuotaAnswer(
+        _,
+        _,
+        debt,
+    ) = observe_answer(mut again, QuotaGetAsk(string.from(job.grant.tenant))) else {
+        fail("missing cleanup debt")
+    }
+    assert(
+        debt.fork_workers == 1 && debt.fork_capture_bytes == 3072 && debt.fork_reseal_bytes == 6144,
+    )
+    for req in apply(
+        mut again,
+        Got(Placed(clone(holder), PlaceForkCaptured(clone(tag), hi, lo, 19))),
+    ) {
+        if let RunFork(..) = req {
+            fail("an old holder reply started a withdrawn job")
+        }
+    }
+    result.unwrap(store.close(take db))
+    close_rig(take again)
+    Ok(())
+}

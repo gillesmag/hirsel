@@ -1679,6 +1679,10 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         ) => places_asked(mut h, c, n, param, take frame, mut out),
         PlaceSought(key) => sought(mut h, key, now, mut out),
         Placed(c, reply) if dev_child(h, c) => dev_placed(mut h, c, reply),
+        Placed(
+            c,
+            PlaceForkCaptured(tag, hi, lo, head),
+        ) => directory_captured(mut h, c, tag, store.StoreId(hi, lo), head, mut out),
         Placed(c, reply) => {
             if let Install(gen) = c.role {
                 cold_class_reply(mut h, c.group, gen, reply, now, mut out)
