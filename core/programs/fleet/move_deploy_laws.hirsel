@@ -1510,6 +1510,57 @@ fn fleet_deploy_delivers_signed_order(
     move_done(take cl)
 }
 
+/// bug: The founder wins a move's ranking even though move execution refuses it.
+/// oracle: FLT-4. Node 0 has founder slots and no load. Node 2 has one Place
+/// and a free slot. An explicit move to 0 opens no permit. Ranked movement
+/// from 1 opens a permit to 2. A new assignment can still land on 0.
+@test
+fn fleet_placement_ranks_only_move_destinations(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    cl.control.founder = Some((5, 4))
+    let cfg = lease_directory.DirectoryConfig(
+        partition_id: 1,
+        drift_ppm: 200,
+        default_lease_ns: 50000000,
+        max_lease_cap_ns: 60000000000,
+        first_renew_ns: 50000000,
+        wait_unit: Nanoseconds,
+    )
+    let _ = result.unwrap(live.worker_genesis(mut cl.w1, clock, random, 1, cfg, 0u64, 999u64))
+    let Deployed(
+        1,
+        6,
+    ) = operator_ask(mut cl, PlaceCommand(placement(20, 1, Some(1), "a", false))) else {
+        fail("fixture: Place 1 did not deploy to node 1")
+    }
+    let _ = seed_place(mut cl, clock, random, 2, 2)
+    let DeployRefused(
+        TargetNotServing,
+    ) = operator_ask(mut cl, PlaceCommand(placement(21, 1, Some(0), "a", true))) else {
+        fail("an explicit move to the founder did not refuse")
+    }
+    assert(drain_of(cl, 0).incoming_permits == 0 && drain_of(cl, 2).incoming_permits == 0)
+    let Deployed(
+        2,
+        7,
+    ) = operator_ask(mut cl, PlaceCommand(placement(22, 1, None, "a", true))) else {
+        fail("the eligible remote did not win the move")
+    }
+    assert(drain_of(cl, 0).incoming_permits == 0 && drain_of(cl, 2).incoming_permits == 1)
+    let Deployed(
+        0,
+        5,
+    ) = operator_ask(mut cl, PlaceCommand(placement(23, 3, Some(0), "a", false))) else {
+        fail("the founder could not take a new assignment")
+    }
+    move_done(take cl)
+}
+
 fn placement(
     id: u8,
     place: u64,

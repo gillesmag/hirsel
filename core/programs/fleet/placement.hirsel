@@ -58,8 +58,19 @@ fn placement_target(
     leaving: Option[u64],
     room: platform.operator.Room,
 ) -> Result[(u64, u64), MoveError] {
+    let excluded_local = if command.move_existing {
+        Some(c.me)
+    } else {
+        None
+    }
     if let Some(nodes) = command.allowed {
-        if list.len(nodes) == 1 && leaving != Some(nodes[0]) {
+        if list.len(nodes) == 1 {
+            if excluded_local == Some(nodes[0]) {
+                return Error(TargetNotServing)
+            }
+            if leaving == Some(nodes[0]) {
+                return Error(TargetFull)
+            }
             let Some(m) = host_links.member(hub, nodes[0]) else {
                 return Error(TargetNotServing)
             }
@@ -69,7 +80,7 @@ fn placement_target(
     }
     let mut views: List[ScoreView] = list.new()
     for m in host_links.member_rows(hub) {
-        if Some(m.node) == leaving {
+        if Some(m.node) == leaving || Some(m.node) == excluded_local {
             continue
         }
         if let Some(nodes) = command.allowed {

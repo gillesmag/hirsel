@@ -692,9 +692,11 @@ can request local founder placement, which also verifies its Catalog attestation
   next turn. For an assignment the same transaction stores the
   Place and signed order. For a move it stores the permit with the verdict before
   the move pump sends a signed order. Admission and delivery have distinct results.
-  An eligible node must be serving, reachable, recently heard and have a free slot.
-  The optional node list restricts eligibility. Automatic selection follows FLT-4 "Destination choice". A move
-  excludes the current holder and follows the fenced head protocol.
+  An eligible remote node must be serving, reachable, recently heard and have a free slot.
+  A new assignment may also use a serving local founder with a free slot.
+  The optional node list restricts eligibility. A move excludes the current holder and
+  the controller's local node before ranking, and follows the fenced head protocol.
+  Automatic selection follows FLT-4 "Destination choice".
 - **Minting a token.** `hirsel fleet invite --state DIR [--expires-at UNIX_MS]
   [--json]` prints a single-use token: it admits one binding, and presenting that
   binding again reads back the same enrollment while its seat is live. Minting leaves the
