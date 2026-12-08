@@ -28,7 +28,7 @@ export type State = 'Connecting' | 'Ready' | 'Backoff' | 'ConnectDenied' | 'Bind
 export interface Identity {digest: Uint8Array; target: string; n_place: bigint}
 // The generated bindings' `kind`, one per `want`. Only a transact call is stored, so only its
 // reply moves the stream position; a granted call's body is never re-sent once it may have run.
-export interface Stub { readonly path: string; readonly args: {decode(bytes: Uint8Array): unknown} }
+export interface Stub { readonly key: string; readonly args: {decode(bytes: Uint8Array): unknown} }
 export type EntryKind = 'compute' | 'transact' | 'query' | 'granted' | 'room' | 'event';
 // Each tuple gives the default and the largest exact value accepted by the host API.
 const clientFields = {
@@ -75,7 +75,7 @@ export interface Options {
   open?: Open;
   crashDurable?: boolean;
   url: string; storage: Storage; frame?: Codec<Frame>; wants: Want[]; kinds: readonly EntryKind[]; identity?: Identity;
-  // The generated bindings' `stub`, one per `want`: the entry's stub path and argument codec. A
+  // The generated bindings' `stub`, one per `want`: the entry's canonical export key and argument codec. A
   // preview registry resolves stored intents through it (sdk.md "L3 reconciliation").
   stubs?: readonly Stub[];
   // Called for the first upgrade and once per credential recovery, outside the client's

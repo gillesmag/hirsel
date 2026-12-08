@@ -157,6 +157,15 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
   const {descriptor, sha256} = JSON.parse(utf8.decode(sections[0]));
   if (sha256 !== descriptorHash || await digest(crypto, new TextEncoder().encode(JSON.stringify(descriptor))) !== sha256)
     throw new Error('compute descriptor digest mismatch');
+  const keys = namespace();
+  const entries = descriptor.entries.map(({path, ...entry}) => {
+    abi(Array.isArray(path) && path.length >= 2 && path.every(part => typeof part === 'string' && part.length), 'invalid compute export key');
+    const module = path.slice(0, -1), name = path.at(-1);
+    const dict = entryDict(keys, module);
+    abi(!Object.hasOwn(dict, name), `DuplicateStubName(${dict[name]}, ${entry.definition})`);
+    dict[name] = entry.definition;
+    return {...entry, key: {module, name}};
+  });
   // The digest binds the signatures verified by the compiler's final Wasm validator.
   const exports = WebAssembly.Module.exports(module).map(e => e.name+'/'+e.kind).sort();
   if (exports.join() !== [...names.map(n => n+'/function'),'memory/memory'].sort().join()
@@ -290,14 +299,10 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
       if (seat.lent === 2) throw new TypeError('a scoped compute call cannot lend its views to a promise');
     }
   }
-  const bind = (tree, path, f) => {
-    let ns = tree;
-    for (const part of path.slice(0,-1)) ns = ns[part] ??= none();
-    ns[path.at(-1)] = f;
-  };
-  const decoders = descriptor.entries.map(entry => boundedDecoder(entry.result,descriptor));
+  const bind = (tree, {module, name}, f) => { entryDict(tree, module)[name] = f; };
+  const decoders = entries.map(entry => boundedDecoder(entry.result,descriptor));
   function members(seat, role, typed, raw) {
-    for (const entry of descriptor.entries) {
+    for (const entry of entries) {
       if (entry.role !== role) continue;
       const result = decoders[entry.id], lent = boundedDecoder(entry.result,descriptor,true);
       const f = (...args) => execute(seat, entry, args.pop(), null, args, null, result);
@@ -307,19 +312,19 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
         if (typeof use !== 'function') throw new TypeError('expected a use callback');
         return execute(seat, entry, args.pop(), null, args, null, lent, use);
       };
-      bind(typed, entry.path, f);
-      bind(raw, entry.path, (dest, frame, limits) => execute(seat, entry, limits, frame, null, dest, null));
+      bind(typed, entry.key, f);
+      bind(raw, entry.key, (dest, frame, limits) => execute(seat, entry, limits, frame, null, dest, null));
     }
   }
-  const call = none(), rawInto = none();
+  const call = namespace(), rawInto = namespace();
   members(calls, 'call', call, rawInto);
   if (descriptor.state === null) return {call,rawInto};
   pool.live = await ready();
-  const open = none();
-  for (const entry of descriptor.entries) {
+  const open = namespace();
+  for (const entry of entries) {
     if (entry.role !== 'open') continue;
     const result = decoders[entry.id];
-    bind(open, entry.path, (...args) => {
+    bind(open, entry.key, (...args) => {
       const seat = {live:pool.live};
       pool.live = undefined;
       // `Result[S, E]` crossed as `Result[(), E]`, and `S` as the empty frame.
@@ -357,7 +362,7 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
           pool.live = live;
         },
       };
-      for (const role of ['step','view']) members(seat, role, value[role] = none(), rawInto[role] = none());
+      for (const role of ['step','view']) members(seat, role, value[role] = namespace(), rawInto[role] = namespace());
       outcome.value = whole ? value : {tag:'Ok',value};
       return outcome;
     });

@@ -42,7 +42,7 @@ import { equal } from './bindings.js';
  * @typedef {{ readonly previews?: Readonly<Record<string, PreviewFn>>; readonly onError?: (error: unknown) => void }} SignalOptions
  */
 /**
- * @typedef {Publications & { pending(access: 'arguments'): PendingIntent[]; decodeIntent(intent: PendingIntent): {path: string; args: unknown} | undefined; observeIntents(listener: () => void): () => void }} PreviewSession
+ * @typedef {Publications & { pending(access: 'arguments'): PendingIntent[]; decodeIntent(intent: PendingIntent): {key: string; args: unknown} | undefined; observeIntents(listener: () => void): () => void }} PreviewSession
  */
 /**
  * @param {Layer} layer
@@ -295,13 +295,13 @@ export function signals(session, { previews: registry = {}, onError } = {}) {
                 onError?.(error);
                 continue;
             }
-            const preview = decoded && Object.hasOwn(registry, decoded.path) ? registry[decoded.path] : undefined;
+            const preview = decoded && Object.hasOwn(registry, decoded.key) ? registry[decoded.key] : undefined;
             if (!preview) {
                 dropped.add(id);
                 continue;
             }
             const { args } = (/**
-             * @type {{ path: string; args: unknown; }}
+             * @type {{ key: string; args: unknown; }}
              */
             (decoded));
             previews.set(id, { project: projection => preview(args, projection, live), order: intent.order, touches: new Set(), last: new Map() });

@@ -50,7 +50,7 @@
  * @typedef {{ digest: Uint8Array; target: string; n_place: bigint }} Identity
  */
 /**
- * @typedef {{ readonly path: string; readonly args: {decode(bytes: Uint8Array): unknown} }} Stub
+ * @typedef {{ readonly key: string; readonly args: {decode(bytes: Uint8Array): unknown} }} Stub
  */
 /**
  * @typedef {'compute' | 'transact' | 'query' | 'granted' | 'room' | 'event'} EntryKind

@@ -54,11 +54,11 @@ export async function connect({withhold = false, holdCredential = false, freshRe
       }
     },
   });
-  const image = place.subscribeDecoded.main.snapshot(7);
+  const image = place.subscribeDecoded.modules.main.entries.snapshot(7);
   return {
     place, attempts, fates, cut: cut.promise, image, release: credential.resolve,
     async enqueue(key) {
-      const call = place.call.main.bump(key, {queue: 'reload'});
+      const call = place.call.modules.main.entries.bump(key, {queue: 'reload'});
       void call.catch(() => {});
       if (!call.stored) throw new Error('call has no durable admission receipt');
       await call.stored;

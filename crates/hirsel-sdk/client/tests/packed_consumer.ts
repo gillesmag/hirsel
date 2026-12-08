@@ -164,18 +164,18 @@ try {
   await client.whenReady();
   const api = bind(client);
   // The fixture returns Value(Some(None), 2^53 + 1). The wire call wraps it in Returned.
-  const expected: Awaited<ReturnType<typeof api.call.packed_consumer.packed_reply>> = {
+  const expected: Awaited<ReturnType<typeof api.call.modules.packed_consumer.entries.packed_reply>> = {
     tag: 'Returned', value: {tag: 'Value', values: [{tag: 'Some', value: {tag: 'None'}}, 9007199254740993n]},
   };
-  assert.deepEqual(await api.call.packed_consumer.packed_reply(undefined), expected);
+  assert.deepEqual(await api.call.modules.packed_consumer.entries.packed_reply(undefined), expected);
   const recovered = {
     tag: 'Returned', value: {tag: 'Ok', value: expected.value},
   };
-  assert.deepEqual(await api.call.packed_consumer.packed_recovered(undefined), recovered);
+  assert.deepEqual(await api.call.modules.packed_consumer.entries.packed_recovered(undefined), recovered);
   if (process.argv.includes('--canary-batch')) {
     const warmupCalls = 32;
     const measuredCalls = 128;
-    const call = () => api.call.packed_consumer.packed_recovered(undefined);
+    const call = () => api.call.modules.packed_consumer.entries.packed_recovered(undefined);
     for (let i = 0; i < warmupCalls; i++) assert.deepEqual(await call(), recovered);
 
     const input = createInterface({input: process.stdin})[Symbol.asyncIterator]();
@@ -221,7 +221,7 @@ try {
     globalThis.structuredClone = value => { clones++; return clone(value); };
     countExchange = true;
     try {
-      assert.deepEqual(await api.call.packed_consumer.packed_recovered(undefined), recovered);
+      assert.deepEqual(await api.call.modules.packed_consumer.entries.packed_recovered(undefined), recovered);
     } finally {
       countExchange = false;
       globalThis.structuredClone = clone;
@@ -304,7 +304,7 @@ try {
     // registered packed_recovered preview runs whatever projection the step below sets.
     let preview: ((projection: Projection) => void) | undefined;
     const adapter = signals(client, {
-      previews: {'packed_consumer.packed_recovered': (_args, projection) => preview?.(projection)},
+      previews: {'packed_consumer/packed_recovered': (_args, projection) => preview?.(projection)},
       onError: error => diagnostic(error instanceof Error ? error : new Error(String(error))),
     });
     const sub = await new Promise<Subscription<undefined, {items: ItemRow}, {items: bigint}>>((resolve, reject) => {
@@ -327,7 +327,7 @@ try {
     });
     assert.deepEqual(sub.rows('items'), {tag: 'Ready', value: [item]});
     preview = reopenItem(sub, item.key);
-    const reopened = api.call.packed_consumer.packed_recovered(undefined);
+    const reopened = api.call.modules.packed_consumer.entries.packed_recovered(undefined);
     assert.deepEqual(await reopened, recovered);
     assert.deepEqual(displayed, ['crème: done (total: 1)', 'crème: open (total: 1)', 'crème: done (total: 1)']);
     let ran = false;
@@ -343,7 +343,7 @@ try {
       projection.value(sub, undefined);
       ran = true;
     };
-    const confirmed = api.call.packed_consumer.packed_recovered(undefined);
+    const confirmed = api.call.modules.packed_consumer.entries.packed_recovered(undefined);
     assert.deepEqual(await confirmed, recovered);
     assert(ran);
   }
@@ -412,7 +412,7 @@ try {
   const lost: number[] = [], heard: string[] = [], seatEvents: string[] = [], peerSeat: string[] = [];
   const roster = (peers: ReturnType<typeof room.peers>) =>
     [...peers].map(([id, p]) => `${id}:${p.state ? `${p.state.x},${p.state.y}` : '-'}`).join(' ');
-  const room = api.room.packed_consumer.packed_room(undefined, {
+  const room = api.room.modules.packed_consumer.entries.packed_room(undefined, {
     onLost: n => lost.push(n),
     onSeat: (self, previous) => seatEvents.push(`${previous ?? 'none'}>${self ?? 'none'}`),
     onPeers: (peers, change) => {
@@ -494,7 +494,7 @@ try {
   const b: [bigint, bigint] = [0xf0n, 0x0fn << 56n], bHex = 'f000000000000000000000000000000f';
   const other = {issuer: 2, subject: new Uint8Array(16).fill(3)};
   const changes: string[] = [];
-  const life = api.room.packed_consumer.packed_room(undefined, {
+  const life = api.room.modules.packed_consumer.entries.packed_room(undefined, {
     onPeers: (peers, c) => changes.push(`${c.incarnation === aHex ? 'A' : c.incarnation === bHex ? 'B' : '?'}@${c.revision ?? '-'}`
       + `${c.renewed ? ' renewed' : ''} +${c.joined} -${c.left} ~${c.set} [${roster(peers)}]`),
   });

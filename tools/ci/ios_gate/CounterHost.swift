@@ -65,7 +65,7 @@ struct CounterHost: App {
             let budget = Budget(bytes: 1_000_000, work: 10_000)
             try await session.submit(.open(Open(required: [.sessionMemory], hard: budget,
                                                 reserve: Budget(bytes: 1024, work: 32))))
-            let binding = Place.main.counter_step
+            let binding = Place.Modules.main.Entries.counter_step
             try await session.submit(binding.command(Data([1]), read ? 0 : 1, deadline: 5_000))
             guard case let .page(page) = try await session.next(budget),
                   case let .batch(batch) = page.unit, let fate = batch.fates.first,

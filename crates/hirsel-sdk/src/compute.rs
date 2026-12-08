@@ -1,5 +1,5 @@
 //! Generate the typed companion from the compute descriptor embedded in the artifact.
-use super::{DECLARATIONS, Error, RUNTIME, Schema, StubTypes, path_collision};
+use super::{DECLARATIONS, Error, ExportKey, RUNTIME, Schema, StubTypes, check_export_keys};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -19,12 +19,18 @@ struct Descriptor {
 #[derive(Deserialize)]
 struct Entry {
     id: usize,
-    path: Vec<String>,
+    definition: String,
+    #[serde(rename = "path", deserialize_with = "read_key")]
+    key: ExportKey,
     role: String,
     parameters: Vec<Schema>,
     #[serde(rename = "parameterNames")]
     parameter_names: Vec<String>,
     result: Schema,
+}
+
+fn read_key<'de, D: serde::Deserializer<'de>>(source: D) -> Result<ExportKey, D::Error> {
+    ExportKey::from_components(Vec::deserialize(source)?).map_err(serde::de::Error::custom)
 }
 
 fn parameter_label(source: &str, position: usize, used: &mut BTreeSet<String>) -> String {
@@ -103,15 +109,14 @@ pub fn files(
     package_name: Option<&str>,
 ) -> Result<BTreeMap<&'static str, String>, Error> {
     let Section { sha256, descriptor } = serde_json::from_slice(section)?;
-    let paths = descriptor
-        .entries
-        .iter()
-        .map(|e| e.path.clone())
-        .collect::<Vec<_>>();
-    if path_collision(&paths).is_some() {
-        return Err("colliding compute stub paths".into());
-    }
+    check_export_keys(
+        descriptor
+            .entries
+            .iter()
+            .map(|e| (&e.key, e.definition.as_bytes())),
+    )?;
     let mut js = shipped(include_str!("sdk_compute.js"));
+    js.push_str(&shipped(include_str!("sdk_namespace.js")));
     writeln!(
         js,
         "const artifactHash = {}, descriptorHash = {};",
@@ -142,14 +147,14 @@ pub fn files(
             "step" => (1, " | HeldRefusal"),
             "view" => (2, " | HeldRefusal"),
             "open" => {
-                opens.insert(&e.path, format!("({params}) => Outcome<Opened<{name}>>"));
+                opens.insert(&e.key, format!("({params}) => Outcome<Opened<{name}>>"));
                 continue;
             }
             other => return Err(format!("unknown compute role {other}").into()),
         };
-        typed[at].insert(&e.path, format!("Entry<[{params}], Outcome<{name}>{held}>"));
+        typed[at].insert(&e.key, format!("Entry<[{params}], Outcome<{name}>{held}>"));
         raw[at].insert(
-            &e.path,
+            &e.key,
             format!(
                 "(dest: Uint8Array, encodedTuple: Uint8Array, limits: Limits) => IntoOutcome{held}"
             ),

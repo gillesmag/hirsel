@@ -73,7 +73,7 @@ pub fn section(
 ) -> io::Result<Vec<u8>> {
     let entries: Vec<_> = admission.exports.iter().zip(pairs).enumerate().map(|(id,(export, pair))| {
         let revision = revisions[&Identity::plain(export.definition.clone())];
-        json!({"id":id, "definition":export.definition.to_string(), "path":export.stub_path,
+        json!({"id":id, "definition":export.definition.to_string(), "path":export.key.components().collect::<Vec<_>>(),
             "revision":revision.to_string(), "role":export.role, "parameters":export.parameters,
             "parameterNames":export.parameter_names, "result":export.result,
             "argumentsFingerprint":identity(&pair[..40]), "resultFingerprint":identity(&pair[40..])})

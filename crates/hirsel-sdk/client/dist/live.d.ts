@@ -43,10 +43,10 @@ export declare class Client extends Session implements EventTransport {
     /** The session Caller's intents, in every connection state. */
     pending(): Omit<PendingIntent, 'arguments'>[];
     pending(access: 'arguments'): PendingIntent[];
-    /** The stub path and decoded arguments of an intent whose entry, with its fingerprints and
-     * recovery, is one the loaded bindings name; undefined for any other entry or without `stubs`. */
+    /** The export key and decoded arguments of an intent whose entry, with its fingerprints and
+     * recovery, is one the loaded bindings name; undefined if no canonical key is available. */
     decodeIntent(intent: Pick<PendingIntent, 'entry' | 'arguments'>): {
-        path: string;
+        key: string;
         args: unknown;
     } | undefined;
     /** Deletes a retained intent. Rejects with `ClientError('NotRetained')` for any other. */

@@ -34,6 +34,7 @@ pub struct Options {
     stream: Option<(u64, u64)>,
     credential: Option<Vec<u8>>,
     follow: bool,
+    list: bool,
     /// A JSONL file of calls for `--stream`, one line per position.
     each: Option<PathBuf>,
     /// The entry name and its flags, after `--`.
@@ -56,6 +57,7 @@ impl Options {
             stream: None,
             credential: None,
             follow: false,
+            list: false,
             each: None,
             call: invocation.arguments,
         };
@@ -64,6 +66,7 @@ impl Options {
                 Opt::Url(text) => options.url = Some(text),
                 Opt::CredentialEnv(name) => options.credential = Some(credential(&name)?),
                 Opt::Follow => options.follow = true,
+                Opt::CallList => options.list = true,
                 Opt::CallEach(path) => options.each = Some(PathBuf::from(path)),
                 Opt::Setting(value) => settings.insert(&value)?,
                 Opt::CallStream(text) => {
@@ -100,6 +103,9 @@ fn run_with(
     options: Options,
     describe: impl FnOnce(&Path, u64, Duration) -> Result<Vec<u8>, Error>,
 ) -> Result<i32, Error> {
+    if options.list && !options.call.is_empty() {
+        return Err("--list cannot select an entry".into());
+    }
     let url = options.url.as_deref().map(Url::parse).transpose()?;
     let catalog = match &options.server {
         Some(server) => {
@@ -128,11 +134,7 @@ fn run_with(
         }
         Some(call) => call,
     };
-    let entry = catalog
-        .entries
-        .iter()
-        .find(|e| e.path() == *name)
-        .ok_or_else(|| format!("the Place has no entry `{name}`; use -- --help"))?;
+    let entry = catalog.select(name)?;
     if flags.iter().any(|f| f == "--help" || f == "-h") {
         print!("{}", entry_help(entry));
         return Ok(0);

@@ -119,11 +119,11 @@ const keyless = await mapFree(withoutMap, {crypto});
 const keyed = await load(bytes, {crypto});
 const revision = new Uint8Array(8);
 for (let i = 0; i < 2; i++) {
-    assert.equal(keyless.rawInto.ledger.map_revision(revision, new Uint8Array(0), limits), 8);
+    assert.equal(keyless.rawInto.modules.ledger.entries.map_revision(revision, new Uint8Array(0), limits), 8);
     assert.equal(new DataView(revision.buffer).getBigUint64(0, true), 32n);
 }
 assert.equal(keyDraws, 0);
-assert.equal(keyed.call.ledger.expected(limits).tag, 'Returned');
+assert.equal(keyed.call.modules.ledger.entries.expected(limits).tag, 'Returned');
 assert.equal(keyDraws, 1);
 // Copy an encoded call's result out of a reused destination for comparison.
 const dest = new Uint8Array(4096);
@@ -137,7 +137,7 @@ for (const [name, args, message] of [
     ['abort_long', ['é'.repeat(300)], 'NotFound("' + 'é'.repeat(121) + '...'],
     ['abort_private', [], 'Private(<AbortPrivate>)'],
 ]) {
-    const outcome = binding.call.ledger[name](...args, limits);
+    const outcome = binding.call.modules.ledger.entries[name](...args, limits);
     assert.equal(outcome.tag, 'Failed');
     assert.deepEqual(outcome.causes.map(({kind, message}) => [kind, message]), [['Unwrap', message]]);
 }
@@ -148,26 +148,26 @@ const value = {
     status: {tag: 'Error', value: 'closed'}, optional: {tag: 'Some', value: ['open', 31]},
     named: new Map([[3, 'mapped']]), descending: 19, guaranteed: {tag: 'Ok', value: 23},
 };
-const expected = binding.call.ledger.expected(limits);
+const expected = binding.call.modules.ledger.entries.expected(limits);
 assert.equal(expected.tag, 'Returned');
 const echo = descriptor(bytes).entries.find(({path}) => path.join('.') === 'ledger.echo');
 const {root, definitions} = echo.parameters[0];
 assert.deepEqual(makeCodec(root, definitions).encode(value), expected.value);
-assert.deepEqual(into(binding.rawInto.ledger.echo, expected.value), expected);
+assert.deepEqual(into(binding.rawInto.modules.ledger.entries.echo, expected.value), expected);
 // A destination one byte short is refused with the needed length and left untouched.
 const short = new Uint8Array(expected.value.length - 1).fill(0xee);
-assert.deepEqual(binding.rawInto.ledger.echo(short, expected.value, limits),
+assert.deepEqual(binding.rawInto.modules.ledger.entries.echo(short, expected.value, limits),
     {tag: 'Refused', error: {kind: 'Destination', required: expected.value.length}});
 assert.ok(short.every(byte => byte === 0xee));
-assert.deepEqual(into(binding.rawInto.ledger.echo, expected.value), expected);
-assert.deepEqual(binding.call.ledger.echo(value, limits), {tag: 'Returned', value});
-assert.deepEqual(binding.call.ledger.selected(limits), {tag: 'Returned', value: 37n});
+assert.deepEqual(into(binding.rawInto.modules.ledger.entries.echo, expected.value), expected);
+assert.deepEqual(binding.call.modules.ledger.entries.echo(value, limits), {tag: 'Returned', value});
+assert.deepEqual(binding.call.modules.ledger.entries.selected(limits), {tag: 'Returned', value: 37n});
 const packets = [Uint8Array.of(71, 31), new Uint8Array(), Uint8Array.of(9, 0, 62)];
-const batch = binding.call.ledger.batch(packets, limits);
+const batch = binding.call.modules.ledger.entries.batch(packets, limits);
 assert.deepEqual(batch, {tag: 'Returned', value: packets});
-assert.deepEqual(binding.call.ledger.batch([Uint8Array.of(255, 255)], limits),
+assert.deepEqual(binding.call.modules.ledger.entries.batch([Uint8Array.of(255, 255)], limits),
     {tag: 'Returned', value: [Uint8Array.of(255, 255)]});
-assert.deepEqual(other.call.ledger.batch([Uint8Array.of(12)], limits),
+assert.deepEqual(other.call.modules.ledger.entries.batch([Uint8Array.of(12)], limits),
     {tag: 'Returned', value: [Uint8Array.of(12)]});
 const transferred = await new Promise(resolve => {
     const {port1, port2} = new MessageChannel();
@@ -175,25 +175,34 @@ const transferred = await new Promise(resolve => {
     port2.postMessage(batch.value, batch.value.map(packet => packet.buffer));
 });
 assert.deepEqual(transferred, packets);
-assert.deepEqual(binding.call.ledger.batch(packets, limits), {tag: 'Returned', value: packets});
+assert.deepEqual(binding.call.modules.ledger.entries.batch(packets, limits), {tag: 'Returned', value: packets});
 
 const invalid = expected.value.slice();
 const at = invalid.length - 8;
 invalid[at] = 1;
-assert.deepEqual(into(binding.rawInto.ledger.echo, invalid), {tag: 'Refused', error: {kind: 'Invalid', offset: BigInt(at)}});
+assert.deepEqual(into(binding.rawInto.modules.ledger.entries.echo, invalid), {tag: 'Refused', error: {kind: 'Invalid', offset: BigInt(at)}});
 await writeFile(new URL('./ledger-parity.json', import.meta.url), JSON.stringify(
     [expected.value, invalid].map(input => ({export: echo.definition, input: Buffer.from(input).toString('hex')}))));
-assert.equal(binding.call.ledger.unselected, undefined);
+assert.equal(binding.call.modules.ledger.entries.unselected, undefined);
 const words = Uint8Array.of(3, 0, 0, 0, 5, 0, 0, 0, 7, 0, 0, 0, 11, 0, 0, 0, 13, 0, 0, 0);
 const labels = [3, 5, 7, 11, 13, limits];
 const expectedLabel = {tag: 'Returned', value: Uint8Array.of(180, 0, 0, 0)};
 for (const sdk of [binding, other]) {
-    assert.deepEqual(sdk.call.labels.apply(...labels), {tag: 'Returned', value: 180});
-    assert.deepEqual(into(sdk.rawInto.labels.apply, words), expectedLabel);
+    assert.deepEqual(sdk.call.modules.labels.entries.apply(...labels), {tag: 'Returned', value: 180});
+    assert.deepEqual(into(sdk.rawInto.modules.labels.entries.apply, words), expectedLabel);
+    const child = sdk.call.modules.labels.modules.apply;
+    assert.equal(Object.getPrototypeOf(child.entries), null);
+    assert.deepEqual(child.entries.leaf(limits), {tag: 'Returned', value: 41});
+    assert.deepEqual(into(sdk.rawInto.modules.labels.modules.apply.entries.leaf, new Uint8Array()),
+        {tag: 'Returned', value: Uint8Array.of(41, 0, 0, 0)});
 }
 const signatures = bytes => descriptor(bytes).entries.map(({id, path, argumentsFingerprint, resultFingerprint}) =>
     ({id, path, argumentsFingerprint, resultFingerprint}));
 assert.deepEqual(signatures(bytes), signatures(changed));
+assert.deepEqual(descriptor(bytes).entries.slice(0, 2).map(({id, definition, path}) => [id, definition, path]), [
+    [0, 'app.example/compute_dx@1/labels/apply', ['labels', 'apply']],
+    [1, 'app.example/compute_dx@1/labels/apply/leaf', ['labels', 'apply', 'leaf']],
+]);
 '''
 
 
@@ -222,13 +231,13 @@ def check_dx(compiler, scratch, node, tsc):
 
     aborts = (ROOT / 'core/front/fixtures/unwrap-abort.hirsel').read_text()
     (package / 'ledger.hirsel').write_text(LEDGER + '\n' + aborts)
-    (package / 'overlap.hirsel').write_text('pub fn leaf() -> u32 { 0 }\n')
+    (package / 'overlap.hirsel').write_text('pub fn leaf() -> u32 { 41 }\n')
     labels = package / 'labels.hirsel'
     source = '''pub fn apply(shard: u32, debit: u32, credit: u32, limits: u32, class: u32) -> u32 {
         shard + debit * 2u32 + credit * 3u32 + limits * 5u32 + class * 7u32
     }\n'''
     labels.write_text(source)
-    selected = ['ledger.echo', 'ledger.expected', 'ledger.batch', 'ledger.selected', 'labels.apply',
+    selected = ['ledger.echo', 'ledger.expected', 'ledger.batch', 'ledger.selected', 'labels.apply', 'labels.apply.leaf',
                 'ledger.abort_missing', 'ledger.abort_depth', 'ledger.abort_long', 'ledger.abort_private']
     manifest(selected)
     subprocess.run([compiler, 'lock', scratch], cwd=scratch, env=env, check=True)
@@ -305,8 +314,7 @@ def check_dx(compiler, scratch, node, tsc):
         (['ledger.initial_schedule'], 'unavailable runtime operation schedule.quic_initial'),
         (['ledger.hidden'], 'compute requires a public function'),
         (['ledger.generic'], 'compute requires a closed synchronous function'),
-        (['ledger.echo', 'ledger.echo'], 'duplicate compute export'),
-        (['labels.apply', 'labels.apply.leaf'], 'colliding compute stub paths'),
+        (['ledger.echo', 'ledger.echo'], 'DuplicateStubName'),
     ):
         manifest(entries)
         for command in (build, sdk):
@@ -345,7 +353,7 @@ const terms = {
     participant: octets('participant'), resource_key: octets('resource'), unit: octets('usd'),
     side: {tag: 'Credit'}, amount: 7n, expires_at: 10n,
 };
-const expected = oracle.call.client.expected(limits);
+const expected = oracle.call.modules.client.entries.expected(limits);
 assert.equal(expected.tag, 'Returned');
 const {descriptor} = JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(module, 'hirsel.compute.v2')[0]));
 const [entry] = descriptor.entries;
@@ -359,12 +367,12 @@ const into = (f, frame) => {
     const n = f(dest, frame, limits);
     return typeof n === 'number' ? {tag: 'Returned', value: dest.slice(0, n)} : n;
 };
-assert.deepEqual(into(binding.rawInto.client.amount, expected.value), {tag: 'Returned', value: amount});
+assert.deepEqual(into(binding.rawInto.modules.client.entries.amount, expected.value), {tag: 'Returned', value: amount});
 // After warm-up, steady-state encoded calls allocate nothing on the JS heap: a
 // per-call object of even 16 bytes would fill new space and force scavenges.
 assert.ok(!descriptor.mapKey, 'the allocation law needs an artifact without a Map key');
 const out = new Uint8Array(8);
-const step = () => binding.rawInto.client.amount(out, expected.value, limits);
+const step = () => binding.rawInto.modules.client.entries.amount(out, expected.value, limits);
 for (let i = 0; i < 20_000; i++) step();
 const youngBytes = () => v8.getHeapSpaceStatistics().find(space => space.space_name === 'new_space').space_used_size;
 // Empty the young generation so warm-up garbage cannot force a collection
@@ -389,9 +397,9 @@ assert.deepEqual(out, amount);
 assert.ok(collections === 0 && grown < calls,
     `${calls} steady rawInto calls caused ${collections} collections and ${grown} young bytes`);
 console.log(`dist: ${calls} steady rawInto calls allocated ${grown} young bytes with ${collections} collections`);
-assert.deepEqual(binding.call.client.amount(terms, limits), {tag: 'Returned', value: 7n});
-assert.deepEqual(into(oracle.rawInto.client.echo, expected.value), expected);
-assert.deepEqual(oracle.call.client.echo(terms, limits), {tag: 'Returned', value: terms});
+assert.deepEqual(binding.call.modules.client.entries.amount(terms, limits), {tag: 'Returned', value: 7n});
+assert.deepEqual(into(oracle.rawInto.modules.client.entries.echo, expected.value), expected);
+assert.deepEqual(oracle.call.modules.client.entries.echo(terms, limits), {tag: 'Returned', value: terms});
 await writeFile(new URL('./reservation-parity.json', import.meta.url), JSON.stringify(['amount', 'echo'].map(name => ({
     export: entry.definition.replace(/amount$/, name), input: Buffer.from(expected.value).toString('hex'),
 }))));
@@ -600,26 +608,26 @@ import {load} from './machine-sdk/index.js';
 const wasm = await readFile(new URL('./machine-sdk/compute.wasm', import.meta.url));
 const binding = await load(wasm, {crypto: webcrypto});
 const limits = {bytes: 1_000_000n, steps: 10_000_000n};
-const first = binding.open.parity.open(7n, limits);
-const second = binding.open.parity.open(11n, limits);
+const first = binding.open.modules.parity.entries.open(7n, limits);
+const second = binding.open.modules.parity.entries.open(11n, limits);
 assert.equal(first.tag, 'Returned');
 assert.equal(second.tag, 'Returned');
 const machine = first.value, peer = second.value, held = machine.held;
 assert.ok(held > 0n);
-assert.deepEqual(machine.step.parity.decline(limits), {tag: 'Returned', value: {tag: 'Error', value: 1n}});
+assert.deepEqual(machine.step.modules.parity.entries.decline(limits), {tag: 'Returned', value: {tag: 'Error', value: 1n}});
 assert.equal(machine.retired, false);
-const view = machine.view.parity.inspect(0n, limits);
+const view = machine.view.modules.parity.entries.inspect(0n, limits);
 assert.equal(view.tag, 'Failed');
 assert.deepEqual(view.causes.map(({kind}) => kind), ['Division']);
 assert.equal(machine.retired, false);
 assert.equal(machine.held, held);
-assert.deepEqual(machine.view.parity.rows(limits), {tag: 'Returned', value: [[7n, 1n]]});
-const step = machine.step.parity.spend(7n, limits);
+assert.deepEqual(machine.view.modules.parity.entries.rows(limits), {tag: 'Returned', value: [[7n, 1n]]});
+const step = machine.step.modules.parity.entries.spend(7n, limits);
 assert.equal(step.tag, 'Failed');
 assert.deepEqual(step.causes.map(({kind}) => kind), ['Division']);
 assert.equal(machine.retired, true);
 assert.equal(machine.held, 0n);
-assert.deepEqual(peer.view.parity.rows(limits), {tag: 'Returned', value: [[11n, 1n]]});
+assert.deepEqual(peer.view.modules.parity.entries.rows(limits), {tag: 'Returned', value: [[11n, 1n]]});
 peer.close();
 assert.equal(peer.retired, false);
 assert.equal(peer.held, 0n);

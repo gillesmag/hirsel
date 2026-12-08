@@ -1,6 +1,6 @@
 use super::{Error, Schema, Url};
 pub(super) use hirsel_sdk::EntryKind as Kind;
-use hirsel_sdk::Recovery;
+use hirsel_sdk::{ExportKey, Recovery, check_export_keys};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -20,8 +20,8 @@ pub(super) struct Launch {
 
 #[derive(Deserialize)]
 pub(super) struct Entry {
-    module: Vec<String>,
-    name: String,
+    #[serde(flatten)]
+    pub key: ExportKey,
     pub kind: Kind,
     pub identity: Vec<u8>,
     pub args: Schema,
@@ -36,7 +36,7 @@ pub(super) struct Entry {
 
 impl Entry {
     pub fn path(&self) -> String {
-        format!("{}/{}", self.module.join("."), self.name)
+        self.key.to_string()
     }
 }
 
@@ -64,7 +64,30 @@ impl Catalog {
         if catalog.version != 2 {
             return Err(format!("unsupported Place manifest version {}", catalog.version).into());
         }
+        check_export_keys(
+            catalog
+                .entries
+                .iter()
+                .map(|entry| (&entry.key, entry.identity.as_slice())),
+        )?;
+        for entry in &catalog.entries {
+            if entry.key != ExportKey::from_identity(&entry.identity)? {
+                return Err(format!(
+                    "Malformed: manifest key {} does not match its entry identity",
+                    entry.key
+                )
+                .into());
+            }
+        }
         Ok(catalog)
+    }
+
+    pub fn select(&self, name: &str) -> Result<&Entry, Error> {
+        let key: ExportKey = name.parse()?;
+        self.entries
+            .iter()
+            .find(|entry| entry.key == key)
+            .ok_or_else(|| format!("the Place has no entry `{name}`; use --list").into())
     }
 
     pub fn fetch(url: &Url, timeout: Duration) -> Result<Self, Error> {

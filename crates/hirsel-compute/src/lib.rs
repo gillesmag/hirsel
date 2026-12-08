@@ -34,7 +34,7 @@ pub enum Role {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ComputeExport {
     pub definition: DefPath,
-    pub stub_path: Vec<String>,
+    pub key: hirsel_sdk::ExportKey,
     pub role: Role,
     /// The parameters that cross the boundary: a step or view omits its state.
     pub parameters: Vec<Schema>,

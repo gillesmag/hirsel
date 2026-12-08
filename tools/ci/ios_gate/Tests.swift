@@ -60,7 +60,7 @@ final class RuntimeTests: XCTestCase {
     @MainActor func testLocalCorpus() async throws {
         let runtime = try EmbeddedPlace.start(grants: baseGrants)
         defer { _ = try? runtime.stop() }
-        try await liveFeature(event: Place.main.swift_events, write: Place.main.swift_emit) { credential in
+        try await liveFeature(event: Place.Modules.main.Entries.swift_events, write: Place.Modules.main.Entries.swift_emit) { credential in
             runtime.session { credential }
         }
     }
@@ -109,23 +109,23 @@ final class RuntimeTests: XCTestCase {
     func testCallAndTwoSubscriptionChanges() async throws {
         try await withRuntime { runtime in
             let session = try await open(runtime)
-            let answer = try await call(session, Place.main.answer, 35)
+            let answer = try await call(session, Place.Modules.main.Entries.answer, 35)
             XCTAssertEqual(answer, 42)
-            let initial = try await call(session, Place.main.write, 512)
+            let initial = try await call(session, Place.Modules.main.Entries.write, 512)
             XCTAssertEqual(initial, .ok(512))
-            try await session.submit(Place.main.rows.command(42, HirselUnit()))
+            try await session.submit(Place.Modules.main.Entries.rows.command(42, HirselUnit()))
             guard case let .batch(image) = try await nextUnit(session),
                   case .complete(42, _, _)? = image.groups.first else { return XCTFail("missing initial rows") }
             for value: UInt64 in [513, 514] {
                 let intent = Data([UInt8(truncatingIfNeeded: value)])
-                try await session.submit(Place.main.write.command(intent, value, deadline: 5_000))
+                try await session.submit(Place.Modules.main.Entries.write.command(intent, value, deadline: 5_000))
                 guard case let .batch(batch) = try await nextUnit(session),
                       case let .delta(42, _, rows, _)? = batch.groups.first,
                       let fate = batch.fates.first, fate.intent == intent,
                       case let .runner(.returned(bytes), _) = fate.outcome else {
                     return XCTFail("write did not publish its rows and fate")
                 }
-                XCTAssertEqual(try Place.main.write.result.decode(bytes), .ok(value))
+                XCTAssertEqual(try Place.Modules.main.Entries.write.result.decode(bytes), .ok(value))
                 XCTAssertEqual(rows.count, 1)
                 XCTAssertEqual(rows.first?.value, try HirselCodec(UInt64.self).encode(value))
             }
@@ -141,7 +141,7 @@ final class RuntimeTests: XCTestCase {
     @MainActor func testRoomSetSendAndLeave() async throws {
         let runtime = try EmbeddedPlace.start(grants: baseGrants)
         defer { _ = try? runtime.stop() }
-        try await roomFeature(Place.main.room) { try await open(runtime) }
+        try await roomFeature(Place.Modules.main.Entries.room) { try await open(runtime) }
     }
 
     func testStopThenStart() async throws {
@@ -153,7 +153,7 @@ final class RuntimeTests: XCTestCase {
         try await withRuntime { runtime in
             XCTAssertEqual(hirsel_embed_v3_send(old, hirsel_bytes()), HIRSEL_STOPPED)
             let fresh = try await open(runtime)
-            let result = try await call(fresh, Place.main.answer, 1)
+            let result = try await call(fresh, Place.Modules.main.Entries.answer, 1)
             XCTAssertEqual(result, 8)
             await fresh.close()
         }
@@ -164,14 +164,14 @@ final class RuntimeTests: XCTestCase {
         let start = clock.now
         try await withRuntime { runtime in
             let session = try await open(runtime)
-            let first = try await call(session, Place.main.answer, 0, deadline: 5_000)
+            let first = try await call(session, Place.Modules.main.Entries.answer, 0, deadline: 5_000)
             let firstTime = start.duration(to: clock.now)
             let memoryAtStart = memory()
             XCTAssertEqual(first, 7)
             var calls: [Duration] = []
             for index in 0..<1000 {
                 let beforeCall = clock.now
-                let result = try await call(session, Place.main.answer, UInt64(index), deadline: 5_000)
+                let result = try await call(session, Place.Modules.main.Entries.answer, UInt64(index), deadline: 5_000)
                 calls.append(beforeCall.duration(to: clock.now))
                 XCTAssertEqual(result, UInt64(index + 7))
             }

@@ -140,7 +140,7 @@ async function toggle_smoke() {
     let established;
     const complete = new Promise(resolve => { established = resolve; });
     const events = [];
-    const sub = api.subscribeDecoded.main.board(undefined);
+    const sub = api.subscribeDecoded.modules.main.entries.board(undefined);
     client.observe(unit => {
       if (unit.tag !== 'Batch') return;
       if (unit.content.some(({handle, change}) => handle === sub.id && change.replaced)) established();
@@ -149,7 +149,7 @@ async function toggle_smoke() {
       }
     });
     await complete;
-    const {toggle} = api.call.main;
+    const {toggle} = api.call.modules.main.entries;
     assert.deepEqual(await toggle(3), {tag: 'Returned', value: {tag: 'Ok', value: true}});
     assert.equal(events[0].version, 2n);
     assert.deepEqual(events, [{version: 2n, order: 0, payload: {index: 3, checked: true}, chunk: 8}]);
@@ -160,10 +160,10 @@ async function toggle_smoke() {
         const rawInput = values.u32.encode(index);
         assert.deepEqual(encoded, rawInput);
         return client.call(entry, rawInput, decode, options);
-      }}).call.main;
+      }}).call.modules.main.entries;
       assert.deepEqual(await toggle(index), expected);
     }
-    const {parse_decimal} = api.call.main;
+    const {parse_decimal} = api.call.modules.main.entries;
     for (const [input, value] of [
       ['18446744073709551615', {tag: 'Ok', value: 18446744073709551615n}],
       ['18446744073709551616', {tag: 'Error', value: {tag: 'OutOfRange'}}],

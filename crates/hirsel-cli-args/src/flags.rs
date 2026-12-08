@@ -105,6 +105,7 @@ flags! {
     ReleaseManifest ["--manifest"] "PATH" => "Write a release manifest from an empty-list preview.";
     Url ["--url"] "URL" => "The running server's ws:// or wss:// address.";
     CallStream ["--stream"] "32-HEX" => "Send at position zero on this saved stream ID, or with --each at each line's position; resends are answered from the Store until retention removes the stream.";
+    CallList ["--list"] => "List the Place's canonical export keys without calling an entry.";
     CallEach ["--each"] "FILE" => "Call the entry once per JSONL line of FILE on --stream, line i at position i; a rerun resumes after the stream's latest position.";
     CredentialEnv ["--credential-env"] "VAR" => "Read the Place credential as hexadecimal bytes from VAR.";
     DriveAllow ["--allow"] "ENTRY" => "Expose this transact or granted entry as a tool.";

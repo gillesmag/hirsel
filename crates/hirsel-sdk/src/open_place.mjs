@@ -73,7 +73,7 @@ const place = await openPlace('/hirsel', {
 await http.fetch(http.url);
 await assert.rejects(http.fetch('https://other.test/hirsel'), {code: 'InvalidPlaceOrigin'});
 
-assert.equal(place.room?.berths.admit(17n), membership);
+assert.equal(place.room.modules.berths.entries.admit(17n), membership);
 await place.whenOpen();
 assert.deepEqual(place.pending(), []);
 assert.deepEqual(place.pending('arguments'), []);
@@ -98,7 +98,7 @@ function checkNamespace(actual, expected, path) {
 for (const [name, namespace] of Object.entries(bind(connection))) {
   checkNamespace(place[name], namespace, name);
 }
-const subscribe = place.subscribeDecoded.berths.current;
+const subscribe = place.subscribeDecoded.modules.berths.entries.current;
 const ended = [];
 let changes = 0;
 const active = subscribe(17n, () => changes++, reason => ended.push(reason));

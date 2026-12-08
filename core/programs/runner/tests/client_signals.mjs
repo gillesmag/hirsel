@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 
 export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,batch,settle,returned,entries}) {
-  // The board's calls are one entry, registered as `main.board`. Each call's argument names the
+  // The board's calls are one entry, registered as `main/board`. Each call's argument names the
   // projection the law gave it, so every intent has its own preview body.
   const raw={decode:b=>b.slice()};
   async function board(second=false) {
-    const h=await setup(undefined,{stubs:[{path:'main.board',args:raw}]}); await ready(h);
+    const h=await setup(undefined,{stubs:[{key:'main/board',args:raw}]}); await ready(h);
     const scripts=[];
-    const adapter=signals(h.client,{previews:{'main.board':(args,projection)=>scripts[args[0]]?.(projection)},
+    const adapter=signals(h.client,{previews:{'main/board':(args,projection)=>scripts[args[0]]?.(projection)},
       onError:error=>h.diagnostics.push(String(error))});
     const subscribe=()=>{
       const changes=[];
@@ -66,10 +66,10 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
       const note={...want,identity:bytes(9),args_fp:5n};
       const keyed={decode:b=>({key:b[0],n:b[1]})};
       const options={wants:[want,note],kinds:['transact','transact'],
-        stubs:[{path:'main.rename',args:keyed},{path:'main.note',args:keyed}]};
-      async function open(storage,registered) {
-        const h=await setup(storage,options);await ready(h);
-        const previews={'main.rename':({key,n},projection,live)=>{
+        stubs:[{key:'main/rename',args:keyed},{key:'main/note',args:keyed}]};
+      async function open(storage,registered,bindings=options) {
+        const h=await setup(storage,bindings);await ready(h);
+        const previews={'main/rename':({key,n},projection,live)=>{
           const sub=live(h.client.subscribe(want,bytes(1))), previous=projection.get(sub,0,bytes(key));
           projection.put(sub,0,bytes(key),row(0,key,(previous ? previous.value.value[0] : 0)*2+n));
         }};
@@ -88,11 +88,17 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
       // Hand-derived: 10, then 10*2+1 = 21, then 21*2+3 = 45. Key 2 has no preview.
       assert.deepEqual(before,[['01',row(0,1,45)]]);
       await first.h.client.close();await settle();
-      const again=await open(first.h.storage,[true,false]);
+      // Changing a lookup slot must not change which full identity a restored intent names.
+      const again=await open(first.h.storage,[true,false],{
+        wants:[note,want],kinds:options.kinds,stubs:options.stubs.toReversed(),
+      });
       assert.deepEqual(again.h.client.pending('arguments').map(({arguments:args,phase})=>[[...args],phase.tag==='Retained']),
         [[[1,1],false],[[1,3],false],[[2,7],false]]);
       assert.deepEqual([...again.subs[0].map(0).value],before,'the restored intents project as before the restart');
       assert.deepEqual([...again.subs[1].map(0).value],[['01',row(0,1,10)]],'with no preview the committed rows show');
+      const [stored] = again.h.client.pending('arguments');
+      assert.deepEqual(again.h.client.decodeIntent(stored), {key:'main/rename',args:{key:1,n:1}});
+      assert.equal(again.h.client.decodeIntent({...stored, entry:{...stored.entry, args_fp:9n}}), undefined);
     },
     async 'L-D3b_atomic_confirmation'() {
       const {sub,changes,call,emit,done}=await board();
@@ -125,18 +131,18 @@ export function signalLaws({signals,setup,ready,want,bytes,row,complete,delta,ba
       const api=entries.bind(h.client), decodedChanges=[];
       const inserted={slot:'rows',key:7n,value:{tag:'Some',value:bytes(9)}};
       let decoded;
-      // `main.commit` is the fixture's transact entry, so its call is a stored intent.
-      const adapter=signals(h.client,{previews:{'main.commit':(n,projection)=>{
+      // `main/commit` is the fixture's transact entry, so its call is a stored intent.
+      const adapter=signals(h.client,{previews:{'main/commit':(n,projection)=>{
         assert.equal(n,8n);
         projection.put(decoded,'rows',7n,inserted);
       }},onError:error=>h.diagnostics.push(String(error))});
-      decoded=adapter.track(api.subscribeDecoded.main.rows(3),(_,change)=>decodedChanges.push(change));
+      decoded=adapter.track(api.subscribeDecoded.modules.main.entries.rows(3),(_,change)=>decodedChanges.push(change));
       await settle();
       const send=async frame=>{h.server.emit(h.server.sockets[0],frame);await settle();};
       await send(batch(1n,[complete(0,[])]));
       assert.deepEqual(decoded.rows('rows'),{tag:'Ready',value:[]});
       decodedChanges.length=0;
-      const confirmation=api.call.main.commit(8n);
+      const confirmation=api.call.modules.main.entries.commit(8n);
       await settle();
       const index=decoded.map('rows').value;
       assert.deepEqual([...index],[['0000000000000007',inserted]]);

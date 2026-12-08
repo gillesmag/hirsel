@@ -678,8 +678,8 @@ commands! {
             Release, DebugLines, Backend, Runtime, Cc, Target, Output, Entry, Libraries, Store;
     "sdk rust-protocol", "sdk rust-protocol -o DIR", "Generate the Rust kernel's protocol module.";
         Sdk(SdkOption), None: HELP, Output;
-    "call", "call [SERVER] --url URL [options] [-- ENTRY [--FLAG VALUE...]]", "List entries, call an entry, or read and follow a query.";
-        Call(CallOption), Tail: Setting as Repeatable, Url, CallStream, CallEach, CredentialEnv, Follow, HELP;
+    "call", "call [SERVER] --url URL [options] [--list | -- ENTRY [--FLAG VALUE...]]", "List entries, call an entry, or read and follow a query.";
+        Call(CallOption), Tail: Setting as Repeatable, Url, CallStream, CallEach, CallList, CredentialEnv, Follow, HELP;
     "mcp", "mcp --url URL --credential-env VAR [--allow ENTRY...]", "Serve a Place's entries to an agent as MCP tools and resources on stdio.";
         Mcp(McpOption), None: DriveAllow as Repeatable, Url, CredentialEnv, HELP;
 }

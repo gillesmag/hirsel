@@ -77,7 +77,7 @@ async function signIn(token) {
   status.textContent = 'Signed in.';
 
   const adapter = signals(client);
-  const notes = adapter.track(api.subscribeDecoded.main.notes(undefined), sub => {
+  const notes = adapter.track(api.subscribeDecoded.modules.main.entries.notes(undefined), sub => {
     if (active === session && client.state === 'Ready') renderNotes(sub);
   });
   const connectionChanged = state => {
@@ -150,7 +150,7 @@ edit.addEventListener('submit', async event => {
   updateSave();
   status.textContent = `Saving note ${id}...`;
   try {
-    ok(returned(await session.api.call.main.write_note({id, text: byId('note').value})));
+    ok(returned(await session.api.call.modules.main.entries.write_note({id, text: byId('note').value})));
     if (active === session) status.textContent = `Saved note ${id}.`;
   } catch (error) {
     if (active === session) status.textContent = error.message;

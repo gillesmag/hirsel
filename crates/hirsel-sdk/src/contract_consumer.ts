@@ -17,7 +17,18 @@ Args0.encode(undefined);
 Payload0.encode(17);
 const place = await openPlace('/hirsel', {profile: 'dev'});
 const entries: ReturnType<typeof bind> = place;
-entries.subscribeDecoded.main.board(undefined);
+entries.subscribeDecoded.modules.main.entries.board(undefined);
+entries.call.modules.a.entries.b(1n);
+entries.call.modules.a.modules.b.entries.c(2n);
+entries.call.modules['a.b'].entries.c(3n);
+entries.call.modules.entries.modules.modules.entries.constructor(4n);
+entries.call.modules.__proto__.entries['a/b%%2E'](5n);
+// @ts-expect-error A child module is not itself callable.
+entries.call.modules.a.modules.b(1n);
+// @ts-expect-error An entry has no nested module dictionary.
+entries.call.modules.a.entries.b.modules;
+// @ts-expect-error No alias for the previous generated API.
+entries.call.a.b(1n);
 const stop: () => void = place.observeState((state, code) => { void state; void code; });
 stop();
 const opened: Promise<void> = place.whenOpen();

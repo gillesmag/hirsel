@@ -1,7 +1,7 @@
 //! Place-specific types and placement identity shared by SDK emitters.
 use super::{
-    DeclaredCollection, Describe, Error, Exported, Hook, HttpBinding, QuerySlot, Recovery, Schema,
-    stub_paths,
+    DeclaredCollection, Describe, Error, ExportKey, Exported, Hook, HttpBinding, QuerySlot,
+    Recovery, Schema,
 };
 use serde::Serialize;
 
@@ -174,7 +174,7 @@ impl EntryBinding {
 }
 
 pub struct BindingEntry<'a> {
-    pub path: Vec<String>,
+    pub key: ExportKey,
     pub identity: &'a [u8],
     pub revision: &'a [u8],
     pub args_fp: u64,
@@ -378,20 +378,9 @@ fn schema_node_supports_key_of(
 }
 
 impl<'a> BindingEntry<'a> {
-    pub fn entry_name(&self) -> &str {
-        self.path.last().map(String::as_str).unwrap_or("")
-    }
-
-    pub fn module_path(&self) -> &[String] {
-        self.path
-            .split_last()
-            .map(|(_, module)| module)
-            .unwrap_or(&[])
-    }
-
-    fn new(entry: &'a Exported, path: Vec<String>) -> Self {
+    fn new(entry: &'a Exported, key: ExportKey) -> Self {
         Self {
-            path,
+            key,
             identity: &entry.identity,
             revision: &entry.revision,
             args_fp: entry.args_fp,
@@ -448,8 +437,8 @@ impl<'a> BindingIr<'a> {
         let entries = describe
             .exported
             .iter()
-            .zip(stub_paths(describe)?)
-            .map(|(entry, path)| BindingEntry::new(entry, path))
+            .zip(describe.export_keys()?)
+            .map(|(entry, key)| BindingEntry::new(entry, key))
             .collect();
         Ok(Self {
             entries,

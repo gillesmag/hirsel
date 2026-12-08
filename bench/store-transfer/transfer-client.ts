@@ -34,7 +34,7 @@ const client = await Client.open({
 });
 try {
   await client.whenReady();
-  const api = bind(client).call.main as any;
+  const api = bind(client).call.modules.main.entries as any;
   assert.equal(returned(await api.seed({start: 0, count: accounts, balance: initial})), accounts);
   console.log('ready');
   assert.equal((await input.next()).value, 'start');

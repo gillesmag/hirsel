@@ -567,9 +567,11 @@ impl Selection<'_> {
                 )));
             }
             if exports.contains_key(path) {
-                return Err(io::Error::other(format!(
-                    "{path}: duplicate compute export"
-                )));
+                let identity = path.definition_identity();
+                return Err(io::Error::other(
+                    hirsel_sdk::duplicate_stub_name(identity.as_bytes(), identity.as_bytes())
+                        .to_string(),
+                ));
             }
             let export = signature::export(
                 program,
@@ -590,16 +592,17 @@ impl Selection<'_> {
         }
         let mut exports: Vec<_> = exports.into_values().collect();
         exports.sort_by_cached_key(|export| export.definition.definition_identity());
-        let paths: Vec<_> = exports
+        let identities: Vec<_> = exports
             .iter()
-            .map(|export| export.stub_path.clone())
+            .map(|export| export.definition.definition_identity())
             .collect();
-        if let Some((a, b)) = hirsel_sdk::path_collision(&paths) {
-            return Err(io::Error::other(format!(
-                "{} and {}: colliding compute stub paths",
-                exports[a].definition, exports[b].definition
-            )));
-        }
+        hirsel_sdk::check_export_keys(
+            exports
+                .iter()
+                .zip(&identities)
+                .map(|(export, identity)| (&export.key, identity.as_bytes())),
+        )
+        .map_err(|error| io::Error::other(error.to_string()))?;
         let (indirect, map_key) = proof.calls.finish()?;
         let bodies = proof.bodies.clone().into_iter().collect();
         // The host evaluates only these checked metadata functions. They never

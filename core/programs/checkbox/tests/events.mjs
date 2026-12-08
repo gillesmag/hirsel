@@ -91,9 +91,9 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
   else addEventListener('error', event => { event.preventDefault(); uncaught(event.error); });
   try {
     const api = bind(client);
-    const first = api.call.main.toggle(4).catch(error => ({tag: error.code}));
-    const second = api.call.main.toggle(5).catch(error => ({tag: error.code}));
-    const expired = api.call.main.toggle(6, {deadlineMs: 1}).catch(error => ({tag: error.code}));
+    const first = api.call.modules.main.entries.toggle(4).catch(error => ({tag: error.code}));
+    const second = api.call.modules.main.entries.toggle(5).catch(error => ({tag: error.code}));
+    const expired = api.call.modules.main.entries.toggle(6, {deadlineMs: 1}).catch(error => ({tag: error.code}));
     const overflow = client.call(want[kind.indexOf('transact')], new Uint8Array(65536), () => undefined);
     equal(await overflow.then(() => 'Accepted', error => error.code), 'CallQueueFull');
     equal(await expired, {tag: 'Refused', value: {tag: 'Deadline'}});
@@ -104,15 +104,15 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
     equal(early, [4, 5]);
     const row = sub => sub.get('chunks', 0).value?.value.value[0];
     let board;
-    const adapter = signals(client, {previews: {'main.toggle': (index, projection) => {
+    const adapter = signals(client, {previews: {'main/toggle': (index, projection) => {
       const data = new Uint8Array(64);
       data[0] = 8;
       equal(index, 3);
       projection.put(board, 'chunks', 0, {slot: 'chunks', key: 0, value: some(data)});
     }}});
-    const left = api.subscribeDecoded.main.board(undefined);
+    const left = api.subscribeDecoded.modules.main.entries.board(undefined);
     board = adapter.track(left, (sub, change) => history.push(['change', row(sub) ?? null, !!change.invalidated]));
-    const other = api.subscribeDecoded.main.board(undefined);
+    const other = api.subscribeDecoded.modules.main.entries.board(undefined);
     client.observe(unit => {
       if (unit.tag === 'Batch') {
         for (const {handle, occurrence: {version, order, payload}} of unit.events) {
@@ -134,7 +134,7 @@ export async function eventBatches({Client, MemoryStorage, Frame, bind, want, ki
     equal(board.value().value, undefined);
     history.length = 0;
 
-    const call = api.call.main.toggle(3);
+    const call = api.call.modules.main.entries.toggle(3);
     equal(history, [['change', 8, false]]);
     const held = await Promise.race([callSent, call.then(() => { throw new Error('reply before send'); })]);
     history.length = 0;

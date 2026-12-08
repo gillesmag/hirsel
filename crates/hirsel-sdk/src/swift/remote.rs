@@ -1,7 +1,9 @@
 //! Source-only Swift packages from Describe and the reflected Runner contract.
-use super::{Error, codec, identifier, upper_camel};
+use super::{Error, codec, upper_camel};
 use crate::binding::BindingIr;
 use crate::contract::{CLIENT_CONTRACT_DIGEST, ClientSchema, ROW_KEY_TABLE_ID, SUBPROTOCOL};
+use crate::{ExportKey, check_export_keys};
+use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -140,17 +142,34 @@ pub(super) fn render_place(manifest: &Value, identity: &str) -> Result<String, E
     let mut swift = String::from("import Foundation\nimport HirselCore\n\n");
     let mut tree = Module::default();
     let entries = codec::array(&manifest["entries"])?;
-    for (i, entry) in entries.iter().enumerate() {
+    // Shared by remote and embedded Swift; the latter reads the EMB-5 projection.
+    let keys = entries
+        .iter()
+        .map(|entry| -> Result<_, Error> {
+            let identity = Vec::<u8>::deserialize(&entry["identity"])?;
+            let key = ExportKey::deserialize(entry)?;
+            if key != ExportKey::from_identity(&identity)? {
+                return Err(format!(
+                    "Malformed: manifest key {key} does not match its entry identity"
+                )
+                .into());
+            }
+            Ok((key, identity))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    check_export_keys(
+        keys.iter()
+            .map(|(key, identity)| (key, identity.as_slice())),
+    )?;
+    for (i, (entry, (key, _))) in entries.iter().zip(&keys).enumerate() {
         let prefix = format!("Entry{i}");
-        let name = codec::text(&entry["name"])?;
-        let modules = codec::array(&entry["module"])?;
         let mut module = &mut tree;
-        for part in modules {
-            module = module.children.entry(codec::text(part)?).or_default();
+        for part in &key.module {
+            module = module.children.entry(part).or_default();
         }
         module
             .entries
-            .push((name, descriptor(&mut swift, entry, &prefix, i)?));
+            .push((&key.name, descriptor(&mut swift, entry, &prefix, i)?));
     }
     writeln!(
         swift,
@@ -239,6 +258,17 @@ fn descriptor(swift: &mut String, entry: &Value, prefix: &str, i: usize) -> Resu
     })
 }
 
+fn export_identifier(source: &str) -> String {
+    let verbatim = !matches!(
+        source,
+        "" | "_" | "Self" | "self" | "super" | "Type" | "Protocol"
+    ) && !source.as_bytes()[0].is_ascii_digit()
+        && source
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_');
+    format!("`{}`", crate::stubs::export_ident(source, verbatim))
+}
+
 #[derive(Default)]
 struct Module<'a> {
     children: BTreeMap<&'a str, Module<'a>>,
@@ -249,16 +279,19 @@ impl Module<'_> {
     fn emit(&self, swift: &mut String, name: &str, indent: &str) -> std::fmt::Result {
         writeln!(swift, "{indent}public enum {name} {{")?;
         let inner = format!("{indent}    ");
+        writeln!(swift, "{inner}public enum Modules {{")?;
+        let member = format!("{inner}    ");
         for (part, child) in &self.children {
-            child.emit(swift, &identifier(part), &inner)?;
+            child.emit(swift, &export_identifier(part), &member)?;
         }
+        writeln!(swift, "{inner}}}\n{inner}public enum Entries {{")?;
         for (name, expression) in &self.entries {
             writeln!(
                 swift,
-                "{inner}public static let {} = {expression}",
-                identifier(name)
+                "{member}public static let {} = {expression}",
+                export_identifier(name)
             )?;
         }
-        writeln!(swift, "{indent}}}")
+        writeln!(swift, "{inner}}}\n{indent}}}")
     }
 }

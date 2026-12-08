@@ -230,13 +230,15 @@ pub(super) fn export(
     };
     Ok(ComputeExport {
         definition: path.clone(),
-        stub_path: path
-            .0
-            .modules
-            .iter()
-            .chain([&path.0.name])
-            .cloned()
-            .collect(),
+        key: hirsel_sdk::ExportKey::from_components(
+            path.0
+                .modules
+                .iter()
+                .chain([&path.0.name])
+                .cloned()
+                .collect(),
+        )
+        .map_err(|error| io::Error::other(error.to_string()))?,
         role,
         modes: params.iter().map(|p| p.mode).collect(),
         parameter_names: params

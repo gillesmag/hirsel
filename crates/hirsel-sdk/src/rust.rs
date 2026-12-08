@@ -148,7 +148,7 @@ fn render_place(ir: &BindingIr<'_>) -> Result<String, Error> {
     );
     let mut validations = String::new();
     let mut tree = Module::default();
-    for (i, entry) in entries.iter().enumerate() {
+    for (i, (entry, binding_entry)) in entries.iter().zip(&ir.entries).enumerate() {
         let prefix = format!("Entry{i}");
         let mut codec = |schema: &Value, part: &str| -> Result<String, Error> {
             let name = format!("{prefix}{part}");
@@ -257,10 +257,10 @@ fn render_place(ir: &BindingIr<'_>) -> Result<String, Error> {
             text(&entry["result_fp"])?.parse::<u64>()?,
         )?;
         let mut module = &mut tree;
-        for part in array(&entry["module"])? {
-            module = module.children.entry(text(part)?).or_default();
+        for part in &binding_entry.key.module {
+            module = module.children.entry(part).or_default();
         }
-        module.entries.push((text(&entry["name"])?, ty, binding));
+        module.entries.push((&binding_entry.key.name, ty, binding));
     }
     writeln!(
         rust,
@@ -281,17 +281,20 @@ impl Module<'_> {
     fn emit(&self, rust: &mut String, name: &str, indent: &str) -> std::fmt::Result {
         writeln!(rust, "{indent}pub mod {name} {{")?;
         let inner = format!("{indent}    ");
+        writeln!(rust, "{inner}pub mod modules {{")?;
+        let member = format!("{inner}    ");
         for (part, child) in &self.children {
-            child.emit(rust, &identifier(part), &inner)?;
+            child.emit(rust, &export_identifier(part), &member)?;
         }
+        writeln!(rust, "{inner}}}\n{inner}pub mod entries {{")?;
         for (name, ty, binding) in &self.entries {
             writeln!(
                 rust,
-                "{inner}pub const {}: {ty} = {binding};",
-                identifier(name)
+                "{member}pub const {}: {ty} = {binding};",
+                export_identifier(name)
             )?;
         }
-        writeln!(rust, "{indent}}}")
+        writeln!(rust, "{inner}}}\n{indent}}}")
     }
 }
 
@@ -556,6 +559,15 @@ fn type_name(value: &str) -> String {
         name.insert(0, 'T');
     }
     name
+}
+
+fn export_identifier(source: &str) -> String {
+    let verbatim = !matches!(source, "" | "_" | "self" | "Self" | "super" | "crate")
+        && !source.as_bytes()[0].is_ascii_digit()
+        && source
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_');
+    identifier(&crate::stubs::export_ident(source, verbatim))
 }
 
 fn identifier(value: &str) -> String {

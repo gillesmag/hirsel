@@ -28,7 +28,7 @@ type Preview = {
 /** A tracked handle with the same entry and arguments as `handle`, or `handle` tracked. */
 export type Live = <V, Slots extends object, Keys extends Record<keyof Slots, unknown>>(
   handle: Subscription<V, Slots, Keys>) => Subscription<V, Slots, Keys>;
-// Registered per transact entry, keyed by its stub path. Synchronous; it reads only through `projection`.
+// Registered per transact entry by canonical export key. Synchronous; reads only through `projection`.
 export type PreviewFn = (args: any, projection: Projection, live: Live) => void;
 export interface SignalOptions {
   readonly previews?: Readonly<Record<string, PreviewFn>>;
@@ -37,7 +37,7 @@ export interface SignalOptions {
 // The client surface the adapter reads: the session Caller's intents and their decoded arguments.
 export interface PreviewSession extends Publications {
   pending(access: 'arguments'): PendingIntent[];
-  decodeIntent(intent: PendingIntent): {path: string; args: unknown} | undefined;
+  decodeIntent(intent: PendingIntent): {key: string; args: unknown} | undefined;
   observeIntents(listener: () => void): () => void;
 }
 
@@ -191,7 +191,7 @@ export function signals(session: PreviewSession, {previews: registry = {}, onErr
       let decoded;
       try { decoded = session.decodeIntent(intent); }
       catch (error) { dropped.add(id); onError?.(error); continue; }
-      const preview = decoded && Object.hasOwn(registry, decoded.path) ? registry[decoded.path] : undefined;
+      const preview = decoded && Object.hasOwn(registry, decoded.key) ? registry[decoded.key] : undefined;
       if (!preview) { dropped.add(id); continue; }
       const {args} = decoded!;
       previews.set(id, {project: projection => preview(args, projection, live), order: intent.order, touches: new Set(), last: new Map()});

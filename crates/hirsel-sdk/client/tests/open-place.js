@@ -115,7 +115,7 @@ const authenticated = await openPlace('/hirsel', {
 });
 try {
   await authenticated.whenReady();
-  const pending = authenticated.call.packed_consumer.packed_recovered(undefined);
+  const pending = authenticated.call.modules.packed_consumer.entries.packed_recovered(undefined);
   void pending.catch(() => {});
   await pending.stored;
   await previous.sent;
@@ -130,7 +130,7 @@ const anonymous = await openPlace('/hirsel', {
 try {
   await anonymous.whenReady();
   assert.deepEqual(anonymous.pending(), []);
-  const fresh = anonymous.call.packed_consumer.packed_recovered(undefined);
+  const fresh = anonymous.call.modules.packed_consumer.entries.packed_recovered(undefined);
   void fresh.catch(() => {});
   await fresh.stored;
   await next.sent;

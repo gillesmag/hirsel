@@ -32,7 +32,7 @@ fn schema(mut declaration: store.Declare) -> Result[Tables, store.Error] {
 }
 ```
 
-Read `main.hirsel` in the generated project. `write_note` checks the caller through `put_note`, writes the row and emits an edit event in the same transaction. The `notes` query exposes the table through a named slot. The browser subscribes with `api.subscribeDecoded.main.notes(undefined)`. Runner sends initial rows and then diffs when committed writes change the view. The edit feed is a separate subscription for events. See [Store](../core/programs/store/README.md) and [Runner](../core/programs/runner/README.md).
+Read `main.hirsel` in the generated project. `write_note` checks the caller through `put_note`, writes the row and emits an edit event in the same transaction. The `notes` query exposes the table through a named slot. The browser subscribes with `api.subscribeDecoded.modules.main.entries.notes(undefined)`. Runner sends initial rows and then diffs when committed writes change the view. The edit feed is a separate subscription for events. See [Store](../core/programs/store/README.md) and [Runner](../core/programs/runner/README.md).
 
 ## Change a table or query
 

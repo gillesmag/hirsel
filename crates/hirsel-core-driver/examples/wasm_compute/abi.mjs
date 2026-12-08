@@ -493,13 +493,13 @@ if (process.argv[4]) {
         assert.deepEqual([instances,sync],[count+1,1]);
         await until(count+2);
         assert.deepEqual([first.held,other.held],[32n,16n]);
-        assert.deepEqual(first.step.compute.m2_push(5n,limits),{tag:'Returned',value:1n});
-        assert.deepEqual(other.step.compute.m2_push(9n,limits),{tag:'Returned',value:1n});
-        assert.deepEqual(first.view.compute.m4_snapshot(limits),{tag:'Returned',value:[5n]});
+        assert.deepEqual(first.step.modules.compute.entries.m2_push(5n,limits),{tag:'Returned',value:1n});
+        assert.deepEqual(other.step.modules.compute.entries.m2_push(9n,limits),{tag:'Returned',value:1n});
+        assert.deepEqual(first.view.modules.compute.entries.m4_snapshot(limits),{tag:'Returned',value:[5n]});
         empty();
-        assert.deepEqual(first.view.compute.m5_sum([1n],{...limits,bytes:31n}),
+        assert.deepEqual(first.view.modules.compute.entries.m5_sum([1n],{...limits,bytes:31n}),
             {tag:'Refused',error:{kind:'Held',required:32n}});
-        assert.deepEqual(first.view.compute.m5_sum([1n],limits),{tag:'Returned',value:6n});
+        assert.deepEqual(first.view.modules.compute.entries.m5_sum([1n],limits),{tag:'Returned',value:6n});
         // An open that makes no machine leaves its instance to the next open.
         count = instances;
         assert.equal(open.m1_restore([],limits).value.tag,'Error');
@@ -512,23 +512,23 @@ if (process.argv[4]) {
         assert.throws(() => open.m0_open(1n,limits),e => e instanceof EngineFault);
         inject = undefined;
         await until(count+2);
-        assert.deepEqual(restored.value.view.compute.m4_snapshot(limits),{tag:'Returned',value:[1n,2n]});
+        assert.deepEqual(restored.value.view.modules.compute.entries.m4_snapshot(limits),{tag:'Returned',value:[1n,2n]});
         // A failed step retires its machine and no other.
-        const torn = first.step.compute.m3_take(0n,limits);
+        const torn = first.step.modules.compute.entries.m3_take(0n,limits);
         assert.equal(torn.tag,'Failed');
         assert.equal(torn.causes[0].kind,'Division');
         assert.deepEqual([first.retired,first.held],[true,0n]);
-        assert.throws(() => first.view.compute.m4_snapshot(limits),/not held/);
-        assert.deepEqual(other.view.compute.m4_snapshot(limits),{tag:'Returned',value:[9n]});
+        assert.throws(() => first.view.modules.compute.entries.m4_snapshot(limits),/not held/);
+        assert.deepEqual(other.view.modules.compute.entries.m4_snapshot(limits),{tag:'Returned',value:[9n]});
         // A closed machine's instance opens the next one, with nothing of the old state.
         other.close();
         assert.equal(other.retired,false);
-        assert.throws(() => other.step.compute.m2_push(1n,limits),/not held/);
+        assert.throws(() => other.step.modules.compute.entries.m2_push(1n,limits),/not held/);
         count = instances;
         const next = open.m0_open(1n,limits).value;
         assert.deepEqual([instances,sync],[count,1]);
         assert.equal(next.held,8n);
-        assert.deepEqual(next.view.compute.m4_snapshot(limits),{tag:'Returned',value:[]});
+        assert.deepEqual(next.view.modules.compute.entries.m4_snapshot(limits),{tag:'Returned',value:[]});
         console.log('SDK recovery, machines and 64 KiB byte echo passed, one payload crossing each way');
     } finally {
         WebAssembly.Instance = original;

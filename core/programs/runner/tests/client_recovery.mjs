@@ -474,8 +474,8 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk, only)
         if (ready) await client.whenReady();
         const {call} = bind(client);
         return {
-          client, storage, tap: opened.tap, bump: (value, options) => call.runner.recovery_bump({value}, options),
-          double: value => call.runner.recovery_double({value}), echo: value => call.runner.recovery_echo({value}),
+          client, storage, tap: opened.tap, bump: (value, options) => call.modules.runner.entries.recovery_bump({value}, options),
+          double: value => call.modules.runner.entries.recovery_double({value}), echo: value => call.modules.runner.entries.recovery_echo({value}),
         };
       },
       cli: async (value, stream) => {

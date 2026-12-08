@@ -110,6 +110,10 @@ published SDK manifest from `http://HOST:PORT/PATH/manifest.json`, which a
 serving Place's Front answers at `/hirsel/manifest.json` with the manifest of
 its activated release. The command
 checks the launch identity and entry fingerprints when opening the session.
+Use `hirsel call [SERVER] --url URL --list` to list entries without opening a
+session. Select an entry by its listed `MODULE/NAME` key, for example `a/b` or
+`a.b/c`. The key escapes literal `%`, `.` and `/` in each component as `%25`,
+`%2E` and `%2F`.
 
 `--credential-env VAR` passes the hex-encoded credential in VAR to the
 Place's existing credential binding. A query prints its complete image and

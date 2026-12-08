@@ -461,8 +461,8 @@ const waitFor = async (pred, label, timeoutMs = 300000) => {
 
 try {
   await place.whenReady();
-  const greeting = place.subscribeDecoded.main.greeting(undefined);
-  const room = place.room.main.lobby(undefined, {});
+  const greeting = place.subscribeDecoded.modules.main.entries.greeting(undefined);
+  const room = place.room.modules.main.entries.lobby(undefined, {});
   await waitFor(() => greeting.value().tag === 'Ready', 'initial greeting');
   assert.equal(greeting.value().value, 'hello-v1');
   await waitFor(() => room.self !== undefined && room.peers().size === 1, 'initial room seat');

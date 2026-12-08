@@ -1,9 +1,9 @@
-use super::stubs::stub_path;
 use super::*;
 use hirsel_core_syntax::{ParseMode, format_generated};
 
 mod describe_wire;
 mod http_contract;
+mod native_exports;
 
 use describe_wire::{blob, entry, exported, query_result, room_result, scalar, slot};
 
@@ -82,87 +82,98 @@ fn sdk_schema_opcodes_and_shapes() {
             .contains("export type EmptyDef0 = never;")
     );
 }
+fn namespace_entries() -> Vec<Exported> {
+    vec![
+        entry("a/b", "c"),
+        entry("a", "b"),
+        entry("a%2Eb", "c"),
+        entry("entries/modules", "constructor"),
+        entry("__proto__", "a%2Fb%25%252E"),
+    ]
+}
+
 #[test]
-fn sdk_stub_paths_namespace_by_module() {
-    // Oracle: docs/spec/sdk.md section 4. Stubs are api.call.<module>.<name>,
-    // nested for a nested module; a clash or a function/namespace overlap is
-    // DuplicateStubName before any output is written.
+fn sdk_export_keys_separate_entries_from_child_modules() {
     let mut d = Describe {
         digest: vec![1],
         target: "t".into(),
         n_place: 16,
         revision: vec![],
-        exported: vec![entry("a", "get"), entry("b", "get"), entry("x/y", "get")],
+        exported: namespace_entries(),
         tables: vec![],
         bindings: vec![],
         hooks: vec![],
         host_entries: vec![],
         sizing: None,
     };
-    let files = generate(&d).unwrap();
-    let output = tempfile::tempdir().unwrap();
-    let place = output.path().join("place");
-    write(&d, &place).unwrap();
     let node = tool("HIRSEL_SDK_NODE").unwrap_or_else(|| "node".into());
-    assert!(
-        std::process::Command::new(node)
-            .current_dir(&place)
-            .args([
-                "--input-type=module",
-                "-e",
-                r#"
+    for format in [TsOutput::Packaged, TsOutput::BrowserOnly] {
+        let output = tempfile::tempdir().unwrap();
+        let place = output.path().join("place");
+        let frame = include_bytes!("../../../core/programs/runner/frame-schema.bin");
+        write_with_frame_as(&d, frame, &place, format).unwrap();
+        assert!(std::process::Command::new(&node).current_dir(&place).args([
+            "--experimental-default-type=module", "--input-type=module", "-e",
+            r#"
 import assert from 'node:assert/strict';
-import {bind} from './entries.js';
-const {call} = bind({call: (want, args, decode) =>
-  [new TextDecoder().decode(want.identity), decode(args)]});
-assert.deepEqual(call.a.get(123n), ['\x03app@1/a/get(take u64)->u64', 123n]);
-assert.deepEqual(call.b.get(321n), ['\x03app@1/b/get(take u64)->u64', 321n]);
-assert.deepEqual(call.x.y.get(42n), ['\x03app@1/x/y/get(take u64)->u64', 42n]);
+import {bind, stub, want} from './entries.js';
+const {call, subscribe, subscribeDecoded, room} = bind({call: (id, frame, decode) => {
+  assert.equal(id.args_fp, 0xffffffffffffffffn);
+  assert.equal(id.result_fp, 7n);
+  assert.equal(id.recovery.tag, 'None');
+  return [want.indexOf(id), decode(frame)];
+}});
+const a = call.modules.a;
+assert.deepEqual(a.modules.b.entries.c(123n), [0, 123n]);
+assert.deepEqual(a.entries.b(321n), [1, 321n]);
+assert.deepEqual(call.modules['a.b'].entries.c(42n), [2, 42n]);
+assert.deepEqual(call.modules.entries.modules.modules.entries.constructor(9n), [3, 9n]);
+assert.deepEqual(call.modules.__proto__.entries['a/b%%2E'](7n), [4, 7n]);
+assert.deepEqual(stub.map(row => row.key), ['a.b/c', 'a/b', 'a%2Eb/c', 'entries.modules/constructor', '__proto__/a%2Fb%25%252E']);
+for (const node of [call, a, a.modules.b, subscribe, subscribeDecoded, room]) {
+  for (const dictionary of [node, node.modules, node.entries]) assert.equal(Object.getPrototypeOf(dictionary), null);
+}
 "#,
-            ])
-            .status()
-            .unwrap()
-            .success()
-    );
-    assert!(files["entries.d.ts"].contains(
-        "export function bind(client: Transport): {call: { \"a\": { \"get\": (args: codec.Args0, options?: CallOptions) => PendingCall<Outcome<codec.Result0>> }; \"b\": { \"get\": (args: codec.Args1, options?: CallOptions) => PendingCall<Outcome<codec.Result1>> }; \"x\": { \"y\": { \"get\": (args: codec.Args2, options?: CallOptions) => PendingCall<Outcome<codec.Result2>> } } }; subscribe: {  }; subscribeDecoded: {  }; room: {  } };\n"
-    ));
-    assert_eq!(
-        stub_path(&entry("x", "%74oggle").identity).unwrap(),
-        ["x", "toggle"]
-    );
-    assert_eq!(
-        stub_path(b"\x03runner@1/runner_launch/echo(take u64)->u64").unwrap(),
-        ["runner_launch", "echo"]
-    );
-    let generic_cases: &[(&[u8], [&str; 2])] = &[
+        ]).status().unwrap().success());
+    }
+    for (identity, expected) in [
+        ("app@1/x/%74oggle(take u64)->u64", "x/toggle"),
         (
-            b"\x03app@1/main/pick[u64]{plain[u64]}($0,$0)->$0",
-            ["main", "pick"],
+            "runner@1/runner_launch/echo(take u64)->u64",
+            "runner_launch/echo",
         ),
+        ("app@1/main/pick[u64]{plain[u64]}($0,$0)->$0", "main/pick"),
         (
-            b"\x03app@1/main/swap[u64,core@1/core/Text]{send[u64]}(take($0,$1))->($1,$0)",
-            ["main", "swap"],
+            "app@1/main/swap[u64,core@1/core/Text]{send[u64]}(take($0,$1))->($1,$0)",
+            "main/swap",
         ),
-        (b"\x03app@1/main/a%5Bb(u64)->u64", ["main", "a[b"]),
-    ];
-    for &(identity, expected) in generic_cases {
-        assert_eq!(stub_path(identity).unwrap(), expected);
+        ("app@1/main/a%5Bb(u64)->u64", "main/a[b"),
+        ("app@1/a%2Eb/a%2Fb%252E(u64)->u64", "a%2Eb/a%2Fb%252E"),
+    ] {
+        let key = ExportKey::from_identity(format!("\x03{identity}").as_bytes()).unwrap();
+        assert_eq!(key.to_string(), expected);
+        assert_eq!(expected.parse::<ExportKey>().unwrap(), key);
+    }
+    for malformed in [
+        "a.b", "/b", "a./b", "a/", "a/b/c", "a/b.c", "a/%2e", "a/%+1",
+    ] {
+        assert!(
+            malformed.parse::<ExportKey>().is_err(),
+            "accepted {malformed}"
+        );
     }
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("absent");
-    d.exported.push(entry("x", "y"));
-    assert_eq!(
-        write(&d, &out).unwrap_err().to_string(),
-        "DuplicateStubName(x.y::get, x::y)"
-    );
-    assert!(!out.exists());
-    d.exported.truncate(2);
-    d.exported[0].identity = generic_cases[0].0.to_vec();
-    d.exported[1].identity = b"\x03app@1/main/pick[u32]{plain[u32]}($0,$0)->$0".to_vec();
-    assert_eq!(
-        write(&d, &out).unwrap_err().to_string(),
-        "DuplicateStubName(main::pick, main::pick)"
+    // A different role and a different full identity still occupy the same logical pair.
+    let mut duplicate = exported("a", "%62", EntryKind::Granted, &scalar(6), &scalar(6), None);
+    duplicate.identity = b"\x03app@1/a/%62[u32]{plain[u32]}($0)->$0".to_vec();
+    d.exported.push(duplicate);
+    let error = write(&d, &out).unwrap_err().to_string();
+    assert!(error.starts_with("DuplicateStubName("), "{error}");
+    assert!(error.contains("app@1/a/b(take u64)->u64"), "{error}");
+    assert!(
+        error.contains("app@1/a/%62[u32]{plain[u32]}($0)->$0"),
+        "{error}"
     );
     assert!(!out.exists());
     let existing = dir.path().join("existing");
@@ -213,11 +224,14 @@ fn sdk_generation_preserves_identity_fingerprints_and_entry_kinds() {
     assert!(!files["place.js"].contains("from './http.js'"));
     assert!(files["entries.js"].contains("n_place:18446744073709551615n"));
     assert!(files["entries.js"].contains("args_fp:18446744073709551615n"));
-    assert!(files["entries.js"].contains("ns(call,[\"m\"])[\"toggle\"]"));
-    assert!(files["entries.js"].contains("ns(subscribe,[\"m\"])[\"rows\"]"));
-    assert!(files["entries.js"].contains("ns(subscribeDecoded,[\"m\"])[\"rows\"]"));
-    assert!(files["entries.js"].contains("ns(subscribe,[\"m\"])[\"total\"]"));
-    assert!(files["entries.js"].contains("ns(subscribeDecoded,[\"m\"])[\"total\"]"));
+    assert!(files["entries.js"].contains("entryDict(call,[\"m\"])[\"toggle\"]"));
+    for name in ["rows", "total"] {
+        for role in ["subscribe", "subscribeDecoded"] {
+            assert!(
+                files["entries.js"].contains(&format!("entryDict({role},[\"m\"])[\"{name}\"]"))
+            );
+        }
+    }
     assert!(files["codec.d.ts"].contains("export type Args0 = bigint"));
     assert!(files["codec.d.ts"].contains("export type Key1_0 = bigint"));
     assert!(files["codec.d.ts"].contains("export type RowValue1_0 = string"));
@@ -527,6 +541,7 @@ fn sdk_event_entry_contract() {
                 "revision":vec![1;32], "byte_limit":"8192", "step_limit":"50"}]
         })
     );
+    extended.exported.extend(namespace_entries());
     let frame = include_bytes!("../../../core/programs/runner/frame-schema.bin");
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
@@ -639,20 +654,20 @@ fn sdk_event_entry_contract() {
     let compute = json!({
         "sha256": "fixture",
         "descriptor": {"state": "local/app@1/main/Doc", "entries": [{
-            "id": 0, "path": ["main", "echo"], "role": "call", "parameters": [&word],
+            "id": 0, "definition": "local/app@1/main/echo", "path": ["main", "echo"], "role": "call", "parameters": [&word],
             "parameterNames": ["value"], "result": &word
         }, {
-            "id": 1, "path": ["main", "restore"], "role": "open", "parameters": [&word],
+            "id": 1, "definition": "local/app@1/main/restore", "path": ["main", "restore"], "role": "open", "parameters": [&word],
             "parameterNames": ["image"],
             "result": {"root": [17, [0], [6]], "definitions": [], "key": false}
         }, {
-            "id": 2, "path": ["main", "fresh"], "role": "open", "parameters": [],
+            "id": 2, "definition": "local/app@1/main/fresh", "path": ["main", "fresh"], "role": "open", "parameters": [],
             "parameterNames": [], "result": {"root": [0], "definitions": [], "key": false}
         }, {
-            "id": 3, "path": ["main", "apply"], "role": "step", "parameters": [&word],
+            "id": 3, "definition": "local/app@1/main/apply", "path": ["main", "apply"], "role": "step", "parameters": [&word],
             "parameterNames": ["edit"], "result": &word
         }, {
-            "id": 4, "path": ["main", "window"], "role": "view", "parameters": [],
+            "id": 4, "definition": "local/app@1/main/window", "path": ["main", "window"], "role": "view", "parameters": [],
             "parameterNames": [], "result": &word
         }]}
     });
@@ -720,7 +735,8 @@ fn sdk_compute_loader_fits_release_ceiling() {
     let section = json!({
         "sha256": &digest,
         "descriptor": {"state": null, "entries": [{
-            "id": 0, "path": ["scalar", "identity"], "role": "call", "parameters": [&word],
+            "id": 0, "definition": "local/app@1/scalar/identity", "path": ["scalar", "identity"],
+            "role": "call", "parameters": [&word],
             "parameterNames": ["value"], "result": &word
         }]}
     });
@@ -848,29 +864,31 @@ fn sdk_hirsel_generates_typed_bindings_without_server_bodies() {
             );
         }
     }
-    // Disambiguated entry names (`main_board` vs `extra_board`), typed APIs, pending & acknowledge.
-    assert!(source.has("pub fn subscribe_main_board("));
-    assert!(source.has("pub fn write_note("));
-    assert!(source.has("pub fn start_write_note("));
-    assert!(source.has("pub fn settle_write_note("));
-    assert!(source.has("pub fn secret_ping("));
-    assert!(source.has("pub fn subscribe_updates("));
-    assert!(source.has("pub fn decode_updates_event("));
+    // Disambiguated entry names (`entry_main__board__z` vs `entry_extra__board__z`), typed APIs, pending & acknowledge.
+    assert!(source.has("pub fn subscribe_entry_main__board__z("));
+    assert!(source.has("pub fn entry_main__write_note__z("));
+    assert!(source.has("pub fn start_entry_main__write_note__z("));
+    assert!(source.has("pub fn settle_entry_main__write_note__z("));
+    assert!(source.has("pub fn entry_main__secret_ping__z("));
+    assert!(source.has("pub fn subscribe_entry_main__updates__z("));
+    assert!(source.has("pub fn decode_entry_main__updates__z_event("));
     assert!(source.has("pub fn pending(api: Api)"));
     assert!(source.has("pub fn acknowledge(mut api: Api,"));
-    assert!(source.has("pub fn main_board_decode_raw("));
-    assert!(source.has("pub fn main_board_apply_raw_delta("));
-    assert!(source.has("pub fn lounge_room_entry("));
+    assert!(source.has("pub fn entry_main__board__z_decode_raw("));
+    assert!(source.has("pub fn entry_main__board__z_apply_raw_delta("));
+    assert!(source.has("pub fn entry_main__lounge__z_room_entry("));
     // Desc composite key uses KeyedSlot + Arc[Row[K, V]]
-    assert!(source.has("pub type MainBoardSlot0Key = (u32, std.codec.Desc[String])"));
-    assert!(source.has("pub fn ranked_rows(i: MainBoardImage) -> View[List[Arc[runner.client.Row[MainBoardSlot0Key,"));
-    assert!(source.has("pub fn ranked_map(i: MainBoardImage) -> View[Map[MainBoardSlot0Key, Arc[runner.client.Row[MainBoardSlot0Key,"));
-    assert!(source.has("pub fn get_ranked(i: MainBoardImage, key: MainBoardSlot0Key)"));
+    assert!(source.has("pub type Entry_main__board__zSlot0Key = (u32, std.codec.Desc[String])"));
+    assert!(source.has("pub fn slot_main__board__ranked__z_rows(i: Entry_main__board__zImage) -> View[List[Arc[runner.client.Row[Entry_main__board__zSlot0Key,"));
+    assert!(source.has("pub fn slot_main__board__ranked__z_map(i: Entry_main__board__zImage) -> View[Map[Entry_main__board__zSlot0Key, Arc[runner.client.Row[Entry_main__board__zSlot0Key,"));
+    assert!(source.has("pub fn get_slot_main__board__ranked__z(i: Entry_main__board__zImage, key: Entry_main__board__zSlot0Key)"));
     // Non-key composite ordered suffix `(String, f64)` uses SuffixSlot indexed by canonical Bytes!
-    assert!(source.has("pub type MainBoardSlot1Key = (String, f64)"));
-    assert!(source.has("runner.client.SuffixSlot[MainBoardSlot1Key, MainBoardSlot1Row]"));
-    assert!(source.has("pub fn scores_map(i: MainBoardImage) -> View[Map[Bytes, Arc[runner.client.Row[MainBoardSlot1Key,"));
-    assert!(source.has("pub fn get_scores(i: MainBoardImage, key: MainBoardSlot1Key) -> Option[View[MainBoardSlot1Row]] in i {"));
+    assert!(source.has("pub type Entry_main__board__zSlot1Key = (String, f64)"));
+    assert!(source.has(
+        "runner.client.SuffixSlot[Entry_main__board__zSlot1Key, Entry_main__board__zSlot1Row]"
+    ));
+    assert!(source.has("pub fn slot_main__board__scores__z_map(i: Entry_main__board__zImage) -> View[Map[Bytes, Arc[runner.client.Row[Entry_main__board__zSlot1Key,"));
+    assert!(source.has("pub fn get_slot_main__board__scores__z(i: Entry_main__board__zImage, key: Entry_main__board__zSlot1Key) -> Option[View[Entry_main__board__zSlot1Row]] in i {"));
     assert!(source.has("encode_key_e2_s1(key)"));
     assert!(source.has("runner.client.decode_cell_slot(rows, 2u16)?"));
 
@@ -884,47 +902,55 @@ fn sdk_hirsel_generates_typed_bindings_without_server_bodies() {
     assert!(live.has("pub fn pending(live: Live) -> View[List[runner.live.PendingIntent]]"));
     assert!(live.has("pub fn acknowledge(mut live: Live, intent: runner.live.IntentId)"));
     assert!(live.has("pub fn close(take live: Live) -> runner.live.CloseReport waits"));
-    assert!(live.has("pub fn subscribe_main_board(mut live: Live,"));
-    assert!(live.has("pub fn subscribe_updates(mut live: Live,"));
-    assert!(live.has("pub fn subscribe_lounge(mut live: Live,"));
-    assert!(live.has("pub fn rows_ranked(live: Live, handle: MainBoardHandle)"));
-    assert!(live.has("pub fn map_ranked(live: Live, handle: MainBoardHandle)"));
+    assert!(live.has("pub fn subscribe_entry_main__board__z(mut live: Live,"));
+    assert!(live.has("pub fn subscribe_entry_main__updates__z(mut live: Live,"));
+    assert!(live.has("pub fn subscribe_entry_main__lounge__z(mut live: Live,"));
     assert!(live.has(
-        "pub fn get_ranked(live: Live, handle: MainBoardHandle, key: place.MainBoardSlot0Key)"
+        "pub fn rows_slot_main__board__ranked__z(live: Live, handle: Entry_main__board__zHandle)"
     ));
-    assert!(live.has("pub fn rows_scores(live: Live, handle: MainBoardHandle)"));
+    assert!(live.has(
+        "pub fn map_slot_main__board__ranked__z(live: Live, handle: Entry_main__board__zHandle)"
+    ));
+    assert!(live.has(
+        "pub fn get_slot_main__board__ranked__z(live: Live, handle: Entry_main__board__zHandle, key: place.Entry_main__board__zSlot0Key)"
+    ));
+    assert!(live.has(
+        "pub fn rows_slot_main__board__scores__z(live: Live, handle: Entry_main__board__zHandle)"
+    ));
     assert!(
         live.has(
-            "pub fn map_scores(live: Live, handle: MainBoardHandle) -> Option[View[Map[Bytes,"
+            "pub fn map_slot_main__board__scores__z(live: Live, handle: Entry_main__board__zHandle) -> Option[View[Map[Bytes,"
         )
     );
     assert!(live.has(
-        "pub fn get_scores(live: Live, handle: MainBoardHandle, key: place.MainBoardSlot1Key)"
+        "pub fn get_slot_main__board__scores__z(live: Live, handle: Entry_main__board__zHandle, key: place.Entry_main__board__zSlot1Key)"
     ));
-    assert!(live.has("pub fn rows_counter(live: Live, handle: MainBoardHandle)"));
     assert!(live.has(
-        "pub fn get_counter(live: Live, handle: MainBoardHandle, key: place.MainBoardSlot2Key)"
+        "pub fn rows_slot_main__board__counter__z(live: Live, handle: Entry_main__board__zHandle)"
     ));
-    assert!(live.has("pub fn write_note(mut live: Live,"));
-    assert!(live.has("pub fn start_write_note(mut live: Live,"));
-    assert!(live.has("pub fn settle_write_note(mut live: Live,"));
-    assert!(live.has("pub fn decode_write_note_fate("));
-    assert!(live.has("pub fn secret_ping(mut live: Live,"));
-    assert!(live.has("pub fn extra_board(mut live: Live,"));
     assert!(live.has(
-        "runner.live.transact_entry_meta(place.write_note_entry(), (Recovered : runner.Recovery))"
+        "pub fn get_slot_main__board__counter__z(live: Live, handle: Entry_main__board__zHandle, key: place.Entry_main__board__zSlot2Key)"
     ));
-    assert!(live.has("runner.live.granted_entry_meta(place.secret_ping_entry())"));
+    assert!(live.has("pub fn entry_main__write_note__z(mut live: Live,"));
+    assert!(live.has("pub fn start_entry_main__write_note__z(mut live: Live,"));
+    assert!(live.has("pub fn settle_entry_main__write_note__z(mut live: Live,"));
+    assert!(live.has("pub fn decode_entry_main__write_note__z_fate("));
+    assert!(live.has("pub fn entry_main__secret_ping__z(mut live: Live,"));
+    assert!(live.has("pub fn entry_extra__board__z(mut live: Live,"));
     assert!(live.has(
-        "runner.live.query_entry_meta(place.main_board_entry(), place.main_board_row_checks())"
+        "runner.live.transact_entry_meta(place.entry_main__write_note__z_entry(), (Recovered : runner.Recovery))"
+    ));
+    assert!(live.has("runner.live.granted_entry_meta(place.entry_main__secret_ping__z_entry())"));
+    assert!(live.has(
+        "runner.live.query_entry_meta(place.entry_main__board__z_entry(), place.entry_main__board__z_row_checks())"
     ));
     assert!(
-        live.has("runner.live.event_entry_meta(place.updates_entry(), place.updates_row_checks())")
+        live.has("runner.live.event_entry_meta(place.entry_main__updates__z_entry(), place.entry_main__updates__z_row_checks())")
     );
-    assert!(live.has("runner.live.compute_entry_meta(place.extra_board_entry())"));
+    assert!(live.has("runner.live.compute_entry_meta(place.entry_extra__board__z_entry())"));
     assert!(
         live.has(
-            "runner.live.room_entry_meta(place.lounge_room_entry(), place.lounge_row_checks())"
+            "runner.live.room_entry_meta(place.entry_main__lounge__z_room_entry(), place.entry_main__lounge__z_row_checks())"
         )
     );
 

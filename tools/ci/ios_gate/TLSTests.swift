@@ -41,7 +41,7 @@ final class TLSTests: XCTestCase {
                        lookup: Bool = false, expected: UInt32, _ row: String) async {
         do {
             let session = try await open(runtime)
-            let result = try await call(session, Place.main.handshake,
+            let result = try await call(session, Place.Modules.main.Entries.handshake,
                 .init(item0: name, item1: port, item2: roots, item3: lookup), deadline: 10_000)
             XCTAssertEqual(result, expected, row)
             await session.close()

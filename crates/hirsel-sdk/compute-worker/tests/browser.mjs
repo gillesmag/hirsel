@@ -42,9 +42,9 @@ async function runWorker(id) {
         entropyBytes: 16,
         open(time, bytes) {
             check(time.wallMs > 1e12 && time.monotonicMs >= 0, 'open received wall and monotonic time');
-            const outcome = binding.open.session.start(bytes, limits);
+            const outcome = binding.open.modules.session.entries.start(bytes, limits);
             machine = value(outcome);
-            const seed = value(machine.view.session.seed(limits));
+            const seed = value(machine.view.modules.session.entries.seed(limits));
             check(seed.length === 16 && seed.every((byte, i) => byte === entropy.at(-1)[i]),
                 'typed open did not receive the exact Web Crypto seed');
             return outcome;
@@ -53,7 +53,7 @@ async function runWorker(id) {
             turns++;
             const {packets, monotonicMs, wallMs, deadlineMs, lateByMs} = wake;
             if (exhaust) {
-                const outcome = machine.step.session.exhaust(3n * 1024n * 1024n, limits);
+                const outcome = machine.step.modules.session.entries.exhaust(3n * 1024n * 1024n, limits);
                 check(outcome.tag === 'Stopped' && outcome.reason === 'HostMemory', 'expected physical memory stop');
                 resolveWake({stopped: outcome.reason});
                 return monotonicMs;
@@ -61,10 +61,10 @@ async function runWorker(id) {
             const monotonicUs = BigInt(Math.round(monotonicMs * 1000));
             const wall = BigInt(wallMs);
             const args = [monotonicUs, wall, lateByMs !== undefined, packets];
-            const held = machine.step.session.advance(...args, {...limits, bytes: 0n});
+            const held = machine.step.modules.session.entries.advance(...args, {...limits, bytes: 0n});
             check(held.tag === 'Refused' && held.error.kind === 'Held' && held.error.required >= 16n,
                 'a held-byte refusal must preserve the open guest');
-            const row = value(machine.step.session.advance(...args, limits));
+            const row = value(machine.step.modules.session.entries.advance(...args, limits));
             check(row.monotonic_us === monotonicUs && row.wall_ms === wall, 'the guest received the two clock domains');
             if (lateByMs !== undefined) {
                 check(lateByMs >= 0 && monotonicMs - deadlineMs === lateByMs, 'deadline lateness');
@@ -76,7 +76,7 @@ async function runWorker(id) {
         },
         shutdown(machine) {
             check(finish === undefined, 'guest shutdown must run once');
-            finish = value(machine.step.session.finish(limits));
+            finish = value(machine.step.modules.session.entries.finish(limits));
         },
     }));
 
@@ -156,9 +156,9 @@ async function runLarge() {
     const {load} = await import('/large/index.js');
     const binding = await load(await fetch('/large/compute.wasm'));
     const limits = {bytes: 4n * 1024n * 1024n, steps: 100000n};
-    const start = () => binding.open.session.start(crypto.getRandomValues(new Uint8Array(16)), limits);
+    const start = () => binding.open.modules.session.entries.start(crypto.getRandomValues(new Uint8Array(16)), limits);
     const machine = value(start());
-    check(value(machine.view.session.seed(limits)).length === 16, 'the first open of a large module');
+    check(value(machine.view.modules.session.entries.seed(limits)).length === 16, 'the first open of a large module');
     let refused;
     try { start(); } catch (error) { refused = error; }
     check(refused?.message.includes('not ready') && refused.cause instanceof RangeError,

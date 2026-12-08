@@ -17,7 +17,7 @@ export interface SignalOptions {
 export interface PreviewSession extends Publications {
     pending(access: 'arguments'): PendingIntent[];
     decodeIntent(intent: PendingIntent): {
-        path: string;
+        key: string;
         args: unknown;
     } | undefined;
     observeIntents(listener: () => void): () => void;

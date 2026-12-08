@@ -58,7 +58,7 @@ const {Frame} = frameModule.namespace;
 
 function watch(connection, receive) {
   const adapter = signals(connection.client);
-  const notes = adapter.track(connection.api.subscribeDecoded.main.notes(undefined), receive);
+  const notes = adapter.track(connection.api.subscribeDecoded.modules.main.entries.notes(undefined), receive);
   return () => {
     notes.unsubscribe();
     adapter.close();
@@ -150,7 +150,7 @@ try {
     try {
       await initial;
       const writeStart = performance.now();
-      assert.equal(ok(returned(await writer.api.call.main.write_note({id: 42, text: 'hello Place'}))), 42);
+      assert.equal(ok(returned(await writer.api.call.modules.main.entries.write_note({id: 42, text: 'hello Place'}))), 42);
       stage('row write', writeStart);
       const {note, at} = await update;
       assert.deepEqual(note, {owner: 'local', text: 'hello Place'});
@@ -186,7 +186,7 @@ if (linkOrigin) {
       if (row.tag === 'Ready' && row.value?.value.tag === 'Some') committed43();
     });
     try {
-      const uncertain = relayed.api.call.main.write_note({id: 43, text: heldText});
+      const uncertain = relayed.api.call.modules.main.entries.write_note({id: 43, text: heldText});
       let settledBeforeCut = false;
       uncertain.then(() => { settledBeforeCut = true; }, () => { settledBeforeCut = true; });
       await within(seen43, 'committed write visible on the normal port');
@@ -214,7 +214,7 @@ if (linkOrigin) {
       };
       socket.addEventListener('message', readReset);
 
-      const feed = relayedReader.api.subscribeDecoded.main.note_edits(undefined);
+      const feed = relayedReader.api.subscribeDecoded.modules.main.entries.note_edits(undefined);
       const initial = Promise.withResolvers();
       const gap = Promise.withResolvers();
       const repaired = Promise.withResolvers();
@@ -238,7 +238,7 @@ if (linkOrigin) {
         }
       });
       const write = async edit => {
-        assert.equal(ok(returned(await normal.api.call.main.write_note(edit))), edit.id);
+        assert.equal(ok(returned(await normal.api.call.modules.main.entries.write_note(edit))), edit.id);
       };
       try {
         await within(initial.promise, 'relayed event feed initial image');
@@ -297,7 +297,7 @@ if (linkOrigin) {
       }
 
       // For each direction, a call sent while held must settle and its row must become visible.
-      const notes = relayedReader.api.subscribeDecoded.main.notes(undefined);
+      const notes = relayedReader.api.subscribeDecoded.modules.main.entries.notes(undefined);
       const ready = Promise.withResolvers();
       let expected, update;
       const unwatchNotes = relayedReader.client.observe(() => {
@@ -327,7 +327,7 @@ if (linkOrigin) {
             hold(direction);
             sent.resolve();
           };
-          const call = relayedReader.api.call.main.write_note(edit);
+          const call = relayedReader.api.call.modules.main.entries.write_note(edit);
           assert.equal(await within(Promise.race([sent.promise, call]), `call sent while holding ${direction}`), undefined);
           await write({id: 46, text: `direct call during ${direction} hold`});
           open();
@@ -352,7 +352,7 @@ async function checkExplicitlyAdmittedSubject() {
   const admitted = await connect(origin, custom);
   try {
     const update = {id: 44, text: 'explicitly admitted edit'};
-    assert.equal(ok(returned(await admitted.api.call.main.write_note(update))), update.id);
+    assert.equal(ok(returned(await admitted.api.call.modules.main.entries.write_note(update))), update.id);
     const observed = Promise.withResolvers();
     const unwatch = watch(admitted, current => {
       const row = current.get('notes', update.id);

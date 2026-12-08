@@ -43,7 +43,7 @@ async function freshRows(generation) {
   const reader = await open();
   try {
     await within(reader.whenReady(), 'fresh reader');
-    return await image(reader, bind(reader).subscribeDecoded.main.snapshot(key), generation);
+    return await image(reader, bind(reader).subscribeDecoded.modules.main.entries.snapshot(key), generation);
   } finally {
     await reader.close();
   }
@@ -96,10 +96,10 @@ try {
     if (!reconnecting && state !== 'Ready') closed.resolve(state);
   });
   const api = bind(client);
-  const handle = api.subscribeDecoded.main.snapshot(key);
+  const handle = api.subscribeDecoded.modules.main.entries.snapshot(key);
   assert.deepEqual(await image(client, handle, 1), {tag: 'Ready', value: []});
 
-  const answer = api.call.main.bump(key);
+  const answer = api.call.modules.main.entries.bump(key);
   let settled = false;
   void answer.then(() => { settled = true; }, () => { settled = true; });
   const [terminal, ...other] = await within(withheld.promise, 'committed reply at the transport cut');

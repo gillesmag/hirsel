@@ -1,5 +1,5 @@
 use super::*;
-use remote_place::place::runner::{corpus_query, swift_events, swift_room};
+use remote_place::place::modules::runner::entries::{corpus_query, swift_events, swift_room};
 
 pub fn entry_validators_follow_the_entry_variant() -> Law {
     let place = remote_place::configuration();
@@ -111,5 +111,148 @@ pub fn entry_validators_follow_the_entry_variant() -> Law {
         "generated Room did not publish valid state and message",
     )?;
     println!("PASS entry_validators_follow_the_entry_variant");
+    Ok(())
+}
+
+pub(super) fn call_routes(file: &Path) -> Law {
+    let routes = Json::read(file);
+    let routes = routes.list();
+    let entries: Vec<EntryValidation> = routes
+        .iter()
+        .enumerate()
+        .map(|(slot, route)| {
+            let recovery = match route.get("recovery").text() {
+                None => None,
+                Some("Recovered") => Some(Recovery::Recovered),
+                Some("Unrecovered") => Some(Recovery::Unrecovered),
+                Some("Participating") => Some(Recovery::Participating),
+                Some(other) => panic!("unknown recovery mode {other}"),
+            };
+            let want = Want {
+                identity: vec![slot as u8],
+                args_fp: 1,
+                result_fp: 2,
+                recovery,
+            };
+            let granted = route.get("kind").text() == Some("granted");
+            entry(
+                want,
+                if granted {
+                    EntryRole::Granted
+                } else {
+                    EntryRole::Call
+                },
+            )
+        })
+        .collect();
+    let mut peer = Peer::new(place_of(entries.clone()));
+    peer.open()?;
+    let mut stream_id: Option<StreamId> = None;
+    for (slot, route) in routes.iter().enumerate() {
+        let kind = route.get("kind").text().unwrap_or("");
+        let id = vec![slot as u8];
+        peer.host(HostCommand::Call(
+            id.clone(),
+            entries[slot].want.clone(),
+            id.clone(),
+            Some(1000),
+            Vec::new(),
+        ))?;
+        let Some(Frame::Call(stream, local)) = peer.sends.pop() else {
+            return Err(format!("missing call for {kind}"));
+        };
+        let sent = Frame::Call(stream.clone(), local.clone());
+        let outcome = if route.get("reply").text() == Some("InDoubt") {
+            Outcome::InDoubt
+        } else {
+            Outcome::Returned(id.clone())
+        };
+        let reply = match route.get("wire").text() {
+            Some("CallItem") => {
+                let [item] = stream.as_slice() else {
+                    return Err(format!("{kind} must use CallItem"));
+                };
+                require(local.is_empty(), "a stored call carried a local item")?;
+                let stream_id = stream_id.get_or_insert_with(|| item.stream.clone());
+                require(
+                    item.slot == slot as u32
+                        && item.stream == *stream_id
+                        && Some(item.p) == route.get("position").u64()
+                        && item.arg == id,
+                    &format!("wrong stream, position or arguments for {kind}"),
+                )?;
+                let done = Done {
+                    stream: item.stream.clone(),
+                    p: item.p,
+                    outcome: outcome.clone(),
+                };
+                Frame::Batch(1, Server::Holder, 0, Vec::new(), vec![done], Vec::new())
+            }
+            Some("LocalItem") => {
+                let [item] = local.as_slice() else {
+                    return Err("missing LocalItem".into());
+                };
+                require(
+                    stream.is_empty() && item.slot == slot as u32 && item.arg == id,
+                    "wrong local slot or arguments",
+                )?;
+                let done = LocalDone {
+                    id: item.id,
+                    outcome: outcome.clone(),
+                };
+                Frame::Batch(1, Server::Holder, 0, Vec::new(), Vec::new(), vec![done])
+            }
+            _ => return Err("unknown wire list".into()),
+        };
+        if let Some(code) = route.get("loss").u32() {
+            peer.input(StepInput::Lost(peer.attempt, code))?;
+            let Publication::Gap(gap) = peer.page()? else {
+                return Err("missing transport gap".into());
+            };
+            peer.open_with(true, config())?;
+            if route.get("reconnect").text() == Some("LocallyUnknown") {
+                let unknown = Fate {
+                    intent: id,
+                    outcome: FateOutcome::LocallyUnknown,
+                };
+                require(
+                    gap.fates == [unknown] && peer.sends.is_empty(),
+                    "granted call could run twice",
+                )?;
+                continue;
+            }
+            require(
+                route.get("reconnect").text() == Some("resend")
+                    && gap.fates.is_empty()
+                    && peer.sends == [sent],
+                "compute retry changed its identity, position or arguments",
+            )?;
+            peer.sends.clear();
+        }
+        peer.received(reply)?;
+        let unit = peer.page()?;
+        if route.get("end").text() == Some("Incompatible") {
+            let rejected = PublishedEnd {
+                reason: EndReason::Malformed,
+                fates: vec![Fate {
+                    intent: id,
+                    outcome: FateOutcome::LocallyUnknown,
+                }],
+            };
+            require(
+                peer.state.is_ended() && unit == Publication::Ended(rejected),
+                "wire InDoubt published a granted Fate",
+            )?;
+        } else {
+            let Publication::Batch(batch) = unit else {
+                return Err("missing call publication".into());
+            };
+            let fate = Fate {
+                intent: id,
+                outcome: FateOutcome::Runner(outcome, 1),
+            };
+            require(batch.fates == [fate], "wrong call fate")?;
+        }
+    }
     Ok(())
 }

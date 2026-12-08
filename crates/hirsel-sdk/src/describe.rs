@@ -308,7 +308,7 @@ impl Describe {
             hash.update(&r.bytes[bindings_start..r.at]);
         }
         let sizing = read_sizing_declaration(r)?;
-        Ok(Self {
+        let describe = Self {
             digest,
             target,
             n_place,
@@ -319,7 +319,9 @@ impl Describe {
             hooks,
             host_entries,
             sizing,
-        })
+        };
+        describe.export_keys()?;
+        Ok(describe)
     }
 }
 

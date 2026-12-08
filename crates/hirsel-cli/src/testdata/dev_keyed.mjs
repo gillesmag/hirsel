@@ -18,7 +18,7 @@ const place = await openPlace(path, {
 try {
   await place.whenReady();
   const first = Promise.withResolvers();
-  const sub = place.subscribeDecoded.runner.dev_fixture_read(undefined, () => {
+  const sub = place.subscribeDecoded.modules.runner.entries.dev_fixture_read(undefined, () => {
     const value = sub.value();
     if (value.tag === 'Ready') first.resolve(value.value);
   }, first.reject);

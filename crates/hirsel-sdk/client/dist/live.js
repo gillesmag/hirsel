@@ -549,15 +549,15 @@ export class Client extends Session {
     pending(access) {
         return pendingIntents(this.kernel, access === 'arguments');
     }
-    /** The stub path and decoded arguments of an intent whose entry, with its fingerprints and
-     * recovery, is one the loaded bindings name; undefined for any other entry or without `stubs`. */
+    /** The export key and decoded arguments of an intent whose entry, with its fingerprints and
+     * recovery, is one the loaded bindings name; undefined if no canonical key is available. */
     /**
      * @param {Pick<PendingIntent, 'entry' | 'arguments'>} intent
-     * @returns {{path: string; args: unknown} | undefined}
+     * @returns {{key: string; args: unknown} | undefined}
      */
     decodeIntent(intent) {
         const slot = this.kernel.findWant(intent.entry), stub = slot === undefined ? undefined : this.options.stubs?.[slot];
-        return stub && { path: stub.path, args: stub.args.decode(intent.arguments) };
+        return typeof stub?.key === 'string' ? { key: stub.key, args: stub.args.decode(intent.arguments) } : undefined;
     }
     /** Deletes a retained intent. Rejects with `ClientError('NotRetained')` for any other. */
     /**

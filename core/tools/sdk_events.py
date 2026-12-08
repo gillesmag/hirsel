@@ -123,7 +123,7 @@ try {{
     const options = {{profile:'dev', credential: async () => new Uint8Array(16).fill(51)}};
     const [first, second] = await Promise.all([board.openPlace('/hirsel', options), other.openPlace('/hirsel', options)]);
     try {{
-      const [a, b] = await Promise.all([first.call.main.toggle(123), second.call.main.toggle(124)]);
+      const [a, b] = await Promise.all([first.call.modules.main.entries.toggle(123), second.call.modules.main.entries.toggle(124)]);
       return {{
         a, b,
         production: await refusal('/hirsel', {{credential: options.credential}}),

@@ -18,7 +18,7 @@ ROOT = build.ROOT
 FIXTURE = ROOT / "crates/hirsel-sdk/client/tests/packed_consumer.hirsel"
 COLD = 9007199254740993
 EDIT = COLD + 1
-CALL = "await api.call.packed_consumer.packed_reply(undefined)"
+CALL = "await api.call.modules.packed_consumer.entries.packed_reply(undefined)"
 
 
 def catalog():

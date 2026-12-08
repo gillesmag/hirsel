@@ -447,6 +447,7 @@ pub enum DecideOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallOption {
+    CallList,
     Setting(String),
     CallStream(String),
     CallEach(String),

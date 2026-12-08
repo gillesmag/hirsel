@@ -76,7 +76,7 @@ async function exercise(root, sdk, stale) {
     assert.deepEqual(placements, sdk.stub.map(({path}, slot) =>
       stale && (path === argument || path === result) ? {tag: 'Gone'} : {tag: 'Ready', value: slot}));
 
-    const calls = place.call.main;
+    const calls = place.call.modules.main.entries;
     const gone = {tag: 'Failed', value: {tag: 'Gone'}};
     const current = updated && !stale;
     const input = current ? {value: 7, bonus: 3} : {value: 7};

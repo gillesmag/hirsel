@@ -120,56 +120,14 @@ fn render_place(ir: &BindingIr<'_>, planned: &[PlannedEntry]) -> Result<String, 
         let f = &plan.fn_name;
         let args_ty = format!("{p}Args");
         pool.emit_schema(entry.args, &args_ty)?;
-        let identity_lit = hirsel_bytes_literal(entry.identity);
 
         match entry.binding {
-            EntryBinding::Compute { result } => {
+            EntryBinding::Compute { result }
+            | EntryBinding::Granted { result }
+            | EntryBinding::Transact { result, .. } => {
                 let res_ty = format!("{p}Result");
                 pool.emit_schema(result, &res_ty)?;
-                emit_call_entry(
-                    &mut entry_code,
-                    f,
-                    &args_ty,
-                    entry.args.is_moving(),
-                    &res_ty,
-                    &identity_lit,
-                    entry.args_fp,
-                    entry.result_fp,
-                    "Compute",
-                    None,
-                )?;
-            }
-            EntryBinding::Granted { result } => {
-                let res_ty = format!("{p}Result");
-                pool.emit_schema(result, &res_ty)?;
-                emit_call_entry(
-                    &mut entry_code,
-                    f,
-                    &args_ty,
-                    entry.args.is_moving(),
-                    &res_ty,
-                    &identity_lit,
-                    entry.args_fp,
-                    entry.result_fp,
-                    "Granted",
-                    None,
-                )?;
-            }
-            EntryBinding::Transact { result, recovery } => {
-                let res_ty = format!("{p}Result");
-                pool.emit_schema(result, &res_ty)?;
-                emit_call_entry(
-                    &mut entry_code,
-                    f,
-                    &args_ty,
-                    entry.args.is_moving(),
-                    &res_ty,
-                    &identity_lit,
-                    entry.args_fp,
-                    entry.result_fp,
-                    "Transact",
-                    Some(*recovery),
-                )?;
+                emit_call_entry(&mut entry_code, entry, f, &args_ty, &res_ty)?;
             }
             EntryBinding::Query(query) => {
                 emit_subscribable_entry(
@@ -354,22 +312,23 @@ fn arg_pass(name: &str, moving: bool) -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_call_entry(
     out: &mut String,
+    entry: &BindingEntry<'_>,
     fn_name: &str,
     args_ty: &str,
-    args_moving: bool,
     res_ty: &str,
-    identity_lit: &str,
-    args_fp: u64,
-    result_fp: u64,
-    kind_variant: &str,
-    recovery: Option<Recovery>,
 ) -> Result<(), Error> {
-    let rec = recovery_expr(recovery);
-    let arg_param = param_mode("arg", args_ty, args_moving);
-    let arg_fwd = arg_pass("arg", args_moving);
+    let rec = recovery_expr(entry.recovery());
+    let identity_lit = hirsel_bytes_literal(entry.identity);
+    let (args_fp, result_fp) = (entry.args_fp, entry.result_fp);
+    let kind_variant = match entry.binding {
+        EntryBinding::Compute { .. } => "Compute",
+        EntryBinding::Granted { .. } => "Granted",
+        _ => "Transact",
+    };
+    let arg_param = param_mode("arg", args_ty, entry.args.is_moving());
+    let arg_fwd = arg_pass("arg", entry.args.is_moving());
     writeln!(
         out,
         "pub fn {fn_name}_entry() -> runner.client.Callee[{args_ty}, {res_ty}] {{\n\
@@ -392,8 +351,8 @@ fn emit_call_entry(
          \x20   runner.client.decode_outcome(codec, outcome)\n\
          }}\n"
     )?;
-    if recovery.is_some() {
-        let name_lit = hirsel_string_literal(fn_name);
+    if entry.recovery().is_some() {
+        let name_lit = hirsel_string_literal(&entry.key.to_string());
         writeln!(
             out,
             "pub fn start_{fn_name}(mut api: Api, {arg_param}, deadline_ms: u32) -> Result[\n\

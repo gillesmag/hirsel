@@ -61,6 +61,7 @@ fn call_wrong_typed_flags_refuse_before_any_connection() {
             each: None,
             credential: None,
             follow: false,
+            list: false,
             call,
         };
         run_with(options, |_, _, _| Ok(describe.clone()))
@@ -370,12 +371,65 @@ impl Drop for StreamPeer {
 
 fn put_entry() -> Value {
     json!({
-        "kind": "transact", "module": ["m"], "name": "put", "identity": [187],
+        "kind": "transact", "module": ["m"], "name": "put", "identity": b"\x03app@1/m/put(take u64)->u64".to_vec(),
         "args": Schema::value(json!([6]), vec![]),
         "result": put_result(),
         "args_fp": "1", "result_fp": "2", "slots": [],
         "recovery": hirsel_sdk::Recovery::Recovered,
     })
+}
+
+#[test]
+fn call_catalog_lists_and_selects_canonical_export_keys() {
+    let row = |module: &[&str], name: &str, identity: &[u8]| {
+        let mut value = put_entry();
+        value["module"] = json!(module);
+        value["name"] = json!(name);
+        value["identity"] = json!(identity);
+        value
+    };
+    let child = b"\x03app@1/a/b/c(take u64)->u64";
+    let parent = b"\x03app@1/a/b(take u64)->u64";
+    let literal = b"\x03app@1/a%2Eb/c%2Fd(take u64)->u64";
+    let mut manifest = json!({
+        "version": 2, "launch": {"digest": [], "target": "test", "n_place": "0"},
+        "entries": [row(&["a", "b"], "c", child), row(&["a"], "b", parent),
+                    row(&["a.b"], "c/d", literal)],
+    });
+    let catalog = Catalog::read(manifest.to_string().as_bytes()).unwrap();
+    let listing = listing(&catalog);
+    assert_eq!(
+        listing
+            .lines()
+            .skip(1)
+            .take(3)
+            .map(|line| line.split_whitespace().next().unwrap())
+            .collect::<Vec<_>>(),
+        ["a.b/c", "a/b", "a%2Eb/c%2Fd"],
+    );
+    for (key, identity) in [
+        ("a.b/c", child.as_slice()),
+        ("a/b", parent.as_slice()),
+        ("a%2Eb/c%2Fd", literal.as_slice()),
+    ] {
+        assert_eq!(catalog.select(key).unwrap().identity, identity);
+    }
+    assert!(catalog.select("a.b/c/d").is_err());
+    let alias = b"\x03elsewhere@1/a/%62(take u32)->u32";
+    manifest["entries"]
+        .as_array_mut()
+        .unwrap()
+        .push(row(&["a"], "b", alias));
+    let error = Catalog::read(manifest.to_string().as_bytes())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.starts_with("DuplicateStubName("), "{error}");
+    assert!(error.contains("app@1/a/b(take u64)->u64"), "{error}");
+    assert!(
+        error.contains("elsewhere@1/a/%62(take u32)->u32"),
+        "{error}"
+    );
 }
 
 /// Runs `hirsel call --each` over `lines` (JSONL) against `url`, on one

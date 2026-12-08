@@ -63,13 +63,13 @@ export async function vectors(c,frame,entries,http) {
       return subscription;
     }
   });
-  assert.deepEqual(await client.call.main.toggle(7n,options),{tag:'Returned',value:8n});
-  assert.deepEqual(await client.call.main.commit(1n),{tag:'Returned',value:{tag:'Ok',value:{n:9n}}});
-  assert.deepEqual(await client.call.main.commit(0n),{tag:'Returned',value:{tag:'Error',value:{message:'bad'}}});
-  const raw = client.subscribe.main.rows(3);
+  assert.deepEqual(await client.call.modules.main.entries.toggle(7n,options),{tag:'Returned',value:8n});
+  assert.deepEqual(await client.call.modules.main.entries.commit(1n),{tag:'Returned',value:{tag:'Ok',value:{n:9n}}});
+  assert.deepEqual(await client.call.modules.main.entries.commit(0n),{tag:'Returned',value:{tag:'Error',value:{message:'bad'}}});
+  const raw = client.subscribe.modules.main.entries.rows(3);
   assert.deepEqual(raw.rows(0), {tag:'Ready',value:[]});
   raw.unsubscribe();
-  client.subscribeDecoded.main.rows(3).unsubscribe();
+  client.subscribeDecoded.modules.main.entries.rows(3).unsubscribe();
   assert.equal(unsubscribed,true);
   let cases = sharedVectors(frame);
   function vector(value,hex) {

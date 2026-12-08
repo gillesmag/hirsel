@@ -9,7 +9,7 @@ type Change = import('./client/live.js').Change<Types['value'], Types['slots']>;
 
 export function watchItem(adapter: Adapter, api: Api, id: bigint,
   display: (sub: Items, change: Change, text: string) => void) {
-  const committed = api.subscribeDecoded.packed_consumer.packed_rows(undefined);
+  const committed = api.subscribeDecoded.modules.packed_consumer.entries.packed_rows(undefined);
   return adapter.track(committed, (sub, change) => {
     if (change.invalidated) return display(sub, change, 'Reconnecting');
     const item = sub.get('items', id);
@@ -21,7 +21,7 @@ export function watchItem(adapter: Adapter, api: Api, id: bigint,
   });
 }
 
-/** The `packed_consumer.packed_recovered` preview: the item shows reopened until the call settles. */
+/** The `packed_consumer/packed_recovered` preview: the item shows reopened until the call settles. */
 export function reopenItem(sub: Items, id: bigint) {
   return (projection: Projection) => {
     const item = projection.get(sub, 'items', id);

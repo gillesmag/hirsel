@@ -25,7 +25,7 @@ export interface Identity {
     n_place: bigint;
 }
 export interface Stub {
-    readonly path: string;
+    readonly key: string;
     readonly args: {
         decode(bytes: Uint8Array): unknown;
     };

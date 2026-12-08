@@ -195,7 +195,7 @@ async function incompatibleSchema(stores) {
     client.release();
     await client.place.whenReady();
     const rows = await client.rows(2);
-    const outcome = await client.place.call.main.bump(29);
+    const outcome = await client.place.call.modules.main.entries.bump(29);
     return {rows, outcome, attempts: client.attempts};
   });
   assert.deepEqual(recovered.rows, ready([row(7), row(19)]));

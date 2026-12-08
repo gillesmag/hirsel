@@ -143,15 +143,15 @@ export async function runFixtures(load, binary, cases, nativeDigest, independent
         let n;
         if (test.role === 'open') {
             // An open has no encoded form. A Doc argument is the payload of its frame.
-            n = binding.open[namespace][name](input.subarray(4), limits(test.limits));
+            n = binding.open.modules[namespace].entries[name](input.subarray(4), limits(test.limits));
             if (n.tag === 'Returned') {
                 machines.set(test.machine, n.value);
                 n = 0;
             }
         } else if (test.machine) {
-            n = machines.get(test.machine).rawInto[test.role][namespace][name](dest, input, limits(test.limits));
+            n = machines.get(test.machine).rawInto[test.role].modules[namespace].entries[name](dest, input, limits(test.limits));
         } else {
-            n = binding.rawInto[namespace][name](dest, input, limits(test.limits));
+            n = binding.rawInto.modules[namespace].entries[name](dest, input, limits(test.limits));
         }
         const outcome = normalize(typeof n === 'number' ? returned(dest.subarray(0, n)) : n);
         if (test.same) equal(outcome, last.get(test.same), test.entry + ' on the twin');
@@ -185,7 +185,7 @@ function dead(view, label) {
 // `use` did, and the binding's own views are rebuilt for the next call.
 export async function scopedLaw(load, binary) {
     const binding = await load(binary);
-    const {abi0_empty, abi1_steps, abi8_bytes} = binding.call.compute;
+    const {abi0_empty, abi1_steps, abi8_bytes} = binding.call.modules.compute.entries;
     const bound = limits();
     const payload = new Uint8Array(65536).fill(0xa5);
     const frame = fromHex('00000100' + 'a5'.repeat(65536));
@@ -193,7 +193,7 @@ export async function scopedLaw(load, binary) {
     // An encoded call before and after a scoped one copies the same span: a stale cached view would copy nothing.
     const copied = label => {
         dest.fill(0);
-        const n = binding.rawInto.compute.abi8_bytes(dest, frame, bound);
+        const n = binding.rawInto.modules.compute.entries.abi8_bytes(dest, frame, bound);
         if (n !== frame.length || dest.some((b, i) => b !== frame[i])) throw new Error(label + ': the encoded call after a scoped call lost its result');
     };
     copied('warm-up');

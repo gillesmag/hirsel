@@ -55,7 +55,8 @@ together to preserve the resolved dependency graph.
 Import the generated Place library for the binding and its typed codecs. Import `HirselLive`
 for a URLSession WebSocket session, or `HirselObservable` for a session publication with per-handle
 views. A remote consumer links no embed runtime. The `hirsel sdk swift` command generates the
-separate embedded library.
+separate embedded library. Both expose `Place.Modules.<module>.Entries.<entry>`;
+follow `.Modules` again for a nested module.
 
 A room `Send` with no [send credit](../../core/programs/runner/RUNNER-SPEC.md#send-credit) left
 is refused with `Capacity` and not written. The host submits it again after a later publication.
@@ -71,8 +72,16 @@ the same parent directory to share one kernel. Vendor the directories together t
 resolved dependency graph.
 
 The Place crate exports `configuration()` and one binding per entry under
-`place::<module>::<entry>`: a `CallBinding`, `QueryBinding`, `EventBinding` or `RoomBinding`
-whose `command` builds the host command from typed arguments. `hirsel_client::frame::Driver`
+`place::modules::<module>::entries::<entry>`: a `CallBinding`, `QueryBinding`, `EventBinding` or `RoomBinding`
+whose `command` builds the host command from typed arguments. Use another
+`::modules` for each nested component. Rust and Swift escape components that
+cannot be used as identifiers, and reserve `h_` for UTF-8 hex spellings.
+`hirsel sdk hirsel` generates role-prefixed identifiers instead, for example
+`entry_a__b__z` and `entry_a__b__c__z`. In that projection `__` separates
+components and `__z` ends the key; components containing `__` or with a
+leading or trailing underscore are escaped as well.
+
+`hirsel_client::frame::Driver`
 runs a session. `submit` takes a command, and `frame(&budget)` does one frame's work without
 blocking: it takes what the connection has and pulls at most one unit, so a render loop can own
 the session. `release(page)` returns the held page. `next` and `wait` are the blocking forms
@@ -106,15 +115,16 @@ retain every tag, including Some(None) and Some(unit). Nominal `via` types
 expose their representation type.
 
 `entries.js` exports the Want list, launch identity, `stub` and `bind(client)`.
-`stub` holds one `{path, args}` per Want, in Want order: the entry's stub path
-joined with `.`, such as `board.rename`, and its argument codec. `bind`'s
-result supplies `call`, `subscribe`, `subscribeDecoded` and `room` entry stubs,
-each namespaced by module: `api.call.<module>.<name>(args, options?)`,
-`api.subscribe.<module>.<name>`, `api.subscribeDecoded.<module>.<name>` and
-`api.room.<module>.<name>(args, handlers?)`. Every module is namespaced the same
-way, `main` included, and there is no flat name. Calls (compute, granted and
-transact entries) appear under `call`; queries appear under `subscribe` and
-`subscribeDecoded`; rooms (`runner.room`) appear under `room`.
+`stub` holds one `{key, args}` per Want, in Want order: the canonical export
+key in text form, such as `board/rename`, and the argument codec. `bind` supplies
+`call`, `subscribe`, `subscribeDecoded` and `room`. Each root and module node
+has separate `modules` and `entries` dictionaries; the node and both
+dictionaries have no prototype. For example, `api.call.modules.a.entries.b`
+and `api.call.modules.a.modules.b.entries.c` can both be called. Source names
+such as `modules`, `entries` and `constructor` remain ordinary keys in their
+own dictionary. The TypeScript declarations describe the same tree. Compute,
+granted and transact entries appear under `call`; queries and events appear
+under `subscribe` and `subscribeDecoded`; rooms appear under `room`.
 
 For a same-origin browser connection, `openPlace(path, options)` in `place.js`
 returns every namespace from `bind` together with `http`, `observe`,
@@ -147,21 +157,20 @@ origin, including the port. This follows the launcher's
 The dev client can use an anonymous session or the same credential source as production.
 The Place still decides which credentials it accepts.
 
-An entry's **stub path** comes from its definition identity `D`, which in the
-identity bytes ends at the first `[` or `(` ([PROG-9](programs.md#prog-9-code-descriptors)).
-The package component is dropped, and every remaining component, each module path
-component and then the function's name, is percent-decoded. A nested module path
-gives nested objects: an entry `fn` in module `a.b`, with `D` =
-`app@1/a/b/fn`, is `api.call.a.b.fn`. Two instances of one generic function have
-one stub path.
+An entry's **export key** is the pair `(module components, entry name)`. Start
+with definition identity `D`, which ends at the first `[` or `(` in the
+versioned identity bytes ([PROG-9](programs.md#prog-9-code-descriptors)). Drop
+the package and percent-decode each remaining component exactly once. All
+entries share this key space, regardless of kind. Two entries with the same
+pair, including two instances of the same generic function, refuse with
+`DuplicateStubName` naming both full identities. A pair can share components
+with a longer module path without colliding. Describe and Want retain their
+original order and full identities.
 
-Stub paths must be distinct, and no stub path may be a proper prefix of another,
-so a module `a` with an entry `b` and a module `a.b` cannot both be exported (the
-object `api.call.a.b` would be both a function and a namespace). The rule covers
-every entry kind together. A clash, such as two instances of one generic function
-in one module, causes `DuplicateStubName(a, b)` before any output is written,
-where `a` and `b` are the two entries written `module.path::name`, for example
-`DuplicateStubName(main::pick, main::pick)`.
+For the terminal and preview registries, escape literal `%`, `.` and `/` in
+each component as `%25`, `%2E` and `%2F`, then join module components with `.`
+and put `/` before the name. For example, `a.b/c` and `a%2Eb/c` distinguish a
+nested module `a.b` from a single component containing a dot.
 
 The transport implements `call(want, argsBytes, resultDecoder)`, returning
 `Promise<Outcome<R>>`.
@@ -186,7 +195,7 @@ granted, query, room and event calls only, and a transact call waits in storage.
 
 ### Subscriptions
 
-`api.subscribeDecoded.<module>.<name>(args)` returns a handle with `id`,
+`api.subscribeDecoded.modules.<module>.entries.<name>(args)` returns a handle with `id`,
 `value()`, `rows(slot)`, `map(slot)`, `get(slot, key)`, and
 `unsubscribe()`. The reads return `Pending` until the current instance
 completes, `Ready` with the committed image, or `Ended` when the subscription
@@ -238,7 +247,7 @@ complete restores the current image. The missed occurrences remain lost.
 
 ### Rooms
 
-`api.room.<module>.<name>(args, handlers?)` joins a room registered with
+`api.room.modules.<module>.entries.<name>(args, handlers?)` joins a room registered with
 `runner.room`. The handle is a decoded subscription to the room's admission
 view, so `value()` is its `Grant` (`{tag: 'Denied'}`, `{tag: 'Watch'}`,
 `{tag: 'Spoke'}` or `{tag: 'Join'}`) and `rows`, `map` and `get` read its declared slots. `codec.js` exports
@@ -464,7 +473,7 @@ frame:
 ```ts
 // worker.ts: owns the link and never decodes a state.
 const api = bind(await Client.open({url}));
-api.room.game.arena(undefined, {
+api.room.modules.game.entries.arena(undefined, {
   onPeerState(peer, encoded, arrivalUs) {
     const raw = encoded?.slice();
     // performance.now() counts from each thread's own timeOrigin.
@@ -556,13 +565,13 @@ publishes from its own frame clock.
 Use the `client/signals.js` adapter to project pending intents over a
 subscription. Track the committed handle with `signals(client, options).track(handle,
 listener)`. Register one synchronous preview per transact entry in
-`options.previews`, keyed by the entry's stub path:
+`options.previews`, keyed by the entry's canonical export key:
 
 ```ts
 const view = signals(client, {
   previews: {
-    'board.rename': (args, projection, live) => {
-      const cards = live(api.subscribeDecoded.board.cards(args.board));
+    'board/rename': (args, projection, live) => {
+      const cards = live(api.subscribeDecoded.modules.board.entries.cards(args.board));
       const card = projection.get(cards, 'cards', args.id);
       if (card) projection.put(cards, 'cards', args.id, {...card, title: args.title});
     },
@@ -584,9 +593,9 @@ The adapter projects every unsettled transact intent of a registered entry,
 including one restored from storage after a reload. It runs previews in queue
 order, and orders intents of different queues by submission. It restores a
 projection only when the stored intent's Caller is the session's and its entry
-identity and fingerprints equal the loaded binding's
+identity, fingerprints and recovery equal the loaded binding's
 ([CLIENT-SPEC §6](CLIENT-SPEC.md#6-pending-and-preview), "Preview"). An intent
-of an entry with no registered preview shows only as pending. A preview that
+with no matching binding or canonical preview key shows only as pending. A preview that
 throws is dropped for that intent and reported to `onError`.
 
 A preview may call a synchronous export of the Place's compute artifact
@@ -718,8 +727,7 @@ object keys and a final newline. The writer omits the optional hooks field when 
 | `hooks` (optional) | Registered session hooks in role order, connect then disconnect when both exist. Each has `role` (`connect` or `disconnect`), byte-array `identity` and `revision`, and decimal-string u64 `byte_limit` and `step_limit`. |
 
 Each entry has `module` (an array of decoded module path components) and
-`name` (the decoded function name). Together they give the TypeScript stub
-path from section 4. `identity` retains the full PROG-9 entry identity,
+`name` (the decoded function name). Together they give the export key from section 4. `identity` retains the full PROG-9 entry identity,
 including the instance and signature. `kind` is `compute`, `transact`,
 `query`, `granted`, `room`, or `event`. Every entry has `recovery`. For a transaction it is
 `recovered`, `unrecovered`, or `participating`. Other entries carry JSON null. `args_fp`, `result_fp`, and `revision` come from
@@ -1005,7 +1013,7 @@ that is gone when it opens, not while it runs.*
 [CLIENT-SPEC §6](CLIENT-SPEC.md#6-pending-and-preview) is the contract. This
 section gives its TypeScript surface.
 
-**Submission.** `api.call.<module>.<name>(args, options?)` of a transact entry
+**Submission.** `api.call.modules.<module>.entries.<name>(args, options?)` of a transact entry
 writes the intent to storage and then returns its `PendingCall`. It is accepted
 in every connection state after `whenOpen()`, with or without a transport, and
 it is dispatched when the Place next names its Caller in a Welcome. There is
@@ -1101,18 +1109,16 @@ each Place its own context key.
 
 ## Calling an entry from the terminal
 
-`hirsel call [SERVER] --url URL [options] [-- ENTRY [--FLAG VALUE...]]`
+`hirsel call [SERVER] --url URL [options] [--list | -- ENTRY [--FLAG VALUE...]]`
 lists a running Place's entries, calls one of them or reads a query. SERVER is
 the optional built executable the Place runs. Without ENTRY, or with `-- --help`, the
 command prints every entry with its kind, flags and result type. `-- ENTRY
 --help` also prints the entry's named types.
 
-ENTRY is `MODULE/NAME`: the entry's module path, its components joined by `.`,
-then `/` and the function's name, the stub path of the TypeScript bindings
-(section 4) written for the terminal. So `fn` in module `main` is `main/fn`, and
-`fn` in module `a.b` is `a.b/fn`. There is no bare-name form, for `main` or any
-other module. The listing prints each entry in this form, and the stub path
-rules, including `DuplicateStubName`, apply as they do in `hirsel sdk ts`.
+`--list` prints the same listing without opening a client session. ENTRY is the
+canonical export key in `MODULE/NAME` form (section 4): `main/fn`, `a.b/fn`, or
+`a%2Eb/fn` for a literal dot. There is no bare-name or dotted alias. The listing
+prints each key in Describe order, and selection parses that same spelling.
 
 **Transport.** The call opens a client session on the server's ingress. The
 Rust client kernel and its frame driver run the session, the same kernel
@@ -1483,10 +1489,10 @@ engine state and affects neither the result nor the language's byte or step
 accounting. An embedder can pass its own Web Crypto provider to
 `load(source, {crypto})`.
 
-`binding.call.<module>.<name>(...arguments, {bytes, steps})` accepts unsigned
+`binding.call.modules.<module>.entries.<name>(...arguments, {bytes, steps})` accepts unsigned
 64-bit budgets as bigint. It takes a bounded snapshot of the arguments and
 writes their SEM-10 representation into the staged span. An encoded call,
-`binding.rawInto.<module>.<name>(dest, encodedTuple, {bytes, steps})`, takes
+`binding.rawInto.modules.<module>.entries.<name>(dest, encodedTuple, {bytes, steps})`, takes
 the complete encoded argument tuple and a caller-owned destination byte array.
 The guest decodes every argument, rejects trailing input, calls the selected
 function, measures the result and encodes it within the output cap. Nominal
@@ -1549,7 +1555,7 @@ has one: a call entry creates no machine, and its instance is never held.
 ### Machines
 
 `binding.open` holds the open entries of an artifact with a state type.
-`binding.open.<module>.<name>(...arguments, {bytes, steps})` instantiates the
+`binding.open.modules.<module>.entries.<name>(...arguments, {bytes, steps})` instantiates the
 compiled module, runs the open on that instance and returns an outcome. An
 open that returns `S` gives `Outcome<Machine>`, and one that returns
 `Result[S, E]` gives `Outcome<Result<Machine, E>>`. An open has no encoded
@@ -1571,25 +1577,25 @@ the same call succeeds on a later task once the background instance is ready.
 import {load} from './index.js';
 const compute = await load(fetch('/compute.wasm'));          // compiles once
 
-const opened = compute.open.doc.restore(image, limits);      // Outcome<Result<Machine, Corrupt>>
+const opened = compute.open.modules.doc.entries.restore(image, limits);      // Outcome<Result<Machine, Corrupt>>
 const doc = opened.value.value;                              // a Machine: its own instance
 
-const receipt = doc.step.doc.apply(edit, limits);            // Outcome<Result<Receipt, Refusal>>
-const win     = doc.view.doc.window({from: 0n, to: 4096n}, limits);
-const n       = doc.rawInto.view.doc.snapshot(dest, frame, limits);   // bytes written
+const receipt = doc.step.modules.doc.entries.apply(edit, limits);            // Outcome<Result<Receipt, Refusal>>
+const win     = doc.view.modules.doc.entries.window({from: 0n, to: 4096n}, limits);
+const n       = doc.rawInto.view.modules.doc.entries.snapshot(dest, frame, limits);   // bytes written
 doc.held;        // bigint: held bytes at rest
 doc.retired;     // true after a failed step, a run stop or an engine fault
 doc.close();     // discards the state
 
-compute.call.doc.digest(bytes, limits);                      // a call entry
+compute.call.modules.doc.entries.digest(bytes, limits);                      // a call entry
 ```
 
 | Member | Meaning |
 | --- | --- |
-| `machine.step.<module>.<name>(...arguments, limits)` | Runs a step. The arguments are the export's parameters after the state. |
-| `machine.view.<module>.<name>(...arguments, limits)` | Runs a view, with the same argument rule. |
-| `machine.step.<module>.<name>.scoped(...arguments, limits, use)` and `machine.view.<module>.<name>.scoped(...arguments, limits, use)` | The [scoped](#scoped-calls) forms. |
-| `machine.rawInto.step.<module>.<name>(dest, encodedTuple, limits)` and `machine.rawInto.view.<module>.<name>(dest, encodedTuple, limits)` | The encoded forms. They follow the rules of `binding.rawInto`, and the tuple leaves out the state. |
+| `machine.step.modules.<module>.entries.<name>(...arguments, limits)` | Runs a step. The arguments are the export's parameters after the state. |
+| `machine.view.modules.<module>.entries.<name>(...arguments, limits)` | Runs a view, with the same argument rule. |
+| `machine.step.modules.<module>.entries.<name>.scoped(...arguments, limits, use)` and `machine.view.modules.<module>.entries.<name>.scoped(...arguments, limits, use)` | The [scoped](#scoped-calls) forms. |
+| `machine.rawInto.step.modules.<module>.entries.<name>(dest, encodedTuple, limits)` and `machine.rawInto.view.modules.<module>.entries.<name>(dest, encodedTuple, limits)` | The encoded forms. They follow the rules of `binding.rawInto`, and the tuple leaves out the state. |
 | `machine.held` | Held bytes as a bigint, read from the control record at rest. `0n` once the machine is closed or retired. |
 | `machine.retired` | `true` once a step has failed, a run stop has ended a call or an `EngineFault` was raised. It never returns to `false`. |
 | `machine.close()` | Calls `hc_close` on a held machine and returns nothing. On a closed or retired machine it does nothing. The binding may use a closed machine's instance for a later open. |

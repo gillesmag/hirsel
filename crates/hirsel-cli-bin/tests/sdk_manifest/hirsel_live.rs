@@ -101,7 +101,11 @@ fn secret_ping(g: ServerOnlySecret, _c: runner.Caller, take x: u64) -> Result[u6
     Ok(x + secret_salt(g))
 }
 
+fn overlap(take _arg: ()) -> Result[u64, Capacity] { Ok(17u64) }
+
 pub fn place(mut r: runner.Registry[ServerOnlySecret, Handles]) -> Result[(), runner.RegisterError] {
+    runner.compute(mut r, code.describe(overlap), 65536u64, runner.DEFAULT_STEPS)?
+    runner.compute(mut r, code.describe(main.overlap.leaf), 65536u64, runner.DEFAULT_STEPS)?
     let slots = board_slots()?
     runner.query(mut r, code.describe(board), take slots, 65536u64, runner.DEFAULT_STEPS)?
     runner.transact_recovered(mut r, code.describe(add_item), 65536u64, runner.DEFAULT_STEPS)?
@@ -167,7 +171,7 @@ pub fn main(args: Args, clock: Clock, random: Random, tasks: Tasks, net: Net, ou
     version: "1.0.0",
     min_hirsel: "0.4.4",
     charge: ChargeV1,
-    sources: [("place.hirsel", "main")],
+    sources: [("place.hirsel", "main"), ("overlap.hirsel", "main.overlap")],
     program: Some(Program(
         module: Some("main"),
         function: Some("main"),
@@ -189,6 +193,11 @@ pub fn main(args: Args, clock: Clock, random: Random, tasks: Tasks, net: Net, ou
 )
 "#;
     std::fs::write(place_dir.join("place.hirsel"), place_src).unwrap();
+    std::fs::write(
+        place_dir.join("overlap.hirsel"),
+        "pub fn leaf(take _arg: ()) -> Result[u64, Capacity] { Ok(41u64) }\n",
+    )
+    .unwrap();
     std::fs::write(place_dir.join("hirsel.hcfg"), place_manifest).unwrap();
     run(Command::new(&hirsel).arg("lock").arg(&place_dir));
 
@@ -333,12 +342,12 @@ fn parse_port(text: String) -> u16 {
     int.narrow(port)
 }
 
-fn wait_for_board(mut conn: place_sdk.live.Live, handle: place_sdk.live.BoardHandle,
+fn wait_for_board(mut conn: place_sdk.live.Live, handle: place_sdk.live.Entry_main__board__zHandle,
     min_count: u64, wake_rx: Receiver[u64], clock: Clock) waits {
     let until = std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)
     let budget = runner.live.Budget(byte_count: 1048576u64, work: 4096u64)
     loop {
-        if let Some(rows) = place_sdk.live.rows_ranked(conn, handle) {
+        if let Some(rows) = place_sdk.live.rows_slot_main__board__ranked__z(conn, handle) {
             if list.len(rows) >= min_count {
                 return
             }
@@ -358,13 +367,13 @@ pub fn main(a: Args, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Re
     Exit] waits {
     // 1. Entry keys and entry descriptors exist without linking server_place or store.
     let keys = place_sdk.place.entry_keys()
-    if list.len(keys) != 4u64 {
-        fail("expected 4 remote entry keys")
+    if list.len(keys) != 6u64 {
+        fail("expected 6 remote entry keys")
     }
-    let _ = place_sdk.place.board_entry()
-    let _ = place_sdk.place.add_item_entry()
-    let _ = place_sdk.place.updates_entry()
-    let _ = place_sdk.place.secret_ping_entry()
+    let _ = place_sdk.place.entry_main__board__z_entry()
+    let _ = place_sdk.place.entry_main__add_item__z_entry()
+    let _ = place_sdk.place.entry_main__updates__z_entry()
+    let _ = place_sdk.place.entry_main__secret_ping__z_entry()
 
     // 2. Pure decoded slot round-trip: composite Desc[String] key, Cell[u64], Option[String] None vs delete.
     let k_alpha = (1u32, std.codec.Desc(value: string.from("alpha")))
@@ -382,44 +391,44 @@ pub fn main(a: Args, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Re
         value: Some(encode_val(Some(string.from("temp"))))))
     list.push(mut rows, runner.Row(slot: 2u16, key: prefixed_key(11u32), value: None))
 
-    let restored = result.unwrap(place_sdk.place.board_decode_rows((), rows, None))
-    if place_sdk.place.board_version(restored) != None {
+    let restored = result.unwrap(place_sdk.place.entry_main__board__z_decode_rows((), rows, None))
+    if place_sdk.place.entry_main__board__z_version(restored) != None {
         fail("restored snapshot should have version None")
     }
-    let ranked = place_sdk.place.ranked_rows(restored)
+    let ranked = place_sdk.place.slot_main__board__ranked__z_rows(restored)
     if list.len(ranked) != 2u64 || ranked[0u64].key.1.value != "zeta" || ranked[1u64].key.1.value != "alpha" {
         fail("Desc[String] composite slot ordering failed")
     }
-    let Some(zeta_item) = place_sdk.place.get_ranked(restored, (1u32, std.codec.Desc(value: string.from("zeta")))) else {
+    let Some(zeta_item) = place_sdk.place.get_slot_main__board__ranked__z(restored, (1u32, std.codec.Desc(value: string.from("zeta")))) else {
         fail("get_ranked missed zeta")
     }
-    if !zeta_item.done || map.len(place_sdk.place.ranked_map(restored)) != 2u64 {
+    if !zeta_item.done || map.len(place_sdk.place.slot_main__board__ranked__z_map(restored)) != 2u64 {
         fail("ranked_map / get_ranked mismatch")
     }
-    let Some(cnt) = place_sdk.place.get_counter(restored, ()) else {
+    let Some(cnt) = place_sdk.place.get_slot_main__board__counter__z(restored, ()) else {
         fail("get_counter missed cell")
     }
     if cnt != 42u64 {
         fail("cell value mismatch")
     }
-    let Some(note10) = place_sdk.place.get_notes(restored, 10u32) else {
+    let Some(note10) = place_sdk.place.get_slot_main__board__notes__z(restored, 10u32) else {
         fail("present Option::None note was lost")
     }
     if note10 != None {
         fail("expected None value for note 10")
     }
-    if let Some(_) = place_sdk.place.get_notes(restored, 11u32) {
+    if let Some(_) = place_sdk.place.get_slot_main__board__notes__z(restored, 11u32) {
         fail("deleted note 11 was not removed")
     }
 
     // 3. Event payload decode + transact outcome decode.
     let ev_bytes = encode_val(place_sdk.place.UpdateEvent(id: 9u32, note: string.from("hi")))
-    let ev = result.unwrap(place_sdk.place.decode_updates_event(ev_bytes))
+    let ev = result.unwrap(place_sdk.place.decode_entry_main__updates__z_event(ev_bytes))
     if ev.id != 9u32 || ev.note != "hi" {
         fail("decode_updates_event failed")
     }
     let tx_out = encode_val((Ok(7u32) : Result[u32, String]))
-    let decoded_tx = result.unwrap(place_sdk.place.decode_add_item_outcome(Returned(take tx_out)))
+    let decoded_tx = result.unwrap(place_sdk.place.decode_entry_main__add_item__z_outcome(Returned(take tx_out)))
     if let Returned(Ok(7u32)) = decoded_tx {} else {
         fail("decode_add_item_outcome failed")
     }
@@ -442,33 +451,42 @@ pub fn main(a: Args, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Re
         fail("live status did not reach StateReady")
     }
 
+    let parent = result.unwrap(place_sdk.live.entry_main__overlap__z(mut conn, (), wake_rx, clock, 5000u32))
+    let child = result.unwrap(place_sdk.live.entry_main__overlap__leaf__z(mut conn, (), wake_rx, clock, 5000u32))
+    if let FateReplied(Returned(17u64), _) = parent {} else {
+        fail("parent module export did not return 17")
+    }
+    if let FateReplied(Returned(41u64), _) = child {} else {
+        fail("child module export did not return 41")
+    }
+
     // Subscribe to `board` and receive initial Complete snapshot.
-    let (sub_ticket, board_h) = result.unwrap(place_sdk.live.subscribe_board(mut conn, ()))
+    let (sub_ticket, board_h) = result.unwrap(place_sdk.live.subscribe_entry_main__board__z(mut conn, ()))
     let _ = result.unwrap(place_sdk.live.wait_ticket(mut conn, sub_ticket, wake_rx, clock, 5000u64))
     wait_for_board(mut conn, board_h, 0u64, wake_rx, clock)
-    if let Ready(Current, _) = place_sdk.live.board_state(conn, board_h) {} else {
+    if let Ready(Current, _) = place_sdk.live.entry_main__board__z_state(conn, board_h) {} else {
         fail("board_state did not reach Ready(Current, _)")
     }
 
     // Submit typed transaction #1 (`start_add_item` + `settle_add_item`) and verify live Delta update.
-    let (tx1_ticket, tx1_intent) = result.unwrap(place_sdk.live.start_add_item(mut conn,
+    let (tx1_ticket, tx1_intent) = result.unwrap(place_sdk.live.start_entry_main__add_item__z(mut conn,
         place_sdk.place.Item(title: string.from("alpha"), done: false), Some(5000u32), None))
     let _ = result.unwrap(place_sdk.live.wait_ticket(mut conn, tx1_ticket, wake_rx, clock, 5000u64))
-    let tx1_ans = result.unwrap(place_sdk.live.settle_add_item(mut conn, tx1_intent, wake_rx,
+    let tx1_ans = result.unwrap(place_sdk.live.settle_entry_main__add_item__z(mut conn, tx1_intent, wake_rx,
         clock, 5000u64))
     if let FateReplied(Returned(Ok(1u32)), _) = tx1_ans {} else {
         fail("tx1 did not return Ok(1)")
     }
     wait_for_board(mut conn, board_h, 1u64, wake_rx, clock)
     {
-        if let Some(c1) = place_sdk.live.get_counter(conn, board_h, ()) {
+        if let Some(c1) = place_sdk.live.get_slot_main__board__counter__z(conn, board_h, ()) {
             if c1 != 1u64 {
                 fail("live counter cell mismatch after tx1")
             }
         } else {
             fail("live get_counter missing after tx1")
         }
-        let Some(n1) = place_sdk.live.get_notes(conn, board_h, 1u32) else {
+        let Some(n1) = place_sdk.live.get_slot_main__board__notes__z(conn, board_h, 1u32) else {
             fail("live get_notes missed present Option::None row")
         }
         if n1 != None {
@@ -477,27 +495,27 @@ pub fn main(a: Args, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Re
     }
 
     // Submit typed transaction #2 via one-shot `add_item` and verify Desc[String] live ordering.
-    let tx2_ans = result.unwrap(place_sdk.live.add_item(mut conn,
+    let tx2_ans = result.unwrap(place_sdk.live.entry_main__add_item__z(mut conn,
         place_sdk.place.Item(title: string.from("zeta"), done: true), wake_rx, clock, 5000u32))
     if let FateReplied(Returned(Ok(2u32)), _) = tx2_ans {} else {
         fail("tx2 did not return Ok(2)")
     }
     wait_for_board(mut conn, board_h, 2u64, wake_rx, clock)
     {
-        let Some(live_ranked) = place_sdk.live.rows_ranked(conn, board_h) else {
+        let Some(live_ranked) = place_sdk.live.rows_slot_main__board__ranked__z(conn, board_h) else {
             fail("live rows_ranked missing after tx2")
         }
         if list.len(live_ranked) != 2u64 || live_ranked[0u64].key.1.value != "zeta" ||
             live_ranked[1u64].key.1.value != "alpha" {
             fail("live Desc[String] ordering mismatch after Delta")
         }
-        let Some(live_map) = place_sdk.live.map_ranked(conn, board_h) else {
+        let Some(live_map) = place_sdk.live.map_slot_main__board__ranked__z(conn, board_h) else {
             fail("live map_ranked missing")
         }
         if map.len(live_map) != 2u64 {
             fail("live map_ranked len mismatch")
         }
-        let Some(live_zeta) = place_sdk.live.get_ranked(conn, board_h, (1u32, std.codec.Desc(
+        let Some(live_zeta) = place_sdk.live.get_slot_main__board__ranked__z(conn, board_h, (1u32, std.codec.Desc(
             value: string.from("zeta")))) else {
             fail("live get_ranked missed zeta")
         }
@@ -510,9 +528,9 @@ pub fn main(a: Args, clock: Clock, random: Random, tasks: Tasks, net: Net) -> Re
     }
 
     // Submit failing domain transaction ("bad") -> verify `pending` retains it, then `acknowledge` clears it!
-    let (_, bad_intent) = result.unwrap(place_sdk.live.start_add_item(mut conn,
+    let (_, bad_intent) = result.unwrap(place_sdk.live.start_entry_main__add_item__z(mut conn,
         place_sdk.place.Item(title: string.from("bad"), done: false), Some(5000u32), None))
-    let bad_ans = result.unwrap(place_sdk.live.settle_add_item(mut conn, bad_intent, wake_rx,
+    let bad_ans = result.unwrap(place_sdk.live.settle_entry_main__add_item__z(mut conn, bad_intent, wake_rx,
         clock, 5000u64))
     if let FateReplied(Returned(Error(msg)), _) = view bad_ans {
         if msg != "rejected" {

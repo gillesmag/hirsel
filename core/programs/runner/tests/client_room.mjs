@@ -103,7 +103,7 @@ async function exchange() {
     });
     clients.push(client);
     await client.whenReady();
-    return bind(client).room.runner.room_law_admit(undefined, handlers);
+    return bind(client).room.modules.runner.entries.room_law_admit(undefined, handlers);
   }
   const ready = Promise.withResolvers(), pending = Promise.withResolvers(), last = Promise.withResolvers();
   const published = Promise.withResolvers(), read = Promise.withResolvers(), clear = Promise.withResolvers();
@@ -195,7 +195,7 @@ async function exchange() {
   for (let hello = 1; hello <= 4; hello++) {
     await readyAgain.promise;
     assert.equal(deviceAsks, hello);
-    assert.deepEqual(await stable.call.runner.room_law_barrier(hello), {tag: 'Returned', value: hello});
+    assert.deepEqual(await stable.call.modules.runner.entries.room_law_barrier(hello), {tag: 'Returned', value: hello});
     if (hello < 4) {
       readyAgain = Promise.withResolvers();
       transport.close(1000);
@@ -227,9 +227,9 @@ async function exchange() {
   clients.push(recovering);
   await recovering.whenReady();
   const api = bind(recovering);
-  const pendingBarrier = api.call.runner.room_law_barrier(37);
+  const pendingBarrier = api.call.modules.runner.entries.room_law_barrier(37);
   let admissions = 0;
-  api.room.runner.room_law_admit(undefined, {
+  api.room.modules.runner.entries.room_law_admit(undefined, {
     onSeat(id) { if (id !== undefined && ++admissions === 4) renewed.resolve(); }
   });
   await renewed.promise;

@@ -87,7 +87,7 @@ final class AbiTests: XCTestCase {
         try await withRuntime { runtime in
             let session = try await open(runtime)
             // The kernel validates the Welcome against this slice before placing a call.
-            let answer = try await call(session, Place.main.answer, 0)
+            let answer = try await call(session, Place.Modules.main.Entries.answer, 0)
             XCTAssertEqual(answer, 7)
             #if targetEnvironment(simulator)
             XCTAssertEqual(placeConfiguration.target, "aarch64-apple-ios-sim")

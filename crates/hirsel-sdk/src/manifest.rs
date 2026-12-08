@@ -47,10 +47,9 @@ pub(super) fn value(describe: &BindingIr<'_>) -> Value {
 }
 
 fn entry_json(entry: &BindingEntry<'_>) -> Value {
-    let (name, module) = entry.path.split_last().expect("validated stub path");
     let mut value = json!({
-        "module": module,
-        "name": name,
+        "module": entry.key.module,
+        "name": entry.key.name,
         "kind": entry.kind(),
         "recovery": entry.recovery(),
         "identity": entry.identity,

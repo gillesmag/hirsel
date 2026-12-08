@@ -34,7 +34,11 @@ mod tap_laws;
 type Law<T = ()> = Result<T, String>;
 
 fn require(condition: bool, assertion: &str) -> Law {
-    if condition { Ok(()) } else { Err(assertion.to_owned()) }
+    if condition {
+        Ok(())
+    } else {
+        Err(assertion.to_owned())
+    }
 }
 
 fn codec<T>(result: Result<T, hirsel_client::codec::CodecError>) -> Law<T> {
@@ -48,14 +52,20 @@ const DIGEST: [u8; 2] = [37, 99];
 const NOW: u64 = 1_369_353_600_000;
 
 fn budget() -> Budget {
-    Budget { bytes: 1_000_000, work: 10_000 }
+    Budget {
+        bytes: 1_000_000,
+        work: 10_000,
+    }
 }
 
 fn config() -> Open {
     Open {
         required: vec![Capability::SessionMemory, Capability::Live],
         hard: budget(),
-        reserve: Budget { bytes: 1024, work: 32 },
+        reserve: Budget {
+            bytes: 1024,
+            work: 32,
+        },
     }
 }
 
@@ -86,7 +96,11 @@ fn memory_place() -> PlaceConfiguration {
     place_of(
         (0..12u8)
             .map(|index| {
-                let kind = if index == 6 || index == 11 { EntryRole::Query } else { EntryRole::Call };
+                let kind = if index == 6 || index == 11 {
+                    EntryRole::Query
+                } else {
+                    EntryRole::Call
+                };
                 let want = Want {
                     identity: vec![index],
                     args_fp: u64::from(index) * 2 + 1,
@@ -106,8 +120,19 @@ fn memory_place() -> PlaceConfiguration {
 }
 
 fn room_place() -> (Want, PlaceConfiguration) {
-    let want = Want { identity: vec![1], args_fp: 1, result_fp: 2, recovery: None };
-    let entry = entry(want.clone(), EntryRole::Room { state: anything, message: anything });
+    let want = Want {
+        identity: vec![1],
+        args_fp: 1,
+        result_fp: 2,
+        recovery: None,
+    };
+    let entry = entry(
+        want.clone(),
+        EntryRole::Room {
+            state: anything,
+            message: anything,
+        },
+    );
     (want, place_of(vec![entry]))
 }
 
@@ -189,11 +214,16 @@ impl Peer {
     }
 
     fn received(&mut self, frame: Frame) -> Law {
-        self.input(StepInput::Received(self.attempt, frame)).map(drop)
+        self.input(StepInput::Received(self.attempt, frame))
+            .map(drop)
     }
 
     fn hello(&mut self, reconnecting: bool, configuration: Open) -> Law {
-        self.host(if reconnecting { HostCommand::Reconnect } else { HostCommand::Open(configuration) })?;
+        self.host(if reconnecting {
+            HostCommand::Reconnect
+        } else {
+            HostCommand::Open(configuration)
+        })?;
         let Some(Frame::Hello(wants, _, _)) = self.sends.first().cloned() else {
             return Err("Hello missing".into());
         };
@@ -215,7 +245,10 @@ impl Peer {
             share_calls: 256,
             share_bytes: 1_000_000,
         };
-        let caller = Caller { issuer: 2, subject: vec![1] };
+        let caller = Caller {
+            issuer: 2,
+            subject: vec![1],
+        };
         self.received(Frame::Welcome(
             caller,
             self.attempt,
@@ -226,7 +259,9 @@ impl Peer {
             self.place.target.clone(),
             self.place.allowance,
             NOW,
-            100_000, StoreId { hi: 0, lo: 0 }, 0,
+            100_000,
+            StoreId { hi: 0, lo: 0 },
+            0,
         ))?;
         for i in 0..self.place.entries.len() as u32 {
             self.received(Frame::Placed(Entry::Ready(if i == 11 { 0 } else { i })))?;
@@ -243,14 +278,24 @@ impl Peer {
     }
 
     fn pending(&self) -> Vec<Vec<u8>> {
-        self.state.pending().into_iter().map(|intent| intent.intent).collect()
+        self.state
+            .pending()
+            .into_iter()
+            .map(|intent| intent.intent)
+            .collect()
     }
 
     fn call(&mut self, item: &CallItem) -> Law<(CallItem, Vec<u8>)> {
         let id = codec(encode(&self.next_call))?;
         self.next_call += 1;
         let want = self.place.entries[item.slot as usize].want.clone();
-        self.host(HostCommand::Call(id.clone(), want, item.arg.clone(), Some(item.deadline_ms), Vec::new()))?;
+        self.host(HostCommand::Call(
+            id.clone(),
+            want,
+            item.arg.clone(),
+            Some(item.deadline_ms),
+            Vec::new(),
+        ))?;
         let sent = match self.sends.last() {
             Some(Frame::Call(items, local)) if local.is_empty() && !items.is_empty() => {
                 items[items.len() - 1].clone()
@@ -261,7 +306,8 @@ impl Peer {
             sent.slot == item.slot && sent.deadline_ms == item.deadline_ms && sent.arg == item.arg,
             "Call changed its binding, argument or deadline",
         )?;
-        self.calls.insert((item.stream.n, item.p), (sent.clone(), id.clone()));
+        self.calls
+            .insert((item.stream.n, item.p), (sent.clone(), id.clone()));
         self.sends.clear();
         Ok((sent, id))
     }
@@ -286,7 +332,8 @@ impl Peer {
                     let want = entry.want.clone();
                     self.host(HostCommand::Subscribe(handle, want, arg.clone()))?;
                 }
-                let Some(Frame::Subscribe(actual, placed, bytes, sent_cursor, _, _)) = self.sends.last()
+                let Some(Frame::Subscribe(actual, placed, bytes, sent_cursor, _, _)) =
+                    self.sends.last()
                 else {
                     return Err("Subscribe missing".into());
                 };
@@ -307,7 +354,10 @@ impl Peer {
                 self.sends.clear();
             }
             Frame::Unsubscribe(wire) => {
-                let handle = self.subscriptions.remove(&wire).ok_or("Unsubscribe of an unknown ID")?;
+                let handle = self
+                    .subscriptions
+                    .remove(&wire)
+                    .ok_or("Unsubscribe of an unknown ID")?;
                 self.host(HostCommand::Unsubscribe(handle))?;
                 require(
                     self.sends.last() == Some(&Frame::Unsubscribe(self.handles[&wire])),
@@ -328,7 +378,11 @@ impl Peer {
             .into_iter()
             .map(|done| {
                 let (item, _) = &self.calls[&(done.stream.n, done.p)];
-                Done { stream: item.stream.clone(), p: item.p, outcome: done.outcome }
+                Done {
+                    stream: item.stream.clone(),
+                    p: item.p,
+                    outcome: done.outcome,
+                }
             })
             .collect()
     }
@@ -348,7 +402,14 @@ impl Peer {
                         }
                     })
                     .collect();
-                Frame::Batch(version, Server::Holder, 0, groups, self.translated(stored), local)
+                Frame::Batch(
+                    version,
+                    Server::Holder,
+                    0,
+                    groups,
+                    self.translated(stored),
+                    local,
+                )
             }
             Frame::Reset(version, _, _, stored, local) => {
                 Frame::Reset(version, Server::Holder, 0, self.translated(stored), local)
@@ -387,7 +448,10 @@ impl Peer {
                 require(changed.len() == cuts.len(), "wrong set of changed handles")?;
                 for cut in cuts {
                     let handle = self.subscriptions[&cut.get("sub").u32().unwrap()];
-                    let image = self.images.get(&handle).ok_or("Cut names an absent image")?;
+                    let image = self
+                        .images
+                        .get(&handle)
+                        .ok_or("Cut names an absent image")?;
                     require(
                         changed.get(&handle) == Some(&(cut.get("complete") == &Json::Bool(true)))
                             && image.len() as u64 == cut.get("rows").u64().unwrap()
@@ -421,18 +485,25 @@ impl Peer {
         let expected = step.get("fates").list();
         require(fates.len() == expected.len(), "wrong Fate count")?;
         for (fate, expected) in fates.iter().zip(expected) {
-            let key = (expected.get("n").u64().unwrap(), expected.get("p").u64().unwrap());
+            let key = (
+                expected.get("n").u64().unwrap(),
+                expected.get("p").u64().unwrap(),
+            );
             let (_, id) = &self.calls[&key];
             let FateOutcome::Runner(outcome, delivered_at) = &fate.outcome else {
                 return Err("wrong Fate kind".into());
             };
             require(
                 fate.intent == *id
-                    && expected.get("outcome").text() == Some(hex(&codec(encode(outcome))?).as_str())
+                    && expected.get("outcome").text()
+                        == Some(hex(&codec(encode(outcome))?).as_str())
                     && Some(*delivered_at) == version,
                 "wrong Fate, outcome or delivery version",
             )?;
-            require(!self.pending().contains(id), "Fate published before pending retired")?;
+            require(
+                !self.pending().contains(id),
+                "Fate published before pending retired",
+            )?;
         }
         Ok(())
     }
@@ -454,11 +525,15 @@ fn replay(test: &Json) -> Law {
     for step in test.get("steps").list() {
         let name = step.get("peer").text().ok_or("step without peer")?;
         if step.get("open") == &Json::Bool(true) {
-            let peer = peers.entry(name.to_owned()).or_insert_with(|| Peer::new(memory_place()));
+            let peer = peers
+                .entry(name.to_owned())
+                .or_insert_with(|| Peer::new(memory_place()));
             peer.open_with(peer.state.is_offline(), config())?;
             continue;
         }
-        let peer = peers.get_mut(name).ok_or("step for a peer that never opened")?;
+        let peer = peers
+            .get_mut(name)
+            .ok_or("step for a peer that never opened")?;
         if let Some(code) = step.get("lose").u32() {
             peer.input(StepInput::Lost(peer.attempt, code))?;
             peer.page()?;
@@ -483,14 +558,28 @@ fn malformed_and_budget() -> Law {
         value: Some(codec(encode(&1u64))?),
     };
     let good = Group::Complete(1, Vec::new(), vec![row.clone()]);
-    let frame = Frame::Batch(1, Server::Holder, 0, vec![good.clone()], Vec::new(), Vec::new());
-    let size = Budget { bytes: codec(encode(&frame))?.len() as u64, work: 2 };
+    let frame = Frame::Batch(
+        1,
+        Server::Holder,
+        0,
+        vec![good.clone()],
+        Vec::new(),
+        Vec::new(),
+    );
+    let size = Budget {
+        bytes: codec(encode(&frame))?.len() as u64,
+        work: 2,
+    };
     peer.received(frame)?;
-    let short = Budget { bytes: size.bytes, work: 1 };
+    let short = Budget {
+        bytes: size.bytes,
+        work: 1,
+    };
     // Bug: a pull that cannot afford the head consumes it, or a second ask changes the price.
     for _ in 0..2 {
         require(
-            peer.host(HostCommand::Pull(short.clone()))? == Some(PullResult::NeedBudget(size.clone())),
+            peer.host(HostCommand::Pull(short.clone()))?
+                == Some(PullResult::NeedBudget(size.clone())),
             "budget did not preserve the exact head",
         )?;
     }
@@ -511,9 +600,15 @@ fn malformed_and_budget() -> Law {
         peer.host(HostCommand::Pull(budget()))? == Some(PullResult::Empty),
         "a sufficient retry delivered the unit more than once",
     )?;
-    require(!peer.state.can_receive(), "the session would read while its host holds a page")?;
+    require(
+        !peer.state.can_receive(),
+        "the session would read while its host holds a page",
+    )?;
     peer.host(HostCommand::Release(page.id))?;
-    require(peer.state.can_receive(), "a released page still holds the session")?;
+    require(
+        peer.state.can_receive(),
+        "a released page still holds the session",
+    )?;
 
     let invalid = Group::Delta(2, None, Vec::new(), Vec::new());
     let original = CallItem {
@@ -525,147 +620,73 @@ fn malformed_and_budget() -> Law {
         arg: Vec::new(),
     };
     let (sent, id) = peer.call(&original)?;
-    let owed = vec![Fate { intent: id, outcome: FateOutcome::LocallyUnknown }];
-    let done = Done { stream: sent.stream, p: sent.p, outcome: Outcome::Returned(Vec::new()) };
-    peer.received(Frame::Batch(2, Server::Holder, 0, vec![good, invalid], vec![done], Vec::new()))?;
+    let owed = vec![Fate {
+        intent: id,
+        outcome: FateOutcome::LocallyUnknown,
+    }];
+    let done = Done {
+        stream: sent.stream,
+        p: sent.p,
+        outcome: Outcome::Returned(Vec::new()),
+    };
+    peer.received(Frame::Batch(
+        2,
+        Server::Holder,
+        0,
+        vec![good, invalid],
+        vec![done],
+        Vec::new(),
+    ))?;
     require(
-        peer.page()? == Publication::Ended(PublishedEnd { reason: EndReason::Malformed, fates: owed }),
+        peer.page()?
+            == Publication::Ended(PublishedEnd {
+                reason: EndReason::Malformed,
+                fates: owed,
+            }),
         "late malformed group exposed a partial unit or its staged reply",
     )?;
 
     let mut limited = Peer::new(memory_place());
-    let hard = Budget { bytes: 1_000_000, work: 2 };
+    let hard = Budget {
+        bytes: 1_000_000,
+        work: 2,
+    };
     let open = Open {
         required: vec![Capability::SessionMemory],
         hard: hard.clone(),
-        reserve: Budget { bytes: 1024, work: 1 },
+        reserve: Budget {
+            bytes: 1024,
+            work: 1,
+        },
     };
     limited.open_with(false, open)?;
     limited.host(HostCommand::Subscribe(101, want, Vec::new()))?;
     let big = Frame::Batch(
         1,
-        Server::Holder, 0,
+        Server::Holder,
+        0,
         vec![Group::Complete(1, Vec::new(), vec![row.clone(), row])],
         Vec::new(),
         Vec::new(),
     );
-    let required = Budget { bytes: codec(encode(&big))?.len() as u64, work: 3 };
+    let required = Budget {
+        bytes: codec(encode(&big))?.len() as u64,
+        work: 3,
+    };
     limited.received(big)?;
-    let capacity = CapacityEnd { required, hard, owed: Vec::new() };
-    let end = PublishedEnd { reason: EndReason::Capacity(capacity), fates: Vec::new() };
+    let capacity = CapacityEnd {
+        required,
+        hard,
+        owed: Vec::new(),
+    };
+    let end = PublishedEnd {
+        reason: EndReason::Capacity(capacity),
+        fates: Vec::new(),
+    };
     require(
         limited.page()? == Publication::Ended(end),
         "oversize head failed to publish a capacity end",
     )
-}
-
-fn call_routes(file: &Path) -> Law {
-    let routes = Json::read(file);
-    let routes = routes.list();
-    let entries: Vec<EntryValidation> = routes
-        .iter()
-        .enumerate()
-        .map(|(slot, route)| {
-            let recovery = match route.get("recovery").text() {
-                None => None,
-                Some("Recovered") => Some(Recovery::Recovered),
-                Some("Unrecovered") => Some(Recovery::Unrecovered),
-                Some("Participating") => Some(Recovery::Participating),
-                Some(other) => panic!("unknown recovery mode {other}"),
-            };
-            let want = Want { identity: vec![slot as u8], args_fp: 1, result_fp: 2, recovery };
-            let granted = route.get("kind").text() == Some("granted");
-            entry(want, if granted { EntryRole::Granted } else { EntryRole::Call })
-        })
-        .collect();
-    let mut peer = Peer::new(place_of(entries.clone()));
-    peer.open()?;
-    let mut stream_id: Option<StreamId> = None;
-    for (slot, route) in routes.iter().enumerate() {
-        let kind = route.get("kind").text().unwrap_or("");
-        let id = vec![slot as u8];
-        peer.host(HostCommand::Call(id.clone(), entries[slot].want.clone(), id.clone(), Some(1000), Vec::new()))?;
-        let Some(Frame::Call(stream, local)) = peer.sends.pop() else {
-            return Err(format!("missing call for {kind}"));
-        };
-        let sent = Frame::Call(stream.clone(), local.clone());
-        let outcome = if route.get("reply").text() == Some("InDoubt") {
-            Outcome::InDoubt
-        } else {
-            Outcome::Returned(id.clone())
-        };
-        let reply = match route.get("wire").text() {
-            Some("CallItem") => {
-                let [item] = stream.as_slice() else {
-                    return Err(format!("{kind} must use CallItem"));
-                };
-                require(local.is_empty(), "a stored call carried a local item")?;
-                let stream_id = stream_id.get_or_insert_with(|| item.stream.clone());
-                require(
-                    item.slot == slot as u32
-                        && item.stream == *stream_id
-                        && Some(item.p) == route.get("position").u64()
-                        && item.arg == id,
-                    &format!("wrong stream, position or arguments for {kind}"),
-                )?;
-                let done = Done { stream: item.stream.clone(), p: item.p, outcome: outcome.clone() };
-                Frame::Batch(1, Server::Holder, 0, Vec::new(), vec![done], Vec::new())
-            }
-            Some("LocalItem") => {
-                let [item] = local.as_slice() else {
-                    return Err("missing LocalItem".into());
-                };
-                require(
-                    stream.is_empty() && item.slot == slot as u32 && item.arg == id,
-                    "wrong local slot or arguments",
-                )?;
-                let done = LocalDone { id: item.id, outcome: outcome.clone() };
-                Frame::Batch(1, Server::Holder, 0, Vec::new(), Vec::new(), vec![done])
-            }
-            _ => return Err("unknown wire list".into()),
-        };
-        if let Some(code) = route.get("loss").u32() {
-            peer.input(StepInput::Lost(peer.attempt, code))?;
-            let Publication::Gap(gap) = peer.page()? else {
-                return Err("missing transport gap".into());
-            };
-            peer.open_with(true, config())?;
-            if route.get("reconnect").text() == Some("LocallyUnknown") {
-                let unknown = Fate { intent: id, outcome: FateOutcome::LocallyUnknown };
-                require(
-                    gap.fates == [unknown] && peer.sends.is_empty(),
-                    "granted call could run twice",
-                )?;
-                continue;
-            }
-            require(
-                route.get("reconnect").text() == Some("resend")
-                    && gap.fates.is_empty()
-                    && peer.sends == [sent],
-                "compute retry changed its identity, position or arguments",
-            )?;
-            peer.sends.clear();
-        }
-        peer.received(reply)?;
-        let unit = peer.page()?;
-        if route.get("end").text() == Some("Incompatible") {
-            let rejected = PublishedEnd {
-                reason: EndReason::Malformed,
-                fates: vec![Fate { intent: id, outcome: FateOutcome::LocallyUnknown }],
-            };
-            require(
-                peer.state.is_ended() && unit == Publication::Ended(rejected),
-                "wire InDoubt published a granted Fate",
-            )?;
-        } else {
-            let Publication::Batch(batch) = unit else {
-                return Err("missing call publication".into());
-            };
-            let fate = Fate { intent: id, outcome: FateOutcome::Runner(outcome, 1) };
-            require(batch.fates == [fate], "wrong call fate")?;
-        }
-    }
-    Ok(())
 }
 
 fn five() -> Law<CallItem> {
@@ -687,26 +708,46 @@ fn crash_at_send() -> Law {
     peer.input(StepInput::Lost(peer.attempt, 1006))?;
     peer.page()?;
     peer.host(HostCommand::Detach(id.clone()))?;
-    require(peer.pending() == [id.clone()], "detach forgot a potentially executed request")?;
+    require(
+        peer.pending() == [id.clone()],
+        "detach forgot a potentially executed request",
+    )?;
     peer.open_with(true, config())?;
     require(
         peer.sends == [Frame::Call(vec![original.clone()], Vec::new())],
         "same-process retry changed the send identity",
     )?;
     let returned = Outcome::Returned(item.arg.clone());
-    let done = Done { stream: original.stream.clone(), p: original.p, outcome: returned.clone() };
-    peer.received(Frame::Batch(8, Server::Holder, 0, Vec::new(), vec![done], Vec::new()))?;
+    let done = Done {
+        stream: original.stream.clone(),
+        p: original.p,
+        outcome: returned.clone(),
+    };
+    peer.received(Frame::Batch(
+        8,
+        Server::Holder,
+        0,
+        Vec::new(),
+        vec![done],
+        Vec::new(),
+    ))?;
     let settled = PublishedBatch {
         version: Some(8),
         groups: Vec::new(),
-        fates: vec![Fate { intent: id, outcome: FateOutcome::Runner(returned, 8) }],
+        fates: vec![Fate {
+            intent: id,
+            outcome: FateOutcome::Runner(returned, 8),
+        }],
     };
     require(
         peer.page()? == Publication::Batch(settled),
         "stored reply did not settle the original intent",
     )?;
     let mut fresh = ClientState::new(memory_place(), 3800);
-    let required = Open { required: vec![Capability::CrashDurable], ..config() };
+    let required = Open {
+        required: vec![Capability::CrashDurable],
+        ..config()
+    };
     let output = fresh.step(StepInput::Host(HostCommand::Open(required)));
     require(
         output.refusal == Some(EndReason::CapabilityUnavailable(Capability::CrashDurable))
@@ -728,12 +769,26 @@ fn crash_at_send() -> Law {
     expired.page()?;
     expired.open_with(true, config())?;
     let refused = Outcome::Refused(Refusal::HistoryUnavailable);
-    let done = Done { stream: old.stream, p: old.p, outcome: refused };
-    expired.received(Frame::Batch(8, Server::Holder, 0, Vec::new(), vec![done], Vec::new()))?;
+    let done = Done {
+        stream: old.stream,
+        p: old.p,
+        outcome: refused,
+    };
+    expired.received(Frame::Batch(
+        8,
+        Server::Holder,
+        0,
+        Vec::new(),
+        vec![done],
+        Vec::new(),
+    ))?;
     let unknown = PublishedBatch {
         version: Some(8),
         groups: Vec::new(),
-        fates: vec![Fate { intent: lost_id, outcome: FateOutcome::LocallyUnknown }],
+        fates: vec![Fate {
+            intent: lost_id,
+            outcome: FateOutcome::LocallyUnknown,
+        }],
     };
     require(
         expired.page()? == Publication::Batch(unknown),
@@ -754,16 +809,24 @@ fn crashed_process() -> Law {
     // The supervising host knows the child accepted a Send, but has no recorded reply or
     // recoverable identity, so the interrupted submission has an unknown outcome.
     let restarted = ClientState::new(memory_place(), 3801);
-    require(restarted.pending().is_empty(), "process restart exposed volatile intent")
+    require(
+        restarted.pending().is_empty(),
+        "process restart exposed volatile intent",
+    )
 }
 
 fn exit_at_send() -> Law {
     let mut peer = Peer::new(memory_place());
     peer.open()?;
     peer.call(&five()?)?;
-    require(peer.pending().len() == 1, "the child retired the unsatisfied intent")?;
+    require(
+        peer.pending().len() == 1,
+        "the child retired the unsatisfied intent",
+    )?;
     let mut out = std::io::stdout();
-    out.write_all(b"sent").and_then(|()| out.flush()).map_err(|e| e.to_string())?;
+    out.write_all(b"sent")
+        .and_then(|()| out.flush())
+        .map_err(|e| e.to_string())?;
     std::process::exit(86)
 }
 
@@ -775,8 +838,14 @@ fn close_loss(file: &Path) -> Law {
         // attempt and no frame carries it (RUNNER-SPEC "Upgrade credential").
         peer.credential = Some(vec![17, 21]);
         peer.hello(false, config())?;
-        require(peer.asked == 1, &format!("{name}: the open did not ask for one credential"))?;
-        let code = test.get("transportCode").u32().ok_or("close case without a code")?;
+        require(
+            peer.asked == 1,
+            &format!("{name}: the open did not ask for one credential"),
+        )?;
+        let code = test
+            .get("transportCode")
+            .u32()
+            .ok_or("close case without a code")?;
         peer.input(StepInput::Lost(peer.attempt, code))?;
         require(
             peer.state.is_offline() && peer.state.last_close_code() == test.get("peerCode").u32(),
@@ -784,7 +853,10 @@ fn close_loss(file: &Path) -> Law {
         )?;
         peer.page()?;
         peer.hello(true, config())?;
-        require(peer.asked == 2, &format!("{name}: the retry did not ask for a fresh credential"))?;
+        require(
+            peer.asked == 2,
+            &format!("{name}: the retry did not ask for a fresh credential"),
+        )?;
         println!("PASS {name}");
     }
     Ok(())
@@ -796,16 +868,29 @@ fn run(args: &[String]) -> Law {
     }
     let live = |url: &str| -> Law<Live> {
         let address = Address::parse(url).ok_or("expected a ws:// URL")?;
-        Ok(Live { address, place: remote_place::configuration() })
+        Ok(Live {
+            address,
+            place: remote_place::configuration(),
+        })
     };
     let (events, emit, room) = (
-        &remote_place::place::runner::swift_events,
-        &remote_place::place::runner::swift_emit,
-        &remote_place::place::runner::swift_room,
+        &remote_place::place::modules::runner::entries::swift_events,
+        &remote_place::place::modules::runner::entries::swift_emit,
+        &remote_place::place::modules::runner::entries::swift_room,
     );
     if args.get(1).map(String::as_str) == Some("--frames") {
-        let number = |at: usize| args.get(at).and_then(|n| n.parse().ok()).ok_or("--frames HZ SECONDS URL");
-        return frames(&live(args.get(4).ok_or("--frames HZ SECONDS URL")?)?, events, emit, number(2)?, number(3)?);
+        let number = |at: usize| {
+            args.get(at)
+                .and_then(|n| n.parse().ok())
+                .ok_or("--frames HZ SECONDS URL")
+        };
+        return frames(
+            &live(args.get(4).ok_or("--frames HZ SECONDS URL")?)?,
+            events,
+            emit,
+            number(2)?,
+            number(3)?,
+        );
     }
     let corpus = Path::new(args.get(1).ok_or("usage: corpus CORPUS DIGEST [URL]")?);
     require(
@@ -827,7 +912,7 @@ fn run(args: &[String]) -> Law {
     close_loss(&beside("client-close-loss.json"))?;
     malformed_and_budget()?;
     println!("PASS malformed_peers and budgeted_pull");
-    call_routes(&beside("client-call-routes.json"))?;
+    roles::call_routes(&beside("client-call-routes.json"))?;
     println!("PASS compute, granted, recovered, unrecovered and participating call routes");
     crash_at_send()?;
     crashed_process()?;
