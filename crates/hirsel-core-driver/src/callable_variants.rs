@@ -210,7 +210,7 @@ fn collect<'m>(
         }
         c.visit(target, &bindings)?;
     }
-    if let Some(path) = std::env::var_os("HIRSEL_STD_INVENTORY") {
+    if let Some(path) = hirsel_core_ids::dev_diag::DevDiag::StdInventory.get() {
         c.inventory(std::path::Path::new(&path))?;
     }
     // An original is retained exactly when an unknown call or a function value

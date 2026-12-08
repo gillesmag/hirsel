@@ -7,7 +7,9 @@ use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub fn enabled() -> bool {
-    std::env::var_os("HIRSEL_TRACE_REQUEST_PHASES").is_some_and(|value| value == "1")
+    hirsel_core_ids::dev_diag::DevDiag::TraceRequestPhases
+        .get()
+        .is_some_and(|value| value == "1")
 }
 
 pub fn parse_work(parsed_bytes: usize, parse_misses: usize, parse_hits: usize) {

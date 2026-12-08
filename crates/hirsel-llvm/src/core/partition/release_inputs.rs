@@ -70,7 +70,7 @@ pub(super) fn with_prepared<R, E>(
     let plan = partition
         .and_then(|(own, bound)| partitions(&module, &analyses.items.function_symbols, own, bound));
     let bodies = bodies::Bodies::seal(module.to_mut(), scratch()?)?;
-    let printed = std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE");
+    let printed = hirsel_core_ids::dev_diag::DevDiag::LlvmPrintedOracle.get();
     let count = plan.as_ref().map_or(1, Vec::len);
     let prepared = Prepared {
         module: &module,

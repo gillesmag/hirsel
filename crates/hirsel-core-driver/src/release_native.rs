@@ -11,6 +11,7 @@
 //! held, and its object is cut per part. An unchanged definition is generated
 //! once, whichever program and build reached it.
 use super::*;
+use hirsel_core_ids::dev_diag::DevDiag;
 #[path = "release_partitioning.rs"]
 mod partitioning;
 #[path = "release_native/parts.rs"]
@@ -192,9 +193,9 @@ fn emit_release_image(
     // and every other caller, foreign or not, keeps the stackful bodies, so it
     // holds however the image is linked or launched.
     // A capture build keeps every wait stackful (docs/capture-build.md).
-    if !options.capture && std::env::var_os(hirsel_core_ir::returnable::DISABLE).is_none() {
+    if !options.capture && !DevDiag::DisableReturnable.is_set() {
         let applied = hirsel_core_ir::returnable::apply(&mut joined);
-        if std::env::var_os("HIRSEL_RETURNABLE_REPORT").is_some() {
+        if DevDiag::ReturnableReport.is_set() {
             eprint!("{}", hirsel_core_ir::returnable::report(&joined, &applied));
         }
     }
@@ -335,7 +336,7 @@ fn emit_release_image(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let printed = std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE").is_some();
+    let printed = DevDiag::LlvmPrintedOracle.is_set();
     let cached = if printed {
         None
     } else {
@@ -522,9 +523,7 @@ pub(super) fn release_objects(
 ) -> Result<Emitted, NativeStop> {
     let spool = super::object_product::Spool::new(store);
     let selection = codegen
-        .filter(|_| {
-            options.coverage.is_none() && std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE").is_none()
-        })
+        .filter(|_| options.coverage.is_none() && !DevDiag::LlvmPrintedOracle.is_set())
         .map(|codegen| {
             key(
                 "hirsel.release-unit-selection.v1",

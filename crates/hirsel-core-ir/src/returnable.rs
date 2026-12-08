@@ -50,9 +50,6 @@ use spawns::Spawn;
 pub(crate) use spawns::spawns;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// Set to any value, the driver leaves every wait stackful.
-pub const DISABLE: &str = "HIRSEL_NO_RETURNABLE";
-
 /// The record's area is only as aligned as its block and header make it,
 /// eight bytes (`tasks::FrameRecord`), so each level is laid out at that
 /// alignment: its word, then its child area, then its homes, and a home that

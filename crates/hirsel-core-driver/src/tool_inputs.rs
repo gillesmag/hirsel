@@ -489,10 +489,10 @@ const CAPTURE_VARIABLES: [&str; 2] = ["PATH", "LD_LIBRARY_PATH"];
 /// `HOME` and the default C driver's `LLVM_SYS_231_PREFIX` choose a place,
 /// whose bytes key what is read there; `HIRSEL_LLVM_PRINTED_ORACLE` writes a
 /// side report, as does `HIRSEL_RETURNABLE_REPORT`.
-const COMPILER_VARIABLES: [&str; 3] = [
-    hirsel_llvm_lazy::core::NO_FACTS_VARIABLE,
-    hirsel_llvm_lazy::core::PARTITION_VARIABLE,
-    hirsel_core_ir::returnable::DISABLE,
+const COMPILER_VARIABLES: [hirsel_core_ids::dev_diag::DevDiag; 3] = [
+    hirsel_core_ids::dev_diag::DevDiag::LlvmNoFacts,
+    hirsel_core_ids::dev_diag::DevDiag::LlvmPartitionInstructions,
+    hirsel_core_ids::dev_diag::DevDiag::DisableReturnable,
 ];
 
 /// What a capture's child tools observe besides their argv and the files
@@ -580,7 +580,7 @@ pub(crate) fn keyed_environment(children: &[(&str, &[u8])]) -> ContentHash {
     use std::os::unix::ffi::OsStrExt;
     let compiler = COMPILER_VARIABLES
         .into_iter()
-        .filter_map(|name| std::env::var_os(name).map(|value| (name, value)));
+        .filter_map(|setting| Some((setting.key()?, setting.get()?)));
     let mut bytes = Vec::new();
     let mut part = |part: &[u8]| {
         bytes.extend_from_slice(&(part.len() as u64).to_le_bytes());

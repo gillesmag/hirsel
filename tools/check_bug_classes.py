@@ -257,7 +257,7 @@ def child_paths(path, name):
     return {str(parent / f'{name}.rs'), str(parent / name) + '/'}
 
 
-def test_code(root, hits):
+def test_code(root, hits, *scans):
     """Test-only Rust that can contain a scanned file: test files and directories, and line ranges
     of test items. Only a file in the directory of a scanned or included file, or above it, can
     declare that file's module."""
@@ -265,8 +265,9 @@ def test_code(root, hits):
     for path, rows in hits['include'].items():
         for line, body in rows:
             if INCLUDE.match(body):
-                includes.append((path, line, str(Path(path).parent / re.search(r'"([^"]+)"', body)[1])))
-    scanned = {*hits['unbounded'], *hits['sigpipe'], *(p for p, _, _ in includes), *(i for _, _, i in includes)}
+                includes.append((path, line, os.path.normpath(Path(path).parent / re.search(r'"([^"]+)"', body)[1])))
+    scanned = {path for scan in scans for path in hits[scan]}
+    scanned.update(path for p, _, i in includes for path in (p, i))
     dirs = {str(parent) for path in scanned for parent in Path(path).parents}
     paths, ranges = set(), {}
     for path in hits['cfg_test']:
@@ -288,13 +289,13 @@ def test_code(root, hits):
 
 def test_path(path, test_paths):
     parts = Path(path).parts
-    return ('tests' in parts or 'benches' in parts or path.endswith(('_test.rs', '_tests.rs'))
+    return ('tests' in parts or 'benches' in parts or path.endswith(('/tests.rs', '_test.rs', '_tests.rs'))
             or path in test_paths or any(path.startswith(d) for d in test_paths if d.endswith('/')))
 
 
 def production_paths(root, hits, *scans):
     """(path, test ranges) for each hit file of `scans` that is not test code."""
-    test_paths, ranges = test_code(root, hits)
+    test_paths, ranges = test_code(root, hits, *scans)
     return {scan: [(path, ranges.get(path, ())) for path in hits[scan] if not test_path(path, test_paths)]
             for scan in scans}
 

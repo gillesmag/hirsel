@@ -73,7 +73,7 @@ struct Server {
 impl Server {
     fn compile(&self, compiler: hirsel_core_ids::CompilerIdentity) {
         let mut session = EditorSession::new(compiler);
-        let trace = std::env::var_os("HIRSEL_LSP_STATS").is_some();
+        let trace = hirsel_core_ids::dev_diag::DevDiag::LspStats.is_set();
         loop {
             let inputs = {
                 let mut state = self

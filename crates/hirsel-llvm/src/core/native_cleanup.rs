@@ -88,7 +88,7 @@ fn lower_native_module(
         provided,
         &mut native,
     )?;
-    if let Some(dir) = std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE") {
+    if let Some(dir) = hirsel_core_ids::dev_diag::DevDiag::LlvmPrintedOracle.get() {
         let mut text = sink::TextSink::default();
         text.no_jump_tables = provided.no_jump_tables;
         if function_sections {

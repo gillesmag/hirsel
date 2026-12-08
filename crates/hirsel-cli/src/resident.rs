@@ -71,11 +71,9 @@ const PROTOCOL: u32 = 6;
 /// expected build id (read at their first use). The dynamic loader's own
 /// variables ([`loader_variable`]) are startup variables too. Every other
 /// variable a request reads is its client's.
-const STARTUP_VARIABLES: [&str; 5] = [
+const STARTUP_VARIABLES: [&str; 3] = [
     "HIRSEL_MEMORY_LIMIT",
     "HIRSEL_GUARD_ORACLE",
-    hirsel_llvm_lazy::core::NO_FACTS_VARIABLE,
-    hirsel_llvm_lazy::core::PARTITION_VARIABLE,
     "HIRSEL_LLVM_EXPERIMENT_BUILD_ID",
 ];
 
@@ -161,8 +159,12 @@ fn loader_variable(name: &[u8]) -> bool {
 /// The digest of `env`'s [`STARTUP_VARIABLES`], set or unset, and of every
 /// loader variable it sets ([`loader_variable`]).
 fn startup_digest(env: &[(Vec<u8>, Vec<u8>)]) -> ContentHash {
+    use hirsel_core_ids::dev_diag::DevDiag;
     let mut parts: Vec<&[u8]> = Vec::new();
-    for name in STARTUP_VARIABLES {
+    let diagnostic_keys = [DevDiag::LlvmNoFacts, DevDiag::LlvmPartitionInstructions]
+        .into_iter()
+        .filter_map(DevDiag::key);
+    for name in STARTUP_VARIABLES.into_iter().chain(diagnostic_keys) {
         parts.push(name.as_bytes());
         match env.iter().find(|(n, _)| n == name.as_bytes()) {
             Some((_, value)) => parts.extend([&[1u8][..], value]),

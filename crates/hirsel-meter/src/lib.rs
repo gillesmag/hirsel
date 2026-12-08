@@ -532,7 +532,7 @@ impl Meter {
     /// have no external counter to control. perf acknowledges disable before
     /// any timestamp or counter-value JSON is formatted.
     pub fn write_metrics(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
-        if let Some(control) = std::env::var_os("PERF_CTL_FIFO") {
+        if let Some(control) = hirsel_core_ids::dev_diag::DevDiag::PerfControl.get() {
             use std::io::{BufRead, Write};
             let control = std::path::PathBuf::from(control);
             let mut ack =

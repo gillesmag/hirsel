@@ -477,7 +477,7 @@ fn cases() -> Vec<Case> {
             steps: vec![
                 llvm(build(MAIN)),
                 with(llvm(build(MAIN)), |s| {
-                    s.env = vec![(hirsel_llvm_lazy::core::NO_FACTS_VARIABLE, Some("1"))]
+                    s.env = vec![("HIRSEL_LLVM_NO_FACTS", Some("1"))]
                 }),
                 hit(llvm(build(MAIN))),
             ],

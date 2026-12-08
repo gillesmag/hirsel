@@ -675,6 +675,7 @@ STAGES = (
     source('spec narration', preflight(lambda: check_spec_narration(ROOT, blocking=True))),
     source('boundaries', preflight(lambda: check_boundaries(ROOT))),
     source('bug classes', preflight(lambda: check_bug_classes(ROOT))),
+    source('developer environment', script('tools/check_env_vars.py')),
     source('workflows', preflight(lambda: check_workflows(ROOT))),
     source('pool budgets', preflight(lambda: check_pool_budgets(ROOT))),
     source('notices', preflight(lambda: check_notices())),

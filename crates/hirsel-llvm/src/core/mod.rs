@@ -24,9 +24,7 @@ mod empty;
 mod engine;
 #[cfg(hirsel_lazy_core)]
 mod native_cleanup;
-pub use engine::{
-    NO_FACTS_VARIABLE, PARTITION_VARIABLE, facts_enabled, partition_instructions, supports_target,
-};
+pub use engine::{facts_enabled, partition_instructions, supports_target};
 #[cfg(hirsel_lazy_core)]
 pub use native_cleanup::emit_instance;
 #[cfg(hirsel_lazy_core)]

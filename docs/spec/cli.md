@@ -1395,10 +1395,11 @@ custom linker reports the lost answer. The client starts a `run` program after
 receiving the complete launch answer.
 
 A compiler reads a few variables once, when it starts:
-`HIRSEL_MEMORY_LIMIT`, `HIRSEL_GUARD_ORACLE`, `HIRSEL_LLVM_NO_FACTS`,
-`HIRSEL_LLVM_PARTITION_INSTRUCTIONS` and `HIRSEL_LLVM_EXPERIMENT_BUILD_ID`, and the
+`HIRSEL_MEMORY_LIMIT`, `HIRSEL_GUARD_ORACLE`, and `HIRSEL_LLVM_EXPERIMENT_BUILD_ID`, and the
 dynamic loader's own: every `LD_*` and `DYLD_*` variable and `GLIBC_TUNABLES`, such as
-`LD_LIBRARY_PATH` or `LD_DEBUG`. A resident compiler refuses a request
+`LD_LIBRARY_PATH` or `LD_DEBUG`. Builds with developer diagnostics enabled also
+read `HIRSEL_LLVM_NO_FACTS` and `HIRSEL_LLVM_PARTITION_INSTRUCTIONS` at startup.
+A resident compiler refuses a request
 whose digest of those variables differs from its own, and a request from
 another toolchain. The client then compiles in its own process, and the
 server keeps serving. A server re-reads its executable's identity for each

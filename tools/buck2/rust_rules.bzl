@@ -244,6 +244,8 @@ def _rust(rule, name, **attrs):
         attrs["features"] = attrs.get("features", []) + select({
             "root//tools/buck2:front_observer_enabled": ["front-observer"], "DEFAULT": [],
         })
+        if read_root_config("hirsel", "dev_diagnostics", "false") == "true":
+            attrs["features"] = attrs["features"] + ["dev-diagnostics"]
     rule(name = name, **attrs)
     if CLIPPY_TWINS:
         twin = attrs | dict(exec_compatible_with = [budget_constraint(pool_budget_name(*CLIPPY_REQUEST))], visibility = ["PUBLIC"])

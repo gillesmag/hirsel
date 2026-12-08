@@ -18,7 +18,7 @@ pub(super) fn emitter(
             target.llvm_features(),
             options.optimize
                 && matches!(options.backend, Backend::Llvm)
-                && std::env::var_os("HIRSEL_LLVM_PRINTED_ORACLE").is_some(),
+                && hirsel_core_ids::dev_diag::DevDiag::LlvmPrintedOracle.is_set(),
         ),
     )
 }

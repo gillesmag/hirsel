@@ -122,6 +122,10 @@ Debian package tools. Use `buck2 build //:hirsel-toolchain` for the host bundle
 with toolchain packages, or `buck2 build //:hirsel-toolchain-dist` for the
 distribution bundle with cross-target runtimes.
 
+Checked compilers read internal developer diagnostics. For a release-profile
+compiler used in diagnostic measurements, pass `-c hirsel.dev_diagnostics=true`
+to Buck2. Standard release builds ignore these developer environment variables.
+
 ### Compiler identity
 
 The compiler identity is what the compiler is, not where it was built or linked: two

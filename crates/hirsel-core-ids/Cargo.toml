@@ -9,6 +9,7 @@ rust-version.workspace = true
 [features]
 cost-profile = []
 front-observer = []
+dev-diagnostics = []
 
 [dependencies]
 serde = { version = "1", features = ["derive", "rc"] }

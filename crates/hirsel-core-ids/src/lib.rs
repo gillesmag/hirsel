@@ -8,6 +8,7 @@ pub mod cgroup;
 
 pub mod binding;
 pub mod darwin_abi;
+pub mod dev_diag;
 pub mod dir_port;
 pub mod embed;
 pub mod encoding;
