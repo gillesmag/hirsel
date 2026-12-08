@@ -278,6 +278,10 @@ def verify_code_closure(objects_map, code_dir, recipe, prefix="fleet/code/"):
 
 
 class SeatHandler(ObjectHandler):
+    # The fixture writes headers and body separately. Keep small responses from
+    # waiting for TCP delayed acknowledgments between requests on a reused socket.
+    disable_nagle_algorithm = True
+
     def code_denied(self, key):
         if not key.startswith("fleet/code/"):
             return False
@@ -328,6 +332,8 @@ class SeatHandler(ObjectHandler):
     def multipart_allowed(self, key):
         if self.code_denied(key):
             return False
+        if self.role == "control":
+            return key.startswith("fleet/control/")
         return self.role == "expiry" and key.startswith(("fleet/place/", "fleet/code/"))
 
     def multipart(self):
@@ -430,31 +436,22 @@ def refuse_legacy_seat(hirsel, work):
         assert not state.exists()
 
 
-def fleet_host_seat_opens_under_claim(hirsel, work, recipe, code):
+def fleet_host_seat_opens_under_claim(hirsel, work, recipe, code, build):
     refuse_legacy_seat(hirsel, work)
-    fixture = work / "objects.json"
-    fixture.write_text("{}")
-    with ObjectServer(fixture) as objects:
-        objects.RequestHandlerClass = SeatHandler
-        objects.conditions = []
-        objects.controller_reads = []
-        objects.writer_responses = []
-        objects.uploads = {}
-        drill(hirsel, work, recipe, code, objects)
+    drill(hirsel, work, recipe, code)
     without = work / "without"
     without.mkdir()
-    with ObjectServer(fixture) as objects:
-        drill(hirsel, without, recipe, code, objects, credentials=False)
+    drill(hirsel, without, recipe, code, credentials=False)
     (work / "proof").mkdir()
     standalone = work / "standalone"
-    subprocess.run([hirsel, "build", "--recipe", recipe, "--code-store", code, "-o", standalone],
+    subprocess.run([*build, "--entry", "hirsel.ai/fleet_seat@1/main/unseated", "-o", standalone],
                    cwd=work, check=True)
-    ended = subprocess.run([standalone], cwd=work, text=True, capture_output=True)
+    ended = subprocess.run([standalone, "--hirsel-install"], cwd=work, text=True, capture_output=True)
     assert ended.returncode == 1 and "NoSeat" in ended.stderr, (ended.returncode, ended.stderr)
     print("fleet_host_seat_opens_under_claim")
 
 
-def drill(hirsel, work, recipe, code, objects, credentials=True):
+def drill(hirsel, work, recipe, code, credentials=True):
     state, control = work / "host", work / "controlling"
     state.mkdir(mode=0o700)
     control.mkdir(mode=0o700)
@@ -462,8 +459,8 @@ def drill(hirsel, work, recipe, code, objects, credentials=True):
     pin = work / "context.hcfg"
     env = dict(os.environ, **scratch_xdg(work / "operator-cache", work / "operator"), XDG_CONFIG_HOME=str(work / "config"), TMPDIR=str(work))
 
-    def run(*args, code=0):
-        p = subprocess.run([hirsel, *args], env=env, text=True, capture_output=True)
+    def run(*args, code=0, stdin=None):
+        p = subprocess.run([hirsel, *args], env=env, input=stdin, text=True, capture_output=True)
         assert p.returncode == code, (args, p.returncode, p.stdout, p.stderr)
         return json.loads(p.stdout) if "--json" in args else p.stdout
 
@@ -476,7 +473,13 @@ def drill(hirsel, work, recipe, code, objects, credentials=True):
     seal_writer(hirsel, control, env)
     if credentials:
         launcher.extend(["--set", "host.bucket.cred=sealed:fleet_bucket"])
+    fixture = work / "objects.json"
+    fixture.write_text("{}")
     with ExitStack() as stack:
+        objects = stack.enter_context(ObjectServer(fixture))
+        objects.RequestHandlerClass = SeatHandler
+        objects.conditions, objects.controller_reads, objects.writer_responses = [], [], []
+        objects.uploads = {}
         catalog = stack.enter_context(controlling_host(hirsel, control, env))
         controller = [hirsel, "fleet", "control", "--state", control, "--listen", control_addr, "--founder"]
         stack.enter_context(process(controller, external_bucket_env(env, objects), control / "fleet.sock"))
@@ -498,9 +501,24 @@ def drill(hirsel, work, recipe, code, objects, credentials=True):
             binding = deploy_fixture(registration, name, listen)
             (group_dir(state, name) / "proof").mkdir(parents=True, exist_ok=True)
             binding.extend(["--set", f"deploy.arguments={json.dumps(words)}"])
-            return submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
-                                   "--context", str(pin), *binding, "--wait",
-                                   "--json"], env=env, exit=exit)
+            deploy = ["deploy", "--recipe", recipe, "--code-store", str(code), *binding, "--json"]
+            admitted = submit_fixture([str(hirsel), *deploy, "--context", str(pin), "--wait"],
+                                      env=env, placed=not credentials, exit=exit)
+            if credentials:
+                # The controller Catalog stamps Placement with the incarnation of its own group row.
+                context = str(control / "context.hcfg")
+                controller_binding = deploy_fixture(work / f"catalog-{name}", name, address())
+                held = run("deploy", "--recipe", recipe, "--code-store", str(code), *controller_binding,
+                           "--context", context, "--approve", "held", "--wait", "--json", code=75)
+                assert held["outcome"]["kind"] == "AwaitDecision", held
+                plan = held["result"]
+                assert plan["facts"]["stage"] == "creation", plan
+                decision = f'host_v1.Decision(plan_digest: "{plan["plan_digest"]}", verdict: Approve, entries: [])'
+                approved = run("op", "decide", held["operation"]["id"], "--context", context,
+                               "--decision", "-", "--wait", "--json", code=75, stdin=decision)
+                assert approved["outcome"]["kind"] == "AwaitDecision", approved
+                assert approved["result"]["facts"]["stage"] == "admission", approved
+            return admitted
 
         incarnation = enroll()
         if not credentials:
@@ -526,6 +544,10 @@ def drill(hirsel, work, recipe, code, objects, credentials=True):
             assert holder.poll() is None
             return place_host(control, catalog, group, place, outcome)
 
+        def seat_refusal(order):
+            # A seated launch resolves proof relative to its Place directory.
+            return state / "places" / str(order["place"]) / str(order["generation"]) / "proof" / "refusal"
+
         place = 173
         assert not serving(host) and not any(k.startswith("fleet/place/") for k in objects.objects)
         order = deploy("web", place, host)
@@ -536,14 +558,14 @@ def drill(hirsel, work, recipe, code, objects, credentials=True):
 
         def seated_status():
             row = run("status", "--group", "web", "--context", pin, "--json")["result"]
-            refusal = group_dir(state, "web") / "proof" / "refusal"
+            refusal = seat_refusal(order)
             assert not refusal.is_file(), refusal.read_text() if refusal.is_file() else row
             return row if row["health"] == "Serving" else None
 
         try:
             seated = until("the seated group never served", seated_status)
         except AssertionError as error:
-            refusal = group_dir(state, "web") / "proof" / "refusal"
+            refusal = seat_refusal(order)
             detail = refusal.read_text() if refusal.is_file() else None
             row = run("status", "--group", "web", "--context", pin, "--json")["result"]
             raise AssertionError((row, detail, objects.writer_responses[-16:], objects.denied[-8:])) from error
@@ -561,8 +583,8 @@ def drill(hirsel, work, recipe, code, objects, credentials=True):
             until("the Store never reopened under Continue", lambda: any(
                 path == head and not absent and match for path, absent, match in objects.conditions[before:]))
         register("api", api_addr, ["wrong-backing"])
-        deploy("api", 827, host)
-        refusal = group_dir(state, "api") / "proof" / "refusal"
+        api_order = deploy("api", 827, host)
+        refusal = seat_refusal(api_order)
         until("the child did not report Seated", refusal.is_file)
         assert refusal.read_text().strip() == "place: Seated"
         assert not any(key.startswith("fleet/place/827/") for key in objects.objects)
@@ -601,7 +623,10 @@ def drill(hirsel, work, recipe, code, objects, credentials=True):
         until("the group assigned after the restart never started",
               lambda: run("status", "--group", "after_restart", "--context", pin, "--json")["result"]["health"] == "Serving")
         assigned = run("host", "show", "--context", pin, "--json")["result"]["assignments"]
-        assert dict(group="after_restart", incarnation=later, generation=str(order["generation"]), current=True) in assigned, assigned
+        assert [row for row in assigned if row["current"]] == [dict(
+            group="after_restart", place=str(order["place"]), incarnation=later,
+            generation=str(order["generation"]), current=True,
+        )], assigned
         print("fleet deploy delivery: host started api at incarnation", later, "generation", order["generation"])
 
 
@@ -615,22 +640,14 @@ if __name__ == "__main__":
         fixture = "fleet-seat"
         shutil.copytree(Path("tools/tests/fixtures") / fixture, package)
         code = work / "code"
-        entry = "hirsel.ai/fleet_seat@1/main/main"
-        args = [hirsel, "build", package, "--entry", entry,
-                "--emit", "recipe", "--backend", "cranelift", "--code-store", code,
-                "--set", "build.root_limit=2147483648", "--set", "place.n_place=1048576"]
-        args.extend(["--dir", "proof"])
+        build = [hirsel, "build", package, "--backend", "cranelift", "--code-store", code,
+                 "--set", "build.root_limit=2147483648", "--set", "place.n_place=1048576", "--dir", "proof"]
         for grant in ["Net=Listen 127.0.0.0/8 0-65535", "Clock", "Random", "Telemetry", "Tasks", "Process", "Stderr"]:
-            args.extend(["--grant", grant])
-        recipe = subprocess.check_output(args, text=True, cwd=work).strip()
+            build.extend(["--grant", grant])
+        recipe = subprocess.check_output([*build, "--entry", "hirsel.ai/fleet_seat@1/main/main", "--emit", "recipe"],
+                                         text=True, cwd=work).strip()
         assert re.fullmatch("[0-9a-f]{64}", recipe)
         if seated:
-            fleet_host_seat_opens_under_claim(hirsel, work, recipe, code)
+            fleet_host_seat_opens_under_claim(hirsel, work, recipe, code, build)
         else:
-            fixture = work / "objects.json"
-            fixture.write_text("{}")
-            with ObjectServer(fixture) as objects:
-                objects.RequestHandlerClass = SeatHandler
-                objects.conditions, objects.controller_reads, objects.writer_responses = [], [], []
-                objects.uploads = {}
-                drill(hirsel, work, recipe, code, objects)
+            drill(hirsel, work, recipe, code)

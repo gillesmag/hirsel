@@ -45,29 +45,40 @@ pub fn main(
     )? else {
         return Ok(())
     }
+    open_store(n, c, r, tasks, a, process, errors, telemetry)
+}
+
+pub fn unseated(
+    n: Net,
+    _proof: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    telemetry: Telemetry,
+) -> Result[(), Exit] waits {
     assert(list.len(runner.secret_rights()) == 0u64)
-    runner.serve_main(
+    open_store(n, c, r, tasks, a, process, errors, telemetry)
+}
+
+fn open_store(
+    n: Net,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    telemetry: Telemetry,
+) -> Result[(), Exit] waits {
+    runner.store_place(
         process,
         errors,
         tasks,
-        scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
-            let config = configuration(n, c, r, tasks, a, telemetry)?
-            let served: runner.PlaceConfig[
-                (),
-                (),
-                (),
-                (),
-            ] = runner.place_config(take config, None, None, None) ?=> Start
-            Ok(
-                runner.operate_report(
-                    take served,
-                    take stop,
-                    result.unwrap(runner.status_root()),
-                    None,
-                    errors,
-                )
-                    ?=> Start,
-            )
+        scoped fn() -> Result[runner.PlaceSetup[(), (), ()], runner.MainError] {
+            configuration(n, c, r, tasks, a, telemetry)
         },
     )
 }
