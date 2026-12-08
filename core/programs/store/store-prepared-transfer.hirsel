@@ -251,10 +251,7 @@ pub fn write_prepared(
     }
     source
         .shipped = Some(transfer.ShippedImport(
-        ranges: deploy_result(failure_result_from_rep(transfer.shipped_ranges(
-            built_roots.collections,
-            ranges,
-        )))?,
+        ranges: transfer.shipped_ranges(ranges),
         round: 0,
         staged_roots: take carried,
     ))
@@ -264,12 +261,13 @@ pub fn write_prepared(
 pub opaque type ValidatedImport: send {
     meta: transfer.PreparedMeta,
     delta: List[transfer.CatalogChange],
-    ranges: List[transfer.ValidatedRange],
+    ranges: List[transfer.CheckedRange],
     rewrites: List[transfer.ActivationRewrite],
     digest: Inline[u8, 32],
     charge: u64,
     source_map: List[transfer.MigrateSource],
     dir: Option[Dir],
+    pass1_inline: u64,
     rewrites_checked: bool
 }
 
@@ -350,38 +348,47 @@ fn validate_prepared_inner(
         list.new()
     }
     transfer_result(transfer.validate_source_map(source_map, delta, meta.base.next_table))?
-    let residencies: List[page_descriptor.Residency] = if meta.ranges == 0 {
-        list.new()
+    let (
+        take residencies,
+        inline_threshold,
+    ): (List[page_descriptor.Residency], u64) = if meta.ranges == 0 {
+        let fallback_inline = match owner {
+            Some(db) => pages.holder_heads(db.holders)[0u64].roots.collections.inline,
+            None => 256u64,
+        }
+        (list.new(), fallback_inline)
     } else {
-        let base_descs = match owner {
-            Some(db) => match transfer.active_lease(disk_state(db).transfer) {
-                Some(
-                    lease,
-                ) => deploy_result(failure_result_from_rep(transfer.base_descriptors_from_tree(
-                    lease.collections,
-                )))?,
-                None => deploy_result(failure_result_from_rep(transfer.base_descriptors_from_tree(
-                    pages.holder_heads(db.holders)[0u64].roots.collections,
-                )))?,
+        let (take base_descs, inline_threshold) = match owner {
+            Some(db) => {
+                let descs = match transfer.active_lease(disk_state(db).transfer) {
+                    Some(
+                        lease,
+                    ) => deploy_result(failure_result_from_rep(transfer.base_descriptors_from_tree(
+                        lease.collections,
+                    )))?,
+                    None => deploy_result(failure_result_from_rep(
+                        transfer.base_descriptors_from_tree(
+                            pages.holder_heads(db.holders)[0u64].roots.collections,
+                        ),
+                    ))?,
+                }
+                (take descs, pages.holder_heads(db.holders)[0u64].roots.collections.inline)
             },
             None => deploy_result(failure_result_from_rep(transfer.read_export_base_descriptors(
                 d,
                 head.context.store,
             )))?,
         }
-        transfer_result(transfer.derive_range_residencies(
+        let derived = transfer_result(transfer.derive_range_residencies(
             base_descs,
             needed,
             source_map,
             meta.base.next_table,
             false,
         ))?
+        (take derived, inline_threshold)
     }
-    let inline_threshold = match owner {
-        Some(db) => pages.holder_heads(db.holders)[0u64].roots.collections.inline,
-        None => 256u64,
-    }
-    let mut ranges: List[transfer.ValidatedRange] = list.new()
+    let mut ranges: List[transfer.CheckedRange] = list.new()
     let mut charge = 0u64
     for i in 0 .. meta.ranges {
         let desc = inventory[i]
@@ -402,7 +409,12 @@ fn validate_prepared_inner(
     let mut rewrites_checked = false
     if let Some(db) = owner {
         if list.len(rewrites) != 0 {
-            validate_rewrite_base_tiered(db, rewrites, meta.base.next_table, ranges)?
+            validate_rewrite_base_tiered(
+                db,
+                rewrites,
+                meta.base.next_table,
+                transfer.checked_range_ids(ranges),
+            )?
             rewrites_checked = true
         }
     }
@@ -415,6 +427,7 @@ fn validate_prepared_inner(
         charge: charge,
         source_map: take source_map,
         dir: Some(d),
+        pass1_inline: inline_threshold,
         rewrites_checked: rewrites_checked,
     ))
 }
@@ -422,7 +435,7 @@ fn validate_prepared_inner(
 pub opaque type Imported: send {
     meta: transfer.PreparedMeta,
     delta: List[transfer.CatalogChange],
-    ranges: List[transfer.ImportedRange],
+    ranges: List[transfer.BuiltRange],
     rewrites: List[transfer.ActivationRewrite],
     digest: Inline[u8, 32],
     dir: Option[Dir],
@@ -473,19 +486,68 @@ pub fn reserve_import(
         payload.meta.base.next_table,
         true,
     ))?
+    let inline = pages.holder_heads(db.holders)[0u64].roots.collections.inline
     let mut has_tiered = false
     let mut memory_charge = 0u64
-    for i in 0 .. list.len(payload.ranges) {
-        payload.ranges[i].residency = residencies[i]
-        if payload.ranges[i].kind != 0 {
-            memory_charge = int.saturating_add(memory_charge, 126)
-            if residencies[i] == ResidentTiered {
-                has_tiered = true
-            } else {
-                memory_charge = int.saturating_add(memory_charge, payload.ranges[i].row_bytes)
-            }
+    let mut reconciled: List[transfer.CheckedRange] = list.with_capacity(list.len(payload.ranges))
+    let old_ranges = replace(mut payload.ranges, list.new())
+    let mut i = 0u64
+    for take item in take old_ranges {
+        let target_res = residencies[i]
+        i += 1u64
+        let transfer.CheckedRange(id, inventory, edit: take edit) = take item
+        let next_edit = match take edit {
+            transfer.CheckedDrop => transfer.CheckedDrop,
+            transfer.CheckedReplace(kind, material: take mat) => {
+                memory_charge = int.saturating_add(memory_charge, 126)
+                match take mat {
+                    transfer.MemoryRows(rows: take rows, row_bytes) => {
+                        if target_res == ResidentMemory {
+                            memory_charge = int.saturating_add(memory_charge, row_bytes)
+                            transfer.CheckedReplace(
+                                kind,
+                                material: transfer.MemoryRows(rows: take rows, row_bytes),
+                            )
+                        } else {
+                            has_tiered = true
+                            let mut over_inline = 0u64
+                            for row in rows {
+                                if list.len(row.value) > inline {
+                                    over_inline += 1
+                                }
+                            }
+                            let count = list.len(rows)
+                            transfer.CheckedReplace(
+                                kind,
+                                material: transfer
+                                    .TieredReplay(transfer.TieredReplayWitness(
+                                    count,
+                                    row_bytes,
+                                    over_inline,
+                                )),
+                            )
+                        }
+                    },
+                    transfer.TieredReplay(witness) => {
+                        if target_res == ResidentTiered {
+                            has_tiered = true
+                            transfer.CheckedReplace(kind, material: transfer.TieredReplay(witness))
+                        } else if witness.count == 0 {
+                            transfer.CheckedReplace(
+                                kind,
+                                material: transfer.MemoryRows(rows: list.new(), row_bytes: 0),
+                            )
+                        } else {
+                            // Never relabel discarded Tiered rows as resident Memory.
+                            return Error(ExportMismatch)
+                        }
+                    },
+                }
+            },
         }
+        list.push(mut reconciled, transfer.CheckedRange(id, inventory, edit: take next_edit))
     }
+    payload.ranges = take reconciled
     payload.charge = memory_charge
     if has_tiered && !store_has_tiered(db) {
         deploy_result(admit_tiered_plan(db))?
@@ -502,7 +564,12 @@ pub fn reserve_import(
             }
         }
         if !has_cold_rewrite {
-            validate_rewrite_base(db, payload)?
+            validate_rewrite_base(
+                db,
+                payload.rewrites,
+                payload.meta.base.next_table,
+                transfer.checked_range_ids(payload.ranges),
+            )?
             payload.rewrites_checked = true
         }
     }
@@ -527,25 +594,32 @@ pub fn reserve_import(
         return Error(Store(Full(Resident(Capacity(requested, available)))))
     }
     let low = pages.holder_next_node(db.holders)
-    let inline = pages.holder_heads(db.holders)[0u64].roots.collections.inline
     let mut high = low
     for checked_range in payload.ranges {
-        if checked_range.kind == 0 {
+        let transfer.CheckedReplace(material: material, ..) = view checked_range.edit else {
             continue
         }
-        let n = checked_range.count
-        let bodies = if checked_range.residency == ResidentMemory {
-            let mut b = 0u64
-            for row in checked_range.rows {
-                if list.len(row.value) > inline {
-                    b += 1
+        let (n, bodies): (u64, u64) = match material {
+            transfer.MemoryRows(rows: rows, ..) => {
+                let mut b = 0u64
+                for row in rows {
+                    if list.len(row.value) > inline {
+                        b += 1
+                    }
                 }
-            }
-            b
-        } else {
-            checked_range.over_inline
+                (list.len(rows), b)
+            },
+            transfer.TieredReplay(w) => {
+                // If db's inline threshold is tighter than pass 1's, bound bodies by total count.
+                let b = if inline >= payload.pass1_inline {
+                    w.over_inline
+                } else {
+                    w.count
+                }
+                (w.count, b)
+            },
         }
-        let Some(pages) = int.checked_mul(n, 2) else {
+        let Some(pages) = int.checked_mul(n, 2u64) else {
             return Error(IdBound)
         }
         let Some(with_pages) = int.checked_add(high, pages) else {
@@ -597,63 +671,29 @@ pub fn import_trees(take work: ImportWork) -> Result[Imported, DeployError] {
         ..,
     ) = take payload
     let mut ids = low + 1
-    let mut imported: List[transfer.ImportedRange] = list.with_capacity(list.len(ranges))
+    let mut imported: List[transfer.BuiltRange] = list.with_capacity(list.len(ranges))
     let mut has_tiered = false
-    for checked_range in ranges {
-        if checked_range.kind == 0 {
-            list.push(
-                mut imported,
-                transfer.ImportedRange(
-                    id: checked_range.id,
-                    kind: 0,
-                    tree: None,
-                    slot: None,
-                    rows: 0,
-                    charge: 0,
-                    count: 0,
-                    digest: checked_range.digest,
-                    residency: ResidentMemory,
-                ),
-            )
-            continue
+    for take checked_range in take ranges {
+        let transfer.CheckedRange(id, inventory, edit: take edit) = take checked_range
+        let work_item = match take edit {
+            transfer.CheckedDrop => transfer.BuildDrop,
+            transfer.CheckedReplace(kind, material: take mat) => match take mat {
+                transfer.TieredReplay(_) => {
+                    has_tiered = true
+                    transfer.BuildTieredPending(kind)
+                },
+                transfer.MemoryRows(rows: take rows, ..) => {
+                    let built = deploy_result(failure_result_from_rep(pages.page_result(
+                        page_layout.bulk(rows, Collection, inline, mut ids),
+                    )))?
+                    if ids - 1 > high {
+                        return Error(IdBound)
+                    }
+                    transfer.BuildMemory(kind, tree: take built)
+                },
+            },
         }
-        if checked_range.residency == ResidentTiered {
-            has_tiered = true
-            list.push(
-                mut imported,
-                transfer.ImportedRange(
-                    id: checked_range.id,
-                    kind: checked_range.kind,
-                    tree: None,
-                    slot: None,
-                    rows: checked_range.count,
-                    charge: checked_range.row_bytes,
-                    count: checked_range.count,
-                    digest: checked_range.digest,
-                    residency: ResidentTiered,
-                ),
-            )
-            continue
-        }
-        let built = deploy_result(failure_result_from_rep(pages
-            .page_result(page_layout.bulk(checked_range.rows, Collection, inline, mut ids))))?
-        if ids - 1 > high {
-            return Error(IdBound)
-        }
-        list.push(
-            mut imported,
-            transfer.ImportedRange(
-                id: checked_range.id,
-                kind: checked_range.kind,
-                tree: take built,
-                slot: None,
-                rows: checked_range.count,
-                charge: checked_range.row_bytes,
-                count: checked_range.count,
-                digest: checked_range.digest,
-                residency: ResidentMemory,
-            ),
-        )
+        list.push(mut imported, transfer.BuiltRange(id, inventory, work: take work_item))
     }
     let pass2_low = ids - 1
     Ok(Imported(

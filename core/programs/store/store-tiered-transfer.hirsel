@@ -152,7 +152,7 @@ fn stream_push_row(
 fn build_tiered_import_pass2(
     mut db: Db,
     d: Dir,
-    ranges: List[transfer.ImportedRange],
+    ranges: List[transfer.BuiltRange],
     mut collections: pages.PageTree,
     low: u64,
     high: u64,
@@ -201,18 +201,21 @@ fn build_tiered_import_pass2(
     for i in 0 .. list.len(ranges) {
         let desc = inventory[i]
         let target = view ranges[i]
-        if target.id != desc.id || target.count != desc.count || target.digest != desc.digest {
+        if target.id != desc.id
+            || target.inventory.count != desc.count
+            || target.inventory.digest != desc.digest {
             return Error(ImportMalformed)
         }
-        if target.kind == 0 || target.residency == ResidentMemory {
+        let transfer.BuildTieredPending(kind) = target.work else {
             for _ in 0 .. desc.count {
                 let _ = transfer_result(transfer.prepared_frame(mut input, 0x0084, row_codec))?
             }
             continue
         }
+        let kind_byte = pages.descriptor_kind_byte(kind)
         let mut builder = transfer.new_stream_builder(
             target.id,
-            target.kind,
+            kind_byte,
             inline,
             dirty_bytes,
             stamp_cursor,
@@ -243,7 +246,7 @@ fn build_tiered_import_pass2(
                 page_layout.Row(key: take suffix, value: take encoded, charge: row_charge),
             ))?
         }
-        if std.check.finish(digest) != target.digest {
+        if std.check.finish(digest) != target.inventory.digest {
             return Error(ImportMalformed)
         }
         let finished = deploy_result(failure_result_from_rep(transfer.stream_finish_range(
@@ -269,7 +272,7 @@ fn build_tiered_import_pass2(
                     Some(take node_slot),
                     node_rows,
                     node_charge,
-                    target.kind,
+                    kind_byte,
                     ResidentTiered,
                     private_from,
                     mut map_stamp,
@@ -282,7 +285,7 @@ fn build_tiered_import_pass2(
                     None,
                     0,
                     0,
-                    target.kind,
+                    kind_byte,
                     ResidentTiered,
                     private_from,
                     mut map_stamp,

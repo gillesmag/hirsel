@@ -111,13 +111,7 @@ pub fn catch_up_indexes(
     // Unbounded: walks a cursor until its rows run out.
     while let Some((take key, raw)) = deploy_result(catalog.next_page_range(mut records))? forever {
         let record = deploy_result(indexes.decode_catalog(raw))?
-        let mut shipped = false
-        for shipped_range in ranges {
-            if shipped_range.kind != 0u8 && shipped_range.id == record.id {
-                shipped = true
-            }
-        }
-        if !shipped {
+        if !ships(ranges, record.id) {
             continue
         }
         let kind = {

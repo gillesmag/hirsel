@@ -573,7 +573,7 @@ fn validate_rewrite_base_tiered(
     db: Db,
     rewrites: List[transfer.ActivationRewrite],
     base_next_table: u32,
-    ranges: List[transfer.ValidatedRange],
+    range_ids: List[u32],
 ) -> Result[(), DeployError] waits {
     if list.len(rewrites) == 0 {
         return Ok(())
@@ -589,12 +589,10 @@ fn validate_rewrite_base_tiered(
             || !rewrite_table(pages.holder_heads(db.holders)[0].roots.catalog, row)? {
             return Error(ImportMalformed)
         }
-        if let Ok(
-            _,
-        ) = list.binary_search_by(
-            ranges,
-            scoped fn(checked_range: transfer.ValidatedRange) -> Order {
-                order.compare(checked_range.id, row.id)
+        if let Ok(_) = list.binary_search_by(
+            range_ids,
+            scoped fn(range_id: u32) -> Order {
+                order.compare(range_id, row.id)
             },
         ) {
             return Error(ImportMalformed)

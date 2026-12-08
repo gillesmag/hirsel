@@ -396,19 +396,20 @@ pub fn table_is_tiered(tree: pages.PageTree, table_id: u32) -> Result[bool, type
 }
 
 // Reads only MANIFEST and the class-0 CollectionMap pages of main's root in `d`
-// to learn base collection residencies during Pass 1 when `validate_prepared(d)`
-// runs without OLD's `Db`. Returns empty map when `d` has no `MANIFEST`.
+// to learn base collection residencies and inline threshold during Pass 1 when
+// `validate_prepared(d)` runs without OLD's `Db`. Returns empty map and 256 when
+// `d` has no `MANIFEST`.
 pub fn read_export_base_descriptors(
     d: Dir,
     id: types.StoreKey,
 ) -> Result[
-    Map[u32, (page_descriptor.CollectionKind, page_descriptor.Residency)],
+    (Map[u32, (page_descriptor.CollectionKind, page_descriptor.Residency)], u64),
     types.Failure,
 ] waits {
     let mut out: Map[u32, (page_descriptor.CollectionKind, page_descriptor.Residency)] = map.new()
     let manifest_raw = match manifest.read_page_manifest_bytes(d) {
         Ok(take raw) => take raw,
-        Error(Io(NotFound)) => return Ok(take out),
+        Error(Io(NotFound)) => return Ok((take out, 256u64)),
         Error(take problem) => return Error(take problem),
     }
     let (
@@ -420,14 +421,15 @@ pub fn read_export_base_descriptors(
         },
     )?
     if !types.same(owner.hi, owner.lo, id.hi, id.lo) || list.len(page_record.branches) == 0 {
-        return Ok(take out)
+        return Ok((take out, 256u64))
     }
+    let inline_threshold = page_record.inline
     let root_ptr = page_record.branches[0u64].roots.collections
     if root_ptr.stamp == 0 {
-        return Ok(take out)
+        return Ok((take out, inline_threshold))
     }
     read_collection_map_descriptors(d, id, root_ptr, mut out)?
-    Ok(take out)
+    Ok((take out, inline_threshold))
 }
 
 fn read_collection_map_descriptors(

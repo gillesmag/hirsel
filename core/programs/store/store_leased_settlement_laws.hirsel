@@ -151,3 +151,536 @@ fn test_l110_leased_old_rows(
     keep_import(mut db, take ready)?
     deploy_result(close(take db))
 }
+
+fn s41_stage_put_u64(
+    mut plan: SchemaPlan,
+    t: Table[u64, u64],
+    k: u64,
+    v: u64,
+) -> Result[(), Error] {
+    let key = failure_result_from_rep(catalog.encode_key(t.key, k))?
+    let logical = failure_result_from_rep(catalog.logical_key(t.id, key))?
+    let mut raw: Bytes = list.new()
+    failure_result_from_rep(types.capacity(format.le(mut raw, int.widen(t.readers.current), 2)))?
+    std.codec.encode(t.readers.codec, mut raw, v) ?=> |_| Limit(Value)
+    stage_system_put_bytes(mut plan, take logical, take raw)
+}
+
+fn s41_collection_root_stamp(db: Db, id: u32) -> Result[Option[u64], Error] {
+    let key = failure_result_from_rep(catalog.prefix(id))?
+    let Some(
+        (slot, _),
+    ) = page_layout.collection_slot(
+        pages.holder_heads(db.holders)[0u64].roots.collections.root,
+        key,
+    ) else {
+        return Ok(None)
+    }
+    match slot {
+        HotPage(page) => Ok(Some(page_layout.stamp(page_layout.image_of(page)))),
+        ColdPage(ptr) => Ok(Some(ptr.stamp)),
+    }
+}
+
+fn s41_read_prepared_bytes(d: Dir) -> Result[Bytes, Error] waits {
+    let mut f = failure_result_from_rep(manifest.disk_io(host.open(d, "PREPARED", Read)))?
+    let size = failure_result_from_rep(manifest.disk_io(host.stat_file(mut f)))?.size
+    let raw = failure_result_from_rep(manifest.read_disk_bytes(mut f, "PREPARED", 0, size))?
+    failure_result_from_rep(manifest.disk_io(host.close(take f)))?
+    Ok(take raw)
+}
+
+fn s41_write_prepared_bytes(d: Dir, raw: Bytes) -> Result[(), Error] waits {
+    let mut f = failure_result_from_rep(manifest.disk_io(host.open(d, "PREPARED", Write)))?
+    match host.write(mut f, raw) {
+        Ok(()) => (),
+        Error(problem) => return Error(Io(problem.error)),
+    }
+    failure_result_from_rep(manifest.disk_io(host.sync(mut f)))?
+    failure_result_from_rep(manifest.disk_io(host.close(take f)))
+}
+
+// Rewrites one frame in raw PREPARED bytes and reseals it at its exact offset.
+// `target_kind == 0x0083` mutates the inventory digest of `target_id`;
+// `target_kind == 0x0084` mutates the first row payload of `target_id` while
+// leaving all 0x0083 inventory frames untouched.
+fn s41_mutate_prepared_frame(raw: Bytes, target_kind: u16, target_id: u32) -> Result[Bytes, Error] {
+    let head = failure_result_from_rep(manifest.disk_read_header(
+        "PREPARED",
+        list.slice(raw, 0, 72),
+        6,
+        None,
+        optional_store_key_to_rep(None),
+    ))?
+    let inv_codec: std.codec.Codec[transfer.Inventory] = std.codec.of()
+    let row_codec: std.codec.Codec[transfer.PreparedRow] = std.codec.of()
+    let mut out: Bytes = list.with_capacity(list.len(raw) + 64)
+    list.append(mut out, list.slice(raw, 0, 72))
+    let mut pos = 72u64
+    let mut mutated = false
+    while pos < list.len(raw) limit list.len(raw) {
+        let kind: u16 = int.truncate(format.read_le(raw, pos, 2))
+        let len = format.read_le(raw, pos + 4, 4)
+        let frame_end = pos + 16 + len
+        let payload = list.slice(raw, pos + 16, frame_end)
+        if !mutated && kind == target_kind {
+            if target_kind == 0x0083 {
+                let Ok(item0) = std.codec.decode(inv_codec, payload) else {
+                    fail("S4.1: could not decode 0x0083 frame")
+                }
+                let mut item = item0
+                if item.id == target_id {
+                    item.digest = item.digest ^ 1u64
+                    let mut enc: Bytes = list.new()
+                    std.codec.encode(inv_codec, mut enc, item) ?=> |_| Limit(Value)
+                    let sealed = failure_result_from_rep(types
+                        .capacity(format.disk_seal(head.context, pos, kind, 1, enc)))?
+                    list.append(mut out, sealed)
+                    mutated = true
+                    pos = frame_end
+                    continue
+                }
+            } else if target_kind == 0x0084 {
+                let Ok(row0) = std.codec.decode(row_codec, payload) else {
+                    fail("S4.1: could not decode 0x0084 frame")
+                }
+                let mut row = take row0
+                if list.len(row.key) >= 4 && list.word_be(row.key, 0) == target_id {
+                    let last = list.len(row.value) - 1
+                    row.value[last] = row.value[last] ^ 1u8
+                    let mut enc: Bytes = list.new()
+                    std.codec.encode(row_codec, mut enc, row) ?=> |_| Limit(Value)
+                    let sealed = failure_result_from_rep(types
+                        .capacity(format.disk_seal(head.context, pos, kind, 1, enc)))?
+                    list.append(mut out, sealed)
+                    mutated = true
+                    pos = frame_end
+                    continue
+                }
+            }
+        }
+        list.append(mut out, list.slice(raw, pos, frame_end))
+        pos = frame_end
+    }
+    if !mutated {
+        fail("S4.1: target frame for mutation was not found in PREPARED")
+    }
+    Ok(take out)
+}
+
+// Independent migration digest oracle over raw PREPARED 0x0082 frames + (id LE32, kind_byte).
+fn s41_migration_digest_oracle(raw: Bytes, kind_by_id: Map[u32, u8]) -> Result[Bytes, Error] {
+    let inv_codec: std.codec.Codec[transfer.Inventory] = std.codec.of()
+    let mut hashed = std.sha256.start()
+    let mut pos = 72u64
+    while pos < list.len(raw) limit list.len(raw) {
+        let kind: u16 = int.truncate(format.read_le(raw, pos, 2))
+        let len = format.read_le(raw, pos + 4, 4)
+        let frame_end = pos + 16 + len
+        let payload = list.slice(raw, pos + 16, frame_end)
+        if kind == 0x0082 {
+            std.sha256.add(mut hashed, payload, 0u64, list.len(payload))
+        } else if kind == 0x0083 {
+            let Ok(item) = std.codec.decode(inv_codec, payload) else {
+                fail("S4.1: could not decode 0x0083 in oracle")
+            }
+            let k = match map.get(kind_by_id, item.id) {
+                Some(b) => b,
+                None => fail("S4.1: missing id in oracle kind map"),
+            }
+            let mut pair: Bytes = list.with_capacity(5u64)
+            list.put_word_le(mut pair, item.id)
+            list.push(mut pair, k)
+            std.sha256.add(mut hashed, pair, 0u64, 5u64)
+        }
+        pos = frame_end
+    }
+    let mut digest: Bytes = list.with_capacity(32u64)
+    for byte in std.sha256.finish(hashed) {
+        list.push(mut digest, byte)
+    }
+    Ok(take digest)
+}
+
+fn s41_read_u64_rows(
+    mut db: Db,
+    name: String,
+    expected: List[(u64, u64)],
+) -> Result[(), Error] waits {
+    let t = table(mut db, name, std.codec.key_u64(), std.codec.of_u64())?
+    let r = reader(db)?
+    let s = snapshot(db)
+    for (k, v) in expected {
+        let Some(got) = get(r, s, t, k)? else {
+            fail("S4.1: missing expected key in table")
+        }
+        if got != v {
+            fail("S4.1: wrong value in table")
+        }
+    }
+    let mut count = 0u64
+    let mut cur = scan(r, s, t, Unbounded, Unbounded)?
+    while let Some(_) = next(r, mut cur)? forever {
+        count += 1
+    }
+    if count != list.len(expected) {
+        fail("S4.1: unexpected row count in table")
+    }
+    Ok(())
+}
+
+@test
+fn prepared_range_phases_preserve_settlement_and_graft(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), DeployError] waits {
+    let options = deploy_result(l70_open_options(300000000))?
+    let store_dir = disk_test_directory(d)
+    let mut db = deploy_result(open_funded(tasks, store_dir, c, r, l70_source_plan(options, 1024)))?
+    let mut dec0 = deploy_result(declare(db, Migrate))?
+    let d_leased = deploy_result(declare_table(
+        mut dec0,
+        "leased",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    ))?
+    let leased_tbl = deploy_result(finish(mut dec0, take d_leased))?
+    let d_dropped = deploy_result(declare_table(
+        mut dec0,
+        "dropped_tbl",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    ))?
+    let dropped_tbl = deploy_result(finish(mut dec0, take d_dropped))?
+    let d_untouched = deploy_result(declare_table(
+        mut dec0,
+        "untouched",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    ))?
+    let untouched_tbl = deploy_result(finish(mut dec0, take d_untouched))?
+    let d_cold_rw = deploy_result(declare_table(
+        mut dec0,
+        "cold_rw",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    ))?
+    let cold_rw_tbl = deploy_result(finish(mut dec0, take d_cold_rw))?
+    let _ = deploy_result(seal(mut db, take dec0))?
+    let Committed(
+        _,
+    ) = deploy_result(run(
+        mut db,
+        None,
+        (
+            copy_env(leased_tbl),
+            copy_env(dropped_tbl),
+            copy_env(untouched_tbl),
+            copy_env(cold_rw_tbl),
+        ),
+        fn(
+            mut tx: Tx,
+            env: (Table[u64, u64], Table[u64, u64], Table[u64, u64], Table[u64, u64]),
+        ) -> Result[(), Error] {
+            for k in 1 .. 4u64 {
+                put(mut tx, env.0, k, k * 10u64)?
+            }
+            put(mut tx, env.1, 1u64, 99u64)?
+            put(mut tx, env.2, 7u64, 77u64)?
+            put(mut tx, env.3, 1u64, 500u64)?
+            put(mut tx, env.3, 2u64, 600u64)?
+            Ok(())
+        },
+    ))? else {
+        fail("S4.1: seed commit failed")
+    }
+    deploy_result(set_residency(mut db, leased_tbl.id, Tiered))?
+    deploy_result(set_residency(mut db, cold_rw_tbl.id, Tiered))?
+    deploy_result(close(take db))?
+    // Reopen so both Tiered tables are Cold.
+    db = deploy_result(open_funded(tasks, store_dir, c, r, options))?
+    let mut act_d = deploy_result(declare(db, Migrate))?
+    let act1 = deploy_result(declare_table(
+        mut act_d,
+        "leased",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    ))?
+    let _ = deploy_result(finish(mut act_d, take act1))?
+    let act2 = deploy_result(declare_table(
+        mut act_d,
+        "dropped_tbl",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    ))?
+    let _ = deploy_result(finish(mut act_d, take act2))?
+    let act3 = deploy_result(declare_table(
+        mut act_d,
+        "untouched",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    ))?
+    let _ = deploy_result(finish(mut act_d, take act3))?
+    let act4 = deploy_result(declare_table(
+        mut act_d,
+        "cold_rw",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    ))?
+    let _ = deploy_result(finish(mut act_d, take act4))?
+    let mut act_staged = deploy_result(finish_migration(db, take act_d))?
+    let desc0 = install_fixture_bytes(32u64, 65u8)
+    deploy_result(stage_activation(
+        mut act_staged,
+        1u64,
+        None,
+        clone(desc0),
+        std.codec.of_bytes(),
+        desc0,
+    ))?
+    deploy_result(install_activation(mut db, take act_staged))?
+    let untouched_stamp_before = deploy_result(s41_collection_root_stamp(db, untouched_tbl.id))?
+    let mut expected_tiered: List[(u64, u64)] = list.new()
+    list.push(mut expected_tiered, (1u64, 110u64))
+    list.push(mut expected_tiered, (2u64, 120u64))
+    list.push(mut expected_tiered, (3u64, 130u64))
+    let mut new_rows_id = 0u32
+    for phase in 0u64 .. 3u64 {
+        let attempt = if phase == 0u64 {
+            install_fixture_bytes(16, 41)
+        } else if phase == 1u64 {
+            install_fixture_bytes(16, 42)
+        } else {
+            install_fixture_bytes(16, 43)
+        }
+        let (scratch, _) = crash_install_prepared(mut db, d, c, tasks, attempt)?
+        if phase == 1u64 {
+            // Main demotes `leased` to Memory after export while the lease keeps it Tiered:
+            // reserve_import and pass-2 keep_import must still classify `leased_v2` as Tiered
+            // from the leased base (not main's demoted residency) and catch the resealed 0x0084 row.
+            deploy_result(set_residency(mut db, leased_tbl.id, Memory))?
+        }
+        let mut source = open_export_funded(scratch, c, attempt, options)?
+        let mut dec = deploy_result(declare_export(source))?
+        // 1) Drop populated `dropped_tbl` and old `leased`.
+        deploy_result(former(mut dec, "dropped_tbl"))?
+        deploy_result(former(mut dec, "leased"))?
+        // 2) Keep `untouched` and `cold_rw` unchanged in schema.
+        let d_keep_u = deploy_result(declare_table(
+            mut dec,
+            "untouched",
+            std.codec.key_u64(),
+            std.codec.of_u64(),
+        ))?
+        let _ = deploy_result(finish(mut dec, take d_keep_u))?
+        let d_keep_c = deploy_result(declare_table(
+            mut dec,
+            "cold_rw",
+            std.codec.key_u64(),
+            std.codec.of_u64(),
+        ))?
+        let _ = deploy_result(finish(mut dec, take d_keep_c))?
+        // 3) Empty replacement `empty_rep`.
+        let d_empty = deploy_result(declare_table(
+            mut dec,
+            "empty_rep",
+            std.codec.key_u64(),
+            std.codec.of_u64(),
+        ))?
+        let empty_rep = deploy_result(finish(mut dec, take d_empty))?
+        // 4) Populated Memory replacement `mem_rep`.
+        let d_mem = deploy_result(declare_table(
+            mut dec,
+            "mem_rep",
+            std.codec.key_u64(),
+            std.codec.of_u64(),
+        ))?
+        let mem_rep = deploy_result(finish(mut dec, take d_mem))?
+        // 5) Populated Tiered replacement `leased_v2` (migrated from Tiered `leased`).
+        let d_new = deploy_result(declare_table(
+            mut dec,
+            "leased_v2",
+            std.codec.key_u64(),
+            std.codec.of_u64(),
+        ))?
+        let new_rows = deploy_result(finish(mut dec, take d_new))?
+        new_rows_id = new_rows.id
+        let mut staged = deploy_result(finish_export_declaration(
+            source,
+            take dec,
+            install_fixture_bytes(32, 41),
+        ))?
+        deploy_result(s41_stage_put_u64(mut staged.plan, mem_rep, 10u64, 1000u64))?
+        deploy_result(s41_stage_put_u64(mut staged.plan, mem_rep, 20u64, 2000u64))?
+        for k in 1 .. 4u64 {
+            deploy_result(s41_stage_put_u64(mut staged.plan, new_rows, k, k * 10u64 + 100u64))?
+        }
+        deploy_result(record_migrate_source(mut staged.plan, leased_tbl.id, new_rows.id))?
+        let s41_target = PreparedTarget(
+            describe: install_fixture_bytes(32, 66),
+            release: install_fixture_bytes(32, 67),
+            digest: install_fixture_bytes(32, 68),
+            resident_limit: options.resident_limit,
+            pack_bytes: options.pack_bytes,
+            checkpoint_bytes: options.checkpoint_bytes,
+            journal_limit: options.journal_limit,
+            limits: None,
+        )
+        if phase == 0u64 {
+            // First write PREPARED without unrelated rewrites so import_settlement checks
+            // literal shipped Tiered rows for `leased_v2` before reserve_import.
+            write_prepared(
+                mut source,
+                staged,
+                scratch,
+                clone(s41_target),
+                install_fixture_bytes(32, 42),
+            )?
+            let settled_validated = validate_prepared(scratch)?
+            let settled = import_settlement(db, settled_validated, "leased_v2")?
+            let Some(shipped_rows) = view settled.shipped else {
+                fail("S4.1: shipped Tiered replacement returned shipped=None")
+            }
+            if !deploy_result(leased_rows_are(new_rows, shipped_rows, expected_tiered))? {
+                fail("S4.1: import_settlement lost literal shipped Tiered rows before reserve")
+            }
+        }
+        // 6) Separate unshipped Cold table existing-key rewrite on `cold_rw`.
+        let cold_handle = deploy_result(catalog_handle(
+            source.db.store,
+            staged.plan.schema.roots.catalog,
+            "cold_rw",
+            std.codec.key_u64(),
+            std.codec.of_u64(),
+        ))?
+        deploy_result(stage_rewrite(mut staged, cold_handle, 1u64, 555u64))?
+        write_prepared(mut source, staged, scratch, take s41_target, install_fixture_bytes(32, 42))?
+        let clean_prepared = deploy_result(s41_read_prepared_bytes(scratch))?
+        if phase == 0u64 {
+            let mut kind_by_id: Map[u32, u8] = map.new()
+            map.insert(mut kind_by_id, leased_tbl.id, 0u8)
+            map.insert(mut kind_by_id, dropped_tbl.id, 0u8)
+            map.insert(mut kind_by_id, empty_rep.id, 1u8)
+            map.insert(mut kind_by_id, mem_rep.id, 1u8)
+            map.insert(mut kind_by_id, new_rows.id, 1u8)
+            let expected_mig_digest = deploy_result(s41_migration_digest_oracle(
+                clean_prepared,
+                take kind_by_id,
+            ))?
+            // Pass 1: validate, verify independent migration digest, and verify Cold rewrite
+            // settlement against the leased base before reserve_import.
+            let validated = validate_prepared(scratch)?
+            let (mig_digest, _, _) = import_migration(validated)?
+            if mig_digest != expected_mig_digest {
+                fail("S4.1: import_migration digest disagreed with independent oracle")
+            }
+            let cold_settled = import_settlement(db, validated, "cold_rw")?
+            let mut expected_cold_base: List[(u64, u64)] = list.new()
+            list.push(mut expected_cold_base, (1u64, 500u64))
+            list.push(mut expected_cold_base, (2u64, 600u64))
+            let mut expected_cold_rw: List[(u64, u64)] = list.new()
+            list.push(mut expected_cold_rw, (1u64, 555u64))
+            if !deploy_result(leased_rows_are(cold_rw_tbl, cold_settled.base, expected_cold_base))?
+                || !deploy_result(leased_rows_are(
+                    cold_rw_tbl,
+                    cold_settled.rewrites,
+                    expected_cold_rw,
+                ))?
+                || option.is_some(cold_settled.shipped) {
+                fail(
+                    "S4.1: import_settlement for unshipped Cold rewrite disagreed with leased base",
+                )
+            }
+            // Negative 1: mutate the second 0x0083 inventory before pass-2 keep_import -> ImportMalformed.
+            let work_bad_inv = reserve_import(mut db, take validated)?
+            let built_bad_inv = import_trees(take work_bad_inv)?
+            let bad_inv_bytes = deploy_result(s41_mutate_prepared_frame(
+                clean_prepared,
+                0x0083,
+                new_rows.id,
+            ))?
+            deploy_result(s41_write_prepared_bytes(scratch, take bad_inv_bytes))?
+            match keep_import(mut db, take built_bad_inv) {
+                Error(ImportMalformed) => (),
+                _ => fail("S4.1: mutated second inventory was not refused before activation"),
+            }
+        } else if phase == 1u64 {
+            // Negative 2: reseal a Tiered 0x0084 row body with UNCHANGED 0x0083 inventory -> ImportMalformed.
+            let validated2 = validate_prepared(scratch)?
+            let work_bad_row = reserve_import(mut db, take validated2)?
+            let built_bad_row = import_trees(take work_bad_row)?
+            let bad_row_bytes = deploy_result(s41_mutate_prepared_frame(
+                clean_prepared,
+                0x0084,
+                new_rows.id,
+            ))?
+            deploy_result(s41_write_prepared_bytes(scratch, take bad_row_bytes))?
+            match keep_import(mut db, take built_bad_row) {
+                Error(ImportMalformed) => (),
+                _ => fail("S4.1: resealed Tiered row with unchanged inventory was not refused"),
+            }
+            // Restore `leased` to Tiered before the clean cutover phase (no lease drift).
+            deploy_result(set_residency(mut db, leased_tbl.id, Tiered))?
+        } else {
+            // Clean install -> reserve, import_trees, keep_import, perform_cutover!
+            let validated3 = validate_prepared(scratch)?
+            let work3 = reserve_import(mut db, take validated3)?
+            let built3 = import_trees(take work3)?
+            let cutover_digest = imported_digest(built3)
+            keep_import(mut db, take built3)?
+            let _ = crash_apply(mut db, attempt, cutover_digest)?
+        }
+    }
+    // Verify post-install state before reopen.
+    if let Some(_) = import_pin_slot(db) {
+        fail("S4.1: successful install left an import pin behind")
+    }
+    if deploy_result(s41_collection_root_stamp(db, untouched_tbl.id))? != untouched_stamp_before {
+        fail("S4.1: unchanged table did not retain its page stamp across install")
+    }
+    if let Ok(_) = table(mut db, "dropped_tbl", std.codec.key_u64(), std.codec.of_u64()) {
+        fail("S4.1: dropped collection still has a descriptor")
+    }
+    if !deploy_result(failure_result_from_rep(transfer.table_is_tiered(
+        pages.holder_heads(db.holders)[0u64].roots.collections,
+        new_rows_id,
+    )))? {
+        fail(
+            "S4.1: leased Tiered replacement did not retain Tiered residency despite main demotion",
+        )
+    }
+    let mut expected_mem: List[(u64, u64)] = list.new()
+    list.push(mut expected_mem, (10u64, 1000u64))
+    list.push(mut expected_mem, (20u64, 2000u64))
+    let mut expected_untouched: List[(u64, u64)] = list.new()
+    list.push(mut expected_untouched, (7u64, 77u64))
+    let mut expected_cold: List[(u64, u64)] = list.new()
+    list.push(mut expected_cold, (1u64, 555u64))
+    list.push(mut expected_cold, (2u64, 600u64))
+    deploy_result(s41_read_u64_rows(mut db, string.from("empty_rep"), list.new()))?
+    deploy_result(s41_read_u64_rows(mut db, string.from("mem_rep"), expected_mem))?
+    deploy_result(s41_read_u64_rows(mut db, string.from("leased_v2"), expected_tiered))?
+    deploy_result(s41_read_u64_rows(mut db, string.from("untouched"), expected_untouched))?
+    deploy_result(s41_read_u64_rows(mut db, string.from("cold_rw"), expected_cold))?
+    deploy_result(close(take db))?
+    // Reopen from disk and verify every descriptor, stamp, row, and absence of import pin.
+    let mut reopened = deploy_result(open_funded(tasks, store_dir, c, r, options))?
+    if let Some(_) = import_pin_slot(reopened) {
+        fail("S4.1: reopen after successful install still has an import pin")
+    }
+    if deploy_result(s41_collection_root_stamp(reopened, untouched_tbl.id))?
+        != untouched_stamp_before {
+        fail("S4.1: unchanged table stamp changed after reopen")
+    }
+    if let Ok(_) = table(mut reopened, "dropped_tbl", std.codec.key_u64(), std.codec.of_u64()) {
+        fail("S4.1: dropped collection reappeared after reopen")
+    }
+    deploy_result(s41_read_u64_rows(mut reopened, string.from("empty_rep"), list.new()))?
+    deploy_result(s41_read_u64_rows(mut reopened, string.from("mem_rep"), expected_mem))?
+    deploy_result(s41_read_u64_rows(mut reopened, string.from("leased_v2"), expected_tiered))?
+    deploy_result(s41_read_u64_rows(mut reopened, string.from("untouched"), expected_untouched))?
+    deploy_result(s41_read_u64_rows(mut reopened, string.from("cold_rw"), expected_cold))?
+    deploy_result(close(take reopened))
+}

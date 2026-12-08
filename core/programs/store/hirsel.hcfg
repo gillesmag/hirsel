@@ -1243,6 +1243,10 @@ pkg_v1.Package(
             ),
             ("store@1/store/test_l110_leased_old_rows", TestRun(root_limit: Some(268435456))),
             (
+                "store@1/store/prepared_range_phases_preserve_settlement_and_graft",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
                 "store@1/store/test_l63_parked_rerun_takes_moved_prior",
                 TestRun(root_limit: Some(536870912)),
             ),
@@ -1823,6 +1827,7 @@ pkg_v1.Package(
             "refusals/grouped-index-payload-schemas.hirsel",
             "refusals/grouped-index-projection.hirsel",
             "refusals/projection-ref-empty-identity.hirsel",
+            "refusals/prepared-pending-graft.hirsel",
         ]),
     )),
 )

@@ -1,0 +1,5 @@
+// expect: refuse LANG-11 at 4:45
+// S4.1 negative control: pending PREPARED build work cannot enter graft (`planned_ranges`).
+fn graft_pending_tiered(mut plan: store.catalog.SchemaPlan, pending: List[store.transfer.BuiltRange]) -> Result[(), store.transfer.DeployFailure] {
+    store.transfer.planned_ranges(mut plan, pending)
+}

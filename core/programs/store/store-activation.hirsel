@@ -394,26 +394,29 @@ fn rewrite_table(
     Ok(kind == TableKind && deploy_result(decode_catalog(raw))?.id == row.id)
 }
 
-fn validate_rewrite_base(db: Db, imported: ValidatedImport) -> Result[(), DeployError] {
-    if list.len(imported.rewrites) == 0 {
+fn validate_rewrite_base(
+    db: Db,
+    rewrites: List[transfer.ActivationRewrite],
+    base_next_table: u32,
+    range_ids: List[u32],
+) -> Result[(), DeployError] {
+    if list.len(rewrites) == 0 {
         return Ok(())
     }
     let Some(lease) = transfer.active_lease(disk_state(db).transfer) else {
         return Error(ExportMismatch)
     }
     let tree = view lease.collections
-    for row in imported.rewrites {
+    for row in rewrites {
         if row.id == 0
-            || row.id >= imported.meta.base.next_table
+            || row.id >= base_next_table
             || !rewrite_table(pages.holder_heads(db.holders)[0].roots.catalog, row)? {
             return Error(ImportMalformed)
         }
-        if let Ok(
-            _,
-        ) = list.binary_search_by(
-            imported.ranges,
-            scoped fn(checked_range: transfer.ValidatedRange) -> Order {
-                order.compare(checked_range.id, row.id)
+        if let Ok(_) = list.binary_search_by(
+            range_ids,
+            scoped fn(range_id: u32) -> Order {
+                order.compare(range_id, row.id)
             },
         ) {
             return Error(ImportMalformed)
@@ -537,6 +540,122 @@ fn leased_table_rows(
     }
 }
 
+// Streams the selected Tiered replacement table's rows directly from `PREPARED`
+// before reserve, checking inventory and digest agreement under `budget`.
+fn read_settlement_range_rows(
+    d: Dir,
+    ranges: List[transfer.CheckedRange],
+    target_id: u32,
+    expected: transfer.Inventory,
+    budget: u64,
+) -> Result[List[(Bytes, Bytes)], DeployError] waits {
+    let mut file = scratch_result(failure_result_from_rep(manifest
+        .disk_io(host.open(d, "PREPARED", Read))))?
+    let header = scratch_result(failure_result_from_rep(transfer.prepared_read(mut file, 72u64)))?
+    let head = deploy_result(failure_result_from_rep(manifest.disk_read_header(
+        "PREPARED",
+        header,
+        6,
+        None,
+        optional_store_key_to_rep(None),
+    )))?
+    let mut input = transfer.PreparedInput(
+        file: take file,
+        ctx: head.context,
+        offset: 72u64,
+        digest: std.sha256.start(),
+        peek: None,
+    )
+    let metadata_codec: std.codec.Codec[transfer.PreparedMeta] = std.codec.of()
+    let delta_codec: std.codec.Codec[transfer.CatalogChange] = std.codec.of()
+    let inventory_codec: std.codec.Codec[transfer.Inventory] = std.codec.of()
+    let row_codec: std.codec.Codec[transfer.PreparedRow] = std.codec.of()
+    let meta = transfer_result(transfer.prepared_frame(mut input, 0x0081, metadata_codec))?
+    for _ in 0 .. meta.changes {
+        let _ = transfer_result(transfer.prepared_frame(mut input, 0x0082, delta_codec))?
+    }
+    let mut inventory: List[transfer.Inventory] = list.with_capacity(meta.ranges)
+    for _ in 0 .. meta.ranges {
+        list.push(
+            mut inventory,
+            transfer_result(transfer.prepared_frame(mut input, 0x0083, inventory_codec))?,
+        )
+    }
+    if meta.changes != 0 {
+        let _ = transfer_result(transfer.read_optional_source_map(mut input))?
+    }
+    if list.len(inventory) != list.len(ranges) {
+        let transfer.PreparedInput(file: take done, ..) = take input
+        let _ = host.close(take done)
+        return Error(ImportMalformed)
+    }
+    let mut rows: List[(Bytes, Bytes)] = list.new()
+    let mut found = false
+    for i in 0 .. list.len(ranges) {
+        let desc = inventory[i]
+        let expected_item = view ranges[i].inventory
+        if desc.id != expected_item.id
+            || desc.count != expected_item.count
+            || desc.digest != expected_item.digest {
+            let transfer.PreparedInput(file: take done, ..) = take input
+            let _ = host.close(take done)
+            return Error(ImportMalformed)
+        }
+        if desc.id != target_id {
+            for _ in 0 .. desc.count {
+                let _ = transfer_result(transfer.prepared_frame(mut input, 0x0084, row_codec))?
+            }
+            continue
+        }
+        if desc.count != expected.count || desc.digest != expected.digest {
+            let transfer.PreparedInput(file: take done, ..) = take input
+            let _ = host.close(take done)
+            return Error(ImportMalformed)
+        }
+        let mut digest = std.check.start()
+        let mut used = 0u64
+        for j in 0 .. desc.count {
+            let transfer.PreparedRow(
+                key: take key,
+                value: take encoded,
+            ) = transfer_result(transfer.prepared_frame(mut input, 0x0084, row_codec))?
+            if list.len(key) < 4 || list.word_be(key, 0) != target_id {
+                let transfer.PreparedInput(file: take done, ..) = take input
+                let _ = host.close(take done)
+                return Error(ImportMalformed)
+            }
+            let suffix = deploy_result(failure_result_from_rep(types
+                .copied(list.slice(key, 4, list.len(key)))))?
+            if j != 0 && !(rows[j - 1].0 < suffix) {
+                let transfer.PreparedInput(file: take done, ..) = take input
+                let _ = host.close(take done)
+                return Error(ImportMalformed)
+            }
+            deploy_result(failure_result_from_rep(transfer.checksum_row(mut digest, key, encoded)))?
+            used = int.saturating_add(used, txn.entry(key, encoded))
+            if used > budget {
+                let transfer.PreparedInput(file: take done, ..) = take input
+                let _ = host.close(take done)
+                return Error(Store(Full(Resident(Capacity(requested: used, available: budget)))))
+            }
+            list.push(mut rows, (take suffix, take encoded))
+        }
+        if std.check.finish(digest) != expected.digest {
+            let transfer.PreparedInput(file: take done, ..) = take input
+            let _ = host.close(take done)
+            return Error(ImportMalformed)
+        }
+        found = true
+        break
+    }
+    let transfer.PreparedInput(file: take done, ..) = take input
+    scratch_result(failure_result_from_rep(manifest.disk_io(host.close(take done))))?
+    if !found {
+        return Error(ImportMalformed)
+    }
+    Ok(take rows)
+}
+
 pub fn import_settlement(
     db: Db,
     imported: ValidatedImport,
@@ -555,12 +674,39 @@ pub fn import_settlement(
         }
         let record = deploy_result(decode_catalog(after))?
         for checked_range in imported.ranges {
-            if checked_range.id == record.id {
-                let mut rows: List[(Bytes, Bytes)] = list.new()
-                for row in checked_range.rows {
-                    list.push(mut rows, (clone(row.key), clone(row.value)))
-                }
-                shipped = Some(take rows)
+            if checked_range.id != record.id {
+                continue
+            }
+            match view checked_range.edit {
+                transfer.CheckedDrop => {
+                    shipped = Some(list.new())
+                },
+                transfer.CheckedReplace(material: material, ..) => match material {
+                    transfer.MemoryRows(rows: rows, ..) => {
+                        let mut copied: List[(Bytes, Bytes)] = list.new()
+                        for row in rows {
+                            list.push(mut copied, (clone(row.key), clone(row.value)))
+                        }
+                        shipped = Some(take copied)
+                    },
+                    transfer.TieredReplay(w) => {
+                        if w.count == 0 {
+                            shipped = Some(list.new())
+                        } else {
+                            let Some(d) = imported.dir else {
+                                return Error(ImportMalformed)
+                            }
+                            let rows = read_settlement_range_rows(
+                                d,
+                                imported.ranges,
+                                record.id,
+                                checked_range.inventory,
+                                disk_state(db).options.resident_limit,
+                            )?
+                            shipped = Some(take rows)
+                        }
+                    },
+                },
             }
         }
     }
@@ -639,11 +785,15 @@ pub fn import_migration(
     }
     for checked_range in imported.ranges {
         let id = checked_range.id
+        let kind_byte = match view checked_range.edit {
+            transfer.CheckedDrop => 0u8,
+            transfer.CheckedReplace(kind: kind, ..) => pages.descriptor_kind_byte(kind),
+        }
         let mut raw: Bytes = list.with_capacity(5u64)
         for shift in [0u32, 8u32, 16u32, 24u32] {
             list.push(mut raw, int.truncate(id >> shift))
         }
-        list.push(mut raw, checked_range.kind)
+        list.push(mut raw, kind_byte)
         std.sha256.add(mut hashed, raw, 0u64, 5u64)
     }
     let mut digest: Bytes = list.with_capacity(32u64)

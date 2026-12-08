@@ -104,7 +104,7 @@ fn original_validate_prepared(d: Dir) -> Result[ValidatedImport, DeployError] wa
     if list.len(needed) != meta.ranges {
         return Error(ImportMalformed)
     }
-    let ranges: List[transfer.ValidatedRange] = list.new()
+    let ranges: List[transfer.CheckedRange] = list.new()
     let mut extra: Bytes = list.new()
     deploy_result(failure_result_from_rep(types.capacity(list.try_reserve(mut extra, 1))))?
     if scratch_result(failure_result_from_rep(manifest
@@ -123,6 +123,7 @@ fn original_validate_prepared(d: Dir) -> Result[ValidatedImport, DeployError] wa
         charge: 0,
         source_map: list.new(),
         dir: None,
+        pass1_inline: 256,
         rewrites_checked: false,
     ))
 }

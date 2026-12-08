@@ -20,27 +20,66 @@ type RangeChange: send {
     catalog: Option[Bytes]
 }
 
-pub type ValidatedRange: send {
-    id: u32,
-    kind: u8,
-    rows: List[page_layout.Row],
+pub type TieredReplayWitness: send {
     count: u64,
-    digest: u64,
     row_bytes: u64,
-    over_inline: u64,
-    residency: page_descriptor.Residency
+    over_inline: u64
 }
 
-pub type ImportedRange: send {
+pub type CheckedMaterial: send =
+    MemoryRows(rows: List[page_layout.Row], row_bytes: u64)
+    | TieredReplay(TieredReplayWitness)
+
+pub type CheckedEdit: send =
+    CheckedDrop
+    | CheckedReplace(kind: page_descriptor.CollectionKind, material: CheckedMaterial)
+
+pub type CheckedRange: send {
     id: u32,
-    kind: u8,
-    tree: Option[Arc[page_layout.Page]],
-    slot: Option[page_layout.Slot],
-    rows: u64,
-    charge: u64,
-    count: u64,
-    digest: u64,
-    residency: page_descriptor.Residency
+    inventory: Inventory,
+    edit: CheckedEdit
+}
+
+pub type BuildWork: send =
+    BuildDrop
+    | BuildMemory(kind: page_descriptor.CollectionKind, tree: Option[Arc[page_layout.Page]])
+    | BuildTieredPending(kind: page_descriptor.CollectionKind)
+
+pub type BuiltRange: send {
+    id: u32,
+    inventory: Inventory,
+    work: BuildWork
+}
+
+pub type ReadyCollection: send =
+    ReadyMemoryEmpty
+    | ReadyMemoryHot(page: Arc[page_layout.Page], rows: u64, charge: u64)
+    | ReadyTieredEmpty
+    | ReadyTiered(slot: page_layout.Slot, rows: u64, charge: u64)
+
+pub type ReadyEdit: send =
+    ReadyDrop
+    | ReadyReplace(kind: page_descriptor.CollectionKind, collection: ReadyCollection)
+
+pub type ReadyRange: send {
+    id: u32,
+    edit: ReadyEdit
+}
+
+pub fn checked_range_ids(ranges: List[CheckedRange]) -> List[u32] {
+    let mut ids: List[u32] = list.with_capacity(list.len(ranges))
+    for item in ranges {
+        list.push(mut ids, item.id)
+    }
+    take ids
+}
+
+pub fn built_range_ids(ranges: List[BuiltRange]) -> List[u32] {
+    let mut ids: List[u32] = list.with_capacity(list.len(ranges))
+    for item in ranges {
+        list.push(mut ids, item.id)
+    }
+    take ids
 }
 
 // OLD's checks of a PREPARED file's catalog delta (STORE-SPEC §3.5a, M1-M3):
@@ -443,32 +482,33 @@ pub fn read_valid_range(
     inline_threshold: u64,
     codec: std.codec.Codec[PreparedRow],
     mut charge: u64,
-) -> Result[ValidatedRange, DeployFailure] waits {
+) -> Result[CheckedRange, DeployFailure] waits {
     if desc.id != expected.id {
         return Error(ImportMalformed)
     }
-    let (kind, schema_number, unique) = match expected.catalog {
-        Some(raw) => {
-            let meta = deploy_result(indexes.decode_catalog(raw))?
-            if let CatalogSeqTable(_) = view meta.record {
-                if desc.count != 0 {
-                    return Error(ImportMalformed)
-                }
-            }
-            let unique = match view meta.record {
-                CatalogIndex(indexes.IndexRecord(form: Entry(UniqueEntry, _), ..)) => true,
-                _ => false,
-            }
-            (pages.descriptor_kind_byte(range_kind(expected.id, meta)), meta.next, unique)
-        },
-        None => {
-            if desc.count != 0u64 {
-                return Error(ImportMalformed)
-            }
-            (0u8, 0u16, false)
-        },
+    let Some(raw_catalog) = view expected.catalog else {
+        if desc.count != 0u64 {
+            return Error(ImportMalformed)
+        }
+        let empty_digest = std.check.finish(std.check.start())
+        if empty_digest != desc.digest {
+            return Error(ImportMalformed)
+        }
+        return Ok(CheckedRange(id: desc.id, inventory: desc, edit: CheckedDrop))
     }
-    if (kind == 3 || kind == 4) && desc.count != 0 {
+    let meta = deploy_result(indexes.decode_catalog(raw_catalog))?
+    if let CatalogSeqTable(_) = view meta.record {
+        if desc.count != 0 {
+            return Error(ImportMalformed)
+        }
+    }
+    let unique = match view meta.record {
+        CatalogIndex(indexes.IndexRecord(form: Entry(UniqueEntry, _), ..)) => true,
+        _ => false,
+    }
+    let kind = range_kind(expected.id, meta)
+    let schema_number = meta.next
+    if (kind == CellCollection || kind == LogCollection) && desc.count != 0 {
         return Error(ImportMalformed)
     }
     let keep_rows = residency == ResidentMemory
@@ -498,22 +538,28 @@ pub fn read_valid_range(
         if seen != desc.id || !in_order {
             return Error(ImportMalformed)
         }
-        if kind == 1 {
-            if list.len(encoded) < 2
-                || format.read_le(encoded, 0, 2) + 1 != int.widen(schema_number) {
-                return Error(ImportMalformed)
-            }
-        } else if kind == 2 {
-            // An index entry carries its payload: a Unique entry starts with
-            // its owner's primary, and either kind may carry a projection.
-            if unique {
-                let owner_end = indexes.unique_owner_end(encoded) ?=> |_| ImportMalformed
-                if owner_end == 4 {
+        match kind {
+            TableCollection => {
+                if list.len(encoded) < 2
+                    || format.read_le(encoded, 0, 2) + 1 != int.widen(schema_number) {
                     return Error(ImportMalformed)
                 }
-            }
-        } else if list.len(encoded) != 0 {
-            return Error(ImportMalformed)
+            },
+            IndexCollection => {
+                // An index entry carries its payload: a Unique entry starts with
+                // its owner's primary, and either kind may carry a projection.
+                if unique {
+                    let owner_end = indexes.unique_owner_end(encoded) ?=> |_| ImportMalformed
+                    if owner_end == 4 {
+                        return Error(ImportMalformed)
+                    }
+                }
+            },
+            _ => {
+                if list.len(encoded) != 0 {
+                    return Error(ImportMalformed)
+                }
+            },
         }
         deploy_result(checksum_row(mut digest, key, encoded))?
         let row_charge = txn.entry(key, encoded)
@@ -538,18 +584,20 @@ pub fn read_valid_range(
     if std.check.finish(digest) != desc.digest {
         return Error(ImportMalformed)
     }
-    if kind != 0 {
-        charge = int.saturating_add(charge, 126)
+    charge = int.saturating_add(charge, 126)
+    let material = if keep_rows {
+        MemoryRows(rows: take rows, row_bytes: range_row_bytes)
+    } else {
+        TieredReplay(TieredReplayWitness(
+            count: desc.count,
+            row_bytes: range_row_bytes,
+            over_inline: over_inline,
+        ))
     }
-    Ok(ValidatedRange(
+    Ok(CheckedRange(
         id: desc.id,
-        kind: kind,
-        rows: take rows,
-        count: desc.count,
-        digest: desc.digest,
-        row_bytes: range_row_bytes,
-        over_inline: over_inline,
-        residency: residency,
+        inventory: desc,
+        edit: CheckedReplace(kind, material: take material),
     ))
 }
 
@@ -616,45 +664,64 @@ pub fn planned_catalog(
 
 pub fn planned_ranges(
     mut plan: catalog.SchemaPlan,
-    imported: List[ImportedRange],
+    ready: List[ReadyRange],
 ) -> Result[(), DeployFailure] {
     let private_from = deploy_result(catalog.stamp_after(plan.next_node))?
     let mut next_stamp = private_from
-    for replaced in imported {
+    for replaced in ready {
         let had_tiered = deploy_result(table_is_tiered(plan.roots.collections, replaced.id))?
         if had_tiered {
             deploy_result(discard_replayed_collection(mut plan.roots.collections, replaced.id))?
             deploy_result(types.capacity(list.try_reserve(mut plan.superseded, 1)))?
             list.push(mut plan.superseded, replaced.id)
         }
-        if replaced.kind == 0 {
-            let _ = deploy_result(catalog.drop_collection(
-                mut plan.roots.collections,
-                replaced.id,
-                private_from,
-                mut next_stamp,
-            ))?
-        } else {
-            let key = deploy_result(catalog.prefix(replaced.id))?
-            let slot: Option[page_layout.Slot] = if replaced.residency == ResidentMemory {
-                match view replaced.tree {
-                    Some(page) => Some(HotPage(arc.share(page))),
-                    None => None,
+        match replaced.edit {
+            ReadyDrop => {
+                let _ = deploy_result(catalog.drop_collection(
+                    mut plan.roots.collections,
+                    replaced.id,
+                    private_from,
+                    mut next_stamp,
+                ))?
+            },
+            ReadyReplace(kind, collection) => {
+                let key = deploy_result(catalog.prefix(replaced.id))?
+                let (
+                    take slot,
+                    rows,
+                    charge,
+                    residency,
+                ): (
+                    Option[page_layout.Slot],
+                    u64,
+                    u64,
+                    page_descriptor.Residency,
+                ) = match collection {
+                    ReadyMemoryEmpty => (None, 0u64, 0u64, ResidentMemory),
+                    ReadyMemoryHot(
+                        page,
+                        rows,
+                        charge,
+                    ) => (Some(HotPage(arc.share(page))), rows, charge, ResidentMemory),
+                    ReadyTieredEmpty => (None, 0u64, 0u64, ResidentTiered),
+                    ReadyTiered(
+                        slot,
+                        rows,
+                        charge,
+                    ) => (Some(clone(slot)), rows, charge, ResidentTiered),
                 }
-            } else {
-                clone(replaced.slot)
-            }
-            deploy_result(put_collection_with_residency(
-                mut plan.roots.collections,
-                key,
-                take slot,
-                replaced.rows,
-                replaced.charge,
-                replaced.kind,
-                replaced.residency,
-                private_from,
-                mut next_stamp,
-            ))?
+                deploy_result(put_collection_with_residency(
+                    mut plan.roots.collections,
+                    key,
+                    take slot,
+                    rows,
+                    charge,
+                    pages.descriptor_kind_byte(kind),
+                    residency,
+                    private_from,
+                    mut next_stamp,
+                ))?
+            },
         }
     }
     deploy_result(pages.canonical_tree(mut plan.roots.collections))?

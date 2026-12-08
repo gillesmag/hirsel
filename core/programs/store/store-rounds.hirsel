@@ -77,22 +77,7 @@ pub fn keep_import(mut db: Db, take completed: Imported) -> Result[(), DeployErr
         }
     }
     if !rewrites_checked && list.len(rewrites) != 0 {
-        let mut range_ids: List[transfer.ValidatedRange] = list.with_capacity(list.len(built))
-        for item in built {
-            list.push(
-                mut range_ids,
-                transfer.ValidatedRange(
-                    id: item.id,
-                    kind: item.kind,
-                    rows: list.new(),
-                    count: item.count,
-                    digest: item.digest,
-                    row_bytes: item.charge,
-                    over_inline: 0,
-                    residency: item.residency,
-                ),
-            )
-        }
+        let range_ids = transfer.built_range_ids(built)
         if let Error(
             take problem,
         ) = validate_rewrite_base_tiered(db, rewrites, meta.base.next_table, range_ids) {
@@ -110,25 +95,27 @@ pub fn keep_import(mut db: Db, take completed: Imported) -> Result[(), DeployErr
     let mut next_stamp = private_from
     let mut ranges: List[transfer.KeptRange] = list.with_capacity(list.len(built))
     for shipped_range in built {
-        if shipped_range.kind != 0 && shipped_range.residency == ResidentMemory {
-            let key = deploy_result(failure_result_from_rep(catalog.prefix(shipped_range.id)))?
-            deploy_result(failure_result_from_rep(pages.put_collection(
-                mut collections,
-                key,
-                shipped_range.tree,
-                shipped_range.kind,
-                private_from,
-                mut next_stamp,
-            )))?
+        let action = match view shipped_range.work {
+            transfer.BuildDrop => transfer.DropRange,
+            transfer.BuildMemory(kind, tree) => {
+                let key = deploy_result(failure_result_from_rep(catalog.prefix(shipped_range.id)))?
+                let root_opt = match tree {
+                    Some(page) => Some(arc.share(page)),
+                    None => None,
+                }
+                deploy_result(failure_result_from_rep(pages.put_collection(
+                    mut collections,
+                    key,
+                    take root_opt,
+                    pages.descriptor_kind_byte(kind),
+                    private_from,
+                    mut next_stamp,
+                )))?
+                transfer.ReplaceRange
+            },
+            transfer.BuildTieredPending(..) => transfer.ReplaceRange,
         }
-        list.push(
-            mut ranges,
-            transfer.KeptRange(
-                id: shipped_range.id,
-                kind: shipped_range.kind,
-                residency: shipped_range.residency,
-            ),
-        )
+        list.push(mut ranges, transfer.KeptRange(id: shipped_range.id, action))
     }
     deploy_result(failure_result_from_rep(pages.canonical_tree(mut collections)))?
     pages.set_next_node(mut db.holders, next_stamp - 1)

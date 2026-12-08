@@ -10,10 +10,11 @@
 // the same manifest, so it writes only the pages the rounds changed. A crash
 // at any point before that cut reopens OLD with the pin and no kept import;
 // the next cut drops the orphan pin.
+pub type RangeAction: send = DropRange | ReplaceRange
+
 pub type KeptRange: send {
     id: u32,
-    kind: u8,
-    residency: page_descriptor.Residency
+    action: RangeAction
 }
 
 type RangeTotal: codec + send {
@@ -64,8 +65,10 @@ pub fn is_present(found: Option[View[Bytes]]) -> bool {
 
 pub fn ships(ranges: List[KeptRange], id: u32) -> bool {
     for shipped_range in ranges {
-        if shipped_range.id == id && shipped_range.kind != 0 {
-            return true
+        if shipped_range.id == id {
+            if let ReplaceRange = shipped_range.action {
+                return true
+            }
         }
     }
     false
@@ -74,42 +77,25 @@ pub fn ships(ranges: List[KeptRange], id: u32) -> bool {
 pub fn shipped_count(ranges: List[KeptRange]) -> u64 {
     let mut n = 0u64
     for shipped_range in ranges {
-        if shipped_range.kind != 0 {
+        if let ReplaceRange = shipped_range.action {
             n += 1
         }
     }
     n
 }
 
-// Each range PREPARED ships, with the kind its catalog record gives it and its
-// residency in `collections`; a range with no record is dropped (kind 0).
-pub fn shipped_ranges(
-    collections: pages.PageTree,
-    ranges: List[RangeChange],
-) -> Result[List[KeptRange], types.Failure] {
+// Each range PREPARED ships: a range with a catalog record is replaced,
+// and one without a record is dropped.
+pub fn shipped_ranges(ranges: List[RangeChange]) -> List[KeptRange] {
     let mut out: List[KeptRange] = list.with_capacity(list.len(ranges))
     for shipped_range in ranges {
-        let (kind, residency) = match shipped_range.catalog {
-            Some(raw) => {
-                let k = pages
-                    .descriptor_kind_byte(range_kind(
-                    shipped_range.id,
-                    indexes.decode_catalog(raw)?,
-                ))
-                let res = match page_layout.lookup(
-                    collections.root,
-                    catalog.prefix(shipped_range.id)?,
-                ) {
-                    Some(desc) => pages.collection_descriptor(desc).residency,
-                    None => ResidentMemory,
-                }
-                (k, res)
-            },
-            None => (0u8, ResidentMemory),
+        let action = match shipped_range.catalog {
+            Some(_) => ReplaceRange,
+            None => DropRange,
         }
-        list.push(mut out, KeptRange(id: shipped_range.id, kind: kind, residency: residency))
+        list.push(mut out, KeptRange(id: shipped_range.id, action))
     }
-    Ok(take out)
+    take out
 }
 
 // The entries a round changed: each touched key's entry before the round
@@ -181,7 +167,7 @@ pub fn range_totals(
 ) -> Result[List[RangeTotal], types.Failure] {
     let mut out: List[RangeTotal] = list.new()
     for shipped_range in ranges {
-        if shipped_range.kind == 0 {
+        let ReplaceRange = shipped_range.action else {
             continue
         }
         list.push(
@@ -199,28 +185,16 @@ pub fn range_rows(tree: pages.PageTree, id: u32) -> Result[u64, types.Failure] {
     }
 }
 
-// The install's ranges, from the kept trees.
+// The install's graft-ready ranges, deriving kind, residency, rows, and charge
+// from the already-located pin descriptor.
 pub fn kept_ranges(
     collections: pages.PageTree,
     ranges: List[KeptRange],
-) -> Result[List[ImportedRange], DeployFailure] {
-    let mut out: List[ImportedRange] = list.with_capacity(list.len(ranges))
+) -> Result[List[ReadyRange], DeployFailure] {
+    let mut out: List[ReadyRange] = list.with_capacity(list.len(ranges))
     for shipped_range in ranges {
-        if shipped_range.kind == 0 {
-            list.push(
-                mut out,
-                ImportedRange(
-                    id: shipped_range.id,
-                    kind: 0,
-                    tree: None,
-                    slot: None,
-                    rows: 0,
-                    charge: 0,
-                    count: 0,
-                    digest: 0,
-                    residency: ResidentMemory,
-                ),
-            )
+        let ReplaceRange = shipped_range.action else {
+            list.push(mut out, ReadyRange(id: shipped_range.id, edit: ReadyDrop))
             continue
         }
         let key = deploy_result(catalog.prefix(shipped_range.id))?
@@ -228,53 +202,34 @@ pub fn kept_ranges(
             return Error(Store(Missing("import range")))
         }
         let fields = pages.collection_descriptor(desc)
-        if fields.residency == ResidentMemory {
-            let tree: Option[Arc[page_layout.Page]] = match slot {
+        let collection = if fields.residency == ResidentMemory {
+            match slot {
                 HotPage(child) => {
                     let (rows, _) = page_layout.totals(child)
                     if rows == 0 {
-                        None
+                        ReadyMemoryEmpty
                     } else {
-                        Some(arc.share(child))
+                        ReadyMemoryHot(
+                            page: arc.share(child),
+                            rows: fields.rows,
+                            charge: fields.row_bytes,
+                        )
                     }
                 },
                 ColdPage(_) => return Error(Store(Missing("import range"))),
             }
-            list.push(
-                mut out,
-                ImportedRange(
-                    id: shipped_range.id,
-                    kind: shipped_range.kind,
-                    tree: take tree,
-                    slot: None,
-                    rows: fields.rows,
-                    charge: fields.row_bytes,
-                    count: fields.rows,
-                    digest: 0,
-                    residency: ResidentMemory,
-                ),
-            )
+        } else if fields.rows == 0 {
+            ReadyTieredEmpty
         } else {
-            let installed_slot: Option[page_layout.Slot] = if fields.rows == 0 {
-                None
-            } else {
-                Some(clone(slot))
-            }
-            list.push(
-                mut out,
-                ImportedRange(
-                    id: shipped_range.id,
-                    kind: shipped_range.kind,
-                    tree: None,
-                    slot: take installed_slot,
-                    rows: fields.rows,
-                    charge: fields.row_bytes,
-                    count: fields.rows,
-                    digest: 0,
-                    residency: ResidentTiered,
-                ),
-            )
+            ReadyTiered(slot: clone(slot), rows: fields.rows, charge: fields.row_bytes)
         }
+        list.push(
+            mut out,
+            ReadyRange(
+                id: shipped_range.id,
+                edit: ReadyReplace(kind: fields.kind, collection: take collection),
+            ),
+        )
     }
     Ok(take out)
 }
