@@ -133,7 +133,7 @@ fn captured_resolver_answers() -> bool {
         Some(b"application/dns-message"),
         github_capture(),
         result.unwrap(dns.name("www.github.com")),
-        A,
+        dns.A_TYPE,
     ) else {
         return false
     }
@@ -165,7 +165,7 @@ fn captured_resolver_answers() -> bool {
         Some(b"application/dns-message"),
         example,
         result.unwrap(dns.name("example.com")),
-        Txt,
+        dns.TXT_TYPE,
     ) else {
         return false
     }
@@ -282,7 +282,13 @@ fn size_limits() -> bool {
 // expect: run query_bytes() = true
 fn query_bytes() -> bool {
     let mut out = b"\x07"
-    let n = dns.encode_query(result.unwrap(dns.name("www.example.com")), A, 0u16, None, mut out)
+    let n = dns.encode_query(
+        result.unwrap(dns.name("www.example.com")),
+        dns.A_TYPE,
+        0u16,
+        None,
+        mut out,
+    )
     n == 33
         && out[0] == 7
         && list.slice(out, 1, list.len(out))
@@ -358,7 +364,7 @@ fn mx_and_srv() -> bool {
         return false
     }
     if list.len(m.records) != 5
-        || m.kind != Mx
+        || m.kind != dns.MX_TYPE
         || m.records[1].ttl != 1021
         || text_of(m.records[1].owner) != "gmail.com" {
         return false
@@ -498,7 +504,7 @@ fn edns() -> bool {
     let mut q: Bytes = list.new()
     let n = dns.encode_query(
         result.unwrap(dns.name("gmail.com")),
-        Mx,
+        dns.MX_TYPE,
         0x1234u16,
         Some(1232u16),
         mut q,
@@ -534,7 +540,7 @@ fn request_url_example() -> bool {
     ) = doh.request_url(
         "https://dnsserver.example.net/dns-query",
         result.unwrap(dns.name("www.example.com")),
-        A,
+        dns.A_TYPE,
         mut out,
     ) else {
         return false
@@ -543,7 +549,7 @@ fn request_url_example() -> bool {
     let userinfo = match doh.request_url(
         "https://u@dnsserver.example.net/dns-query",
         result.unwrap(dns.name("www.example.com")),
-        A,
+        dns.A_TYPE,
         mut refused,
     ) {
         Error(Resolver) => string.byte_len(refused) == 0,
@@ -570,7 +576,13 @@ fn example_answer(id: Bytes, qname: Bytes, qtype: Bytes) -> Bytes {
 }
 
 fn gate(status: u16, kind: Bytes, body: Bytes) -> Result[dns.Answer, doh.DohError] {
-    doh.check(status, Some(clone(kind)), body, result.unwrap(dns.name("www.example.com")), A)
+    doh.check(
+        status,
+        Some(clone(kind)),
+        body,
+        result.unwrap(dns.name("www.example.com")),
+        dns.A_TYPE,
+    )
 }
 
 // DH2. Status, then media type (case-insensitive, parameters ignored), then size.
@@ -590,7 +602,7 @@ fn response_gate() -> bool {
         _ => false,
     }
     let mixed = match gate(200, b"Application/DNS-Message; charset=x", body) {
-        Ok(a) => a.kind == A && list.len(a.records) == 0,
+        Ok(a) => a.kind == dns.A_TYPE && list.len(a.records) == 0,
         _ => false,
     }
     let large = match gate(200, b"application/dns-message", big) {
@@ -875,12 +887,12 @@ fn query_draws() -> prop.Gen[QueryDraw] {
                 string.push(mut text, ".")
             }
             let kind: dns.RrType = match prop.below(mut s, 6) {
-                0 => A,
-                1 => Aaaa,
-                2 => Cname,
-                3 => Txt,
-                4 => Mx,
-                _ => Srv,
+                0 => dns.A_TYPE,
+                1 => dns.AAAA_TYPE,
+                2 => dns.CNAME_TYPE,
+                3 => dns.TXT_TYPE,
+                4 => dns.MX_TYPE,
+                _ => dns.SRV_TYPE,
             }
             let id: u16 = int.truncate(prop.word(mut s))
             let opt_size: Option[u16] = if prop.weighted(mut s, 1, 2) {

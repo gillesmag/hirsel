@@ -14,7 +14,9 @@ The [stub resolver](#resolver) in this module is another: UDP with TCP fallback
 It validates no DNSSEC: `Answer.authenticated` is the resolver's `AD` bit as sent.
 
 ```
-pub type RrType: key + send = A | Aaaa | Cname | Txt | Mx | Srv
+pub opaque type RrType: key + send
+pub fn rr_type(code: u16) -> Result[RrType, Error]
+pub fn type_code(kind: RrType) -> u16
 pub type Name: key + send { wire: Bytes }
 pub type Rdata: send = A(u32) | Aaaa(u64, u64) | Cname(Name) | Txt(List[Bytes])
     | Mx(preference: u16, exchange: Name) | Srv(priority: u16, weight: u16, port: u16, target: Name)
@@ -33,12 +35,25 @@ pub fn encode_query(n: Name, kind: RrType, id: u16, edns: Option[u16], mut out: 
 pub fn encode_rdata(data: Rdata, mut out: Bytes) -> Result[u64, Error]
 pub fn decode(message: Bytes) -> Result[Answer, Error]
 
+pub type WireLimits: key + send { message_bytes: u32, records: u32 }
+pub type Section: key + send = AnswerSection | AuthoritySection | AdditionalSection
+pub type WireHeader: send { id: u16, rcode: Rcode, authenticated: bool, truncated: bool, name: Name, kind: RrType, payload: Option[u16] }
+pub type WireRecord: send { index: u64, section: Section, owner: Name, rr_type: u16, class: u16, ttl: u32 }
+pub opaque type WireAnswer: send
+pub fn decode_wire(take packet: Bytes, limits: WireLimits) -> Result[WireAnswer, Error]
+pub fn wire_header(answer: WireAnswer) -> View[WireHeader] in answer
+pub fn wire_count(answer: WireAnswer) -> u64
+pub fn wire_record(answer: WireAnswer, i: u64) -> Option[WireRecord]
+pub fn wire_data(answer: WireAnswer, i: u64) -> Option[View[Bytes]] in answer
+pub fn wire_name(answer: WireAnswer, i: u64, relative: u32) -> Result[(Name, u32), Error]
+
 pub type Config: send { servers: List[Addr], attempts: u8, attempt_ns: u64, udp_payload: u16, cname_chain_max: u64 }
 pub fn defaults(take servers: List[Addr]) -> Config
 pub fn parse_resolv_conf(b: Bytes) -> Result[Config, Error]
 pub fn exchange_udp(n: Net, server: Addr, body: Bytes, mut reply: Bytes, until: Until) -> Result[u64, Error] waits
 pub fn exchange_tcp(n: Net, server: Addr, body: Bytes, mut reply: Bytes, until: Until) -> Result[u64, Error] waits
 pub fn query(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, kind: RrType, deadline_ns: u64) -> Result[Answer, Error] waits
+pub fn query_wire(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, kind: RrType, limits: WireLimits, deadline_ns: u64) -> Result[WireAnswer, Error] waits
 pub fn a(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, deadline_ns: u64) -> Result[List[u32], Error] waits
 pub fn aaaa(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, deadline_ns: u64) -> Result[List[(u64, u64)], Error] waits
 pub fn mx(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, deadline_ns: u64) -> Result[List[(u16, Name)], Error] waits
@@ -47,8 +62,15 @@ pub fn srv(n: Net, r: Random, clock: Clock, cfg: Config, qname: Name, deadline_n
 ```
 
 `Error` is the module's one error type.
-The codec gives the variants from `NameText` to `Opt`.
-The resolver gives the rest.
+The codec gives the variants from `NameText` to `Opt`, plus `ConfigValue` and `MessageLimit` for wire limits.
+
+## Question types
+
+Use `A_TYPE`, `AAAA_TYPE`, `CNAME_TYPE`, `TXT_TYPE`, `MX_TYPE` and `SRV_TYPE` for the
+six named types, or `rr_type(code)` for any other ordinary 16-bit type, including
+unknown and private-use codes. `type_code` returns the number. Code 0, OPT (41),
+249 through 255 (including transfer and ANY), and 65535 are not supported questions:
+`rr_type` returns `Question`. All questions are class `IN` and opcode QUERY.
 
 ## Names
 
@@ -75,7 +97,7 @@ is name equality.
 
 `encode_query(n, kind, id, edns, mut out)` appends a 12-byte header (`id`, flags with only
 `RD` set, one question, one additional record when `edns` is `Some`, none otherwise),
-`n`'s wire form, `kind`'s code (1, 28, 5, 16, 15 or 33) and class `IN` (1). With
+`n`'s wire form, `kind`'s 16-bit wire code and class `IN` (1). With
 `Some(size)` it then appends an `OPT` record (RFC 6891 §6.1.2): owner the root, type 41,
 class `size` (the largest UDP payload the requester reassembles), TTL 0 (extended rcode
 0, version 0, `DO` clear) and no options, 11 bytes. It returns the bytes appended and
@@ -104,9 +126,8 @@ with `out` unchanged: `Host` for an exchange or target that is not a host name;
 - `TooLarge` past `MAX_MESSAGE` bytes. `Short` under 12 bytes or when a field runs past
   the end.
 - `NotResponse` when `QR` is clear or the opcode is not 0.
-- `Question` when `QDCOUNT` is not 1, the question's class is not `IN`, or its type is not
-  one of `RrType`'s. `Counts` when the counts promise more records than 11 bytes each can
-  hold in what is left.
+- `Question` when `QDCOUNT` is not 1, the question's class is not `IN`, or `rr_type`
+  rejects its type. `Counts` when there are fewer than 11 remaining bytes per claimed record.
 - Names, in every section:
   - a length byte with top bits `01` or `10` is `Label`;
   - a compression pointer must point strictly before its own offset; one at or past it,
@@ -118,7 +139,7 @@ with `out` unchanged: `Host` for an exchange or target that is not a host name;
   costs at most `MAX_POINTERS` jumps and 255 bytes. 127 is the most labels a 255-byte
   name holds.
 - Records, in every section: an `RDLENGTH` past the message is `RecordLength`. In the
-  answer section, a record of class `IN` and a type of `RrType` is typed:
+  answer section, a class `IN` record of one of the six supported RDATA types is typed:
   - `A` must be 4 bytes and `AAAA` 16;
   - `CNAME` must be one name that fills its RDATA;
   - `TXT` must be one or more character-strings that fill it exactly
@@ -129,8 +150,8 @@ with `out` unchanged: `Host` for an exchange or target that is not a host name;
   Each wrong length is `RecordLength`. The `MX` exchange and the `SRV` target may use
   compression pointers, under the rules above (RFC 1035 allows them in `MX`; RFC 3597 §4
   asks a receiver to accept them in `SRV`), and must be host names, else `Host`. Other
-  answer records, and the authority and additional sections, are read for framing and
-  names and not returned.
+  answer records, and the authority and additional sections, are checked for framing
+  and owner names but omitted from the typed projection.
 - `OPT` records (type 41, RFC 6891 §6.1): a second one, one outside the additional
   section, or one whose owner is not the root is `Opt`. The one `OPT` record is read for
   framing; its class is the responder's UDP payload size and its TTL's top byte the
@@ -145,6 +166,26 @@ with `out` unchanged: `Host` for an exchange or target that is not a host name;
 `decode` checks no question against a query; a transport does that (see `std.doh`). A
 non-zero `rcode` is an answer, not an error, so a caller can tell `NxDomain` from a
 failed transport.
+
+### Packet-backed answers
+
+`decode_wire` uses the same validation as `decode` and takes ownership of the packet.
+It refuses `message_bytes` outside 12–65535 with `ConfigValue`, and a packet or record
+count beyond the requested limits with `MessageLimit`. The physical count check runs
+before the record-limit check or any index allocation. The limit counts all three
+sections and OPT; zero allows no records.
+
+`wire_header` exposes response metadata, including the echoed question and optional
+EDNS payload. `wire_count` and `wire_record` enumerate ordinary records in packet
+order, including non-IN records and records in authority and additional sections.
+OPT is metadata only. The index stores offsets, not expanded owners or copies of
+RDATA. `wire_record` expands an owner on access. `wire_data` borrows the exact RDATA
+bytes, including any compression pointers. Both return `None` past the index.
+
+`wire_name` reads a name from a relative RDATA byte offset and returns the next
+relative byte. The in-place bytes must fit inside the record (`RecordLength`);
+a backward pointer can resolve anywhere earlier in the packet. Opaque RDATA is not
+otherwise interpreted as names.
 
 - **Authority.** None. The codec is pure.
 - **Charging.** Work is linear in the message: each name costs at most `MAX_POINTERS`
@@ -183,12 +224,15 @@ Space, tab and CR separate words.
 
 ### Query
 
-`query` encodes one question with an `OPT` record that advertises `udp_payload`.
+`query_wire` encodes one question with an `OPT` record that advertises `udp_payload`.
 Each UDP attempt draws a fresh ID from `r`.
 An attempt ends at the earlier of `attempt_ns` from its start and `deadline_ns`.
-`query` accepts only a datagram from the queried server whose ID, name and type match the question ([RFC 1035 §7.3](https://www.rfc-editor.org/rfc/rfc1035#section-7.3)).
-It ignores any other datagram and keeps waiting.
-At `deadline_ns` the query fails with `Exhausted`.
+It accepts only a response from the queried server whose ID, canonical name, and
+numeric type and IN class match the question ([RFC 1035 §7.3](https://www.rfc-editor.org/rfc/rfc1035#section-7.3)).
+A matching reply above the caller's byte or record limit is `MessageLimit`.
+Unmatched datagrams are ignored, including a clipped datagram whose full echoed
+question cannot be checked. At `deadline_ns` the query fails with `Exhausted`.
+`query` uses the same path with `DEFAULT_WIRE_LIMITS` and projects the typed records.
 
 Each step follows from the last outcome:
 
@@ -198,8 +242,8 @@ Each step follows from the last outcome:
   Each server gets `attempts` tries in order.
   After the last server the query fails with `Exhausted`.
 - `Denied` and `Aborted` end the query with `Net`.
-- A reply that `decode` refuses ends the query with that error.
-- A TCP reply whose ID, name or type differs from the question is `Mismatch`.
+- Malformed UDP datagrams are ignored; a malformed TCP reply ends the query with its framing or DNS error.
+- A decoded TCP reply whose ID, name or type differs from the question is `Mismatch`.
 - A truncated reply asks the same server again over TCP.
   A truncated TCP reply is `FrameLength`.
 - `SERVFAIL` and `REFUSED` move to the next server.
@@ -230,16 +274,19 @@ Each returns the bytes appended.
 
 - **Authority.** The exchanges reach only `Net`.
   A `Net` needs `UdpSend` and `Connect` rules for each server's address and port 53.
-  `query` and the typed helpers also read `Clock` and draw from `Random`.
-- **Charging.** A UDP reply buffer of `min(udp_payload, MAX_MESSAGE)` bytes is admitted per attempt.
-  A TCP reply buffer of `MAX_MESSAGE` bytes is admitted per attempt.
+  Queries and the typed helpers also read `Clock` and draw from `Random`.
+- **Charging.** A UDP reply buffer of `min(udp_payload, limits.message_bytes)` bytes
+  is admitted per attempt. TCP refuses an over-limit length prefix before reading
+  its body. `DEFAULT_WIRE_LIMITS` fits any physically possible DNS message.
 - **Out of scope.** The resolver does no caching, search-list expansion or IDNA conversion.
 
 ## Laws
 
 Codec cases sit in `core/std/tests/dns.hirsel`.
 DR1 to DR3 sit in `core/std/tests/dns_plan_internal.hirsel`, a test of the module's private retry plan.
-DR4 to DR7 sit in `core/std/tests/dns_resolver.hirsel`.
+DR4 to DR8 sit in `core/std/tests/dns_resolver.hirsel`. The packet-backed laws in
+`core/std/tests/dns_interop.hirsel` exercise opaque records, RDATA-relative name
+access, and byte and record limits.
 
 | Law | Bug it catches | Oracle |
 |---|---|---|
@@ -264,6 +311,7 @@ DR4 to DR7 sit in `core/std/tests/dns_resolver.hirsel`.
 | **DR5** reply binding | an answer from another address, another ID, another question, or without `QR` accepted | A server sends four such datagrams, then the answer; `query` returns the fifth (RFC 1035 §7.3). |
 | **DR6** deadline under loss | a query that outlives its deadline or stops early under loss, reordering and duplication | Over seeds 0 to 15 of the simulated UDP link, `query` answers by 250 ns or ends `Exhausted` exactly at 250 ns. |
 | **DR7** TCP framing | a frame read across fragment boundaries wrongly, or a bad length accepted | A reply split into one-byte fragments reads whole; a zero length and an over-capacity length are `FrameLength` (RFC 1035 §4.2.2). |
+| **DR8** wire query | transaction mismatch, TC delivered without TCP, or a byte budget ignored | A loopback peer checks the literal PTR question on both transports. Wrong peer, ID, name, type and class do not satisfy the query; exact-limit TCP succeeds, while oversized UDP and an oversized TCP prefix refuse. |
 
 The RFC 8484 §4.1.1 query for `www.example.com`, type `A`, with ID 0:
 

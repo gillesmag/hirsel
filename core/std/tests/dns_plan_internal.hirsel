@@ -5,7 +5,7 @@ fn example_plan() -> Plan {
     list.push(mut servers, Addr(ip: V4(192, 0, 2, 1), port: 53))
     list.push(mut servers, Addr(ip: V4(192, 0, 2, 2), port: 53))
     let cfg = defaults(take servers)
-    let mut state = plan(result.unwrap(name("example")), A, cfg)
+    let mut state = plan(result.unwrap(name("example")), A_TYPE, cfg)
     plan_set_id(mut state, 0x1234)
     take state
 }
@@ -15,7 +15,7 @@ fn reply_event(flags: u16) -> PlanEvent {
     list.put_word_be(mut body, 0x1234u16)
     list.put_word_be(mut body, flags)
     list.append(mut body, b"\x00\x01\x00\x00\x00\x00\x00\x00\x07EXAMPLE\x00\x00\x01\x00\x01")
-    Reply(take body)
+    Reply(result.unwrap(decode_wire(take body, DEFAULT_WIRE_LIMITS)))
 }
 
 // DR1. RFC 1035 section 4.2.1: a TC answer retries the same server over TCP;
@@ -44,7 +44,7 @@ fn tc_stays_on_resolver_and_servfail_moves_to_next_case() -> Result[(), String] 
     }
     let (_, take nxdomain) = plan_next(take s2, reply_event(0x8003))
     match nxdomain {
-        Done(answer) if answer.rcode == (NxDomain : Rcode) => Ok(()),
+        Done(answer) if wire_header(answer).rcode == (NxDomain : Rcode) => Ok(()),
         _ => Error("NXDOMAIN must be returned to the caller"),
     }
 }
@@ -94,14 +94,17 @@ fn cname_chain_limit_refuses_the_matching_alias_case() -> Result[(), String] {
     list.push(mut servers, Addr(ip: V4(192, 0, 2, 1), port: 53))
     let mut config = defaults(take servers)
     config.cname_chain_max = 0
-    let (take start, _) = plan_next(plan(result.unwrap(name("x")), A, config), Start)
+    let (take start, _) = plan_next(plan(result.unwrap(name("x")), A_TYPE, config), Start)
     // x IN CNAME y, then y IN A 192.0.2.1.
     let mut response: Bytes = list.new()
     assert(hex.decode(
         mut response,
         b"00008000000100020000000001780000010001c00c000500010000003c0003017900017900000100010000003c0004c0000201",
     ))
-    match plan_next(take start, Reply(take response)) {
+    match plan_next(
+        take start,
+        Reply(result.unwrap(decode_wire(take response, DEFAULT_WIRE_LIMITS))),
+    ) {
         (_, Fail(CnameLimit)) => Ok(()),
         _ => Error("accepted a CNAME with a zero alias budget"),
     }

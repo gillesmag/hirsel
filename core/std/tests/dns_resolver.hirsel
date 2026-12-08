@@ -132,7 +132,7 @@ fn udp_trial(
     cfg.attempt_ns = 100
     cfg.attempts = 3
     let random = provide.random_tape(b"\x12\x34\x23\x45\x34\x56")
-    let outcome = dns.query(n, random, clock, cfg, result.unwrap(dns.name("x")), A, 250)
+    let outcome = dns.query(n, random, clock, cfg, result.unwrap(dns.name("x")), dns.A_TYPE, 250)
     let finished = host.mono_ns(clock)
     result.unwrap(task.join(take server))
     result.unwrap(task.join(take provider))
@@ -305,4 +305,188 @@ fn tcp_frames_cross_every_byte_boundary_and_refuse_invalid_lengths_case(
     } else {
         Error("TCP frame length or fragmentation")
     }
+}
+
+// The UDP and TCP sockets share a loopback endpoint. The peer verifies the
+// literal PTR question on both transports and sends a compressed PTR over TCP.
+// test-native-only: host-capability: requires UDP and TCP on the same native endpoint.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: UdpBind 127.0.0.0/8 1-65535
+// test-net: UdpSend 127.0.0.0/8 1-65535
+// expect: run wire_query_matches_peer_and_falls_back(network) = true
+fn wire_query_matches_peer_and_falls_back(n: Net, clock: Clock, tasks: Tasks) -> bool waits {
+    let (
+        take listener,
+        addr,
+    ) = result.unwrap(host.listen(n, Addr(ip: net.LOCALHOST_V4, port: 0), 1))
+    let (take datagram, _) = result.unwrap(host.udp_bind(n, addr, UDP))
+    let end = host.mono_ns(clock) + 3000000000
+    let server = task.spawn(
+        tasks,
+        bytes 262144,
+        WirePeer(
+            network: n,
+            listener: take listener,
+            datagram: take datagram,
+            until: At(clock, end),
+        ),
+        wire_peer,
+    )
+    let mut servers: List[Addr] = list.new()
+    list.push(mut servers, addr)
+    let mut cfg = dns.defaults(take servers)
+    cfg.attempts = 1
+    let random = provide.random_tape(b"\x12\x34\x23\x45\x34\x56")
+    let kind = result.unwrap(dns.rr_type(12))
+    let q = result.unwrap(dns.name("x"))
+    let exact = dns.WireLimits(message_bytes: 33, records: 1)
+    let smaller = dns.WireLimits(message_bytes: 32, records: 1)
+    let answer = dns.query_wire(n, random, clock, cfg, q, kind, exact, end)
+    let udp_over = dns.query_wire(n, random, clock, cfg, q, kind, smaller, end)
+    let tcp_over = dns.query_wire(n, random, clock, cfg, q, kind, smaller, end)
+    let peer_ok = result.unwrap(task.join(take server))
+    let Ok(wire) = answer else {
+        return false
+    }
+    let head = dns.wire_header(wire)
+    let Some(data) = dns.wire_data(wire, 0) else {
+        return false
+    }
+    peer_ok
+        && head.id == 0x1234
+        && head.name == q
+        && head.kind == kind
+        && !head.truncated
+        && data == b"\xc0\x0c"
+        && dns.wire_count(wire) == 1
+        && (
+            match udp_over {
+                Error(MessageLimit) => true,
+                _ => false
+            }
+        )
+        && (
+            match tcp_over {
+                Error(MessageLimit) => true,
+                _ => false
+            }
+        )
+}
+
+type WirePeer: send {
+    network: Net,
+    listener: Listener,
+    datagram: UdpSocket,
+    until: Until
+}
+
+fn wire_peer(take job: WirePeer) -> bool waits {
+    let WirePeer(network, listener: take l, datagram: take udp, until) = take job
+    let mut listener = take l
+    let mut udp_socket = take udp
+    let (
+        take foreign_socket,
+        _,
+    ) = result.unwrap(host.udp_bind(network, Addr(ip: net.LOCALHOST_V4, port: 0), UDP))
+    let mut foreign = take foreign_socket
+    let mut request: Bytes = list.with_capacity(64)
+    let mut packets: List[UdpPacket] = list.with_capacity(1)
+    for sample in 0u64 .. 3 {
+        list.clear(mut request)
+        list.clear(mut packets)
+        let id: u16 = if sample == 0 {
+            0x1234
+        } else if sample == 1 {
+            0x2345
+        } else {
+            0x3456
+        }
+        if let Ok(1) = host.udp_recv(mut udp_socket, mut request, mut packets, until) {} else {
+            return false
+        }
+        let UdpPacket(peer: client, ..) = packets[0]
+        if !wire_question(request, id) {
+            return false
+        }
+        let mut full = clone(
+            b"\x00\x00\x80\x00\x00\x01\x00\x01\x00\x00\x00\x00\x01x\x00\x00\x0c\x00\x01\xc0\x0c\x00\x0c\x00\x01\x00\x00\x00\x3c\x00\x02\xc0\x0c",
+        )
+        list.set_word_be(mut full, 0, id)
+        full[13] = b'X'
+        if sample == 1 {
+            result.unwrap(send_one(mut udp_socket, client, full, until))
+            continue
+        }
+        if sample == 2 {
+            let mut wrong_class = clone(full)
+            list.set_word_be(mut wrong_class, 17, 3u16)
+            result.unwrap(send_one(mut udp_socket, client, wrong_class, until))
+        }
+        if sample == 0 {
+            result.unwrap(send_one(mut foreign, client, full, until))
+            let mut wrong = clone(full)
+            list.set_word_be(mut wrong, 0, id ^ 1)
+            result.unwrap(send_one(mut udp_socket, client, wrong, until))
+            list.set_word_be(mut wrong, 0, id)
+            list.set_word_be(mut wrong, 15, 65u16)
+            result.unwrap(send_one(mut udp_socket, client, wrong, until))
+            list.set_word_be(mut wrong, 15, 12u16)
+            wrong[13] = b'y'
+            result.unwrap(send_one(mut udp_socket, client, wrong, until))
+        }
+        let mut tc = clone(list.slice(full, 0, 19))
+        tc[2] = 0x82
+        tc[7] = 0
+        result.unwrap(send_one(mut udp_socket, client, tc, until))
+        if !wire_tcp(mut listener, full, id, sample == 2, until) {
+            return false
+        }
+    }
+    true
+}
+
+fn wire_question(packet: Bytes, id: u16) -> bool {
+    list.len(packet) == 30
+        && (list.word_be(packet, 0) : u16) == id
+        && list.slice(packet, 2, 30)
+            == b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x01\x01x\x00\x00\x0c\x00\x01\x00\x00\x29\x04\xd0\x00\x00\x00\x00\x00\x00"
+}
+
+fn wire_tcp(
+    mut listener: Listener,
+    full: Bytes,
+    id: u16,
+    prefix_only: bool,
+    until: Until,
+) -> bool waits {
+    let Ok((take stream, _)) = host.accept(mut listener, until) else {
+        return false
+    }
+    let (take rx, take tx) = net.split(take stream)
+    let mut r = take rx
+    let mut w = take tx
+    let mut request: Bytes = list.with_capacity(32)
+    if !result.unwrap(net.read_exact(mut r, mut request, 32, until))
+        || (list.word_be(request, 0) : u16) != 30
+        || !wire_question(list.slice(request, 2, 32), id) {
+        return false
+    }
+    let mut framed = clone(b"\x00\x21")
+    if !prefix_only {
+        list.append(mut framed, full)
+    }
+    let mut at: u64 = 0
+    while at < list.len(framed) {
+        let Ok(
+            n,
+        ) = host.send_pair(mut w, list.slice(framed, at, list.len(framed)), b"", until) else {
+            return false
+        }
+        if n == 0 {
+            return false
+        }
+        at += n
+    }
+    true
 }

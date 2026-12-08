@@ -58,6 +58,27 @@ pub fn check(
     n: dns.Name,
     kind: dns.RrType,
 ) -> Result[dns.Answer, DohError] {
+    response_type(status, content_type)?
+    if list.len(body) > MAX_RESPONSE {
+        return Error(TooLarge)
+    }
+    typed_response(body, n, kind)
+}
+
+/// Gates HTTP status and media type, then validates and matches an owned response.
+pub fn check_wire(
+    status: u16,
+    content_type: Option[Bytes],
+    take body: Bytes,
+    n: dns.Name,
+    kind: dns.RrType,
+    limits: dns.WireLimits,
+) -> Result[dns.WireAnswer, DohError] {
+    response_type(status, content_type)?
+    wire_response(take body, n, kind, limits)
+}
+
+fn response_type(status: u16, content_type: Option[Bytes]) -> Result[(), DohError] {
     if status != 200 {
         return Error(Status(status))
     }
@@ -70,14 +91,25 @@ pub fn check(
     if media.kind != b"application" || media.subtype != b"dns-message" {
         return Error(ContentType)
     }
-    if list.len(body) > MAX_RESPONSE {
-        return Error(TooLarge)
+    Ok(())
+}
+
+fn typed_response(body: Bytes, n: dns.Name, kind: dns.RrType) -> Result[dns.Answer, DohError] {
+    match dns.decode_matching(body, 0, n, kind) {
+        Ok(take a) => Ok(take a),
+        Error(Mismatch) => Error(Mismatch),
+        Error(e) => Error(Dns(e)),
     }
-    let answer = match dns.decode(body) {
-        Ok(take a) => take a,
-        Error(e) => return Error(Dns(e)),
-    }
-    if answer.id != 0 || answer.name != n || answer.kind != kind {
+}
+
+fn wire_response(
+    take body: Bytes,
+    n: dns.Name,
+    kind: dns.RrType,
+    limits: dns.WireLimits,
+) -> Result[dns.WireAnswer, DohError] {
+    let answer = dns.decode_wire(take body, limits) ?=> Dns
+    if !dns.echo_matches(dns.wire_header(answer), 0, n, kind) {
         return Error(Mismatch)
     }
     Ok(take answer)
@@ -104,10 +136,8 @@ fn content_type_field(r: http_client.Response) -> Option[Bytes] {
     take found
 }
 
-/// Asks one resolver once with GET and Accept: application/dns-message, reads
-/// at most MAX_RESPONSE + 1 body bytes, then applies check. A fetch failure is
-/// Fetch(e) unchanged. Alloc: the URL and a MAX_RESPONSE + 1 buffer before the
-/// request is sent. Authority: c's Net and trust.
+/// Asks one resolver over HTTPS and projects the validated answer to typed RDATA.
+/// Authority: c's Net and trust.
 pub fn query(
     c: http_client.Client,
     resolver: String,
@@ -115,9 +145,45 @@ pub fn query(
     kind: dns.RrType,
     deadline_ns: u64,
 ) -> Result[dns.Answer, DohError] waits {
+    let body = fetch_packet(c, resolver, name, kind, MAX_RESPONSE, TooLarge, deadline_ns)?
+    typed_response(body, name, kind)
+}
+
+/// Asks one resolver over HTTPS, collecting at most the requested packet size
+/// plus a separate one-byte overflow probe. Authority: c's Net and trust.
+pub fn query_wire(
+    c: http_client.Client,
+    resolver: String,
+    name: dns.Name,
+    kind: dns.RrType,
+    limits: dns.WireLimits,
+    deadline_ns: u64,
+) -> Result[dns.WireAnswer, DohError] waits {
+    dns.check_limits(limits) ?=> Dns
+    let body = fetch_packet(
+        c,
+        resolver,
+        name,
+        kind,
+        int.widen(limits.message_bytes),
+        Dns(MessageLimit),
+        deadline_ns,
+    )?
+    wire_response(take body, name, kind, limits)
+}
+
+fn fetch_packet(
+    c: http_client.Client,
+    resolver: String,
+    name: dns.Name,
+    kind: dns.RrType,
+    maximum: u64,
+    over: DohError,
+    deadline_ns: u64,
+) -> Result[Bytes, DohError] waits {
     let mut url = string.new()
     let _ = request_url(resolver, name, kind, mut url)?
-    let mut body: Bytes = list.with_capacity(MAX_RESPONSE + 1)
+    let mut body: Bytes = list.with_capacity(maximum)
     let mut headers: List[http_client.Header] = list.new()
     list.push(
         mut headers,
@@ -133,17 +199,15 @@ pub fn query(
         Ok(take r) => take r,
         Error(take e) => return Error(Fetch(take e)),
     }
-    let status = http_client.status(http_client.fetch_head(r))
-    let kind_field = content_type_field(r)
-    loop {
-        if list.len(body) > MAX_RESPONSE {
-            return Error(TooLarge)
-        }
-        match http_client.fetch_read(mut r, mut body) {
-            Ok(0) => break,
-            Ok(_) => (),
-            Error(take e) => return Error(Fetch(take e)),
+    response_type(http_client.status(http_client.fetch_head(r)), content_type_field(r))?
+    while list.len(body) < maximum {
+        if (http_client.fetch_read(mut r, mut body) ?=> Fetch) == 0 {
+            return Ok(take body)
         }
     }
-    check(status, take kind_field, body, name, kind)
+    let mut probe: Bytes = list.with_capacity(1)
+    if (http_client.fetch_read(mut r, mut probe) ?=> Fetch) != 0 {
+        return Error(over)
+    }
+    Ok(take body)
 }

@@ -3,7 +3,21 @@
 // RFC 6891 EDNS: a query may carry an OPT record, a response at most one.
 // The stub resolver below sends them over UDP with TCP fallback (RFC 1035 section 4.2);
 // a private plan decides each step and resolv.conf(5) bytes give its Config.
-pub type RrType: key + send = A | Aaaa | Cname | Txt | Mx | Srv
+pub opaque type RrType: key + send {
+    code: u16
+}
+
+pub const A_TYPE: RrType = RrType(code: 1)
+
+pub const AAAA_TYPE: RrType = RrType(code: 28)
+
+pub const CNAME_TYPE: RrType = RrType(code: 5)
+
+pub const TXT_TYPE: RrType = RrType(code: 16)
+
+pub const MX_TYPE: RrType = RrType(code: 15)
+
+pub const SRV_TYPE: RrType = RrType(code: 33)
 
 /// The uncompressed wire form with ASCII letters folded to lower case.
 pub type Name: key + send {
@@ -37,6 +51,52 @@ pub type Answer: send {
     payload: Option[u16]
 }
 
+pub type WireLimits: key + send {
+    message_bytes: u32,
+    records: u32
+}
+
+pub type Section: key + send = AnswerSection | AuthoritySection | AdditionalSection
+
+pub type WireHeader: send {
+    id: u16,
+    rcode: Rcode,
+    authenticated: bool,
+    truncated: bool,
+    name: Name,
+    kind: RrType,
+    payload: Option[u16]
+}
+
+pub type WireRecord: send {
+    index: u64,
+    section: Section,
+    owner: Name,
+    rr_type: u16,
+    class: u16,
+    ttl: u32
+}
+
+type WireRow: send {
+    section: Section,
+    owner_at: u32,
+    rr_type: u16,
+    class: u16,
+    ttl: u32,
+    start: u32,
+    end: u32
+}
+
+type WireIndex: send {
+    head: WireHeader,
+    rows: List[WireRow]
+}
+
+pub opaque type WireAnswer: send {
+    packet: Bytes,
+    index: WireIndex
+}
+
 pub type Error: send =
     NameText
     | Short
@@ -67,6 +127,8 @@ pub type Error: send =
 
 pub const MAX_MESSAGE: u64 = 65535
 
+pub const DEFAULT_WIRE_LIMITS: WireLimits = WireLimits(message_bytes: 65535, records: 5957)
+
 pub const MAX_POINTERS: u64 = 127
 
 const MAX_NAME: u64 = 255
@@ -79,33 +141,18 @@ fn label_byte(b: u8) -> bool noalloc {
     int.is_ascii_alpha(b) || int.is_ascii_digit(b) || b == b'-' || b == b'_'
 }
 
-fn type_code(kind: RrType) -> u16 noalloc {
-    match kind {
-        A => 1u16,
-        Aaaa => 28u16,
-        Cname => 5u16,
-        Txt => 16u16,
-        Mx => 15u16,
-        Srv => 33u16,
-    }
+/// Returns the ordinary query's 16-bit wire code.
+pub fn type_code(kind: RrType) -> u16 noalloc {
+    kind.code
 }
 
-fn code_type(code: u16) -> Option[RrType] noalloc {
-    if code == 1 {
-        Some(A)
-    } else if code == 28 {
-        Some(Aaaa)
-    } else if code == 5 {
-        Some(Cname)
-    } else if code == 16 {
-        Some(Txt)
-    } else if code == 15 {
-        Some(Mx)
-    } else if code == 33 {
-        Some(Srv)
-    } else {
-        None
+/// Accepts ordinary IN query codes, including unknown and private-use codes.
+/// OPT, reserved endpoints and the meta-query range 249..255 are not questions.
+pub fn rr_type(code: u16) -> Result[RrType, Error] noalloc {
+    if code == 0 || code == OPT || (code >= 249 && code <= 255) || code == 65535 {
+        return Error(Question)
     }
+    Ok(RrType(code: code))
 }
 
 fn push_u16(mut out: Bytes, v: u16) {
@@ -217,12 +264,12 @@ pub fn name_text(n: Name, mut out: String) -> u64 {
 
 // Whether every label of n is ASCII letters, digits, '-' and '_', the bytes
 // name() accepts.
-fn is_host(n: Name) -> bool noalloc {
+fn is_host(wire: Bytes) -> bool noalloc {
     let mut at = 0u64
-    while at < list.len(n.wire) && n.wire[at] != 0 {
-        let len: u64 = int.widen(n.wire[at])
+    while at < list.len(wire) && wire[at] != 0 {
+        let len: u64 = int.widen(wire[at])
         for i in at + 1 .. at + 1 + len {
-            if !label_byte(n.wire[i]) {
+            if !label_byte(wire[i]) {
                 return false
             }
         }
@@ -300,14 +347,14 @@ pub fn encode_rdata(data: Rdata, mut out: Bytes) -> Result[u64, Error] {
             }
         },
         Mx(preference: preference, exchange: exchange) => {
-            if !is_host(exchange) {
+            if !is_host(exchange.wire) {
                 return Error(Host)
             }
             push_u16(mut out, preference)
             list.append(mut out, exchange.wire)
         },
         Srv(priority: priority, weight: weight, port: port, target: target) => {
-            if !is_host(target) {
+            if !is_host(target.wire) {
                 return Error(Host)
             }
             push_u16(mut out, priority)
@@ -319,11 +366,16 @@ pub fn encode_rdata(data: Rdata, mut out: Bytes) -> Result[u64, Error] {
     Ok(list.len(out) - before)
 }
 
-// Reads the name at `at` and moves `at` past its in-place bytes. In place,
-// before the first pointer, the name must end before `end`, else `over`.
 fn read_name(m: Bytes, mut at: u64, end: u64, over: Error) -> Result[Name, Error] {
-    let n = list.len(m)
     let mut wire: Bytes = list.new()
+    read_labels(m, mut at, end, over, mut wire)?
+    Ok(Name(wire: take wire))
+}
+
+// Move at past the in-place bytes, resolving backward pointers in the packet.
+fn read_labels(m: Bytes, mut at: u64, end: u64, over: Error, mut wire: Bytes) -> Result[(), Error] {
+    list.clear(mut wire)
+    let n = list.len(m)
     let mut pos = at
     let mut jumped = false
     let mut pointers = 0u64
@@ -374,7 +426,7 @@ fn read_name(m: Bytes, mut at: u64, end: u64, over: Error) -> Result[Name, Error
             if !jumped {
                 at = pos + 1
             }
-            return Ok(Name(wire: take wire))
+            return Ok(())
         } else {
             let size: u64 = int.widen(len)
             if size + 1 > limit - pos {
@@ -416,29 +468,33 @@ fn rcode(v: u16) -> Rcode noalloc {
     }
 }
 
-fn rdata(m: Bytes, kind: RrType, start: u64, end: u64) -> Result[Rdata, Error] {
-    match kind {
-        A => {
+// Validation never retains owners, expands opaque RDATA, or copies typed payloads.
+fn rdata(
+    m: Bytes,
+    code: u16,
+    start: u64,
+    end: u64,
+    materialize: bool,
+    mut labels: Bytes,
+) -> Result[Option[Rdata], Error] {
+    match code {
+        1 => {
             if end - start != 4 {
                 return Error(RecordLength)
             }
-            Ok(A(u32_at(m, start)))
+            if materialize {
+                return Ok(Some(A(u32_at(m, start))))
+            }
         },
-        Aaaa => {
+        28 => {
             if end - start != 16 {
                 return Error(RecordLength)
             }
-            Ok(Aaaa(u64_at(m, start), u64_at(m, start + 8)))
-        },
-        Cname => {
-            let mut at = start
-            let target = read_name(m, mut at, end, RecordLength)?
-            if at != end {
-                return Error(RecordLength)
+            if materialize {
+                return Ok(Some(Aaaa(u64_at(m, start), u64_at(m, start + 8))))
             }
-            Ok(Cname(take target))
         },
-        Txt => {
+        16 => {
             if start == end {
                 return Error(RecordLength)
             }
@@ -449,68 +505,94 @@ fn rdata(m: Bytes, kind: RrType, start: u64, end: u64) -> Result[Rdata, Error] {
                 if len + 1 > end - at {
                     return Error(RecordLength)
                 }
-                let mut s: Bytes = list.with_capacity(len)
-                list.append(mut s, list.slice(m, at + 1, at + 1 + len))
-                list.push(mut strings, take s)
+                if materialize {
+                    list.push(mut strings, clone(list.slice(m, at + 1, at + 1 + len)))
+                }
                 at += 1 + len
             }
-            Ok(Txt(take strings))
+            if materialize {
+                return Ok(Some(Txt(take strings)))
+            }
         },
-        Mx => {
-            if end - start < 2 {
+        5 | 15 | 33 => {
+            let prefix: u64 = match code {
+                15 => 2,
+                33 => 6,
+                _ => 0,
+            }
+            if end - start < prefix {
                 return Error(RecordLength)
             }
-            let mut at = start + 2
-            let exchange = read_name(m, mut at, end, RecordLength)?
+            let mut at = start + prefix
+            read_labels(m, mut at, end, RecordLength, mut labels)?
             if at != end {
                 return Error(RecordLength)
             }
-            if !is_host(exchange) {
+            if prefix != 0 && !is_host(labels) {
                 return Error(Host)
             }
-            Ok(Mx(preference: u16_at(m, start), exchange: take exchange))
+            if materialize {
+                let target = Name(wire: clone(labels))
+                return Ok(Some(
+                    match code {
+                        15 => Mx(preference: u16_at(m, start), exchange: take target),
+                        33 => Srv(
+                            priority: u16_at(m, start),
+                            weight: u16_at(m, start + 2),
+                            port: u16_at(m, start + 4),
+                            target: take target,
+                        ),
+                        _ => Cname(take target),
+                    },
+                ))
+            }
         },
-        Srv => {
-            if end - start < 6 {
-                return Error(RecordLength)
-            }
-            let mut at = start + 6
-            let target = read_name(m, mut at, end, RecordLength)?
-            if at != end {
-                return Error(RecordLength)
-            }
-            if !is_host(target) {
-                return Error(Host)
-            }
-            Ok(Srv(
-                priority: u16_at(m, start),
-                weight: u16_at(m, start + 2),
-                port: u16_at(m, start + 4),
-                target: take target,
-            ))
-        },
+        _ => (),
     }
+    Ok(None)
 }
 
-/// Reads one response to a one-question query. Answer records of class IN
-/// and an RrType are typed; other records are framed and skipped. One OPT
+/// Reads one response to a one-question query. Only IN Answer records of the
+/// six supported RDATA types are projected. One OPT
 /// record, root-owned in the additional section, gives the payload size and
 /// the rcode's upper 8 bits. A non-zero rcode is an answer. Fails: the Error cases in dns.md, in that order.
 /// Alloc: bounded by the message. Cost: O(len), each name at most
 /// MAX_POINTERS jumps and 255 bytes.
 pub fn decode(message: Bytes) -> Result[Answer, Error] {
-    decode_message(message)
-}
-
-fn decode_message(m: Bytes) -> Result[Answer, Error] {
-    let n = list.len(m)
-    if n > MAX_MESSAGE {
+    if list.len(message) > MAX_MESSAGE {
         return Error(TooLarge)
     }
+    let index = scan_message(message, DEFAULT_WIRE_LIMITS)?
+    Ok(project(message, index))
+}
+
+pkg fn decode_matching(message: Bytes, id: u16, n: Name, kind: RrType) -> Result[Answer, Error] {
+    let index = scan_message(message, DEFAULT_WIRE_LIMITS)?
+    if !echo_matches(index.head, id, n, kind) {
+        return Error(Mismatch)
+    }
+    Ok(project(message, index))
+}
+
+/// Validates a response and owns its packet and bounded index. No RDATA is copied.
+pub fn decode_wire(take packet: Bytes, limits: WireLimits) -> Result[WireAnswer, Error] {
+    check_limits(limits)?
+    let index = scan_message(packet, limits)?
+    Ok(WireAnswer(packet: take packet, index: take index))
+}
+
+pkg fn check_limits(limits: WireLimits) -> Result[(), Error] noalloc {
+    if limits.message_bytes < 12 || limits.message_bytes > 65535 {
+        return Error(ConfigValue)
+    }
+    Ok(())
+}
+
+fn read_question(m: Bytes, mut at: u64) -> Result[WireHeader, Error] {
+    let n = list.len(m)
     if n < 12 {
         return Error(Short)
     }
-    let id = u16_at(m, 0)
     let high = m[2]
     let low = m[3]
     if high & 0x80 == 0 || high & 0x78 != 0 {
@@ -519,29 +601,48 @@ fn decode_message(m: Bytes) -> Result[Answer, Error] {
     if u16_at(m, 4) != 1 {
         return Error(Question)
     }
-    let answers: u64 = int.widen(u16_at(m, 6))
-    let additional_from = answers + int.widen(u16_at(m, 8))
-    let total = additional_from + int.widen(u16_at(m, 10))
-    let mut at = 12u64
     let question = read_name(m, mut at, n, Short)?
     if n - at < 4 {
         return Error(Short)
     }
-    let Some(kind) = code_type(u16_at(m, at)) else {
-        return Error(Question)
-    }
+    let kind = rr_type(u16_at(m, at))?
     if u16_at(m, at + 2) != 1 {
         return Error(Question)
     }
     at += 4
+    Ok(WireHeader(
+        id: u16_at(m, 0),
+        rcode: rcode(int.widen(low & 0x0f)),
+        authenticated: low & 0x20 != 0,
+        truncated: high & 0x02 != 0,
+        name: take question,
+        kind: kind,
+        payload: None,
+    ))
+}
+
+fn scan_message(m: Bytes, limits: WireLimits) -> Result[WireIndex, Error] {
+    let n = list.len(m)
+    if n > int.widen(limits.message_bytes) {
+        return Error(MessageLimit)
+    }
+    let mut at = 12u64
+    let mut head = read_question(m, mut at)?
+    // The three u16 counts sum exactly in u64, including OPT.
+    let answers: u64 = int.widen(u16_at(m, 6))
+    let additional_from = answers + int.widen(u16_at(m, 8))
+    let total = additional_from + int.widen(u16_at(m, 10))
     if total * 11 > n - at {
         return Error(Counts)
     }
-    let mut records: List[Record] = list.new()
-    let mut payload: Option[u16] = None
-    let mut code_high = 0u16
+    if total > int.widen(limits.records) {
+        return Error(MessageLimit)
+    }
+    let mut rows: List[WireRow] = list.with_capacity(total)
+    let mut labels: Bytes = list.new()
     for i in 0 .. total {
-        let owner = read_name(m, mut at, n, Short)?
+        let owner_at = at
+        read_labels(m, mut at, n, Short, mut labels)?
         if n - at < 10 {
             return Error(Short)
         }
@@ -555,33 +656,142 @@ fn decode_message(m: Bytes) -> Result[Answer, Error] {
         }
         let end = at + length
         if code == OPT {
-            if payload != None || i < additional_from || list.len(owner.wire) != 1 {
+            if head.payload != None || i < additional_from || list.len(labels) != 1 {
                 return Error(Opt)
             }
-            payload = Some(class)
-            code_high = int.truncate(ttl >> 24)
-        } else if i < answers && class == 1 {
-            if let Some(typed) = code_type(code) {
-                let data = rdata(m, typed, at, end)?
-                list.push(mut records, Record(owner: take owner, ttl: ttl, data: take data))
+            head.payload = Some(class)
+            let code_high: u16 = int.truncate(ttl >> 24)
+            head.rcode = rcode((code_high << 4) | int.widen(m[3] & 0x0f))
+        } else {
+            let section: Section = if i < answers {
+                if class == 1 {
+                    let _ = rdata(m, code, at, end, false, mut labels)?
+                }
+                AnswerSection
+            } else if i < additional_from {
+                AuthoritySection
+            } else {
+                AdditionalSection
             }
+            list.push(
+                mut rows,
+                WireRow(
+                    section,
+                    owner_at: int.narrow(owner_at),
+                    rr_type: code,
+                    class,
+                    ttl,
+                    start: int.narrow(at),
+                    end: int.narrow(end),
+                ),
+            )
         }
         at = end
     }
     if at != n {
         return Error(Trailing)
     }
-    let code_low: u16 = int.widen(low & 0x0F)
-    Ok(Answer(
-        id: id,
-        rcode: rcode((code_high << 4) | code_low),
-        authenticated: low & 0x20 != 0,
-        truncated: high & 0x02 != 0,
-        name: take question,
-        kind: kind,
-        records: take records,
-        payload: payload,
+    Ok(WireIndex(head: take head, rows: take rows))
+}
+
+/// Response metadata, including the echoed question and optional EDNS payload.
+pub fn wire_header(answer: WireAnswer) -> View[WireHeader] in answer noalloc {
+    view answer.index.head
+}
+
+pkg fn echo_matches(head: WireHeader, id: u16, n: Name, kind: RrType) -> bool noalloc {
+    head.id == id && head.kind == kind && head.name == n
+}
+
+/// Number of indexed ordinary records in section and wire order; excludes OPT.
+pub fn wire_count(answer: WireAnswer) -> u64 noalloc {
+    list.len(answer.index.rows)
+}
+
+fn row_owner(m: Bytes, row: WireRow) -> Name {
+    let mut at: u64 = int.widen(row.owner_at)
+    result.unwrap(read_name(m, mut at, list.len(m), Short))
+}
+
+/// Metadata and uncompressed owner of the record at i; None past the index.
+pub fn wire_record(answer: WireAnswer, i: u64) -> Option[WireRecord] {
+    if i >= wire_count(answer) {
+        return None
+    }
+    let row = view answer.index.rows[i]
+    Some(WireRecord(
+        index: i,
+        section: row.section,
+        owner: row_owner(answer.packet, row),
+        rr_type: row.rr_type,
+        class: row.class,
+        ttl: row.ttl,
     ))
+}
+
+/// Borrows the record's exact RDATA bytes without copying them out of the packet.
+pub fn wire_data(answer: WireAnswer, i: u64) -> Option[View[Bytes]] in answer noalloc {
+    if i >= wire_count(answer) {
+        return None
+    }
+    let row = view answer.index.rows[i]
+    Some(list.slice(answer.packet, int.widen(row.start), int.widen(row.end)))
+}
+
+/// Reads answer name at answer relative RDATA offset and returns the next relative byte.
+/// In-place bytes must fit the record; compression pointers resolve in the packet.
+pub fn wire_name(answer: WireAnswer, i: u64, relative: u32) -> Result[(Name, u32), Error] {
+    if i >= wire_count(answer) {
+        return Error(RecordLength)
+    }
+    let row = view answer.index.rows[i]
+    if relative >= row.end - row.start {
+        return Error(RecordLength)
+    }
+    let start: u64 = int.widen(row.start)
+    let mut at = start + int.widen(relative)
+    let target = read_name(answer.packet, mut at, int.widen(row.end), RecordLength)?
+    Ok((take target, int.narrow(at - start)))
+}
+
+fn project(m: Bytes, index: WireIndex) -> Answer {
+    let head = view index.head
+    Answer(
+        id: head.id,
+        rcode: head.rcode,
+        authenticated: head.authenticated,
+        truncated: head.truncated,
+        name: clone(head.name),
+        kind: head.kind,
+        records: project_rows(m, index.rows),
+        payload: head.payload,
+    )
+}
+
+fn project_rows(m: Bytes, rows: List[WireRow]) -> List[Record] {
+    let mut records: List[Record] = list.new()
+    let mut labels: Bytes = list.new()
+    for row in rows {
+        if row.section != AnswerSection {
+            break
+        }
+        if row.class != 1 {
+            continue
+        }
+        let value = result
+            .unwrap(rdata(
+            m,
+            row.rr_type,
+            int.widen(row.start),
+            int.widen(row.end),
+            true,
+            mut labels,
+        ))
+        if let Some(take data) = take value {
+            list.push(mut records, Record(owner: row_owner(m, row), ttl: row.ttl, data: take data))
+        }
+    }
+    take records
 }
 
 pub type Config: send {
@@ -705,6 +915,17 @@ pub fn exchange_tcp(
     mut reply: Bytes,
     until: Until,
 ) -> Result[u64, Error] waits {
+    exchange_tcp_frame(n, server, body, mut reply, until, FrameLength)
+}
+
+fn exchange_tcp_frame(
+    n: Net,
+    server: Addr,
+    body: Bytes,
+    mut reply: Bytes,
+    until: Until,
+    over: Error,
+) -> Result[u64, Error] waits {
     let query_size = list.len(body)
     if query_size == 0 || query_size > 65535 {
         return Error(FrameLength)
@@ -720,8 +941,11 @@ pub fn exchange_tcp(
     }
     let size: u64 = int.widen((list.word_be(length, 0) : u16))
     let start = list.len(reply)
-    if size == 0 || size > list.capacity(reply) - start {
+    if size == 0 {
         return Error(FrameLength)
+    }
+    if size > list.capacity(reply) - start {
+        return Error(over)
     }
     if !(net.read_exact(mut r, mut reply, size, until) ?=> Net) {
         return Error(TruncatedStream)
@@ -733,23 +957,47 @@ fn receive_match(
     mut socket: UdpSocket,
     server: Addr,
     state: Plan,
-    mut reply: Bytes,
+    udp_room: u64,
+    limits: WireLimits,
     until: Until,
-) -> Result[(), NetError] waits {
+) -> Result[WireAnswer, Error] waits {
+    let mut reply: Bytes = list.with_capacity(udp_room)
+    let mut packets: List[UdpPacket] = list.with_capacity(1)
     loop {
-        let _ = receive_udp(mut socket, server, mut reply, until)?
-        if plan_accepts(state, reply) {
-            return Ok(())
-        }
         list.clear(mut reply)
+        list.clear(mut packets)
+        let count = host.udp_recv(mut socket, mut reply, mut packets, until) ?=> Net
+        if count == 0 {
+            continue
+        }
+        let UdpPacket(peer, len: size, truncated: cut, ..) = packets[0]
+        if peer != server {
+            continue
+        }
+        let over = size > int.widen(limits.message_bytes)
+        if cut || over {
+            if over && oversized_echo(state, reply) {
+                return Error(MessageLimit)
+            }
+            continue
+        }
+        match scan_message(reply, limits) {
+            Ok(take index) => {
+                if echo_matches(index.head, state.id, state.name, state.kind) {
+                    return Ok(WireAnswer(packet: take reply, index: take index))
+                }
+            },
+            Error(MessageLimit) if oversized_echo(state, reply) => return Error(MessageLimit),
+            Error(_) => (),
+        }
     }
 }
 
-fn plan_event(take status: Result[(), NetError], take reply: Bytes) -> PlanEvent noalloc {
-    match take status {
-        Ok(()) => Reply(take reply),
-        Error(TimedOut) => AttemptTimeout,
-        Error(e) => TransportError(e),
+fn oversized_echo(s: Plan, prefix: Bytes) -> bool {
+    let mut at = 12u64
+    match read_question(prefix, mut at) {
+        Ok(head) => echo_matches(head, s.id, s.name, s.kind),
+        Error(_) => false,
     }
 }
 
@@ -763,11 +1011,28 @@ pub fn query(
     kind: RrType,
     deadline_ns: u64,
 ) -> Result[Answer, Error] waits {
+    let answer = query_wire(n, r, clock, cfg, qname, kind, DEFAULT_WIRE_LIMITS, deadline_ns)?
+    Ok(project(answer.packet, answer.index))
+}
+
+/// Asks an ordinary IN question and returns a bounded packet-backed answer.
+pub fn query_wire(
+    n: Net,
+    r: Random,
+    clock: Clock,
+    cfg: Config,
+    qname: Name,
+    kind: RrType,
+    limits: WireLimits,
+    deadline_ns: u64,
+) -> Result[WireAnswer, Error] waits {
+    check_limits(limits)?
     let payload: u64 = int.widen(cfg.udp_payload)
     if payload < 512 || cfg.attempt_ns == 0 {
         return Error(ConfigValue)
     }
-    let maximum = MAX_MESSAGE
+    let maximum: u64 = int.widen(limits.message_bytes)
+    let udp_room = order.min(payload, maximum)
     let mut request: Bytes = list.new()
     let _ = encode_query(qname, kind, 0, Some(cfg.udp_payload), mut request)
     let mut current = plan(clone(qname), kind, cfg)
@@ -794,7 +1059,7 @@ pub fn query(
                 if family != Some(ipv6(server)) {
                     sock = None
                     family = None
-                    sock = match open_udp(n, server, payload) {
+                    sock = match open_udp(n, server, udp_room) {
                         Ok(take opened) => Some(take opened),
                         Error(e) => {
                             next_event = TransportError(e)
@@ -804,33 +1069,38 @@ pub fn query(
                     family = Some(ipv6(server))
                 }
                 let until = At(clock, attempt_end)
-                let mut reply: Bytes = list.with_capacity(order.min(payload, maximum))
                 if let Some(mut socket) = sock {
                     let status = match send_udp(mut socket, server, request, until) {
-                        Ok(()) => receive_match(mut socket, server, current, mut reply, until),
-                        Error(e) => Error(e),
+                        Ok(
+                            (),
+                        ) => receive_match(mut socket, server, current, udp_room, limits, until),
+                        Error(e) => Error(Net(e)),
                     }
-                    next_event = plan_event(take status, take reply)
+                    next_event = match take status {
+                        Ok(take answer) => Reply(take answer),
+                        Error(Net(TimedOut)) => AttemptTimeout,
+                        Error(Net(e)) => TransportError(e),
+                        Error(take e) => return Error(take e),
+                    }
                 }
             },
             SendTcp(server: index) => {
                 let mut reply: Bytes = list.with_capacity(maximum)
-                match exchange_tcp(
+                match exchange_tcp_frame(
                     n,
                     cfg.servers[index],
                     request,
                     mut reply,
                     At(clock, attempt_end),
+                    MessageLimit,
                 ) {
                     Ok(_) => {
-                        next_event = Reply(take reply)
+                        next_event = Reply(decode_wire(take reply, limits)?)
                     },
-                    Error(take e) => match e {
-                        Net(cause) => {
-                            next_event = TransportError(cause)
-                        },
-                        _ => return Error(take e),
+                    Error(Net(cause)) => {
+                        next_event = TransportError(cause)
                     },
+                    Error(take e) => return Error(take e),
                 }
             },
             Done(take answer) => return Ok(take answer),
@@ -848,13 +1118,12 @@ fn typed_records(
     kind: RrType,
     deadline_ns: u64,
 ) -> Result[List[Record], Error] waits {
-    let answer = query(n, r, clock, cfg, qname, kind, deadline_ns)?
-    if answer.rcode != (NoError : Rcode) {
+    let answer = query_wire(n, r, clock, cfg, qname, kind, DEFAULT_WIRE_LIMITS, deadline_ns)?
+    if answer.index.head.rcode != (NoError : Rcode) {
         return Ok(list.new())
     }
     let owner = canonical_name(answer, qname, cfg.cname_chain_max)?
-    let Answer(records: take rows, ..) = take answer
-    let mut matching = take rows
+    let mut matching = project_rows(answer.packet, answer.index.rows)
     list.retain(
         mut matching,
         scoped fn(row: Record) -> bool {
@@ -872,7 +1141,7 @@ pub fn a(
     qname: Name,
     deadline_ns: u64,
 ) -> Result[List[u32], Error] waits {
-    let rows = typed_records(n, r, clock, cfg, qname, A, deadline_ns)?
+    let rows = typed_records(n, r, clock, cfg, qname, A_TYPE, deadline_ns)?
     let mut result: List[u32] = list.new()
     for row in rows {
         if let A(addr) = row.data {
@@ -890,7 +1159,7 @@ pub fn aaaa(
     qname: Name,
     deadline_ns: u64,
 ) -> Result[List[(u64, u64)], Error] waits {
-    let rows = typed_records(n, r, clock, cfg, qname, Aaaa, deadline_ns)?
+    let rows = typed_records(n, r, clock, cfg, qname, AAAA_TYPE, deadline_ns)?
     let mut result: List[(u64, u64)] = list.new()
     for row in rows {
         if let Aaaa(hi, lo) = row.data {
@@ -908,7 +1177,7 @@ pub fn mx(
     qname: Name,
     deadline_ns: u64,
 ) -> Result[List[(u16, Name)], Error] waits {
-    let rows = typed_records(n, r, clock, cfg, qname, Mx, deadline_ns)?
+    let rows = typed_records(n, r, clock, cfg, qname, MX_TYPE, deadline_ns)?
     let mut result: List[(u16, Name)] = list.new()
     for take row in take rows {
         let Record(data: take data, ..) = take row
@@ -933,7 +1202,7 @@ pub fn txt(
     qname: Name,
     deadline_ns: u64,
 ) -> Result[List[Bytes], Error] waits {
-    let rows = typed_records(n, r, clock, cfg, qname, Txt, deadline_ns)?
+    let rows = typed_records(n, r, clock, cfg, qname, TXT_TYPE, deadline_ns)?
     let mut result: List[Bytes] = list.new()
     for row in rows {
         if let Txt(parts) = row.data {
@@ -997,7 +1266,7 @@ pub fn srv(
     deadline_ns: u64,
     mut rng: rand.Pcg,
 ) -> Result[List[(u16, u16, u16, Name)], Error] waits {
-    let rows = typed_records(n, r, clock, cfg, qname, Srv, deadline_ns)?
+    let rows = typed_records(n, r, clock, cfg, qname, SRV_TYPE, deadline_ns)?
     let mut remaining: List[Service] = list.new()
     for take row in take rows {
         let Record(data: take data, ..) = take row
@@ -1013,9 +1282,9 @@ pub fn srv(
 
 // The stub resolver's next step as a pure machine: it chooses the server and
 // transport, and reads truncation, rcode and CNAME chains. query runs it.
-type Step = SendUdp(server: u64) | SendTcp(server: u64) | Done(Answer) | Fail(Error)
+type Step = SendUdp(server: u64) | SendTcp(server: u64) | Done(WireAnswer) | Fail(Error)
 
-type PlanEvent = Start | Reply(Bytes) | AttemptTimeout | TransportError(NetError)
+type PlanEvent = Start | Reply(WireAnswer) | AttemptTimeout | TransportError(NetError)
 
 type Plan {
     name: Name,
@@ -1047,53 +1316,41 @@ fn plan_set_id(mut s: Plan, id: u16) noalloc {
     s.id = id
 }
 
-fn plan_answers(s: Plan, answer: Answer) -> bool noalloc {
-    answer.id == s.id && answer.kind == s.kind && answer.name == s.name
-}
-
-/// Whether the bytes decode to a response to this state's transaction and question.
-/// A caller must also match the UDP peer before accepting a reply.
-fn plan_accepts(s: Plan, b: Bytes) -> bool {
-    match decode(b) {
-        Ok(answer) => plan_answers(s, answer),
-        Error(_) => false,
-    }
-}
-
-/// Return the final owner on the CNAME chain carried by this answer.
-fn canonical_name(answer: Answer, first: Name, limit: u64) -> Result[Name, Error] {
-    let mut wire: Bytes = list.with_capacity(list.len(first.wire))
-    list.append(mut wire, first.wire)
+/// Walks only IN Answer CNAMEs, expanding one owner at a time.
+fn canonical_name(answer: WireAnswer, first: Name, limit: u64) -> Result[Name, Error] {
+    let m = view answer.packet
+    let mut wire = clone(first.wire)
+    let mut owner: Bytes = list.new()
     let mut seen: List[u64] = list.new()
     loop {
-        let mut target: Option[(u64, View[Bytes])] = None
-        let n = list.len(answer.records)
-        for i in 0 .. n {
-            let row = view answer.records[i]
-            if row.owner.wire == wire {
-                match row.data {
-                    Cname(alias) => {
-                        target = Some((i, view alias.wire))
-                        break
-                    },
-                    _ => (),
+        let mut link: Option[u64] = None
+        for i in 0 .. wire_count(answer) {
+            let row = view answer.index.rows[i]
+            if row.section != AnswerSection {
+                break
+            }
+            if row.rr_type == type_code(CNAME_TYPE) && row.class == 1 {
+                let mut at: u64 = int.widen(row.owner_at)
+                result.unwrap(read_labels(m, mut at, list.len(m), Short, mut owner))
+                if owner == wire {
+                    link = Some(i)
+                    break
                 }
             }
         }
-        match target {
-            None => return Ok(Name(wire: take wire)),
-            Some((index, suffix)) => {
-                if list.contains(seen, index) {
-                    return Error(CnameLoop)
-                }
-                if list.len(seen) == limit {
-                    return Error(CnameLimit)
-                }
-                list.push(mut seen, index)
-                list.clear(mut wire)
-                list.append(mut wire, suffix)
-            },
+        let Some(index) = link else {
+            return Ok(Name(wire: take wire))
         }
+        if list.contains(seen, index) {
+            return Error(CnameLoop)
+        }
+        if list.len(seen) == limit {
+            return Error(CnameLimit)
+        }
+        list.push(mut seen, index)
+        let row = view answer.index.rows[index]
+        let mut at: u64 = int.widen(row.start)
+        result.unwrap(read_labels(m, mut at, int.widen(row.end), RecordLength, mut wire))
     }
 }
 
@@ -1110,22 +1367,22 @@ fn plan_advance(mut s: Plan, skip_server: bool) -> Step noalloc {
     SendUdp(server: s.server)
 }
 
-fn plan_reply(mut s: Plan, body: Bytes) -> Step {
-    let answer = match decode(body) {
-        Ok(take decoded) => take decoded,
-        Error(e) => return Fail(e),
-    }
-    if !plan_answers(s, answer) {
-        return Fail(Mismatch)
-    }
-    if answer.truncated {
-        if s.tcp {
-            return Fail(FrameLength)
+fn plan_reply(mut s: Plan, take answer: WireAnswer) -> Step {
+    let response_code = {
+        let head = wire_header(answer)
+        if !echo_matches(head, s.id, s.name, s.kind) {
+            return Fail(Mismatch)
         }
-        s.tcp = true
-        return SendTcp(server: s.server)
+        if head.truncated {
+            if s.tcp {
+                return Fail(FrameLength)
+            }
+            s.tcp = true
+            return SendTcp(server: s.server)
+        }
+        head.rcode
     }
-    match answer.rcode {
+    match response_code {
         code if code == (ServFail : Rcode)
             || code == (Refused : Rcode) => plan_advance(mut s, true),
         NoError => match canonical_name(answer, s.name, s.cname_chain_max) {
@@ -1149,7 +1406,7 @@ fn plan_next(take state: Plan, take event: PlanEvent) -> (Plan, Step) {
                 plan_advance(mut s, false)
             }
         },
-        Reply(take body) => plan_reply(mut s, body),
+        Reply(take answer) => plan_reply(mut s, take answer),
         AttemptTimeout => plan_advance(mut s, false),
         TransportError(Denied) => Fail(Net(Denied)),
         TransportError(Aborted) => Fail(Net(Aborted)),

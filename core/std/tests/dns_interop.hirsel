@@ -504,3 +504,385 @@ fn coredns_truncated_txt_over_tcp_case(tasks: Tasks) -> Result[(), String] waits
         _ => Error("TXT strings differ from dig +tcp"),
     }
 }
+
+// One PTR question, five answers (including CH A), one authority RR, one
+// ordinary additional RR and one OPT. RDATA bytes are literal, not encoded by DNS.
+fn open_code_packet() -> Bytes {
+    unhex(
+        b"000080200001000500010002017800000c0001c00c000c00010000003c0002c00cc00c004100010000003d0003c0ff00c00cff0000010000003e0001c0c00c000100030000003f000101c00c00010001000000400004c000022ac00cff010001000000410002c0ffc00cff020001000000420001ff00002904d0010000000000",
+    )
+}
+
+fn open_code_limits() -> dns.WireLimits {
+    dns.WireLimits(message_bytes: int.narrow(list.len(open_code_packet())), records: 8)
+}
+
+// expect: run open_query_codes_preserve_packet_records() = true
+fn open_query_codes_preserve_packet_records() -> bool {
+    let wire = result.unwrap(dns.decode_wire(open_code_packet(), open_code_limits()))
+    let head = dns.wire_header(wire)
+    if dns.wire_count(wire) != 7
+        || head.id != 0
+        || !head.authenticated
+        || head.truncated
+        || head.name != name("x")
+        || dns.type_code(head.kind) != 12
+        || head.rcode != (Other(16) : dns.Rcode)
+        || head.payload != Some(1232u16) {
+        return false
+    }
+    let codes = [12u16, 65u16, 65280u16, 1u16, 1u16, 65281u16, 65282u16]
+    for i in 0u64 .. 7 {
+        let row = option.unwrap(dns.wire_record(wire, i))
+        let section: dns.Section = if i < 5 {
+            AnswerSection
+        } else if i == 5 {
+            AuthoritySection
+        } else {
+            AdditionalSection
+        }
+        let class: u16 = if i == 3 {
+            3
+        } else {
+            1
+        }
+        if row.index != i
+            || row.owner != name("x")
+            || row.section != section
+            || row.rr_type != codes[i]
+            || row.class != class
+            || row.ttl != 60 + int.narrow(i) {
+            return false
+        }
+    }
+    let Some(ptr) = dns.wire_data(wire, 0) else {
+        return false
+    }
+    let Some(https) = dns.wire_data(wire, 1) else {
+        return false
+    }
+    let Some(private) = dns.wire_data(wire, 2) else {
+        return false
+    }
+    let Some(ch) = dns.wire_data(wire, 3) else {
+        return false
+    }
+    let Some(ns) = dns.wire_data(wire, 5) else {
+        return false
+    }
+    let Some(extra) = dns.wire_data(wire, 6) else {
+        return false
+    }
+    let (target, next) = result.unwrap(dns.wire_name(wire, 0, 0))
+    let (root, past_root) = result.unwrap(dns.wire_name(wire, 1, 2))
+    ptr == b"\xc0\x0c"
+        && https == b"\xc0\xff\x00"
+        && private == b"\xc0"
+        && ch == b"\x01"
+        && ns == b"\xc0\xff"
+        && extra == b"\xff"
+        && target == name("x")
+        && next == 2
+        && root == name(".")
+        && past_root == 3
+        && option.is_none(dns.wire_record(wire, 7))
+        && option.is_none(dns.wire_data(wire, 7))
+        && (
+            match dns.wire_name(wire, 2, 0) {
+                Error(RecordLength) => true,
+                _ => false
+            }
+        )
+        && (
+            match dns.wire_name(wire, 5, 0) {
+                Error(Pointer) => true,
+                _ => false
+            }
+        )
+        && open_code_typed_projection()
+}
+
+fn open_code_typed_projection() -> bool {
+    let projected = result.unwrap(dns.decode(open_code_packet()))
+    list.len(projected.records) == 1
+        && dns.type_code(projected.kind) == 12
+        && projected.records[0].owner == name("x")
+        && projected.records[0].ttl == 64
+        && (
+            match projected.records[0].data {
+                A(0xc000022a) => true,
+                _ => false
+            }
+        )
+}
+
+// expect: run wire_limits_and_framing() = true
+fn wire_limits_and_framing() -> bool {
+    let mut limits = open_code_limits()
+    limits.message_bytes -= 1
+    let over = match dns.decode_wire(open_code_packet(), limits) {
+        Error(MessageLimit) => true,
+        _ => false,
+    }
+    limits.message_bytes += 1
+    limits.records = 7
+    let opt_counts = match dns.decode_wire(open_code_packet(), limits) {
+        Error(MessageLimit) => true,
+        _ => false,
+    }
+    limits.records = 0
+    let mut bad_count = open_code_packet()
+    list.set_word_be(mut bad_count, 6, 65535u16)
+    let counts = match dns.decode_wire(take bad_count, limits) {
+        Error(Counts) => true,
+        _ => false,
+    }
+    limits.message_bytes += 11
+    limits.records = 9
+    let mut trailing = open_code_packet()
+    list.push(mut trailing, 0u8)
+    let end = match dns.decode_wire(take trailing, limits) {
+        Error(Trailing) => true,
+        _ => false,
+    }
+    let mut another_opt = open_code_packet()
+    list.set_word_be(mut another_opt, 10, 3u16)
+    list.append(mut another_opt, b"\x00\x00\x29\x04\xd0\x00\x00\x00\x00\x00\x00")
+    let duplicate = match dns.decode_wire(take another_opt, limits) {
+        Error(Opt) => true,
+        _ => false,
+    }
+    let empty = b"\x00\x00\x80\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x0c\x00\x01"
+    let zero = match dns.decode_wire(clone(empty), dns.WireLimits(message_bytes: 17, records: 0)) {
+        Ok(w) => dns.wire_count(w) == 0,
+        _ => false,
+    }
+    let mut malformed = open_code_packet()
+    // Change the CH A row to IN without changing its one-byte RDATA.
+    list.set_word_be(mut malformed, 65, 1u16)
+    let typed_length = match dns.decode_wire(take malformed, open_code_limits()) {
+        Error(RecordLength) => true,
+        _ => false,
+    }
+    over
+        && opt_counts
+        && counts
+        && end
+        && duplicate
+        && zero
+        && typed_length
+        && (
+            match dns.decode_wire(clone(empty), dns.WireLimits(message_bytes: 11, records: 0)) {
+                Error(ConfigValue) => true,
+                _ => false,
+            }
+        )
+        && (
+            match dns.decode_wire(clone(empty), dns.WireLimits(message_bytes: 65536, records: 0)) {
+                Error(ConfigValue) => true,
+                _ => false,
+            }
+        )
+}
+
+// expect: run doh_open_code_exchange() = true
+fn doh_open_code_exchange() -> bool {
+    for code in [0u16, 41u16, 249u16, 250u16, 251u16, 252u16, 253u16, 254u16, 255u16, 65535u16] {
+        if let Error(Question) = dns.rr_type(code) {} else {
+            return false
+        }
+    }
+    let ptr = result.unwrap(dns.rr_type(12))
+    let private = result.unwrap(dns.rr_type(65280))
+    let question = name("x")
+    let mut url = string.new()
+    let _ = result.unwrap(doh.request_url("https://example.test/dns-query", question, ptr, mut url))
+    let mut limits = open_code_limits()
+    let wire = result.unwrap(doh_wire(open_code_packet(), question, ptr, limits))
+    let mut wrong_id = open_code_packet()
+    list.set_word_be(mut wrong_id, 0, 1u16)
+    let id = match doh_wire(take wrong_id, question, ptr, limits) {
+        Error(Mismatch) => true,
+        _ => false
+    }
+    let other = match doh_wire(open_code_packet(), name("y"), ptr, limits) {
+        Error(Mismatch) => true,
+        _ => false,
+    }
+    let kind = match doh_wire(open_code_packet(), question, private, limits) {
+        Error(Mismatch) => true,
+        _ => false,
+    }
+    limits.message_bytes -= 1
+    dns.type_code(private) == 65280
+        && url == "https://example.test/dns-query?dns=AAABAAABAAAAAAAAAXgAAAwAAQ"
+        && dns.wire_count(wire) == 7
+        && id
+        && other
+        && kind
+        && (
+            match doh_wire(open_code_packet(), question, ptr, limits) {
+                Error(Dns(MessageLimit)) => true,
+                _ => false,
+            }
+        )
+}
+
+fn doh_wire(
+    take body: Bytes,
+    n: dns.Name,
+    kind: dns.RrType,
+    limits: dns.WireLimits,
+) -> Result[dns.WireAnswer, doh.DohError] {
+    doh.check_wire(200, Some(b"application/dns-message"), take body, n, kind, limits)
+}
+
+// test-native-only: host-capability: uses loopback TLS with test roots.
+// test-net: Connect 127.0.0.0/8 1-65535
+// test-net: Listen 127.0.0.0/8 1-65535
+// test-net: Tls 127.0.0.1 0-65535 Roots=sha256:53906a94010232965ca60d2a9d442f91dd1e70eab302bc5099f527e0db425d85
+// expect: run doh_wire_bounds_body_collection(network) = true
+fn doh_wire_bounds_body_collection(n: Net, clock: Clock, tasks: Tasks) -> bool waits {
+    let (take site, addr) = result.unwrap(host.listen(n, Addr(ip: net.LOCALHOST_V4, port: 0), 2))
+    let (take chain, take key, take roots) = doh_loopback_identity()
+    let end = host.mono_ns(clock) + 5000000000
+    let peer = task.spawn(
+        tasks,
+        bytes 262144,
+        DohPeer(site: take site, chain: take chain, key: take key, until: At(clock, end)),
+        serve_doh,
+    )
+    let pool = result
+        .unwrap(http_client.pool(n, clock, tasks, Roots(take roots), http_client.limits(1024)))
+    let client = http_client.handle(pool)
+    let Addr(port, ..) = addr
+    let mut url = string.from("https://127.0.0.1:")
+    string.push_u64(mut url, int.widen(port))
+    string.push(mut url, "/dns-query")
+    let ptr = result.unwrap(dns.rr_type(12))
+    let q = name("x")
+    let exact = doh.query_wire(client, url, q, ptr, open_code_limits(), end)
+    let extra = doh.query_wire(client, url, q, ptr, open_code_limits(), end)
+    if !result.unwrap(task.join(take peer)) {
+        return false
+    }
+    let Ok(wire) = exact else {
+        return false
+    }
+    let Some(data) = dns.wire_data(wire, 0) else {
+        return false
+    }
+    dns.wire_header(wire).id == 0
+        && data == b"\xc0\x0c"
+        && (
+            match extra {
+                Error(Dns(MessageLimit)) => true,
+                _ => false
+            }
+        )
+}
+
+fn doh_loopback_identity() -> (List[Bytes], Secret, Bytes) {
+    // The same deterministic test CA as http_fetch's loopback grant.
+    let v = provide.random(6455)
+    let mut ca_public: Bytes = list.with_capacity(65)
+    let ca_key = result.unwrap(secret.sign_key(P256, v, "sign(p256)", mut ca_public))
+    let issuer = x509_build.Issuer(
+        key: take ca_key,
+        public: take ca_public,
+        common_name: string.from("wss law CA"),
+    )
+    let first = option.unwrap(time.from_unix_ms(0))
+    let last = option.unwrap(time.from_unix_ms(4102444800000))
+    let mut ca: Bytes = list.new()
+    result.unwrap(x509_build.ca_p256(mut ca, issuer, v, 1, first, last))
+    let mut roots: Bytes = list.new()
+    result.unwrap(pem.write(mut roots, Certificate, ca, 65536))
+    let mut public: Bytes = list.with_capacity(65)
+    let key = result.unwrap(secret.sign_key(P256, v, "tls_serve sign(p256)", mut public))
+    let mut sans: List[x509_build.San] = list.new()
+    list.push(mut sans, Address(net.LOCALHOST_V4))
+    let mut leaf: Bytes = list.new()
+    result
+        .unwrap(x509_build.leaf_p256(
+        mut leaf,
+        issuer,
+        v,
+        public,
+        2,
+        string.from("loopback"),
+        sans,
+        first,
+        last,
+    ))
+    let mut chain: List[Bytes] = list.new()
+    list.push(mut chain, take leaf)
+    (take chain, take key, take roots)
+}
+
+type DohPeer: send {
+    site: Listener,
+    chain: List[Bytes],
+    key: Secret,
+    until: Until
+}
+
+fn serve_doh(take peer: DohPeer) -> bool waits {
+    let DohPeer(site: take listener, chain: take chain, key: take key, until) = take peer
+    let mut site = take listener
+    let mut alpn: List[String] = list.new()
+    list.push(mut alpn, string.from("http/1.1"))
+    for sample in 0u64 .. 2 {
+        let (take socket, _) = result.unwrap(host.accept(mut site, until))
+        let hello = result.unwrap(tls.hello(take socket, until))
+        let (take rx, take tx, _) = result.unwrap(tls.accept(take hello, chain, key, alpn, until))
+        let mut input = take rx
+        let mut output = take tx
+        let mut request: Bytes = list.with_capacity(1024)
+        let mut head = http1.head()
+        loop {
+            match http1.request(request, mut head) {
+                Complete => break,
+                Partial => (),
+                _ => return false,
+            }
+            if result
+                .unwrap(host.recv_bounded(mut input, mut request, 1024 - list.len(request), until))
+                == 0 {
+                return false
+            }
+        }
+        if list.slice(request, 0, head.target.end)
+            != b"GET /dns-query?dns=AAABAAABAAAAAAAAAXgAAAwAAQ" {
+            return false
+        }
+        let mut response = string.from(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/dns-message\r\nContent-Length: ",
+        )
+        let body = open_code_packet()
+        // The second body is incomplete but one byte over the DNS cap. The
+        // cap must refuse it without asking HTTP to finish reading the body.
+        string.push_u64(mut response, list.len(body) + sample * 10)
+        string.push(mut response, "\r\n\r\n")
+        let mut wire = clone(string.as_bytes(response))
+        list.append(mut wire, body)
+        if sample == 1 {
+            list.push(mut wire, 0u8)
+        }
+        let mut at = 0u64
+        while at < list.len(wire) {
+            let wrote = result
+                .unwrap(host.send_pair(
+                mut output,
+                list.slice(wire, at, list.len(wire)),
+                b"",
+                until,
+            ))
+            if wrote == 0 {
+                return false
+            }
+            at += wrote
+        }
+    }
+    true
+}
