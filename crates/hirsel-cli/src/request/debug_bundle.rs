@@ -52,38 +52,36 @@ impl Beside {
 
     pub(super) fn stage(
         &self,
-        product: &CheckProduct,
+        product: impl std::borrow::Borrow<CheckProduct>,
         entry: &DefPath,
         options: &NativeOptions,
     ) -> std::io::Result<Option<debug_bundle::Staged>> {
         let Some(path) = &self.0 else { return Ok(None) };
-        let bundle = product.debug_bundle(entry, options.instance_limit, &options.target)?;
-        if options.optimize {
-            debug_bundle::Staged::new(path, &bundle).map(Some)
-        } else {
-            debug_bundle::write(path, &bundle)?;
-            Ok(None)
-        }
+        let pending = product.borrow().prepare_debug_bundle(
+            entry,
+            options.instance_limit,
+            &options.target,
+        )?;
+        drop(product);
+        let bundle = pending.finish()?;
+        debug_bundle::Staged::new(path, &bundle, options.optimize).map(Some)
     }
 
     pub(super) fn finish(
         &self,
-        staged: Option<debug_bundle::Staged>,
+        staged: std::io::Result<Option<debug_bundle::Staged>>,
         build: Option<&hirsel_core_driver::BuildProduct>,
     ) -> std::io::Result<()> {
         let Some(build) = build else {
             self.clear();
             return Ok(());
         };
-        if let Some(staged) = staged {
-            build
-                .debug_file
-                .as_deref()
-                .ok_or_else(|| std::io::Error::other("release executable has no detached DWARF"))
-                .and_then(|debug| staged.publish(debug))
-                .inspect_err(|_| self.clear())?;
-        }
-        Ok(())
+        staged
+            .and_then(|staged| match staged {
+                Some(staged) => staged.publish(build.debug_file.as_deref()),
+                None => Ok(()),
+            })
+            .inspect_err(|_| self.clear())
     }
 
     /// Leave no bundle beside an output the build did not deliver.
@@ -91,5 +89,21 @@ impl Beside {
         if let Some(path) = &self.0 {
             let _ = std::fs::remove_file(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_executable_delivery_clears_the_previous_bundle_even_when_staging_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.hirsel-debug");
+        std::fs::write(&path, "prior build").unwrap();
+        let beside = Beside(Some(path.clone()));
+        let staged = Err(std::io::Error::other("bundle write failed"));
+        beside.finish(staged, None).unwrap();
+        assert!(!path.exists());
     }
 }

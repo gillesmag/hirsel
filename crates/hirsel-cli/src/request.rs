@@ -1000,39 +1000,27 @@ fn run_compiler_request(
                         build.require_executable();
                         return conclude(Outcome::Exit(0));
                     }
-                    if options.llvm_release() || place_module {
-                        let mut report = release::Report::new(&product, reached, key, json);
-                        let counters = reached.counters;
-                        let library = product.image.as_ref().map(|image| image.store_root());
-                        drop(reach);
-                        let staged = bundle.stage(&product, entry, options)?;
-                        drop(product);
-                        let output = report.assemble(
-                            publication,
-                            &code_store,
-                            dev.filter(|_| place_module).map(|build| build.place_link()),
-                            options,
-                            counters,
-                            library.as_deref(),
-                            release_manifest.as_deref(),
-                            grant_lines,
-                            place_timeout,
-                            &mut meter,
-                        );
-                        let output = output.inspect_err(|_| bundle.clear())?;
-                        bundle.finish(staged, output.native.as_ref())?;
-                        return finish_build(&output, &mut meter, metrics);
-                    }
+                    let mut report = release::Report::new(&product, reached, key, json);
+                    let counters = reached.counters;
                     let library = product.image.as_ref().map(|image| image.store_root());
-                    release::assemble_native(
-                        publication.into_native(),
+                    drop(reach);
+                    let staged = bundle.stage(product, entry, options);
+                    let output = report.assemble(
+                        publication,
+                        &code_store,
+                        dev.filter(|_| place_module).map(|build| build.place_link()),
                         options,
-                        reached.finish(),
+                        counters,
                         library.as_deref(),
                         release_manifest.as_deref(),
                         grant_lines,
                         place_timeout,
-                    )?
+                        &mut meter,
+                    );
+                    let mut output = output.inspect_err(|_| bundle.clear())?;
+                    output.fix = fix.as_deref().map(|run| &run.report);
+                    bundle.finish(staged, output.native.as_ref())?;
+                    return finish_build(&output, &mut meter, metrics);
                 }
                 Err(error) => Err(error),
             }
@@ -1041,7 +1029,10 @@ fn run_compiler_request(
         };
         match assembled.inspect_err(|_| bundle.clear()) {
             Ok(native) => {
-                bundle.finish(bundle.stage(&product, entry, options)?, Some(&native))?;
+                bundle.finish(
+                    bundle.stage(product.as_ref(), entry, options),
+                    Some(&native),
+                )?;
                 Some(native)
             }
             Err(hirsel_core_driver::NativeStop::Output { product, error }) => {

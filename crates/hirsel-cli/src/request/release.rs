@@ -39,13 +39,6 @@ impl Published {
             Self::Place(publication) => publication.root(),
         }
     }
-
-    pub(super) fn into_native(self) -> Publication {
-        match self {
-            Self::Native(publication) => publication,
-            Self::Place(_) => unreachable!("Place assembly returns with its module"),
-        }
-    }
 }
 
 pub(super) fn assemble_native(
@@ -164,10 +157,7 @@ impl Report {
                 place_timeout,
             )?,
         };
-        let module_unsupported = match &built {
-            Err(NativeStop::Module(reason)) => Some(reason.clone()),
-            _ => None,
-        };
+        let mut module_unsupported = None;
         let (native, undelivered, stopped) = match built {
             Ok(build) => (Some(build), None, None),
             Err(NativeStop::Output { product, error }) => (
@@ -176,10 +166,8 @@ impl Report {
                 Some(hirsel_core_driver::executable::output_stop(&error)),
             ),
             Err(error) => {
-                if let NativeStop::ForeignRecording { site, .. } = &error {
-                    eprintln!("{site}: recording refusal site");
-                }
-                (None, None, Some(crate::toolchain::diagnostic(&error)))
+                let message = super::launch::handle_native_stop(&error, &mut module_unsupported)?;
+                (None, None, Some(message))
             }
         };
         let build = native.as_ref().or(undelivered.as_ref());
