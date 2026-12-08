@@ -79,6 +79,21 @@ fn delegated_class_approval(c: Clock, rnd: Random) -> Result[(), ()] waits {
         )
         if index == 0u64 {
             expect(asked_assemble(r, a), "the approved delegate was refused")
+            let assembly = bytes_of(32u64, 87u8)
+            template_built(mut r, a, assembly)
+            let id = ClassId(hub: string.from(registration), param: "repos")
+            let Ok(Some(row)) = class_record(r.h, id) else {
+                fail("missing approved source class")
+            }
+            let Some(image) = view row.image else {
+                fail("missing admitted image")
+            }
+            expect(
+                image.assembly == assembly
+                    && image.selection.called
+                        == Some([bound(Places, 0u32, "sessions", ["session_pool"], None)]),
+                "the admitted image did not retain the exact child slot",
+            )
         } else {
             let denied = match status_of(mut r, d) {
                 Some(

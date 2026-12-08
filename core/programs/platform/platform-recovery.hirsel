@@ -552,6 +552,7 @@ fn select_release(
             g.class_root_limit = selection.root_limit
             g.class_binding = clone(selection.binding)
             g.class_has_seed = selection.has_seed
+            g.class_called = clone(selection.called)
             g.room = Some(clone(selection.room))
         }
     }

@@ -42,6 +42,7 @@ type ClassSelection: codec + send {
     room: operator.Room,
     root_limit: u64,
     binding: Bytes,
+    called: Option[List[launcher.Binding]] = None,
 }
 
 // A dedicated executor names the grant kind of the template that selects it.
@@ -275,6 +276,20 @@ fn record_hub_class_slots(
     decided(mut h, take made)
 }
 
+fn called_bindings(bindings: List[launcher.Binding]) -> Option[List[launcher.Binding]] {
+    let mut called: List[launcher.Binding] = list.new()
+    for b in bindings {
+        if b.kind == Places && list.len(b.values) == 1u64 {
+            list.push(mut called, clone(b))
+        }
+    }
+    if list.len(called) == 0u64 {
+        None
+    } else {
+        Some(take called)
+    }
+}
+
 // The `ClassBound` list a Hub's serving launch carries (9424 §11.3). Refuses any live class
 // created before A4 (missing its `class_tags` routing entry).
 fn hub_class_bounds(h: Host, hub: String) -> Result[List[launcher.ClassBound], Refused] waits {
@@ -343,6 +358,7 @@ fn harness_class_image(assembly: Bytes) -> ClassImage {
             room: Process,
             root_limit: 0u64,
             binding: clone(assembly),
+            called: None,
         ),
     )
 }
@@ -1065,6 +1081,7 @@ fn cache_fill_child(
                     g.class_root_limit = built.selection.root_limit
                     g.class_binding = clone(built.selection.binding)
                     g.class_has_seed = built.selection.has_seed
+                    g.class_called = clone(built.selection.called)
                 }
                 st(store.put(mut tx, env.0.groups, env.2, clone(g)))?
                 if let Some((fkey, node)) = view env.4 {

@@ -1268,6 +1268,7 @@ fn template_described(
                         room: take room,
                         root_limit: summary.root_limit,
                         binding: take binding,
+                        called: called_bindings(summary.bindings),
                     ),
                 )
                 let mut v = vol_read(h, name)

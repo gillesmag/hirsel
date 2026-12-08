@@ -1111,6 +1111,7 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
         desired: clone(spec.desired),
         recipe: list.new(),
         desired_digest: list.new(),
+        class_called: None,
     )
 }
 

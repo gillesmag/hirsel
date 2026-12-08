@@ -273,6 +273,7 @@ fn local_add_group_rows(
         desired: list.new(),
         recipe: list.new(),
         desired_digest: list.new(),
+        class_called: None,
     )
     meta.next_incarnation += 1u64
     st(store.put(mut tx, t.meta, 0u64, meta))?

@@ -66,6 +66,7 @@ pub type GroupRow: codec + send {
     // The installed release's 32-byte recipe hash and canonical member desired-state digest.
     recipe: Bytes,
     desired_digest: Bytes,
+    class_called: Option[List[launcher.Binding]] = None,
 }
 
 // Which of an Undecided deploy's two recorded pairs the group's next probe opens: NEW's

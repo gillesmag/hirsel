@@ -641,3 +641,85 @@ pub fn arm_reported_wake(
     expect(waits_on(r).wall_ms == Some(123456u64), "managed drain: catalog wake differs")
     Ok(())
 }
+
+fn seed_clean(mut r: Rig, n: u64, due: u64) waits {
+    let mut done = 0u64
+    while done < n {
+        let upto = done + std.order.min(n - done, 1000u64)
+        let lo = done
+        let made = {
+            let t = view r.h.t
+            store.run(
+                mut r.h.db,
+                None,
+                (store.copy_env(due), store.copy_env(upto), store.copy_env(lo), store.copy_env(t)),
+                fn(mut tx, call_env) -> Result[(), Refused] {
+                    for i in call_env.2 .. call_env.1 {
+                        let mut name = string.from("bulk-")
+                        string.push_uint(mut name, i, 10u32, 6u64, '0')
+                        let g = GroupRow(
+                            tenant: "bulk",
+                            author: Trusted,
+                            listen: "127.0.0.1:0",
+                            fronts: list.new(),
+                            memory: None,
+                            assembly: image(),
+                            assets: None,
+                            activation: 1u64,
+                            retained: list.new(),
+                            recovery: None,
+                            store_id: None,
+                            store_claim: None,
+                            claim_attempt: list.new(),
+                            moved: list.new(),
+                            incarnation: 1000000u64 + i,
+                            retiring: None,
+                            args: list.new(),
+                            capture_gen: None,
+                            record: None,
+                            packages: list.new(),
+                            source: None,
+                            class: None,
+                            class_key: list.new(),
+                            class_seed: list.new(),
+                            class_template: None,
+                            class_root_limit: 0u64,
+                            class_has_seed: false,
+                            room: None,
+                            class_binding: list.new(),
+                            open_binding: None,
+                            desired: list.new(),
+                            recipe: list.new(),
+                            desired_digest: list.new(),
+                            class_called: None,
+                        )
+                        st(store.put(mut tx, call_env.3.groups, name, g))?
+                        let at: Option[u64] = if i < call_env.0 {
+                            Some(T0 + 10u64)
+                        } else {
+                            Some(T0 + 86400000u64)
+                        }
+                        st(store.put(
+                            mut tx,
+                            call_env.3.wake,
+                            name,
+                            WakeRow(wake: Clean(at), gen: 1u64),
+                        ))?
+                        if let Some(when) = at {
+                            st(store.put(
+                                mut tx,
+                                call_env.3.due,
+                                DueKey(at: when, name: string.from(name)),
+                                0u8,
+                            ))?
+                        }
+                    }
+                    Ok(())
+                },
+            )
+        }
+        let _ = must(decided(mut r.h, take made), "seed")
+        must(synced(mut r.h), "seed sync")
+        done = upto
+    }
+}

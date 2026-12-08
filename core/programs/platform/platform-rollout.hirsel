@@ -76,6 +76,7 @@ fn class_first_start(
     g.class_root_limit = built.selection.root_limit
     g.class_binding = clone(built.selection.binding)
     g.class_has_seed = built.selection.has_seed
+    g.class_called = clone(built.selection.called)
     g.room = Some(clone(built.selection.room))
     g.memory = c.memory
     st(store.put(mut tx, t.groups, name, g))?

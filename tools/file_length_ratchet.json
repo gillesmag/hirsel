@@ -15,7 +15,7 @@
     "reason": "30474: a StreamPlan names its lane pool"
   },
   "core/programs/platform/platform_laws.hirsel": {
-    "lines": 2216,
+    "lines": 2089,
     "raise_revision": 2,
     "reason": "9387: VC-04 GroupRow.assets records the served asset generation"
   },
