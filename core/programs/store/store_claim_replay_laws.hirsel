@@ -109,13 +109,11 @@ fn claim_recovery_reads_upload_by_reference(
     if attached != Some(clone(staged)) {
         fail("the recovered call did not attach the named upload")
     }
-    let Duplicate(
-        saved,
-    ) = admit_claim(mut reopened, first, digest, reference, Some(take policy))? else {
-        fail("the by-reference reply was not kept")
+    close(take reopened)?
+    let mut retried = open_funded(tasks, directory, c, r, options)?
+    claim_law_retry(mut retried, first, digest, reference, take policy, expected_reply)?
+    if blob_info(reader(retried)?, snapshot(retried), b, 9u64)? != Some(take staged) {
+        fail("retry changed the attached upload")
     }
-    if saved != expected_reply {
-        fail("the by-reference call read other bytes")
-    }
-    close(take reopened)
+    close(take retried)
 }

@@ -381,6 +381,18 @@ fn exchange_registry_turn(
     requests: List[Bytes],
     answers: List[Bytes],
 ) -> (List[Bytes], List[Bytes]) waits {
+    exchange_registry_turn_with_read_failure(mut db, n, tasks, class_bound, requests, answers, None)
+}
+
+fn exchange_registry_turn_with_read_failure(
+    mut db: store.Db,
+    n: Net,
+    tasks: Tasks,
+    class_bound: PlaceClassBound,
+    requests: List[Bytes],
+    answers: List[Bytes],
+    take failure: Option[store.Error],
+) -> (List[Bytes], List[Bytes]) waits {
     let (take head, take inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
     let take running = task.spawn(
         tasks,
@@ -393,11 +405,21 @@ fn exchange_registry_turn(
             exchange_with_catalog(net, spawner, to_head, [take class_limit], calls, replies)
         },
     )
+    let mut next_read = take failure
     while let Ok(take input) = channel.receive(inbox) {
         let PlaceRegistryCommand(take command) = take input else {
             fail("the Places stream sent the head a non-registry command")
         }
-        result.unwrap(handle_place_registry(mut db, box.unbox(take command)))
+        match box.unbox(take command) {
+            RegistryListOp(_, _, _, _, _, take reply) if option.is_some(next_read) => {
+                let problem = option.unwrap(replace(mut next_read, None))
+                result.unwrap(channel.send(reply, Error(take problem)))
+            },
+            take live => result.unwrap(handle_place_registry(mut db, take live)),
+        }
+    }
+    if option.is_some(next_read) {
+        fail("the Places stream never attempted the authoritative read")
     }
     match task.join(take running) {
         Ok(take observed) => take observed,
@@ -459,39 +481,49 @@ fn current_upgrade_repairs_the_reopened_hub_registry(
         fail("#11: did not register the child on OLD")
     }
     let upgrade_request = exchange_upgrade(b"r-1", target_recipe)
+    let mut one_child: Bytes = b"\x00"
+    list.put_word_le(mut one_child, 1u64)
+    hub_put_bytes(mut one_child, b"r-1")
+    hub_put_bytes(mut one_child, string.as_bytes(place))
+    hub_put_bytes(mut one_child, string.as_bytes("/place/\(place)/hirsel"))
     // The Catalog installed and closed its connection before sending Moved.
     let (
         lost,
         asks,
-    ) = exchange_registry_turn(mut db, n, tasks, class_limit, [clone(upgrade_request)], [b""])
-    if lost[0u64] != b"\x05" || list.len(asks) != 1u64 {
+    ) = exchange_registry_turn(
+        mut db,
+        n,
+        tasks,
+        class_limit,
+        [exchange_list_template(previous), clone(upgrade_request)],
+        [b""],
+    )
+    if lost != [clone(one_child), b"\x05"] || list.len(asks) != 1u64 {
         fail("#11: losing Moved did not leave a retryable caller")
     }
     store.close(take db)?
     let mut reopened = store.open(tasks, dir, c, r, opening)?
+    let target_list = exchange_list_template(target_recipe)
     let (
         replies,
         retried,
-    ) = exchange_registry_turn(
+    ) = exchange_registry_turn_with_read_failure(
         mut reopened,
         n,
         tasks,
         class_limit,
         [
-            clone(upgrade_request),
+            take upgrade_request,
+            clone(target_list),
             exchange_list_template(previous),
-            exchange_list_template(target_recipe),
+            take target_list,
         ],
         [b"\x00\x01"],
+        Some(Io(Other(5u32))),
     )
     let mut old_list: Bytes = b"\x00"
     list.put_word_le(mut old_list, 0u64)
-    let mut new_list: Bytes = b"\x00"
-    list.put_word_le(mut new_list, 1u64)
-    hub_put_bytes(mut new_list, b"r-1")
-    hub_put_bytes(mut new_list, string.as_bytes(place))
-    hub_put_bytes(mut new_list, string.as_bytes("/place/\(place)/hirsel"))
-    if retried != asks || replies != [b"\x00\x01", take old_list, take new_list] {
+    if retried != asks || replies != [b"\x00\x01", b"\x05", take old_list, take one_child] {
         fail("#11: Current did not repair the filtered list")
     }
     store.close(take reopened)?
