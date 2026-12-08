@@ -1327,9 +1327,9 @@ into a new store ([Packages §7](packages.md#7-package-archives-fetching-and-the
 Skip dependency caching when `vendor info` reports a `result.skip` reason.
 
 Native binaries from both backends include `.eh_frame` unwind
-information. Native builds write detached DWARF alongside the executable.
-`--debug-lines on` also embeds DWARF. Failure positions are available in
-either mode.
+information. Native executable builds write detached DWARF. On ELF,
+`--debug-lines on` also embeds DWARF in the executable. On macOS, keep the
+UUID-matched `.dSYM`. Failure positions are available in either mode.
 The native unwind records mark where a stack walk ends at a fiber boundary.
 
 Native commands default to the compiler host's target. Use `--target` for a

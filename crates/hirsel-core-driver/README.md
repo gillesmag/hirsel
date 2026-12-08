@@ -228,10 +228,10 @@ identities, and checked on every read. A damaged unit, or a frame under another
 key, is prelinked again. A fresh store links through the same unit, so a primed
 store's executable is a fresh store's; it is not byte-equal to a link of the
 separate objects (`ld -r` renumbers local and section symbols).
-`--debug-lines on|off` controls whether native DWARF5 line tables are embedded in
-the executable for build, run and test. Native builds always emit debug rows and write
-a detached DWARF debug file beside the executable; `--debug-lines on` additionally
-embeds DWARF in the executable itself (see `docs/spec/cli.md`).
+Native executable builds emit debug rows and write detached DWARF.
+`--debug-lines on` also embeds DWARF in ELF executables for build, run and test.
+On macOS, keep the UUID-matched `.dSYM` beside the executable (see
+`docs/spec/cli.md`).
 `explain debug-lines` describes the same choice. Native link keys include it;
 object emission and object keys are the same either way. Failure-site symbols,
 source tables and exact failure reports stay enabled either way.

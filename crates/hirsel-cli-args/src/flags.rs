@@ -249,7 +249,7 @@ flags! {
     FleetPlacement ["--placement"] => "Run the logical-worker placement gate.";
     FleetScript ["--script"] "SCRIPT" => "Draw every simulated fault from this std.sim.world Script, as `Script(3056, [[], [0, 9]])`.";
     Release ["--release"] => "Optimize native code; defaults to LLVM.";
-    DebugLines ["--debug-lines"] "on|off" => "Embed DWARF in the executable (default off). Builds also write detached DWARF. Failure positions stay enabled.";
+    DebugLines ["--debug-lines"] "on|off" => "Native executable builds write detached DWARF. Set on to also embed it on ELF (default off). On macOS keep the .dSYM. Failure positions stay enabled.";
     NoDebugBundle ["--no-debug-bundle"] => "Skip the .hirsel-debug bundle when building an executable from source.";
     Backend ["--backend"] "cranelift|llvm" => "Select the native engine (dev defaults to Cranelift). Both include unwind tables with fiber boundaries.";
     Runtime ["--runtime"] "ARCHIVE" => "Select the core runtime archive for the requested recording mode.";

@@ -274,10 +274,10 @@ default to Cranelift and `--release` to LLVM; `--backend cranelift|llvm` selects
 engine explicitly. Release builds require a logical root limit in bytes from
 `--set build.root_limit=BYTES` or the manifest's `build.root_limit`; without one the build is
 refused with both spellings and the development default as a starting value. The limit is an
-operator choice that is part of the executable's identity, so a release build never picks one. Native builds always emit debug rows
-and write detached DWARF alongside the executable; `--debug-lines on` additionally
-embeds DWARF in the executable (see [CLI specification](spec/cli.md)). Failure
-positions are reported either way.
+operator choice that is part of the executable's identity, so a release build never picks one.
+Native executable builds emit debug rows and write detached DWARF. On ELF,
+`--debug-lines on` also embeds DWARF. On macOS, keep the UUID-matched `.dSYM`.
+Failure positions are available in either mode.
 
 ```sh
 hirsel build app --release --set build.root_limit=1048576 -o hello
@@ -365,9 +365,9 @@ and prints functions and source locations, including inline calls when DWARF
 records them. It leaves PCs outside the executable unresolved. The native
 unwind can stop at the first generated Hirsel frame.
 
-Keep the detached DWARF alongside the executable (`.build-id/` on Linux,
-`.dSYM` on macOS), or build with `--debug-lines on` to embed it. Without DWARF,
-source locations are unavailable.
+For symbolization, keep the detached DWARF alongside the executable
+(`.build-id/` on Linux, `.dSYM` on macOS). On ELF, `--debug-lines on` also
+stores the DWARF in the executable for use by the symbolizer.
 
 ## Run tests
 

@@ -169,7 +169,7 @@ pub fn explain(
         return Ok(());
     }
     if rule == Some("debug-lines") && !list {
-        let statement = "--debug-lines on|off controls native line tables for build, run and test. Line tables default to off on every profile and both engines; pass --debug-lines on to opt in. Object emission is the same with either setting; the choice changes the executable link cache identity. Failure-site symbols, current source tables and file:line:column failure reports are always enabled. A line-only edit recompiles no existing native object; with rows on, the link-time writer rebinds current debug coordinates.";
+        let statement = "Native executable builds write detached DWARF. For build, run and test on ELF, --debug-lines on also embeds it. On macOS keep the UUID-matched .dSYM. The flag defaults to off for every profile and engine. The choice participates in the executable link cache identity. Both settings use the same object emission and keep failure-site symbols, source tables and file:line:column failure reports enabled. A line-only edit reuses existing native objects. With embedding enabled, the ELF link rebinds current debug coordinates.";
         if json {
             emit_explain_json(
                 serde_json::json!({"option":"--debug-lines","default_dev":"off","default_release":"off","statement":statement}),
