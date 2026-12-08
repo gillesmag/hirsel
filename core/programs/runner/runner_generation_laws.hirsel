@@ -420,6 +420,7 @@ fn generation_law_switch(
         (),
         (),
     ] = ManagedHead(
+        places: None,
         recorder: None,
         backing: disk_backing(dir),
         options: clone(options),
@@ -806,6 +807,7 @@ fn resident_head_refuses_candidate_its_http_routes_cannot_bind(
         (),
         (),
     ] = ManagedHead(
+        places: None,
         recorder: None,
         backing: disk_backing(dir),
         options: clone(options),
@@ -1000,6 +1002,7 @@ fn resident_head_runs_released_trigger(
         (),
         (),
     ] = ManagedHead(
+        places: None,
         recorder: None,
         backing: disk_backing(dir),
         options: clone(options),
