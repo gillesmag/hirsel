@@ -12,6 +12,7 @@ mod navigation;
 mod protocol;
 mod references;
 mod rename;
+mod semantic_tokens;
 mod signature_help;
 mod snapshot;
 mod symbols;
@@ -325,6 +326,7 @@ impl State {
                             "positionEncoding": self.encoding.name(),
                             "textDocumentSync": {"openClose": true, "change": 2, "save": true},
                             "hoverProvider": true,
+                            "semanticTokensProvider": semantic_tokens::provider(),
                             "signatureHelpProvider": {"triggerCharacters": ["(", ",", ":"], "retriggerCharacters": [","]},
                             "definitionProvider": true,
                             "documentSymbolProvider": true,
@@ -558,6 +560,29 @@ impl State {
         id: &Value,
         params: &Value,
     ) -> Option<io::Result<()>> {
+        if method == "textDocument/semanticTokens/full" {
+            let data = params["textDocument"]["uri"]
+                .as_str()
+                .and_then(file_path)
+                .filter(|path| path.extension().is_some_and(|ext| ext == "hirsel"))
+                .and_then(|path| {
+                    let snapshot = self
+                        .snapshot
+                        .as_ref()
+                        .filter(|snapshot| snapshot.inputs.generation == self.inputs.generation);
+                    let text = self
+                        .inputs
+                        .overlay
+                        .get(&path)
+                        .map(|document| &document.text)
+                        .or_else(|| snapshot?.origins.get(&path))?;
+                    let resolved = snapshot
+                        .map(|snapshot| snapshot.semantic_kinds(&path))
+                        .unwrap_or_default();
+                    semantic_tokens::tokens(text, self.encoding, &resolved)
+                });
+            return Some(self.send(&protocol::result(id, data.unwrap_or_default())));
+        }
         let position = || serde_json::from_value(params["position"].clone()).ok();
         let range = || serde_json::from_value(params["range"].clone()).ok();
         let kind = match method {

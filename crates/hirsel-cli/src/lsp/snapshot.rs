@@ -62,9 +62,29 @@ pub(super) struct Declaration {
     pub(super) signature: Option<String>,
     pub(super) doc: Option<String>,
     ty: Option<Arc<str>>,
+    token_kind: super::semantic_tokens::Kind,
 }
 
 impl EditorSnapshot {
+    pub(super) fn semantic_kinds(
+        &self,
+        path: &Path,
+    ) -> BTreeMap<u32, super::semantic_tokens::Kind> {
+        self.sources
+            .get(path)
+            .into_iter()
+            .flat_map(|source| &source.facts)
+            .filter_map(|fact| {
+                let kind = if fact.authority.is_some() {
+                    super::semantic_tokens::Kind::Capability
+                } else {
+                    fact.target.as_ref()?.token_kind
+                };
+                Some((fact.span.end, kind))
+            })
+            .collect()
+    }
+
     pub(super) fn open_documents(inputs: EditorInputs) -> Self {
         let origins: BTreeMap<_, _> = inputs
             .overlay
@@ -395,6 +415,7 @@ impl Context<'_> {
                 signature: None,
                 doc: None,
                 ty: ty.clone(),
+                token_kind: super::semantic_tokens::Kind::Variable,
             });
             snapshot.references.declaration(
                 declaration.identity.clone(),
@@ -827,6 +848,13 @@ impl Context<'_> {
             signature,
             doc,
             ty,
+            token_kind: match def.kind {
+                DefinitionKind::Function | DefinitionKind::Clone => {
+                    super::semantic_tokens::Kind::Function
+                }
+                DefinitionKind::Type => super::semantic_tokens::Kind::Type,
+                DefinitionKind::Constant => super::semantic_tokens::Kind::Constant,
+            },
         });
         self.definitions.insert(id, Arc::clone(&declaration));
         declaration
@@ -915,6 +943,7 @@ impl Context<'_> {
             ),
             doc: None,
             ty,
+            token_kind: super::semantic_tokens::Kind::Property,
         });
         self.members.insert(key, Arc::clone(&target));
         Some(target)

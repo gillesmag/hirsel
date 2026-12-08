@@ -3,6 +3,43 @@
 use super::*;
 
 #[test]
+fn stdio_semantic_tokens_use_the_latest_text_during_a_syntax_refusal() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let cache = root.join("cache");
+    fs::create_dir(&cache).unwrap();
+    let path = root.join("paint.hirsel");
+    let mut client = Client::start(&driver(), &root, &cache);
+    client.request(
+        1,
+        "initialize",
+        json!({
+            "rootUri": file_uri(&root),
+            "capabilities": {"general": {"positionEncodings": ["utf-16"]}},
+        }),
+    );
+    let reply = client.response(1);
+    assert_eq!(
+        reply["result"]["capabilities"]["semanticTokensProvider"]["full"],
+        true
+    );
+    let query = json!({"textDocument": {"uri": file_uri(&path)}});
+    client.open(&path, "fn paint() { 7u64 }\n");
+    client.request(2, "textDocument/semanticTokens/full", query.clone());
+    assert_eq!(
+        client.response(2)["result"]["data"],
+        json!([0, 0, 2, 0, 0, 0, 3, 5, 1, 0, 0, 10, 4, 4, 0,])
+    );
+    client.change(&path, 2, json!([{"text": "fn paint() { \"🚲\"; 4u64"}]));
+    client.request(3, "textDocument/semanticTokens/full", query);
+    assert_eq!(
+        client.response(3)["result"]["data"],
+        json!([0, 0, 2, 0, 0, 0, 3, 5, 1, 0, 0, 10, 4, 5, 0, 0, 6, 4, 4, 0,])
+    );
+    client.shutdown(4);
+}
+
+#[test]
 fn stdio_signature_help_and_deferred_fixes_follow_the_current_document() {
     let app = format!(
         "{P1_APP}fn combine(first: u64, second: u64) -> u64 {{ first + second }}\nfn call() -> u64 {{ combine(width(4u64), 5u64) }}\nfn empty() {{}}\nfn call_empty() {{ empty() }}\n"

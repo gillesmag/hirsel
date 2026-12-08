@@ -114,6 +114,17 @@ impl Text {
     // A series of edits can have many endpoints on the same line. Count UTF-16
     // units from the previous endpoint so a long line is scanned only once.
     pub(super) fn positions(&self, encoding: Encoding) -> impl FnMut(u32) -> Option<Value> + '_ {
+        let mut coordinates = self.coordinates(encoding);
+        move |offset| {
+            let (line, character) = coordinates(offset)?;
+            Some(json!({"line": line, "character": character}))
+        }
+    }
+
+    pub(super) fn coordinates(
+        &self,
+        encoding: Encoding,
+    ) -> impl FnMut(u32) -> Option<(usize, usize)> + '_ {
         let mut previous = (0, 0, 0);
         move |offset| {
             let offset = offset as usize;
@@ -137,7 +148,7 @@ impl Text {
                 }
             };
             previous = (line, offset, character);
-            Some(json!({"line": line, "character": character}))
+            Some((line, character))
         }
     }
 }
