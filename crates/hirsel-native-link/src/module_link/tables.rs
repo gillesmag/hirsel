@@ -167,7 +167,7 @@ pub(super) fn resolve_symbol<'a>(
                 home = other;
                 found = headers.get(other).symbol(index)?;
             }
-            None if imports == Imports::Host => {
+            None if imports != Imports::Rows => {
                 return Ok(Target::Import(host_lookup(name)));
             }
             None => {
@@ -318,14 +318,14 @@ impl Placement {
             if *slot != u32::MAX {
                 *slot = match imports {
                     Imports::Rows => row as u32,
-                    Imports::Host => ordered.len() as u32,
+                    Imports::Host | Imports::Executable => ordered.len() as u32,
                 };
                 ordered.push(row as u32);
             }
         }
         self.row_count = match imports {
             Imports::Rows => ROWS.len() as u32,
-            Imports::Host => ordered.len() as u32,
+            Imports::Host | Imports::Executable => ordered.len() as u32,
         };
         ordered
     }

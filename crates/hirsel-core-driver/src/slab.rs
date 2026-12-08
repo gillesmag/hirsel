@@ -22,11 +22,9 @@
 //! the scripted recording runtime) does not, and its programs keep the
 //! executable link.
 //!
-//! A `hirsel build` executable (`NativeOptions::standalone`) is delivered to run
-//! without this store, so it keeps the executable link and its detached debug
-//! file. Part 2 (ROC-R1) prelinks this host into such an executable and links
-//! foreign archives into it; [`runs`] is where those programs leave the
-//! executable link.
+//! Standalone Linux development builds and native Foreign links use the ELF
+//! container in [`super::atom_executable`]. Both containers share atom
+//! placement. The executable prelinks only the program's reached host imports.
 use super::{NativeOptions, NativeStop, link_input, object_product::ObjectProduct};
 use crate::Store;
 use crate::tool_inputs::LinkRecipe;

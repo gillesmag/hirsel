@@ -15,6 +15,7 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::{Arch, Target};
 
 mod assemble;
+pub mod fixup;
 mod geometry;
 mod merkle;
 mod read;

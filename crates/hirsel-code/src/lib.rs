@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 mod bindings;
 mod descriptors;
-mod fixup;
+use hirsel_mod::fixup;
 mod host;
 mod install;
 mod raw;

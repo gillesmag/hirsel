@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "native_archive.rs"]
 mod archive;
+mod atom_executable;
 #[path = "entry_cleanup.rs"]
 mod cleanup;
 mod entry_binding;

@@ -1,8 +1,8 @@
 //! Fixup application (PACK-2): a pure function of the bytes and the two addresses, so
 //! it runs the same on every host and on a private copy.
 
+use crate::{Fixup, Kind};
 use hirsel_core_layout::Arch;
-use hirsel_mod::{Fixup, Kind};
 
 /// `base + addend`, when it is inside a section of `length` bytes or one past its end.
 fn inside(base: u64, length: usize, addend: i64) -> Option<u64> {
@@ -71,7 +71,7 @@ fn in_data(data: &mut [u8], t: u64, d: u64, text: usize, fixup: Fixup) -> Option
 
 /// Patch `text`, which will run at address `t`, and `data`, which will sit at `d`. A
 /// refused fixup is named by its index, the text table's records first.
-pub(crate) fn apply(
+pub fn apply(
     arch: Arch,
     (text, t): (&mut [u8], u64),
     (data, d): (&mut [u8], u64),

@@ -624,6 +624,7 @@ impl Reach {
 /// The link route for a standalone executable, recorded in the request trace.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StandaloneLink {
+    Atoms,
     ImageHit,
     Full,
     Patch,
@@ -634,6 +635,7 @@ impl StandaloneLink {
     pub fn route(self) -> &'static str {
         use hirsel_native_link::incremental_link::Decline;
         match self {
+            Self::Atoms => "atoms",
             Self::ImageHit => "image_hit",
             Self::Full => "full",
             Self::Patch => "patch",

@@ -555,6 +555,16 @@ pub fn main(out: Stdout) -> Result[(), Exit] waits {{
     let Link::Driver(cc) = options.link else {
         unreachable!()
     };
+    // A caller-defined link symbol requires the general link editor; this
+    // exercises its resident patch state even on hosts with an atom container.
+    let cc = match hirsel_core_driver::host::HOST_TARGET.object_format() {
+        hirsel_core_layout::ObjectFormat::Elf => hirsel_driver_fixtures::appending_driver(
+            law.dir.path(),
+            "cc-with-symbol",
+            "-Wl,--defsym=resident_law_marker=1",
+        ),
+        hirsel_core_layout::ObjectFormat::MachO => cc,
+    };
     let path = |path: PathBuf| path.canonicalize().unwrap().to_str().unwrap().to_owned();
     let args: Vec<String> = vec![
         "build".into(),

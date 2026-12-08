@@ -54,6 +54,168 @@ fn direct_foreign_build_writes_the_executed_programs_debug_bundle() {
 }
 
 #[test]
+#[ignore = "explicit native integration target"]
+fn warm_standalone_links_match_the_link_editor_without_launching_it() {
+    use hirsel_core_layout::Target;
+
+    match crate::host::HOST_TARGET {
+        Target::X86_64Linux => {}
+        Target::Aarch64Linux
+        | Target::Aarch64Darwin
+        | Target::Aarch64Ios
+        | Target::Aarch64IosSim => {
+            return;
+        }
+    }
+    let mut launches = Vec::new();
+    for foreign in [false, true] {
+        let law = PackageLaw::new();
+        let (package, main, grants, stderr) = if foreign {
+            let fixture = law.libraries.join("programs/ffi_laws");
+            for file in [
+                "hirsel.hcfg",
+                "laws.hirsel",
+                "native.hirsel",
+                "tests.hirsel",
+                "libffi_laws.a",
+                "libffi_laws-aarch64-apple-darwin.a",
+            ] {
+                law.write(
+                    &format!("ffi_laws/{file}"),
+                    std::fs::read(fixture.join(file)).unwrap(),
+                );
+            }
+            (
+                "ffi_laws",
+                std::fs::read_to_string(fixture.join("main.hirsel")).unwrap(),
+                ["--grant", "Foreign=hirsel.ai/ffi_laws@1/laws/Laws"].as_slice(),
+                b"touched\nfreed 3\nfreed 2\nfreed 1\n".as_slice(),
+            )
+        } else {
+            law.app(
+                "app",
+                "dependencies: [], program: Some(Program(grants: Some([Stdout]))),",
+            );
+            (
+                "app",
+                "pub fn main(out: Stdout) -> Result[(), Exit] waits { Ok(()) }\n".into(),
+                [].as_slice(),
+                b"".as_slice(),
+            )
+        };
+        let source = format!("{package}/main.hirsel");
+        let build = |engine, output| {
+            let mut args = vec!["build", package, "--backend", engine, "-o", output];
+            args.extend_from_slice(grants);
+            args.extend(["--metrics", "metrics.json", "--store", "build-store"]);
+            PackageLaw::pass(law.run(&args));
+            let metrics: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(law.path("metrics.json")).unwrap()).unwrap();
+            metrics["counters"]["linker_launches"].as_u64().unwrap()
+        };
+        law.write(&source, &main);
+        build("cranelift", "warmup");
+        // Reach a new native symbol, then edit the code using that host.
+        let action = if foreign {
+            "let _ = native.touch(f)"
+        } else {
+            r#"result.unwrap(stdout.write(out, "changed\n"))"#
+        };
+        let edited = main.replacen('{', &format!("{{\n    {action}\n"), 1);
+        law.write(&source, &edited);
+        build("cranelift", "warmup");
+        law.write(
+            &source,
+            edited.replace("Ok(())", "Error(Exit(status: 7u8))"),
+        );
+        launches.push((package, build("cranelift", "program")));
+        assert!(build("llvm", "reference") > 0);
+
+        let delivered = tempfile::tempdir().unwrap();
+        for program in ["program", "reference"] {
+            std::fs::rename(law.path(program), delivered.path().join(program)).unwrap();
+        }
+        drop(law);
+        let run = |program| {
+            let path = delivered.path().join(program);
+            let image = std::fs::read(&path).unwrap();
+            assert!(image.starts_with(b"\x7fELF"), "{package}: {program}");
+            Command::new(path).output().unwrap()
+        };
+        let bytes = std::fs::read(delivered.path().join("program")).unwrap();
+        let image = object::read::elf::ElfFile64::<object::LittleEndian>::parse(&*bytes).unwrap();
+        use object::{Object as _, ObjectSection as _};
+        let relro = image
+            .elf_program_headers()
+            .iter()
+            .find(|p| p.p_type.get(object::LittleEndian) == object::elf::PT_GNU_RELRO)
+            .unwrap();
+        let start = relro.p_vaddr.get(object::LittleEndian);
+        let end = start + relro.p_memsz.get(object::LittleEndian);
+        for name in [
+            ".hirsel_launch",
+            hirsel_core_layout::source_positions::ELF_SECTION,
+        ] {
+            let section = image.section_by_name(name).unwrap();
+            assert!(
+                section.address() >= start && section.address() + section.size() <= end,
+                "{package}: {name} lost its read-only protection"
+            );
+        }
+        let reference = std::fs::read(delivered.path().join("reference")).unwrap();
+        assert_eq!(
+            startup_callbacks(&bytes),
+            startup_callbacks(&reference),
+            "{package}"
+        );
+        let (actual, expected) = (run("program"), run("reference"));
+        assert_eq!(expected.status.code(), Some(7), "{package}: {expected:?}");
+        assert_eq!(
+            expected.stdout,
+            if foreign {
+                b"".as_slice()
+            } else {
+                b"changed\n"
+            },
+            "{package}"
+        );
+        assert_eq!(expected.stderr, stderr, "{package}");
+        assert_eq!(actual.status, expected.status, "{package}: {actual:?}");
+        assert_eq!(actual.stdout, expected.stdout, "{package}");
+        assert_eq!(actual.stderr, expected.stderr, "{package}");
+    }
+    assert_eq!(launches, [("app", 0), ("ffi_laws", 0)]);
+}
+
+// These PIEs resolve the init and fini arrays through RELATIVE relocations.
+// Compare the ordered functions by name, independently of their link addresses.
+fn startup_callbacks(bytes: &[u8]) -> [Vec<String>; 2] {
+    use object::{Object as _, ObjectSection as _, ObjectSymbol as _};
+    use std::collections::HashMap;
+
+    let image = object::File::parse(bytes).unwrap();
+    let targets: HashMap<_, _> = image
+        .dynamic_relocations()
+        .unwrap()
+        .map(|(slot, r)| (slot, r.addend() as u64))
+        .collect();
+    let symbols: HashMap<_, _> = image
+        .symbols()
+        .filter(|s| s.kind() == object::SymbolKind::Text && s.is_definition())
+        .map(|s| (s.address(), s.name().unwrap()))
+        .collect();
+    [".init_array", ".fini_array"].map(|name| {
+        let Some(section) = image.section_by_name(name) else {
+            return Vec::new();
+        };
+        (section.address()..section.address() + section.size())
+            .step_by(8)
+            .map(|slot| symbols[&targets[&slot]].to_owned())
+            .collect()
+    })
+}
+
+#[test]
 fn foreign_recipe_build_uses_only_selected_sealed_archive() {
     use crate::code_store::{CodeStore, ObjectKind};
     use hirsel_core_ir::{decode::DecodeBudget, release_recipe::Recipe};

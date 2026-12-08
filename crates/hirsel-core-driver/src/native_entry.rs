@@ -520,6 +520,10 @@ impl<'a> Plan<'a> {
         self.place || self.activation.is_some()
     }
 
+    pub(crate) fn runs_in_atom_executable(&self) -> bool {
+        self.contained.is_empty() && !self.coverage && !self.is_place()
+    }
+
     /// Whether the program runs in a slab host (Gavel CS-3, part 1): nothing it
     /// links is foreign or contained code, its entry maps no coverage file, and it
     /// hosts no Runner launch protocol, whose launcher checks the running

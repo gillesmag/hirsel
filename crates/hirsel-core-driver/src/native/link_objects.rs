@@ -48,10 +48,27 @@ pub fn link_objects(
         false => None,
     };
     // The executable key includes the mode-specific lld options.
+    let atom_executable = options.backend == Backend::Cranelift
+        && !options.optimize
+        && !options.debug_lines
+        && options.output_kind == OutputKind::Executable
+        && options.coverage.is_none()
+        && entry_plan.runs_in_atom_executable()
+        && (options.standalone || link_archives.has_archives())
+        && hirsel_core_layout::Target::from_triple(&options.target).is_some_and(|t| {
+            match t.object_format() {
+                hirsel_core_layout::ObjectFormat::Elf => true,
+                hirsel_core_layout::ObjectFormat::MachO => false,
+            }
+        })
+        && recipe.uses_hirsel_launcher(&options.link)
+        && !crate::resident_link::trace_full();
     let link_mode = if options.optimize {
         "release-link-gc-icf-source-points"
     } else if slab.is_some() {
         "development-slab"
+    } else if atom_executable {
+        "development-atom-executable"
     } else {
         "development-link-gc-O0"
     };
@@ -191,7 +208,7 @@ pub fn link_objects(
         } else {
             None
         };
-        let image = image.filter(|_| elf);
+        let image = image.filter(|_| elf && !atom_executable);
         let (in_image, separate): (Vec<&ObjectProduct>, Vec<&ObjectProduct>) =
             objects.iter().partition(|o| {
                 image.is_some_and(|image| o.store.as_ref().is_some_and(|s| s.same_entries(image)))
@@ -279,7 +296,25 @@ pub fn link_objects(
             && !(standalone && crate::resident_link::trace_full());
         let route = std::cell::Cell::new(StandaloneLink::Full);
         let entry_bytes = write_entry()?;
-        let bytes = if !incremental && !link_archives.has_archives() {
+        let atom_image = if atom_executable {
+            atom_executable::link(
+                target,
+                toolchain,
+                options,
+                &recipe,
+                link_archives,
+                &store,
+                &entry,
+                &entry_bytes,
+                &members,
+            )?
+        } else {
+            None
+        };
+        let bytes = if let Some(image) = atom_image {
+            route.set(StandaloneLink::Atoms);
+            Some(image)
+        } else if !incremental && !link_archives.has_archives() {
             let bundle = if linked_sites {
                 link_input::Bundle::release_points(
                     members.into_vec(),

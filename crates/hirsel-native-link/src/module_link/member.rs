@@ -96,6 +96,7 @@ pub(super) struct Section {
     pub(super) index: u32,
     pub(super) name: Box<str>,
     pub(super) kind: SectionKind,
+    pub(super) retained: bool,
     pub(super) address: u64,
     pub(super) align: u64,
     pub(super) size: u64,
@@ -422,6 +423,7 @@ impl MemberHeader {
                     index,
                     name: name.into(),
                     kind,
+                    retained: matches!(section.flags(), SectionFlags::Elf { sh_flags, .. } if sh_flags.contains(elf::SHF_GNU_RETAIN)),
                     address: section.address(),
                     align: section.align(),
                     size: section.size(),
@@ -683,7 +685,7 @@ impl LinkMember {
         Arc::clone(&self.raw)
     }
 
-    pub(super) fn raw(&self) -> &[u8] {
+    pub(crate) fn raw(&self) -> &[u8] {
         &self.raw
     }
 

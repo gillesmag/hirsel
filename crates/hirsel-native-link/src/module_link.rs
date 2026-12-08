@@ -37,7 +37,7 @@ pub use layout::{Layout, Text};
 mod entries;
 use entries::{finish_bindings, identity, local_callables};
 mod slab;
-pub use slab::link_slab;
+pub use slab::{ExecutableAtoms, archive_demands, link_executable, link_slab};
 
 #[cfg(test)]
 mod tests;
@@ -113,6 +113,7 @@ enum Imports {
     Rows,
     /// Any symbol of the slab host, by name.
     Host,
+    Executable,
 }
 
 /// One resolved relocation of a kept section.
@@ -224,6 +225,8 @@ struct Linked {
     /// A slab link's host import names, by slot.
     hosts: Vec<String>,
     words: Vec<hirsel_mod::slab::Word>,
+    sections: slab::Sections,
+    protected: u64,
 }
 
 fn link_core(
@@ -259,6 +262,8 @@ fn link_core(
                 image,
                 hosts: Vec::new(),
                 words: Vec::new(),
+                sections: Default::default(),
+                protected: 0,
             });
         }
         Some(Err(reason)) => Some(reason),
@@ -410,6 +415,9 @@ where
         entries.push((root, (object, symbol)));
     }
 
+    if imports == Imports::Executable {
+        slab::executable_roots(headers, &mut pending);
+    }
     let mut text_fixups_cap = 0usize;
     let mut data_fixups_cap = 0usize;
     while let Some(part) = pending.pop() {
@@ -420,7 +428,7 @@ where
             continue;
         }
         let section = headers.get(part.0).section_at(part.1);
-        let band = section.band(part.0, imports == Imports::Host)?;
+        let band = section.band(part.0, imports != Imports::Rows)?;
         at.set_band(part, band);
         for relocation in &*section.relocations {
             let reference = relocation::resolve_relocation_with(
@@ -472,7 +480,7 @@ where
                     text_fixups_cap += 1;
                 }
                 (Use::Word, Band::Data, Target::Import(row))
-                    if imports == Imports::Host && reference.subtract.is_none() =>
+                    if imports != Imports::Rows && reference.subtract.is_none() =>
                 {
                     at.mark_row(row);
                 }
@@ -543,7 +551,12 @@ where
             let align = u64::from(offset32(section.align.max(1), "section alignment")?);
             let len = section.band_len(band);
             let len_in_buffer = offset32(len, "section length")? as usize;
-            let key = match (band, section.dedup_digest, definers.get(&part)) {
+            // The executable publishes named data as separate ELF sections
+            // even when the launch policy and the source directory are identical.
+            let constant = section.dedup_digest.filter(|_| {
+                !(imports == Imports::Executable && crate::executable::named_data(&section.name))
+            });
+            let key = match (band, constant, definers.get(&part)) {
                 (Band::Data, Some(digest), _) => ContentHash::of_parts(
                     "hirsel.link.cell.constant",
                     [&align.to_le_bytes()[..], &len.to_le_bytes(), &digest.0],
@@ -563,7 +576,7 @@ where
                     text_items.push(item);
                 }
                 Band::Data => {
-                    if section.dedup_digest.is_some() {
+                    if constant.is_some() {
                         if let Some(&cell) = consts.get(&key) {
                             // The copy of the least member key is the one relocated.
                             let DataCell::Section(held, _) = &mut data_cells[cell] else {
@@ -619,7 +632,21 @@ where
     // data, then the text cells; data holds the slots, then the data cells.
     let density = header.density;
     let text_placed = cells::place(&text_items, density, 16)?;
-    let data_placed = cells::place(&data_items, density, 8)?;
+    let (data_placed, protected) = if imports == Imports::Executable {
+        data_align = data_align.max(match arch {
+            Arch::X86_64 => PAGE,
+            Arch::Aarch64 => 65536,
+        });
+        slab::executable_data(
+            headers,
+            &data_cells,
+            &data_items,
+            slots.next_multiple_of(data_align),
+            data_align,
+        )?
+    } else {
+        (cells::place(&data_items, density, 8)?, 0)
+    };
     let text_base = (16 * u64::from(at.row_count)).next_multiple_of(PAGE.max(text_align));
     let data_start = slots.next_multiple_of(PAGE.max(data_align));
     let new_text_len = offset32(text_base.saturating_add(text_placed.len), "text")? as usize;
@@ -817,7 +844,7 @@ where
         },
         imports: match imports {
             Imports::Rows => ordered_rows,
-            Imports::Host => Vec::new(),
+            Imports::Host | Imports::Executable => Vec::new(),
         },
         text_fixups,
         data_fixups,
@@ -906,6 +933,11 @@ where
             Text::owned(text)
         }
     });
+    let sections = if imports == Imports::Executable {
+        slab::placements(headers, &resolved.at)
+    } else {
+        Default::default()
+    };
     if let Some(next) = &mut next_layout {
         let names = reuse::build_names(&resolved.headers, &resolved.at, &resolved.globals, shared);
         let reuse_meta = reuse::build_reuse_meta(
@@ -947,8 +979,10 @@ where
         image,
         hosts: match imports {
             Imports::Rows => Vec::new(),
-            Imports::Host => host_names,
+            Imports::Host | Imports::Executable => host_names,
         },
         words,
+        sections,
+        protected,
     })
 }
