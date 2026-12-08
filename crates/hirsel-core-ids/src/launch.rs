@@ -428,11 +428,15 @@ pub struct Metadata {
     has_places: bool,
     /// Approved classes for a Hub serving launch (9424 §11.3).
     classes: Vec<LaunchClass>,
+    hub_bindings: Option<HubBindings>,
 }
 
 #[path = "launch_class.rs"]
 mod launch_class;
 pub use launch_class::LaunchClass;
+#[path = "launch_hub.rs"]
+mod launch_hub;
+pub use launch_hub::{HubBinding, HubBindings, HubClassScope, HubEndpoint, HubEntryBinding};
 
 impl Metadata {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -479,6 +483,7 @@ impl Metadata {
             embedded: false,
             has_places: false,
             classes: Vec::new(),
+            hub_bindings: None,
         }
     }
 
@@ -661,6 +666,12 @@ impl Metadata {
         &self.classes
     }
 
+    /// Install the effective incoming calls selected by the private serving assignment.
+    pub fn with_hub_bindings(mut self, bindings: HubBindings) -> Self {
+        self.hub_bindings = Some(bindings);
+        self
+    }
+
     /// Encode the fixed ServingFields value Runner reads when its factory starts.
     /// No environment or descriptor names enter the value.
     pub fn serving_fields(&self) -> Vec<u8> {
@@ -702,6 +713,10 @@ impl Metadata {
             class.encode_into(&mut out);
         }
         bytes(&mut out, &self.retention);
+        out.extend_from_slice(&u32::from(self.hub_bindings.is_some()).to_le_bytes());
+        if let Some(bindings) = &self.hub_bindings {
+            bindings.encode_into(&mut out);
+        }
         out
     }
 

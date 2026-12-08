@@ -270,6 +270,7 @@ fn seat_spawn(
         has_places: false,
         classes: list.new(),
         retention: list.new(),
+        hub_bindings: None,
     )
     let startup = runner.SeatStartup(
         places: None,

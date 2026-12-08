@@ -27,7 +27,7 @@ impl LaunchClass {
     }
 }
 
-fn field(out: &mut Vec<u8>, data: &[u8]) {
+pub(super) fn field(out: &mut Vec<u8>, data: &[u8]) {
     out.extend_from_slice(
         &u32::try_from(data.len())
             .expect("launch class field fits the value codec")

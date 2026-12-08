@@ -24,6 +24,43 @@ fn serving_fields_view(a: Args) -> View[Bytes] in a {
     fail("serving fields require the Runner startup operation")
 }
 
+// The private serving descriptor binds the table to one Hub activation and one
+// handing Catalog. A lifecycle command may select only an index in these rows.
+pub type HubBindings: codec + shareable + send {
+    hub: String,
+    activation: u64,
+    catalog_instance: Inline[u8, 16],
+    rows: List[HubBinding],
+}
+
+pub type HubBinding: codec + shareable + send {
+    source: HubClassScope,
+    source_template: Option[Inline[u8, 32]],
+    parameter: String,
+    position: u64,
+    endpoint: HubEndpoint,
+}
+
+pub type HubClassScope: codec + shareable + send {
+    class_name: String,
+    tag: Inline[u8, 5],
+    fence: Bytes,
+}
+
+pub type HubEndpoint: codec + shareable + send =
+    HubEntry(HubEntryBinding)
+    | DelegatedPlaces(HubClassScope)
+
+pub type HubEntryBinding: codec + shareable + send {
+    name: String,
+    key: Bytes,
+    args: Bytes,
+    result: Bytes,
+    bytes_max: u64,
+    steps: u64,
+    reply_max: u64,
+}
+
 pub type ServingFields: codec + shareable + send {
     n_place: u64,
     n_place_explicit: bool,
@@ -40,6 +77,90 @@ pub type ServingFields: codec + shareable + send {
     has_places: bool,
     classes: List[PlaceClassBound],
     retention: Bytes,
+    hub_bindings: Option[HubBindings],
+}
+
+fn hub_entry_name(name: String) -> bool noalloc {
+    let b = string.as_bytes(name)
+    if list.len(b) == 0u64 || list.len(b) > 64u64 || b[0] < b'a' || b[0] > b'z' {
+        return false
+    }
+    for ch in b {
+        if !(ch >= b'a' && ch <= b'z' || int.is_ascii_digit(ch) || ch == b'_') {
+            return false
+        }
+    }
+    true
+}
+
+fn hub_class_installed(
+    hub: String,
+    designation: HubClassScope,
+    classes: List[PlaceClassBound],
+) -> bool {
+    let expected = place_class_tag(hub, designation.class_name)
+    for i in 0u64 .. 5u64 {
+        if expected[i] != designation.tag[i] {
+            return false
+        }
+    }
+    let mut found = false
+    for class in classes {
+        if list.len(class.tag) != 5u64 {
+            return false
+        }
+        if place_class_number(class.tag) == place_class_number(expected) {
+            if found || class.tag != expected || class.fence != designation.fence {
+                return false
+            }
+            found = true
+        }
+    }
+    found
+}
+
+// A slot is unique within one source template. Two class records with the same
+// four-byte Store key cannot supply independent class authority.
+fn hub_bindings_valid(table: HubBindings, classes: List[PlaceClassBound]) -> bool {
+    let mut positions: Map[(String, Option[Inline[u8, 32]], u64), ()] = map.new()
+    let mut parameters: Map[(String, Option[Inline[u8, 32]], String), ()] = map.new()
+    for row in table.rows {
+        if !hub_class_installed(table.hub, row.source, classes) || row.parameter == "" {
+            return false
+        }
+        let pos = (string.from(row.source.class_name), row.source_template, row.position)
+        let param = (
+            string.from(row.source.class_name),
+            row.source_template,
+            string.from(row.parameter),
+        )
+        if map.contains(positions, pos) || map.contains(parameters, param) {
+            return false
+        }
+        map.insert(mut positions, take pos, ())
+        map.insert(mut parameters, take param, ())
+        match view row.endpoint {
+            HubEntry(entry) => {
+                let size = list.len(entry.key)
+                if !hub_entry_name(entry.name) || size <= 17u64 || entry.key[size - 1u64] != 0u8 {
+                    return false
+                }
+                let af: u64 = list.word_le(entry.key, size - 17u64)
+                let rf: u64 = list.word_le(entry.key, size - 9u64)
+                if af != std.codec.fingerprint_of(entry.args)
+                    || rf != std.codec.fingerprint_of(entry.result) {
+                    return false
+                }
+            },
+            DelegatedPlaces(target) => {
+                if target.class_name == row.source.class_name
+                    || !hub_class_installed(table.hub, target, classes) {
+                    return false
+                }
+            },
+        }
+    }
+    true
 }
 
 // The Place assembler folds this branch only in checked toolchain Runner bodies.
@@ -156,6 +277,7 @@ fn standalone_fields(launch: LaunchEnv) -> ServingFields {
         has_places: launch_has_places(),
         classes: list.new(),
         retention: launch_bytes(launch.retention),
+        hub_bindings: None,
     )
 }
 

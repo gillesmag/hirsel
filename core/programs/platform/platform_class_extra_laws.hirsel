@@ -223,6 +223,7 @@ fn law14_start_ready(
             has_places,
             classes: take bounds,
             retention: list.new(),
+            hub_bindings: None,
         ),
         front: take front,
         lifecycle: take lifecycle,

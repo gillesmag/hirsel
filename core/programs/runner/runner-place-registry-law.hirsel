@@ -677,3 +677,113 @@ fn called_slot_request_has_one_argument_and_no_caller() -> Result[(), ()] {
     }
     Ok(())
 }
+
+@test
+fn hub_binding_table_fixes_both_slot_designations() -> Result[(), ()] {
+    let mut raw: Bytes = list.new()
+    assert(std.hex.decode(
+        mut raw,
+        b"01000000680700000000000000000102030405060708090a0b0c0d0e0f02000000030000007372630102030405010000007301000000090909090909090909090909090909090909090909090909090909090909090901000000780200000000000000000000000100000065010000004b010000004101000000520d000000000000001100000000000000130000000000000003000000737263010203040501000000730000000001000000790300000000000000010000000300000064737401020304060100000074",
+    ))
+    let codec: std.codec.Codec[HubBindings] = std.codec.of()
+    let Ok(table) = std.codec.decode(codec, raw) else {
+        fail("private Hub table fixture")
+    }
+    assert(table.hub == "h" && table.activation == 7u64)
+    for i in 0u64 .. 16u64 {
+        assert(table.catalog_instance[i] == int.narrow(i))
+    }
+    assert(list.len(table.rows) == 2u64)
+    let app = view table.rows[0u64]
+    assert(app.parameter == "x" && app.position == 2u64 && app.source_template == Some([9u8; 32]))
+    assert(
+        app.source.class_name == "src"
+            && app.source.tag == [1u8, 2u8, 3u8, 4u8, 5u8]
+            && app.source.fence == b"s",
+    )
+    let HubEntry(entry) = view app.endpoint else {
+        fail("host-only entry")
+    }
+    assert(entry.name == "e" && entry.key == b"K" && entry.args == b"A" && entry.result == b"R")
+    assert(entry.bytes_max == 13u64 && entry.steps == 17u64 && entry.reply_max == 19u64)
+    let delegate = view table.rows[1u64]
+    assert(
+        delegate.parameter == "y"
+            && delegate.position == 3u64
+            && option.is_none(delegate.source_template),
+    )
+    assert(
+        delegate.source.class_name == app.source.class_name
+            && delegate.source.tag == app.source.tag
+            && delegate.source.fence == app.source.fence,
+    )
+    let DelegatedPlaces(target) = view delegate.endpoint else {
+        fail("delegated class")
+    }
+    assert(
+        target.class_name == "dst"
+            && target.tag == [1u8, 2u8, 3u8, 4u8, 6u8]
+            && target.fence == b"t",
+    )
+    list.push(mut raw, 0u8)
+    let Error(Trailing(_)) = std.codec.decode(codec, raw) else {
+        fail("trailing assignment bytes")
+    }
+    Ok(())
+}
+
+fn scope_for_binding(hub: String, name: String, fence: Bytes) -> HubClassScope {
+    let computed = place_class_tag(hub, name)
+    let mut tag: Inline[u8, 5] = [0u8; 5]
+    for i in 0u64 .. 5u64 {
+        tag[i] = computed[i]
+    }
+    HubClassScope(class_name: string.from(name), tag, fence: clone(fence))
+}
+
+@test
+fn incoming_parameters_require_one_concrete_class_and_slot() -> Result[(), ()] {
+    let src = scope_for_binding("h", "tenants", b"a")
+    let target = scope_for_binding("h", "sessions", b"b")
+    let mut classes: List[PlaceClassBound] = list.new()
+    for name in ["tenants", "sessions"] {
+        let mut class = place_class(int.narrow(list.len(classes)), place_class_tag("h", name), 2u32)
+        class.fence = if name == "tenants" {
+            b"a"
+        } else {
+            b"b"
+        }
+        list.push(mut classes, take class)
+    }
+    let row = HubBinding(
+        source: clone(src),
+        source_template: None,
+        parameter: "sessions",
+        position: 2u64,
+        endpoint: DelegatedPlaces(target),
+    )
+    let mut table = HubBindings(
+        hub: "h",
+        activation: 3u64,
+        catalog_instance: [1u8; 16],
+        rows: list.new(),
+    )
+    list.push(mut table.rows, clone(row))
+    assert(hub_bindings_valid(table, classes))
+    table.rows[0u64].endpoint = DelegatedPlaces(src)
+    assert(!hub_bindings_valid(table, classes))
+    table.rows[0u64] = clone(row)
+    list.push(mut table.rows, clone(row))
+    table.rows[1u64].parameter = "other"
+    assert(!hub_bindings_valid(table, classes))
+    table.rows[1u64].position = 3u64
+    table.rows[1u64].parameter = "sessions"
+    assert(!hub_bindings_valid(table, classes))
+    table.rows[1u64].source_template = Some([5u8; 32])
+    assert(hub_bindings_valid(table, classes))
+    let mut collision = clone(classes[0u64])
+    collision.tag[4u64] = collision.tag[4u64] ^ 1u8
+    list.push(mut classes, take collision)
+    assert(!hub_bindings_valid(table, classes))
+    Ok(())
+}
