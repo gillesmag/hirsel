@@ -222,10 +222,13 @@ fn ensured(reply: Bytes) -> Ensured {
     }
 }
 
-pub fn remove(p: Places, key: Bytes) -> Result[(), Refused] waits {
-    let mut request: Bytes = list.with_capacity(9 + list.len(key))
+pub fn remove(p: Places, key: Bytes, expected: PlaceKey) -> Result[(), Refused] waits {
+    let mut request: Bytes = list.with_capacity(
+        17 + list.len(key) + list.len(string.as_bytes(expected.text)),
+    )
     list.push(mut request, 2u8)
     put_bytes(mut request, key)
+    put_bytes(mut request, string.as_bytes(expected.text))
     let mut reply: Bytes = list.new()
     let tag = call(p, request, mut reply)
     if tag != 0 {
@@ -342,10 +345,16 @@ pub fn publish(p: Places, tree: Tree) -> Result[Published, PublishRefused] waits
 
 // Moves the child of `key` to the template `p` is narrowed to, settling its held runs by
 // `fates`.
-pub fn upgrade(p: Places, key: Bytes, fates: Fates) -> Result[Moved, MoveRefused] waits {
+pub fn upgrade(
+    p: Places,
+    key: Bytes,
+    expected: PlaceKey,
+    fates: Fates,
+) -> Result[Moved, MoveRefused] waits {
     let mut request: Bytes = list.with_capacity(64 + list.len(key))
     list.push(mut request, 6u8)
     put_bytes(mut request, key)
+    put_bytes(mut request, string.as_bytes(expected.text))
     let mut body: Bytes = list.new()
     list.push(mut body, fate_byte(fates.all))
     list.put_word_le(mut body, list.len(fates.entries))

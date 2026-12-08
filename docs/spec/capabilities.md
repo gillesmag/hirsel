@@ -266,10 +266,10 @@ pub type Fates: codec + send { all: Option[HeldFate], entries: List[EntryFate] }
 ```hirsel signatures core/places
 pub fn ensure(p: Places, key: Bytes, seed: Bytes) -> Result[Ensured, Refused] waits
 pub fn ensure_from(p: Places, key: Bytes, seed: Bytes, parent_key: Bytes, at: ForkAt) -> Result[Ensured, ForkRefused] waits
-pub fn remove(p: Places, key: Bytes) -> Result[(), Refused] waits
+pub fn remove(p: Places, key: Bytes, expected: PlaceKey) -> Result[(), Refused] waits
 pub fn list(p: Places, after: Option[PlaceKey], limit: u32) -> Result[List[Child], Refused] waits
 pub fn publish(p: Places, tree: Tree) -> Result[Published, PublishRefused] waits
-pub fn upgrade(p: Places, key: Bytes, fates: Fates) -> Result[Moved, MoveRefused] waits
+pub fn upgrade(p: Places, key: Bytes, expected: PlaceKey, fates: Fates) -> Result[Moved, MoveRefused] waits
 
 pub fn seed_bytes(s: Seed) -> Bytes
 pub fn seed_key(s: Seed) -> Bytes

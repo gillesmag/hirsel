@@ -31,6 +31,7 @@ fn place_registry_round_trips_and_stays_reserved(
                     store: env.2,
                     secret: registry_bytes(32u64, 7u8),
                     live: 0u32,
+                    incarnation: 0u64,
                     fence: registry_bytes(16u64, 19u8),
                 ),
             )?
@@ -44,9 +45,8 @@ fn place_registry_round_trips_and_stays_reserved(
                     seed: registry_bytes(32u64, 11u8),
                     digest: registry_bytes(32u64, 13u8),
                     template: Some(b"template"),
-                    fate: Gone(None),
+                    fate: Live(Empty),
                     handed: Some(registry_bytes(16u64, 17u8)),
-                    retired: true,
                 ),
             )
         },
@@ -72,7 +72,7 @@ fn place_registry_round_trips_and_stays_reserved(
         || class.fence != registry_bytes(16u64, 19u8) {
         fail("class record changed")
     }
-    let Gone(None) = view child.fate else {
+    let Live(Empty) = view child.fate else {
         fail("child fate changed")
     }
     if child.class != 3u32
@@ -80,8 +80,7 @@ fn place_registry_round_trips_and_stays_reserved(
         || child.seed != registry_bytes(32u64, 11u8)
         || child.digest != registry_bytes(32u64, 13u8)
         || child.template != Some(b"template")
-        || child.handed != Some(registry_bytes(16u64, 17u8))
-        || !child.retired {
+        || child.handed != Some(registry_bytes(16u64, 17u8)) {
         fail("child record changed")
     }
     registry_declare_refused(reopened, "installed")?
@@ -105,28 +104,28 @@ fn place_key_vectors_and_tag_round_trip() -> Result[(), ()] {
     for i in 0 .. 32u64 {
         list.push(mut secret, int.narrow(i))
     }
-    let r1 = place_key_from(tag, secret, b"r-1")
-    let r2 = place_key_from(tag, secret, b"r-2")
-    let r3 = place_key_from(tag, secret, b"r-3")
-    let empty = place_key_from(tag, secret, b"")
-    let a1 = place_key_from(tag, secret, b"a/1")
-    let b1 = place_key_from(tag, secret, b"b/1")
-    if r1 != "cehgxgnw2qywgowna4nfawyuskx6wphjmrmjpzbpm" {
+    let r1 = place_key_from(tag, secret, 1u64, b"r-1")
+    let r2 = place_key_from(tag, secret, 2u64, b"r-2")
+    let r3 = place_key_from(tag, secret, 3u64, b"r-3")
+    let empty = place_key_from(tag, secret, 1u64, b"")
+    let a1 = place_key_from(tag, secret, 2u64, b"a/1")
+    let b1 = place_key_from(tag, secret, 1u64, b"b/1")
+    if r1 != "cehgxgnw2sphtmqntn4ulinegsctlgwobhb22c3dx" {
         fail("r-1 PlaceKey vector mismatch: \(r1)")
     }
-    if r2 != "cehgxgnw23h2laii2mzkmcnl4w76dobt4xjb7tfbt" {
+    if r2 != "cehgxgnw2oglo5bgmql6khudocbnpg6cffkpnjpsp" {
         fail("r-2 PlaceKey vector mismatch: \(r2)")
     }
-    if r3 != "cehgxgnw2yzuonxaxmh64jmhuvknskj7osdtrzdko" {
+    if r3 != "cehgxgnw2rip6o67zt43jvudj4j33fokco62r6xs4" {
         fail("r-3 PlaceKey vector mismatch: \(r3)")
     }
-    if empty != "cehgxgnw2ov35cendqbcgbn4w7dxsuxbugbrzyjkx" {
+    if empty != "cehgxgnw2hm2f2tr7pkmsfweuf56e7hcgunrqo2cl" {
         fail("empty PlaceKey vector mismatch: \(empty)")
     }
-    if a1 != "cehgxgnw2xlhaacrdofuqrupigwfauuz6fotwq6sj" {
+    if a1 != "cehgxgnw2qkh6fh4gqdbjuvxd6ndrcdormnjd32ma" {
         fail("a/1 PlaceKey vector mismatch: \(a1)")
     }
-    if b1 != "cehgxgnw25jq4mla2iqrly2jht64r7qfa6vj44npg" {
+    if b1 != "cehgxgnw2hf4idjci5thags6etydlgiwgbn44kltm" {
         fail("b/1 PlaceKey vector mismatch: \(b1)")
     }
     if place_key_tag(r1) != Some(tag) {
@@ -180,6 +179,7 @@ fn hub_upgrade_defers_missing_child_to_catalog(n: Net, tasks: Tasks) -> Result[(
     list.push(mut classes, place_class(0u32, place_class_tag("hub", "repos"), 2u32))
     let mut request: Bytes = b"\x06"
     hub_put_bytes(mut request, b"missing")
+    hub_put_bytes(mut request, b"old-place")
     hub_put_bytes(mut request, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00")
     list.put_word_le(mut request, 0u64)
     list.put_word_le(mut request, 0u64)
@@ -308,21 +308,21 @@ fn place_registry_ops_and_restore_wipe(c: Clock, r: Random) -> Result[(), store.
     let RemovedChild(
         gone_p1,
         handed_p1,
-    ) = place_registry_remove(mut db, place_class(0u32, tag, 0u32), b"r-1")? else {
-        fail("remove did not mark child Gone")
+    ) = place_registry_remove(mut db, place_class(0u32, tag, 0u32), b"r-1", p1)? else {
+        fail("remove did not withdraw the child")
     }
     if gone_p1 != p1 || handed_p1 != Some(clone(cat_a)) {
         fail("remove returned wrong PlaceKey or handed instance")
     }
-    let ChildGone = place_registry_host_child(mut db, p1, clone(cat_a))? else {
-        fail("HostChild of removed child did not answer ChildGone")
+    let ChildNone = place_registry_host_child(mut db, p1, clone(cat_a))? else {
+        fail("HostChild of removed child did not answer ChildNone")
     }
-    let unretired = place_registry_unretired_gone(db)?
+    let unretired = place_registry_retirements(db)?
     if list.len(unretired) != 1u64 {
-        fail("expected 1 unretired Gone child")
+        fail("expected one outstanding withdrawal")
     }
     place_registry_mark_retired(mut db, p1)?
-    if list.len(place_registry_unretired_gone(db)?) != 0u64 {
+    if list.len(place_registry_retirements(db)?) != 0u64 {
         fail("mark_retired did not clear unretired list")
     }
     // Simulate restore into a different StoreId (A4d ruling 1): rewrite ClassRecord.store.
@@ -523,4 +523,78 @@ fn place_registry_slots_follow_class_identity(
         fail("a reopen under the same fence changed the replacement's PlaceKey")
     }
     store.close(take db)
+}
+
+@test
+fn same_key_churn_releases_rows_and_isolates_each_birth(
+    c: Clock,
+    r: Random,
+) -> Result[(), store.Error] waits {
+    let (take opened, class, first) = exchange_hub(c, r)
+    let mut db = take opened
+    let mut names: List[String] = [string.from(first)]
+    let (_, children) = place_registry(db)?
+    let aliases = store.place_names(db)?
+    let retirements = store.place_retirements(db)?
+    for i in 0 .. 16u64 {
+        let old = string.from(names[i])
+        let RemovedChild(place, _) = place_registry_remove(mut db, class, b"r-1", old)? else {
+            fail("remove did not find the live birth")
+        }
+        assert(place == old)
+        {
+            let reader = store.reader(db)?
+            let snap = store.snapshot(db)
+            let mut removed_rows = store.scan(reader, snap, children, Unbounded, Unbounded)?
+            let mut removed_names = store.scan(reader, snap, aliases, Unbounded, Unbounded)?
+            assert(
+                option.is_none(store.next(reader, mut removed_rows)?)
+                    && option.is_none(store.next(reader, mut removed_names)?),
+            )
+        }
+        let RegistryCreated(
+            fresh,
+        ) = place_registry_ensure(
+            mut db,
+            class,
+            b"r-1",
+            b"new seed",
+            None,
+            256u64,
+            65536u64,
+        )? else {
+            fail("a removed application key could not be born again")
+        }
+        assert(!list.contains(names, fresh))
+        let ChildNone = place_registry_host_child(mut db, old, exchange_bytes(16u64, 1u8))? else {
+            fail("old route still resolves")
+        }
+        let RemovedChild(retry, _) = place_registry_remove(mut db, class, b"r-1", old)? else {
+            fail("a lost retirement acknowledgement was not retried")
+        }
+        assert(retry == old)
+        place_registry_mark_retired(mut db, old)?
+        let RemoveAbsent = place_registry_remove(mut db, class, b"r-1", old)? else {
+            fail("a retried remove targeted the replacement")
+        }
+        place_registry_mark_retired(mut db, old)?
+        let Error(Conflict(_)) = place_registry_set_template(mut db, old, b"old template") else {
+            fail("old template mutation was accepted")
+        }
+        let Some((current, template)) = place_registry_lookup_key(db, class, b"r-1")? else {
+            fail("stale mutation removed the replacement")
+        }
+        assert(current == fresh && option.is_none(template))
+        let reader = store.reader(db)?
+        let mut rows = store.scan(reader, store.snapshot(db), children, Unbounded, Unbounded)?
+        let Some((only, _)) = store.next(reader, mut rows)? else {
+            fail("replacement row is missing")
+        }
+        assert(only == fresh && option.is_none(store.next(reader, mut rows)?))
+        let mut debts = store.scan(reader, store.snapshot(db), retirements, Unbounded, Unbounded)?
+        assert(option.is_none(store.next(reader, mut debts)?))
+        list.push(mut names, string.from(fresh))
+    }
+    let _ = store.close(take db)?
+    Ok(())
 }

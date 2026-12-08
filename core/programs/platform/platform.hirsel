@@ -1132,7 +1132,7 @@ fn wake_cause(
     if unseated_child {
         if option.is_some(g.store_id) {
             return Error(Denied(
-                "class child \(name) holds a Directory Store on a Fleet host. Remove it with places.remove; its key is then gone, so create its replacement under a new key or a new class incarnation",
+                "class child \(name) holds a Directory Store on a Fleet host. Remove this birth with places.remove, then ensure the same application key to create a fresh seat",
             ))
         }
         return want_place(mut h, name, g)

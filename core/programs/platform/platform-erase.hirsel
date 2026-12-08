@@ -282,6 +282,10 @@ fn seat_erase_done(
             if seated.place != e.1 {
                 return Ok(())
             }
+            if option.is_some(seated.class_seat)
+                && option.is_none(st(store.fetch(tx, t.groups, group))?) {
+                let _ = st(store.delete(mut tx, t.name_generations, group))?
+            }
             let _ = st(store.delete(mut tx, t.assignments, group))?
             if let Some(holder) = st(store.fetch(tx, t.assignment_places, e.1))? {
                 if holder == group {

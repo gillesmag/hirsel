@@ -569,23 +569,16 @@ fn session_vectors() {
         (
             Event::Placed(
                 serving(),
-                HostReply::Child("c1234".into(), 9, ChildAnswer::Gone),
+                HostReply::Child("c1234".into(), 9, ChildAnswer::None),
             ),
             "090000000100000067030000000000000001000000070000000000000019000000050000006331323334090000000000000001000000",
         ),
         (
             Event::Placed(
                 serving(),
-                HostReply::Child("c1234".into(), 9, ChildAnswer::None),
-            ),
-            "090000000100000067030000000000000001000000070000000000000019000000050000006331323334090000000000000002000000",
-        ),
-        (
-            Event::Placed(
-                serving(),
                 HostReply::Child("c1234".into(), 9, ChildAnswer::Unavailable),
             ),
-            "090000000100000067030000000000000001000000070000000000000019000000050000006331323334090000000000000003000000",
+            "090000000100000067030000000000000001000000070000000000000019000000050000006331323334090000000000000002000000",
         ),
         (
             Event::Placed(serving(), HostReply::Awake(AwakeWhy::Session)),

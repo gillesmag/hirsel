@@ -3,21 +3,21 @@
 // The PlaceKey vectors are the A4 spec's 41-char formula (tag without hub_incarnation +
 // HMAC-SHA256) computed independently for Hub "hub", param "repos", and secret 00 01 .. 1f:
 //   tag   = 21cd7336da -> base32lower = "ehgxgnw2"
-//   "r-1" -> cehgxgnw2qywgowna4nfawyuskx6wphjmrmjpzbpm
-//   "r-2" -> cehgxgnw23h2laii2mzkmcnl4w76dobt4xjb7tfbt
-//   "r-3" -> cehgxgnw2yzuonxaxmh64jmhuvknskj7osdtrzdko
-//   ""    -> cehgxgnw2ov35cendqbcgbn4w7dxsuxbugbrzyjkx
-const PLACE_R1: String = "cehgxgnw2qywgowna4nfawyuskx6wphjmrmjpzbpm"
+//   "r-1" -> cehgxgnw2sphtmqntn4ulinegsctlgwobhb22c3dx
+//   "r-2" -> cehgxgnw2oglo5bgmql6khudocbnpg6cffkpnjpsp
+//   "r-3" -> cehgxgnw2rip6o67zt43jvudj4j33fokco62r6xs4
+//   ""    -> cehgxgnw2hm2f2tr7pkmsfweuf56e7hcgunrqo2cl
+const PLACE_R1: String = "cehgxgnw2sphtmqntn4ulinegsctlgwobhb22c3dx"
 
-const PLACE_R2: String = "cehgxgnw23h2laii2mzkmcnl4w76dobt4xjb7tfbt"
+const PLACE_R2: String = "cehgxgnw2oglo5bgmql6khudocbnpg6cffkpnjpsp"
 
-const PLACE_R3: String = "cehgxgnw2yzuonxaxmh64jmhuvknskj7osdtrzdko"
+const PLACE_R3: String = "cehgxgnw2rip6o67zt43jvudj4j33fokco62r6xs4"
 
-const PLACE_EMPTY: String = "cehgxgnw2ov35cendqbcgbn4w7dxsuxbugbrzyjkx"
+const PLACE_EMPTY: String = "cehgxgnw2hm2f2tr7pkmsfweuf56e7hcgunrqo2cl"
 
-const PLACE_A1: String = "cehgxgnw2xlhaacrdofuqrupigwfauuz6fotwq6sj"
+const PLACE_A1: String = "cehgxgnw2qkh6fh4gqdbjuvxd6ndrcdormnjd32ma"
 
-const PLACE_B1: String = "cehgxgnw25jq4mla2iqrly2jht64r7qfa6vj44npg"
+const PLACE_B1: String = "cehgxgnw2hf4idjci5thags6etydlgiwgbn44kltm"
 
 fn repos() -> ClassId {
     ClassId(hub: "hub", param: "repos")
@@ -60,6 +60,7 @@ fn hub_registry_db(c: Clock, rnd: Random, secret: Bytes) -> store.Db waits {
                     store: env.1,
                     secret: clone(env.2),
                     live: 0u32,
+                    incarnation: 0u64,
                     fence: list.new(),
                 ),
             )
@@ -343,11 +344,10 @@ fn class_ensure_one_child_per_key(c: Clock, rnd: Random) -> Result[(), ()] waits
     Ok(())
 }
 
-// `remove` (launch.md "`remove`", 9424 §11.3): from the Hub Store commit that marks a child
-// `Gone`, `ensure` answers `Gone`, `list` omits it, and the Hub's `KeyRetire` removes a cold
+// Removing a birth releases its class slot. KeyRetire removes a cold
 // cached child or drains a live one across host restarts.
 @test
-fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
+fn class_removal_releases_the_key(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = class_rig(c, rnd, 1u32)
     let mut hub_db = hub_registry_db(c, rnd, fixed_test_secret())
     let tag = repos_tag()
@@ -385,6 +385,7 @@ fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
         mut hub_db,
         runner.place_class(0u32, tag, 0u32),
         b"r-1",
+        PLACE_R1,
     )) else {
         fail("remove: Hub Store did not remove r-1")
     }
@@ -393,23 +394,14 @@ fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "remove: cold retire failed",
     )
     result.unwrap(runner.place_registry_mark_retired(mut hub_db, PLACE_R1))
-    expect(
-        match result
-            .unwrap(runner.place_registry_ensure(
-            mut hub_db,
-            runner.place_class(0u32, tag, 1u32),
-            b"r-1",
-            b"seed-a",
-            None,
-            256u64,
-            65536u64,
-        )) {
-            RegistryGone => true,
-            _ => false,
-        },
-        "remove: a removed key was not Gone",
-    )
     expect(!has_group(r, PLACE_R1), "remove: a removed key still has a Catalog row")
+    let reader = result.unwrap(store.reader(r.h.db))
+    expect(
+        option
+            .is_none(result
+            .unwrap(store.get(reader, store.snapshot(r.h.db), r.h.t.name_generations, PLACE_R1))),
+        "an unseated child left a permanent Catalog generation",
+    )
     expect(hub_listed(hub_db, None, 10u64) == "", "list: names a removed child")
     let removed = store.version(store.snapshot(hub_db))
     let RemoveAbsent = result
@@ -417,6 +409,7 @@ fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
         mut hub_db,
         runner.place_class(0u32, tag, 0u32),
         b"r-1",
+        PLACE_R1,
     )) else {
         fail("remove: repeated remove after retired was not absent")
     }
@@ -425,6 +418,7 @@ fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
         mut hub_db,
         runner.place_class(0u32, tag, 0u32),
         b"r-9",
+        PLACE_R1,
     )) else {
         fail("remove: unknown key was not absent")
     }
@@ -455,28 +449,13 @@ fn class_gone_is_final(c: Clock, rnd: Random) -> Result[(), ()] waits {
         mut hub_db,
         runner.place_class(0u32, tag, 0u32),
         b"r-2",
+        PLACE_R2,
     )) else {
         fail("remove: Hub Store did not remove live r-2")
     }
     expect(retire_child_on(mut r, PLACE_R2, handed2) == Done, "remove: live retire failed")
     result.unwrap(runner.place_registry_mark_retired(mut hub_db, PLACE_R2))
     expect(has_group(r, PLACE_R2), "remove: a live child's row did not wait for its drain")
-    expect(
-        match result
-            .unwrap(runner.place_registry_ensure(
-            mut hub_db,
-            runner.place_class(0u32, tag, 1u32),
-            b"r-2",
-            b"seed-a",
-            None,
-            256u64,
-            65536u64,
-        )) {
-            RegistryGone => true,
-            _ => false,
-        },
-        "remove: a retiring key was not Gone",
-    )
     expect(hub_listed(hub_db, None, 10u64) == "", "list: names a retiring child")
     let RegistryCreated(
         p3,
@@ -558,7 +537,7 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
         "L5: arrival did not fill, bind, and wake the child",
     )
     let RegistryCreated(
-        _,
+        third,
     ) = result
         .unwrap(runner.place_registry_ensure(
         mut hub_db,
@@ -571,7 +550,7 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
     )) else {
         fail("L5: no r-3")
     }
-    let _ = fill_fixed_child(mut r, PLACE_R3, "r-3", "seed-a")
+    let _ = fill_fixed_child(mut r, third, "r-3", "seed-a")
     // The Hub's release changes the class template: the host writes the new line and image.
     let cut = {
         let t = view r.h.t
@@ -600,12 +579,12 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
     let _ = must(synced(mut r.h), "template sync")
     let after_cut = list.len(r.asked)
     expect(
-        found_waking(sought_as(mut r, PLACE_R3))
-            && gens(r, PLACE_R3) == one(1u64)
-            && !asked_route(r, after_cut, PLACE_R3, true),
+        found_waking(sought_as(mut r, third))
+            && gens(r, third) == one(1u64)
+            && !asked_route(r, after_cut, third, true),
         "L5: a template cutover ended a cold child's route",
     )
-    let waking = last(r, PLACE_R3)
+    let waking = last(r, third)
     finish(mut r, waking, Code(0i32), None)
     let RemovedChild(
         _,
@@ -615,15 +594,38 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
         mut hub_db,
         runner.place_class(0u32, tag, 0u32),
         b"r-3",
+        third,
     )) else {
         fail("L5: Hub Store remove of r-3 failed")
     }
     let at_remove = list.len(r.asked)
-    expect(retire_child_on(mut r, PLACE_R3, h3) == Done, "L5: cold child retire failed")
+    expect(retire_child_on(mut r, third, h3) == Done, "L5: cold child retire failed")
     expect(
-        asked_route(r, at_remove, PLACE_R3, true)
-            && found_unregistered(seek_via_hub(mut r, mut hub_db, hub, PLACE_R3)),
+        asked_route(r, at_remove, third, true)
+            && found_unregistered(seek_via_hub(mut r, mut hub_db, hub, third)),
         "L5: a removed cold child's route did not end as one never registered",
+    )
+    let RegistryCreated(
+        reborn,
+    ) = result
+        .unwrap(runner.place_registry_ensure(
+        mut hub_db,
+        runner.place_class(0u32, tag, 3u32),
+        b"r-3",
+        b"new",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("the removed key could not create a replacement")
+    }
+    expect(
+        reborn != third && found_waking(seek_via_hub(mut r, mut hub_db, hub, reborn)),
+        "the replacement did not wake on its own route",
+    )
+    expect(
+        found_unregistered(seek_via_hub(mut r, mut hub_db, hub, third)),
+        "the old route became routable after rebirth",
     )
     let RemovedChild(
         _,
@@ -633,6 +635,7 @@ fn class_route_follows_the_child_commits(c: Clock, rnd: Random) -> Result[(), ()
         mut hub_db,
         runner.place_class(0u32, tag, 0u32),
         b"r-1",
+        PLACE_R1,
     )) else {
         fail("L5: Hub Store remove of r-1 failed")
     }
@@ -672,13 +675,6 @@ fn ensure_request(key: String, seed: String, scope: List[String]) -> Bytes {
     list.push(mut b, 1u8)
     frame_field(mut b, key)
     frame_field(mut b, seed)
-    place_request(take b, scope)
-}
-
-fn remove_request(key: String, scope: List[String]) -> Bytes {
-    let mut b: Bytes = list.new()
-    list.push(mut b, 2u8)
-    frame_field(mut b, key)
     place_request(take b, scope)
 }
 
@@ -1091,29 +1087,29 @@ fn harness_open_class_publish_and_upgrade(
     }
     expect(pub2.template != pub1.template, "distinct trees produced the same template hash")
     let on2 = places.on(open_apps, clone(pub2.template))
-    match places.upgrade(open_apps, b"k1", runner.fate.none()) {
+    match places.upgrade(open_apps, b"k1", reach1.place, runner.fate.none()) {
         Error(Denied) => (),
         _ => fail("upgrade without places.on was not Denied"),
     }
     let fixed_on = places.on(closed_apps, clone(pub2.template))
-    match places.upgrade(fixed_on, b"fixed-1", runner.fate.none()) {
+    match places.upgrade(fixed_on, b"fixed-1", fixed_reach.place, runner.fate.none()) {
         Error(Denied) => (),
         _ => fail("upgrade on fixed class was not Denied"),
     }
-    match places.upgrade(fixed_on, b"missing", runner.fate.none()) {
+    match places.upgrade(fixed_on, b"missing", fixed_reach.place, runner.fate.none()) {
         Error(Denied) => (),
         Error(Gone) => fail("fixed class upgrade checked for a child before denying the grant"),
         _ => fail("upgrade of missing key on fixed class was not Denied"),
     }
-    match places.upgrade(on2, b"missing", runner.fate.none()) {
+    match places.upgrade(on2, b"missing", reach1.place, runner.fate.none()) {
         Error(Gone) => (),
         _ => fail("upgrade of missing key was not Gone"),
     }
-    match places.upgrade(on2, b"k1", runner.fate.none()) {
+    match places.upgrade(on2, b"k1", reach1.place, runner.fate.none()) {
         Ok(Moved) => (),
         _ => fail("upgrade from template 1 to 2 did not return Moved"),
     }
-    match places.upgrade(on2, b"k1", runner.fate.none()) {
+    match places.upgrade(on2, b"k1", reach1.place, runner.fate.none()) {
         Ok(Current) => (),
         _ => fail("repeat upgrade to template 2 did not return Current"),
     }
@@ -1126,6 +1122,29 @@ fn harness_open_class_publish_and_upgrade(
     expect(
         list.len(after_t1) == 0u64 && list.len(after_t2) == 1u64 && after_t2[0u64].key == b"k1",
         "list did not reflect upgraded template",
+    )
+    let Error(Denied) = places.remove(on2, b"k1", fixed_reach.place) else {
+        fail("remove accepted the valid PlaceKey of another class")
+    }
+    let Ok(Exists(still_live)) = places.ensure(on1, b"k1", b"s1") else {
+        fail("wrong-class removal changed the authorized child")
+    }
+    assert(still_live.place == reach1.place)
+    result.unwrap(places.remove(on2, b"k1", reach1.place))
+    let Ok(Created(reborn)) = places.ensure(on1, b"k1", b"s2") else {
+        fail("rebirth refused")
+    }
+    expect(reborn.place != reach1.place && reborn.base != reach1.base, "reused Reach")
+    result.unwrap(places.remove(on1, b"k1", reach1.place))
+    let Error(Gone) = places.upgrade(on2, b"k1", reach1.place, runner.fate.none()) else {
+        fail("a stale upgrade touched the replacement")
+    }
+    let Ok(remaining) = places.list(on1, None, 10u32) else {
+        fail("listing refused")
+    }
+    expect(
+        list.len(remaining) == 1u64 && remaining[0u64].reach.place == reborn.place,
+        "a stale mutation removed or upgraded the replacement",
     )
     Ok(())
 }
@@ -1234,6 +1253,7 @@ fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits
         mut hub_db,
         runner.place_class(0u32, tag, 0u32),
         b"key",
+        old,
     )) else {
         fail("Hub Store remove failed")
     }
@@ -1262,10 +1282,10 @@ fn class_delete_retires_its_store(c: Clock, rnd: Random) -> Result[(), ()] waits
                 256u64,
                 65536u64,
             )) {
-                RegistryGone => true,
+                RegistryCreated(fresh) => fresh != old,
                 _ => false,
             },
-        "the erased child lost its permanent tombstone",
+        "deletion failed to release the key for a new birth",
     )
     let closing = must(class_end(mut again.h, repos()), "end the old class")
     pump(mut again, take closing)
@@ -1682,9 +1702,9 @@ fn child_registration(mut r: Rig, child: String) -> operator.RegistrationRow wai
 
 // The class owns the child's disposition. A conflicting direct retirement must
 // preserve the child and its charge. The Hub's removal (`KeyRetire`) can then retire the
-// assigned child and owe only its local directory, with a permanent tombstone in the Hub Store.
+// assigned child and owe only its local directory, without retaining its Hub registry row.
 @test
-fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), ()] waits {
+fn fleet_class_delete_isolates_the_retired_seat(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = bucket_rig(c, rnd)
     stream_host(mut r)
     add(mut r, "hub", "ci")
@@ -1782,6 +1802,7 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
         mut hub_db,
         runner.place_class(0u32, tag, 0u32),
         b"key",
+        child,
     )) else {
         fail("Hub Store remove failed")
     }
@@ -1790,23 +1811,7 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
         "the class could not remove its Fleet child",
     )
     result.unwrap(runner.place_registry_mark_retired(mut hub_db, child))
-    expect(
-        owed(r) == ""
-            && match result
-                .unwrap(runner.place_registry_ensure(
-                mut hub_db,
-                runner.place_class(0u32, tag, 1u32),
-                b"key",
-                b"seed",
-                None,
-                256u64,
-                65536u64,
-            )) {
-                RegistryGone => true,
-                _ => false,
-            },
-        "the name remained usable during drain, or deletion started too soon",
-    )
+    expect(owed(r) == "", "deletion started before the serving child drained")
     finish(mut r, serving, Code(0i32), None)
     expect(deleting(r) == child, "class retirement did not owe just the child's local directory")
     let mut again = restart_with(take r, bucket_settings())
@@ -1828,21 +1833,7 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
         AssignAsk(clone(child), place, 7u64, 2u64, 2u64, clone(replay.scope), replay_sig),
     )
     expect(
-        errored(again, 33u64, UnknownGroupClass)
-            && owed(again) == ""
-            && match result
-                .unwrap(runner.place_registry_ensure(
-                mut hub_db,
-                runner.place_class(0u32, tag, 1u32),
-                b"key",
-                b"seed",
-                None,
-                256u64,
-                65536u64,
-            )) {
-                RegistryGone => true,
-                _ => false,
-            },
+        errored(again, 33u64, UnknownGroupClass) && owed(again) == "" && !has_group(again, child),
         "the deletion or a later assignment revived the retired child",
     )
     let RemoveAbsent = result
@@ -1850,6 +1841,7 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
         mut hub_db,
         runner.place_class(0u32, tag, 0u32),
         b"key",
+        child,
     )) else {
         fail("a repeated class removal was not idempotent")
     }
@@ -1859,7 +1851,7 @@ fn fleet_class_delete_keeps_its_tombstone(c: Clock, rnd: Random) -> Result[(), (
         .unwrap(runner.place_registry_ensure(
         mut hub_db,
         runner.place_class(0u32, tag, 1u32),
-        b"new-key",
+        b"key",
         b"seed",
         None,
         256u64,

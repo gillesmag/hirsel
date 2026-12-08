@@ -25,10 +25,6 @@ fn narrowing_denies_before_the_service() {
     let source = r#"
 pub fn main(hub: places.Places) -> Result[(), Exit] waits {
     let n = places.within(places.ensure_only(hub), b"a/")
-    match places.remove(n, b"a/x") {
-        Error(Denied) => {},
-        _ => return Error(Exit(status: 11)),
-    }
     match places.ensure(n, b"b/x", b"seed") {
         Error(Denied) => {},
         _ => return Error(Exit(status: 12)),
@@ -37,9 +33,13 @@ pub fn main(hub: places.Places) -> Result[(), Exit] waits {
         Error(Denied) => {},
         _ => return Error(Exit(status: 13)),
     }
-    match places.ensure(n, b"a/x", b"seed") {
-        Ok(Created(reach)) if reach.base == "/place/p1/hirsel" => {},
-        _ => return Error(Exit(status: 14)),
+    let Ok(Created(first)) = places.ensure(n, b"a/x", b"seed") else {
+        return Error(Exit(status: 14))
+    }
+    if first.base != "/place/p1/hirsel" { return Error(Exit(status: 14)) }
+    match places.remove(n, b"a/x", first.place) {
+        Error(Denied) => {},
+        _ => return Error(Exit(status: 11)),
     }
     match places.list(n, None, 10) {
         Ok(children) if list.len(children) == 1 => {},
@@ -57,12 +57,12 @@ pub fn main(hub: places.Places) -> Result[(), Exit] waits {
         _ => return Error(Exit(status: 16)),
     }
     let fates = places.Fates(all: None, entries: list.new())
-    match places.upgrade(n, b"a/x", fates) {
+    match places.upgrade(n, b"a/x", first.place, fates) {
         Error(Denied) => {},
         _ => return Error(Exit(status: 17)),
     }
     let on_a = places.on(n, a.template)
-    match places.upgrade(on_a, b"b/x", fates) {
+    match places.upgrade(on_a, b"b/x", first.place, fates) {
         Error(Denied) => {},
         _ => return Error(Exit(status: 18)),
     }
@@ -75,15 +75,15 @@ pub fn main(hub: places.Places) -> Result[(), Exit] waits {
         Error(Denied) => {},
         _ => return Error(Exit(status: 19)),
     }
-    match places.upgrade(both, b"a/x", fates) {
+    match places.upgrade(both, b"a/x", first.place, fates) {
         Error(Denied) => {},
         _ => return Error(Exit(status: 19)),
     }
-    match places.upgrade(on_a, b"a/x", fates) {
+    match places.upgrade(on_a, b"a/x", first.place, fates) {
         Error(Unsettled(report)) if report == b"r" => {},
         _ => return Error(Exit(status: 20)),
     }
-    match places.remove(places.on(places.on(hub, a.template), b.template), b"k") {
+    match places.remove(places.on(places.on(hub, a.template), b.template), b"k", first.place) {
         Ok(()) => {},
         _ => return Error(Exit(status: 21)),
     }
@@ -291,12 +291,14 @@ pub fn main(hub: places.Places) -> Result[(), Exit] waits {
     publish.extend_from_slice(&suffix(None, None));
     let mut upgrade = vec![6];
     field(&mut upgrade, b"a/x");
+    field(&mut upgrade, b"p1");
     let mut fates = vec![0];
     fates.extend_from_slice(&0u64.to_le_bytes());
     field(&mut upgrade, &fates);
     upgrade.extend_from_slice(&suffix(Some(b"a/"), Some(&[1; 32])));
     let mut remove = vec![2];
     field(&mut remove, b"k");
+    field(&mut remove, b"p1");
     remove.extend_from_slice(&suffix(None, Some(&[1; 32])));
     let fork = |seed: &[u8], selector: &[u8]| {
         let mut frame = vec![8];

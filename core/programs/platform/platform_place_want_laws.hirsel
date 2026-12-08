@@ -67,6 +67,17 @@ fn place_need_of(mut r: Rig, after: u64) -> Option[operator.PlaceWant] waits {
 // The Fleet's signed Order for `place` at generation 1 for node 7 at incarnation 1, sent on
 // a fresh link connection, which it gives.
 fn order_place(mut r: Rig, rnd: Random, child: String, place: u64) -> u64 waits {
+    let scope = scope_for(r.h, child)
+    order_place_scoped(mut r, rnd, child, place, scope)
+}
+
+fn order_place_scoped(
+    mut r: Rig,
+    rnd: Random,
+    child: String,
+    place: u64,
+    scope: Bytes,
+) -> u64 waits {
     let conn = 1000u64 + list.len(r.got)
     let order = Assignment(
         group: clone(child),
@@ -74,7 +85,7 @@ fn order_place(mut r: Rig, rnd: Random, child: String, place: u64) -> u64 waits 
         node: 7u64,
         incarnation: 1u64,
         generation: 1u64,
-        scope: scope_for(r.h, child),
+        scope: clone(scope),
     )
     let signature = fleet_signed_by_key(rnd, assignment_message(order))
     link_send(
@@ -107,21 +118,21 @@ fn seat_child(mut r: Rig, rnd: Random, child: String) -> u64 waits {
 }
 
 // SPEC 9424 §2.2's request and Place number for 41-char PLACE_R1
-// ("cehgxgnw2qywgowna4nfawyuskx6wphjmrmjpzbpm") at group incarnation 2 on node 7 of the Fleet
+// ("cehgxgnw2sphtmqntn4ulinegsctlgwobhb22c3dx") at group incarnation 2 on node 7 of the Fleet
 // `fleet_key()`, computed apart from this code (Python `hashlib`, `struct`):
-//   attempt 0 -> request 0a6ecd9dfa8598482dc695da41a68d88, number 0x9974af2f120fb81f
-//   attempt 1 -> request 42491da2f8df5e2a67d63ef6cc4bd2e0, number 0x0076d04695509012
+//   attempt 0 -> request 41a8b46d4f6e08c1147d7483c40bde77, number 0x7dd49b86b294f919
+//   attempt 1 -> request 1968d8d4cfdc4126a71fd911cc89b662, number 0xe83e0db3853212ed
 fn r1_request_0() -> Bytes {
-    b"\x0a\x6e\xcd\x9d\xfa\x85\x98\x48\x2d\xc6\x95\xda\x41\xa6\x8d\x88"
+    b"\x41\xa8\xb4\x6d\x4f\x6e\x08\xc1\x14\x7d\x74\x83\xc4\x0b\xde\x77"
 }
 
-const R1_PLACE_0: u64 = 0x9974af2f120fb81fu64
+const R1_PLACE_0: u64 = 0x7dd49b86b294f919u64
 
 fn r1_request_1() -> Bytes {
-    b"\x42\x49\x1d\xa2\xf8\xdf\x5e\x2a\x67\xd6\x3e\xf6\xcc\x4b\xd2\xe0"
+    b"\x19\x68\xd8\xd4\xcf\xdc\x41\x26\xa7\x1f\xd9\x11\xcc\x89\xb6\x62"
 }
 
-const R1_PLACE_1: u64 = 0x0076d04695509012u64
+const R1_PLACE_1: u64 = 0xe83e0db3853212edu64
 
 // Fills PLACE_R1's cache row (and writes its PlaceWant on a bucket host) at group incarnation 2.
 fn fleet_r1(mut r: Rig) waits {
@@ -265,7 +276,8 @@ fn class_child_first_wake_asks_fleet_for_its_place(c: Clock, rnd: Random) -> Res
 @test
 fn class_child_order_must_match_its_request(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = fleet_class_rig(c, rnd)
-    let early = order_place(mut r, rnd, PLACE_R1, R1_PLACE_0)
+    let scope = repos_child_scope(r.h)
+    let early = order_place_scoped(mut r, rnd, PLACE_R1, R1_PLACE_0, scope)
     expect(
         errored(r, early, UnknownGroupClass)
             && !has_group(r, PLACE_R1)
@@ -349,7 +361,8 @@ fn class_child_removed_while_asking_refuses_its_late_order(
         "the child's want was not due",
     )
     expect(retire_child_on(mut r, PLACE_R1, None) == Done, "KeyRetire failed")
-    let late = order_place(mut r, rnd, PLACE_R1, R1_PLACE_0)
+    let scope = repos_child_scope(r.h)
+    let late = order_place_scoped(mut r, rnd, PLACE_R1, R1_PLACE_0, scope)
     expect(
         errored(r, late, UnknownGroupClass)
             && option.is_none(place_need_of(mut r, 0u64))
@@ -423,8 +436,7 @@ fn class_child_with_a_directory_store_is_refused_on_a_bucket_host(
     c: Clock,
     rnd: Random,
 ) -> Result[(), ()] waits {
-    let mut r = bucket_rig(c, rnd)
-    stream_host(mut r)
+    let mut r = rig(c, rnd, 4u64)
     add(mut r, "hub", "ci")
     class_on(mut r, 4u32)
     fleet_r1(mut r)
@@ -435,14 +447,43 @@ fn class_child_with_a_directory_store_is_refused_on_a_bucket_host(
         fail("the child has no group")
     }
     expect(option.is_some(g.store_id), "the started child holds no Directory Store")
-    must(enroll(mut r.h, 7u64, join_seed()), "enroll Bucket host")
+    stream_host(mut r)
+    let Error(Denied(refusal)) = enroll(mut r.h, 7u64, join_seed()) else {
+        fail("Fleet enrolled a Catalog with an opened Directory Store")
+    }
+    expect(
+        refusal == "Fleet enrollment requires a Catalog with no opened user Stores",
+        "wrong enrollment refusal",
+    )
+    // Restore the Directory row into an enrolled Catalog whose child has never opened.
+    r = bucket_rig(c, rnd)
+    stream_host(mut r)
+    add(mut r, "hub", "ci")
+    class_on(mut r, 4u32)
+    fleet_r1(mut r)
+    must(enroll(mut r.h, 7u64, join_seed()), "enroll with unopened children")
+    let planted = store.run(
+        mut r.h.db,
+        None,
+        (store.copy_env(r.h.t.groups), store.copy_env(g)),
+        fn(
+            mut tx: store.Tx,
+            e: (store.Table[String, GroupRow], GroupRow),
+        ) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, PLACE_R1, e.1)
+        },
+    )
+    let Committed(store.Done(ticket: ticket, ..)) = result.unwrap(take planted) else {
+        fail("could not restore the Directory child row")
+    }
+    result.unwrap(store.durable(mut r.h.db, ticket))
     let starts = list.len(r.sent)
     let Error(Denied(why)) = wake(mut r.h, PLACE_R1, r.now) else {
         fail("the wake of a Directory child on a bucket host was not Denied")
     }
     expect(
         why
-            == "class child \(PLACE_R1) holds a Directory Store on a Fleet host. Remove it with places.remove; its key is then gone, so create its replacement under a new key or a new class incarnation"
+            == "class child \(PLACE_R1) holds a Directory Store on a Fleet host. Remove this birth with places.remove, then ensure the same application key to create a fresh seat"
             && list.len(r.sent) == starts
             && option.is_none(place_need_of(mut r, 0u64)),
         "the Directory child started or asked for a Place",

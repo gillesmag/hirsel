@@ -187,6 +187,7 @@ fn retired_child_ignores_its_held_lookup_reply(c: Clock, rnd: Random) -> Result[
         mut hub_db,
         runner.place_class(0u32, repos_tag(), 0u32),
         b"r-1",
+        PLACE_R1,
     )) else {
         fail("#4: the Hub did not remove r-1")
     }

@@ -6,12 +6,12 @@
 //    - a child handed to Catalog 1 (`B`) answers `Other`, is refused with the exact A4 message,
 //      answers `Unwakeable`, and never asks Fleet;
 //    - removing `B` on Catalog 2 (which holds no row/seat for it) answers `Lost`, keeping
-//      `retired: false` in the Hub Store for later reconciliation;
+//      the outstanding withdrawal in the Hub Store for later reconciliation;
 //    - a child handed to Catalog 2 (`D`) whose `PlaceChild` reply was dropped before Catalog 2
 //      committed gets `Same` on retry and succeeds.
 // 2. A4d ruling 1 (restore empties registry): backing up a Hub Store with one live, one
-//    removed (`Gone`), and one never-woken child and restoring it into a new `StoreId`
-//    empties both reserved tables on the first writable serving open (`reconcile_place_registry`):
+//    removed, and one never-woken child and restoring it into a new `StoreId`
+//    empties the registry tables on the first writable serving open (`reconcile_place_registry`):
 //    `list` is empty, `ensure` of every old key answers `Created` with a different 41-char
 //    PlaceKey, and an arrival for a parent PlaceKey answers `Unregistered` with no Fleet ask
 //    and no retire ask.
@@ -474,7 +474,6 @@ fn law14_restored_lookup(
             match child_answer {
                 ChildNone => (),
                 ChildUnavailable => fail("Law 14: restored Hub could not look up \(place)"),
-                ChildGone => fail("Law 14: restored Hub kept a Gone record for \(place)"),
                 ChildLive(_) => fail("Law 14: restored Hub kept a live record for \(place)"),
             }
             expect(key == place && answer_to == ask, "Law 14: restored lookup correlation")
@@ -598,6 +597,7 @@ fn class_registry_survives_the_loss_of_node_state(
                     store: env.1,
                     secret: clone(env.2),
                     live: 0u32,
+                    incarnation: 0u64,
                     fence: list.new(),
                 ),
             )
@@ -667,11 +667,14 @@ fn class_registry_survives_the_loss_of_node_state(
         fail("Law 14: ensure a/1 failed")
     }
     expect(
-        place_a == PLACE_R1 && place_b == PLACE_R2 && place_c == PLACE_R3 && place_d == PLACE_A1,
+        place_a == PLACE_R1
+            && place_b == PLACE_R2
+            && place_c == PLACE_R3
+            && place_d == runner.place_key_from(tag, fixed_test_secret(), 4u64, b"a/1"),
         "Law 14: 41-char vectors mismatch",
     )
 
-    // Catalog 1 (bucket host): seats Hub, wakes and seats B, removes C (leaving C Gone & retired).
+    // Catalog 1 (bucket host): seats Hub, wakes and seats B, withdraws C and acknowledges its retirement.
     let mut cat1 = fleet_class_rig(c, rnd)
     let hub1_conn = order_place(mut cat1, rnd, "hub", 99u64)
     expect(option.is_none(error_on(cat1, hub1_conn)), "Law 14: seat hub on Catalog 1")
@@ -693,6 +696,7 @@ fn class_registry_survives_the_loss_of_node_state(
         mut hub_db,
         runner.place_class(0u32, tag, 0u32),
         b"r-3",
+        place_c,
     )) else {
         fail("Law 14: Hub Store did not remove C")
     }
@@ -774,18 +778,12 @@ fn class_registry_survives_the_loss_of_node_state(
         }
         expect(same == wanted, "Law 14: the reopened Hub changed a PlaceKey")
     }
-    let RegistryGone = result
-        .unwrap(runner.place_registry_ensure(
-        mut reopened_hub,
-        class_limit,
-        b"r-3",
-        b"seed-c",
-        None,
-        256u64,
-        65536u64,
-    )) else {
-        fail("Law 14: the reopened Hub did not retain the removed key")
-    }
+    expect(
+        option
+            .is_none(result
+            .unwrap(runner.place_registry_lookup_key(reopened_hub, class_limit, b"r-3"))),
+        "Law 14: the reopened Hub revived the removed key",
+    )
 
     // 1a. Child A (never handed to Catalog 1): arrival on Catalog 2 gets First, fills & asks Fleet.
     expect(
@@ -861,8 +859,9 @@ fn class_registry_survives_the_loss_of_node_state(
         mut reopened_hub,
         runner.place_class(0u32, tag, 0u32),
         b"r-2",
+        place_b,
     )) else {
-        fail("Law 14: Hub Store did not mark B Gone")
+        fail("Law 14: Hub Store did not withdraw B")
     }
     expect(
         gone_b == place_b && handed_b == Some(clone(cat1_instance)),
@@ -872,7 +871,7 @@ fn class_registry_survives_the_loss_of_node_state(
         retire_child_on(mut cat2, place_b, clone(handed_b)) == Lost,
         "Law 14: Catalog 2 did not answer Lost when retiring child B from Catalog 1",
     )
-    let unretired_b = result.unwrap(runner.place_registry_unretired_gone(reopened_hub))
+    let unretired_b = result.unwrap(runner.place_registry_retirements(reopened_hub))
     expect(
         list.len(unretired_b) == 1u64 && unretired_b[0u64].1 == place_b,
         "Law 14: Hub Store did not keep B unretired after Lost",

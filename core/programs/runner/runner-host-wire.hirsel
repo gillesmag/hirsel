@@ -964,9 +964,9 @@ pub type ChildFill: codec + send {
 
 // A Hub's answer to `HostChild`: the live child, a removed one, no child under the key, or
 // no answer at all (the Hub's Store refused or failed the lookup, or its head never
-// replied). Only `ChildNone` and `ChildGone` say the key is unregistered; `ChildUnavailable`
+// replied). Only `ChildNone` says the key is unregistered; `ChildUnavailable`
 // is a failed exchange the host retries at the next arrival.
-pub type ChildAnswer: codec + send = ChildLive(ChildFill) | ChildGone | ChildNone | ChildUnavailable
+pub type ChildAnswer: codec + send = ChildLive(ChildFill) | ChildNone | ChildUnavailable
 
 pub type AwakeWhy: codec + key + send =
     Session

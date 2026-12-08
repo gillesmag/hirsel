@@ -1275,7 +1275,7 @@ fn finish_open_publish_with(
 // Creates an open-class child's cache row on `r` as if `HostChild`/`PlaceChild(First)` ran,
 // returning its 41-char PlaceKey. Fails with `Error(Refused)` if the template is not held.
 fn fill_open_child(mut r: Rig, key: String, recipe: u8) -> Result[String, Refused] waits {
-    let place = runner.place_key_from(repos_tag(), fixed_test_secret(), string.as_bytes(key))
+    let place = runner.place_key_from(repos_tag(), fixed_test_secret(), 1u64, string.as_bytes(key))
     let fill = runner.ChildFill(
         key: clone(string.as_bytes(key)),
         seed: b"seed",
@@ -2130,7 +2130,7 @@ fn open_narrowing_law(c: Clock, rnd: Random) waits {
 }
 
 fn rollout_child(mut r: Rig, _hub: launcher.Child, _n: u64, key: String) -> String waits {
-    let place = runner.place_key_from(repos_tag(), fixed_test_secret(), string.as_bytes(key))
+    let place = runner.place_key_from(repos_tag(), fixed_test_secret(), 1u64, string.as_bytes(key))
     let _ = fill_fixed_child(mut r, place, key, "seed")
     place
 }

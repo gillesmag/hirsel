@@ -1649,11 +1649,10 @@ with the child. A late order for it is refused `Retiring` or `Unknown`, which is
 Removing a seated child appends `Register(group)`, so its withdrawal and retirement
 signature reach the controller at once.
 
-**A child that holds a Directory Store.** A class child on a bucket host that has a Store
-from before its host enrolled, and has no assignment row and no restored seat, is refused
+**A child that holds a Directory Store.** Fleet refuses enrollment of a Catalog with an opened user Store. If an enrolled
+Catalog holds a class child with a Directory Store and neither an assignment nor a restored seat, the host refuses it
 at its wake with `Denied("class child NAME holds a Directory Store on a Fleet host. Remove
-it with places.remove; its key is then gone, so create its replacement under a new key or a
-new class incarnation")`. Nothing reads such a Store into a seat.
+this birth with places.remove, then ensure the same application key to create a fresh seat")`. Nothing reads such a Store into a seat.
 
 **Cold Places, triple-quiescence eviction and the shared scheduler.** A cold Place in the
 Catalog is its durable rows and nothing else: no volatile map entry, no timer and no queue
@@ -1934,9 +1933,8 @@ even when the evicted owner is unavailable. For a serving owner, settlement
 requires its authenticated retirement commit for that child. Both entry points
 use one removal generation for P. The class's name generation survives, the Hub
 and siblings can keep serving, and a direct group retirement remains denied.
-Within the same class `ensure` of the removed key returns `Gone`. If a new class
-incarnation creates a child under the same application key, it must receive a
-fresh P and prefix. `Keep` follows the class's
+Within the same class, `ensure` of the removed application key creates a new
+PlaceKey. Fleet assigns it a fresh P and prefix. The former P stays terminal. `Keep` follows the class's
 approved disposition as in [Place classes](launch.md#place-classes).
 
 ### The link endpoint is a helper the host starts

@@ -15,6 +15,7 @@ pub type ClassRecord: codec + send {
     store: store.StoreId,
     secret: Bytes,
     live: u32,
+    incarnation: u64,
     fence: Bytes
 }
 
@@ -49,7 +50,6 @@ pub type ChildFound: codec + send = Empty | Fork(ForkIntent, ForkReceipt)
 
 pub type ChildFate: codec + send =
     Live(ChildFound)
-    | Gone(Option[ForkIntent])
     | Pending(ForkIntent)
     | Failed(ForkIntent, places.ForkRefused)
 
@@ -62,8 +62,7 @@ pub type ChildRecord: codec + send {
     digest: Bytes,
     template: Option[Bytes],
     fate: ChildFate,
-    handed: Option[Bytes],
-    retired: bool
+    handed: Option[Bytes]
 }
 
 pub type PlaceRegistry = (store.Table[u32, ClassRecord], store.Table[String, ChildRecord])
@@ -120,13 +119,11 @@ const PLACE_REPLY_FULL: u8 = 1u8
 
 const PLACE_REPLY_CONFLICT: u8 = 2u8
 
-const PLACE_REPLY_GONE: u8 = 3u8
-
 const PLACE_REPLY_DENIED: u8 = 4u8
 
 const PLACE_REPLY_UNAVAILABLE: u8 = 5u8
 
-// Creates both tables in an activation that does not hold them yet.
+// Creates the registry tables in an activation that does not hold them yet.
 pub fn stage_place_registry(mut stage: store.StagedMigration) -> Result[(), store.Error] {
     store.stage_place_registry(
         mut stage,
@@ -209,15 +206,12 @@ pub fn place_class_tag(hub: String, param: String) -> Bytes {
     take out
 }
 
-// 9424 §11.3 D12:
-// PlaceKey = "c" ‖ base32lower(tag[0..5]) ‖ base32lower(HMAC-SHA256(S, "hirsel.place.v1" ‖ len32(key) ‖ key)[0..20]).
-pub fn place_key_from(tag: Bytes, secret: Bytes, key: Bytes) -> String {
-    let domain = string.as_bytes("hirsel.place.v1")
+// The first eight bytes of the MAC input are the little-endian birth counter.
+pub fn place_key_from(tag: Bytes, secret: Bytes, incarnation: u64, key: Bytes) -> String {
     let n = list.len(key)
     let mut m = std.hmac.start(secret)
-    std.hmac.add(mut m, domain, 0u64, list.len(domain))
-    for i in 0 .. 4u64 {
-        std.hmac.add_byte(mut m, int.narrow((n >> (8u64 * i)) & 255u64))
+    for i in 0 .. 8u64 {
+        std.hmac.add_byte(mut m, int.narrow((incarnation >> (8u64 * i)) & 255u64))
     }
     std.hmac.add(mut m, key, 0u64, n)
     let mac = std.hmac.finish(m)
@@ -294,14 +288,22 @@ fn wipe_place_registry_batches(
     only: Option[u32],
     batches: u64,
 ) -> Result[(store.Ticket, bool), store.Error] waits {
+    let names = store.place_names(db)?
+    let owed = store.place_retirements(db)?
     let mut left = batches
     loop {
         let outcome = store.run(
             mut db,
             None,
-            (store.copy_env(class_table), store.copy_env(child_table), only),
+            (
+                store.copy_env(class_table),
+                store.copy_env(child_table),
+                only,
+                store.copy_env(names),
+                store.copy_env(owed),
+            ),
             fn(mut tx, env) -> Result[bool, store.Error] {
-                let mut batch: List[String] = list.new()
+                let mut batch: List[(String, (u32, Bytes))] = list.new()
                 {
                     let mut rows = store.range(tx, env.1, Unbounded, Unbounded)?
                     while list.len(batch) < PLACE_REGISTRY_WIPE_BATCH {
@@ -313,14 +315,33 @@ fn wipe_place_registry_batches(
                             None => true,
                         }
                         if ours {
-                            list.push(mut batch, take k)
+                            list.push(mut batch, (take k, (child.class, clone(child.key))))
                         }
                     }
                 }
-                for k in batch {
-                    let _ = store.delete(mut tx, env.1, k)?
+                for (place, name) in batch {
+                    let _ = store.delete(mut tx, env.1, place)?
+                    let _ = store.delete(mut tx, env.3, name)?
                 }
                 if list.len(batch) == PLACE_REGISTRY_WIPE_BATCH {
+                    return Ok(true)
+                }
+                let mut retirements: List[String] = list.new()
+                {
+                    let mut rows = store.range(tx, env.4, Unbounded, Unbounded)?
+                    while list.len(retirements) < PLACE_REGISTRY_WIPE_BATCH {
+                        let Some((place, debt)) = store.next_in(tx, mut rows)? else {
+                            break
+                        }
+                        if option.is_none(env.2) || env.2 == Some(debt.0) {
+                            list.push(mut retirements, take place)
+                        }
+                    }
+                }
+                for place in retirements {
+                    let _ = store.delete(mut tx, env.4, place)?
+                }
+                if list.len(retirements) == PLACE_REGISTRY_WIPE_BATCH {
                     return Ok(true)
                 }
                 let mut numbers: List[u32] = list.new()
@@ -439,6 +460,7 @@ pub fn reconcile_place_registry(
                                 store: env.1,
                                 secret: clone(secret),
                                 live: 0u32,
+                                incarnation: 0u64,
                                 fence: clone(fence),
                             ),
                         )?
@@ -462,7 +484,6 @@ pub type RegistryEnsure: send =
     RegistryCreated(String)
     | RegistryExists(String)
     | RegistryConflict
-    | RegistryGone
     | RegistryFull(u32)
     | RegistryDenied
     | RegistryKeyTooLong(u32)
@@ -494,6 +515,7 @@ pub fn place_registry_ensure(
         return Ok(RegistrySeedTooLong(int.narrow(seed_max)))
     }
     let (class_table, child_table) = place_registry(db)?
+    let names = store.place_names(db)?
     let digest = sha256_bytes(seed)
     let outcome = store.run(
         mut db,
@@ -508,16 +530,21 @@ pub fn place_registry_ensure(
             store.copy_env(seed),
             take digest,
             store.copy_env(template),
+            store.copy_env(names),
         ),
         fn(mut tx, env) -> Result[String, EnsureAbort] {
             let Some(found) = store.fetch(tx, env.0, env.2) ?=> EnsureStore else {
                 return Error(EnsureDone(RegistryDenied))
             }
             let mut rec = found
-            let place = place_key_from(env.3, rec.secret, env.5)
-            if let Some(child) = store.fetch(tx, env.1, place) ?=> EnsureStore {
+            let name = (env.2, clone(env.5))
+            if let Some(birth) = store.fetch(tx, env.9, name) ?=> EnsureStore {
+                let place = place_key_from(env.3, rec.secret, birth, env.5)
+                let saved = store.fetch(tx, env.1, place) ?=> EnsureStore
+                let Some(child) = saved else {
+                    return Error(EnsureStore(Conflict("Place name has no child")))
+                }
                 return match view child.fate {
-                    Gone(_) => Error(EnsureDone(RegistryGone)),
                     Live(Empty) => if child.digest == env.7 {
                         Error(EnsureDone(RegistryExists(take place)))
                     } else {
@@ -531,6 +558,11 @@ pub fn place_registry_ensure(
             if rec.live >= env.4 {
                 return Error(EnsureDone(RegistryFull(env.4)))
             }
+            rec
+                .incarnation = int.checked_add(rec.incarnation, 1u64)
+                ?=> |_| EnsureStore(Conflict("Place incarnation exhausted"))
+            let place = place_key_from(env.3, rec.secret, rec.incarnation, env.5)
+            store.put(mut tx, env.9, name, rec.incarnation) ?=> EnsureStore
             rec.live += 1u32
             store.put(mut tx, env.0, env.2, rec) ?=> EnsureStore
             store.put(
@@ -545,7 +577,6 @@ pub fn place_registry_ensure(
                     template: clone(env.8),
                     fate: Live(Empty),
                     handed: None,
-                    retired: false,
                 ),
             )
                 ?=> EnsureStore
@@ -572,8 +603,11 @@ pub fn place_registry_remove(
     mut db: store.Db,
     class: PlaceClassBound,
     key: Bytes,
+    expected: String,
 ) -> Result[RegistryRemove, store.Error] waits {
     let (class_table, child_table) = place_registry(db)?
+    let names = store.place_names(db)?
+    let owed = store.place_retirements(db)?
     let outcome = store.run(
         mut db,
         None,
@@ -581,38 +615,41 @@ pub fn place_registry_remove(
             store.copy_env(class_table),
             store.copy_env(child_table),
             place_class_number(class.tag),
-            store.copy_env(class.tag),
+            string.from(expected),
             store.copy_env(key),
+            store.copy_env(names),
+            store.copy_env(owed),
         ),
         fn(mut tx, env) -> Result[(String, Option[Bytes]), RemoveAbort] {
             let Some(found) = store.fetch(tx, env.0, env.2) ?=> RemoveStore else {
                 return Error(RemoveDone(RemoveDenied))
             }
             let mut rec = found
-            let place = place_key_from(env.3, rec.secret, env.4)
-            let Some(existing) = store.fetch(tx, env.1, place) ?=> RemoveStore else {
+            let place = string.from(env.3)
+            let Some(child) = store.fetch(tx, env.1, place) ?=> RemoveStore else {
+                if let Some(debt) = store.fetch(tx, env.6, place) ?=> RemoveStore {
+                    if debt.0 == env.2 && debt.1 == env.4 {
+                        return Error(RemoveDone(RemovedChild(take place, clone(debt.2))))
+                    }
+                    return Error(RemoveDone(RemoveDenied))
+                }
                 return Error(RemoveDone(RemoveAbsent))
             }
-            let mut child = existing
-            let (was_live, take gone_intent): (bool, Option[ForkIntent]) = match view child.fate {
-                Gone(_) => {
-                    if child.retired {
-                        return Error(RemoveDone(RemoveAbsent))
-                    }
-                    return Error(RemoveDone(RemovedChild(take place, clone(child.handed))))
+            if child.class != env.2 || child.key != env.4 {
+                return Error(RemoveDone(RemoveDenied))
+            }
+            let name = (env.2, clone(env.4))
+            match view child.fate {
+                Failed(_, _) => (),
+                Pending(_) | Live(_) => {
+                    rec.live -= 1u32
                 },
-                Live(Empty) => (true, None),
-                Live(Fork(intent, _)) => (true, Some(clone(intent))),
-                Pending(intent) => (true, Some(clone(intent))),
-                Failed(intent, _) => (false, Some(clone(intent))),
             }
-            child.fate = Gone(take gone_intent)
-            if was_live && rec.live > 0u32 {
-                rec.live -= 1u32
-            }
-            let handed: Option[Bytes] = clone(child.handed)
+            let handed = clone(child.handed)
             store.put(mut tx, env.0, env.2, rec) ?=> RemoveStore
-            store.put(mut tx, env.1, place, child) ?=> RemoveStore
+            let _ = store.delete(mut tx, env.1, place) ?=> RemoveStore
+            let _ = store.delete(mut tx, env.5, name) ?=> RemoveStore
+            store.put(mut tx, env.6, place, (env.2, clone(env.4), clone(handed))) ?=> RemoveStore
             Ok((take place, take handed))
         },
     )?
@@ -634,46 +671,33 @@ pub fn place_registry_mark_retired(
     mut db: store.Db,
     place: String,
 ) -> Result[(), store.Error] waits {
-    let (_, child_table) = place_registry(db)?
+    let owed = store.place_retirements(db)?
     let outcome = store.run(
         mut db,
         None,
-        (store.copy_env(child_table), string.from(place)),
+        (store.copy_env(owed), string.from(place)),
         fn(mut tx, env) -> Result[bool, store.Error] {
-            let Some(existing) = store.fetch(tx, env.0, env.1)? else {
-                return Ok(false)
-            }
-            let mut child = existing
-            let Gone(_) = view child.fate else {
-                return Ok(false)
-            }
-            if child.retired {
-                return Ok(false)
-            }
-            child.retired = true
-            store.put(mut tx, env.0, env.1, child)?
-            Ok(true)
+            store.delete(mut tx, env.0, env.1)
         },
     )?
-    if let Committed(store.Done(value: true, ticket: ticket, ..)) = outcome {
-        store.durable(mut db, ticket)?
+    match take outcome {
+        Committed(store.Done(value: true, ticket: ticket, ..)) => store.durable(mut db, ticket),
+        Committed(_) => Ok(()),
+        Aborted(store.Undone(value: take why, ..)) => Error(take why),
+        Refused(cap) => Error(Full(cap)),
+        _ => Error(Conflict("Place retirement acknowledgement")),
     }
-    Ok(())
 }
 
-pub fn place_registry_unretired_gone(
+pub fn place_registry_retirements(
     db: store.Db,
 ) -> Result[List[(u32, String, Option[Bytes])], store.Error] waits {
-    let (_, child_table) = place_registry(db)?
+    let owed = store.place_retirements(db)?
     let reader = store.reader(db)?
-    let mut rows = store.scan(reader, store.snapshot(db), child_table, Unbounded, Unbounded)?
+    let mut rows = store.scan(reader, store.snapshot(db), owed, Unbounded, Unbounded)?
     let mut out: List[(u32, String, Option[Bytes])] = list.new()
-    while let Some((place, child)) = store.next(reader, mut rows)? {
-        if let Gone(_) = view child.fate {
-            if !child.retired {
-                list.push(mut out, (child.class, take place, clone(child.handed)))
-            }
-        }
+    while let Some((place, debt)) = store.next(reader, mut rows)? {
+        list.push(mut out, (debt.0, take place, clone(debt.2)))
     }
     Ok(take out)
 }
@@ -738,7 +762,7 @@ pub fn place_registry_list(
     Ok(take out)
 }
 
-// The distinct templates the registered children of `class` name: every child not `Gone`,
+// The distinct templates the registered children of `class` name,
 // woken or not. A publication relayed to the Catalog carries them, so the Catalog never
 // evicts a template a registered child still needs (9443 #10).
 pub fn place_registry_templates(
@@ -753,9 +777,6 @@ pub fn place_registry_templates(
     let mut out: List[Bytes] = list.new()
     while let Some((_, child)) = store.next(reader, mut rows)? {
         if child.class != n {
-            continue
-        }
-        if let Gone(_) = view child.fate {
             continue
         }
         if let Some(template) = view child.template {
@@ -788,7 +809,6 @@ pub fn place_registry_host_child(
             let mut child = found
             match view child.fate {
                 Live(_) => (),
-                Gone(_) => return Error(HostChildDone(ChildGone)),
                 Pending(_) | Failed(_, _) => return Error(HostChildDone(ChildNone)),
             }
             match view child.handed {
@@ -846,7 +866,13 @@ pub fn place_registry_lookup_key(
     let Some(rec) = store.get(reader, snap, class_table, place_class_number(class.tag))? else {
         return Ok(None)
     }
-    let place = place_key_from(class.tag, rec.secret, key)
+    let names = store.place_names(db)?
+    let Some(
+        birth,
+    ) = store.get(reader, snap, names, (place_class_number(class.tag), clone(key)))? else {
+        return Ok(None)
+    }
+    let place = place_key_from(class.tag, rec.secret, birth, key)
     let Some(child) = store.get(reader, snap, child_table, place)? else {
         return Ok(None)
     }
@@ -974,7 +1000,7 @@ pub type PlaceRegistryOp: send =
         Option[Bytes],
         Sender[Result[RegistryEnsure, store.Error]],
     )
-    | RegistryRemoveOp(PlaceClassBound, Bytes, Sender[Result[RegistryRemove, store.Error]])
+    | RegistryRemoveOp(PlaceClassBound, Bytes, String, Sender[Result[RegistryRemove, store.Error]])
     | RegistryListOp(
         PlaceClassBound,
         Option[String],
@@ -1034,11 +1060,11 @@ fn handle_place_registry(
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take res)
         },
-        RegistryRemoveOp(take class, take key, take reply) => {
+        RegistryRemoveOp(take class, take key, take expected, take reply) => {
             let res = if map.contains(fences, place_class_number(class.tag)) {
                 Error(Conflict("class retirement decision"))
             } else {
-                place_registry_remove(mut db, class, take key)
+                place_registry_remove(mut db, class, take key, take expected)
             }
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take res)
@@ -1061,7 +1087,7 @@ fn handle_place_registry(
             let _ = channel.try_send(reply, take res)
         },
         RegistryUnretiredOp(take reply) => {
-            let res = place_registry_unretired_gone(db)
+            let res = place_registry_retirements(db)
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take res)
         },
@@ -1279,8 +1305,7 @@ fn start_hub_places_task(
 }
 
 // What a `KeyRetire` exchange with the Catalog came to. Only `RetireDone` and `RetireLost`
-// are the Catalog's answer; on the others the child stays `Gone` and unretired, so the next
-// `remove` of its key or the next start asks again.
+// are Catalog answers. The Hub retries an outstanding withdrawal at start or on remove.
 type RetireExchange = RetireDone | RetireLost | RetireRefused | RetireBroken
 
 fn hub_retire_on_upstream(
@@ -1329,7 +1354,7 @@ fn serve_hub_places(take job: HubPlacesTask) -> () waits {
     let mut in_w = take local_w
     let mut out_r = take up_r
     let mut out_w = take up_w
-    // Start-time re-ask for every Gone child not yet retired (9424 §11.3).
+    // Start-time re-ask for each outstanding withdrawal (9424 §11.3).
     if let Some(
         Ok(unretired),
     ) = host_head(
@@ -1439,7 +1464,6 @@ fn hub_handle_frame(
                 take body
             },
             Some(Ok(RegistryConflict)) => hub_place_tag_reply(PLACE_REPLY_CONFLICT),
-            Some(Ok(RegistryGone)) => hub_place_tag_reply(PLACE_REPLY_GONE),
             Some(Ok(RegistryFull(n))) => hub_place_full(0u8, int.widen(n)),
             Some(Ok(RegistryKeyTooLong(n))) => hub_place_full(2u8, int.widen(n)),
             Some(Ok(RegistrySeedTooLong(n))) => hub_place_full(3u8, int.widen(n)),
@@ -1449,6 +1473,12 @@ fn hub_handle_frame(
     }
     if tag == 2u8 {
         let Some(take key) = hub_places_field(frame, mut at) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let Some(raw) = hub_places_field(frame, mut at) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let Ok(expected) = string.from_utf8(take raw) else {
             return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
         }
         let Some((param, prefixes, _)) = hub_parse_tail(frame, mut at) else {
@@ -1470,13 +1500,14 @@ fn hub_handle_frame(
                     .new(RegistryRemoveOp(
                     clone(bound),
                     option.unwrap(replace(mut key_arg, None)),
+                    string.from(expected),
                     take done,
                 ))))
             },
         )
         return match take ans {
             // The withdrawal is complete only once the Catalog answered the retire ask; until
-            // then the key stays `Gone` and unretired, and a retried `remove` asks again.
+            // then a retried `remove` repeats the outstanding withdrawal for this birth.
             Some(
                 Ok(RemovedChild(take place, take handed)),
             ) => match hub_retire_on_upstream(
@@ -1593,6 +1624,9 @@ fn hub_handle_frame(
         let Some(take key) = hub_places_field(frame, mut at) else {
             return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
         }
+        let Some(expected) = hub_places_field(frame, mut at) else {
+            return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
         let Some(take fates) = hub_places_field(frame, mut at) else {
             return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
         }
@@ -1622,8 +1656,14 @@ fn hub_handle_frame(
                 ))))
             },
         )
-        let Some(Ok(take registered)) = take looked else {
+        let Some(Ok(take current)) = take looked else {
             return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
+        }
+        let registered: Option[(String, Option[Bytes])] = match take current {
+            Some(
+                (take name, take previous),
+            ) if string.as_bytes(name) == expected => Some((take name, take previous)),
+            _ => None,
         }
         let mut upstream_req: Bytes = list.new()
         list.push(mut upstream_req, 6u8)

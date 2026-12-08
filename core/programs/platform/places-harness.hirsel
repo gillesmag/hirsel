@@ -320,7 +320,6 @@ fn answer(
                 take out
             },
             Ok(RegistryConflict) => tag_reply(2u8),
-            Ok(RegistryGone) => tag_reply(3u8),
             Ok(RegistryFull(n)) => full_reply(0u8, int.widen(n)),
             Ok(RegistryKeyTooLong(n)) => full_reply(2u8, int.widen(n)),
             Ok(RegistrySeedTooLong(n)) => full_reply(3u8, int.widen(n)),
@@ -330,6 +329,12 @@ fn answer(
     }
     if kind == 2u8 {
         let Some(take key) = harness_field(frame, mut at) else {
+            return platform.place_unavailable()
+        }
+        let Some(raw) = harness_field(frame, mut at) else {
+            return platform.place_unavailable()
+        }
+        let Ok(expected) = string.from_utf8(take raw) else {
             return platform.place_unavailable()
         }
         let Some((param, prefixes, take template)) = harness_parse_tail(frame, mut at) else {
@@ -354,9 +359,12 @@ fn answer(
             mut hub_db,
             runner.place_class(int.narrow(param), tag, 0u32),
             key,
+            expected,
         ) {
             Ok(RemovedChild(take place, _)) => {
-                let _ = runner.place_registry_mark_retired(mut hub_db, take place)
+                if let Error(_) = runner.place_registry_mark_retired(mut hub_db, take place) {
+                    return platform.place_unavailable()
+                }
                 tag_reply(0u8)
             },
             Ok(RemoveAbsent) => tag_reply(0u8),
@@ -448,6 +456,12 @@ fn answer(
         let Some(take key) = harness_field(frame, mut at) else {
             return platform.place_unavailable()
         }
+        let Some(raw) = harness_field(frame, mut at) else {
+            return platform.place_unavailable()
+        }
+        let Ok(expected) = string.from_utf8(take raw) else {
+            return platform.place_unavailable()
+        }
         let Some(take fates) = harness_field(frame, mut at) else {
             return platform.place_unavailable()
         }
@@ -465,13 +479,18 @@ fn answer(
         if !list.contains(open_params, param) || !harness_in_scope(key, prefixes) {
             return tag_reply(4u8)
         }
-        let Ok(
-            Some((take place, take current_template)),
-        ) = runner.place_registry_lookup_key(
+        let found = runner.place_registry_lookup_key(
             hub_db,
             runner.place_class(int.narrow(param), tag, 0u32),
             key,
-        ) else {
+        )
+        let Ok(take current) = take found else {
+            return platform.place_unavailable()
+        }
+        let Some((take place, take current_template)) = take current else {
+            return tag_reply(3u8)
+        }
+        if place != expected {
             return tag_reply(3u8)
         }
         let reply = platform.harness_upgrade(

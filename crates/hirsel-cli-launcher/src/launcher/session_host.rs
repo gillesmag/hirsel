@@ -468,18 +468,16 @@ impl Wire for ChildAnswer {
                 w.u32(0);
                 fill.put(w);
             }
-            Self::Gone => w.u32(1),
-            Self::None => w.u32(2),
-            Self::Unavailable => w.u32(3),
+            Self::None => w.u32(1),
+            Self::Unavailable => w.u32(2),
         }
     }
 
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
         Ok(match r.u32()? {
             0 => Self::Live(ChildFill::get(r)?),
-            1 => Self::Gone,
-            2 => Self::None,
-            3 => Self::Unavailable,
+            1 => Self::None,
+            2 => Self::Unavailable,
             _ => return Err(malformed("child answer tag")),
         })
     }

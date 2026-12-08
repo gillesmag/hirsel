@@ -126,6 +126,7 @@ fn exchange_remove(
     )
     let mut request: Bytes = b"\x02"
     hub_put_bytes(mut request, b"r-1")
+    hub_put_bytes(mut request, string.as_bytes(place))
     list.put_word_le(mut request, 0u64)
     list.put_word_le(mut request, 0u64)
     list.put_word_le(mut request, 0u64)
@@ -433,9 +434,10 @@ fn exchange_registry_turn_with_read_failure(
     }
 }
 
-fn exchange_upgrade(key: Bytes, template: Bytes) -> Bytes {
+fn exchange_upgrade(key: Bytes, place: String, template: Bytes) -> Bytes {
     let mut request: Bytes = b"\x06"
     hub_put_bytes(mut request, key)
+    hub_put_bytes(mut request, string.as_bytes(place))
     hub_put_bytes(mut request, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00")
     list.put_word_le(mut request, 0u64)
     list.put_word_le(mut request, 0u64)
@@ -485,7 +487,7 @@ fn current_upgrade_repairs_the_reopened_hub_registry(
     )? else {
         fail("#11: did not register the child on OLD")
     }
-    let upgrade_request = exchange_upgrade(b"r-1", target_recipe)
+    let upgrade_request = exchange_upgrade(b"r-1", place, target_recipe)
     let mut one_child: Bytes = b"\x00"
     list.put_word_le(mut one_child, 1u64)
     hub_put_bytes(mut one_child, b"r-1")

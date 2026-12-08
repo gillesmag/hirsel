@@ -143,6 +143,8 @@ fn desk_credentials(name: String) -> bool {
         || name == "platform.attestation"
         || name == "hirsel.runner.place_classes"
         || name == "hirsel.runner.place_children"
+        || name == "hirsel.runner.place_names"
+        || name == "hirsel.runner.place_retirements"
 }
 
 // Whether a `hirsel.` collection's stored schemas are the audited ones: its key schema and

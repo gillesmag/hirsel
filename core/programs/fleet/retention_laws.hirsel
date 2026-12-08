@@ -1440,7 +1440,7 @@ fn send_law_nonuse(
 
 /// bug: Fleet acknowledges a Hub's authenticated retirement request without starting removal.
 /// oracle: The old child pins once after restart and replay, while ensuring the same application
-/// key under a new class incarnation leaves the fresh Store and route intact.
+/// key again in the same class leaves the fresh Store and route intact.
 @test
 fn fleet_consumes_the_hubs_class_removal_after_restart(
     network: Net,
@@ -1452,6 +1452,9 @@ fn fleet_consumes_the_hubs_class_removal_after_restart(
     let catalog = want_key(mut cl, random)
     let mut hub = class_law_hub(clock, random, b"old-class-identity-00000000000000")
     let old = class_law_child(mut cl, mut hub, clock, random, 2)
+    let mut old_bucket = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    let (old_id, _) = result.unwrap(live.place_head(mut old_bucket, None, 15000))
     let assignment = option.unwrap(live.delivery(cl.deliveries, cl.db, 2))
     let binding = platform.operator.ClassSeatBinding(
         place: 2,
@@ -1500,22 +1503,11 @@ fn fleet_consumes_the_hubs_class_removal_after_restart(
         mut hub,
         runner.place_class(0, tag, 0),
         b"same-key",
+        old,
     )) else {
         fail("the Hub did not remove the old class child")
     }
     assert(gone == old)
-    let RegistryGone = result
-        .unwrap(runner.place_registry_ensure(
-        mut hub,
-        runner.place_class(0, tag, 2),
-        b"same-key",
-        b"seed",
-        None,
-        256,
-        65536,
-    )) else {
-        fail("the Hub revived the old child under the same key")
-    }
     let mut request: Bytes = list.with_capacity(64)
     let _ = result
         .unwrap(secret.sign(
@@ -1553,9 +1545,11 @@ fn fleet_consumes_the_hubs_class_removal_after_restart(
         move_step(mut cl, clock, random)
         check_time(clock, reports, "the owner did not report to the restarted controller")
     }
-    let mut replacement_class = class_law_hub(clock, random, b"new-class-identity-00000000000000")
-    let fresh = class_law_child(mut cl, mut replacement_class, clock, random, 3)
-    assert(fresh != old)
+    let fresh = class_law_child(mut cl, mut hub, clock, random, 3)
+    let mut fresh_bucket = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 3), tasks, clock, random))
+    let (fresh_id, _) = result.unwrap(live.place_head(mut fresh_bucket, None, 15000))
+    assert(fresh != old && fresh_id != old_id)
     relay_registration(mut cl, clock, random, announced)
     let (order, detach, _, _) = erase_order_at(mut cl, clock, random, 1, 1)
     assert(order.generation == 2 && order.group == old && detach.step == Detach)
@@ -1594,6 +1588,11 @@ fn fleet_consumes_the_hubs_class_removal_after_restart(
             random,
         ),
     )
+    let (
+        still_serving,
+        _,
+    ) = result.unwrap(live.place_head(mut fresh_bucket, Some(clone(fresh_id)), 15000))
+    assert(still_serving == fresh_id)
     assert(removal_phase(mut cl) == Removed)
     assert(live.route(cl.control, cl.db, 3) == Some((1u64, 1u64)))
     move_done(take cl)
@@ -1622,7 +1621,13 @@ fn class_law_hub(clock: Clock, random: Random, seed: Bytes) -> store.Db waits {
                 mut tx,
                 e.0,
                 runner.place_class_number(runner.place_class_tag("hub", "repos")),
-                runner.ClassRecord(store: e.1, secret: clone(e.2), live: 0, fence: b""),
+                runner.ClassRecord(
+                    store: e.1,
+                    secret: clone(e.2),
+                    live: 0,
+                    incarnation: 0,
+                    fence: b"",
+                ),
             )
         },
     ))

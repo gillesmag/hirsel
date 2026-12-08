@@ -2819,7 +2819,7 @@ two children are the key, the seed and the store.
   changes nothing: `Class(n)` for the class bound and `Tenant(n)` for the tenant quota,
   with `n` the bound. `remove` releases both charges in the commit that marks the child
   retiring (step 1 of "`remove`"), so each bound counts registered children only, and a
-  removed child's place can be taken by a child under a new key.
+  removed child's place can be taken by a new birth under the same key.
 - **Sizes.** The longest key and the longest seed are the named settings
   `host.places.key_bytes` and `host.places.seed_bytes`. A longer key or seed answers
   `Error(Full(KeyBytes(n)))` or `Error(Full(SeedBytes(n)))`, with `n` the setting, and changes
@@ -2846,7 +2846,7 @@ The destination name identifies one intent: creation kind, parent key, tagged se
 seed digest and requested template. A matching live retry returns `Exists` without
 opening the parent, even if it was removed. Different intents, ordinary `ensure` against
 a fork, and self-forks conflict. A pending name counts against admission but cannot be
-listed, woken or routed. A removed name is `Gone` and cannot be resurrected. `Busy` and
+listed, woken or routed. A removed birth ends permanently. Its application key is free for a new birth. `Busy` and
 `Unavailable` do not establish that no work occurred; retry the same intent.
 
 `SourceMissing` means no eligible visible parent; `NoHistory` means it has no usable
@@ -2863,8 +2863,10 @@ forking until the trusted Hub handoff, Store foundation and seating path are ava
 
 #### Identity
 
-The Hub's own Store holds the class registry in two reserved tables (`hirsel.runner.place_classes`
-and `hirsel.runner.place_children`) that application code cannot declare or bind. At the Hub's
+The Hub Store reserves four registry tables. `hirsel.runner.place_classes` holds the classes,
+`place_names` indexes each live application key by class, `place_children` holds child
+records by PlaceKey, and `place_retirements` holds outstanding Catalog withdrawals.
+At the Hub's
 first writable serving open whose launch lists a `Places` parameter with no record, the runner
 draws a 32-byte class secret `S` from its entry `Random` and stores it with the Hub Store's
 `StoreId` in `hirsel.runner.place_classes`. The operator does not supply `S`, the Catalog never
@@ -2872,9 +2874,11 @@ holds `S`, and no operation returns `S`. For an application key `key`:
 
 ```text
 tag      = SHA-256("hirsel.place.class.v1" ‖ len32(hub) ‖ hub ‖ len32(param) ‖ param)[0..5]
-PlaceKey = "c" ‖ base32lower(tag) ‖ base32lower(HMAC-SHA256(S, "hirsel.place.v1" ‖ len32(key) ‖ key)[0..20])
+PlaceKey = "c" ‖ base32lower(tag) ‖ base32lower(HMAC-SHA256(S, le64(incarnation) ‖ key)[0..20])
 ```
 
+Each class starts its birth counter at zero. Creation increments it with checked arithmetic;
+`le64(incarnation)` is the resulting unsigned eight-byte little-endian value.
 `len32` is a byte length as a little-endian u32. `base32lower` is RFC 4648 base32 in lowercase
 without padding, so a `PlaceKey` is 41 ASCII bytes (`c`, 8 bytes for the class tag, 32 bytes for
 the MAC). The `PlaceKey` is the child's group name in the catalog, its Store and its Front route
@@ -2898,17 +2902,16 @@ runner without relaying to the Catalog:
 
 | The Hub's Store has | Answer | Effect |
 |---|---|---|
-| no row for the `PlaceKey` | `Ok(Created(reach))` | the `Live` child row (key, seed, digest, template) and raised class live count, in one commit |
+| no registration for the application key | `Ok(Created(reach))` | advance the class counter, index the key, write the live child and charge it in one commit |
 | a `Live` row with the same seed digest | `Ok(Exists(reach))` | none |
 | a `Live` row with a different seed digest | `Error(Conflict)` | none |
-| a `Gone` row | `Error(Gone)` | none |
 | no row, and the class at its bound | `Error(Full(Class(n)))` | none |
 
 The seed digest is SHA-256 of the seed bytes. A key or seed over its size setting is
 refused before the Store is read. Tenant group bounds are checked when the child's first
 arrival fills the Catalog's cache row (`HostChild` -> `PlaceChild`).
 
-- **One child per key.** Two concurrent calls for one key compute the same `PlaceKey`.
+- **One child per key.** Concurrent calls for one key read its registration in writer order.
   The Hub's Store has one writer, so one transaction commits the row and the other reads it
   and answers `Exists` with the same `Reach`. There is no lookup followed by a write.
 - **No half-created child.** The template is assembled, a class child has no listener to
@@ -2920,21 +2923,10 @@ arrival fills the Catalog's cache row (`HostChild` -> `PlaceChild`).
 - **No in-doubt creation.** A caller that lost its answer calls again and gets `Exists`
   with the same `Reach`.
 - **The seed binds once.** The first `ensure` fixes the seed. No operation replaces it.
-- **No table maps a key to a store.** A Hub with a wrong directory of its own reaches only
-  the child its key derives.
-
-**A removed key is gone for good.** `remove` marks the child's row `Gone` in the Hub's Store
-and asks the host to retire any cached row or seat (`KeyRetire`). `ensure` of a removed key
-answers `Error(Gone)` in every later state of that Store; a restored Hub is a new class with
-a fresh secret and an empty registry. A Hub that takes a tenant on again uses a new key. If a
-new class incarnation creates a child with the same application key, Fleet must give it a
-fresh numeric Place and Bucket prefix.
-
-**A tombstone is a permanent Hub Store row.** Each removed key leaves its `Gone` row in
-`hirsel.runner.place_children`, and no operation removes that row in that Store. `remove`
-releases the class live count (and the host releases any tenant group charge when retiring
-its cached row), so neither the class bound nor the tenant quota limits the count of
-tombstones. The tombstone stays permanent under both `Keep` and `Delete`.
+- **A new birth has a fresh identity.** After removal, ensuring the same application key
+  creates a new PlaceKey, route and empty Store. A bucket seat receives a new Fleet
+  Place number and prefix. The old route continues to answer 404 and the terminal head
+  at the old prefix remains final.
 
 `list(p, after, limit)` answers up to `limit` children of the class in ascending
 `PlaceKey` order, starting after `after`. It names registered children only, never a
@@ -2976,11 +2968,12 @@ ordinary group of its executor.
 
 #### `remove`
 
-`remove(p, key)` retires one child:
+`remove(p, key, expected)` retires the birth whose Reach names `expected`:
 
-1. One commit marks the child retiring, removes its route and its class index entry and
-   releases its tenant and class charges. From this commit `ensure` of the key answers
-   `Error(Gone)` and the Front answers 404.
+1. One Hub commit verifies the class and key, deletes the child and its key index,
+   releases the class charge and records the withdrawal under `expected`. The host
+   withdraws the cached route, releases its charge and cancels outstanding lookups for
+   that PlaceKey. A new birth under the application key has a different route.
 2. The host drains a live child through `Retire(group, incarnation)`
    (RUNNER-SPEC §14.5).
 3. The class line sets the Store disposition. With `Keep`, the detached Store stays
@@ -2996,11 +2989,12 @@ ordinary group of its executor.
    terminal Bucket head. Its first authorized sweep leaves only that head, and the
    janitor re-sweeps the prefix forever. The Hub and its other children keep serving.
    See [FLT-10](fleet.md#removing-a-bucket-seated-class-child).
-4. The row is removed. The name generation stays as the tombstone.
+4. The host drops the child name generation once its group and Fleet assignment have
+   ended. The Hub deletes its withdrawal on Catalog acknowledgement. Restarts and
+   repeated removals retry any outstanding withdrawal for that birth.
 
-`remove` answers `Ok(())` after step 1. A host restart that finds the retiring mark goes
-on from step 2. `remove` of a key that is already gone answers `Ok(())`. `remove` of a
-key that was never ensured answers `Ok(())` and changes nothing.
+A repeated removal of an absent PlaceKey answers `Ok(())`. A PlaceKey registered
+under a different key or class answers `Denied`. Neither case changes a live child.
 
 Direct group retirement of a class child is `Denied`. The class retires its children
 under its approved disposition, with the index and charge updated in the same commit.
@@ -3127,7 +3121,7 @@ pub type MoveRefused: codec + send = Unpublished | Unsettled(Bytes) | Failed(Str
 
 pub fn publish(p: Places, tree: Tree) -> Result[Published, PublishRefused] waits
 pub fn on(p: Places, template: Template) -> Places
-pub fn upgrade(p: Places, key: Bytes, fates: Fates) -> Result[Moved, MoveRefused] waits
+pub fn upgrade(p: Places, key: Bytes, expected: PlaceKey, fates: Fates) -> Result[Moved, MoveRefused] waits
 ```
 
 A `Template` is the 32-byte hash of an admitted recipe, the value a fixed line writes as
@@ -3209,11 +3203,11 @@ nothing. The child's group row names that template's assembly record. A template
 part of a child's identity: `ensure` of an existing key answers `Exists` whatever
 template the child runs, and never moves it.
 
-**`upgrade`.** `upgrade(on(p, template), key, fates)` moves one child to `template`:
+**`upgrade`.** `upgrade(on(p, template), key, expected, fates)` moves one child to `template`:
 
 | The catalog has | Answer |
 |---|---|
-| no registered child for the key | `Error(Gone)` |
+| no registered child matching the key and expected PlaceKey | `Error(Gone)` |
 | the template not held | `Error(Unpublished)` |
 | the child already on the template | `Ok(Current)` |
 | a request of the child to another template that is not terminal | `Error(Busy)` |
@@ -3390,7 +3384,7 @@ build. The Hub's publish step turns one proposal into one template and one move:
 3. **The entries.** It reads `Published.describe` and checks each entry the Hub calls on
    the child: its kind, its identity and both codec fingerprints. A template that lacks
    one, or changes one, settles the proposal Rejected, and no child moves.
-4. **Move.** It calls `places.upgrade(places.on(p, template), key, fates)`. The request's
+4. **Move.** It calls `places.upgrade(places.on(p, template), key, expected, fates)`. The request's
    D is derived from the child's `PlaceKey`, its incarnation and the template, so a
    repeated call joins the same request or reads `Current`.
 

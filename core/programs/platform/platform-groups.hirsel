@@ -539,6 +539,10 @@ fn drop_rows(
             FailedPhase(UnknownGroupClass, "the group was removed", operator.no_report()),
         )?
     }
+    // A seated child's generation still indexes its withdrawal for the Fleet relay.
+    if option.is_some(g.class) && option.is_none(st(store.fetch(tx, t.assignments, name))?) {
+        let _ = st(store.delete(mut tx, t.name_generations, name))?
+    }
     let _ = st(store.delete(mut tx, t.groups, name))?
     let _ = st(store.delete(mut tx, t.restored_groups, g.incarnation))?
     let _ = st(store.delete(mut tx, t.standalone_buckets, g.incarnation))?

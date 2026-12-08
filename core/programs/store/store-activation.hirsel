@@ -700,6 +700,24 @@ const PLACE_CLASSES_TABLE: String = "hirsel.runner.place_classes"
 
 const PLACE_CHILDREN_TABLE: String = "hirsel.runner.place_children"
 
+const PLACE_NAMES_TABLE: String = "hirsel.runner.place_names"
+
+const PLACE_RETIREMENTS_TABLE: String = "hirsel.runner.place_retirements"
+
+// The current birth for an application key. A retirement survives only until the Catalog
+// acknowledges the withdrawal of that exact PlaceKey.
+pub type PlaceNames = Table[(u32, Bytes), u64]
+
+pub type PlaceRetirements = Table[String, (u32, Bytes, Option[Bytes])]
+
+pub fn place_names(db: Db) -> Result[PlaceNames, Error] {
+    system_table(db, PLACE_NAMES_TABLE, std.codec.key_of(), std.codec.of_u64())
+}
+
+pub fn place_retirements(db: Db) -> Result[PlaceRetirements, Error] {
+    system_table(db, PLACE_RETIREMENTS_TABLE, std.codec.key_string(), std.codec.of())
+}
+
 // A Hub's class registry (§15.9 "Reserved collections"): its class records by `Places`
 // parameter position and its child records by PlaceKey. Like the session obligations, only
 // the Store writer or the owner of a staged activation creates them; Place schema callbacks
@@ -715,6 +733,18 @@ pub fn stage_place_registry[C, H](
         PLACE_CHILDREN_TABLE,
         std.codec.key_string(),
         children,
+    )?
+    let _: PlaceNames = stage_system_table(
+        mut staged.plan,
+        PLACE_NAMES_TABLE,
+        std.codec.key_of(),
+        std.codec.of_u64(),
+    )?
+    let _: PlaceRetirements = stage_system_table(
+        mut staged.plan,
+        PLACE_RETIREMENTS_TABLE,
+        std.codec.key_string(),
+        std.codec.of(),
     )?
     Ok(())
 }

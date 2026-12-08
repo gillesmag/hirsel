@@ -8,7 +8,7 @@ under which keys, in which state, and how a child proves itself to the Hub.
 
 | concern | owner |
 |---|---|
-| key to `PlaceKey`, the child's store, the class bound, the tombstone | the platform |
+| birth counter, `PlaceKey`, child Store, class bound and withdrawal | the platform |
 | the application key of each child and its epoch | `hirsel.ai/tenants@1` (TEN-1, TEN-2) |
 | `Creating`, `Active`, `Suspended`, `Removed` | `hirsel.ai/tenants@1` (TEN-3) |
 | calling `places.ensure` and `places.remove` durably | `hirsel.ai/tenants@1` (TEN-4) |
@@ -38,7 +38,7 @@ See the [`keys` module](https://github.com/hirsel-lang/durable/blob/main/tenants
 - **One spelling.** Two lists of components join to the same bytes only when they are the
   same list. `split` answers `None` for bytes `join` does not write: a length that runs
   past the end, or a length not in its shortest form.
-- **Permanent.** A key names a child's store for good
+- **Stable encoding.** The application key addresses the current birth
   ([Launch, "Identity"](launch.md#place-classes)), so this encoding does not change within
   `hirsel.ai/tenants@1`.
 - A Hub that builds a class key any other way gets no guarantee from `within`.
@@ -58,14 +58,10 @@ See the [`directory` module](https://github.com/hirsel-lang/durable/blob/main/te
 - **Entry.** An entry is one child the Hub wants or once wanted. Its **id** is
   `keys.join` of the components the application chose, and it never changes. Its row holds
   the lifecycle entry of TEN-3 and the application's seed bytes.
-- **Class key.** The key a child is registered under is `key(id, epoch)`: the id followed
-  by one more component, the epoch as four bytes, most significant first. A prefix of the
-  id's components is a prefix of the class key, so TEN-1 holds for it. `entry_of` reads
-  the id and epoch back, and answers `None` for a key `key` does not write.
-- **Epoch.** The platform never serves a removed key again
-  ([Launch, "`remove`"](launch.md#place-classes)). An entry that is added again after its
-  removal takes the next epoch and so a new class key, a new child and a new store. The
-  row of a removed entry stays, because its epoch is what keeps the next key new.
+- **Class key.** The id is the complete class key, including when a removed entry is
+  added again. The platform allocates a fresh PlaceKey and Store on each new birth.
+- **Membership epoch.** The directory retains its `Removed` policy row and advances its
+  epoch on re-add. Jobs, callbacks and credentials carry this application version.
 - **Seed.** `add` records the application's seed bytes. They are part of what the child is
   created with (TEN-6) and are the same bytes on every later `ensure` of that epoch, which
   the platform requires ([Launch, "The seed"](launch.md#place-classes)).
@@ -102,15 +98,14 @@ See the [`lifecycle` module](https://github.com/hirsel-lang/durable/blob/main/te
 | not `Removed`, epoch `e` | `Refused(e, r)`, any other `r` | the same state, refusal `r` | `Nothing` |
 | `Active` | `Suspend` | `Suspended` | `Nothing` |
 | `Suspended` | `Resume` | `Active` | `Nothing` |
-| not `Removed`, epoch `e` | `Remove` | `Removed`, no reach | `Remove(e)` |
+| not `Removed`, epoch `e` | `Remove` | `Removed`, no reach | `Remove(reach.place)` if known, otherwise `Nothing` |
 | `Removed` | `Remove`, `Ensured`, `Refused` | unchanged | `Nothing` |
 
 - **An answer names its epoch.** `Ensured` and `Refused` for an epoch other than the
   entry's change nothing and have no effect. A late answer about an earlier child never
   activates a later one.
-- **`Gone` is final here too.** A child whose key the platform answers `Gone` for cannot
-  come back, so the entry becomes `Removed`. The application adds it again to take a new
-  epoch.
+- A matching `Gone` refusal closes this membership. The application can add the
+  same id again at the next epoch.
 - `Suspend` of an entry that is not `Active` answers `Error(NotActive)`, and `Resume` of
   one that is not `Suspended` answers `Error(NotSuspended)`. `Add` of a `Removed` entry
   at the last epoch answers `Error(Epochs)`.
@@ -129,8 +124,9 @@ together. A granted worker entry of the Hub drives the job.
 
 See the [`effects` module](https://github.com/hirsel-lang/durable/blob/main/tenants/effects.hirsel) for its public declarations.
 
-- **A job names a class key.** `stage` writes `Job(directory, key(id, e), call)`: `Ensure`
-  with the entry's seed bytes and template for the effect `Ensure(e)`, `Remove` for `Remove(e)`, and
+- **A job names a class key.** `stage` writes `Job(directory, id, call)`. Ensure carries
+  the membership epoch, seed body and template. Remove carries the expected PlaceKey.
+  Upgrade carries both the membership epoch and expected PlaceKey. The worker stages
   nothing for `Nothing`. `worker` names the Hub's granted entry that the jobs run on, and
   that entry calls `run` with a body that calls `drive`. The Hub hosts its place with
   `register` in its registration and `allow` on its trigger entries.
@@ -145,14 +141,15 @@ See the [`effects` module](https://github.com/hirsel-lang/durable/blob/main/tena
   runs it in a granted entry and passes the keys on.
 - **`Ensure`** calls `places.ensure(p, key, seed)` with the seed of TEN-6, through
   `places.on(p, template)` when the row names a template. `Created` and `Exists` both
-  answer `Reached(reach)`. **`Remove`** calls `places.remove(p, key)` and answers
+  answer `Reached(reach)`. **`Remove`** calls `places.remove(p, key, expected)` and answers
   `Removed`. A refusal answers `Refused(r)`. **`Upgrade(template, fates)`** calls
-  `places.upgrade(places.on(p, template), key, fates)` and answers `Moved(m)` or
+  `places.upgrade(places.on(p, template), key, expected, fates)` and answers `Moved(m)` or
   `Unmoved(r)` (TEN-8).
 - **The answer is recorded by the fold.** `drive` runs the call as one keyed step and then
   the application's `fold` as one fenced transaction. The fold calls `settle`, which
   applies `Ensured(e, reach)` or `Refused(e, r)` through TEN-3 to the entry
-  `entry_of(key)` names. `Removed`, and any answer to a `Remove`, changes no row. An
+  named by the job. A successful ensure for an ended membership stages removal of
+  the returned PlaceKey. A remove answer changes no row. An
   answer to an `Upgrade` is recorded as TEN-8 states.
 - **A lost answer is safe.** Both calls change the catalog or do not, and calling again
   with the same arguments is safe ([CAP-5](capabilities.md#cap-5-provider-operations)).
@@ -169,28 +166,17 @@ class to the directory's intent. It runs only when the application schedules it.
 
 See the [`reconcile` module](https://github.com/hirsel-lang/durable/blob/main/tenants/reconcile.hirsel) for its public declarations.
 
-- **Intent.** An entry that is `Creating`, `Active` or `Suspended` at epoch `e` intends
-  the child `key(id, e)` to be registered. The directory intends no other key of the
-  class to be registered: not an earlier epoch of a live entry, not any epoch of a
-  `Removed` entry, and not a key no entry accounts for.
-- **`plan`** is pure. `rows` is every entry of the directory by id, and `children` is
-  every registered key of the class. It answers `Missing(id, e)` for each intended child
-  that is not listed and `Unwanted(key)` for each listed key that is not intended, in
-  ascending order of id and then of key.
-- **`census`** reads the whole class through `places.list`, page after page, and answers
-  every key or the refusal that stopped it. It never answers part of a class.
-- **`repair`** reads every row of the directory, calls `plan` with `children`, stages
-  `Ensure(e)` for each `Missing` and a removal of the key for each `Unwanted`, and
-  answers the drift it found. An empty answer means the directory and the listing agreed.
-- **Convergence.** With no other change, a class that `repair` was run on has, once the
-  staged jobs have answered, exactly the intended children that the platform will still
-  register. A missing child whose key is `Gone` cannot be registered again: its entry
-  becomes `Removed` (TEN-3) and the next `plan` does not name it.
-- **A listing may be older than the rows.** An entry added after the listing was read is
-  `Missing` and is ensured again, which changes nothing. An entry removed after it is
-  `Unwanted` and is removed again, which answers `Ok`. A row is written before its child
-  and is never deleted, so a registered child is `Unwanted` only when the directory says
-  so or has lost its row.
+- A wanted entry intends one child under its id, seeded for its current membership.
+  `census` pages through `places.list` and returns all listed keys and Reaches or the
+  refusal that stopped it.
+- `plan` reports `Missing(id, epoch, observed)` if the listing and the wanted entry
+  lack a matching Reach. It reports `Unwanted(key, place)` for listed children
+  without a wanted entry. `repair` stages a job for each result.
+- A missing child is ensured with this membership's seed. When that ensure conflicts,
+  a repair job with an observed PlaceKey removes only that birth and repeats the
+  ensure. A stale listing cannot withdraw a later birth. An unwanted child is also
+  removed by its observed PlaceKey. With no concurrent change or platform refusal,
+  one round leaves each wanted entry with its child's Reach.
 - **A lost row removes a child.** A Hub whose Store was restored to an earlier state has
   no row for a child it registered later, and `repair` removes that child for good. Such
   a Hub calls `census` and `plan`, which change nothing, and decides before it calls
@@ -205,29 +191,30 @@ no secret per child.
 
 See the [`child` module](https://github.com/hirsel-lang/durable/blob/main/tenants/child.hirsel) for its public declarations.
 
-- **The child's key.** `mac_key` is
-  `k = HMAC-SHA256(hub secret, "tenants.v1.child" ‖ keys.join([directory, key]))`, with
-  `key` the class key. Each child of each directory has its own `k`.
+- **The child's key.** `mac_key` computes HMAC-SHA256 with the hub secret. Its input
+  starts with the ASCII bytes of `tenants.v1.child`, followed by
+  `keys.join([directory, key, epoch])`. Here `key` is the class key and `epoch` is the
+  four-byte big-endian membership epoch. The 32-byte result is the membership's key `k`.
 - **The seed carries `k`.** The seed a child is created with is
-  `keys.join([directory, k, body])`, with `body` the application's seed bytes (TEN-2).
+  `keys.join([directory, epoch, k, body])`, with `body` the application's seed bytes (TEN-2).
   `effects` builds it at the call, so `k` is in no row of the Hub. The child reads it with
   `open(places.seed_bytes(s))`. The Hub's origin is not in the seed: it reaches the child
   through its class line's `Net` grant, which is the same for every child and changes by
   deploy, while a seed binds once.
 - **The child signs.** `credential` is
-  `keys.join([directory, key, expires, tag])`, with `expires` the expiry in wall
+  `keys.join([directory, key, epoch, expires, tag])`, with `expires` the expiry in wall
   milliseconds as eight bytes, most significant first, and
-  `tag = HMAC-SHA256(k, "tenants.v1.call" ‖ keys.join([directory, key, expires]))`. The
+  `tag = HMAC-SHA256(k, "tenants.v1.call" ‖ keys.join([directory, key, epoch, expires]))`. The
   child presents it as the credential of its wire session.
-- **The Hub recomputes.** In its `Wire.bind`, the Hub calls `verify`. It reads the three
+- **The Hub recomputes.** In its `Wire.bind`, the Hub calls `verify`. It reads the four
   leading components, recomputes `k` from the hub secret, and checks the tag. It answers
-  `Bound(directory, key, expires_ms)` or `Malformed`, `Mac` or `Expired` (an expiry at or
-  before `now_ms`). The binding the Hub makes names `(directory, key)` and ends at the
+  `Bound(directory, key, epoch, expires_ms)` or `Malformed`, `Mac` or `Expired` (an expiry at or
+  before `now_ms`). The binding the Hub makes names `(directory, key, epoch)` and ends at the
   expiry.
 - **What a credential proves.** That its presenter holds the `k` of exactly that directory
   and class key. A child of one directory cannot present as a child of another, or as
   another key of its own directory. `verify` reads no row: a Hub that suspends or removes
-  an entry also refuses its binding by the entry's state (TEN-3).
+  an entry checks that the directory row is active and its epoch equals the verified epoch (TEN-3).
 - Rotating the hub secret changes every `k`, and a seed binds once, so the hub secret is
   not rotated while a child lives.
 
@@ -241,7 +228,7 @@ to the caller first:
 ```text
 // Hub entry, called by a Tenant child. `tenant` is the component the binding of TEN-6 names.
 let scoped = places.ensure_only(places.within(sessions, keys.prefix([tenant])))
-let reach = places.ensure(scoped, directory.key(keys.join([tenant, session]), 1), seed)
+let reach = places.ensure(scoped, keys.join([tenant, session]), seed)
 ```
 
 The narrowing is the fence, not the Hub's own argument checking: a session key of another
@@ -259,14 +246,13 @@ refusal.
 See the [`rollout` module](https://github.com/hirsel-lang/durable/blob/main/tenants/rollout.hirsel) for its public declarations.
 
 - **`page`** runs in the granted entry (TEN-4). It reads one page of
-  `places.list(places.on(p, old), after, n)` and answers its class keys, and in `next`
+  `places.list(places.on(p, old), after, n)` and answers its children with their Reaches, and in `next`
   where the following page starts, or `None` after the last page.
-- **`step`** is one transaction over a page. For each key whose entry is wanted at the
-  key's epoch and whose row names a template other than `template`, it stages the job
+- **`step`** is one transaction over a page. For each listed child whose birth matches a wanted entry and whose row names a template other than `template`, it stages the job
   `Upgrade(template, fates)` (TEN-4) and answers the key in `staged`. A key no row
   accounts for is TEN-5's and is skipped.
 - **The answer is settled with the row.** The fold applies the answer to the entry the
-  job's key names, at that epoch, in the transaction that records the step. `Moved` and
+  job's key names, while its epoch and PlaceKey still match, in the transaction that records the step. `Moved` and
   `Current` make the row name the template and clear its refusal. `Gone` is TEN-3's
   `Gone`: the entry becomes `Removed`. Any other refusal leaves the row's template and
   records the refusal with the template in `unmoved`. A move cut between `upgrade` and
@@ -279,7 +265,7 @@ See the [`rollout` module](https://github.com/hirsel-lang/durable/blob/main/tena
 - **`upgrade`** stages the move of one entry's child to `template`, whatever its row
   records: a retry after a refusal, or a lazy move of a child the Hub is about to use. It
   answers `Error(Lifecycle(Unknown))` for an id with no row and
-  `Error(Lifecycle(NotActive))` for an entry that is `Removed`.
+  `Error(Lifecycle(NotActive))` for a removed entry or one without a recorded Reach.
 - **Quiescence.** A rollout is done when a pass over every page stages nothing. Then every
   row of an entry whose child the platform moved names `new`, and `places.list` through
   `on(p, old)` names only children whose rows hold a refusal, each of which the last pass
