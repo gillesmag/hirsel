@@ -1335,7 +1335,12 @@ fn prepin_refusal_releases_only_the_answered_birth(
         let mut refusal: Bytes = b"\x82"
         list.append(mut refusal, sha256_bytes(handoff))
         list.put_word_le(mut refusal, 0u64)
-        list.push(mut refusal, 14u8)
+        let reason = if key == b"r-2" {
+            b"\x0e"
+        } else {
+            b"\x0f\x01"
+        }
+        list.append(mut refusal, reason)
         if list.len(prior) != 0 {
             let (
                 denied,
@@ -1366,7 +1371,7 @@ fn prepin_refusal_releases_only_the_answered_birth(
             [clone(request)],
             [clone(grant), b"\x0a", clone(grant), clone(refusal), b"\x00\x00"],
         )
-        assert(answered == [b"\x0e"] && list.len(sent) == 5 && sent[4][0u64] == 7u8)
+        assert(answered == [clone(reason)] && list.len(sent) == 5 && sent[4][0u64] == 7u8)
         assert(list.len(place_registry_list(db, class, None, 4, [], None)?) == 1)
         prior = take refusal
     }

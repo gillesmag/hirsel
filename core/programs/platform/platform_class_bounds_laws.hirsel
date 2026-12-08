@@ -704,10 +704,33 @@ fn workload_quota(
     Quota(groups: groups, live: live, template_bytes: templates, deploy_rate: rate, fork: None)
 }
 
+type CaptureCase: send = RestoreOnDemand | SelectorFuture | HolderFull
+
 @test
 fn catalog_dispatches_capture_only_to_its_registered_holder(
     c: Clock,
     rnd: Random,
+) -> Result[(), ()] waits {
+    exercise_directory_capture(c, rnd, RestoreOnDemand)
+}
+
+@test
+fn catalog_replays_the_definitive_pre_pin_miss(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    exercise_directory_capture(c, rnd, SelectorFuture)
+}
+
+@test
+fn catalog_attributes_physical_refusal_to_the_current_holder(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    exercise_directory_capture(c, rnd, HolderFull)
+}
+
+fn exercise_directory_capture(
+    c: Clock,
+    rnd: Random,
+    scenario: CaptureCase,
 ) -> Result[(), ()] waits {
     let (take configured, take registry, hub) = lookup_rig(c, rnd)
     let mut r = take configured
@@ -775,6 +798,44 @@ fn catalog_dispatches_capture_only_to_its_registered_holder(
     let Some((hi, lo, tag)) = capture else {
         fail("admitted fork issued no bounded capture to the live Directory holder")
     }
+    if let HolderFull = scenario {
+        let version = catalog_version(r)
+        for (
+            src,
+            nonce,
+        ) in [
+            (clone(hub), clone(tag)),
+            (clone(holder), attempt_bytes(launcher.Attempt(hi: 4, lo: 9))),
+        ] {
+            let _ = apply(mut r, Got(Placed(clone(src), PlaceForkRefused(clone(nonce), b"\x13"))))
+            assert(catalog_version(r) == version)
+        }
+        let _ = apply(mut r, Got(Placed(clone(holder), PlaceForkRefused(clone(tag), b"\x13"))))
+        let refused_at = catalog_version(r)
+        let late = apply(
+            mut r,
+            Got(Placed(clone(holder), PlaceForkCaptured(clone(tag), hi, lo, 19))),
+        )
+        assert(catalog_version(r) == refused_at)
+        for req in late {
+            if let RunFork(..) = req {
+                fail("late capture revived a refused fork")
+            }
+        }
+        open_place_ask(mut r, hub, 44, begin_fork_frame(job, approval.withdrawal))
+        let reply = option.unwrap(open_place_answer(r, hub, 44))
+        expect(
+            list.len(reply) == 42
+                && reply[0u64] == 130u8
+                && reply[41u64] == 19u8
+                && list.slice(reply, 1, 33) == digest_of(plan_bytes(job)),
+            "hard physical refusal was lost",
+        )
+        assert(!has_group(r, dest) && launches(r, dest) == 0)
+        result.unwrap(store.close(take db))
+        close_rig(take r)
+        return Ok(())
+    }
     let mut selecting: Option[launcher.Request] = None
     let other = runner.fork_attempt(PLACE_R3)
     let other_tag = clone(bytebuf.view_inline(other, 0, 16))
@@ -818,6 +879,53 @@ fn catalog_dispatches_capture_only_to_its_registered_holder(
     }
     let Some(RunFork(_, _, attempt, gen, _)) = selecting else {
         fail("missing Directory selector")
+    }
+    if let SelectorFuture = scenario {
+        let refusal = plan_bytes(runner.DirectoryForkAnswer(
+            generation: gen,
+            outcome: ForkRefusal(Target(Future)),
+        ))
+        let before = catalog_version(r)
+        let _ = apply(mut r, Got(ForkRan(launcher.Attempt(hi: 4, lo: 9), gen, clone(refusal))))
+        assert(catalog_version(r) == before)
+        let _ = apply(mut r, Got(ForkRan(attempt, gen, clone(refusal))))
+        let expected = {
+            let mut answer: Bytes = b"\x82"
+            list.append(mut answer, digest_of(plan_bytes(job)))
+            list.put_word_le(mut answer, approval.withdrawal)
+            list.append(mut answer, b"\x0f\x01")
+            take answer
+        }
+        let mut reopened = restart(take r, 4)
+        let Serving(serving) = hub.role else {
+            fail("missing Hub holder")
+        }
+        idle_stop_child(mut reopened, "hub", serving)
+        op_wake(mut reopened, "hub")
+        answer_opened(mut reopened, "hub", 1)
+        let current_hub = last(reopened, "hub")
+        for ask in [53u64, 54u64] {
+            let from = list.len(reopened.asked)
+            open_place_ask(
+                mut reopened,
+                current_hub,
+                ask,
+                begin_fork_frame(job, approval.withdrawal),
+            )
+            expect(
+                open_place_answer(reopened, current_hub, ask) == Some(clone(expected)),
+                "the selector miss did not reach the Hub",
+            )
+            for i in from .. list.len(reopened.asked) {
+                if let RunFork(..) | Command(_, HostCaptureForkDirectory(..)) = reopened.asked[i] {
+                    fail("retired pre-pin work was issued again")
+                }
+            }
+        }
+        assert(!has_group(reopened, dest) && launches(reopened, dest) == 0)
+        result.unwrap(store.close(take db))
+        close_rig(take reopened)
+        return Ok(())
     }
     let token = store.RestoreToken(
         parent: store.StoreId(hi, lo),

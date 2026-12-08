@@ -547,12 +547,9 @@ fn send_hub_fork(
     if reply[0u64] != 130u8 {
         return Some(b"\x05")
     }
-    // Only definitive refusals returned before reserving any Catalog work
-    // may release the Hub birth. Transport and authority errors leave it pending.
+    // The Catalog has fenced this attempt before pinning any founder.
     let reason = clone(list.slice(reply, 41, list.len(reply)))
-    if reason != b"\x0d"
-        && reason != b"\x0e"
-        && !(list.len(reason) == 10 && reason[0u64] == 1u8 && reason[1u64] == 1u8) {
+    if !definitive_fork_refusal(reason) {
         return Some(b"\x05")
     }
     let removed = host_head(
@@ -579,7 +576,19 @@ fn send_hub_fork(
     }
 }
 
-fn fork_refused_reply(why: places.ForkRefused) -> Bytes {
+pub fn definitive_fork_refusal(reason: Bytes) -> bool noalloc {
+    match list.len(reason) {
+        1u64 => match reason[0u64] {
+            13u8 | 14u8 | 16u8 | 17u8 | 18u8 | 19u8 => true,
+            _ => false,
+        },
+        2u64 => reason[0u64] == 15u8 && reason[1u64] <= 5u8,
+        10u64 => reason[0u64] == 1u8 && reason[1u64] == 1u8,
+        _ => false,
+    }
+}
+
+pub fn fork_refused_reply(why: places.ForkRefused) -> Bytes {
     match why {
         Full(ForkPhysicalBytes) => b"\x13",
         Full(Limit(bound)) => match bound {

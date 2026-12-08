@@ -75,6 +75,9 @@ fn begin_catalog_fork(
                 }
                 let tag = bytebuf.view_inline(w.intent.attempt, 0, 16)
                 if let Some(artifact) = st(store.fetch(tx, t.directory_forks, tag))? {
+                    if let Some(reason) = view artifact.refusal {
+                        return Ok(prepin_refusal(w, e.3, reason))
+                    }
                     if let Some((receipt, _)) = view artifact.verified {
                         let Some(p) = view artifact.pinned else {
                             return Error(Invalid("verified Directory fork has no point"))
@@ -164,8 +167,12 @@ fn begin_catalog_fork(
         Error(Full(Groups(_, maximum))) => publish_full(1u8, maximum),
         _ => return place_unavailable(),
     }
+    prepin_refusal(work, serial, reason)
+}
+
+fn prepin_refusal(w: runner.ForkHandoff, serial: u64, reason: Bytes) -> Bytes {
     let mut reply: Bytes = b"\x82"
-    list.append(mut reply, digest_of(field_bytes(frame.raw, field)))
+    list.append(mut reply, digest_of(plan_bytes(w)))
     list.put_word_le(mut reply, serial)
     list.append(mut reply, reason)
     take reply
@@ -272,6 +279,7 @@ type DirectoryFork: codec + send {
     reseal: u64,
     resident: u64,
     captured_head: Option[u64],
+    refusal: Option[Bytes],
     pinned: Option[store.ForkRestorePlan],
     verified: Option[(runner.ForkReceipt, RestoredLaunch)],
 }
@@ -347,6 +355,9 @@ fn drive_directory_fork(
             }
             let existing = st(store.fetch(tx, t.directory_forks, e.4))?
             if let Some(prior) = view existing {
+                if option.is_some(prior.refusal) {
+                    return Ok(None)
+                }
                 if prior.target.name != w.destination
                     || prior.target.incarnation != job.incarnation {
                     return Error(Exists)
@@ -397,6 +408,7 @@ fn drive_directory_fork(
                 reseal: job.reseal_bytes,
                 resident: place_planned_bytes(source),
                 captured_head: None,
+                refusal: None,
                 pinned: None,
                 verified: None,
             )
@@ -408,6 +420,38 @@ fn drive_directory_fork(
         list.push(mut out, directory_fork_command(work, job, h.node.incarnation))
     }
     Ok(())
+}
+
+fn directory_capture_refused(mut h: Host, holder: launcher.Child, tag: Bytes, reason: Bytes) waits {
+    if list.len(tag) != 16 || !runner.definitive_fork_refusal(reason) {
+        return
+    }
+    let made = store.run(
+        mut h.db,
+        None,
+        (store.copy_env(h.t), store.copy_env(holder), store.copy_env(tag), store.copy_env(reason)),
+        fn(mut tx, e) -> Result[(), Refused] {
+            let t = view e.0
+            let Some(take artifact) = st(store.fetch(tx, t.directory_forks, e.2))? else {
+                return Ok(())
+            }
+            if artifact.source != e.1
+                || option.is_some(artifact.captured_head)
+                || option.is_some(artifact.refusal) {
+                return Ok(())
+            }
+            let Some(job) = st(store.fetch(tx, t.fork_jobs, artifact.target.name))? else {
+                return Ok(())
+            }
+            if job.incarnation != artifact.target.incarnation {
+                return Ok(())
+            }
+            let mut work = take artifact
+            work.refusal = Some(clone(e.3))
+            st(store.put(mut tx, t.directory_forks, e.2, take work))
+        },
+    )
+    let _ = decided(mut h, take made)
 }
 
 fn directory_captured(
@@ -430,7 +474,10 @@ fn directory_captured(
             let Some(found) = st(store.fetch(tx, t.directory_forks, e.2))? else {
                 return Ok(None)
             }
-            if found.source != e.1 || found.expected != e.3 || option.is_some(found.captured_head) {
+            if found.source != e.1
+                || found.expected != e.3
+                || option.is_some(found.captured_head)
+                || option.is_some(found.refusal) {
                 return Ok(None)
             }
             let Some(job) = st(store.fetch(tx, t.fork_jobs, found.target.name))? else {
@@ -535,7 +582,9 @@ fn directory_fork_ran(
             let Some(saved) = st(store.fetch(tx, t.directory_forks, e.1))? else {
                 return Ok(None)
             }
-            if option.is_none(saved.captured_head) || option.is_some(saved.verified) {
+            if option.is_none(saved.captured_head)
+                || option.is_some(saved.verified)
+                || option.is_some(saved.refusal) {
                 return Ok(None)
             }
             let Some(job) = st(store.fetch(tx, t.fork_jobs, saved.target.name))? else {
@@ -604,7 +653,14 @@ fn directory_fork_ran(
                         FoundFork(clone(plan)),
                     )))
                 },
-                _ => Ok(None),
+                ForkRefusal(why) => {
+                    let reason = runner.fork_refused_reply(why)
+                    if option.is_none(work.pinned) && runner.definitive_fork_refusal(reason) {
+                        work.refusal = Some(take reason)
+                        st(store.put(mut tx, t.directory_forks, e.1, take work))?
+                    }
+                    Ok(None)
+                },
             }
         },
     )
