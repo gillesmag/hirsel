@@ -517,7 +517,9 @@ fn flips() -> Result[(), ()] { fail("this run") }
     let plan = run(&["--explain"], 0);
     let hex32 = |s: &str| ContentHash(hirsel_core_ids::hex::decode(s).unwrap().try_into().unwrap());
     let key = hex32(plan["tests"][0]["key"].as_str().unwrap());
-    let snap = super::Snapshot::load(&store, hex32(plan["snapshot"].as_str().unwrap())).unwrap();
+    let snap = super::Snapshot::load(&store, hex32(plan["snapshot"].as_str().unwrap()))
+        .unwrap()
+        .unwrap();
     let claim = snap.only_claim(hirsel_compiler_id::IDENTITY);
     // An earlier run under the same key passed and printed `recorded`.
     let recorded = std::process::Output {

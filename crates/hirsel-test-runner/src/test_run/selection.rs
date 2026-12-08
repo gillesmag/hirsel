@@ -22,6 +22,23 @@ pub fn instances(
         .collect()
 }
 
+/// Intersect captured instances with the checked, name-selected inventory.
+/// Preserve the first occurrence of each pair, including unseeded runs.
+pub fn recorded_instances(
+    tests: &[DefPath],
+    rows: &[(String, Option<u64>)],
+) -> Vec<(DefPath, Option<u64>)> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let inventory: BTreeMap<_, _> = tests.iter().map(|test| (test.to_string(), test)).collect();
+    let mut seen = BTreeSet::new();
+    rows.iter()
+        .filter_map(|(name, seed)| {
+            let &test = inventory.get(name)?;
+            seen.insert((test, *seed)).then(|| (test.clone(), *seed))
+        })
+        .collect()
+}
+
 pub fn select_tests(
     product: &CheckProduct,
     runs: &hirsel_pkg::package_dir::TestRuns,

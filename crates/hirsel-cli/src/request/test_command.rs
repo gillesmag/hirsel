@@ -97,7 +97,7 @@ pub(super) struct Request<'a> {
     pub meter: Meter,
     pub metrics: Option<PathBuf>,
     pub temporary_output: Option<hirsel_store::Scratch>,
-    pub capture: Option<&'a mut Option<test_run::Snapshot>>,
+    pub capture: Option<test_revision::Capture<'a>>,
     pub remote: Option<&'a super::remote_test::TargetRequest>,
 }
 
@@ -169,33 +169,8 @@ impl Request<'_> {
         let narrowed =
             test_failed || remote_failed.is_some() || !filter.is_empty() || !exact.is_empty();
         let rounds = test_seeds.unwrap_or(1);
-        let (tests, instances) = if test_failed || remote_failed.is_some() {
-            let tests = test_run::select_tests(&product, &runs, owner.as_ref(), &[], &[])?;
-            let previous;
-            let failures = if let Some(failures) = remote_failed {
-                failures
-            } else {
-                previous = TestCache::read_only(&test_cache)
-                    .map(|cache| cache.failures(&scope))
-                    .unwrap_or_default();
-                &previous
-            };
-            let instances: Vec<_> = failures
-                .iter()
-                .filter_map(|(failed, seed)| {
-                    let test = tests.iter().find(|test| test.to_string() == *failed)?;
-                    Some((test.clone(), *seed))
-                })
-                .collect();
-            let mut selected: Vec<DefPath> = Vec::new();
-            for (test, _) in &instances {
-                if !selected.contains(test) {
-                    selected.push(test.clone());
-                }
-            }
-            (selected, instances)
-        } else {
-            let tests = test_run::select_tests(&product, &runs, owner.as_ref(), &filter, &exact)?;
+        let tests = test_run::select_tests(&product, &runs, owner.as_ref(), &filter, &exact)?;
+        {
             // Repeated filters select their union. Each must match a test, or a
             // mistyped one would pass beside the others unnoticed.
             let mut misses: Vec<String> = Vec::new();
@@ -219,18 +194,27 @@ impl Request<'_> {
                     }));
                 }
             }
+        }
+        let recorded = capture
+            .as_ref()
+            .map(|capture| capture.instances)
+            .or(remote_failed);
+        let instances = if let Some(recorded) = recorded {
+            test_run::recorded_instances(&tests, recorded)
+        } else if test_failed && remote.is_none() {
+            let history = TestCache::read_only(&test_cache)
+                .map(|cache| cache.failures(&scope))
+                .unwrap_or_default();
+            test_run::recorded_instances(&tests, &history)
+        } else {
             if remote.is_some() {
                 super::remote_test::admit_plan(tests.len(), rounds)?;
             }
-            let instances = test_run::instances(
-                &tests,
-                test_sim,
-                test_seeds.unwrap_or(1),
-                test_seed,
-                seed_base,
-            );
-            (tests, instances)
+            test_run::instances(&tests, test_sim, rounds, test_seed, seed_base)
         };
+        if remote_failed.is_some() {
+            super::remote_test::admit_plan(instances.len(), 1)?;
+        }
         if remote.is_some() && narrowed && instances.is_empty() {
             return Err("the target selected no test instances".into());
         }
@@ -251,6 +235,11 @@ impl Request<'_> {
             engines.push(Engine::Native(options.backend));
         }
         if link_only {
+            let mut seen = std::collections::BTreeSet::new();
+            let tests: Vec<_> = instances
+                .into_iter()
+                .filter_map(|(test, _)| seen.insert(test.clone()).then_some(test))
+                .collect();
             return Ok(Outcome::Exit(crate::link_only::link_only(
                 product, &options, &runs, &tests, json,
             )));
@@ -293,7 +282,6 @@ impl Request<'_> {
                 options,
                 engines,
                 runs,
-                tests,
                 instances,
                 repro,
                 fail_fast,
@@ -309,7 +297,6 @@ impl Request<'_> {
                 cache,
                 corpus,
                 corpus_requested: corpus_path.is_some(),
-                sim: test_sim,
                 replay: test_replay,
                 replay_tape: test_tape,
                 laws: test_laws,
@@ -326,9 +313,6 @@ impl Request<'_> {
                     test_jobs.map_or_else(test_run::affinity_jobs, Ok)?
                 },
                 timeout: test_timeout,
-                seeds: test_seeds.unwrap_or(1),
-                seed: test_seed,
-                seed_base,
                 plain_runtime: installed.as_ref().and_then(|installed| {
                     let flavour = if charge_observation {
                         Flavour::OBSERVED
@@ -347,7 +331,7 @@ impl Request<'_> {
             },
         );
         if let Some(capture) = capture {
-            *capture = Some(session.into_snapshot());
+            *capture.result = Some(session.into_snapshot());
             return Ok(Outcome::Exit(0));
         }
         if test_explain {
@@ -359,10 +343,11 @@ impl Request<'_> {
                         base,
                         &test_cache,
                         comparison.expect("a comparison has inputs"),
+                        session.snapshot(),
                     )
                 })
                 .transpose()?;
-            return Ok(Outcome::Exit(session.explain(base.as_ref())?));
+            return Ok(Outcome::Exit(session.explain(base.as_ref(), test_failed)?));
         }
         Ok(Outcome::Test(Box::new(session)))
     }

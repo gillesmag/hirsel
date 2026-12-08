@@ -964,13 +964,14 @@ in one or several members. Repeating a definition selects it once. Members with 
 requested definition are skipped. The command refuses malformed paths, unknown definitions,
 and definitions outside the workspace. With or without `--workspace`, an `--exact`
 definition that exists but is not a test of its package is refused with status 2, naming
-the selector; `--exact` never selects zero tests. `--locked` checks the same workspace lock as a
-package-directory invocation. `--filter TEXT` selects the tests whose definition path
-contains `TEXT`. Repeated `--filter` options select the union: a test runs when its path
-contains any of them, and a test that several match runs once. `--filter` applies to each
-member and cannot be combined with `--exact`. A member that no filter matches a test in is
-skipped and shown as `skipped: no matching test instances`; the status reflects only the
-members that ran. Each filter must match a test. A filter that matches no test in any
+the selector. `--locked` checks the same workspace lock as a package-directory invocation.
+`--filter TEXT` selects the tests whose definition path contains `TEXT`. Repeated `--filter`
+options select the union: a test is selected when its path contains any of them, and a test
+that several match is selected once. `--filter` applies to each member and intersects with
+`--exact`. A member with no matching test instances is skipped and shown as `skipped: no
+matching test instances`; if no member runs a test or refusal case under `--failed`, execution
+exits 2. Each filter must match a checked test allowed by the exact selectors, before failure
+history is considered. A filter that matches no such test in any
 member, or in the one package of a direct invocation, is refused with status 2 naming that
 filter, whether or not the other filters match. A direct invocation refuses before it runs
 any test. A workspace refuses after its members have run and reported. To select one
@@ -1925,9 +1926,12 @@ test and seed's bindings, eligibility, action and reason. It runs no tests and p
 no pass. When the `--test-cache` pass store exists, it stores the plan's snapshot there
 under the printed digest, so a later `--since DIGEST` compares against it; a snapshot of an earlier format
 is refused. `--since BASE` compares that plan to a stored snapshot digest or
-a checked Git revision. It reports differences in reached instances and launch inputs.
-Every requested test remains in the plan. A comparison reports changes independently
-of whether the current pass is in the store.
+a checked Git revision. Snapshot v3 stores ordered `(definition, optional seed, plan reference)`
+rows and shares plans and closure leaves. The comparison reports added and removed test
+instances and changes to their reached instances and launch inputs. A revision comparison
+uses the current selection intersected with the revision's checked inventory; it never
+reads failure history from the temporary checkout. Comparison is independent of whether
+the current pass is in the store.
 
 A seeded determined run also derives a closed single-unit dispatch schedule
 from its seed. The schedule stream is independent of the world seed supplied
@@ -1956,13 +1960,16 @@ under `summary`, with keys `passed`, `failed`, `timed_out`, `cached` and `not_ru
   For one package, `--json` prints a document with `mode: "list"` and a `tests`
   array. Each instance has a `definition` and a `seed`. The seed is null for an
   unseeded instance.
-- **`--failed`** runs each instance, with its seed, whose last run in this package
-  directory failed, timed out or stopped. The record lives in the `--test-cache` pass
-  store, keyed by the package directory's canonical path. Every run that executes a test
-  replaces that test's instances in the record. A test that no longer exists is
-  dropped. `--failed` cannot be combined with `--filter`, `--exact`, `--sim`, `--seed`,
-  `--seeds`, `--seed-base` or `--explain`. With no recorded failure it selects no test;
-  refusal cases still run, as under any selection.
+- **`--failed`** selects the recorded failed, timed out or stopped instances of the
+  checked tests allowed by `--filter` and `--exact`. It keeps the history's order and
+  selects each `(definition, optional seed)` once; an unseeded instance is not seed zero.
+  A test that no longer exists is ignored. History lives in `--test-cache`, keyed by the
+  canonical package directory. Executing any instance of a test replaces that test's
+  entire failure set, leaving other definitions alone. `--list` and `--explain` never
+  change failure history and show an empty selection if nothing matches it. Execution
+  with no selected instances exits 2 unless there are refusal cases, which still run.
+  `--failed` conflicts with `--sim`, `--seed`, `--seeds` and `--seed-base`. Remote tests
+  select from client history, including an explicitly empty history, never the worker's.
 - **`-j N`** runs up to N test instances at once. Each instance reaches, looks up,
   builds and runs its test on its own worker. Test builds share the compiler process's
   memory grant. Each admitted build uses one thread and releases its seat before

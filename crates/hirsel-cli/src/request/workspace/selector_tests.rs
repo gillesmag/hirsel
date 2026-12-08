@@ -148,9 +148,23 @@ fn workspace_selectors_run_the_requested_bodies() {
             run(
                 locked,
                 &["--exact", A, "--filter", "selected_one"],
+                &[A],
+                0,
+                "",
+            );
+            run(
+                locked,
+                &["--failed", "--exact", A, "--filter", "selected_one"],
                 &[],
                 2,
-                "--filter and --exact cannot be combined",
+                "no recorded failed test instances selected",
+            );
+            run(
+                locked,
+                &["--failed", "--exact", A, "--filter", "selected_two"],
+                &[],
+                2,
+                "--filter \"selected_two\" matches no test in the workspace",
             );
             for (bad, reason) in [
                 (

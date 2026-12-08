@@ -15,7 +15,7 @@ use hirsel_pkg::{
     package_workspace::Workspace,
 };
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -198,12 +198,9 @@ fn plan(compiler: CompilerIdentity, root: &Path, input: snapshot::Input) -> Resu
         return Err("option unavailable in a target test request".into());
     }
     if let Some(failed) = &input.failed {
-        let mut distinct = BTreeSet::new();
-        if failed.len() > ROWS
-            || failed.iter().any(|instance| {
-                hirsel_core_ids::DefPath::from_full(&instance.0).is_none()
-                    || !distinct.insert(instance)
-            })
+        if failed
+            .iter()
+            .any(|(name, _)| hirsel_core_ids::DefPath::from_full(name).is_none())
         {
             return Err("invalid target failed-test selection".into());
         }

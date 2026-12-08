@@ -19,7 +19,7 @@ pub(super) struct TestPlan {
 }
 
 impl TestPlan {
-    pub(super) fn refused(_test: DefPath, reason: String) -> Self {
+    pub(super) fn refused(reason: String) -> Self {
         Self {
             checked: Err(reason),
             effective: None,
@@ -27,7 +27,7 @@ impl TestPlan {
     }
 
     pub(super) fn of(
-        test: DefPath,
+        test: &DefPath,
         product: &CheckProduct,
         options: &NativeOptions,
         prepare: &Prepare,
@@ -35,14 +35,14 @@ impl TestPlan {
     ) -> Self {
         let recorded = (prepare.laws || prepare.debug).then_some(prepare.plain_runtime.as_deref());
         let checked =
-            match super::TestProduct(product).checked_test_launch(&test, options, recorded, true) {
+            match super::TestProduct(product).checked_test_launch(test, options, recorded, true) {
                 Ok(checked) => checked,
-                Err(stop) => return Self::refused(test, stop.to_string()),
+                Err(stop) => return Self::refused(stop.to_string()),
             };
         let effective = Some(super::identity::bindings(checked.decl, &checked.options));
         let plan = checked.plan(
             product,
-            &test,
+            test,
             &prepare.runner,
             prepare.laws,
             recorded.is_some(),
@@ -100,37 +100,56 @@ impl Leaves {
 pub struct Snapshot {
     format: u32,
     owner: Option<PackageId>,
-    seed: Option<u64>,
-    rounds: u64,
     laws: bool,
     coverage: bool,
     timeout: Option<Duration>,
     leaves: Leaves,
-    pub(super) tests: BTreeMap<DefPath, TestPlan>,
+    plans: Vec<TestPlan>,
+    rows: Vec<(DefPath, Option<u64>, usize)>,
 }
 
 impl Snapshot {
-    const DOMAIN: &'static str = "hirsel.test-snapshot.v2";
-    const FORMAT: u32 = 2;
+    const DOMAIN: &'static str = "hirsel.test-snapshot.v3";
+    const FORMAT: u32 = 3;
 
     pub(super) fn new(
         prepare: &Prepare,
-        leaves: Leaves,
-        tests: BTreeMap<DefPath, TestPlan>,
+        mut plan: impl FnMut(&DefPath, bool, &mut Leaves) -> TestPlan,
     ) -> Self {
+        let mut leaves = Leaves::default();
+        let mut plans = Vec::new();
+        let mut refs = BTreeMap::new();
+        let rows = prepare
+            .instances
+            .iter()
+            .map(|(test, seed)| {
+                // With one engine and fixed request inputs, only seed presence
+                // changes the effective launch configuration. The key uses its value.
+                let at = *refs.entry((test, seed.is_some())).or_insert_with(|| {
+                    let at = plans.len();
+                    plans.push(plan(test, seed.is_some(), &mut leaves));
+                    at
+                });
+                (test.clone(), *seed, at)
+            })
+            .collect();
         Self {
             format: Self::FORMAT,
             owner: prepare.owner.clone(),
-            seed: prepare
-                .sim
-                .then_some(prepare.seed.unwrap_or(prepare.seed_base)),
-            rounds: prepare.seeds,
             laws: prepare.laws,
             coverage: prepare.coverage.is_some(),
             timeout: prepare.timeout,
             leaves,
-            tests,
+            plans,
+            rows,
         }
+    }
+
+    pub fn selection(&self) -> Vec<(String, Option<u64>)> {
+        self.rows
+            .iter()
+            .map(|(test, seed, _)| (test.to_string(), *seed))
+            .collect()
     }
 
     /// The digest a snapshot's canonical bytes are printed and stored under.
@@ -142,25 +161,36 @@ impl Snapshot {
     }
 
     /// A stored snapshot of this format. Another format's is refused.
-    pub fn load(cache: &TestCache, digest: ContentHash) -> Option<Self> {
-        let bytes = cache.snapshot(digest)?;
-        if Self::digest(&bytes) != digest {
-            return None;
+    pub fn load(cache: &TestCache, digest: ContentHash) -> io::Result<Option<Self>> {
+        let Some(bytes) = cache.snapshot(digest) else {
+            return Ok(None);
+        };
+        if !bytes.starts_with(&Self::FORMAT.to_le_bytes()) {
+            return Err(io::Error::other("unsupported test snapshot format"));
         }
-        let snapshot: Self = hirsel_core_driver::decode(&bytes)?;
-        (snapshot.format == Self::FORMAT).then_some(snapshot)
+        if Self::digest(&bytes) != digest {
+            return Err(io::Error::other("test snapshot digest mismatch"));
+        }
+        hirsel_core_driver::decode(&bytes)
+            .filter(|snapshot: &Self| {
+                snapshot
+                    .rows
+                    .iter()
+                    .all(|(_, _, at)| *at < snapshot.plans.len())
+                    && snapshot
+                        .plans
+                        .iter()
+                        .filter_map(|plan| plan.checked.as_ref().ok())
+                        .flat_map(|plan| &plan.leaves)
+                        .all(|&at| (at as usize) < snapshot.leaves.table.len())
+            })
+            .map(Some)
+            .ok_or_else(|| io::Error::other("invalid test snapshot"))
     }
 
     #[cfg(test)]
     pub(super) fn only_claim(&self, compiler: CompilerIdentity) -> super::cache::Claim {
-        let inst = self
-            .tests
-            .values()
-            .next()
-            .unwrap()
-            .checked
-            .as_ref()
-            .unwrap();
+        let inst = self.plans[self.rows[0].2].checked.as_ref().unwrap();
         super::cache::Claim {
             config: inst.inputs.unwrap(),
             domain: Domain::host(compiler),
@@ -177,6 +207,7 @@ impl Snapshot {
         force: bool,
         json: bool,
         base: Option<&Self>,
+        allow_empty: bool,
     ) -> io::Result<i32> {
         if base.is_some_and(|base| base.owner != self.owner) {
             return Err(io::Error::other(
@@ -192,79 +223,83 @@ impl Snapshot {
             eprintln!("hirsel: could not store test snapshot {root}: {error}");
         }
         drop(bytes);
+        let prior = base.map(|base| {
+            base.rows
+                .iter()
+                .map(|(test, seed, at)| ((test, *seed), &base.plans[*at]))
+                .collect::<BTreeMap<_, _>>()
+        });
         let mut rows = Vec::new();
         let mut refused = false;
-        for round in 0..self.rounds {
-            if self.tests.is_empty() {
-                break;
-            }
-            let seed = self.seed.map(|seed| seed + round);
-            for (test, plan) in &self.tests {
-                let mut row = json!({
-                    "test": test.to_string(), "seed": seed, "bindings": plan.effective,
-                });
-                let (eligible, action, reason) = match &plan.checked {
-                    Err(stop) => {
-                        refused = true;
-                        (false, "refused", stop.as_str())
-                    }
-                    Ok(plan) => match plan.key(seed) {
-                        None => (
-                            false,
-                            "execute",
-                            plan.live.as_deref().unwrap_or("live launch"),
-                        ),
-                        Some(key) => {
-                            row["key"] = json!(key.to_string());
-                            match cache {
-                                Some(cache) if cache.disputed(key) => {
-                                    (false, "execute", "disputed pass")
-                                }
-                                _ if force => (true, "execute", "forced execution"),
-                                Some(cache) => {
-                                    let claim = super::cache::Claim {
-                                        config: plan.inputs.expect("a keyed plan carries inputs"),
-                                        domain: Domain::host(compiler),
-                                        epoch: plan.epoch,
-                                    };
-                                    match cache.lookup(key, &claim, self.laws, self.coverage) {
-                                        Ok(_) => (true, "hit", "matching pass"),
-                                        Err(miss @ super::cache::Miss::Disputed) => {
-                                            (false, "execute", miss.reason())
-                                        }
-                                        Err(miss) => (true, "execute", miss.reason()),
-                                    }
-                                }
-                                None => (true, "execute", "shared pass store unavailable"),
-                            }
-                        }
-                    },
-                };
-                row["eligible"] = json!(eligible);
-                row["action"] = json!(action);
-                row["reason"] = json!(reason);
-                if let Some(base) = base {
-                    let changes = match base.tests.get(test) {
-                        None => vec![json!({"test": "added"})],
-                        Some(prior) => changes(test, (&base.leaves, prior), (&self.leaves, plan)),
-                    };
-                    row["changes"] = json!(changes);
+        for (test, seed, at) in &self.rows {
+            let seed = *seed;
+            let plan = &self.plans[*at];
+            let mut row = json!({
+                "test": test.to_string(), "seed": seed, "bindings": plan.effective,
+            });
+            let (eligible, action, reason) = match &plan.checked {
+                Err(stop) => {
+                    refused = true;
+                    (false, "refused", stop.as_str())
                 }
-                rows.push(row);
+                Ok(plan) => match plan.key(seed) {
+                    None => (
+                        false,
+                        "execute",
+                        plan.live.as_deref().unwrap_or("live launch"),
+                    ),
+                    Some(key) => {
+                        row["key"] = json!(key.to_string());
+                        match cache {
+                            Some(cache) if cache.disputed(key) => {
+                                (false, "execute", "disputed pass")
+                            }
+                            _ if force => (true, "execute", "forced execution"),
+                            Some(cache) => {
+                                let claim = super::cache::Claim {
+                                    config: plan.inputs.expect("a keyed plan carries inputs"),
+                                    domain: Domain::host(compiler),
+                                    epoch: plan.epoch,
+                                };
+                                match cache.lookup(key, &claim, self.laws, self.coverage) {
+                                    Ok(_) => (true, "hit", "matching pass"),
+                                    Err(miss @ super::cache::Miss::Disputed) => {
+                                        (false, "execute", miss.reason())
+                                    }
+                                    Err(miss) => (true, "execute", miss.reason()),
+                                }
+                            }
+                            None => (true, "execute", "shared pass store unavailable"),
+                        }
+                    }
+                },
+            };
+            row["eligible"] = json!(eligible);
+            row["action"] = json!(action);
+            row["reason"] = json!(reason);
+            if let (Some(base), Some(prior)) = (base, &prior) {
+                let changes = match prior.get(&(test, seed)) {
+                    None => vec![json!({"test": "added"})],
+                    Some(prior) => changes(test, (&base.leaves, prior), (&self.leaves, plan)),
+                };
+                row["changes"] = json!(changes);
             }
+            rows.push(row);
         }
         let mut removed = Vec::new();
         let mut profile = Vec::new();
         if let Some(base) = base {
+            let current: std::collections::BTreeSet<_> = self
+                .rows
+                .iter()
+                .map(|(test, seed, _)| (test, *seed))
+                .collect();
             removed.extend(
-                base.tests
-                    .keys()
-                    .filter(|test| !self.tests.contains_key(*test))
-                    .map(ToString::to_string),
+                base.rows
+                    .iter()
+                    .filter(|(test, seed, _)| !current.contains(&(test, *seed)))
+                    .map(|(test, seed, _)| json!({"test": test.to_string(), "seed": seed})),
             );
-            if (base.seed, base.rounds) != (self.seed, self.rounds) {
-                profile.push("seed range");
-            }
             if (base.laws, base.coverage) != (self.laws, self.coverage) {
                 profile.push("observations");
             }
@@ -272,11 +307,8 @@ impl Snapshot {
                 profile.push("timeout");
             }
         }
-        let exit = if self.tests.is_empty() {
-            2
-        } else {
-            i32::from(refused)
-        };
+        let no_tests = self.rows.is_empty() && !allow_empty;
+        let exit = if no_tests { 2 } else { i32::from(refused) };
         let mut out = hirsel_guard::output::stdout().lock();
         if json {
             let result = json!({
@@ -293,7 +325,7 @@ impl Snapshot {
             if exit == 0 {
                 env.outcome =
                     hirsel_envelope::Outcome::new("Explained", hirsel_envelope::Effect::None);
-            } else if self.tests.is_empty() {
+            } else if no_tests {
                 env.fail_simple(
                     hirsel_envelope::RefusalCode::NoTests,
                     hirsel_envelope::ExitClass::Invalid,
@@ -352,8 +384,13 @@ impl Snapshot {
                     }
                 }
             }
-            for test in removed {
-                writeln!(out, "removed {test}")?;
+            for row in removed {
+                let test = row["test"].as_str().unwrap();
+                if let Some(seed) = row["seed"].as_u64() {
+                    writeln!(out, "removed {test} (seed {seed})")?;
+                } else {
+                    writeln!(out, "removed {test}")?;
+                }
             }
         }
         Ok(exit)

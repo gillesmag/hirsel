@@ -397,9 +397,6 @@ impl CompilerFlags {
         if flags.test_schedule.debug && (flags.test_replay || flags.corpus_path.is_some()) {
             return Err("test: --debug refuses --replay and --property-corpus".into());
         }
-        if !flags.test_filter.is_empty() && !flags.test_exact.is_empty() {
-            return Err("test: --filter and --exact cannot be combined".into());
-        }
         if flags.expect_verdict.is_some() && !flags.test_replay {
             return Err("--expect-verdict requires --replay".into());
         }
@@ -410,13 +407,10 @@ impl CompilerFlags {
         }
         if flags.test_schedule.failed {
             let conflict = [
-                (!flags.test_filter.is_empty(), "--filter"),
-                (!flags.test_exact.is_empty(), "--exact"),
                 (flags.test_sim, "--sim"),
                 (flags.test_seed.is_some(), "--seed"),
                 (flags.test_seeds.is_some(), "--seeds"),
                 (flags.seed_base.is_some(), "--seed-base"),
-                (flags.test_explain, "--explain"),
             ]
             .into_iter()
             .find_map(|(given, flag)| given.then_some(flag));

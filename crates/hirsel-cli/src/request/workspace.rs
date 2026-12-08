@@ -165,6 +165,8 @@ fn run_manifest(
     // A root that is also a package is its own first member.
     let test_mode = invocation.command.name == "test";
     let list = is_listing(&invocation);
+    let rerun_failures = invocation.options.contains(&Opt::TestFailed);
+    let explain = invocation.options.contains(&Opt::ExplainTests);
     let json = invocation.options.contains(&Opt::Json);
     let exact = if test_mode {
         exact_members(&root, &invocation)?
@@ -216,7 +218,7 @@ fn run_manifest(
     if !filters.is_empty() && members.iter().all(|(_, skip)| skip.is_some()) {
         return unmatched(&filters);
     }
-    if members.is_empty() && !list && !json {
+    if members.is_empty() && !list && !json && !rerun_failures {
         return conclude(Outcome::Exit(0));
     }
     let threads = if test_mode {
@@ -252,7 +254,10 @@ fn run_manifest(
             |(k, (member, skip))| {
                 if let Some(reason) = skip {
                     let _turn = turn.wait(k);
-                    return Ok((MemberResult::Skipped(*reason), Vec::new()));
+                    return Ok((
+                        MemberResult::Skipped(*reason),
+                        filters.iter().map(|s| s.to_string()).collect(),
+                    ));
                 }
                 // Workspace tests prepare and run one member at a time. Give
                 // backend workers the same diagnostic label as the member thread.
@@ -327,23 +332,23 @@ fn run_manifest(
             },
         )
     })?;
-    // A skipped member matched none of the filters.
+    // A valid filter can match the member's checked inventory even if every
+    // matching test is absent from its failure history.
     let missed: Vec<&str> = filters
         .iter()
         .copied()
         .filter(|filter| {
-            results.iter().all(|(result, misses)| {
-                matches!(result, MemberResult::Skipped(_)) || misses.iter().any(|m| m == filter)
-            })
+            results
+                .iter()
+                .all(|(_, misses)| misses.iter().any(|m| m == filter))
         })
         .collect();
     let results: Vec<MemberResult> = results.into_iter().map(|(result, _)| result).collect();
-    if !filters.is_empty()
-        && results
-            .iter()
-            .all(|result| matches!(result, MemberResult::Skipped(_)))
-    {
-        return unmatched(&filters);
+    let all_skipped = results
+        .iter()
+        .all(|result| matches!(result, MemberResult::Skipped(_)));
+    if all_skipped && !missed.is_empty() {
+        return unmatched(&missed);
     }
     let failed: Vec<_> = members
         .iter()
@@ -354,7 +359,10 @@ fn run_manifest(
     if json && !missed.is_empty() {
         return unmatched(&missed);
     }
-    let exit_code = failed.first().map_or(0, |&(_, code)| code);
+    let no_failures_selected = rerun_failures && !list && !explain && all_skipped;
+    let exit_code = failed
+        .first()
+        .map_or(if no_failures_selected { 2 } else { 0 }, |&(_, code)| code);
     if list {
         report::print_listing(
             members
@@ -376,17 +384,18 @@ fn run_manifest(
     if !missed.is_empty() {
         return unmatched(&missed);
     }
-    let Some(&(_, code)) = failed.first() else {
-        return conclude(Outcome::Exit(0));
-    };
     if !json {
-        let failed: Vec<String> = failed
-            .iter()
-            .map(|(member, code)| format!("{member} (exit {code})"))
-            .collect();
-        eprintln!("hirsel: members that failed: {}", failed.join(", "));
+        if no_failures_selected {
+            eprintln!("hirsel: no recorded failed test instances selected");
+        } else if !failed.is_empty() {
+            let failed: Vec<String> = failed
+                .iter()
+                .map(|(member, code)| format!("{member} (exit {code})"))
+                .collect();
+            eprintln!("hirsel: members that failed: {}", failed.join(", "));
+        }
     }
-    conclude(Outcome::Exit(code))
+    conclude(Outcome::Exit(exit_code))
 }
 
 fn print_member_output(
@@ -553,6 +562,11 @@ fn run_member(
                     (MemberResult::Skipped(Skip::NoMatchingTests), None)
                 }
                 Ok(Outcome::TestList(listing)) => (MemberResult::Listed(listing), None),
+                Ok(Outcome::Test(session))
+                    if session.no_tests() && invocation.options.contains(&Opt::TestFailed) =>
+                {
+                    (MemberResult::Skipped(Skip::NoMatchingTests), None)
+                }
                 Ok(Outcome::Test(session)) => (MemberResult::Exit(0), Some(session)),
                 Ok(Outcome::Launch(_)) => {
                     unreachable!("a workspace member request launches nothing")

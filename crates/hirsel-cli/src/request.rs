@@ -41,7 +41,7 @@ fn run_compiler_request(
     package_input: PackageInput,
     remote: Option<std::sync::Arc<Remote>>,
     verdict_epochs: std::sync::Arc<std::collections::BTreeMap<String, u64>>,
-    capture: Option<&mut Option<hirsel_test_runner::test_run::Snapshot>>,
+    capture: Option<test_revision::Capture<'_>>,
     dev: Option<launch::dev::compiler::BuildRequest<'_, '_>>,
     mut fix: Option<&mut output::fix::Run>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {

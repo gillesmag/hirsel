@@ -18,7 +18,6 @@ pub fn summarize(rows: &[serde_json::Value]) -> Summary {
 use super::failure::{self, Repro};
 use super::launch::{LaunchSpec, Plan, Ran};
 use super::replay::{self, Recording};
-pub use super::selection::{instances, select_tests};
 use super::snapshot::{Snapshot, TestPlan};
 use super::tapes::{self, Pending, Tape};
 use super::{Engine, RunCoverage, Runner, Source, TestCache, TestLaunch, TestOutcome};
@@ -26,7 +25,7 @@ use crate::property_corpus::{self, Corpus, SavedEntry};
 use hirsel_core_driver::Meter;
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop};
 use hirsel_core_ids::{DefPath, PackageId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -461,8 +460,6 @@ pub struct Prepare {
     pub product: Arc<CheckProduct>,
     pub options: NativeOptions,
     pub runs: hirsel_pkg::package_dir::TestRuns,
-    /// The selected tests, each once, in selection order.
-    pub tests: Vec<DefPath>,
     /// Each run of a selected test and its seed, in report order.
     pub instances: Vec<(DefPath, Option<u64>)>,
     /// The engines each instance runs on, in order; never empty. A test passes
@@ -487,7 +484,6 @@ pub struct Prepare {
     pub corpus: Option<Corpus>,
     pub corpus_requested: bool,
     pub cache: Option<TestCache>,
-    pub sim: bool,
     pub replay: bool,
     /// `--replay --tape TAPE`: the tape each selected run replays.
     pub replay_tape: Option<PathBuf>,
@@ -498,9 +494,6 @@ pub struct Prepare {
     pub coverage: Option<super::Flags>,
     pub jobs: NonZeroUsize,
     pub timeout: Option<Duration>,
-    pub seeds: u64,
-    pub seed: Option<u64>,
-    pub seed_base: u64,
     pub runner: Runner,
     pub plain_runtime: Option<PathBuf>,
     pub expect_verdict: Option<String>,
@@ -602,33 +595,45 @@ impl TestSession {
         } else {
             1
         };
-        for (test, seed) in instances {
+        let configure = |test: &DefPath, seeded, engine: Engine| {
+            let mut configured = super::selection::configure(
+                product,
+                runs,
+                options,
+                test,
+                seeded,
+                prepare.corpus_requested,
+                *replay,
+            )?;
+            if let Engine::Native(backend) = engine {
+                configured.backend = backend;
+            }
+            if several {
+                configured.output = configured.output.join(engine.name());
+            }
+            let sealed_creds = match runs.sealed_creds(test) {
+                Some(entries) => {
+                    super::launch::resolve_sealed_creds(product, test, &configured, entries)?
+                }
+                None => Vec::new(),
+            };
+            Ok::<_, NativeStop>((configured, sealed_creds))
+        };
+        // Explanation checks plans without expanding execution units.
+        let snapshot = prepare.explain.then(|| {
+            Snapshot::new(&prepare, |test, seeded, leaves| {
+                match configure(test, seeded, engines[0]) {
+                    Ok((options, _)) => TestPlan::of(test, product, &options, &prepare, leaves),
+                    Err(stop) => TestPlan::refused(stop.to_string()),
+                }
+            })
+        });
+        for (test, seed) in instances.iter().filter(|_| !prepare.explain) {
             for &engine in engines {
-                let mut configured = super::selection::configure(
-                    product,
-                    runs,
-                    options,
-                    test,
-                    seed.is_some(),
-                    prepare.corpus_requested,
-                    *replay,
-                );
-                if let Ok(test_options) = &mut configured {
-                    if let Engine::Native(backend) = engine {
-                        test_options.backend = backend;
-                    }
-                    if several {
-                        test_options.output = test_options.output.join(engine.name());
-                    }
-                }
-                let mut sealed_creds = Vec::new();
-                if let (Ok(test_options), Some(entries)) = (&configured, runs.sealed_creds(test)) {
-                    match super::launch::resolve_sealed_creds(product, test, test_options, entries)
-                    {
-                        Ok(resolved) => sealed_creds = resolved,
-                        Err(stop) => configured = Err(stop),
-                    }
-                }
+                let (configured, sealed_creds) = match configure(test, seed.is_some(), engine) {
+                    Ok((options, creds)) => (Ok(options), creds),
+                    Err(stop) => (Err(stop), Vec::new()),
+                };
                 let needs = configured.as_ref().is_ok_and(|test_options| {
                     super::TestProduct(product).test_needs_exclusive_run(test, test_options)
                 });
@@ -651,28 +656,6 @@ impl TestSession {
                 units.push(unit);
             }
         }
-        // Only an explanation plans ahead; a run plans each test as it builds it.
-        let snapshot = prepare.explain.then(|| {
-            let mut seen = BTreeSet::new();
-            let mut leaves = Default::default();
-            let tests = units
-                .iter()
-                .filter(|unit| seen.insert(unit.test.clone()))
-                .map(|unit| {
-                    let Phase::Start(options) = &unit.phase else {
-                        unreachable!()
-                    };
-                    let row = match options {
-                        Ok(options) => {
-                            TestPlan::of(unit.test.clone(), product, options, &prepare, &mut leaves)
-                        }
-                        Err(stop) => TestPlan::refused(unit.test.clone(), stop.to_string()),
-                    };
-                    (unit.test.clone(), row)
-                })
-                .collect();
-            Snapshot::new(&prepare, leaves, tests)
-        });
         // A sweep owns the request's launch budget until all its ordinals retire.
         let serial = options.test_sweep.is_some()
             || units.len() <= 1
@@ -683,10 +666,10 @@ impl TestSession {
             || options.logical_charge_report.is_some()
             || !matches!(prepare.runner, Runner::Native);
         let jobs = if serial { 1 } else { prepare.jobs.get() };
-        let no_tests = prepare.tests.is_empty() && prepare.refusals.is_empty();
+        let no_tests = instances.is_empty() && prepare.refusals.is_empty();
         let reach = (prepare.laws && !prepare.explain)
             .then(|| prepare.owner.clone())
-            .and_then(|owner| owner.or_else(|| Some(prepare.tests.first()?.0.package.clone())))
+            .and_then(|owner| owner.or_else(|| Some(instances.first()?.0.0.package.clone())))
             .map(|package| super::tripwires::Suite::new(&prepare.product, package));
         // Native test sessions (Cranelift and LLVM, development and release)
         // stage their builds before assembly so the checked product is dropped
@@ -709,11 +692,12 @@ impl TestSession {
             (!prepare.explain).then_some(prepare.product)
         };
         prepare.meter.finish("test planning");
-        let building = prepare
-            .tests
-            .iter()
-            .map(|test| (test.clone(), Mutex::new(())))
-            .collect();
+        let mut building = BTreeMap::new();
+        for (test, _, _) in &runs_of {
+            building
+                .entry(test.clone())
+                .or_insert_with(|| Mutex::new(()));
+        }
         Self {
             units: Units {
                 product,
@@ -782,14 +766,25 @@ impl TestSession {
         self.snapshot.expect("an explained session has a snapshot")
     }
 
-    pub fn explain(&self, base: Option<&Snapshot>) -> io::Result<i32> {
+    pub fn snapshot(&self) -> &Snapshot {
+        self.snapshot
+            .as_ref()
+            .expect("an explained session has a snapshot")
+    }
+
+    pub fn no_tests(&self) -> bool {
+        self.units.no_tests
+    }
+
+    pub fn explain(&self, base: Option<&Snapshot>, allow_empty: bool) -> io::Result<i32> {
         let u = &self.units;
-        self.snapshot.as_ref().expect("explained snapshot").write(
+        self.snapshot().write(
             u.cache.as_ref(),
             u.options.compiler,
             u.rerun,
             u.json,
             base,
+            allow_empty,
         )
     }
 }

@@ -256,7 +256,9 @@ impl TestCache {
     pub fn record_result_rows(&self, scope: &Path, rows: &[serde_json::Value]) -> io::Result<()> {
         let ran = rows
             .iter()
-            .filter(|row| row["refusal"] != true && row["not_run"] != true)
+            .filter(|row| {
+                row["refusal"] != true && row["not_run"] != true && row["source"] != "cached"
+            })
             .filter_map(|row| {
                 Some((
                     row["definition"].as_str()?,
@@ -283,13 +285,15 @@ impl TestCache {
         ran: &std::collections::BTreeSet<String>,
         failed: Vec<(String, Option<u64>)>,
     ) -> io::Result<()> {
-        if !self.write || !self.local_store {
+        if !self.write || !self.local_store || self.read_only || ran.is_empty() {
             return Ok(());
         }
         let key = Self::failures_key(scope);
         let mut record = self.failures(scope);
         record.retain(|(test, _)| !ran.contains(test));
         record.extend(failed);
+        let mut distinct = std::collections::BTreeSet::new();
+        record.retain(|row| distinct.insert(row.clone()));
         self.store.put_mutable(
             key,
             &hirsel_core_driver::encode(&Failures {

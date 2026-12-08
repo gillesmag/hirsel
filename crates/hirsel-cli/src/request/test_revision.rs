@@ -5,6 +5,11 @@ use hirsel_test_runner::test_run::Snapshot;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
+pub(super) struct Capture<'a> {
+    pub instances: &'a [(String, Option<u64>)],
+    pub result: &'a mut Option<Snapshot>,
+}
+
 pub(super) struct Inputs {
     request: Request<Opt>,
     store: Option<Result<hirsel_pkg_registry::package_sources::PackageSources, &'static str>>,
@@ -46,18 +51,22 @@ pub(super) fn baseline(
     base: &str,
     pass_store: &Path,
     inputs: Inputs,
+    current: &Snapshot,
 ) -> Result<Snapshot, Box<dyn Error>> {
     if let Ok(digest) = hirsel_core_driver::native::recipe_build::parse_root(
         base.strip_prefix("sha256:").unwrap_or(base),
-    ) && let Some(snapshot) = hirsel_test_runner::test_run::TestCache::read_only(pass_store)
-        .and_then(|cache| Snapshot::load(&cache, digest))
-    {
-        return Ok(snapshot);
+    ) {
+        if let Some(cache) = hirsel_test_runner::test_run::TestCache::read_only(pass_store)
+            && let Some(snapshot) = Snapshot::load(&cache, digest)?
+        {
+            return Ok(snapshot);
+        }
+        return Err(format!("comparison snapshot is unavailable: {base}").into());
     }
     if base.starts_with("sha256:") {
         return Err(format!("comparison snapshot is unavailable: {base}").into());
     }
-    revision(compiler, base, inputs)
+    revision(compiler, base, inputs, &current.selection())
         .map_err(|error| format!("cannot check comparison revision {base}: {error}").into())
 }
 
@@ -65,11 +74,18 @@ fn revision(
     compiler: hirsel_core_ids::CompilerIdentity,
     base: &str,
     mut inputs: Inputs,
+    instances: &[(String, Option<u64>)],
 ) -> Result<Snapshot, Box<dyn Error>> {
     inputs.request.options.retain(|opt| {
         !matches!(
             opt,
-            Opt::TestSince(_) | Opt::Store(_) | Opt::Output(_) | Opt::Metrics(_)
+            Opt::TestSince(_)
+                | Opt::Store(_)
+                | Opt::Output(_)
+                | Opt::Metrics(_)
+                | Opt::Filter(_)
+                | Opt::TestExact(_)
+                | Opt::Entry(_)
         )
     });
     let _captured = captured(base, &mut inputs.request)?;
@@ -87,7 +103,10 @@ fn revision(
         PackageInput::Discover(mode, store),
         None,
         Default::default(),
-        Some(&mut snapshot),
+        Some(Capture {
+            instances,
+            result: &mut snapshot,
+        }),
         None,
         None,
     )?;

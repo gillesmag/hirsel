@@ -627,7 +627,7 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
     let root = law.dir.path().to_owned();
     let worker_driver = driver.clone();
     let runner = thread::spawn(move || {
-        for attempt in 0..2 {
+        for attempt in 0..3 {
             let (method, path, bytes, stream) = server.receive();
             assert_eq!(method, "PUT");
             assert!(path.starts_with("/v1/test-attempts/"));
@@ -637,8 +637,6 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
                     .any(|window| window == root.as_os_str().as_encoded_bytes())
             );
             let spool = tempfile::tempdir_in(&root).unwrap();
-            let input = spool.path().join("input");
-            fs::write(&input, bytes).unwrap();
             if attempt == 0 {
                 // Capture has ended. The target must still see the dirty bytes and fixture it received.
                 fs::write(
@@ -651,11 +649,40 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
             let mut child = Command::new(&worker_driver)
                 .arg(WORKER)
                 .arg(spool.path())
-                .stdin(Stdio::from(fs::File::open(input).unwrap()))
+                .stdin(Stdio::piped())
                 .env("XDG_CACHE_HOME", root.join("worker-cache"))
                 .env_remove("LD_LIBRARY_PATH")
                 .spawn()
                 .unwrap();
+            if attempt != 0 {
+                // The worker makes its private attempt directory before reading
+                // stdin. Seed that directory from the host side, never the request.
+                let deadline = std::time::Instant::now() + Duration::from_secs(15);
+                let sandbox = loop {
+                    if let Some(sandbox) = fs::read_dir(spool.path()).unwrap().next() {
+                        break sandbox.unwrap().path().canonicalize().unwrap();
+                    }
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "worker made no sandbox"
+                    );
+                    thread::sleep(Duration::from_millis(10));
+                };
+                let history =
+                    hirsel_test_runner::test_run::TestCache::open(&sandbox.join("cache")).unwrap();
+                history
+                    .record_result_rows(
+                        &sandbox.join("workspace/app"),
+                        &[serde_json::json!({
+                            "definition": "local/scope@1/main/b_original",
+                            "seed": 99,
+                            "passed": false,
+                        })],
+                    )
+                    .unwrap();
+                hirsel_store::commit_all().unwrap();
+            }
+            child.stdin.take().unwrap().write_all(&bytes).unwrap();
             reply(stream, 201, b"");
             let (method, cursor, _, stream) = loop {
                 let request = server.receive();
@@ -722,6 +749,8 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
         }
     });
     let binding = format!("data={}", law.path("fixture-input").display());
+    let client_cache = law.path("client-passes");
+    let client_cache = client_cache.to_str().unwrap();
     let (status, out, err) = client(
         &law,
         &endpoint,
@@ -729,6 +758,8 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
             "--locked",
             "--fixture",
             &binding,
+            "--test-cache",
+            client_cache,
             "--seed",
             "17",
             "--debug",
@@ -802,7 +833,13 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
             "--locked",
             "--fixture",
             &binding,
+            "--test-cache",
+            client_cache,
             "--failed",
+            "--filter",
+            "/main/b_o",
+            "--exact",
+            "local/scope@1/main/b_original",
             "--debug",
             "--backend",
             "llvm",
@@ -824,5 +861,28 @@ fn c_later() -> Result[(), ()] { fail("fail-fast did not stop") }
     );
     assert_eq!(rows[1]["tape_unavailable"], "HTTP 503", "{report}");
     assert!(rows[1]["tape"].is_null(), "{report}");
+
+    let empty = law.path("empty-client-passes");
+    let (status, out, err) = client(
+        &law,
+        &endpoint,
+        &[
+            "--locked",
+            "--fixture",
+            &binding,
+            "--failed",
+            "--test-cache",
+            empty.to_str().unwrap(),
+            "--exact",
+            "local/scope@1/main/b_original",
+        ],
+    );
+    assert_eq!(status, Some(2), "{out}\n{err}");
+    let report = serde_json::from_str::<Value>(&out).unwrap()["result"].take();
+    assert_eq!(report["tests"], serde_json::json!([]));
+    assert_eq!(
+        report["diagnostic"],
+        "the target selected no test instances"
+    );
     runner.join().unwrap();
 }

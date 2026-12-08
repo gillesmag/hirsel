@@ -76,7 +76,6 @@ fn adds() -> Result[(), ()] {
         product,
         options,
         runs: hirsel_pkg::package_dir::TestRuns::given(1 << 20, Default::default()),
-        tests: vec![test.clone()],
         instances: vec![(test.clone(), None)],
         engines,
         repro: Repro::default(),
@@ -90,7 +89,6 @@ fn adds() -> Result[(), ()] {
         corpus: None,
         corpus_requested: false,
         cache: use_cache.then(|| cache.clone()),
-        sim: false,
         replay: false,
         replay_tape: None,
         laws: false,
@@ -99,9 +97,6 @@ fn adds() -> Result[(), ()] {
         coverage: None,
         jobs: NonZeroUsize::new(1).unwrap(),
         timeout: None,
-        seeds: 1,
-        seed: None,
-        seed_base: 0,
         runner: Runner::Native,
         plain_runtime: None,
         expect_verdict: None,
@@ -123,7 +118,6 @@ fn adds() -> Result[(), ()] {
         true,
     );
     let other = DefPath::from_full("app@1/main/other").unwrap();
-    batch.tests.push(other.clone());
     batch.instances.push((other, None));
     let session = TestSession::prepare(batch);
     assert!(
@@ -151,7 +145,6 @@ fn adds() -> Result[(), ()] {
     let cache_packs = release.cas.join("packs");
     let mut batch = make_prepare(check(), release, vec![Engine::Native(Backend::Llvm)], false);
     let other = DefPath::from_full("app@1/main/other").unwrap();
-    batch.tests.push(other.clone());
     batch.instances.push((other, None));
     let session = TestSession::prepare(batch);
     assert!(!session.holds_product());
@@ -380,7 +373,6 @@ fn t6() -> Result[(), ()] { if id(6u64) + id(6u64) == 12u64 { Ok(()) } else { Er
         product,
         options: opts.clone(),
         runs: hirsel_pkg::package_dir::TestRuns::given(1 << 20, Default::default()),
-        tests: tests.clone(),
         instances: tests.iter().cloned().map(|t| (t, None)).collect(),
         engines: vec![Engine::Native(Backend::Cranelift)],
         repro: Repro::default(),
@@ -394,7 +386,6 @@ fn t6() -> Result[(), ()] { if id(6u64) + id(6u64) == 12u64 { Ok(()) } else { Er
         corpus: None,
         corpus_requested: false,
         cache: None,
-        sim: false,
         replay: false,
         replay_tape: None,
         laws: false,
@@ -403,9 +394,6 @@ fn t6() -> Result[(), ()] { if id(6u64) + id(6u64) == 12u64 { Ok(()) } else { Er
         coverage: None,
         jobs: NonZeroUsize::new(jobs).unwrap(),
         timeout: None,
-        seeds: 1,
-        seed: None,
-        seed_base: 0,
         runner: Runner::Native,
         plain_runtime: None,
         expect_verdict: None,
@@ -419,7 +407,6 @@ fn t6() -> Result[(), ()] { if id(6u64) + id(6u64) == 12u64 { Ok(()) } else { Er
     // in a second pack (as real caches spread objects across multiple packs in
     // a generation).
     let mut warm_first = make_prepare(check(SOURCE), 2);
-    warm_first.tests.truncate(3);
     warm_first.instances.truncate(3);
     assert_eq!(TestSession::prepare(warm_first).conclude().unwrap(), 0);
     hirsel_store::commit_all().unwrap();

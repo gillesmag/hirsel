@@ -197,14 +197,14 @@ flags! {
         Exec=FILE NAME[,NAME] reads a relative FILE from the CLI working directory at build time and the launch working directory at startup.\n\
         For hirsel test, Exec uses the CLI working directory at startup too.";
     Filter ["--filter"] "TEXT" => "Select test definition paths containing TEXT. Repeat to select the union; each TEXT must match a test.";
-    TestExact ["--exact"] "DEFINITION" => "Select a full test definition path (<package>@<major>/<module>/<definition>). Repeat to select more tests. Conflicts with --filter.";
+    TestExact ["--exact"] "DEFINITION" => "Select a full test definition path (<package>@<major>/<module>/<definition>). Repeat to select more tests. Intersects with --filter when both are given.";
     TestJobs ["-j"] "N" => "Run up to N isolated test children at once. Defaults to the number of CPUs in the process affinity mask.";
     LinkOnly ["--link-only"] => "Link each selected test without running it. Check Mach-O structure for Darwin.";
     TestTimeout ["--test-timeout"] "SECONDS" => "Bound each test's execution, excluding build time.";
     Rerun ["--rerun"] => "Execute every selected test, reusing no recorded pass.";
     TestRemote ["--remote"] "HTTPS_URL" => "Run tests on an authenticated target runner. Unavailable capacity exits 75.";
     TestFixture ["--fixture"] "NAME=DIR" => "Bind a read-only test fixture directory to NAME.";
-    TestFailed ["--failed"] => "Run each test instance, with its seed, whose last run in this package failed. Conflicts with selection and seed options.";
+    TestFailed ["--failed"] => "Select recorded failed test instances with their seeds. Honors name selectors; conflicts with seed options.";
     FailFast ["--fail-fast"] => "Start no further test after the first failure and report the tests left unrun.";
     FailEach ["--fail-each"] "admission|io" => "Run each test with one byte admission or guest I/O operation refused at a time.";
     ListTests ["--list"] => "Print the selected test instances without running tests or refusal cases. With --workspace, show every member and give a reason for each skip. Combine with --json for a structured listing.";
