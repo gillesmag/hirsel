@@ -444,7 +444,7 @@ Store binds this `u64` at open. All writers. Defaults to 60 days in milliseconds
 
 ## `store.streams_per_caller_max`
 
-Store binds this `u64` at open. All writers. Defaults to 256 streams. Limits new streams per caller. Existing streams retain their rows.
+Store binds this `u64` at open. All writers. Defaults to 256 streams. Limits new streams per caller. Changing the open limit does not eagerly sweep existing rows: at the caller's quota a newer stream may replace its oldest eligible idle row on terminal commit, advancing the caller's floor. A busy oldest row gives StreamOverloaded, and expired or too-old identities do not revive. STORE §1.8 S7 states the complete rule.
 
 <a id="store-streams-max"></a>
 

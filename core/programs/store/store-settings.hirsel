@@ -53,7 +53,7 @@ pub type Settings: cross {
     snapshot: Option[SnapshotSettings],
     /// All writers. Defaults to 60 days in milliseconds. The writer ages eligible stream rows against its clock and preserves busy rows and recorded floors.
     stream_retention_ms: Option[u64],
-    /// All writers. Defaults to DEFAULT_STREAMS_PER_CALLER streams. Limits new streams per caller. Existing streams retain their rows.
+    /// All writers. Defaults to DEFAULT_STREAMS_PER_CALLER streams. Limits new streams per caller. Changing the open limit does not eagerly sweep existing rows: at the caller's quota a newer stream may replace its oldest eligible idle row on terminal commit, advancing the caller's floor. A busy oldest row gives StreamOverloaded, and expired or too-old identities do not revive. STORE §1.8 S7 states the complete rule.
     streams_per_caller_max: Option[u64],
     /// Genesis, all Stores. Defaults to one stream per 4096 resident bytes. A recorded quota takes precedence at reopen and refuses an explicit mismatch. Zero disables new streams.
     streams_max: Option[u64],
