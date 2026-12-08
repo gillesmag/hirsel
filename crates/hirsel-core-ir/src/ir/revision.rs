@@ -42,6 +42,9 @@ impl RevisionRoot {
 /// Link marker for the descriptor of a checked PACK-15 callable.
 pub const PACK_CALLABLE_SUFFIX: &str = "$pack_callable";
 
+/// A closed codec `via` revision stub has the conversion's instance key with this suffix.
+pub const REVISION_STUB_SUFFIX: &str = "$revision";
+
 impl Module {
     /// The identity of function `function`'s code: a code variant's, or its
     /// instance's [`Identity::digest`].
@@ -128,7 +131,18 @@ impl Module {
             };
         }
         let f = &self.functions[function.index()];
-        let identity = self.identity(f.instance);
+        let mut identity = self.identity(f.instance);
+        // The stub carries the descriptor ABI. Its FunctionRef reaches the conversion.
+        if let Some(source) = identity
+            .definition
+            .0
+            .name
+            .strip_suffix(REVISION_STUB_SUFFIX)
+        {
+            let source = source.to_owned();
+            identity.definition.item_mut().name = source;
+            return RevisionRoot::Item(identity);
+        }
         let Some((source, _)) = identity
             .definition
             .0

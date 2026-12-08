@@ -250,7 +250,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 .name
                 .push_str(&format!("$revision-template[{}]", enclosing.0));
         } else {
-            key.definition.item_mut().name.push_str("$revision");
+            key.definition
+                .item_mut()
+                .name
+                .push_str(hirsel_core_ir::REVISION_STUB_SUFFIX);
         }
         if let Some(existing) = self.e.find_func(&key) {
             return Some(existing);

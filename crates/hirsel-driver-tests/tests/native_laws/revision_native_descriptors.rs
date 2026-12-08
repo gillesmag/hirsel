@@ -221,6 +221,31 @@ pub fn main() -> Result[(), Exit] {
 }
 
 #[test]
+fn via_codec_describes_the_reached_conversion() {
+    let source = r#"
+type Wrapped: codec via u64(to: to_wire, from: from_wire) { n: u64 }
+fn to_wire(x: Wrapped) -> View[u64] in x { view x.n }
+fn from_wire(take n: u64) -> Result[Wrapped, ()] { Ok(Wrapped(n: n)) }
+pub fn codec() -> std.codec.Codec[Wrapped] { std.codec.of() }
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let std = revision_std(Std::Tree, dir.path(), "via");
+    let request = revision_request(source, std.as_deref(), dir.path());
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    let identity =
+        |name| Identity::plain(DefPath::from_full(&format!("app@1/main/{name}")).unwrap());
+    let units = product.units([identity("codec")], 2048).unwrap();
+    let revisions = units.revisions().expect("every descriptor has a revision");
+    for name in ["to_wire", "from_wire"] {
+        let hook = identity(name);
+        let standalone = product.units([hook.clone()], 2048).unwrap();
+        assert_eq!(revisions[&hook], standalone.revision(&hook).unwrap());
+    }
+}
+
+#[test]
 #[ignore = "explicit native integration target"]
 fn codec_via_storage_fingerprint() {
     use sha2::{Digest, Sha256};
