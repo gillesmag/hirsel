@@ -1,5 +1,555 @@
 {
   "install_name": "/System/Library/Frameworks/ScreenCaptureKit.framework/Versions/A/ScreenCaptureKit",
   "floor": "26.0",
-  "symbols": {}
+  "symbols": {
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV07allowedF5ModesSo0deF4ModeVvM": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV07allowedF5ModesSo0deF4ModeVvg": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV07allowedF5ModesSo0deF4ModeVvpMV": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV07allowedF5ModesSo0deF4ModeVvs": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV17excludedBundleIDsSaySSGvM": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV17excludedBundleIDsSaySSGvg": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV17excludedBundleIDsSaySSGvpMV": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV17excludedBundleIDsSaySSGvs": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV17excludedWindowIDsSaySiGvM": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV17excludedWindowIDsSaySiGvg": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV17excludedWindowIDsSaySiGvpMV": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV17excludedWindowIDsSaySiGvs": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV29allowsChangingSelectedContentSbvM": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV29allowsChangingSelectedContentSbvg": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV29allowsChangingSelectedContentSbvpMV": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationV29allowsChangingSelectedContentSbvs": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationVACycfC": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationVMa": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationVMn": {
+      "kind": null
+    },
+    "_$s16ScreenCaptureKit35SCContentSharingPickerConfigurationVN": {
+      "kind": null
+    },
+    "_$sSo12SCStreamInfoC16ScreenCaptureKitE19pickerConfigurationAC022SCContentSharingPickerG0VSgvM": {
+      "kind": null
+    },
+    "_$sSo12SCStreamInfoC16ScreenCaptureKitE19pickerConfigurationAC022SCContentSharingPickerG0VSgvg": {
+      "kind": null
+    },
+    "_$sSo12SCStreamInfoC16ScreenCaptureKitE19pickerConfigurationAC022SCContentSharingPickerG0VSgvpMV": {
+      "kind": null
+    },
+    "_$sSo12SCStreamInfoC16ScreenCaptureKitE19pickerConfigurationAC022SCContentSharingPickerG0VSgvs": {
+      "kind": null
+    },
+    "_$sSo22SCContentSharingPickerC16ScreenCaptureKitE13configurationAC0abC13ConfigurationVSgvM": {
+      "kind": null
+    },
+    "_$sSo22SCContentSharingPickerC16ScreenCaptureKitE13configurationAC0abC13ConfigurationVSgvg": {
+      "kind": null
+    },
+    "_$sSo22SCContentSharingPickerC16ScreenCaptureKitE13configurationAC0abC13ConfigurationVSgvpMV": {
+      "kind": null
+    },
+    "_$sSo22SCContentSharingPickerC16ScreenCaptureKitE13configurationAC0abC13ConfigurationVSgvs": {
+      "kind": null
+    },
+    "_$sSo22SCContentSharingPickerC16ScreenCaptureKitE16setConfiguration_3foryAC0abcH0VSg_So8SCStreamCtF": {
+      "kind": null
+    },
+    "_$sSo22SCContentSharingPickerC16ScreenCaptureKitE18maximumStreamCountSiSgvM": {
+      "kind": null
+    },
+    "_$sSo22SCContentSharingPickerC16ScreenCaptureKitE18maximumStreamCountSiSgvg": {
+      "kind": null
+    },
+    "_$sSo22SCContentSharingPickerC16ScreenCaptureKitE18maximumStreamCountSiSgvpMV": {
+      "kind": null
+    },
+    "_$sSo22SCContentSharingPickerC16ScreenCaptureKitE18maximumStreamCountSiSgvs": {
+      "kind": null
+    },
+    "_$sSo22SCContentSharingPickerC16ScreenCaptureKitE20defaultConfigurationAC0abcH0VvM": {
+      "kind": null
+    },
+    "_$sSo22SCContentSharingPickerC16ScreenCaptureKitE20defaultConfigurationAC0abcH0Vvg": {
+      "kind": null
+    },
+    "_$sSo22SCContentSharingPickerC16ScreenCaptureKitE20defaultConfigurationAC0abcH0VvpMV": {
+      "kind": null
+    },
+    "_$sSo22SCContentSharingPickerC16ScreenCaptureKitE20defaultConfigurationAC0abcH0Vvs": {
+      "kind": null
+    },
+    "_$sSo26SCContentSharingPickerInfoC16ScreenCaptureKitE13configurationAC0abC13ConfigurationVvM": {
+      "kind": null
+    },
+    "_$sSo26SCContentSharingPickerInfoC16ScreenCaptureKitE13configurationAC0abC13ConfigurationVvg": {
+      "kind": null
+    },
+    "_$sSo26SCContentSharingPickerInfoC16ScreenCaptureKitE13configurationAC0abC13ConfigurationVvpMV": {
+      "kind": null
+    },
+    "_$sSo26SCContentSharingPickerInfoC16ScreenCaptureKitE13configurationAC0abC13ConfigurationVvs": {
+      "kind": null
+    },
+    "_$sSo26SCContentSharingPickerInfoC16ScreenCaptureKitE20defaultConfigurationAC0abcI0VvM": {
+      "kind": null
+    },
+    "_$sSo26SCContentSharingPickerInfoC16ScreenCaptureKitE20defaultConfigurationAC0abcI0Vvg": {
+      "kind": null
+    },
+    "_$sSo26SCContentSharingPickerInfoC16ScreenCaptureKitE20defaultConfigurationAC0abcI0VvpMV": {
+      "kind": null
+    },
+    "_$sSo26SCContentSharingPickerInfoC16ScreenCaptureKitE20defaultConfigurationAC0abcI0Vvs": {
+      "kind": null
+    },
+    "_$sSo8SCStreamC16ScreenCaptureKitE12pickerConfigAC35SCContentSharingPickerConfigurationVvM": {
+      "kind": null
+    },
+    "_$sSo8SCStreamC16ScreenCaptureKitE12pickerConfigAC35SCContentSharingPickerConfigurationVvg": {
+      "kind": null
+    },
+    "_$sSo8SCStreamC16ScreenCaptureKitE12pickerConfigAC35SCContentSharingPickerConfigurationVvpMV": {
+      "kind": null
+    },
+    "_$sSo8SCStreamC16ScreenCaptureKitE12pickerConfigAC35SCContentSharingPickerConfigurationVvs": {
+      "kind": null
+    },
+    "_OBJC_CLASS_$_RPAudioMixUtility": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_RPFeatureFlagUtility": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_RPHardwareUtility": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_RPReportingAgent": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_RPStringUtility": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_RPThermalPressure": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCCompositeConfiguration": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCContentFilter": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCContentFilterAppsAndWindowsPinnedToDisplayInformation": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCContentFilterDesktopIndependentWindowInformation": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCContentFilterDisplayInformation": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCContentSharingAccelerator": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCContentSharingNotification": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCContentSharingPicker": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCContentSharingPickerConfiguration": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCContentSharingPickerInfo": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCContentSharingSession": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCContentSharingSessionManager": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCContentSharingSessionMetadata": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCControlCenterManager": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCDisplay": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCDisplayStreamCaptureInfo": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCEventConnection": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCHotKeyListener": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCMachPort": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCObjectList": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCObjectListEntry": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCPreview": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCPreviewAttributes": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCRecordingOutput": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCRecordingOutputConfiguration": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCRemoteQueueXPCObject": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCRunningApplication": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCScreenshotConfiguration": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCScreenshotManager": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCScreenshotOutput": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCShareableContent": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCShareableContentInfo": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCShareableContentInformation": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCStatusItem": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCStream": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCStreamConfiguration": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCStreamInfo": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCStreamManager": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SCWindow": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_SharingSessionSerialized": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_RPAudioMixUtility": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_RPFeatureFlagUtility": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_RPHardwareUtility": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_RPReportingAgent": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_RPStringUtility": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_RPThermalPressure": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCCompositeConfiguration": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCContentFilter": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCContentFilterAppsAndWindowsPinnedToDisplayInformation": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCContentFilterDesktopIndependentWindowInformation": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCContentFilterDisplayInformation": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCContentSharingAccelerator": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCContentSharingNotification": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCContentSharingPicker": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCContentSharingPickerConfiguration": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCContentSharingPickerInfo": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCContentSharingSession": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCContentSharingSessionManager": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCContentSharingSessionMetadata": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCControlCenterManager": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCDisplay": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCDisplayStreamCaptureInfo": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCEventConnection": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCHotKeyListener": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCMachPort": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCObjectList": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCObjectListEntry": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCPreview": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCPreviewAttributes": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCRecordingOutput": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCRecordingOutputConfiguration": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCRemoteQueueXPCObject": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCRunningApplication": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCScreenshotConfiguration": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCScreenshotManager": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCScreenshotOutput": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCShareableContent": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCShareableContentInfo": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCShareableContentInformation": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCStatusItem": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCStream": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCStreamConfiguration": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCStreamInfo": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCStreamManager": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SCWindow": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_SharingSessionSerialized": {
+      "kind": "object"
+    },
+    "_RPMathUtilityNewsroomPositionTransitionScreenRect": {
+      "kind": null
+    },
+    "_RPStringUtility_CStrToFourcc": {
+      "kind": null
+    },
+    "_RPStringUtility_FourccToCStr": {
+      "kind": null
+    },
+    "_RP_Micro": {
+      "kind": null
+    },
+    "_RP_RoundNumberToNearestMultiple": {
+      "kind": null
+    },
+    "_RP_RoundNumberWithSigFigs": {
+      "kind": null
+    },
+    "_RP_TimeFromTimestamp": {
+      "kind": null
+    },
+    "_RP_TimestampFromTime": {
+      "kind": null
+    },
+    "_SCPrivacyHintAppIdentifier": {
+      "kind": null
+    },
+    "_SCPrivacyHintBundleIdentifier": {
+      "kind": null
+    },
+    "_SCPrivacyHintDescription": {
+      "kind": null
+    },
+    "_SCPrivacyHintTitle": {
+      "kind": null
+    },
+    "_SCRemoteQueue_CreateReceiverQueue": {
+      "kind": null
+    },
+    "_SCRemoteQueue_CreateSenderQueue": {
+      "kind": null
+    },
+    "_SCRemoteQueue_Destroy": {
+      "kind": null
+    },
+    "_SCRemoteQueue_EnqueueSampleBuffer": {
+      "kind": null
+    },
+    "_SCRemoteQueue_StartSenderQueue": {
+      "kind": null
+    },
+    "_SCRemoteQueue_StopSenderQueue": {
+      "kind": null
+    },
+    "_SCRemoteQueue_UpdateReceiverQueue": {
+      "kind": null
+    },
+    "_SCStreamErrorDomain": {
+      "kind": null
+    },
+    "_SCStreamFrameInfoBoundingRect": {
+      "kind": null
+    },
+    "_SCStreamFrameInfoContentRect": {
+      "kind": null
+    },
+    "_SCStreamFrameInfoContentScale": {
+      "kind": null
+    },
+    "_SCStreamFrameInfoDirtyRects": {
+      "kind": null
+    },
+    "_SCStreamFrameInfoDisplayTime": {
+      "kind": null
+    },
+    "_SCStreamFrameInfoPresenterOverlayContentRect": {
+      "kind": null
+    },
+    "_SCStreamFrameInfoScaleFactor": {
+      "kind": null
+    },
+    "_SCStreamFrameInfoScreenRect": {
+      "kind": null
+    },
+    "_SCStreamFrameInfoStatus": {
+      "kind": null
+    },
+    "_SCStream_UpdateLatency": {
+      "kind": null
+    },
+    "_SLSDisplayStreamCreateProxying": {
+      "kind": null
+    },
+    "_SLSHWCaptureDesktopProxying": {
+      "kind": null
+    },
+    "_SLSHWCaptureDisplayIntoIOSurfaceProxying": {
+      "kind": null
+    },
+    "_SLSHWCaptureStreamCreateProxying": {
+      "kind": null
+    },
+    "_SLSHWCaptureWindowListToIOSurfaceProxying": {
+      "kind": null
+    },
+    "_SLSWindowIDArrayIsDefaultScreenCapturableProxying": {
+      "kind": null
+    },
+    "_SLSWindowListCreateImageFromArrayProxying": {
+      "kind": null
+    },
+    "_SLSWindowListCreateImageProxying": {
+      "kind": null
+    },
+    "_SLSWindowListIsDefaultScreenCapturableProxying": {
+      "kind": null
+    },
+    "___SLSCopyWindowDescriptionListProxying": {
+      "kind": null
+    },
+    "___SLSWindowListCreateDescriptionFromArrayProxying": {
+      "kind": null
+    },
+    "___SLSWindowListCreateProxying": {
+      "kind": null
+    }
+  }
 }

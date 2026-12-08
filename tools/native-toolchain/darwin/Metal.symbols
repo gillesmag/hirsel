@@ -2,17 +2,4373 @@
   "install_name": "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
   "floor": "26.0",
   "symbols": {
-    "_MTLCreateSystemDefaultDevice": {"kind":"function"},
-    "_OBJC_CLASS_$_MTLBinaryArchiveDescriptor": {"kind":"object"},
-    "_OBJC_CLASS_$_MTLComputePipelineDescriptor": {"kind":"object"},
-    "_OBJC_CLASS_$_MTLDepthStencilDescriptor": {"kind":"object"},
-    "_OBJC_CLASS_$_MTLFunctionConstantValues": {"kind":"object"},
-    "_OBJC_CLASS_$_MTLHeapDescriptor": {"kind":"object"},
-    "_OBJC_CLASS_$_MTLIndirectCommandBufferDescriptor": {"kind":"object"},
-    "_OBJC_CLASS_$_MTLRenderPassDescriptor": {"kind":"object"},
-    "_OBJC_CLASS_$_MTLRenderPipelineDescriptor": {"kind":"object"},
-    "_OBJC_CLASS_$_MTLSamplerDescriptor": {"kind":"object"},
-    "_OBJC_CLASS_$_MTLStencilDescriptor": {"kind":"object"},
-    "_OBJC_CLASS_$_MTLTextureDescriptor": {"kind":"object"}
+    "_MTL4CommandQueueErrorDomain": {
+      "kind": null
+    },
+    "_MTLAPIDebugEnabled": {
+      "kind": null
+    },
+    "_MTLAddDevice": {
+      "kind": null
+    },
+    "_MTLAddMessageObserver": {
+      "kind": null
+    },
+    "_MTLBVHDescriptorForMTLAccelerationStructureDescriptor": {
+      "kind": null
+    },
+    "_MTLBinaryArchiveDomain": {
+      "kind": null
+    },
+    "_MTLBinaryFunctionPerformanceKeyFunctionName": {
+      "kind": null
+    },
+    "_MTLCPUCacheModeString": {
+      "kind": null
+    },
+    "_MTLCalculateSourceBufferSizeAndAlignment": {
+      "kind": null
+    },
+    "_MTLCaptureEnabled": {
+      "kind": null
+    },
+    "_MTLCaptureErrorDomain": {
+      "kind": null
+    },
+    "_MTLCommandBufferCommitTime": {
+      "kind": null
+    },
+    "_MTLCommandBufferCompletionHandlerEnqueueTime": {
+      "kind": null
+    },
+    "_MTLCommandBufferCompletionHandlerExecutionTime": {
+      "kind": null
+    },
+    "_MTLCommandBufferCreationTime": {
+      "kind": null
+    },
+    "_MTLCommandBufferEncoderInfoErrorKey": {
+      "kind": null
+    },
+    "_MTLCommandBufferEnqueueTime": {
+      "kind": null
+    },
+    "_MTLCommandBufferErrorDomain": {
+      "kind": null
+    },
+    "_MTLCommandBufferKernelCompleteTime": {
+      "kind": null
+    },
+    "_MTLCommandBufferKernelScheduledTime": {
+      "kind": null
+    },
+    "_MTLCommandBufferSubmitToHWTime": {
+      "kind": null
+    },
+    "_MTLCommandBufferSubmitToKernelTime": {
+      "kind": null
+    },
+    "_MTLCommonCounterClipperInvocations": {
+      "kind": null
+    },
+    "_MTLCommonCounterClipperPrimitivesOut": {
+      "kind": null
+    },
+    "_MTLCommonCounterComputeKernelInvocations": {
+      "kind": null
+    },
+    "_MTLCommonCounterFragmentCycles": {
+      "kind": null
+    },
+    "_MTLCommonCounterFragmentInvocations": {
+      "kind": null
+    },
+    "_MTLCommonCounterFragmentsPassed": {
+      "kind": null
+    },
+    "_MTLCommonCounterPostTessellationVertexCycles": {
+      "kind": null
+    },
+    "_MTLCommonCounterPostTessellationVertexInvocations": {
+      "kind": null
+    },
+    "_MTLCommonCounterRenderTargetWriteCycles": {
+      "kind": null
+    },
+    "_MTLCommonCounterSetStageUtilization": {
+      "kind": null
+    },
+    "_MTLCommonCounterSetStatistic": {
+      "kind": null
+    },
+    "_MTLCommonCounterSetTimestamp": {
+      "kind": null
+    },
+    "_MTLCommonCounterTessellationCycles": {
+      "kind": null
+    },
+    "_MTLCommonCounterTessellationInputPatches": {
+      "kind": null
+    },
+    "_MTLCommonCounterTimestamp": {
+      "kind": null
+    },
+    "_MTLCommonCounterTotalCycles": {
+      "kind": null
+    },
+    "_MTLCommonCounterVertexCycles": {
+      "kind": null
+    },
+    "_MTLCommonCounterVertexInvocations": {
+      "kind": null
+    },
+    "_MTLCompareDictionary": {
+      "kind": null
+    },
+    "_MTLCompareFunctionList": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyBackend": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyBackendCompilerBuildRequest": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyBinaryFunctions": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyCachedFunction": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyCompilerTotal": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyDriverTotal": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyDynamicLibraries": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyFrameworkInstrumentation": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyFrameworkTotal": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyFunctionName": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyLibrariesFromSource": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyMTLCompilerService": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyOptimization": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyPipelineTotal": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyPipelines": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyPipelinesCompute": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyPipelinesRender": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyTotal": {
+      "kind": null
+    },
+    "_MTLCompileTimeStatisticsKeyTranslator": {
+      "kind": null
+    },
+    "_MTLCopyAllDevices": {
+      "kind": null
+    },
+    "_MTLCopyAllDevicesWithObserver": {
+      "kind": null
+    },
+    "_MTLCopyDeviceForRegistryID": {
+      "kind": null
+    },
+    "_MTLCounterDescriptionClipperInvocations": {
+      "kind": null
+    },
+    "_MTLCounterDescriptionClipperPrimitivesOut": {
+      "kind": null
+    },
+    "_MTLCounterDescriptionComputeKernelInvocations": {
+      "kind": null
+    },
+    "_MTLCounterDescriptionFragmentCycles": {
+      "kind": null
+    },
+    "_MTLCounterDescriptionFragmentInvocations": {
+      "kind": null
+    },
+    "_MTLCounterDescriptionFragmentsPassed": {
+      "kind": null
+    },
+    "_MTLCounterDescriptionPostTessellationVertexCycles": {
+      "kind": null
+    },
+    "_MTLCounterDescriptionPostTessellationVertexInvocations": {
+      "kind": null
+    },
+    "_MTLCounterDescriptionRenderTargetWriteCycles": {
+      "kind": null
+    },
+    "_MTLCounterDescriptionTessellationCycles": {
+      "kind": null
+    },
+    "_MTLCounterDescriptionTessellationInputPatches": {
+      "kind": null
+    },
+    "_MTLCounterDescriptionTimestamp": {
+      "kind": null
+    },
+    "_MTLCounterDescriptionTotalCycles": {
+      "kind": null
+    },
+    "_MTLCounterDescriptionVertexCycles": {
+      "kind": null
+    },
+    "_MTLCounterDescriptionVertexInvocations": {
+      "kind": null
+    },
+    "_MTLCounterErrorDomain": {
+      "kind": null
+    },
+    "_MTLCounterSetDescriptionStageUtilization": {
+      "kind": null
+    },
+    "_MTLCounterSetDescriptionStatistics": {
+      "kind": null
+    },
+    "_MTLCounterSetDescriptionTimestamp": {
+      "kind": null
+    },
+    "_MTLCountersLayerEnabled": {
+      "kind": null
+    },
+    "_MTLCreateCompilerConnectionManager": {
+      "kind": null
+    },
+    "_MTLCreateCompressor": {
+      "kind": null
+    },
+    "_MTLCreateDeviceWithID": {
+      "kind": null
+    },
+    "_MTLCreateSimulatorDevice": {
+      "kind": null
+    },
+    "_MTLCreateStructTypeFromArgumentDescriptors": {
+      "kind": null
+    },
+    "_MTLCreateSystemDefaultDevice": {
+      "kind": null
+    },
+    "_MTLDataTypeGetAlignment": {
+      "kind": null
+    },
+    "_MTLDataTypeGetComponentCount": {
+      "kind": null
+    },
+    "_MTLDataTypeGetComponentType": {
+      "kind": null
+    },
+    "_MTLDataTypeGetShaderTypeName": {
+      "kind": null
+    },
+    "_MTLDataTypeGetSignedType": {
+      "kind": null
+    },
+    "_MTLDataTypeGetSize": {
+      "kind": null
+    },
+    "_MTLDataTypeGetVectorDataType": {
+      "kind": null
+    },
+    "_MTLDataTypeString": {
+      "kind": null
+    },
+    "_MTLDebugValidateMTLPixelFormat": {
+      "kind": null
+    },
+    "_MTLDeviceRemovalRequestedNotification": {
+      "kind": null
+    },
+    "_MTLDeviceWasAddedNotification": {
+      "kind": null
+    },
+    "_MTLDeviceWasRemovedNotification": {
+      "kind": null
+    },
+    "_MTLDispatchListAppendBlock": {
+      "kind": null
+    },
+    "_MTLDispatchListApply": {
+      "kind": null
+    },
+    "_MTLDynamicLibraryDomain": {
+      "kind": null
+    },
+    "_MTLDynamicLibraryLoadOptionsFromPipelineOptions": {
+      "kind": null
+    },
+    "_MTLDynamicLibraryPerformanceKeyInstallName": {
+      "kind": null
+    },
+    "_MTLEnumerateIndirectResources": {
+      "kind": null
+    },
+    "_MTLFailureTypeGetEnabled": {
+      "kind": null
+    },
+    "_MTLFailureTypeGetErrorModeType": {
+      "kind": null
+    },
+    "_MTLFailureTypeSetErrorModeType": {
+      "kind": null
+    },
+    "_MTLFeatureSetSupportsSamplingFromPixelFormat": {
+      "kind": null
+    },
+    "_MTLFunctionTypeString": {
+      "kind": null
+    },
+    "_MTLGPUDebugEnabled": {
+      "kind": null
+    },
+    "_MTLGPUFamilySupportsSamplingFromPixelFormat": {
+      "kind": null
+    },
+    "_MTLGPUOperationString": {
+      "kind": null
+    },
+    "_MTLGetAllArchitectures": {
+      "kind": null
+    },
+    "_MTLGetArchitectures": {
+      "kind": null
+    },
+    "_MTLGetDefaultCompilerProcessesCount": {
+      "kind": null
+    },
+    "_MTLGetDisallowedTextureUsagesWhenSwizzling": {
+      "kind": null
+    },
+    "_MTLGetEnvDefault": {
+      "kind": null
+    },
+    "_MTLGetEnvDefaultDouble": {
+      "kind": null
+    },
+    "_MTLGetGPUArchiverCachePath": {
+      "kind": null
+    },
+    "_MTLGetGPUFamilyFromFeatureSet": {
+      "kind": null
+    },
+    "_MTLGetMaximumCompilerProcessesCount": {
+      "kind": null
+    },
+    "_MTLGetModulesCachePath": {
+      "kind": null
+    },
+    "_MTLGetOptimalCompilerProcessesCount": {
+      "kind": null
+    },
+    "_MTLGetOverridenDeviceCreationFlags": {
+      "kind": null
+    },
+    "_MTLGetPackFloatFunction": {
+      "kind": null
+    },
+    "_MTLGetPackSintFunction": {
+      "kind": null
+    },
+    "_MTLGetPackUintFunction": {
+      "kind": null
+    },
+    "_MTLGetProcessName": {
+      "kind": null
+    },
+    "_MTLGetReportFailureBlock": {
+      "kind": null
+    },
+    "_MTLGetShaderCachePath": {
+      "kind": null
+    },
+    "_MTLGetTextureLevelInfoForDevice": {
+      "kind": null
+    },
+    "_MTLGetTextureLevelInfoForDeviceWithOptions": {
+      "kind": null
+    },
+    "_MTLGetUnpackFloatFunction": {
+      "kind": null
+    },
+    "_MTLGetUnpackSintFunction": {
+      "kind": null
+    },
+    "_MTLGetUnpackUintFunction": {
+      "kind": null
+    },
+    "_MTLGetWarningMode": {
+      "kind": null
+    },
+    "_MTLHazardTrackingModeString": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageAllocResourceAtIndex": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageBeginKernelCommands": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageBeginSegment": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageCreate": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageCreateExt": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageDealloc": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageEndKernelCommands": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageEndSegment": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageFinalizeShmemHeader": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageGetSegmentListLockedPeerIndex": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageGetSegmentListPointers": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageGrowKernelCommandBuffer": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageGrowSegmentList": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStoragePoolCreate": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStoragePoolCreateStorage": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStoragePoolDealloc": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStoragePoolPurge": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStoragePoolReturnStorage": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageReleaseAllResources": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageReleaseDeviceShmems": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageReset": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageResumeSegment": {
+      "kind": null
+    },
+    "_MTLIOAccelCommandBufferStorageSetSegmentListLockedPeerIndex": {
+      "kind": null
+    },
+    "_MTLIOAccelDeviceShmemRelease": {
+      "kind": null
+    },
+    "_MTLIOAccelPooledResourceRelease": {
+      "kind": null
+    },
+    "_MTLIOAccelResourcePoolCreatePooledResource": {
+      "kind": null
+    },
+    "_MTLIOCompressionContextAppendData": {
+      "kind": null
+    },
+    "_MTLIOCompressionContextDefaultChunkSize": {
+      "kind": null
+    },
+    "_MTLIOCreateCompressionContext": {
+      "kind": null
+    },
+    "_MTLIOCreateDecompressionContext": {
+      "kind": null
+    },
+    "_MTLIODecompressionContextOffset": {
+      "kind": null
+    },
+    "_MTLIODecompressionContextRead": {
+      "kind": null
+    },
+    "_MTLIODecompressionContextSize": {
+      "kind": null
+    },
+    "_MTLIODecompressionContextStagingBufferSize": {
+      "kind": null
+    },
+    "_MTLIODecompressionContextValidate": {
+      "kind": null
+    },
+    "_MTLIODefaultCommandsInFlightForDevice": {
+      "kind": null
+    },
+    "_MTLIODestroyDecompressionContext": {
+      "kind": null
+    },
+    "_MTLIOErrorDomain": {
+      "kind": null
+    },
+    "_MTLIOFlushAndDestroyCompressionContext": {
+      "kind": null
+    },
+    "_MTLIOMaxCommandsInFlightForDevice": {
+      "kind": null
+    },
+    "_MTLIOQosClassForPriority": {
+      "kind": null
+    },
+    "_MTLLibraryErrorDomain": {
+      "kind": null
+    },
+    "_MTLLibraryPerformanceKeyCachedLibrary": {
+      "kind": null
+    },
+    "_MTLLibraryPerformanceKeyCoreImageSPI": {
+      "kind": null
+    },
+    "_MTLLibraryPerformanceKeyFunctionNames": {
+      "kind": null
+    },
+    "_MTLLibraryPerformanceKeyFunctionSpecialization": {
+      "kind": null
+    },
+    "_MTLLibraryPerformanceKeyTotalFrontendTotalTime": {
+      "kind": null
+    },
+    "_MTLLogStateErrorDomain": {
+      "kind": null
+    },
+    "_MTLMakeShaderCacheWritableByAllUsers": {
+      "kind": null
+    },
+    "_MTLMessageArrayKey": {
+      "kind": null
+    },
+    "_MTLOverrideDeviceCreationFlags": {
+      "kind": null
+    },
+    "_MTLPackColor": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyALUCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyBranchCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyCompilationTime": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyCompileTimeStatistics": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyDeviceAtomicCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyDeviceLoadCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyDeviceStoreCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyFP16InstructionCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyFP32InstructionCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyFragmentShader": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyINT16InstructionCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyINT32InstructionCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyInstructionCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyLoopCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyMaxTemporaryRegisters": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyMaxTheoreticalOccupancy": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyMaxThreadgroupMemory": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyMaxUniformRegisters": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyMeshShader": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyNonSmashableAtomicInstructionCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyObjectShader": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyRemarks": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeySmashableAtomicInstructionCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeySpillsCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyTemporaryRegisterCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyTextureReadCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyTextureWriteCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyThreadInvariantSpillsCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyThreadgroupAtomicCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyThreadgroupLoadCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyThreadgroupMemory": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyThreadgroupStoreCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyUniformRegisterCount": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyVertexShader": {
+      "kind": null
+    },
+    "_MTLPipelinePerformanceKeyWaitCount": {
+      "kind": null
+    },
+    "_MTLPixelFormatCompatibilityString": {
+      "kind": null
+    },
+    "_MTLPixelFormatComputeTotalSizeUsed": {
+      "kind": null
+    },
+    "_MTLPixelFormatComputeiOSTotalSizeUsed": {
+      "kind": null
+    },
+    "_MTLPixelFormatGetInfo": {
+      "kind": null
+    },
+    "_MTLPixelFormatGetInfoForDevice": {
+      "kind": null
+    },
+    "_MTLPixelFormatGetName": {
+      "kind": null
+    },
+    "_MTLProgressBinsEnableVirtualSubstreams": {
+      "kind": null
+    },
+    "_MTLProgressBinsForceBarrier": {
+      "kind": null
+    },
+    "_MTLProgressBinsFree": {
+      "kind": null
+    },
+    "_MTLProgressBinsGetActiveSubstream": {
+      "kind": null
+    },
+    "_MTLProgressBinsGetNumberOfSubstreams": {
+      "kind": null
+    },
+    "_MTLProgressBinsMake": {
+      "kind": null
+    },
+    "_MTLProgressBinsReset": {
+      "kind": null
+    },
+    "_MTLProgressBinsSelectSubstreamWithBufferWriteSize": {
+      "kind": null
+    },
+    "_MTLProgressBinsSelectSubstreamWithDescriptor": {
+      "kind": null
+    },
+    "_MTLProgressBinsSelectSubstreamWithPrimitiveCount": {
+      "kind": null
+    },
+    "_MTLProgressBinsSynchronizeBuffer": {
+      "kind": null
+    },
+    "_MTLProgressBinsSynchronizeBufferAccess": {
+      "kind": null
+    },
+    "_MTLProgressBinsUpdate": {
+      "kind": null
+    },
+    "_MTLPurgeableStateString": {
+      "kind": null
+    },
+    "_MTLRangeAllocatorAllocate": {
+      "kind": null
+    },
+    "_MTLRangeAllocatorAllocateRange": {
+      "kind": null
+    },
+    "_MTLRangeAllocatorDeallocate": {
+      "kind": null
+    },
+    "_MTLRangeAllocatorDestroy": {
+      "kind": null
+    },
+    "_MTLRangeAllocatorGetFragmentCapacity": {
+      "kind": null
+    },
+    "_MTLRangeAllocatorGetFragmentCount": {
+      "kind": null
+    },
+    "_MTLRangeAllocatorGetFreeCount": {
+      "kind": null
+    },
+    "_MTLRangeAllocatorGetFreeSize": {
+      "kind": null
+    },
+    "_MTLRangeAllocatorGetMaxFreeSize": {
+      "kind": null
+    },
+    "_MTLRangeAllocatorInit": {
+      "kind": null
+    },
+    "_MTLRangeAllocatorInitWithStartRange": {
+      "kind": null
+    },
+    "_MTLRangeAllocatorSetFragmentCapacityIncrement": {
+      "kind": null
+    },
+    "_MTLReadWriteTextureIsSupported": {
+      "kind": null
+    },
+    "_MTLReleaseAssertionFailure": {
+      "kind": null
+    },
+    "_MTLRemoveDeviceObserver": {
+      "kind": null
+    },
+    "_MTLRemoveMessageObserver": {
+      "kind": null
+    },
+    "_MTLRenderPipelineColorAttachmentDescriptorDescription": {
+      "kind": null
+    },
+    "_MTLReportFailure": {
+      "kind": null
+    },
+    "_MTLReportFailureTypeEnabled": {
+      "kind": null
+    },
+    "_MTLResourceListAddResource": {
+      "kind": null
+    },
+    "_MTLResourceListPoolCreateResourceList": {
+      "kind": null
+    },
+    "_MTLResourceListRelease": {
+      "kind": null
+    },
+    "_MTLResourceOptionsString": {
+      "kind": null
+    },
+    "_MTLSamplerBorderColorString": {
+      "kind": null
+    },
+    "_MTLSetCompilerTestMode": {
+      "kind": null
+    },
+    "_MTLSetReportFailureBlock": {
+      "kind": null
+    },
+    "_MTLSetShaderCachePath": {
+      "kind": null
+    },
+    "_MTLSetWarningMode": {
+      "kind": null
+    },
+    "_MTLShouldEnableNewCompilerScheduler": {
+      "kind": null
+    },
+    "_MTLSizeToNSArray": {
+      "kind": null
+    },
+    "_MTLSparsePageSizeString": {
+      "kind": null
+    },
+    "_MTLStorageModeString": {
+      "kind": null
+    },
+    "_MTLTagTypeString": {
+      "kind": null
+    },
+    "_MTLTensorDataTypeString": {
+      "kind": null
+    },
+    "_MTLTensorDomain": {
+      "kind": null
+    },
+    "_MTLTextureCompressionTypeString": {
+      "kind": null
+    },
+    "_MTLTextureSwizzleChannelsToKey": {
+      "kind": null
+    },
+    "_MTLTextureSwizzleKeyToChannels": {
+      "kind": null
+    },
+    "_MTLTextureSwizzleString": {
+      "kind": null
+    },
+    "_MTLTextureSwizzleViewSwizzle": {
+      "kind": null
+    },
+    "_MTLTextureTypeString": {
+      "kind": null
+    },
+    "_MTLTextureUsageString": {
+      "kind": null
+    },
+    "_MTLTraceEnabled": {
+      "kind": null
+    },
+    "_MTLTraceEnabledSPI": {
+      "kind": null
+    },
+    "_MTLTraceEventSPI": {
+      "kind": null
+    },
+    "_MTLUnpackColor": {
+      "kind": null
+    },
+    "_MTLValidateFeatureSupport": {
+      "kind": null
+    },
+    "_MTLValidateFeatureSupportWithContext": {
+      "kind": null
+    },
+    "_MTLValidationEnabled": {
+      "kind": null
+    },
+    "_MTLValidationErrorDomain": {
+      "kind": null
+    },
+    "_MTLVertexAmplificationModeString": {
+      "kind": null
+    },
+    "_NSDeviceCertificationMacPerformanceGamingTier1": {
+      "kind": null
+    },
+    "_NSDeviceCertificationMacPerformanceGamingTier2": {
+      "kind": null
+    },
+    "_NSDeviceCertificationiPadPerformanceGamingTier1": {
+      "kind": null
+    },
+    "_NSDeviceCertificationiPadPerformanceGamingTier2": {
+      "kind": null
+    },
+    "_NSDeviceCertificationiPhonePerformanceGaming": {
+      "kind": null
+    },
+    "_NSProcessInfoPerformanceProfileDidChangeNotification": {
+      "kind": null
+    },
+    "_NSProcessPerformanceProfileDefault": {
+      "kind": null
+    },
+    "_NSProcessPerformanceProfileSustained": {
+      "kind": null
+    },
+    "_OBJC_CLASS_$_MTL4AccelerationStructureBoundingBoxGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4AccelerationStructureCurveGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4AccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4AccelerationStructureGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4AccelerationStructureMotionBoundingBoxGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4AccelerationStructureMotionCurveGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4AccelerationStructureMotionTriangleGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4AccelerationStructureTriangleGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4ArchiveReply": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4ArgumentTableDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4BinaryFunctionDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4BinaryFunctionReflection": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4CommandAllocatorDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4CommandBufferOptions": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4CommandQueueDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4CommitOptions": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4CompilerDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4CompilerTaskOptions": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4ComputePipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4CounterHeapDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4FunctionDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4IndirectInstanceAccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4InstanceAccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4LibraryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4LibraryFunctionDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4MachineLearningPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4MachineLearningPipelineReflection": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4MeshRenderPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4PipelineDataSetSerializerDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4PipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4PipelineOptions": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4PipelineStageDynamicLinkingDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4PrimitiveAccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4RenderPassDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4RenderPipelineBinaryFunctionsDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4RenderPipelineColorAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4RenderPipelineColorAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4RenderPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4RenderPipelineDynamicLinkingDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4SpecializedFunctionDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4StaticLinkingDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4StitchedFunctionDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTL4TileRenderPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLAccelerationStructureAllocationDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLAccelerationStructureBoundingBoxGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLAccelerationStructureCurveGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLAccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLAccelerationStructureGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLAccelerationStructureMotionBoundingBoxGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLAccelerationStructureMotionCurveGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLAccelerationStructureMotionTriangleGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLAccelerationStructurePassDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLAccelerationStructurePassSampleBufferAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLAccelerationStructurePassSampleBufferAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLAccelerationStructureTriangleGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLArchitecture": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLArgument": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLArgumentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLArrayType": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLAttribute": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLAttributeDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLAttributeDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLBVHBoundingBoxGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLBVHBuilder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLBVHCurveGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLBVHDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLBVHGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLBVHPolygonGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLBinaryArchiveDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLBlitPassDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLBlitPassSampleBufferAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLBlitPassSampleBufferAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLBufferDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLBufferLayoutDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLBufferLayoutDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLBufferRelocation": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLCaptureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLCaptureManager": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLCaptureScope": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLCommandBufferDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLCommandQueueDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLCommandQueueDescriptorInternal": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLCompileFunctionRequestData": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLCompileOptions": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLCompiler": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLComputePassDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLComputePassSampleBufferAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLComputePassSampleBufferAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLComputePipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLComputePipelineReflection": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLConstantRelocation": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLCounterInternal": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLCounterSampleBufferDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLCounterSampleBufferDescriptorInternal": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLCounterSetInternal": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLDebugInstrumentationData": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLDepthStencilDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLDynamicLibraryDescriptorSPI": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLEmulationIndirectArgumentBufferLayout": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionConstant": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionConstantValues": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionReflection": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionReflectionInternal": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingAttributeAlwaysInline": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingAttributeKernel": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingBuiltinThreadPositionInGrid": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingBuiltinThreadPositionInThreadgroup": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingEarlyReturnNode": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingFunctionNode": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingFunctionNodeSPI": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingGraph": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingGraphSPI": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingInputBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingInputBufferAddress": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingInputImageblock": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingInputNode": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingInputSampler": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingInputTexture": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionStitchingInputThreadgroup": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLFunctionVariant": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLGPUBVHBuilder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLGenericBVHBufferSizesSPI": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLGenericBVHBuffersSPI": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLHeapDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelAccelerationStructure": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelBlitCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelCommandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelCommandQueue": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelComputeCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelDebugCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelDevice": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelDeviceShmem": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelDeviceShmemPool": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelFence": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelGLDrawable": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelHeap": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelIOCommandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelIOCommandQueue": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelIOHandleCompressed": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelIOHandleRaw": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelIndirectArgumentEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelIndirectCommandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelIndirectComputeCommand": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelIndirectRenderCommand": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelIntersectionFunctionTable": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelParallelRenderCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelPooledResource": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelRenderCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelResource": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelResourcePool": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelResourceStateCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelTexture": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelTextureLayout": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOAccelVisibleFunctionTable": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOCommandQueueDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIOCompressor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIndirectCommandBufferDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIndirectCommandBufferDescriptorInternal": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIndirectConstantArgument": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIndirectInstanceAccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLInstanceAccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIntersectionFunctionDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLIntersectionFunctionTableDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLLinkedFunctions": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLLogStateDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLLogicalToPhysicalColorAttachmentMap": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLMeshRenderPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLMessage": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLMessageFilter": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLMotionEstimationPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLMotionEstimatorCapabilities": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLMotionKeyframeData": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLPipelineBufferDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLPipelineBufferDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLPointerType": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLPrecompiledData": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLPrimitiveAccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLProfileControl": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRasterizationRateLayerArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRasterizationRateLayerArrayInternal": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRasterizationRateLayerDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRasterizationRateLayerDescriptorInternal": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRasterizationRateMapDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRasterizationRateSampleArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRasterizationRateSampleArrayInternal": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRenderPassAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRenderPassColorAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRenderPassColorAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRenderPassDepthAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRenderPassDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRenderPassSampleBufferAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRenderPassSampleBufferAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRenderPassStencilAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRenderPipelineColorAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRenderPipelineColorAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRenderPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRenderPipelineFunctionsDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLRenderPipelineReflection": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLResidencySetDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLResourceAddressRangeArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLResourceAllocationInfo": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLResourceList": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLResourceListPool": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLResourceStatePassDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLResourceStatePassSampleBufferAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLResourceStatePassSampleBufferAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLResourceViewPoolDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLSamplerDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLShaderValidationConfiguration": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLSharedEventHandle": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLSharedEventListener": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLSharedTextureHandle": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLStageInputOutputDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLStencilDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLStitchedLibraryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLStitchedLibraryDescriptorSPI": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLStructMember": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLStructType": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLTag": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLTargetDeviceArchitecture": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLTensorDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLTensorExtents": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLTensorReferenceType": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLTextureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLTextureReferenceType": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLTextureViewDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLTileRenderPipelineColorAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLTileRenderPipelineColorAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLTileRenderPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLType": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLVertexAttribute": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLVertexAttributeDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLVertexAttributeDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLVertexBufferLayoutDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLVertexBufferLayoutDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLVertexDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MTLVisibleFunctionTableDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4Archive": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4ArgumentTable": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4BinaryFunction": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4CommandAllocator": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4CommandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4CommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4CommandQueue": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4CommitFeedback": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4CommitFeedbackDispatch": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4Compiler": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4CompilerTask": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4ComputeCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4DispatchBlockCompilerTask": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4DispatchGroupCompilerTask": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4MachineLearningCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4MachineLearningPipelineState": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4PipelineDataSetSerializer": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTL4RenderCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLAccelerationStructureCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLAllocation": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLBinaryArchive": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLCommandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLCommandBufferDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLCommandBufferEncoderInfo": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLCommandQueue": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLComputePipelineState": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLDebugCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLDepthStencilState": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLDevice": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLDynamicLibrary": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLFence": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLFunction": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLFunctionHandle": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLFunctionLogDebugLocation": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLHeap": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIOCommandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIOCommandQueue": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIOHandleCompressed": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIOHandleRaw": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLImageBlockArguments": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectArgumentBufferLayout": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectArgumentEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectBlendColor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectComputeCommand": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectDepthBiasInfo": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectDepthTestBounds": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectDispatchThreadgroupsArguments": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectDispatchThreadsArguments": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectDrawArguments": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectDrawIndexedArguments": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectDrawIndexedPatchesArguments": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectDrawMeshThreadgroupsArguments": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectDrawMeshThreadsArguments": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectDrawPatchesArguments": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectRenderCommand": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectScissorRects": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectStencilReferenceValues": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectTessellationFactorArguments": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLIndirectViewports": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLLibrary": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLLogState": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLObjectWithLabel": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLParallelRenderCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLPipelineCache": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLPipelineStateBinary": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLProgramAddressTable": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLProgramAddressTableMappedBinary": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLRasterizationRateMap": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLRenderPipelineState": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLResource": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLResourceViewPool": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLSWRaytracingAccelerationStructureCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLSamplerState": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLSharedEvent": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLTensor": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__MTLTextureViewPool": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__PipelineLibrarySerializer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLCaptureScope._commandQueue": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLCaptureScope._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLCaptureScope._mtl4CommandQueue": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLCounterInternal._description": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLCounterInternal._name": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLCounterSampleBufferDescriptorInternal._counterSet": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLCounterSampleBufferDescriptorInternal._label": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLCounterSampleBufferDescriptorInternal._sampleCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLCounterSampleBufferDescriptorInternal._storageMode": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLCounterSetInternal._counters": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLCounterSetInternal._description": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLCounterSetInternal._name": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelBuffer._deallocator": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelBuffer._iosurface": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelBuffer._length": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelBuffer._masterBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelBuffer._masterBufferIndex": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelBuffer._masterBufferOffset": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelBuffer._masterHeapIndex": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelBuffer._pointer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelCommandBuffer._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelCommandQueue._commandQueue": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelCommandQueue._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDebugCommandEncoder._api_resourceList": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDebugCommandEncoder._kernelCommandBufferCurrent": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDebugCommandEncoder._kernelCommandBufferEnd": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDebugCommandEncoder._resourceList": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._accelID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._acceleratorPort": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._acceleratorService": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._commandBufferStoragePool": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._configBits": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._deviceBits": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._deviceRef": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._numCommandBuffers": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._peerConnections": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._peerConnectionsLock": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._peerCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._peerGroupID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._peerIndex": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._peerMask": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._segmentByteThreshold": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._sharedMemorySize": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._sharedRef": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._storageCreateParams": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._textureRam": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelDevice._videoRam": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelFence._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelFence._fenceIndex": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelGLDrawable._drawableRef": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelGLDrawable._surfaceConfig": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelHeap._resource": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelResource._res": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._allowGPUOptimizedContents": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._arrayLength": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._buffer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._bufferBytesPerRow": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._bufferOffset": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._deallocator": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._depth": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._framebufferOnly": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._height": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._iosurface": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._iosurfacePlane": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._isCompressed": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._isDrawable": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._length": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._masterBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._masterBufferIndex": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._masterBufferOffset": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._masterHeapIndex": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._mipmapLevelCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._numFaces": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._parentRelativeLevel": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._parentRelativeSlice": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._parentTexture": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._pixelFormat": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._pointer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._rootResourceIsSuballocatedBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._rotation": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._sampleCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._shareable": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._swizzle": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._textureType": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._usage": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._width": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIOAccelTexture._writeSwizzleEnabled": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIndirectConstantArgument._alignment": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIndirectConstantArgument._aluType": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIndirectConstantArgument._dataSize": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIndirectConstantArgument._dataType": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLIndirectConstantArgument._pixelFormat": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLPrecompiledData._type": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLResourceAddressRangeArray._count": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLResourceAddressRangeArray._ranges": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLSharedEventHandle._priv": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$_MTLSharedTextureHandle._priv": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandAllocator._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandAllocator._globalTraceObjectID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandAllocator._privateDataTable": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandBuffer._commandAllocator": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandBuffer._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandBuffer._globalTraceObjectID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandEncoder._commandAllocator": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandEncoder._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandEncoder._globalTraceObjectID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandEncoder._labelTraceID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandQueue._backgroundTrackingPID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandQueue._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandQueue._globalTraceObjectID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandQueue._lastCommittedCommandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandQueue._lastCommittedCommandBufferGeneration": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CommandQueue._submissionQueue": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CompilerTask._status": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CompilerTask._statusCondition": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CompilerTask._statusMutex": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTL4CompilerTask._tokenCondition": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLAllocation._allocationType": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._StatEnabled": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._StatLocations": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._StatOptions": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._commitTime": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._completedCallbacksDone": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._completedCond": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._completedDispatchList": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._completedDispatchListTail": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._completionHandlerEnqueueTime": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._completionHandlerExecutionTime": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._completionInterruptTime": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._creatingProgressEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._creationTime": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._currentCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._currentSample": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._deadlineProfile": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._didComplete": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._encoderInfos": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._enqueueTime": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._error": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._globalTraceObjectID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._gpuEndTime": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._gpuStartTime": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._hasPresent": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._internalCounterSampleSize": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._kernelEndTime": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._kernelStartTime": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._labelTraceID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._listIndex": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._logState": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._logs": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._mutex": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._needsCommandBufferSemaphoreSignal": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._needsFrameworkAssistedErrorTracking": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._numEncoders": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._numInternalSampleCounters": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._numPresentWaits": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._numRequestedCounters": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._numThisCommandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._ownedByParallelEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._perfSampleHandlerBlock": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._privateData": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._privateDataOffset": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._privateLoggingBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._profilingEnabled": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._profilingResults": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._progressBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._progressOffset": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._queue": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._requiresBindingLogState": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._retainedObjects": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._retainedReferences": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._sampleLock": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._sampleStorage": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._samples": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._samplesPerStorageBlock": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._scheduledCallbacksDone": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._scheduledCond": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._scheduledDispatchList": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._scheduledDispatchListTail": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._sharedIndirectionTable": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._skipRender": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._statCommandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._status": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._strongObjectReferences": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._submitToHardwareTime": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._submitToKernelTime": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._swiftConcurrencyCompletedWaiters": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._swiftConcurrencyCompletedWaitersTail": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._swiftConcurrencyScheduledWaiters": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._swiftConcurrencyScheduledWaitersTail": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._syncDispatchList": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._syncDispatchListTail": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._synchronousDebugMode": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._totalNumStatSamples": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._userDictionary": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandBuffer._wakeOnCommit": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandEncoder._StatEnabled": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandEncoder._StatLocations": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandEncoder._StatOptions": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandEncoder._commandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandEncoder._debugSignposts": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandEncoder._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandEncoder._globalTraceObjectID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandEncoder._isProgressTrackingEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandEncoder._labelTraceID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandEncoder._needsFrameworkAssistedErrorTracking": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandEncoder._numCommands": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandEncoder._numThisEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandEncoder._progressFence": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._StatEnabled": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._StatLocations": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._StatOptions": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._backgroundTrackingPID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._commandBufferSemaphore": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._commandQueueBacktraceInfo": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._commandQueueDispatch": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._commandQueueEventSource": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._commitQueue": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._commitSynchronously": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._commitsWithQoS": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._completionQueue": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._completionQueueDispatch": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._counterInfo": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._dev": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._disableCrossQueueHazardTracking": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._executionEnabled": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._forceImmediateSubmissionOnCommitThread": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._globalTraceObjectID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._hasLoggedTelemetry": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._labelTraceID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._listIndex": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._logState": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._maxCommandBufferCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._numCommandBuffers": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._numInternalSampleCounters": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._numRequestedCounters": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._openGLQueue": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._pendingQueue": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._pendingQueueLock": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._perfSampleHandlerBlock": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._presentScheduledSemaphore": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._privateDataTable": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._profilingEnabled": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._qosLevel": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._skipRender": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._submittedGroup": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._submittedQueue": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLCommandQueue._submittedQueueLock": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDepthStencilState._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDepthStencilState._label": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._commandQueueCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._commandQueueID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._commandQueueLimit": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._commandQueueWaitLock": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._compilerMaximizationReferenceCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._emulationMeshPrefixSum1PSO": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._emulationMeshPrefixSum2PSO": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._emulationMeshPrefixSum3PSO": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._emulationNoObjectPrefixSumPSO": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._emulationObjectPrefixSumPSO": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._featureQueries": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._globalTraceObjectID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._kRateLimitCriticalCommandQueues": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._kRateLimitEnabled": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._kRateLimitShouldOnlyLogOnce": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._kRateLimitTimePenalty": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._limits": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._logBufferResidencyLock": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._logStateDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._needsEncoderTypeMatchingProgressBlits": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._nextCommandQueueAllowedDateBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._progressTrackBufferStack": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._progressTrackComputePipeline": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLDevice._progressTrackRenderPipeline": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLFunction._debugInstrumentationData": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLFunction._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLFunction._functionConstantDictionary": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLFunction._functionConstants": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLFunction._functionType": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLFunction._libraryData": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLFunction._name": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLFunction._options": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLFunction._precompiledOutput": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLFunction._vendorPrivate": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLFunction._vertexAttributes": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLHeap._heapResourceOptions": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLHeap._heapType": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOCommandBuffer._currentStagingBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOCommandBuffer._currentStagingBufferOffset": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOCommandBuffer._currentStagingBufferRemainingBytes": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOCommandBuffer._enqueued": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOCommandBuffer._labelTraceID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOCommandBuffer._resourceList": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOCommandBuffer._retained": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOCommandBuffer._status": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOCommandQueue._commitQueue": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOCommandQueue._labelTraceID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOCommandQueue._maxWorkerThreads": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOCommandQueue._priority": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOCommandQueue._resourceListPool": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOCommandQueue._type": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOHandleCompressed._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOHandleCompressed._fd": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOHandleCompressed._labelTraceID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOHandleRaw._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOHandleRaw._fd": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIOHandleRaw._labelTraceID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLImageBlockArguments._height": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLImageBlockArguments._width": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectArgumentBufferLayout._private": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectArgumentEncoder._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectArgumentEncoder._layout": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectBlendColor.alpha": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectBlendColor.blue": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectBlendColor.green": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectBlendColor.red": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDepthBiasInfo.clamp": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDepthBiasInfo.depthBias": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDepthBiasInfo.slopeScale": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDepthTestBounds.maxBounds": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDepthTestBounds.minBounds": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDispatchThreadgroupsArguments._threadgroupsPerGrid": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDispatchThreadgroupsArguments._threadsPerThreadgroup": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDispatchThreadsArguments._threadsPerGrid": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDispatchThreadsArguments._threadsPerThreadgroup": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawArguments._baseInstance": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawArguments._instanceCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawArguments._primitiveType": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawArguments._vertexCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawArguments._vertexStart": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedArguments._baseInstance": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedArguments._baseVertex": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedArguments._indexBufferGPUVirtualAddress": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedArguments._indexBufferOffset": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedArguments._indexBufferVirtualAddress": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedArguments._indexCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedArguments._indexType": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedArguments._instanceCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedArguments._primitiveType": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedPatchesArguments._baseInstance": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedPatchesArguments._controlPointIndexBufferGPUVirtualAddress": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedPatchesArguments._controlPointIndexBufferOffset": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedPatchesArguments._controlPointIndexBufferVirtualAddress": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedPatchesArguments._instanceCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedPatchesArguments._numberOfPatchControlPoints": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedPatchesArguments._patchCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedPatchesArguments._patchIndexBufferGPUVirtualAddress": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedPatchesArguments._patchIndexBufferOffset": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedPatchesArguments._patchIndexBufferVirtualAddress": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawIndexedPatchesArguments._patchStart": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawMeshThreadgroupsArguments.threadgroupsPerGrid": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawMeshThreadgroupsArguments.threadsPerMeshThreadgroup": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawMeshThreadgroupsArguments.threadsPerObjectThreadgroup": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawMeshThreadsArguments.threadsPerGrid": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawMeshThreadsArguments.threadsPerMeshThreadgroup": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawMeshThreadsArguments.threadsPerObjectThreadgroup": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawPatchesArguments._baseInstance": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawPatchesArguments._instanceCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawPatchesArguments._numberOfPatchControlPoints": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawPatchesArguments._patchCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawPatchesArguments._patchIndexBufferGPUVirtualAddress": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawPatchesArguments._patchIndexBufferOffset": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawPatchesArguments._patchIndexBufferVirtualAddress": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectDrawPatchesArguments._patchStart": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectScissorRects.count": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectScissorRects.scissorRects": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectStencilReferenceValues.backReferenceValue": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectStencilReferenceValues.frontReferenceValue": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectTessellationFactorArguments._GPUVirtualAddress": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectTessellationFactorArguments._instanceStride": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectTessellationFactorArguments._scale": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectTessellationFactorArguments._virtualAddress": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectViewports.count": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLIndirectViewports.viewports": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLLogState._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLLogState._handlers": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLLogState._logBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLLogState._logBufferLock": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLLogState._logBufferResidencySet": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLLogState._logBufferSize": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLLogState._logHandlerLock": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLLogState._logLevel": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLLogState._usedForShaderValidation": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._StatEnabled": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._StatLocations": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._StatOptions": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._commandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._commandBuffers": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._commandBuffersCount": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._commandBuffersSize": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._debugSignposts": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._globalTraceObjectID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._labelTraceID": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._lock": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._needsFrameworkAssistedErrorTracking": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._numCommands": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._numRequestedCounters": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._numThisEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._progressFence": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._queue": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._renderPassDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLParallelRenderCommandEncoder._retainedReferences": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLPipelineStateBinary._binary": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLPipelineStateBinary._debugIdentifier": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLPipelineStateBinary._uniqueIdentifier": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLProgramAddressTable._binaryMappingsEncoderInternal": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLProgramAddressTable._binaryMappingsPerInvocation": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLProgramAddressTable._encoderInternalBinaries": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLProgramAddressTableMappedBinary._binaryUniqueId": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLProgramAddressTableMappedBinary._mappedAddress": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLProgramAddressTableMappedBinary._mappedSize": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLProgramAddressTableMappedBinary._type": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLSamplerState._device": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLSamplerState._gpuAddress": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLSamplerState._label": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLSamplerState._pixelFormat": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__MTLSamplerState._resourceIndex": {
+      "kind": "object"
+    },
+    "_OBJC_IVAR_$__PipelineLibrarySerializer._binarySerializer": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4AccelerationStructureBoundingBoxGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4AccelerationStructureCurveGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4AccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4AccelerationStructureGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4AccelerationStructureMotionBoundingBoxGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4AccelerationStructureMotionCurveGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4AccelerationStructureMotionTriangleGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4AccelerationStructureTriangleGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4ArchiveReply": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4ArgumentTableDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4BinaryFunctionDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4BinaryFunctionReflection": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4CommandAllocatorDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4CommandBufferOptions": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4CommandQueueDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4CommitOptions": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4CompilerDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4CompilerTaskOptions": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4ComputePipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4CounterHeapDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4FunctionDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4IndirectInstanceAccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4InstanceAccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4LibraryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4LibraryFunctionDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4MachineLearningPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4MachineLearningPipelineReflection": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4MeshRenderPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4PipelineDataSetSerializerDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4PipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4PipelineOptions": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4PipelineStageDynamicLinkingDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4PrimitiveAccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4RenderPassDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4RenderPipelineBinaryFunctionsDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4RenderPipelineColorAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4RenderPipelineColorAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4RenderPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4RenderPipelineDynamicLinkingDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4SpecializedFunctionDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4StaticLinkingDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4StitchedFunctionDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTL4TileRenderPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLAccelerationStructureAllocationDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLAccelerationStructureBoundingBoxGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLAccelerationStructureCurveGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLAccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLAccelerationStructureGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLAccelerationStructureMotionBoundingBoxGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLAccelerationStructureMotionCurveGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLAccelerationStructureMotionTriangleGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLAccelerationStructurePassDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLAccelerationStructurePassSampleBufferAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLAccelerationStructurePassSampleBufferAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLAccelerationStructureTriangleGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLArchitecture": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLArgument": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLArgumentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLArrayType": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLAttribute": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLAttributeDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLAttributeDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLBVHBoundingBoxGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLBVHBuilder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLBVHCurveGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLBVHDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLBVHGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLBVHPolygonGeometryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLBinaryArchiveDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLBlitPassDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLBlitPassSampleBufferAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLBlitPassSampleBufferAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLBufferDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLBufferLayoutDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLBufferLayoutDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLBufferRelocation": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLCaptureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLCaptureManager": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLCaptureScope": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLCommandBufferDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLCommandQueueDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLCommandQueueDescriptorInternal": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLCompileFunctionRequestData": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLCompileOptions": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLCompiler": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLComputePassDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLComputePassSampleBufferAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLComputePassSampleBufferAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLComputePipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLComputePipelineReflection": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLConstantRelocation": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLCounterInternal": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLCounterSampleBufferDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLCounterSampleBufferDescriptorInternal": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLCounterSetInternal": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLDebugInstrumentationData": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLDepthStencilDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLDynamicLibraryDescriptorSPI": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLEmulationIndirectArgumentBufferLayout": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionConstant": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionConstantValues": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionReflection": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionReflectionInternal": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingAttributeAlwaysInline": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingAttributeKernel": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingBuiltinThreadPositionInGrid": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingBuiltinThreadPositionInThreadgroup": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingEarlyReturnNode": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingFunctionNode": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingFunctionNodeSPI": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingGraph": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingGraphSPI": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingInputBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingInputBufferAddress": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingInputImageblock": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingInputNode": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingInputSampler": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingInputTexture": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionStitchingInputThreadgroup": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLFunctionVariant": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLGPUBVHBuilder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLGenericBVHBufferSizesSPI": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLGenericBVHBuffersSPI": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLHeapDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelAccelerationStructure": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelBlitCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelCommandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelCommandQueue": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelComputeCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelDebugCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelDevice": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelDeviceShmem": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelDeviceShmemPool": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelFence": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelGLDrawable": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelHeap": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelIOCommandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelIOCommandQueue": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelIOHandleCompressed": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelIOHandleRaw": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelIndirectArgumentEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelIndirectCommandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelIndirectComputeCommand": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelIndirectRenderCommand": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelIntersectionFunctionTable": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelParallelRenderCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelPooledResource": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelRenderCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelResource": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelResourcePool": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelResourceStateCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelTexture": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelTextureLayout": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOAccelVisibleFunctionTable": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOCommandQueueDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIOCompressor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIndirectCommandBufferDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIndirectCommandBufferDescriptorInternal": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIndirectConstantArgument": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIndirectInstanceAccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLInstanceAccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIntersectionFunctionDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLIntersectionFunctionTableDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLLinkedFunctions": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLLogStateDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLLogicalToPhysicalColorAttachmentMap": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLMeshRenderPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLMessage": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLMessageFilter": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLMotionEstimationPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLMotionEstimatorCapabilities": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLMotionKeyframeData": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLPipelineBufferDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLPipelineBufferDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLPointerType": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLPrecompiledData": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLPrimitiveAccelerationStructureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLProfileControl": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRasterizationRateLayerArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRasterizationRateLayerArrayInternal": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRasterizationRateLayerDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRasterizationRateLayerDescriptorInternal": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRasterizationRateMapDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRasterizationRateSampleArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRasterizationRateSampleArrayInternal": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRenderPassAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRenderPassColorAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRenderPassColorAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRenderPassDepthAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRenderPassDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRenderPassSampleBufferAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRenderPassSampleBufferAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRenderPassStencilAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRenderPipelineColorAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRenderPipelineColorAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRenderPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRenderPipelineFunctionsDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLRenderPipelineReflection": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLResidencySetDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLResourceAddressRangeArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLResourceAllocationInfo": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLResourceList": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLResourceListPool": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLResourceStatePassDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLResourceStatePassSampleBufferAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLResourceStatePassSampleBufferAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLResourceViewPoolDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLSamplerDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLShaderValidationConfiguration": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLSharedEventHandle": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLSharedEventListener": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLSharedTextureHandle": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLStageInputOutputDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLStencilDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLStitchedLibraryDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLStitchedLibraryDescriptorSPI": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLStructMember": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLStructType": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLTag": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLTargetDeviceArchitecture": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLTensorDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLTensorExtents": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLTensorReferenceType": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLTextureDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLTextureReferenceType": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLTextureViewDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLTileRenderPipelineColorAttachmentDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLTileRenderPipelineColorAttachmentDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLTileRenderPipelineDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLType": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLVertexAttribute": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLVertexAttributeDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLVertexAttributeDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLVertexBufferLayoutDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLVertexBufferLayoutDescriptorArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLVertexDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MTLVisibleFunctionTableDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4Archive": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4ArgumentTable": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4BinaryFunction": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4CommandAllocator": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4CommandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4CommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4CommandQueue": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4CommitFeedback": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4CommitFeedbackDispatch": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4Compiler": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4CompilerTask": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4ComputeCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4DispatchBlockCompilerTask": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4DispatchGroupCompilerTask": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4MachineLearningCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4MachineLearningPipelineState": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4PipelineDataSetSerializer": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTL4RenderCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLAccelerationStructureCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLAllocation": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLBinaryArchive": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLCommandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLCommandBufferDescriptor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLCommandBufferEncoderInfo": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLCommandQueue": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLComputePipelineState": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLDebugCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLDepthStencilState": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLDevice": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLDynamicLibrary": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLFence": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLFunction": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLFunctionHandle": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLFunctionLogDebugLocation": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLHeap": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIOCommandBuffer": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIOCommandQueue": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIOHandleCompressed": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIOHandleRaw": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLImageBlockArguments": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectArgumentBufferLayout": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectArgumentEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectBlendColor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectComputeCommand": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectDepthBiasInfo": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectDepthTestBounds": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectDispatchThreadgroupsArguments": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectDispatchThreadsArguments": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectDrawArguments": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectDrawIndexedArguments": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectDrawIndexedPatchesArguments": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectDrawMeshThreadgroupsArguments": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectDrawMeshThreadsArguments": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectDrawPatchesArguments": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectRenderCommand": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectScissorRects": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectStencilReferenceValues": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectTessellationFactorArguments": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLIndirectViewports": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLLibrary": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLLogState": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLObjectWithLabel": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLParallelRenderCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLPipelineCache": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLPipelineStateBinary": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLProgramAddressTable": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLProgramAddressTableMappedBinary": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLRasterizationRateMap": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLRenderPipelineState": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLResource": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLResourceViewPool": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLSWRaytracingAccelerationStructureCommandEncoder": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLSamplerState": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLSharedEvent": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLTensor": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__MTLTextureViewPool": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__PipelineLibrarySerializer": {
+      "kind": "object"
+    },
+    "__MTLAddCompileBinaryFunctionPerformanceStatistics": {
+      "kind": null
+    },
+    "__MTLAddCompileDynamicLibraryPerformanceStatistics": {
+      "kind": null
+    },
+    "__MTLAddCompileLibraryPerformanceStatistics": {
+      "kind": null
+    },
+    "__MTLAddCompilePipelinePerformanceStatistics": {
+      "kind": null
+    },
+    "__MTLAddCompilerServiceCompileTimeStats": {
+      "kind": null
+    },
+    "__MTLAdjustMTLSize": {
+      "kind": null
+    },
+    "__MTLCompatibleTextureDataTypeAndPixelFormat": {
+      "kind": null
+    },
+    "__MTLCompatibleTextureDataTypeAndPixelFormatInfo": {
+      "kind": null
+    },
+    "__MTLCompilePerformanceStatisticsEnabled": {
+      "kind": null
+    },
+    "__MTLCompileTimeStatistics": {
+      "kind": null
+    },
+    "__MTLConstantDataSize": {
+      "kind": null
+    },
+    "__MTLDecodeLinkingInfo": {
+      "kind": null
+    },
+    "__MTLDeviceRemoveRequested": {
+      "kind": null
+    },
+    "__MTLDeviceTerminated": {
+      "kind": null
+    },
+    "__MTLEncodeLinkingInfo": {
+      "kind": null
+    },
+    "__MTLFeatureSetDictionary": {
+      "kind": null
+    },
+    "__MTLGLLabel": {
+      "kind": null
+    },
+    "__MTLGPUFamilyString": {
+      "kind": null
+    },
+    "__MTLGetAttachmentSize": {
+      "kind": null
+    },
+    "__MTLGetSerializedVertexFormat": {
+      "kind": null
+    },
+    "__MTLHashState": {
+      "kind": null
+    },
+    "__MTLInvalidResourceIndex": {
+      "kind": null
+    },
+    "__MTLIsInternalBuild": {
+      "kind": null
+    },
+    "__MTLLibraryTypeString": {
+      "kind": null
+    },
+    "__MTLMessageContextBegin_": {
+      "kind": null
+    },
+    "__MTLMessageContextEnd": {
+      "kind": null
+    },
+    "__MTLMessageContextEndNSError": {
+      "kind": null
+    },
+    "__MTLMessageContextPush_": {
+      "kind": null
+    },
+    "__MTLMessageTypeFromFailureType": {
+      "kind": null
+    },
+    "__MTLNotifyDeviceRemovalRequested": {
+      "kind": null
+    },
+    "__MTLNotifyDeviceWasAdded": {
+      "kind": null
+    },
+    "__MTLNotifyDeviceWasRemoved": {
+      "kind": null
+    },
+    "__MTLNotifyMessageObservers": {
+      "kind": null
+    },
+    "__MTLOverrideCurrentPreferredDevice": {
+      "kind": null
+    },
+    "__MTLSetCompileTimeStatisticsEnabled": {
+      "kind": null
+    },
+    "__MTLSystemSupportsRemovableGPUs": {
+      "kind": null
+    },
+    "__MTLTensorElementCount": {
+      "kind": null
+    },
+    "__MTLTensorExtentsAreEqual": {
+      "kind": null
+    },
+    "__MTLValidateRenderPassDescriptorTileProperties": {
+      "kind": null
+    },
+    "__Z20generateFunctionHashP22MTL4FunctionDescriptor": {
+      "kind": null
+    },
+    "__Z22MTLAttributeFormatSize18MTLAttributeFormat": {
+      "kind": null
+    },
+    "__Z23_MTLRequestHashToString12MTLUINT256_t": {
+      "kind": null
+    },
+    "__Z27MTLAttributeFormatAlignment18MTLAttributeFormat": {
+      "kind": null
+    },
+    "__Z32MTLAttributeFormatComponentCount18MTLAttributeFormat": {
+      "kind": null
+    },
+    "__Z34generatePipelineHashWithDescriptorP22MTL4PipelineDescriptor": {
+      "kind": null
+    },
+    "__Z46MTLAccelerationStructureInstanceDescriptorSize46MTLAccelerationStructureInstanceDescriptorType": {
+      "kind": null
+    },
+    "__Z53isValidMTLAccelerationStructureInstanceDescriptorType46MTLAccelerationStructureInstanceDescriptorType": {
+      "kind": null
+    },
+    "__ZN13MTLStatistics10cvtGPU_CPUEy": {
+      "kind": null
+    },
+    "__ZN13MTLStatistics12freePointersEv": {
+      "kind": null
+    },
+    "__ZN13MTLStatistics12newTimeTupleEyy": {
+      "kind": null
+    },
+    "__ZN13MTLStatistics16copySampleToUserEPyS0_Pc": {
+      "kind": null
+    },
+    "__ZN13MTLStatistics19getSampleHeaderSizeEv": {
+      "kind": null
+    },
+    "__ZN13MTLStatistics23getAllAvailableCountersEPU29objcproto18MTLCommandQueueSPI11objc_objectjP11StatInfoRec": {
+      "kind": null
+    },
+    "__ZN13MTLStatistics23getAllAvailableCountersEjP11StatInfoRec": {
+      "kind": null
+    },
+    "__ZN13MTLStatistics28validateAllRequestedCountersEPU29objcproto18MTLCommandQueueSPI11objc_objectjP7NSArrayjP11StatInfoRec": {
+      "kind": null
+    },
+    "__defaultSamplePositions_1": {
+      "kind": null
+    },
+    "__defaultSamplePositions_16": {
+      "kind": null
+    },
+    "__defaultSamplePositions_2": {
+      "kind": null
+    },
+    "__defaultSamplePositions_4": {
+      "kind": null
+    },
+    "__defaultSamplePositions_8": {
+      "kind": null
+    },
+    "__mtlNumMipmapLevelsForSize": {
+      "kind": null
+    },
+    "__mtlValidateArgumentsForTextureViewOnDevice": {
+      "kind": null
+    },
+    "__mtlValidateMTLTextureSwizzleKey": {
+      "kind": null
+    },
+    "__mtlValidateStrideTextureParameters": {
+      "kind": null
+    },
+    "__mtlValidateTextureUsage": {
+      "kind": null
+    },
+    "_getShaderCachePath": {
+      "kind": null
+    },
+    "_initLogMode": {
+      "kind": null
+    },
+    "_isVertexAmplificationModeValid": {
+      "kind": null
+    },
+    "_kMTLDrawablePresentationFIFO": {
+      "kind": null
+    },
+    "_kMTLDrawablePresentationMode": {
+      "kind": null
+    },
+    "_kMTLDrawablePresentationTimeInterval": {
+      "kind": null
+    },
+    "_kMetalRegistryID": {
+      "kind": null
+    },
+    "_kMetalTextureArrayLength": {
+      "kind": null
+    },
+    "_kMetalTextureDepth": {
+      "kind": null
+    },
+    "_kMetalTextureGPUOptimization": {
+      "kind": null
+    },
+    "_kMetalTextureHeight": {
+      "kind": null
+    },
+    "_kMetalTextureMipmapLevelCount": {
+      "kind": null
+    },
+    "_kMetalTexturePixelFormat": {
+      "kind": null
+    },
+    "_kMetalTextureResourceOptions": {
+      "kind": null
+    },
+    "_kMetalTextureSampleCount": {
+      "kind": null
+    },
+    "_kMetalTextureSparseValue": {
+      "kind": null
+    },
+    "_kMetalTextureSwizzleKey": {
+      "kind": null
+    },
+    "_kMetalTextureType": {
+      "kind": null
+    },
+    "_kMetalTextureUsage": {
+      "kind": null
+    },
+    "_kMetalTextureWidth": {
+      "kind": null
+    },
+    "_kMetalTextureWriteAccessPattern": {
+      "kind": null
+    },
+    "_logMode": {
+      "kind": null
+    },
+    "_newDataTypeDescriptionForIndirectArgument": {
+      "kind": null
+    },
+    "_newFunctionReflectionWithFunctionDescriptor": {
+      "kind": null
+    },
+    "_setShaderCachePath": {
+      "kind": null
+    },
+    "_validateDispatchThreadsPerThreadgroupWithRTPTG": {
+      "kind": null
+    },
+    "_validateMTLDataTypeConstant": {
+      "kind": null
+    },
+    "_validateRequiredThreadsPerThreadgroup": {
+      "kind": null
+    },
+    "_verifySlice": {
+      "kind": null
+    },
+    "_verifyStrides": {
+      "kind": null
+    }
   }
 }

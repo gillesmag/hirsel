@@ -2,25 +2,5876 @@
   "install_name": "/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox",
   "floor": "26.0",
   "symbols": {
-    "_AudioComponentFindNext": {"kind":"function"},
-    "_AudioComponentInstanceDispose": {"kind":"function"},
-    "_AudioComponentInstanceNew": {"kind":"function"},
-    "_AudioOutputUnitStart": {"kind":"function"},
-    "_AudioOutputUnitStop": {"kind":"function"},
-    "_AudioQueueAllocateBuffer": {"kind":"function"},
-    "_AudioQueueDispose": {"kind":"function"},
-    "_AudioQueueEnqueueBuffer": {"kind":"function"},
-    "_AudioQueueFlush": {"kind":"function"},
-    "_AudioQueueNewInput": {"kind":"function"},
-    "_AudioQueueNewOutput": {"kind":"function"},
-    "_AudioQueuePause": {"kind":"function"},
-    "_AudioQueueSetProperty": {"kind":"function"},
-    "_AudioQueueStart": {"kind":"function"},
-    "_AudioQueueStop": {"kind":"function"},
-    "_AudioUnitGetProperty": {"kind":"function"},
-    "_AudioUnitInitialize": {"kind":"function"},
-    "_AudioUnitRender": {"kind":"function"},
-    "_AudioUnitSetProperty": {"kind":"function"},
-    "_AudioUnitUninitialize": {"kind":"function"}
+    "_AQOfflineMixerConnectAudioQueue": {
+      "kind": null
+    },
+    "_AQOfflineMixerDisconnectAudioQueue": {
+      "kind": null
+    },
+    "_AQOfflineMixerDispose": {
+      "kind": null
+    },
+    "_AQOfflineMixerGetProperty": {
+      "kind": null
+    },
+    "_AQOfflineMixerGetPropertySize": {
+      "kind": null
+    },
+    "_AQOfflineMixerNew": {
+      "kind": null
+    },
+    "_AQOfflineMixerRender": {
+      "kind": null
+    },
+    "_AQOfflineMixerRenderWithPacketDependencies": {
+      "kind": null
+    },
+    "_AQOfflineMixerRenderWithPacketDependencyInfo": {
+      "kind": null
+    },
+    "_AQOfflineMixerReset": {
+      "kind": null
+    },
+    "_AQOfflineMixerSetProperty": {
+      "kind": null
+    },
+    "_ATAssignToSubmixTap": {
+      "kind": null
+    },
+    "_ATAudioProcessingNodeCancelScheduledParameters": {
+      "kind": null
+    },
+    "_ATAudioProcessingNodeDispose": {
+      "kind": null
+    },
+    "_ATAudioProcessingNodeGetParameter": {
+      "kind": null
+    },
+    "_ATAudioProcessingNodeGetProperty": {
+      "kind": null
+    },
+    "_ATAudioProcessingNodeGetPropertyInfo": {
+      "kind": null
+    },
+    "_ATAudioProcessingNodeInstantiate": {
+      "kind": null
+    },
+    "_ATAudioProcessingNodeScheduleParameter": {
+      "kind": null
+    },
+    "_ATAudioProcessingNodeScheduleParameters": {
+      "kind": null
+    },
+    "_ATAudioProcessingNodeSetParameter": {
+      "kind": null
+    },
+    "_ATAudioProcessingNodeSetProperty": {
+      "kind": null
+    },
+    "_ATGetDefaultDeviceAggregateID": {
+      "kind": null
+    },
+    "_ATGetDefaultDeviceAggregateUID": {
+      "kind": null
+    },
+    "_ATSubmixTapDispose": {
+      "kind": null
+    },
+    "_ATSubmixTapGetSourceAudio": {
+      "kind": null
+    },
+    "_ATSubmixTapGetTime": {
+      "kind": null
+    },
+    "_ATSubmixTapNew": {
+      "kind": null
+    },
+    "_ATSubmixTapNew_CMClient": {
+      "kind": null
+    },
+    "_ATSubmixTapNew_CMServer": {
+      "kind": null
+    },
+    "_ATSubmixTapSetTimelineInfo": {
+      "kind": null
+    },
+    "_AUEventListenerAddEventType": {
+      "kind": null
+    },
+    "_AUEventListenerCreate": {
+      "kind": null
+    },
+    "_AUEventListenerCreateWithDispatchQueue": {
+      "kind": null
+    },
+    "_AUEventListenerNotify": {
+      "kind": null
+    },
+    "_AUEventListenerRemoveEventType": {
+      "kind": null
+    },
+    "_AUGraphAddNode": {
+      "kind": null
+    },
+    "_AUGraphAddRenderNotify": {
+      "kind": null
+    },
+    "_AUGraphClearConnections": {
+      "kind": null
+    },
+    "_AUGraphClose": {
+      "kind": null
+    },
+    "_AUGraphConnectNodeInput": {
+      "kind": null
+    },
+    "_AUGraphCountNodeConnections": {
+      "kind": null
+    },
+    "_AUGraphCountNodeInteractions": {
+      "kind": null
+    },
+    "_AUGraphDisconnectNodeInput": {
+      "kind": null
+    },
+    "_AUGraphGetCPULoad": {
+      "kind": null
+    },
+    "_AUGraphGetConnectionInfo": {
+      "kind": null
+    },
+    "_AUGraphGetIndNode": {
+      "kind": null
+    },
+    "_AUGraphGetInteractionInfo": {
+      "kind": null
+    },
+    "_AUGraphGetMaxCPULoad": {
+      "kind": null
+    },
+    "_AUGraphGetNodeConnections": {
+      "kind": null
+    },
+    "_AUGraphGetNodeCount": {
+      "kind": null
+    },
+    "_AUGraphGetNodeInfo": {
+      "kind": null
+    },
+    "_AUGraphGetNodeInfoSubGraph": {
+      "kind": null
+    },
+    "_AUGraphGetNodeInteractions": {
+      "kind": null
+    },
+    "_AUGraphGetNumberOfConnections": {
+      "kind": null
+    },
+    "_AUGraphGetNumberOfInteractions": {
+      "kind": null
+    },
+    "_AUGraphInitialize": {
+      "kind": null
+    },
+    "_AUGraphIsInitialized": {
+      "kind": null
+    },
+    "_AUGraphIsNodeSubGraph": {
+      "kind": null
+    },
+    "_AUGraphIsOpen": {
+      "kind": null
+    },
+    "_AUGraphIsRunning": {
+      "kind": null
+    },
+    "_AUGraphNewNode": {
+      "kind": null
+    },
+    "_AUGraphNewNodeSubGraph": {
+      "kind": null
+    },
+    "_AUGraphNodeInfo": {
+      "kind": null
+    },
+    "_AUGraphOpen": {
+      "kind": null
+    },
+    "_AUGraphRemoveNode": {
+      "kind": null
+    },
+    "_AUGraphRemoveRenderNotify": {
+      "kind": null
+    },
+    "_AUGraphSetNodeInputCallback": {
+      "kind": null
+    },
+    "_AUGraphStart": {
+      "kind": null
+    },
+    "_AUGraphStop": {
+      "kind": null
+    },
+    "_AUGraphUninitialize": {
+      "kind": null
+    },
+    "_AUGraphUpdate": {
+      "kind": null
+    },
+    "_AUListenerAddParameter": {
+      "kind": null
+    },
+    "_AUListenerCreate": {
+      "kind": null
+    },
+    "_AUListenerCreateWithDispatchQueue": {
+      "kind": null
+    },
+    "_AUListenerDispose": {
+      "kind": null
+    },
+    "_AUListenerRemoveParameter": {
+      "kind": null
+    },
+    "_AUPBAddPropertyListener": {
+      "kind": null
+    },
+    "_AUPBAddServerListener": {
+      "kind": null
+    },
+    "_AUPBCopyProperty": {
+      "kind": null
+    },
+    "_AUPBPropertiesChanged": {
+      "kind": null
+    },
+    "_AUPBPropertyChanged": {
+      "kind": null
+    },
+    "_AUPBRegister": {
+      "kind": null
+    },
+    "_AUPBRegisterAU": {
+      "kind": null
+    },
+    "_AUPBRemovePropertyListener": {
+      "kind": null
+    },
+    "_AUPBRemoveServerListener": {
+      "kind": null
+    },
+    "_AUPBSetProperty": {
+      "kind": null
+    },
+    "_AUPBUnregister": {
+      "kind": null
+    },
+    "_AUPBUnregisterAU": {
+      "kind": null
+    },
+    "_AUParameterFormatValue": {
+      "kind": null
+    },
+    "_AUParameterListenerNotify": {
+      "kind": null
+    },
+    "_AUParameterSet": {
+      "kind": null
+    },
+    "_AUParameterValueFromLinear": {
+      "kind": null
+    },
+    "_AUParameterValueToLinear": {
+      "kind": null
+    },
+    "_AUVoiceIOSpeechActivityEventKey": {
+      "kind": null
+    },
+    "_AddACQEvent": {
+      "kind": null
+    },
+    "_AddACQEventWithDispatchID": {
+      "kind": null
+    },
+    "_AudioAnalyzerCompleteAnalysis": {
+      "kind": null
+    },
+    "_AudioAnalyzerCompleteAnalysisWithBlock": {
+      "kind": null
+    },
+    "_AudioAnalyzerDispose": {
+      "kind": null
+    },
+    "_AudioAnalyzerNew": {
+      "kind": null
+    },
+    "_AudioAnalyzerNewWithBlock": {
+      "kind": null
+    },
+    "_AudioAnalyzerPrepare": {
+      "kind": null
+    },
+    "_AudioAnalyzerPrepareWithFile": {
+      "kind": null
+    },
+    "_AudioAnalyzerPrepareWithFileStream": {
+      "kind": null
+    },
+    "_AudioAnalyzerPushAudio": {
+      "kind": null
+    },
+    "_AudioBufferList_GetMetadataFrame": {
+      "kind": null
+    },
+    "_AudioCodecAppendInputBufferList": {
+      "kind": null
+    },
+    "_AudioCodecAppendInputData": {
+      "kind": null
+    },
+    "_AudioCodecGetProperty": {
+      "kind": null
+    },
+    "_AudioCodecGetPropertyInfo": {
+      "kind": null
+    },
+    "_AudioCodecInitialize": {
+      "kind": null
+    },
+    "_AudioCodecProduceOutputBufferList": {
+      "kind": null
+    },
+    "_AudioCodecProduceOutputPackets": {
+      "kind": null
+    },
+    "_AudioCodecReset": {
+      "kind": null
+    },
+    "_AudioCodecSetProperty": {
+      "kind": null
+    },
+    "_AudioCodecUninitialize": {
+      "kind": null
+    },
+    "_AudioComponentApplyServerRegistrations": {
+      "kind": null
+    },
+    "_AudioComponentCopyComponentURL": {
+      "kind": null
+    },
+    "_AudioComponentCopyConfigurationInfo": {
+      "kind": null
+    },
+    "_AudioComponentCopyIcon": {
+      "kind": null
+    },
+    "_AudioComponentCopyName": {
+      "kind": null
+    },
+    "_AudioComponentCopyTagsInfo": {
+      "kind": null
+    },
+    "_AudioComponentCopyUserTags": {
+      "kind": null
+    },
+    "_AudioComponentCount": {
+      "kind": null
+    },
+    "_AudioComponentEnableNonSystemPlugIns": {
+      "kind": null
+    },
+    "_AudioComponentFetchServerRegistrations": {
+      "kind": null
+    },
+    "_AudioComponentFindNext": {
+      "kind": null
+    },
+    "_AudioComponentGetDescription": {
+      "kind": null
+    },
+    "_AudioComponentGetIcon": {
+      "kind": null
+    },
+    "_AudioComponentGetVersion": {
+      "kind": null
+    },
+    "_AudioComponentInstanceCanDo": {
+      "kind": null
+    },
+    "_AudioComponentInstanceDispose": {
+      "kind": null
+    },
+    "_AudioComponentInstanceGetComponent": {
+      "kind": null
+    },
+    "_AudioComponentInstanceNew": {
+      "kind": null
+    },
+    "_AudioComponentInstantiate": {
+      "kind": null
+    },
+    "_AudioComponentNoComponentManager": {
+      "kind": null
+    },
+    "_AudioComponentRegister": {
+      "kind": null
+    },
+    "_AudioComponentRelease": {
+      "kind": null
+    },
+    "_AudioComponentSetUserTags": {
+      "kind": null
+    },
+    "_AudioComponentValidate": {
+      "kind": null
+    },
+    "_AudioComponentValidateWithResults": {
+      "kind": null
+    },
+    "_AudioConverterConvertBuffer": {
+      "kind": null
+    },
+    "_AudioConverterConvertComplexBuffer": {
+      "kind": null
+    },
+    "_AudioConverterDispose": {
+      "kind": null
+    },
+    "_AudioConverterFillBuffer": {
+      "kind": null
+    },
+    "_AudioConverterFillComplexBuffer": {
+      "kind": null
+    },
+    "_AudioConverterFillComplexBufferRealtimeSafe": {
+      "kind": null
+    },
+    "_AudioConverterFillComplexBufferWithPacketDependencies": {
+      "kind": null
+    },
+    "_AudioConverterFillComplexBufferWithPacketDependencyInfo": {
+      "kind": null
+    },
+    "_AudioConverterGetProperty": {
+      "kind": null
+    },
+    "_AudioConverterGetPropertyInfo": {
+      "kind": null
+    },
+    "_AudioConverterInstantiate": {
+      "kind": null
+    },
+    "_AudioConverterInstantiateSpecific": {
+      "kind": null
+    },
+    "_AudioConverterNew": {
+      "kind": null
+    },
+    "_AudioConverterNewSpecific": {
+      "kind": null
+    },
+    "_AudioConverterNewWithOptions": {
+      "kind": null
+    },
+    "_AudioConverterPrepare": {
+      "kind": null
+    },
+    "_AudioConverterReset": {
+      "kind": null
+    },
+    "_AudioConverterSetProperty": {
+      "kind": null
+    },
+    "_AudioFileClose": {
+      "kind": null
+    },
+    "_AudioFileComponentCloseFile": {
+      "kind": null
+    },
+    "_AudioFileComponentCountUserData": {
+      "kind": null
+    },
+    "_AudioFileComponentCreate": {
+      "kind": null
+    },
+    "_AudioFileComponentCreateURL": {
+      "kind": null
+    },
+    "_AudioFileComponentDataIsThisFormat": {
+      "kind": null
+    },
+    "_AudioFileComponentExtensionIsThisFormat": {
+      "kind": null
+    },
+    "_AudioFileComponentFileDataIsThisFormat": {
+      "kind": null
+    },
+    "_AudioFileComponentFileIsThisFormat": {
+      "kind": null
+    },
+    "_AudioFileComponentGetGlobalInfo": {
+      "kind": null
+    },
+    "_AudioFileComponentGetGlobalInfoSize": {
+      "kind": null
+    },
+    "_AudioFileComponentGetProperty": {
+      "kind": null
+    },
+    "_AudioFileComponentGetPropertyInfo": {
+      "kind": null
+    },
+    "_AudioFileComponentGetUserData": {
+      "kind": null
+    },
+    "_AudioFileComponentGetUserDataAtOffset": {
+      "kind": null
+    },
+    "_AudioFileComponentGetUserDataSize": {
+      "kind": null
+    },
+    "_AudioFileComponentGetUserDataSize64": {
+      "kind": null
+    },
+    "_AudioFileComponentInitialize": {
+      "kind": null
+    },
+    "_AudioFileComponentInitializeWithCallbacks": {
+      "kind": null
+    },
+    "_AudioFileComponentOpenFile": {
+      "kind": null
+    },
+    "_AudioFileComponentOpenURL": {
+      "kind": null
+    },
+    "_AudioFileComponentOpenWithCallbacks": {
+      "kind": null
+    },
+    "_AudioFileComponentOptimize": {
+      "kind": null
+    },
+    "_AudioFileComponentReadBytes": {
+      "kind": null
+    },
+    "_AudioFileComponentReadPacketData": {
+      "kind": null
+    },
+    "_AudioFileComponentReadPackets": {
+      "kind": null
+    },
+    "_AudioFileComponentRemoveUserData": {
+      "kind": null
+    },
+    "_AudioFileComponentSetProperty": {
+      "kind": null
+    },
+    "_AudioFileComponentSetUserData": {
+      "kind": null
+    },
+    "_AudioFileComponentWriteBytes": {
+      "kind": null
+    },
+    "_AudioFileComponentWritePackets": {
+      "kind": null
+    },
+    "_AudioFileCountUserData": {
+      "kind": null
+    },
+    "_AudioFileCreate": {
+      "kind": null
+    },
+    "_AudioFileCreateWithURL": {
+      "kind": null
+    },
+    "_AudioFileGetGlobalInfo": {
+      "kind": null
+    },
+    "_AudioFileGetGlobalInfoSize": {
+      "kind": null
+    },
+    "_AudioFileGetProperty": {
+      "kind": null
+    },
+    "_AudioFileGetPropertyInfo": {
+      "kind": null
+    },
+    "_AudioFileGetUserData": {
+      "kind": null
+    },
+    "_AudioFileGetUserDataAtOffset": {
+      "kind": null
+    },
+    "_AudioFileGetUserDataSize": {
+      "kind": null
+    },
+    "_AudioFileGetUserDataSize64": {
+      "kind": null
+    },
+    "_AudioFileInitialize": {
+      "kind": null
+    },
+    "_AudioFileInitializeWithCallbacks": {
+      "kind": null
+    },
+    "_AudioFileOpen": {
+      "kind": null
+    },
+    "_AudioFileOpenURL": {
+      "kind": null
+    },
+    "_AudioFileOpenWithCallbacks": {
+      "kind": null
+    },
+    "_AudioFileOptimize": {
+      "kind": null
+    },
+    "_AudioFilePrepareToOpen": {
+      "kind": null
+    },
+    "_AudioFileReadBytes": {
+      "kind": null
+    },
+    "_AudioFileReadPacketData": {
+      "kind": null
+    },
+    "_AudioFileReadPackets": {
+      "kind": null
+    },
+    "_AudioFileRemoveUserData": {
+      "kind": null
+    },
+    "_AudioFileSetProperty": {
+      "kind": null
+    },
+    "_AudioFileSetUserData": {
+      "kind": null
+    },
+    "_AudioFileStreamClose": {
+      "kind": null
+    },
+    "_AudioFileStreamGetProperty": {
+      "kind": null
+    },
+    "_AudioFileStreamGetPropertyInfo": {
+      "kind": null
+    },
+    "_AudioFileStreamOpen": {
+      "kind": null
+    },
+    "_AudioFileStreamParseBytes": {
+      "kind": null
+    },
+    "_AudioFileStreamPrepareToOpen": {
+      "kind": null
+    },
+    "_AudioFileStreamSeek": {
+      "kind": null
+    },
+    "_AudioFileStreamSetProperty": {
+      "kind": null
+    },
+    "_AudioFileWriteBytes": {
+      "kind": null
+    },
+    "_AudioFileWritePackets": {
+      "kind": null
+    },
+    "_AudioFileWritePacketsWithDependencies": {
+      "kind": null
+    },
+    "_AudioFileWritePacketsWithDependencyInfo": {
+      "kind": null
+    },
+    "_AudioFormatGetProperty": {
+      "kind": null
+    },
+    "_AudioFormatGetPropertyInfo": {
+      "kind": null
+    },
+    "_AudioFormat_ComputeLoudnessScalar": {
+      "kind": null
+    },
+    "_AudioFormat_IsAmbisonicChannelLayout": {
+      "kind": null
+    },
+    "_AudioGetDeviceSpatialPreferencesForContentType": {
+      "kind": null
+    },
+    "_AudioHardwareServiceAddPropertyListener": {
+      "kind": null
+    },
+    "_AudioHardwareServiceGetPropertyData": {
+      "kind": null
+    },
+    "_AudioHardwareServiceGetPropertyDataSize": {
+      "kind": null
+    },
+    "_AudioHardwareServiceHasProperty": {
+      "kind": null
+    },
+    "_AudioHardwareServiceIsPropertySettable": {
+      "kind": null
+    },
+    "_AudioHardwareServiceRemovePropertyListener": {
+      "kind": null
+    },
+    "_AudioHardwareServiceSetPropertyData": {
+      "kind": null
+    },
+    "_AudioMetadataFrame_AppendEvent": {
+      "kind": null
+    },
+    "_AudioMetadataFrame_BeginNew": {
+      "kind": null
+    },
+    "_AudioMetadataFrame_Clear": {
+      "kind": null
+    },
+    "_AudioMetadataFrame_GetHeader": {
+      "kind": null
+    },
+    "_AudioOutputUnitStart": {
+      "kind": null
+    },
+    "_AudioOutputUnitStop": {
+      "kind": null
+    },
+    "_AudioQueueAddPropertyListener": {
+      "kind": null
+    },
+    "_AudioQueueAllocateBuffer": {
+      "kind": null
+    },
+    "_AudioQueueAllocateBufferWithMemory": {
+      "kind": null
+    },
+    "_AudioQueueAllocateBufferWithPacketDescriptions": {
+      "kind": null
+    },
+    "_AudioQueueAllocateBufferWithPacketDescriptionsWithMemory": {
+      "kind": null
+    },
+    "_AudioQueueConvertToScaledSampleTime": {
+      "kind": null
+    },
+    "_AudioQueueConvertToUnscaledSampleTime": {
+      "kind": null
+    },
+    "_AudioQueueCreateTimeline": {
+      "kind": null
+    },
+    "_AudioQueueDeviceGetCurrentTime": {
+      "kind": null
+    },
+    "_AudioQueueDeviceGetNearestStartTime": {
+      "kind": null
+    },
+    "_AudioQueueDeviceTranslateTime": {
+      "kind": null
+    },
+    "_AudioQueueDispose": {
+      "kind": null
+    },
+    "_AudioQueueDisposeTimeline": {
+      "kind": null
+    },
+    "_AudioQueueEnqueueBuffer": {
+      "kind": null
+    },
+    "_AudioQueueEnqueueBufferWithParameters": {
+      "kind": null
+    },
+    "_AudioQueueEnqueueSilence": {
+      "kind": null
+    },
+    "_AudioQueueFlush": {
+      "kind": null
+    },
+    "_AudioQueueFreeBuffer": {
+      "kind": null
+    },
+    "_AudioQueueGetCurrentTime": {
+      "kind": null
+    },
+    "_AudioQueueGetParameter": {
+      "kind": null
+    },
+    "_AudioQueueGetPassThroughFormats": {
+      "kind": null
+    },
+    "_AudioQueueGetProperty": {
+      "kind": null
+    },
+    "_AudioQueueGetPropertySize": {
+      "kind": null
+    },
+    "_AudioQueueNewInput": {
+      "kind": null
+    },
+    "_AudioQueueNewInputWithDispatchQueue": {
+      "kind": null
+    },
+    "_AudioQueueNewOutput": {
+      "kind": null
+    },
+    "_AudioQueueNewOutputWithDispatchQueue": {
+      "kind": null
+    },
+    "_AudioQueueOfflineRender": {
+      "kind": null
+    },
+    "_AudioQueuePause": {
+      "kind": null
+    },
+    "_AudioQueuePrime": {
+      "kind": null
+    },
+    "_AudioQueueProcessingTapDispose": {
+      "kind": null
+    },
+    "_AudioQueueProcessingTapGetQueueTime": {
+      "kind": null
+    },
+    "_AudioQueueProcessingTapGetQueueTime_CM2": {
+      "kind": null
+    },
+    "_AudioQueueProcessingTapGetSourceAudio": {
+      "kind": null
+    },
+    "_AudioQueueProcessingTapNew": {
+      "kind": null
+    },
+    "_AudioQueueRemovePropertyListener": {
+      "kind": null
+    },
+    "_AudioQueueReset": {
+      "kind": null
+    },
+    "_AudioQueueScheduleParameters": {
+      "kind": null
+    },
+    "_AudioQueueScreenSharingHostInit": {
+      "kind": null
+    },
+    "_AudioQueueSetOfflineRenderFormat": {
+      "kind": null
+    },
+    "_AudioQueueSetParameter": {
+      "kind": null
+    },
+    "_AudioQueueSetProperty": {
+      "kind": null
+    },
+    "_AudioQueueStart": {
+      "kind": null
+    },
+    "_AudioQueueStartWithFlags": {
+      "kind": null
+    },
+    "_AudioQueueStop": {
+      "kind": null
+    },
+    "_AudioSampleRateConverterCreate": {
+      "kind": null
+    },
+    "_AudioSampleRateConverterDispose": {
+      "kind": null
+    },
+    "_AudioSampleRateConverterGetExpectedNumberOfOutputFrames": {
+      "kind": null
+    },
+    "_AudioSampleRateConverterGetInputSampleRate": {
+      "kind": null
+    },
+    "_AudioSampleRateConverterGetKernelSize": {
+      "kind": null
+    },
+    "_AudioSampleRateConverterGetLatency": {
+      "kind": null
+    },
+    "_AudioSampleRateConverterGetNumberOfChannels": {
+      "kind": null
+    },
+    "_AudioSampleRateConverterGetOutputSampleRate": {
+      "kind": null
+    },
+    "_AudioSampleRateConverterGetRequiredNumberOfInputFrames": {
+      "kind": null
+    },
+    "_AudioSampleRateConverterGetVariableRate": {
+      "kind": null
+    },
+    "_AudioSampleRateConverterProcess": {
+      "kind": null
+    },
+    "_AudioSampleRateConverterProcessAudioBufferLists": {
+      "kind": null
+    },
+    "_AudioSampleRateConverterReset": {
+      "kind": null
+    },
+    "_AudioSampleRateConverterSetVariableRate": {
+      "kind": null
+    },
+    "_AudioServicesAddSystemSoundCompletion": {
+      "kind": null
+    },
+    "_AudioServicesCreateSystemSoundID": {
+      "kind": null
+    },
+    "_AudioServicesCreateSystemSoundIDWithOptions": {
+      "kind": null
+    },
+    "_AudioServicesCreateSystemSoundIDWithPath": {
+      "kind": null
+    },
+    "_AudioServicesDisposeSystemSoundID": {
+      "kind": null
+    },
+    "_AudioServicesGetProperty": {
+      "kind": null
+    },
+    "_AudioServicesGetPropertyInfo": {
+      "kind": null
+    },
+    "_AudioServicesPlayAlertSound": {
+      "kind": null
+    },
+    "_AudioServicesPlayAlertSoundWithCompletion": {
+      "kind": null
+    },
+    "_AudioServicesPlaySystemSound": {
+      "kind": null
+    },
+    "_AudioServicesPlaySystemSoundWithCompletion": {
+      "kind": null
+    },
+    "_AudioServicesPlaySystemSoundWithOptions": {
+      "kind": null
+    },
+    "_AudioServicesRemoveSystemSoundCompletion": {
+      "kind": null
+    },
+    "_AudioServicesSetProperty": {
+      "kind": null
+    },
+    "_AudioServicesStartSystemSound": {
+      "kind": null
+    },
+    "_AudioServicesStopSystemSound": {
+      "kind": null
+    },
+    "_AudioSetSpatializationMode": {
+      "kind": null
+    },
+    "_AudioToolboxServerInit": {
+      "kind": null
+    },
+    "_AudioUnitAddPropertyListener": {
+      "kind": null
+    },
+    "_AudioUnitAddRenderNotify": {
+      "kind": null
+    },
+    "_AudioUnitComplexRender": {
+      "kind": null
+    },
+    "_AudioUnitConnectToInstance": {
+      "kind": null
+    },
+    "_AudioUnitExtensionCopyComponentList": {
+      "kind": null
+    },
+    "_AudioUnitExtensionSetComponentList": {
+      "kind": null
+    },
+    "_AudioUnitGetParameter": {
+      "kind": null
+    },
+    "_AudioUnitGetProperty": {
+      "kind": null
+    },
+    "_AudioUnitGetPropertyInfo": {
+      "kind": null
+    },
+    "_AudioUnitInitialize": {
+      "kind": null
+    },
+    "_AudioUnitProcess": {
+      "kind": null
+    },
+    "_AudioUnitProcessMultiple": {
+      "kind": null
+    },
+    "_AudioUnitRemovePropertyListenerWithUserData": {
+      "kind": null
+    },
+    "_AudioUnitRemoveRenderNotify": {
+      "kind": null
+    },
+    "_AudioUnitRender": {
+      "kind": null
+    },
+    "_AudioUnitReset": {
+      "kind": null
+    },
+    "_AudioUnitScheduleParameters": {
+      "kind": null
+    },
+    "_AudioUnitSetParameter": {
+      "kind": null
+    },
+    "_AudioUnitSetProperty": {
+      "kind": null
+    },
+    "_AudioUnitUninitialize": {
+      "kind": null
+    },
+    "_AudioWorkIntervalCreate": {
+      "kind": null
+    },
+    "_CACentralLog": {
+      "kind": null
+    },
+    "_CACentralLogString": {
+      "kind": null
+    },
+    "_CACentralLog_VA": {
+      "kind": null
+    },
+    "_CACentralStateDumpRegisterSubsystem": {
+      "kind": null
+    },
+    "_CACentralStateDumpUnregisterSubsystem": {
+      "kind": null
+    },
+    "_CAClockAddListener": {
+      "kind": null
+    },
+    "_CAClockArm": {
+      "kind": null
+    },
+    "_CAClockBarBeatTimeToBeats": {
+      "kind": null
+    },
+    "_CAClockBeatsToBarBeatTime": {
+      "kind": null
+    },
+    "_CAClockDisarm": {
+      "kind": null
+    },
+    "_CAClockDispose": {
+      "kind": null
+    },
+    "_CAClockGetCurrentTempo": {
+      "kind": null
+    },
+    "_CAClockGetCurrentTime": {
+      "kind": null
+    },
+    "_CAClockGetPlayRate": {
+      "kind": null
+    },
+    "_CAClockGetProperty": {
+      "kind": null
+    },
+    "_CAClockGetPropertyInfo": {
+      "kind": null
+    },
+    "_CAClockGetStartTime": {
+      "kind": null
+    },
+    "_CAClockNew": {
+      "kind": null
+    },
+    "_CAClockParseMIDI": {
+      "kind": null
+    },
+    "_CAClockRemoveListener": {
+      "kind": null
+    },
+    "_CAClockSMPTETimeToSeconds": {
+      "kind": null
+    },
+    "_CAClockSecondsToSMPTETime": {
+      "kind": null
+    },
+    "_CAClockSetCurrentTempo": {
+      "kind": null
+    },
+    "_CAClockSetCurrentTime": {
+      "kind": null
+    },
+    "_CAClockSetPlayRate": {
+      "kind": null
+    },
+    "_CAClockSetProperty": {
+      "kind": null
+    },
+    "_CAClockStart": {
+      "kind": null
+    },
+    "_CAClockStop": {
+      "kind": null
+    },
+    "_CAClockTranslateTime": {
+      "kind": null
+    },
+    "_CACopyObjectDescription": {
+      "kind": null
+    },
+    "_CADefaultLog": {
+      "kind": null
+    },
+    "_CAShow": {
+      "kind": null
+    },
+    "_CAShowFile": {
+      "kind": null
+    },
+    "_CZPEnabled": {
+      "kind": null
+    },
+    "_CZPPrimarySession": {
+      "kind": null
+    },
+    "_ConfigureAUAudioUnitXPCInterface": {
+      "kind": null
+    },
+    "_CopyInstrumentInfoFromSoundBank": {
+      "kind": null
+    },
+    "_CopyNameFromSoundBank": {
+      "kind": null
+    },
+    "_CreateACQDispatchID": {
+      "kind": null
+    },
+    "_CreateAUAudioUnitXPCInterface": {
+      "kind": null
+    },
+    "_DisposeAUGraph": {
+      "kind": null
+    },
+    "_DisposeMusicEventIterator": {
+      "kind": null
+    },
+    "_DisposeMusicPlayer": {
+      "kind": null
+    },
+    "_DisposeMusicSequence": {
+      "kind": null
+    },
+    "_DownmixStereoInterleavedFloat32ToMono_Portable": {
+      "kind": null
+    },
+    "_DownmixStereoInterleavedInt16ToMono_ARM": {
+      "kind": null
+    },
+    "_DownmixStereoInterleavedInt16ToMono_Portable": {
+      "kind": null
+    },
+    "_DownmixStereoInterleavedInt32ToMono_Portable": {
+      "kind": null
+    },
+    "_ExtAudioFileCreateNew": {
+      "kind": null
+    },
+    "_ExtAudioFileCreateWithURL": {
+      "kind": null
+    },
+    "_ExtAudioFileDispose": {
+      "kind": null
+    },
+    "_ExtAudioFileGetProperty": {
+      "kind": null
+    },
+    "_ExtAudioFileGetPropertyInfo": {
+      "kind": null
+    },
+    "_ExtAudioFileOpen": {
+      "kind": null
+    },
+    "_ExtAudioFileOpenURL": {
+      "kind": null
+    },
+    "_ExtAudioFileRead": {
+      "kind": null
+    },
+    "_ExtAudioFileSeek": {
+      "kind": null
+    },
+    "_ExtAudioFileSetConverterProperty": {
+      "kind": null
+    },
+    "_ExtAudioFileSetProperty": {
+      "kind": null
+    },
+    "_ExtAudioFileTell": {
+      "kind": null
+    },
+    "_ExtAudioFileWrapAudioFileID": {
+      "kind": null
+    },
+    "_ExtAudioFileWrapAudioFileIDWithPreferredFormatID": {
+      "kind": null
+    },
+    "_ExtAudioFileWrite": {
+      "kind": null
+    },
+    "_ExtAudioFileWriteAsync": {
+      "kind": null
+    },
+    "_ExtendedAudioBufferList_Create": {
+      "kind": null
+    },
+    "_ExtendedAudioBufferList_CreateWithFormat": {
+      "kind": null
+    },
+    "_ExtendedAudioBufferList_Destroy": {
+      "kind": null
+    },
+    "_ExtendedAudioBufferList_GetMetadataFrame": {
+      "kind": null
+    },
+    "_ExtendedAudioBufferList_Prepare": {
+      "kind": null
+    },
+    "_ExtendedAudioBufferList_PrepareWithNumberOfBuffers": {
+      "kind": null
+    },
+    "_Float32ToNativeFloat64": {
+      "kind": null
+    },
+    "_Float32ToNativeInt16Scaled_ARM": {
+      "kind": null
+    },
+    "_Float32ToNativeInt16Scaled_Portable": {
+      "kind": null
+    },
+    "_Float32ToNativeInt16_Portable": {
+      "kind": null
+    },
+    "_Float32ToNativeInt24_Portable": {
+      "kind": null
+    },
+    "_Float32ToNativeInt32Scaled_ARM": {
+      "kind": null
+    },
+    "_Float32ToNativeInt32Scaled_Portable": {
+      "kind": null
+    },
+    "_Float32ToNativeInt32_Portable": {
+      "kind": null
+    },
+    "_Float32ToNativeLowAlignedInt32_ARM": {
+      "kind": null
+    },
+    "_Float32ToNativeLowAlignedInt32_Portable": {
+      "kind": null
+    },
+    "_Float32ToNativeLowAlignedInt64_ARM": {
+      "kind": null
+    },
+    "_Float32ToNativeLowAlignedInt64_Portable": {
+      "kind": null
+    },
+    "_Float32ToSInt8": {
+      "kind": null
+    },
+    "_Float32ToSwapFloat64": {
+      "kind": null
+    },
+    "_Float32ToSwapInt16Scaled_Portable": {
+      "kind": null
+    },
+    "_Float32ToSwapInt16_Portable": {
+      "kind": null
+    },
+    "_Float32ToSwapInt24_Portable": {
+      "kind": null
+    },
+    "_Float32ToSwapInt32Scaled_Portable": {
+      "kind": null
+    },
+    "_Float32ToSwapInt32_Portable": {
+      "kind": null
+    },
+    "_Float32ToUInt8": {
+      "kind": null
+    },
+    "_GetACQThreadID": {
+      "kind": null
+    },
+    "_GetAudioToolboxServerPort": {
+      "kind": null
+    },
+    "_GetNameFromSoundBank": {
+      "kind": null
+    },
+    "_HandleCARPViolation": {
+      "kind": null
+    },
+    "_ID3ParserClose": {
+      "kind": null
+    },
+    "_ID3ParserGetProperty": {
+      "kind": null
+    },
+    "_ID3ParserOpen": {
+      "kind": null
+    },
+    "_LogACQEvents": {
+      "kind": null
+    },
+    "_MZAudioSessionCanActivate": {
+      "kind": null
+    },
+    "_MZCheckImplicitPrimarySessionActivation": {
+      "kind": null
+    },
+    "_MZCheckImplicitSessionActivation": {
+      "kind": null
+    },
+    "_MZSessionManagerInit": {
+      "kind": null
+    },
+    "_MultiChannelInterleaveFloat32ToNativeLowAlignedInt32_ARM": {
+      "kind": null
+    },
+    "_MusicDeviceMIDIEvent": {
+      "kind": null
+    },
+    "_MusicDeviceMIDIEventList": {
+      "kind": null
+    },
+    "_MusicDevicePrepareInstrument": {
+      "kind": null
+    },
+    "_MusicDeviceReleaseInstrument": {
+      "kind": null
+    },
+    "_MusicDeviceStartNote": {
+      "kind": null
+    },
+    "_MusicDeviceStopNote": {
+      "kind": null
+    },
+    "_MusicDeviceSysEx": {
+      "kind": null
+    },
+    "_MusicEventIteratorDeleteEvent": {
+      "kind": null
+    },
+    "_MusicEventIteratorGetEventInfo": {
+      "kind": null
+    },
+    "_MusicEventIteratorHasCurrentEvent": {
+      "kind": null
+    },
+    "_MusicEventIteratorHasNextEvent": {
+      "kind": null
+    },
+    "_MusicEventIteratorHasPreviousEvent": {
+      "kind": null
+    },
+    "_MusicEventIteratorNextEvent": {
+      "kind": null
+    },
+    "_MusicEventIteratorPreviousEvent": {
+      "kind": null
+    },
+    "_MusicEventIteratorSeek": {
+      "kind": null
+    },
+    "_MusicEventIteratorSetEventInfo": {
+      "kind": null
+    },
+    "_MusicEventIteratorSetEventTime": {
+      "kind": null
+    },
+    "_MusicPlayerGetBeatsForHostTime": {
+      "kind": null
+    },
+    "_MusicPlayerGetHostTimeForBeats": {
+      "kind": null
+    },
+    "_MusicPlayerGetPlayRateScalar": {
+      "kind": null
+    },
+    "_MusicPlayerGetSequence": {
+      "kind": null
+    },
+    "_MusicPlayerGetTime": {
+      "kind": null
+    },
+    "_MusicPlayerIsPaused": {
+      "kind": null
+    },
+    "_MusicPlayerIsPlaying": {
+      "kind": null
+    },
+    "_MusicPlayerPause": {
+      "kind": null
+    },
+    "_MusicPlayerPreroll": {
+      "kind": null
+    },
+    "_MusicPlayerResume": {
+      "kind": null
+    },
+    "_MusicPlayerSetPlayRateScalar": {
+      "kind": null
+    },
+    "_MusicPlayerSetSequence": {
+      "kind": null
+    },
+    "_MusicPlayerSetTime": {
+      "kind": null
+    },
+    "_MusicPlayerSetUseSkipGuard": {
+      "kind": null
+    },
+    "_MusicPlayerStart": {
+      "kind": null
+    },
+    "_MusicPlayerStop": {
+      "kind": null
+    },
+    "_MusicSequenceBarBeatTimeToBeats": {
+      "kind": null
+    },
+    "_MusicSequenceBeatsToBarBeatTime": {
+      "kind": null
+    },
+    "_MusicSequenceDisposeTrack": {
+      "kind": null
+    },
+    "_MusicSequenceFileCreate": {
+      "kind": null
+    },
+    "_MusicSequenceFileCreateData": {
+      "kind": null
+    },
+    "_MusicSequenceFileLoad": {
+      "kind": null
+    },
+    "_MusicSequenceFileLoadData": {
+      "kind": null
+    },
+    "_MusicSequenceGetAUGraph": {
+      "kind": null
+    },
+    "_MusicSequenceGetBeatsForSeconds": {
+      "kind": null
+    },
+    "_MusicSequenceGetIndTrack": {
+      "kind": null
+    },
+    "_MusicSequenceGetInfoDictionary": {
+      "kind": null
+    },
+    "_MusicSequenceGetMaxTrackLength": {
+      "kind": null
+    },
+    "_MusicSequenceGetSecondsForBeats": {
+      "kind": null
+    },
+    "_MusicSequenceGetSequenceType": {
+      "kind": null
+    },
+    "_MusicSequenceGetTempoTrack": {
+      "kind": null
+    },
+    "_MusicSequenceGetTrackCount": {
+      "kind": null
+    },
+    "_MusicSequenceGetTrackIndex": {
+      "kind": null
+    },
+    "_MusicSequenceLoadSMFDataWithFlags": {
+      "kind": null
+    },
+    "_MusicSequenceLoadSMFWithFlags": {
+      "kind": null
+    },
+    "_MusicSequenceNewTrack": {
+      "kind": null
+    },
+    "_MusicSequenceReverse": {
+      "kind": null
+    },
+    "_MusicSequenceSaveMIDIFile": {
+      "kind": null
+    },
+    "_MusicSequenceSaveSMFData": {
+      "kind": null
+    },
+    "_MusicSequenceSetAUGraph": {
+      "kind": null
+    },
+    "_MusicSequenceSetAudioGraph": {
+      "kind": null
+    },
+    "_MusicSequenceSetMIDIEndpoint": {
+      "kind": null
+    },
+    "_MusicSequenceSetSequenceType": {
+      "kind": null
+    },
+    "_MusicSequenceSetUserCallback": {
+      "kind": null
+    },
+    "_MusicTrackClear": {
+      "kind": null
+    },
+    "_MusicTrackCopyInsert": {
+      "kind": null
+    },
+    "_MusicTrackCut": {
+      "kind": null
+    },
+    "_MusicTrackGetDestMIDIEndpoint": {
+      "kind": null
+    },
+    "_MusicTrackGetDestNode": {
+      "kind": null
+    },
+    "_MusicTrackGetProperty": {
+      "kind": null
+    },
+    "_MusicTrackGetSequence": {
+      "kind": null
+    },
+    "_MusicTrackIsValid": {
+      "kind": null
+    },
+    "_MusicTrackMerge": {
+      "kind": null
+    },
+    "_MusicTrackMoveEvents": {
+      "kind": null
+    },
+    "_MusicTrackNewAUPresetEvent": {
+      "kind": null
+    },
+    "_MusicTrackNewExtendedControlEvent": {
+      "kind": null
+    },
+    "_MusicTrackNewExtendedNoteEvent": {
+      "kind": null
+    },
+    "_MusicTrackNewExtendedTempoEvent": {
+      "kind": null
+    },
+    "_MusicTrackNewMIDIChannelEvent": {
+      "kind": null
+    },
+    "_MusicTrackNewMIDINoteEvent": {
+      "kind": null
+    },
+    "_MusicTrackNewMIDIRawDataEvent": {
+      "kind": null
+    },
+    "_MusicTrackNewMetaEvent": {
+      "kind": null
+    },
+    "_MusicTrackNewParameterEvent": {
+      "kind": null
+    },
+    "_MusicTrackNewUserEvent": {
+      "kind": null
+    },
+    "_MusicTrackSetDestMIDIEndpoint": {
+      "kind": null
+    },
+    "_MusicTrackSetDestNode": {
+      "kind": null
+    },
+    "_MusicTrackSetDestinationAU": {
+      "kind": null
+    },
+    "_MusicTrackSetProperty": {
+      "kind": null
+    },
+    "_Native824FixedToLowAlignedInt32_ARM": {
+      "kind": null
+    },
+    "_Native824FixedToLowAlignedInt32_Portable": {
+      "kind": null
+    },
+    "_NativeFloat64ToFloat32": {
+      "kind": null
+    },
+    "_NativeInt16ToFloat32Scaled_ARM": {
+      "kind": null
+    },
+    "_NativeInt16ToFloat32Scaled_Portable": {
+      "kind": null
+    },
+    "_NativeInt16ToFloat32_Portable": {
+      "kind": null
+    },
+    "_NativeInt16ToLowAlignedInt32_ARM": {
+      "kind": null
+    },
+    "_NativeInt16ToLowAlignedInt32_Portable": {
+      "kind": null
+    },
+    "_NativeInt16ToNativeInt24_Portable": {
+      "kind": null
+    },
+    "_NativeInt16ToNativeInt32_ARM": {
+      "kind": null
+    },
+    "_NativeInt16ToNativeInt32_Portable": {
+      "kind": null
+    },
+    "_NativeInt16ToSInt8_Portable": {
+      "kind": null
+    },
+    "_NativeInt16ToSwapInt24_Portable": {
+      "kind": null
+    },
+    "_NativeInt16ToUInt8_Portable": {
+      "kind": null
+    },
+    "_NativeInt24ToFloat32_Portable": {
+      "kind": null
+    },
+    "_NativeInt24ToNativeInt16_Portable": {
+      "kind": null
+    },
+    "_NativeInt24ToNativeInt32_ARM": {
+      "kind": null
+    },
+    "_NativeInt24ToNativeInt32_Portable": {
+      "kind": null
+    },
+    "_NativeInt32ToFloat32Scaled_ARM": {
+      "kind": null
+    },
+    "_NativeInt32ToFloat32Scaled_Portable": {
+      "kind": null
+    },
+    "_NativeInt32ToFloat32_Portable": {
+      "kind": null
+    },
+    "_NativeInt32ToNativeInt16_ARM": {
+      "kind": null
+    },
+    "_NativeInt32ToNativeInt16_Portable": {
+      "kind": null
+    },
+    "_NativeInt32ToNativeInt24_ARM": {
+      "kind": null
+    },
+    "_NativeInt32ToNativeInt24_Portable": {
+      "kind": null
+    },
+    "_NativeInt32ToNativeInt32_ARM": {
+      "kind": null
+    },
+    "_NativeInt32ToNativeInt32_Portable": {
+      "kind": null
+    },
+    "_NativeInt32ToSwapInt16_Portable": {
+      "kind": null
+    },
+    "_NativeInt32ToSwapInt24_Portable": {
+      "kind": null
+    },
+    "_NativeInt32ToSwapInt32_Portable": {
+      "kind": null
+    },
+    "_NativeLowAlignedInt32To824Fixed_ARM": {
+      "kind": null
+    },
+    "_NativeLowAlignedInt32To824Fixed_Portable": {
+      "kind": null
+    },
+    "_NativeLowAlignedInt32ToFloat32_ARM": {
+      "kind": null
+    },
+    "_NativeLowAlignedInt32ToFloat32_Portable": {
+      "kind": null
+    },
+    "_NativeLowAlignedInt32ToInt16_ARM": {
+      "kind": null
+    },
+    "_NativeLowAlignedInt32ToInt16_Portable": {
+      "kind": null
+    },
+    "_NativeLowAlignedInt64ToFloat32_ARM": {
+      "kind": null
+    },
+    "_NativeLowAlignedInt64ToFloat32_Portable": {
+      "kind": null
+    },
+    "_NewAUGraph": {
+      "kind": null
+    },
+    "_NewMusicEventIterator": {
+      "kind": null
+    },
+    "_NewMusicPlayer": {
+      "kind": null
+    },
+    "_NewMusicSequence": {
+      "kind": null
+    },
+    "_NewMusicTrackFrom": {
+      "kind": null
+    },
+    "_OBJC_CLASS_$_ATAudioTap": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_ATAudioTapDescription": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_ATBlurMixer": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_ATCallTranslatorInsert": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_ATDefaultDeviceAggregate": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_ATIOBinding": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_ATMicrophoneInjectionInsert": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_ATMicrophoneInjectionInsertManager": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AUAudioUnit": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AUAudioUnitBus": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AUAudioUnitBusArray": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AUAudioUnitPreset": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AUAudioUnitV2Bridge": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AUHostExtensionContext": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AUHostingServiceDelegate": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AUHostingServiceInstanceMap": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AUParameter": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AUParameterGroup": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AUParameterNode": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AUParameterTree": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AURemoteExtensionContext": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AURemoteHost": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AVAudioChannelGroupSemantics": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AVAudioSemantics": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AVHapticEvent": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AVHapticPlayerParameterCurve": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AVHapticPlayerParameterCurveControlPoint": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AVHapticProcessTaskToken": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_AudioComponentRegistrar": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_MicrophoneInjectionTapSourceDescription": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$_STSController": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__AUAudioUnitV3ViewFactory": {
+      "kind": "object"
+    },
+    "_OBJC_CLASS_$__RemoteAUv2ViewFactory": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_ATAudioTap": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_ATAudioTapDescription": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_ATBlurMixer": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_ATCallTranslatorInsert": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_ATDefaultDeviceAggregate": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_ATIOBinding": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_ATMicrophoneInjectionInsert": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_ATMicrophoneInjectionInsertManager": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AUAudioUnit": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AUAudioUnitBus": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AUAudioUnitBusArray": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AUAudioUnitPreset": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AUAudioUnitV2Bridge": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AUHostExtensionContext": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AUHostingServiceDelegate": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AUHostingServiceInstanceMap": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AUParameter": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AUParameterGroup": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AUParameterNode": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AUParameterTree": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AURemoteExtensionContext": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AURemoteHost": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AVAudioChannelGroupSemantics": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AVAudioSemantics": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AVHapticEvent": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AVHapticPlayerParameterCurve": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AVHapticPlayerParameterCurveControlPoint": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AVHapticProcessTaskToken": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_AudioComponentRegistrar": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_MicrophoneInjectionTapSourceDescription": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$_STSController": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__AUAudioUnitV3ViewFactory": {
+      "kind": "object"
+    },
+    "_OBJC_METACLASS_$__RemoteAUv2ViewFactory": {
+      "kind": "object"
+    },
+    "_RemoteAudioUnitGetParameter": {
+      "kind": null
+    },
+    "_RemoteAudioUnitGetProperty": {
+      "kind": null
+    },
+    "_RemoteAudioUnitGetPropertyInfo": {
+      "kind": null
+    },
+    "_RemoteAudioUnitGetPropertySerial": {
+      "kind": null
+    },
+    "_RemoteAudioUnitSetParameter": {
+      "kind": null
+    },
+    "_RemoteAudioUnitSetProperty": {
+      "kind": null
+    },
+    "_RemoteAudioUnitSetPropertySerial": {
+      "kind": null
+    },
+    "_SInt8ToFloat32": {
+      "kind": null
+    },
+    "_SInt8ToNativeInt16_Portable": {
+      "kind": null
+    },
+    "_STSAdditionalLabelInfoKey_DeferToSystemTuning": {
+      "kind": null
+    },
+    "_SetAllowedClassesForAUAudioUnitHostXPCInterface": {
+      "kind": null
+    },
+    "_StereoDeinterleave32_Portable": {
+      "kind": null
+    },
+    "_StereoDeinterleaveInt16ToFloat32Scaled_Portable": {
+      "kind": null
+    },
+    "_StereoDeinterleaveInt16ToInt824_ARM": {
+      "kind": null
+    },
+    "_StereoDeinterleaveInt16ToInt824_Portable": {
+      "kind": null
+    },
+    "_StereoDeinterleaveInt824ToFloat32_ARM": {
+      "kind": null
+    },
+    "_StereoDeinterleaveInt824ToFloat32_Portable": {
+      "kind": null
+    },
+    "_StereoDeinterleaveNativeInt16ToScaledFloat32_ARM": {
+      "kind": null
+    },
+    "_StereoInterleave32_Portable": {
+      "kind": null
+    },
+    "_StereoInterleaveFloat32ToInt16Scaled_Portable": {
+      "kind": null
+    },
+    "_StereoInterleaveFloat32ToInt824_ARM": {
+      "kind": null
+    },
+    "_StereoInterleaveFloat32ToInt824_Portable": {
+      "kind": null
+    },
+    "_StereoInterleaveFloat32ToNativeInt16Scaled_ARM": {
+      "kind": null
+    },
+    "_StereoInterleaveInt824ToInt16_ARM": {
+      "kind": null
+    },
+    "_StereoInterleaveInt824ToInt16_Portable": {
+      "kind": null
+    },
+    "_SwapFloat64ToFloat32": {
+      "kind": null
+    },
+    "_SwapInt16ToFloat32Scaled_Portable": {
+      "kind": null
+    },
+    "_SwapInt16ToFloat32_Portable": {
+      "kind": null
+    },
+    "_SwapInt16ToNativeInt32_Portable": {
+      "kind": null
+    },
+    "_SwapInt24ToFloat32_Portable": {
+      "kind": null
+    },
+    "_SwapInt24ToNativeInt16_Portable": {
+      "kind": null
+    },
+    "_SwapInt24ToNativeInt32_Portable": {
+      "kind": null
+    },
+    "_SwapInt32ToFloat32Scaled_Portable": {
+      "kind": null
+    },
+    "_SwapInt32ToFloat32_Portable": {
+      "kind": null
+    },
+    "_SwapInt32ToNativeInt16_Portable": {
+      "kind": null
+    },
+    "_SwapInt32ToNativeInt24_Portable": {
+      "kind": null
+    },
+    "_SwapInt32ToNativeInt32_Portable": {
+      "kind": null
+    },
+    "_SwapInt32ToSwapInt32_Portable": {
+      "kind": null
+    },
+    "_SwapPCM16_ARM": {
+      "kind": null
+    },
+    "_SwapPCM16_Portable": {
+      "kind": null
+    },
+    "_SwapPCM24_Portable": {
+      "kind": null
+    },
+    "_SwapPCM32_Portable": {
+      "kind": null
+    },
+    "_SwapPCM64_Portable": {
+      "kind": null
+    },
+    "_TranslateAudioStreamPacketDependenciesBackward": {
+      "kind": null
+    },
+    "_TranslateAudioStreamPacketDependenciesForward": {
+      "kind": null
+    },
+    "_UInt8ToFloat32": {
+      "kind": null
+    },
+    "_UInt8ToNativeInt16_Portable": {
+      "kind": null
+    },
+    "_UpmixMonoToStereoInterleaved16_ARM": {
+      "kind": null
+    },
+    "_UpmixMonoToStereoInterleaved16_Portable": {
+      "kind": null
+    },
+    "_UpmixMonoToStereoInterleaved32_ARM": {
+      "kind": null
+    },
+    "_UpmixMonoToStereoInterleaved32_Portable": {
+      "kind": null
+    },
+    "__AudioConverterNewInternal": {
+      "kind": null
+    },
+    "__Z14_CheckRPCErrorPKcii": {
+      "kind": null
+    },
+    "__Z16PacketTableEntryP21CompressedPacketTablem": {
+      "kind": null
+    },
+    "__Z16ReportXPCTimeoutPKc": {
+      "kind": null
+    },
+    "__Z17_ReportRPCTimeoutPKci": {
+      "kind": null
+    },
+    "__Z17validateComponent25AudioComponentDescriptionjPK14__CFDictionaryU13block_pointerFv30AudioComponentValidationResultS2_E": {
+      "kind": null
+    },
+    "__Z19CAObjectDescriptionPv": {
+      "kind": null
+    },
+    "__Z20AQIONode_OSWorkgroupP8AQIONode": {
+      "kind": null
+    },
+    "__Z20AUScopeElementStringjj": {
+      "kind": null
+    },
+    "__Z20clearConfigInfoCacheRK25AudioComponentDescriptionj": {
+      "kind": null
+    },
+    "__Z20getConfigurationInfoRK25AudioComponentDescriptionjU13block_pointerFvPK14__CFDictionaryE": {
+      "kind": null
+    },
+    "__Z21GetAudioToolboxBundlev": {
+      "kind": null
+    },
+    "__Z23AUMetadata_log_categoryv": {
+      "kind": null
+    },
+    "__Z24AudioConverterServiceRunv": {
+      "kind": null
+    },
+    "__Z24GetMediaServerRPCTimeoutv": {
+      "kind": null
+    },
+    "__Z25_CAInitDefaultDeferredLogv": {
+      "kind": null
+    },
+    "__Z27getValidationCapsuleVersionv": {
+      "kind": null
+    },
+    "__Z28getValidationResultFromCacheRK25AudioComponentDescriptionijjb": {
+      "kind": null
+    },
+    "__Z28writeValidationResultToCacheRK25AudioComponentDescriptionijjbPK14__CFDictionary": {
+      "kind": null
+    },
+    "__Z29writeConfigurationInfoToCachePK10__CFStringPK14__CFDictionary": {
+      "kind": null
+    },
+    "__Z30copyConfigurationInfoFromCachePK10__CFString": {
+      "kind": null
+    },
+    "__Z30createConfgurationInfoCacheKeyRK25AudioComponentDescriptionj": {
+      "kind": null
+    },
+    "__Z33CAShouldEmitRateLimitedRTErrorLogv": {
+      "kind": null
+    },
+    "__Z40AQIONodeManager_FindSharedCatalystIONodev": {
+      "kind": null
+    },
+    "__Z48AudioFormat_CompleteChannelLayoutWithCoordinatesRKN2CA13ChannelLayoutE": {
+      "kind": null
+    },
+    "__Z9to_stringPK14AudioTimeStampj": {
+      "kind": null
+    },
+    "__Z9to_stringPK18AudioChannelLayout": {
+      "kind": null
+    },
+    "__Z9to_stringPK28AudioStreamPacketDescriptionmm": {
+      "kind": null
+    },
+    "__Z9to_stringPK31AudioStreamPacketDependencyInfomm": {
+      "kind": null
+    },
+    "__Z9to_stringPK38AudioStreamPacketDependencyDescriptionmm": {
+      "kind": null
+    },
+    "__Z9to_stringPKfmm": {
+      "kind": null
+    },
+    "__Z9to_stringRK15AudioBufferList": {
+      "kind": null
+    },
+    "__Z9to_stringRK15AudioBufferListmPK27AudioStreamBasicDescriptionPKcb": {
+      "kind": null
+    },
+    "__Z9to_stringRK15AudioBufferListmRK27AudioStreamBasicDescriptionPKcb": {
+      "kind": null
+    },
+    "__Z9to_stringRK21AudioClassDescription": {
+      "kind": null
+    },
+    "__Z9to_stringRK25AudioComponentDescription": {
+      "kind": null
+    },
+    "__Z9to_stringRK26AudioObjectPropertyAddress": {
+      "kind": null
+    },
+    "__ZN11CAFormatter14InitCAShowableEPvPKc": {
+      "kind": null
+    },
+    "__ZN11CAFormatter15DumpAudioBufferEP7__sFILEPKcRK11AudioBufferiiib": {
+      "kind": null
+    },
+    "__ZN11CAFormatter20InitWithMemoryStreamER14CAMemoryStream": {
+      "kind": null
+    },
+    "__ZN11CAFormatter4InitERK14AudioTimeStampjb": {
+      "kind": null
+    },
+    "__ZN11CAFormatter9DumpAudioEP7__sFILERK15AudioBufferListiiiPKcbS6_": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1EP20OpaqueAudioConverter": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1EPK14AudioTimeStampjb": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1EPK18AudioChannelLayout": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1EPK28AudioStreamPacketDescriptionii": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1EPKfi": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1EPKfii": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1EPKii": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1EPKvi": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1ERK15AudioBufferList": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1ERK15AudioBufferListiRK27AudioStreamBasicDescriptionPKcb": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1ERK15AudioBufferListjPK27AudioStreamBasicDescriptionPKcb": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1ERK21AudioClassDescription": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1ERK24CAStreamBasicDescriptionb": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1ERK25AudioComponentDescription": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1ERK26AudioObjectPropertyAddress": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1ERK26AudioObjectPropertyAddressPKvi": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC1ERK27AudioStreamBasicDescriptionb": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2EP20OpaqueAudioConverter": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2EPK14AudioTimeStampjb": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2EPK18AudioChannelLayout": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2EPK28AudioStreamPacketDescriptionii": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2EPKfi": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2EPKfii": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2EPKii": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2EPKvi": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2ERK15AudioBufferList": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2ERK15AudioBufferListiRK27AudioStreamBasicDescriptionPKcb": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2ERK15AudioBufferListjPK27AudioStreamBasicDescriptionPKcb": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2ERK21AudioClassDescription": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2ERK24CAStreamBasicDescriptionb": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2ERK25AudioComponentDescription": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2ERK26AudioObjectPropertyAddress": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2ERK26AudioObjectPropertyAddressPKvi": {
+      "kind": null
+    },
+    "__ZN11CAFormatterC2ERK27AudioStreamBasicDescriptionb": {
+      "kind": null
+    },
+    "__ZN13CACFFormatterC1EPKv": {
+      "kind": null
+    },
+    "__ZN13CACFFormatterC2EPKv": {
+      "kind": null
+    },
+    "__ZN14AQIONodeClient12SetCanRecordEv": {
+      "kind": null
+    },
+    "__ZN14AQIONodeClient17InitIONodeSessionERK11AQMESession": {
+      "kind": null
+    },
+    "__ZN14AQIONodeClient18setRoutingBehaviorEjPK14__CFDictionaryRj": {
+      "kind": null
+    },
+    "__ZN14AQIONodeClient26GetPIDFromClientAuditTokenEv": {
+      "kind": null
+    },
+    "__ZN14AQIONodeClient32SetRoutingBehaviorFromDictionaryEPK14__CFDictionary": {
+      "kind": null
+    },
+    "__ZN14AQIONodeClient46SetIsInputMutedBecauseDeviceIsRemoteControlledEv": {
+      "kind": null
+    },
+    "__ZN14AQIONodeClientD0Ev": {
+      "kind": null
+    },
+    "__ZN14AQIONodeClientD1Ev": {
+      "kind": null
+    },
+    "__ZN14AQIONodeClientD2Ev": {
+      "kind": null
+    },
+    "__ZN14ATIOController10invalidateEv": {
+      "kind": null
+    },
+    "__ZN14ATIOController15setStreamsInUseEP7NSArray": {
+      "kind": null
+    },
+    "__ZN14ATIOController19setSessionIOBindingEP23AVAudioSessionIOBinding": {
+      "kind": null
+    },
+    "__ZN14ATIOController25implicitlyActivateSessionEb": {
+      "kind": null
+    },
+    "__ZN14ATIOController25setClientStateChangeBlockEU13block_pointerFvP25AVAudioIOStateChangeEventE": {
+      "kind": null
+    },
+    "__ZN14ATIOController4stopEv": {
+      "kind": null
+    },
+    "__ZN14ATIOController5startEb": {
+      "kind": null
+    },
+    "__ZN14ATIOControllerC1ERNS_5OwnerE": {
+      "kind": null
+    },
+    "__ZN14ATIOControllerC2ERNS_5OwnerE": {
+      "kind": null
+    },
+    "__ZN14ATIOControllerD1Ev": {
+      "kind": null
+    },
+    "__ZN14ATIOControllerD2Ev": {
+      "kind": null
+    },
+    "__ZN15AudioFileFormatC2Ej": {
+      "kind": null
+    },
+    "__ZN15AudioFileFormatD0Ev": {
+      "kind": null
+    },
+    "__ZN15AudioFileFormatD1Ev": {
+      "kind": null
+    },
+    "__ZN15AudioFileFormatD2Ev": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject10DoOptimizeEv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject10GetBitRateEPj": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject10InitializeEPK7__CFURLPK27AudioStreamBasicDescriptionj": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject10WriteBytesEhxPjPKv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject11GetPropertyEjPjPv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject11GetUserDataEjjPjPv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject11ReadPacketsEhPjP28AudioStreamPacketDescriptionxS0_Pv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject11SetPropertyEjjPKv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject11SetUserDataEjjjPKv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject11SizeChangedEv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject12AppendPacketERK28AudioStreamPacketDescription": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject12ByteToPacketEP26AudioBytePacketTranslation": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject12DoInitializeEPK7__CFURLPK27AudioStreamBasicDescriptionj": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject12PacketToByteEP26AudioBytePacketTranslation": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject12WritePacketsEhjPK28AudioStreamPacketDescriptionxPjPKv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject13CountUserDataEjPj": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject13FrameToPacketExRxRj": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject13GetFormatListERjP19AudioFormatListItem": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject13GetMarkerListEPjP19AudioFileMarkerList": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject13GetRegionListEPjP19AudioFileRegionList": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject13PacketToFrameExRx": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject13SetDataFormatEPK27AudioStreamBasicDescription": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject13SetDataSourceEP10DataSource": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject13SetFormatListEjPK19AudioFormatListItem": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject13SetMarkerListEjPK19AudioFileMarkerList": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject13SetRegionListEjPK19AudioFileRegionList": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject14CreateDataFileEPK7__CFURLRi": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject14GetPacketTableEh": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject14ReadPacketDataEhPjP28AudioStreamPacketDescriptionxS0_Pv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject14RemoveUserDataEjj": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject14UpdateNumBytesEx": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject15GetPropertyInfoEjPjS0_": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject15GetUserDataSizeEjjPj": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject16GetChannelLayoutEPjP18AudioChannelLayout": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject16SetChannelLayoutEjPK18AudioChannelLayout": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject16UpdateDataFormatEPK27AudioStreamBasicDescription": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject16UpdateNumPacketsEx": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject17DeletePacketTableEv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject17GetFormatListInfoERjS0_": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject17GetInfoDictionaryEP14CACFDictionary": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject17GetMarkerListSizeEPjS0_": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject17GetRegionListSizeEPjS0_": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject17GetUserDataSize64EjjPy": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject17IsDataFormatValidEPK27AudioStreamBasicDescription": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject17ReadPacketDataCBREhPjxS0_Pv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject17ReadPacketDataVBREhPjP28AudioStreamPacketDescriptionxS0_Pv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject17SetInfoDictionaryEP14CACFDictionary": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject18GetMagicCookieDataEPjPv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject18OpenFromDataSourceEv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject18SetMagicCookieDataEjPKv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject18UpdateSizeIfNeededEv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject19DoOpenWithCallbacksEPvPFiS0_xjS0_PjEPFiS0_xjPKvS1_EPFxS0_EPFiS0_xE": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject19GetUserDataAtOffsetEjjxPjPv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject20GetChannelLayoutSizeEPjS0_": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject20GetEstimatedDurationEPd": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject20InitializeDataSourceEPK27AudioStreamBasicDescriptionj": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject20PacketToRollDistanceEP34AudioPacketRollDistanceTranslation": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject21GetInfoDictionarySizeEPjS0_": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject21GetPacketDescriptionsEjPjP28AudioStreamPacketDescription": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject21PacketRangeUpperBoundExRxS0_": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject21ValidateFormatAndDataEv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject22GetMagicCookieDataSizeEPjS0_": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject22PacketToDependencyInfoEP36AudioPacketDependencyInfoTranslation": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject24ScanForIndependentPacketEN9AudioFile24AudioPacketScanDirectionEP33AudioIndependentPacketTranslation": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject25DoInitializeWithCallbacksEPvPFiS0_xjS0_PjEPFiS0_xjPKvS1_EPFxS0_EPFiS0_xEjPK27AudioStreamBasicDescriptionj": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject25ReadPacketDataVBR_InTableEhPjP28AudioStreamPacketDescriptionxS0_Pv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject27AddDurationToInfoDictionaryEP14CACFDictionaryRd": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject28WritePacketsWithDependenciesEhjPK28AudioStreamPacketDescriptionPK38AudioStreamPacketDependencyDescriptionxPjPKv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject30WritePacketsWithDependencyInfoEhjPK28AudioStreamPacketDescriptionPK31AudioStreamPacketDependencyInfoxPjPKv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject33HowManyPacketsCanBeReadIntoBufferEPjxS0_": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject4OpenEPK7__CFURLai": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject5CloseEv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject6CreateEPK7__CFURLPK27AudioStreamBasicDescription": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject6DoOpenEPK7__CFURLai": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject6SetURLEPK7__CFURL": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject7DoCloseEv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject8DoCreateEPK7__CFURLPK27AudioStreamBasicDescriptionj": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject8MoveDataExxx": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject8OpenFileEai": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject8OptimizeEv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObject9ReadBytesEhxPjPv": {
+      "kind": null
+    },
+    "__ZN15AudioFileObjectD0Ev": {
+      "kind": null
+    },
+    "__ZN15AudioFileObjectD1Ev": {
+      "kind": null
+    },
+    "__ZN15AudioFileObjectD2Ev": {
+      "kind": null
+    },
+    "__ZN18AudioMetadataFrame5eraseENS_8iteratorE": {
+      "kind": null
+    },
+    "__ZN18AudioMetadataFrame6appendERK18AudioMetadataEvent": {
+      "kind": null
+    },
+    "__ZN18AudioMetadataFrame6insertENS_8iteratorERK18AudioMetadataEvent": {
+      "kind": null
+    },
+    "__ZN18AudioMetadataFrame9begin_newERK24AudioMetadataFrameHeader": {
+      "kind": null
+    },
+    "__ZN18AudioMetadataFrameC1ERKNS_20AllocatorInitializedE": {
+      "kind": null
+    },
+    "__ZN18AudioMetadataFrameC1Ev": {
+      "kind": null
+    },
+    "__ZN18AudioMetadataFrameC2ERKNS_20AllocatorInitializedE": {
+      "kind": null
+    },
+    "__ZN18AudioMetadataFrameC2Ev": {
+      "kind": null
+    },
+    "__ZN18AudioMetadataFrameD1Ev": {
+      "kind": null
+    },
+    "__ZN18AudioMetadataFrameD2Ev": {
+      "kind": null
+    },
+    "__ZN18CAHexDumpFormatterC1EPKvi": {
+      "kind": null
+    },
+    "__ZN18CAHexDumpFormatterC2EPKvi": {
+      "kind": null
+    },
+    "__ZN19AudioFileFormatBase11GetHFSCodesEPjPv": {
+      "kind": null
+    },
+    "__ZN19AudioFileFormatBaseC2Ej": {
+      "kind": null
+    },
+    "__ZN19AudioFileFormatBaseD0Ev": {
+      "kind": null
+    },
+    "__ZN19AudioFileFormatBaseD1Ev": {
+      "kind": null
+    },
+    "__ZN19AudioFileFormatBaseD2Ev": {
+      "kind": null
+    },
+    "__ZN20AUProcessingBlock_AU15GetAvailableAUsERNSt3__16vectorI21AudioClassDescriptionNS0_9allocatorIS2_EEEE": {
+      "kind": null
+    },
+    "__ZN21AUProcessingBlockBase11SetPropertyEjPKv": {
+      "kind": null
+    },
+    "__ZN21AUProcessingBlockBase12CopyPropertyEjPPKv": {
+      "kind": null
+    },
+    "__ZN21AUProcessingBlockBase12UnitsChangedEjPP21OpaqueRemoteAudioUnit": {
+      "kind": null
+    },
+    "__ZN21AUProcessingBlockBase15InsertAUAtIndexEjRK8AUPBUnit": {
+      "kind": null
+    },
+    "__ZN21AUProcessingBlockBase15RemoveAUAtIndexEj": {
+      "kind": null
+    },
+    "__ZN21AUProcessingBlockBase7SetNameEPK10__CFString": {
+      "kind": null
+    },
+    "__ZN21AUProcessingBlockBaseC2EPK10__CFString": {
+      "kind": null
+    },
+    "__ZN21AUProcessingBlockBaseC2Ev": {
+      "kind": null
+    },
+    "__ZN21AUProcessingBlockBaseD0Ev": {
+      "kind": null
+    },
+    "__ZN21AUProcessingBlockBaseD1Ev": {
+      "kind": null
+    },
+    "__ZN21AUProcessingBlockBaseD2Ev": {
+      "kind": null
+    },
+    "__ZN21AVVoiceTriggerManager10InitializeEv": {
+      "kind": null
+    },
+    "__ZN21AVVoiceTriggerManager10initializeEv": {
+      "kind": null
+    },
+    "__ZN21AVVoiceTriggerManager14HeySiriEnabledEv": {
+      "kind": null
+    },
+    "__ZN21AVVoiceTriggerManager18hasVoiceTriggerXPCEv": {
+      "kind": null
+    },
+    "__ZN21AVVoiceTriggerManager23useSpeechDetectionRouteEv": {
+      "kind": null
+    },
+    "__ZN21AVVoiceTriggerManager25SpeechDetectionVADCreatedEv": {
+      "kind": null
+    },
+    "__ZN21AVVoiceTriggerManager28SiriClientRecordStateChangedEb": {
+      "kind": null
+    },
+    "__ZN21AVVoiceTriggerManager28hardwareSupportsVoiceTriggerEv": {
+      "kind": null
+    },
+    "__ZN21AVVoiceTriggerManager8instanceEv": {
+      "kind": null
+    },
+    "__ZN21AVVoiceTriggerManagerC1Ev": {
+      "kind": null
+    },
+    "__ZN21AVVoiceTriggerManagerC2Ev": {
+      "kind": null
+    },
+    "__ZN21AudioMetadataTimeline28retrieveMetadataForTimeframeERKdS1_": {
+      "kind": null
+    },
+    "__ZN21AudioMetadataTimeline8addEventENSt3__110shared_ptrI27AudioMetadataFormatExtendedEEd": {
+      "kind": null
+    },
+    "__ZN21AudioMetadataTimelineC1Ev": {
+      "kind": null
+    },
+    "__ZN21AudioMetadataTimelineC2Ev": {
+      "kind": null
+    },
+    "__ZN24AudioMetadataTimeline_AP24markBufferFreeSampleTimeEd": {
+      "kind": null
+    },
+    "__ZN24AudioMetadataTimeline_AP28retrieveMetadataForTimeframeERKdRKj": {
+      "kind": null
+    },
+    "__ZN24AudioMetadataTimeline_AP5clearEv": {
+      "kind": null
+    },
+    "__ZN24AudioMetadataTimeline_AP8addEventEPK18AudioMetadataEvent": {
+      "kind": null
+    },
+    "__ZN24AudioMetadataTimeline_APC1ENSt3__110shared_ptrI26AudioMetadataMemoryPool_APEE": {
+      "kind": null
+    },
+    "__ZN24AudioMetadataTimeline_APC2ENSt3__110shared_ptrI26AudioMetadataMemoryPool_APEE": {
+      "kind": null
+    },
+    "__ZN25CAAUScopeElementFormatterC1Ejj": {
+      "kind": null
+    },
+    "__ZN25CAAUScopeElementFormatterC2Ejj": {
+      "kind": null
+    },
+    "__ZN26AUProcessingBlock_DSPGraph11SetPropertyEjPKv": {
+      "kind": null
+    },
+    "__ZN26AUProcessingBlock_DSPGraph12CopyPropertyEjPPKv": {
+      "kind": null
+    },
+    "__ZN26AUProcessingBlock_DSPGraph13AUGetPropertyEP21OpaqueRemoteAudioUnitjjjPvPj": {
+      "kind": null
+    },
+    "__ZN26AUProcessingBlock_DSPGraph13AUSetPropertyEP21OpaqueRemoteAudioUnitjjjPKvj": {
+      "kind": null
+    },
+    "__ZN26AUProcessingBlock_DSPGraph14AUGetParameterEP21OpaqueRemoteAudioUnitjjjPf": {
+      "kind": null
+    },
+    "__ZN26AUProcessingBlock_DSPGraph14AUSetParameterEP21OpaqueRemoteAudioUnitjjjf": {
+      "kind": null
+    },
+    "__ZN26AUProcessingBlock_DSPGraph15GetAvailableAUsERNSt3__16vectorI21AudioClassDescriptionNS0_9allocatorIS2_EEEE": {
+      "kind": null
+    },
+    "__ZN26AUProcessingBlock_DSPGraph17AUGetPropertyInfoEP21OpaqueRemoteAudioUnitjjjPjPh": {
+      "kind": null
+    },
+    "__ZN26AUProcessingBlock_DSPGraph17BoxIDFromRemoteAUEP21OpaqueRemoteAudioUnit": {
+      "kind": null
+    },
+    "__ZN26AUProcessingBlock_DSPGraphC1ERKNSt3__110shared_ptrIN8DSPGraph5GraphEEE": {
+      "kind": null
+    },
+    "__ZN26AUProcessingBlock_DSPGraphC2ERKNSt3__110shared_ptrIN8DSPGraph5GraphEEE": {
+      "kind": null
+    },
+    "__ZN26AUProcessingBlock_DSPGraphD0Ev": {
+      "kind": null
+    },
+    "__ZN26AUProcessingBlock_DSPGraphD1Ev": {
+      "kind": null
+    },
+    "__ZN26AUProcessingBlock_DSPGraphD2Ev": {
+      "kind": null
+    },
+    "__ZN26AudioMetadataMemoryPool_AP10markAsUsedEPKhj": {
+      "kind": null
+    },
+    "__ZN26AudioMetadataMemoryPool_AP11clearUnusedEv": {
+      "kind": null
+    },
+    "__ZN26AudioMetadataMemoryPool_AP21requestMetadataBufferEj": {
+      "kind": null
+    },
+    "__ZN26AudioMetadataMemoryPool_APC1Ev": {
+      "kind": null
+    },
+    "__ZN26AudioMetadataMemoryPool_APC2Ev": {
+      "kind": null
+    },
+    "__ZN27AUProcessingBlockBase_NonAU14AddItemToBlockERK21AudioClassDescriptionNSt3__110shared_ptrI31AUProcessingBlockBase_NonAUItemEE": {
+      "kind": null
+    },
+    "__ZN27AUProcessingBlockBase_NonAU15GetAvailableAUsERNSt3__16vectorI21AudioClassDescriptionNS0_9allocatorIS2_EEEE": {
+      "kind": null
+    },
+    "__ZN27AUProcessingBlockBase_NonAU19RemoveItemFromBlockENSt3__110shared_ptrI31AUProcessingBlockBase_NonAUItemEE": {
+      "kind": null
+    },
+    "__ZN27AUProcessingBlockBase_NonAUD0Ev": {
+      "kind": null
+    },
+    "__ZN27AUProcessingBlockBase_NonAUD1Ev": {
+      "kind": null
+    },
+    "__ZN27AUProcessingBlockBase_NonAUD2Ev": {
+      "kind": null
+    },
+    "__ZN27AudioUnitPropertyMarshaller16CreateMarshallerEj": {
+      "kind": null
+    },
+    "__ZN2AT10RingBuffer11TouchMemoryEv": {
+      "kind": null
+    },
+    "__ZN2AT10RingBuffer14SetInputFormatERK27AudioStreamBasicDescription": {
+      "kind": null
+    },
+    "__ZN2AT10RingBuffer17SetResetWhenEmptyEb": {
+      "kind": null
+    },
+    "__ZN2AT10RingBuffer18FetchAllWithZeroesER15AudioBufferListjxRjS3_S3_": {
+      "kind": null
+    },
+    "__ZN2AT10RingBuffer5ClearEv": {
+      "kind": null
+    },
+    "__ZN2AT10RingBuffer5FetchER15AudioBufferListjx": {
+      "kind": null
+    },
+    "__ZN2AT10RingBuffer5StoreERK15AudioBufferListjx": {
+      "kind": null
+    },
+    "__ZN2AT10RingBufferC1ERK27AudioStreamBasicDescriptionj": {
+      "kind": null
+    },
+    "__ZN2AT10RingBufferC1Ejjj": {
+      "kind": null
+    },
+    "__ZN2AT10RingBufferC2ERK27AudioStreamBasicDescriptionj": {
+      "kind": null
+    },
+    "__ZN2AT10RingBufferC2Ejjj": {
+      "kind": null
+    },
+    "__ZN2AT10RingBufferD1Ev": {
+      "kind": null
+    },
+    "__ZN2AT10RingBufferD2Ev": {
+      "kind": null
+    },
+    "__ZN2AT14AudioTapClientC1EPKvj": {
+      "kind": null
+    },
+    "__ZN2AT14AudioTapClientC2EPKvj": {
+      "kind": null
+    },
+    "__ZN2AT14AudioTapClientD0Ev": {
+      "kind": null
+    },
+    "__ZN2AT14AudioTapClientD1Ev": {
+      "kind": null
+    },
+    "__ZN2AT14AudioTapClientD2Ev": {
+      "kind": null
+    },
+    "__ZN2AT15make_error_codeENS_15RingBufferErrorE": {
+      "kind": null
+    },
+    "__ZN2AT17AudioTapClientHAL15CreateTapDeviceEv": {
+      "kind": null
+    },
+    "__ZN2AT17AudioTapClientHAL23SetupScreenSharingStateEv": {
+      "kind": null
+    },
+    "__ZN2AT17AudioTapClientHAL6UpdateERKS0_": {
+      "kind": null
+    },
+    "__ZN2AT17AudioTapClientHALC1EPKvj": {
+      "kind": null
+    },
+    "__ZN2AT17AudioTapClientHALC2EPKvj": {
+      "kind": null
+    },
+    "__ZN2AT17AudioTapClientHALD0Ev": {
+      "kind": null
+    },
+    "__ZN2AT17AudioTapClientHALD1Ev": {
+      "kind": null
+    },
+    "__ZN2AT17AudioTapClientHALD2Ev": {
+      "kind": null
+    },
+    "__ZN2AT23RingBufferErrorCategory8instanceEv": {
+      "kind": null
+    },
+    "__ZN2AT9IOBindingC1E24ATIsolatedAudioUseCaseID": {
+      "kind": null
+    },
+    "__ZN2AT9IOBindingC1EP14AVAudioSession": {
+      "kind": null
+    },
+    "__ZN2AT9IOBindingC1EPK10__CFString": {
+      "kind": null
+    },
+    "__ZN2AT9IOBindingC1Ej": {
+      "kind": null
+    },
+    "__ZN2AT9IOBindingC2E24ATIsolatedAudioUseCaseID": {
+      "kind": null
+    },
+    "__ZN2AT9IOBindingC2EP14AVAudioSession": {
+      "kind": null
+    },
+    "__ZN2AT9IOBindingC2EPK10__CFString": {
+      "kind": null
+    },
+    "__ZN2AT9IOBindingC2Ej": {
+      "kind": null
+    },
+    "__ZN2AT9Resampler13MockResampler13SetIsBypassedEb": {
+      "kind": null
+    },
+    "__ZN2AT9Resampler13MockResampler16SetVarispeedRateEd": {
+      "kind": null
+    },
+    "__ZN2AT9Resampler13MockResampler23GetNumberOfSourceFramesEj": {
+      "kind": null
+    },
+    "__ZN2AT9Resampler13MockResampler7ProcessEj": {
+      "kind": null
+    },
+    "__ZN2AT9Resampler13MockResampler7SetRampEPK8RateRamp": {
+      "kind": null
+    },
+    "__ZN2AT9Resampler13MockResamplerC1ERS0_": {
+      "kind": null
+    },
+    "__ZN2AT9Resampler13MockResamplerC2ERS0_": {
+      "kind": null
+    },
+    "__ZN2AT9Resampler13MockResamplerD1Ev": {
+      "kind": null
+    },
+    "__ZN2AT9Resampler13MockResamplerD2Ev": {
+      "kind": null
+    },
+    "__ZN2AT9Resampler21ShutdownVarispeedModeEj": {
+      "kind": null
+    },
+    "__ZN2AT9Resampler23InitializeVarispeedModeEj": {
+      "kind": null
+    },
+    "__ZN2AT9Resampler29createWithFilterSpecificationEddiddjd": {
+      "kind": null
+    },
+    "__ZN2AT9Resampler6createEddiiidb": {
+      "kind": null
+    },
+    "__ZN2CA10ADMBuilder5buildEv": {
+      "kind": null
+    },
+    "__ZN2CA10ADMBuilder5parseEPKcmb": {
+      "kind": null
+    },
+    "__ZN2CA10ADMBuilderC1EOS0_": {
+      "kind": null
+    },
+    "__ZN2CA10ADMBuilderC1Ev": {
+      "kind": null
+    },
+    "__ZN2CA10ADMBuilderC2EOS0_": {
+      "kind": null
+    },
+    "__ZN2CA10ADMBuilderC2Ev": {
+      "kind": null
+    },
+    "__ZN2CA10ADMBuilderD1Ev": {
+      "kind": null
+    },
+    "__ZN2CA10ADMBuilderD2Ev": {
+      "kind": null
+    },
+    "__ZN2CA10ADMBuilderaSEOS0_": {
+      "kind": null
+    },
+    "__ZN2CA15extractMetadataER23AudioMetadataMemoryPoolRKNS_3ADME": {
+      "kind": null
+    },
+    "__ZN2CA18MetadataFrameQueue11appendFrameERK18AudioMetadataFrame": {
+      "kind": null
+    },
+    "__ZN2CA18MetadataFrameQueue11eraseBeforeEd": {
+      "kind": null
+    },
+    "__ZN2CA18MetadataFrameQueue5clearEv": {
+      "kind": null
+    },
+    "__ZN2CA18MetadataFrameQueue7extractEddR18AudioMetadataFrame": {
+      "kind": null
+    },
+    "__ZN2CA18MetadataFrameQueueC1Ev": {
+      "kind": null
+    },
+    "__ZN2CA18MetadataFrameQueueC2Ev": {
+      "kind": null
+    },
+    "__ZN2CA23AudioMetadataSerializer9serializeERK27AudioMetadataFormatExtendedNS_33AudioMetadataSerializedPacketTypeEdddPhRm": {
+      "kind": null
+    },
+    "__ZN2CA23AudioMetadataSerializerC1EOS0_": {
+      "kind": null
+    },
+    "__ZN2CA23AudioMetadataSerializerC1Ev": {
+      "kind": null
+    },
+    "__ZN2CA23AudioMetadataSerializerC2EOS0_": {
+      "kind": null
+    },
+    "__ZN2CA23AudioMetadataSerializerC2Ev": {
+      "kind": null
+    },
+    "__ZN2CA23AudioMetadataSerializerD1Ev": {
+      "kind": null
+    },
+    "__ZN2CA23AudioMetadataSerializerD2Ev": {
+      "kind": null
+    },
+    "__ZN2CA23AudioMetadataSerializeraSEOS0_": {
+      "kind": null
+    },
+    "__ZN2CA25AudioMetadataDeserializer11deserializeEPKhmRNSt3__110shared_ptrI27AudioMetadataFormatExtendedEE": {
+      "kind": null
+    },
+    "__ZN2CA25AudioMetadataDeserializerC1EOS0_": {
+      "kind": null
+    },
+    "__ZN2CA25AudioMetadataDeserializerC1ER23AudioMetadataMemoryPool": {
+      "kind": null
+    },
+    "__ZN2CA25AudioMetadataDeserializerC2EOS0_": {
+      "kind": null
+    },
+    "__ZN2CA25AudioMetadataDeserializerC2ER23AudioMetadataMemoryPool": {
+      "kind": null
+    },
+    "__ZN2CA25AudioMetadataDeserializerD1Ev": {
+      "kind": null
+    },
+    "__ZN2CA25AudioMetadataDeserializerD2Ev": {
+      "kind": null
+    },
+    "__ZN2CA25AudioMetadataDeserializeraSEOS0_": {
+      "kind": null
+    },
+    "__ZN2CA7ADMTime5parseEPKc": {
+      "kind": null
+    },
+    "__ZN2CA7ADMTimeC1Ed": {
+      "kind": null
+    },
+    "__ZN2CA7ADMTimeC1Ev": {
+      "kind": null
+    },
+    "__ZN2CA7ADMTimeC2Ed": {
+      "kind": null
+    },
+    "__ZN2CA7ADMTimeC2Ev": {
+      "kind": null
+    },
+    "__ZN2LS15LSDatabaseReadyEv": {
+      "kind": null
+    },
+    "__ZN31AUProcessingBlockBase_NonAUItem11GetPropertyEjjjPvPj": {
+      "kind": null
+    },
+    "__ZN31AUProcessingBlockBase_NonAUItem11SetPropertyEjjjPKvj": {
+      "kind": null
+    },
+    "__ZN31AUProcessingBlockBase_NonAUItem15GetPropertyInfoEjjjPjPh": {
+      "kind": null
+    },
+    "__ZN31AUProcessingBlockBase_NonAUItemD0Ev": {
+      "kind": null
+    },
+    "__ZN31AUProcessingBlockBase_NonAUItemD1Ev": {
+      "kind": null
+    },
+    "__ZN31AUProcessingBlockBase_NonAUItemD2Ev": {
+      "kind": null
+    },
+    "__ZN34AUProcessingBlock_AU_Instantiating15InsertAUAtIndexEjRK8AUPBUnit": {
+      "kind": null
+    },
+    "__ZN34AUProcessingBlock_AU_Instantiating15RemoveAUAtIndexEj": {
+      "kind": null
+    },
+    "__ZN34AUProcessingBlock_AU_InstantiatingD0Ev": {
+      "kind": null
+    },
+    "__ZN34AUProcessingBlock_AU_InstantiatingD1Ev": {
+      "kind": null
+    },
+    "__ZN34AUProcessingBlock_AU_InstantiatingD2Ev": {
+      "kind": null
+    },
+    "__ZN4APAC12MetadataJSONERKNS_8MetadataEi": {
+      "kind": null
+    },
+    "__ZN4APAC16RendererDataJSONERN8nlohmann10basic_jsonINSt3__13mapENS2_6vectorENS2_12basic_stringIcNS2_11char_traitsIcEENS2_9allocatorIcEEEEbxydS8_NS0_14adl_serializerENS4_IhNS8_IhEEEEEERKNS_8Metadata12RendererDataEb": {
+      "kind": null
+    },
+    "__ZN4APAC18MetadataConfigJSONERKNS_8Metadata14MetadataConfigE": {
+      "kind": null
+    },
+    "__ZN4APAC21MetadataConfigJSONStrERKNS_8Metadata14MetadataConfigEi": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser11parseConfigEPKvjRNS_8Metadata14MetadataConfigE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser13parsePositionERNS_8Metadata12RendererData8PositionERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser14parseBlockDataERNS_8Metadata9BlockDataENS1_6Header7VersionERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser14parseBlockDataERNS_8Metadata9GroupData9BlockDataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser14parseGroupDataERNS_8Metadata9GroupDataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser15parseScreenDataERNS_8Metadata10ScreenDataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser16parseGroupConfigERNS_8Metadata11GroupConfigEbRN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser16parseMaskingZoneERNS_8Metadata12RendererData21AudioSceneMaskingZoneERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser16parseSceneReverbERNS_8Metadata11SceneReverbERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser16parseSceneReverbERNS_8Metadata12RendererData11SceneReverbERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser16parseStaticGroupERNS_8Metadata11StaticGroupERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser17parseCodeBookDataERNS_8Metadata12CodeBookDataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser17parseDynamicGroupERNS_8Metadata12DynamicGroupERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser17parseExtendedDataERNS_8Metadata12ExtendedDataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser17parseFallbackSPADERNS_8Metadata12GlobalConfig4SPAD12FallbackSPADEbRN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser17parseGlobalConfigERNS_8Metadata12GlobalConfigEbRN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser17parseObjectSpreadERNS_8Metadata12RendererData12ObjectSpreadERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser17parseRendererDataERNS_8Metadata12RendererDataEbRN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser18parseASCStaticDataERNS_8Metadata13ASCStaticDataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser18parseMetadataFrameERNS_8Metadata13MetadataFrameEbRN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser18parseZoneExclusionERNS_8Metadata12RendererData13ZoneExclusionERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser19parseMetadataConfigERNS_8Metadata14MetadataConfigERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser19parseObjectMetadataERNS_8Metadata14ObjectMetadataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser19parsePostProcReverbERNS_8Metadata12RendererData14PostProcReverbERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser19parseStaticMetadataERNS_8Metadata14StaticMetadataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser20parseBinauralizationERNS_8Metadata12GlobalConfig15BinauralizationERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser20parseBinauralizationERNS_8Metadata15BinauralizationERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser20parseDolbyStaticDataERNS_8Metadata15DolbyStaticDataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser20parseDynamicMetadataERNS_8Metadata15DynamicMetadataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser20parseGroupStaticDataERNS_8Metadata15GroupStaticDataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser20parseReferenceScreenERNS_8Metadata12GlobalConfig15ReferenceScreenERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser20parseReferenceScreenERNS_8Metadata15ReferenceScreenERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser21parseGroupDynamicDataERNS_8Metadata16GroupDynamicDataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser21parseObjectDivergenceERNS_8Metadata12RendererData16ObjectDivergenceERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser21parseParametricReverbERNS_8Metadata12RendererData11SceneReverb16ParametricReverbERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser21parseParametricReverbERNS_8Metadata16ParametricReverbERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser21parsePropagationDelayERNS_8Metadata12RendererData16PropagationDelayERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser21parseRadiationPatternERNS_8Metadata12RendererData16RadiationPatternEbRN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser21parseRadiationPatternERNS_8Metadata16RadiationPatternERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser21parseRendererMetadataERNS_8Metadata16RendererMetadataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser22parseObjectChannelLockERNS_8Metadata12RendererData17ObjectChannelLockERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser23parseHOARenderingMatrixERNS_8Metadata12RendererData18HOARenderingMatrixEbRN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser24parseDistanceAttenuationERNS_8Metadata12GlobalConfig19DistanceAttenuationERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser24parseHOADirectivityModelERNS_8Metadata12RendererData16RadiationPattern19HOADirectivityModelEbRN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser25parseAuthoringInformationERNS_8Metadata12GlobalConfig20AuthoringInformationERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser25parseFallbackRoomGeometryERNS_8Metadata12RendererData11SceneReverb20FallbackRoomGeometryERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser26parseAudioSceneMaskingZoneERNS_8Metadata21AudioSceneMaskingZoneERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser26parseCommonDynamicMetadataERNS_8Metadata21CommonDynamicMetadataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser26parseProprietaryStaticDataERNS_8Metadata21ProprietaryStaticDataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser27parseGenericRenderingConfigERNS_8Metadata12GlobalConfig22GenericRenderingConfigERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser27parseProprietaryDynamicDataERNS_8Metadata22ProprietaryDynamicDataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser27parseRendererMetadataConfigERNS_8Metadata22RendererMetadataConfigERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser31parseParametricRadiationPatternERNS_8Metadata12RendererData16RadiationPattern26ParametricRadiationPatternEbRN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser31parseSceneComponenentStaticDataERNS_8Metadata24SceneComponentStaticDataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser32parseChannelBedHeadphoneMetadataERNS_8Metadata12GlobalConfig27ChannelBedHeadphoneMetadataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser32parseSceneComponenentDynamicDataERNS_8Metadata25SceneComponentDynamicDataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser5parseEPvjRNS_8MetadataE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser9parseDBMDERNS_8Metadata12GlobalConfig31SupplementaryProductionMetadataERN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC23MetadataBitStreamParser9parseSPADERNS_8Metadata12GlobalConfig4SPADEbRN2AT16TBitstreamReaderIjEE": {
+      "kind": null
+    },
+    "__ZN4APAC28ImmersiveRendererData_V2JSONERKNS_29ImmersiveRendererData_V2_ImplE": {
+      "kind": null
+    },
+    "__ZN4APAC31ImmersiveRendererData_V2JSONStrERKNS_29ImmersiveRendererData_V2_ImplEi": {
+      "kind": null
+    },
+    "__ZN4APAC32ImmersiveRendererData_V2_Manager13getACLPointerERKNS_29ImmersiveRendererData_V2_ImplE": {
+      "kind": null
+    },
+    "__ZN4APAC32ImmersiveRendererData_V2_Manager14getACLByteSizeERKNS_29ImmersiveRendererData_V2_ImplE": {
+      "kind": null
+    },
+    "__ZN4APAC32ImmersiveRendererData_V2_Manager17getMetadataConfigERKNS_29ImmersiveRendererData_V2_ImplERNS_8Metadata14MetadataConfigE": {
+      "kind": null
+    },
+    "__ZN4APAC32ImmersiveRendererData_V2_Manager17hasMetadataConfigERKNS_29ImmersiveRendererData_V2_ImplE": {
+      "kind": null
+    },
+    "__ZN4APAC32ImmersiveRendererData_V2_Manager26getNumRendererDescriptionsERKNS_29ImmersiveRendererData_V2_ImplE": {
+      "kind": null
+    },
+    "__ZN4APAC32ImmersiveRendererData_V2_Manager28getAudioChannelLayoutPointerERKNS_29ImmersiveRendererData_V2_ImplE": {
+      "kind": null
+    },
+    "__ZN4APAC32ImmersiveRendererData_V2_Manager38getImmersiveRendererDescriptionPointerERKNS_29ImmersiveRendererData_V2_ImplE": {
+      "kind": null
+    },
+    "__ZN4APAC32ImmersiveRendererData_V2_Manager4packERNSt3__16vectorISt4byteNS1_9allocatorIS3_EEEEjRK18AudioChannelLayoutPK28ImmersiveRendererDescriptionjRKNS_8Metadata14MetadataConfigE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10ABIVersionEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzer11getPropertyEjjjRjPv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzer11setPropertyEjjjjPKv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzer12getParameterEjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzer12setParameterEjjjfj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzer13processBufferEPNS_6BufferEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzer13resetAnalysisEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzer15getPropertyInfoEjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzer15setFormatOnUnitERK27AudioStreamBasicDescriptionjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzer16getParameterInfoEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzer16getParameterListEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzer17getFormatFromUnitEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzer4openEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzerC1EjRK25AudioComponentDescriptionRKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzerC2EjRK25AudioComponentDescriptionRKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzerD0Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzerD1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10AUAnalyzerD2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10DeadEndBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10DeadEndBox12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10FreqSRCBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10FreqSRCBox12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10FreqSRCBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10GraphInput10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10GraphInput12recordEnableEjb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10GraphInput13stopRecordingEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10GraphInput6recordEPKcjbb20AudioCapturerOptions": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10GraphInput7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10GraphInput9copyInputEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10GraphInput9preflightEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10RingBuffer10initializeEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10RingBuffer4freeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10RingBuffer4readEjRNS_9SimpleABLE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10RingBuffer4readEjjRNS_9SimpleABLE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10RingBuffer5allocEjjjjb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10RingBuffer5writeEjRNS_9SimpleABLE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10RingBuffer5writeEjjRNS_9SimpleABLE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10RingBufferD1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10RingBufferD2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10kBypassStrE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10kSourceStrE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph10kStripsStrE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11GraphOutput10copyOutputEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11GraphOutput7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11GraphOutput9preflightEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11Interpreter11compileFileEPKcRKNSt3__113unordered_mapINS3_12basic_stringIcNS3_11char_traitsIcEENS3_9allocatorIcEEEESA_NS3_4hashISA_EENS3_8equal_toISA_EENS8_INS3_4pairIKSA_SA_EEEEEERKNS3_6vectorISA_NS8_ISA_EEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11Interpreter11compileTextEPKcRKNSt3__113unordered_mapINS3_12basic_stringIcNS3_11char_traitsIcEENS3_9allocatorIcEEEESA_NS3_4hashISA_EENS3_8equal_toISA_EENS8_INS3_4pairIKSA_SA_EEEEEERKNS3_6vectorISA_NS8_ISA_EEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11Interpreter11parseStringERPKcRNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11Interpreter11parseUInt32ERPKcRj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11Interpreter11parseUInt64ERPKcRy": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11Interpreter13parseCompDescERPKcR25AudioComponentDescription": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11InterpreterC1ERKNS_14NewBoxRegistryE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11InterpreterC2ERKNS_14NewBoxRegistryE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11InterpreterD0Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11InterpreterD1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11InterpreterD2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11OSTypeToStrEPcmj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11PropertyTap10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11PropertyTap12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11PropertyTap7processEPNS_3BoxE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11StrToOSTypeEPKcRj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11TimeFreqBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11TimeFreqBox12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11TimeFreqBox18selfLatencyInTicksEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11TimeFreqBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11TimeFreqBoxC1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11TimeFreqBoxC2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11TimeFreqBoxD0Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11TimeFreqBoxD1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11TimeFreqBoxD2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11kEffectsStrE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph11kVersionStrE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12ReblockerBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12ReblockerBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzer11getPropertyEjjjRjPv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzer11setPropertyEjjjjPKv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzer12getParameterEjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzer12setParameterEjjjfj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzer13processBufferEPNS_6BufferEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzer13resetAnalysisEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzer15getPropertyInfoEjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzer15setFormatOnUnitERK27AudioStreamBasicDescriptionjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzer16getParameterInfoEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzer16getParameterListEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzer17getFormatFromUnitEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzer4openEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzerC1EjRKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzerC2EjRKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzerD0Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzerD1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12TestAnalyzerD2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12kAUPresetStrE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph12kParameterIDE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13MakeCBRFormatEjdjjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13RingBufferBox10dryRunInitEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13RingBufferBox10dryRunReadEy": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13RingBufferBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13RingBufferBox11dryRunWriteEy": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13RingBufferBox12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13RingBufferBox18selfLatencyInTicksEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13RingBufferBox19configureFromDryRunEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13RingBufferBox19configureRingBufferEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13RingBufferBox21unconfigureRingBufferEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13RingBufferBox5resetEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13VectorGainBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13VectorGainBox11getPropertyEjjjRjPv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13VectorGainBox11setPropertyEjjjjPKv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13VectorGainBox15getPropertyInfoEjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13VectorGainBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13kAudioUnitStrE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph13kClassNameStrE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph14NewBoxRegistry3addERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEERK25AudioComponentDescriptionRKNS1_8functionIFPNS_3BoxEjjEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph14NewBoxRegistryC1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph14NewBoxRegistryC2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph14ThrowExceptionEiRKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEEiS8_S8_": {
+      "kind": null
+    },
+    "__ZN8DSPGraph14streamToStringENSt3__18functionIFvRNS0_13basic_ostreamIcNS0_11char_traitsIcEEEEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph15decompileFormatERK27AudioStreamBasicDescriptionj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph15kDisplayNameStrE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticAbsBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticAbsBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticDivBox14calculateFlagsEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticDivBox1fEPKfRKNS_16arithmetic_boxes5dspscES6_j": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticDivBox1fEPKfS2_Pfj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticDivBox1fERKNS_16arithmetic_boxes5dspscEPKfS4_j": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticDivBox1fERKNS_16arithmetic_boxes5dspscES4_S4_j": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticMaxBox14calculateFlagsEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticMaxBox1fEPKfS2_Pfj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticMinBox14calculateFlagsEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticMinBox1fEPKfS2_Pfj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticSumBox14calculateFlagsEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticSumBox1fEPKfRKNS_16arithmetic_boxes5dspscES6_j": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticSumBox1fEPKfS2_Pfj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticSumBox1fERKNS_16arithmetic_boxes5dspscEPKfS4_j": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ArithmeticSumBox1fERKNS_16arithmetic_boxes5dspscES4_S4_j": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ChannelCopierBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ChannelCopierBox12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ChannelCopierBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ChannelJoinerBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ChannelJoinerBox12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16ChannelJoinerBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16LinearGainPolicy20getGainParameterInfoEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16LinearGainPolicy22linearGainToPolicyGainEf": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16LinearGainPolicy22policyGainToLinearGainEf": {
+      "kind": null
+    },
+    "__ZN8DSPGraph16kAUParametersStrE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ArithmeticDiffBox14calculateFlagsEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ArithmeticDiffBox1fEPKfRKNS_16arithmetic_boxes5dspscES6_j": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ArithmeticDiffBox1fEPKfS2_Pfj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ArithmeticDiffBox1fERKNS_16arithmetic_boxes5dspscEPKfS4_j": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ArithmeticDiffBox1fERKNS_16arithmetic_boxes5dspscES4_S4_j": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ArithmeticMultBox14calculateFlagsEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ArithmeticMultBox1fEPKfRKNS_16arithmetic_boxes5dspscES6_j": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ArithmeticMultBox1fEPKfS2_Pfj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ArithmeticMultBox1fERKNS_16arithmetic_boxes5dspscEPKfS4_j": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ArithmeticMultBox1fERKNS_16arithmetic_boxes5dspscES4_S4_j": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ConstantSourceBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ConstantSourceBox12getParameterEjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ConstantSourceBox12setParameterEjjjfj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ConstantSourceBox12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ConstantSourceBox16getParameterInfoEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ConstantSourceBox16getParameterListEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17ConstantSourceBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17DecibelControlBox12getParameterEjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17DecibelControlBox12setParameterEjjjfj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17DecibelControlBox16getParameterInfoEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17DecibelControlBox16getParameterListEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17DecibelGainPolicy20getGainParameterInfoEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17DecibelGainPolicy22linearGainToPolicyGainEf": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17DecibelGainPolicy22policyGainToLinearGainEf": {
+      "kind": null
+    },
+    "__ZN8DSPGraph17asDecompileStringERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph18ChannelSplitterBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph18ChannelSplitterBox12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph18ChannelSplitterBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph18MinimalSafetyCheckERK27AudioStreamBasicDescription": {
+      "kind": null
+    },
+    "__ZN8DSPGraph26MakeFloatInterleavedFormatEdjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph26SingleRateLPCMConverterBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph26SingleRateLPCMConverterBox12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph26SingleRateLPCMConverterBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph29MakeFloatNoninterleavedFormatEdjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box11addAnalysisEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box11getAnalyzerEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box11getPropertyEjjjRjPv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box11setPropertyEjjjjPKv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box11unconfigureEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box12getParameterEjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box12recordEnableEjb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box12setParameterEjjjfj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box12sortUpstreamERNSt3__16vectorIPS0_NS1_9allocatorIS3_EEEERNS2_IPNS_8IsoGroupENS4_IS9_EEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box13analyzeEnableEjb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box13stopAnalyzingEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box13stopInjectingEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box13stopRecordingEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box13writeDotEdgesERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box14addPropertyTapERKNS_11PropertyTapE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box14removeAnalysisEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box15addParameterTapERKNS_12ParameterTapE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box15getElementCountEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box15getPropertyInfoEjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box15setFormatOnUnitERK27AudioStreamBasicDescriptionjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box15topologicalSortEPNS_8IsoGroupERNSt3__16vectorIPS0_NS3_9allocatorIS5_EEEERNS4_IS2_NS6_IS2_EEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box16getParameterInfoEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box16getParameterListEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box17addRenderCallbackENSt3__18functionIFvPS0_jEEENS_18RenderCallbackTypeENS_19RenderCallbackOrderE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box17getFormatFromUnitEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box18clearCachedLatencyEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box18initializeAnalysisEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box18writeDotAttributesERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box19isogroupTraceInputsERNSt3__113unordered_setIPS0_NS1_4hashIS3_EENS1_8equal_toIS3_EENS1_9allocatorIS3_EEEEPNS_8IsoGroupE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box19processPropertyTapsEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box19totalLatencyInTicksEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box20isogroupTraceOutputsERNSt3__113unordered_setIPS0_NS1_4hashIS3_EENS1_8equal_toIS3_EENS1_9allocatorIS3_EEEEPNS_8IsoGroupE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box20processParameterTapsEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box20removeRenderCallbackEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box20selfLatencyInSecondsEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box20uninitializeAnalysisEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box21totalLatencyInSamplesEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box21totalLatencyInSecondsEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box22calculateLatencyDelaysEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box22initializePropertyTapsEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box22upstreamLatencyInTicksEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box23insertLatencyDelayBoxesEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box24uninitializePropertyTapsEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box24upstreamLatencyInSecondsEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box26propagateFlagsAndTimeStampEjRK14AudioTimeStamp": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box5resetEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box6injectEPKcjb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box6recordEPKcjbb20AudioCapturerOptions": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box8isogroupERNSt3__113unordered_setIPS0_NS1_4hashIS3_EENS1_8equal_toIS3_EENS1_9allocatorIS3_EEEEPNS_8IsoGroupE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box9doProcessEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box9getPresetERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box9getPresetEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box9setPresetEPK14__CFDictionary": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box9setPresetERNSt3__113basic_istreamIcNS1_11char_traitsIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3Box9setSubsetEPNS_6SubsetE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3BoxC2Ejj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3BoxD0Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3BoxD1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph3BoxD2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph4Base5printENS_11PrintDetailEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph4PortC2EPNS_3BoxEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph4Wire13setSameFormatEPS0_": {
+      "kind": null
+    },
+    "__ZN8DSPGraph4Wire14setLocalFormatERK27AudioStreamBasicDescriptionj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph4Wire15setGlobalFormatEPNS_18FormatAndBlockSizeE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph4Wire16initializeFormatEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph4Wire3addEPNS_9InputPortE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph4Wire6addAllEPS0_": {
+      "kind": null
+    },
+    "__ZN8DSPGraph4Wire6removeEPNS_9InputPortE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph4Wire9removeAllEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph4Wire9setSourceEPNS_10OutputPortE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph4WireC1EPNS_10OutputPortE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph4WireC2EPNS_10OutputPortE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox10isBypassedEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox11getPropertyEjjjRjPv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox11setPropertyEjjjjPKv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox12getParameterEjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox12setMaxFramesEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox12setParameterEjjjfj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox15getPropertyInfoEjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox15setFormatOnUnitERK27AudioStreamBasicDescriptionjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox16getParameterInfoEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox16getParameterListEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox17getFormatFromUnitEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox18selfLatencyInTicksEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox18usesFixedBlockSizeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox21setUsesFixedBlockSizeEb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox4openEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox5closeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox5resetEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox6bypassEb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox9canBypassEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox9getPresetEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBox9setPresetEPK14__CFDictionary": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBoxC1EP28OpaqueAudioComponentInstancejj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5AUBoxC2EP28OpaqueAudioComponentInstancejj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5FCBox10copyOutputEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5FCBox8isogroupERNSt3__113unordered_setIPNS_3BoxENS1_4hashIS4_EENS1_8equal_toIS4_EENS1_9allocatorIS4_EEEEPNS_8IsoGroupE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5FCBox9doProcessEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph10initializeEb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph10setAUStripEPK14__CFDictionary": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph10setAUStripERNSt3__113basic_istreamIcNS1_11char_traitsIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph11addAnalyzerEPNS_8AnalyzerE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph11addPropertyEjNSt3__18optionalINS1_6vectorIhNS1_9allocatorIhEEEEEEb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph11getPropertyEjRjPv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph11makeAUStripERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph11makeAUStripERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEERKNS1_12basic_stringIcS4_NS1_9allocatorIcEEEEb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph11makeAUStripERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph11makeAUStripEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph11setPropertyEjjPKv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph11unconfigureEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph12addParameterEjfb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph12getParameterEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph12pruneSubsetsEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph12setParameterEjf": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph12writeDotFileEPKc": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph12writeDotFileEPKcS2_": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph13connectParamsERKNS_17ParameterEndpointES3_b": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph13setSRCQualityEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph14processInPlaceERNS_11GraphIODataE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph14removeAnalyzerEPNS_8AnalyzerE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph15connectPropertyEjRKNS_16PropertyEndpointE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph15getPropertyInfoEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph15processMultipleEPNS_11GraphIODataES2_": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph15setSRCAlgorithmEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph16connectParameterEjRKNS_17ParameterEndpointE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph16setPropertyStripEPK14__CFDictionary": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph16setPropertyStripEPK14__CFDictionaryPK10__CFString": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph16setSliceDurationEjjNS0_11SlicePolicyE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph17addRenderCallbackENSt3__18functionIFvPS0_jEEENS_18RenderCallbackTypeENS_19RenderCallbackOrderE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph17connectPropertiesERKNS_16PropertyEndpointES3_b": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph18setSRCMinimumPhaseEb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph19getLatencyInSecondsEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph19getLatencyInSecondsEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph19initializeWithFlagsEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph20removeRenderCallbackEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph21addOrderingConstraintEPNS_3BoxES2_": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph3addEPNS_3BoxERKNSt3__112basic_stringIcNS3_11char_traitsIcEENS3_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph3addERK25AudioComponentDescriptionjjRKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph3boxERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph3boxEy": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph3hasEPNS_3BoxE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph5resetEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph6addBoxEPNS_3BoxERKNSt3__112basic_stringIcNS3_11char_traitsIcEENS3_9allocatorIcEEEENS3_8optionalIyEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph6bridgeEPS0_S1_": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph6detachEPNS_3BoxE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph7addJackERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph7connectEPNS_3BoxES2_jjRKNS_18FormatAndBlockSizeEPNS_4JackES7_": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph7connectERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEES9_jjRKNS_18FormatAndBlockSizeE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph7getJackERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph8addInputERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph8analyzerEy": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph8unbridgeEPS0_S1_": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph9addOutputERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph9addSubsetERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph9configureEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph9getFormatERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEERPNS_18FormatAndBlockSizeE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph9getSubsetERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph9preflightEPNS_11GraphIODataES2_jjb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5Graph9setFormatERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEERKNS_18FormatAndBlockSizeE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5GraphC1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5GraphC2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5GraphD0Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5GraphD1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5GraphD2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5kManuE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph5kTypeE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6Buffer11setByteSizeEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6Buffer12copyTimeFromEPS0_": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6Buffer21restoreSizeToCapacityEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6Buffer8copyFromEPS0_": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6MixBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6MixBox12getParameterEjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6MixBox12setParameterEjjjfj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6MixBox16getParameterInfoEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6MixBox16getParameterListEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6MixBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6SRCBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6SRCBox11getPropertyEjjjRjPv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6SRCBox11setPropertyEjjjjPKv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6SRCBox12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6SRCBox15getPropertyInfoEjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6SRCBox18selfLatencyInTicksEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6SRCBox4openEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6SRCBox5resetEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6SRCBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6SumBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6SumBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6ToTextERK27AudioStreamBasicDescription": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6kScopeE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6kValueE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph6printiERNSt3__113basic_ostreamIcNS0_11char_traitsIcEEEEjPKcz": {
+      "kind": null
+    },
+    "__ZN8DSPGraph7CopyBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph7CopyBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph7GainBoxC1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph7GainBoxC2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph7TestBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph7TestBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8Analyzer10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8Analyzer11setSerialNoEy": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8Analyzer12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8Analyzer15setFormatOnUnitERK27AudioStreamBasicDescriptionjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8Analyzer16setBoxOutputPortEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8Analyzer17getFormatFromUnitEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8Analyzer6setBoxEPNS_3BoxE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8Analyzer7analyzeEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8Analyzer7setWireEPNS_4WireE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8AnalyzerC2EjRK25AudioComponentDescriptionRKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8AnalyzerD0Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8AnalyzerD1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8AnalyzerD2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8DelayBox10initializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8DelayBox11getPropertyEjjjRjPv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8DelayBox11setPropertyEjjjjPKv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8DelayBox12getParameterEjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8DelayBox12setParameterEjjjfj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8DelayBox12uninitializeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8DelayBox14setDelayFramesEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8DelayBox15getPropertyInfoEjjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8DelayBox16getParameterInfoEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8DelayBox16getParameterListEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8DelayBox18selfLatencyInTicksEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8DelayBox5resetEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8DelayBox7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8DelayBoxC1Ej": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8DelayBoxC2Ej": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8IsoGroup10processAllEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8IsoGroup12sortUpstreamERNSt3__16vectorIPS0_NS1_9allocatorIS3_EEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8IsoGroup15initializeBoxesEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8IsoGroup15topologicalSortERNSt3__16vectorIPS0_NS1_9allocatorIS3_EEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8IsoGroup17uninitializeBoxesEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8IsoGroup18checkIsochronicityEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8IsoGroup22initializePropertyTapsEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8IsoGroup24uninitializePropertyTapsEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8IsoGroup3addEPNS_3BoxE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8IsoGroup5resetEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8IsoGroup7processEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8IsoGroup8addInputEPNS_5FCBoxE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8IsoGroup9addBeforeEPNS_3BoxES2_": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8IsoGroup9addOutputEPNS_5FCBoxE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8ProfilerC1ERKNSt3__110shared_ptrINS_5GraphEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8ProfilerC1ERKNSt3__110shared_ptrINS_5GraphEEEd": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8ProfilerC2ERKNSt3__110shared_ptrINS_5GraphEEE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8ProfilerC2ERKNSt3__110shared_ptrINS_5GraphEEEd": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8ProfilerD1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8ProfilerD2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8kDataStrE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8kElementE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8kSubTypeE": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8print4ccERNSt3__113basic_ostreamIcNS0_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph8printACDERNSt3__113basic_ostreamIcNS0_11char_traitsIcEEEERK25AudioComponentDescriptionb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9DBGainBoxC1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9DBGainBoxC2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9InputPort6detachEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABL11dstWrapCopyERS0_jjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABL11setByteSizeEj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABL11srcWrapCopyERS0_jjjb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABL3setEP15AudioBufferList": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABL4copyERS0_b": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABL4copyERS0_jjjb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABL4freeEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABL4zeroEjj": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABL4zeroEv": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABL5allocEjjb": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABLC1EP15AudioBufferList": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABLC1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABLC2EP15AudioBufferList": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABLC2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABLD1Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9SimpleABLD2Ev": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9errstringEi": {
+      "kind": null
+    },
+    "__ZN8DSPGraph9strprintfEPKcz": {
+      "kind": null
+    },
+    "__ZNK14AQIONodeClient16AudioSessionModeEv": {
+      "kind": null
+    },
+    "__ZNK14AQIONodeClient19IsSpatializableGameEv": {
+      "kind": null
+    },
+    "__ZNK14AQIONodeClient20AudioSessionCategoryEv": {
+      "kind": null
+    },
+    "__ZNK14AQIONodeClient20IsNowPlayingEligibleEv": {
+      "kind": null
+    },
+    "__ZNK14AQIONodeClient25AudioSessionIsEnhanceableEv": {
+      "kind": null
+    },
+    "__ZNK14AQIONodeClient25EnhanceDialogueIsSelectedEv": {
+      "kind": null
+    },
+    "__ZNK14AQIONodeClient27SpatialExperienceParametersEv": {
+      "kind": null
+    },
+    "__ZNK14ATIOController12IOControllerEv": {
+      "kind": null
+    },
+    "__ZNK14ATIOController15isReallyRunningEv": {
+      "kind": null
+    },
+    "__ZNK14ATIOController22clientStateChangeBlockEv": {
+      "kind": null
+    },
+    "__ZNK14ATIOController23requestedSessionBindingEv": {
+      "kind": null
+    },
+    "__ZNK14ATIOController25effectiveSessionIOBindingEv": {
+      "kind": null
+    },
+    "__ZNK14ATIOController9isRunningEv": {
+      "kind": null
+    },
+    "__ZNK15AudioFileObject18GetPacketTableSizeEv": {
+      "kind": null
+    },
+    "__ZNK18AudioMetadataFrame17overlapsTimeRangeEdd": {
+      "kind": null
+    },
+    "__ZNK2AT10RingBuffer13GetTimeBoundsEv": {
+      "kind": null
+    },
+    "__ZNK2AT14AudioTapClient16GetChannelLayoutEv": {
+      "kind": null
+    },
+    "__ZNK2AT14AudioTapClient17GetSerializedObjCEv": {
+      "kind": null
+    },
+    "__ZNK2AT14AudioTapClient7GetObjCEPv": {
+      "kind": null
+    },
+    "__ZNK2AT14AudioTapClient7IsValidEv": {
+      "kind": null
+    },
+    "__ZNK2AT14AudioTapClient9GetFormatEv": {
+      "kind": null
+    },
+    "__ZNK2AT17AudioTapClientHAL15GetTapDeviceUIDEv": {
+      "kind": null
+    },
+    "__ZNK2AT23RingBufferErrorCategory4nameEv": {
+      "kind": null
+    },
+    "__ZNK2AT23RingBufferErrorCategory7messageEi": {
+      "kind": null
+    },
+    "__ZNK2AT9IOBinding11descriptionEv": {
+      "kind": null
+    },
+    "__ZNK2AT9IOBinding14serializedObjCEv": {
+      "kind": null
+    },
+    "__ZNK2AT9IOBinding7sessionEv": {
+      "kind": null
+    },
+    "__ZNK2AT9IOBinding8deviceIDEv": {
+      "kind": null
+    },
+    "__ZNK2AT9IOBinding8objcCopyEv": {
+      "kind": null
+    },
+    "__ZNK2AT9IOBinding9deviceUIDEv": {
+      "kind": null
+    },
+    "__ZNK2AT9IOBinding9sessionIDEv": {
+      "kind": null
+    },
+    "__ZNK2AT9IOBinding9useCaseIDEv": {
+      "kind": null
+    },
+    "__ZNK2AT9IOBindingeqERKS0_": {
+      "kind": null
+    },
+    "__ZNK2AT9Resampler13MockResampler13GetIsBypassedEv": {
+      "kind": null
+    },
+    "__ZNK2CA7ADMTimecvdEv": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker10packConfigEPvjRKNS_8Metadata14MetadataConfigE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker12packPositionERKNS_8Metadata12RendererData8PositionERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker13packBlockDataERKNS_8Metadata9BlockDataENS1_6Header7VersionERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker13packBlockDataERKNS_8Metadata9GroupData9BlockDataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker13packGroupDataERKNS_8Metadata9GroupDataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker14packScreenDataERKNS_8Metadata10ScreenDataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker15packGroupConfigERKNS_8Metadata11GroupConfigERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker15packMaskingZoneERKNS_8Metadata12RendererData21AudioSceneMaskingZoneERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker15packSceneReverbERKNS_8Metadata11SceneReverbERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker15packSceneReverbERKNS_8Metadata12RendererData11SceneReverbERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker15packStaticGroupERKNS_8Metadata11StaticGroupERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker16packCodeBookDataERKNS_8Metadata12CodeBookDataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker16packDynamicGroupERKNS_8Metadata12DynamicGroupERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker16packExtendedDataERKNS_8Metadata12ExtendedDataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker16packFallbackSPADERKNS_8Metadata12GlobalConfig4SPAD12FallbackSPADERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker16packGlobalConfigERKNS_8Metadata12GlobalConfigERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker16packObjectSpreadERKNS_8Metadata12RendererData12ObjectSpreadERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker16packRendererDataERKNS_8Metadata12RendererDataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker17packASCStaticDataERKNS_8Metadata13ASCStaticDataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker17packMetadataFrameERKNS_8Metadata13MetadataFrameEbRN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker17packZoneExclusionERKNS_8Metadata12RendererData13ZoneExclusionERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker18packMetadataConfigERKNS_8Metadata14MetadataConfigERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker18packObjectMetadataERKNS_8Metadata14ObjectMetadataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker18packPostProcReverbERKNS_8Metadata12RendererData14PostProcReverbERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker18packStaticMetadataERKNS_8Metadata14StaticMetadataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker19packBinauralizationERKNS_8Metadata12GlobalConfig15BinauralizationERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker19packBinauralizationERKNS_8Metadata15BinauralizationERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker19packDolbyStaticDataERKNS_8Metadata15DolbyStaticDataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker19packDynamicMetadataERKNS_8Metadata15DynamicMetadataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker19packGroupStaticDataERKNS_8Metadata15GroupStaticDataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker19packReferenceScreenERKNS_8Metadata12GlobalConfig15ReferenceScreenERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker19packReferenceScreenERKNS_8Metadata15ReferenceScreenERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker20packGroupDynamicDataERKNS_8Metadata16GroupDynamicDataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker20packObjectDivergenceERKNS_8Metadata12RendererData16ObjectDivergenceERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker20packParametricReverbERKNS_8Metadata12RendererData11SceneReverb16ParametricReverbERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker20packParametricReverbERKNS_8Metadata16ParametricReverbERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker20packRadiationPatternERKNS_8Metadata12RendererData16RadiationPatternERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker20packRadiationPatternERKNS_8Metadata16RadiationPatternERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker20packRendererMetadataERKNS_8Metadata16RendererMetadataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker21packObjectChannelLockERKNS_8Metadata12RendererData17ObjectChannelLockERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker22packHOARenderingMatrixERKNS_8Metadata12RendererData18HOARenderingMatrixERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker23packDistanceAttenuationERKNS_8Metadata12GlobalConfig19DistanceAttenuationERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker23packHOADirectivityModelERKNS_8Metadata12RendererData16RadiationPattern19HOADirectivityModelERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker24packAuthoringInformationERKNS_8Metadata12GlobalConfig20AuthoringInformationERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker24packFallbackRoomGeometryERKNS_8Metadata12RendererData11SceneReverb20FallbackRoomGeometryERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker25packAudioSceneMaskingZoneERKNS_8Metadata21AudioSceneMaskingZoneERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker25packCommonDynamicMetadataERKNS_8Metadata21CommonDynamicMetadataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker25packProprietaryStaticDataERKNS_8Metadata21ProprietaryStaticDataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker26packGenericRenderingConfigERKNS_8Metadata12GlobalConfig22GenericRenderingConfigERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker26packProprietaryDynamicDataERKNS_8Metadata22ProprietaryDynamicDataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker26packRendererMetadataConfigERKNS_8Metadata22RendererMetadataConfigERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker30packParametricRadiationPatternERKNS_8Metadata12RendererData16RadiationPattern26ParametricRadiationPatternERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker30packSceneComponenentStaticDataERKNS_8Metadata24SceneComponentStaticDataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker31packChannelBedHeadphoneMetadataERKNS_8Metadata12GlobalConfig27ChannelBedHeadphoneMetadataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker31packSceneComponenentDynamicDataERKNS_8Metadata25SceneComponentDynamicDataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker4packEPvjRKNS_8MetadataE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker8packDBMDERKNS_8Metadata12GlobalConfig31SupplementaryProductionMetadataERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK4APAC23MetadataBitStreamPacker8packSPADERKNS_8Metadata12GlobalConfig4SPADERN2AT16TBitstreamWriterIjEE": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph10GraphInput12decompileBoxERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph11GraphOutput12decompileBoxERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph11PropertyTap5printERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph12ParameterTap5printERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph12ParameterTap7processEPNS_3BoxE": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph14NewBoxRegistry3hasERK25AudioComponentDescription": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph14NewBoxRegistry3hasERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEE": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph14NewBoxRegistry5printERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEENS_11PrintDetailEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph14NewBoxRegistry6newBoxERK25AudioComponentDescriptionjj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph14NewBoxRegistry6newBoxERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEEjj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph15AnalyzerBuilder17decompileAnalysisERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph15AnalyzerBuilder5printERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEENS_11PrintDetailEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph16PropertyEndpoint5printERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph17ParameterEndpoint5printERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph3Box10printShortERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEjb": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph3Box10sampleRateEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph3Box11hasAnalysisEjj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph3Box11initializedEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph3Box12decompileBoxERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph3Box14decompileWiresERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph3Box15getAnalysisListEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph3Box16getAnalysisCountEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph3Box18decompileAnalyzersERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph3Box20decompileAntecedentsERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph3Box21decompilePropertyTapsERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph3Box22decompileParameterTapsERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph3Box5printERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEENS_11PrintDetailEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph4Base10printShortERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEjb": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph4Port5printERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEENS_11PrintDetailEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph4Wire5printERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEENS_11PrintDetailEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5AUBox10printShortERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEjb": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5AUBox12decompileBoxERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5AUBox16getComponentNameEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5AUBox5printERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEENS_11PrintDetailEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5FCBox13upstreamIsCBREv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5FCBox15downstreamIsCBREv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5FCBox17upstreamBlockSizeEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5FCBox18upstreamSampleRateEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5FCBox18upstreamSampleTimeEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5FCBox19downstreamBlockSizeEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5FCBox20downstreamSampleRateEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5FCBox20downstreamSampleTimeEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5FCBox22upstreamBytesPerPacketEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5FCBox23upstreamFramesPerPacketEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5FCBox24downstreamBytesPerPacketEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5FCBox25downstreamFramesPerPacketEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5Graph10numOutputsEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5Graph11hasPropertyEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5Graph12hasParameterEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5Graph14getFormatNamesEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5Graph16GetProfilingInfoEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5Graph16getParameterListEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5Graph22getOrderingConstraintsEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5Graph2inEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5Graph3outEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5Graph5printERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEENS_11PrintDetailEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5Graph9decompileEPKcj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5Graph9decompileERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5Graph9decompileEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph5Graph9numInputsEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph6Buffer5printERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEENS_11PrintDetailEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph6SRCBox24shouldAddRingBufferZerosEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph8Analyzer10printShortERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEEjb": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph8Analyzer5printERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEENS_11PrintDetailEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph8Profiler14copyStatisticsEv": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph9Exception5printENS_11PrintDetailEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph9Exception5printERNSt3__113basic_ostreamIcNS1_11char_traitsIcEEEENS_11PrintDetailEj": {
+      "kind": null
+    },
+    "__ZNK8DSPGraph9InputPort22upstreamLatencyInTicksEv": {
+      "kind": null
+    },
+    "__ZTV14AQIONodeClient": {
+      "kind": null
+    },
+    "__ZTV15AudioFileFormat": {
+      "kind": null
+    },
+    "__ZTV15AudioFileObject": {
+      "kind": null
+    },
+    "__ZTV19AudioFileFormatBase": {
+      "kind": null
+    },
+    "__ZTV20AUProcessingBlock_AU": {
+      "kind": null
+    },
+    "__ZTV21AUProcessingBlockBase": {
+      "kind": null
+    },
+    "__ZTV26AUProcessingBlock_DSPGraph": {
+      "kind": null
+    },
+    "__ZTV27AUProcessingBlockBase_NonAU": {
+      "kind": null
+    },
+    "__ZTV31AUProcessingBlockBase_NonAUItem": {
+      "kind": null
+    },
+    "__ZTV34AUProcessingBlock_AU_Instantiating": {
+      "kind": null
+    },
+    "__ZTVN2AT14AudioTapClientE": {
+      "kind": null
+    },
+    "__ZTVN2AT17AudioTapClientHALE": {
+      "kind": null
+    },
+    "__ZTVN2AT23RingBufferErrorCategoryE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph10AUAnalyzerE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph10DeadEndBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph10FreqSRCBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph10GraphInputE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph10OutputPortE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph11GraphOutputE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph11InterpreterE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph11TimeFreqBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph12ReblockerBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph12TestAnalyzerE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph13RingBufferBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph13VectorGainBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph14NewBoxRegistryE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph15AnalyzerBuilderE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph16ArithmeticAbsBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph16ChannelCopierBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph16ChannelJoinerBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph17ConstantSourceBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph17DecibelControlBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph18ChannelSplitterBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph26SingleRateLPCMConverterBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph3BoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph4BaseE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph4PortE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph4WireE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph5AUBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph5FCBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph5GraphE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph6BufferE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph6MixBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph6SRCBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph6SumBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph7CopyBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph7TestBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph8AnalyzerE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph8DelayBoxE": {
+      "kind": null
+    },
+    "__ZTVN8DSPGraph9InputPortE": {
+      "kind": null
+    },
+    "_allocateHapticSharedMemory": {
+      "kind": null
+    },
+    "_clearHapticSharedMemory": {
+      "kind": null
+    },
+    "_clientParamToFixedParam": {
+      "kind": null
+    },
+    "_clientParamToSynthParam": {
+      "kind": null
+    },
+    "_clientParamValueToFixedParamValue": {
+      "kind": null
+    },
+    "_createHapticCommandWriter": {
+      "kind": null
+    },
+    "_createHapticSharedMemory": {
+      "kind": null
+    },
+    "_destroyHapticCommandWriter": {
+      "kind": null
+    },
+    "_destroyHapticSharedMemory": {
+      "kind": null
+    },
+    "_freeHapticSharedMemory": {
+      "kind": null
+    },
+    "_gCADefaultDeferredLog": {
+      "kind": null
+    },
+    "_gMediaServerTimeout": {
+      "kind": null
+    },
+    "_iEjr08d2": {
+      "kind": null
+    },
+    "_initInterAppAudioLogging": {
+      "kind": null
+    },
+    "_kAudioAnalysisKey_AdditionalLoudnessParameters": {
+      "kind": null
+    },
+    "_kAudioAnalysisKey_DialogueAnchorParameters": {
+      "kind": null
+    },
+    "_kAudioAnalysisKey_MainLoudnessParameters": {
+      "kind": null
+    },
+    "_kAudioAnalysisKey_SoundCheckInfo": {
+      "kind": null
+    },
+    "_kAudioAnalysis_AnchorMeasurementSystemKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_AnchorReliabilityKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_BitDepthPCMMasterKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_DRCSetKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_DownmixIDKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_EQSetIDKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_EbuLoudnessRangeKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_EbuLoudnessRangeTopKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_EbuMaxMeasurementSystemKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_EbuMaxMomentaryLoudnessKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_EbuMaxReliabilityKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_EbuMaxShortMeasurementSystemKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_EbuMaxShortReliabilityKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_EbuMaxShortTermLoudnessKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_EbuMeasurementSystemKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_EbuReliabilityKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_EbuTopMeasurementSystemKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_EbuTopReliabilityKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_HeadRoomMasterKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_ISOLoudnessBoxKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_ItuLoudnessKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_ItuMeasurementSystemKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_ItuReliabilityKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_ItuSamplePeakKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_ItuTruePeakKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_NoiseFloorMasterKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_ProductionMeasurementSystemKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_ProductionMixingLevelKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_ProductionReliabilityKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_ProductionRoomTypeKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_RoomMeasurementSystemKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_RoomReliabilityKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_ShortTermLoudnessKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_ShortTermMeasurementSystemKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_ShortTermReliabilityKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_SourceBandwidthMasterKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_SpeechActivityPercentageKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_TruePeakMeasurementSystemKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_TruePeakReliabilityKey": {
+      "kind": null
+    },
+    "_kAudioAnalysis_VersionKey": {
+      "kind": null
+    },
+    "_kAudioComponentInstanceInvalidationNotification": {
+      "kind": null
+    },
+    "_kAudioComponentLocalRegistrationsChangedNotification": {
+      "kind": null
+    },
+    "_kAudioComponentRegistrationsChangedNotification": {
+      "kind": null
+    },
+    "_kAudioFileAllowList_DataFormatKey": {
+      "kind": null
+    },
+    "_kAudioFileAllowList_ExtensionKey": {
+      "kind": null
+    },
+    "_kAudioFileAllowList_HFSCodeKey": {
+      "kind": null
+    },
+    "_kAudioFileAllowList_MIMETypeKey": {
+      "kind": null
+    },
+    "_kAudioFileAllowList_UTIKey": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterRamstadAttributeKey_InputSampleRate": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterRamstadAttributeKey_MaxVariableRateDeviation": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterRamstadAttributeKey_NumberOfChannels": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterRamstadAttributeKey_OutputSampleRate": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterRamstadAttributeKey_Quality": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterResampler2AttributeKey_Algorithm": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterResampler2AttributeKey_AllowVariableRate": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterResampler2AttributeKey_InitialPhase": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterResampler2AttributeKey_InputSampleRate": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterResampler2AttributeKey_NumberOfChannels": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterResampler2AttributeKey_OutputSampleRate": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterResampler2AttributeKey_PrimeMethod": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterResampler2AttributeKey_Quality": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterSTLIAttributeKey_InitialPhase": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterSTLIAttributeKey_InputSampleRate": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterSTLIAttributeKey_NumberOfChannels": {
+      "kind": null
+    },
+    "_kAudioSampleRateConverterSTLIAttributeKey_OutputSampleRate": {
+      "kind": null
+    },
+    "_kAudioServicesCreateSystemSoundIDOptionAudioFileURLKey": {
+      "kind": null
+    },
+    "_kAudioServicesCreateSystemSoundIDOptionLongFormMediaKey": {
+      "kind": null
+    },
+    "_kAudioServicesPlaySystemSoundOptionBehaviorKey": {
+      "kind": null
+    },
+    "_kAudioServicesPlaySystemSoundOptionFlagsKey": {
+      "kind": null
+    },
+    "_kAudioServicesPlaySystemSoundOptionLoopKey": {
+      "kind": null
+    },
+    "_kAudioServicesPlaySystemSoundOptionLoopPeriodKey": {
+      "kind": null
+    },
+    "_kAudioServicesPlaySystemSoundOptionPanKey": {
+      "kind": null
+    },
+    "_kAudioServicesPlaySystemSoundOptionUnduckTimeKey": {
+      "kind": null
+    },
+    "_kAudioServicesPlaySystemSoundOptionVolumeKey": {
+      "kind": null
+    },
+    "_kAudioSessionInputRoute_BluetoothHFP": {
+      "kind": null
+    },
+    "_kAudioSessionInputRoute_BuiltInMic": {
+      "kind": null
+    },
+    "_kAudioSessionInputRoute_HeadsetMic": {
+      "kind": null
+    },
+    "_kAudioSessionInputRoute_LineIn": {
+      "kind": null
+    },
+    "_kAudioSessionInputRoute_USBAudio": {
+      "kind": null
+    },
+    "_kAudioSessionOutputRoute_AirPlay": {
+      "kind": null
+    },
+    "_kAudioSessionOutputRoute_BluetoothA2DP": {
+      "kind": null
+    },
+    "_kAudioSessionOutputRoute_BluetoothHFP": {
+      "kind": null
+    },
+    "_kAudioSessionOutputRoute_BuiltInReceiver": {
+      "kind": null
+    },
+    "_kAudioSessionOutputRoute_BuiltInSpeaker": {
+      "kind": null
+    },
+    "_kAudioSessionOutputRoute_HDMI": {
+      "kind": null
+    },
+    "_kAudioSessionOutputRoute_Headphones": {
+      "kind": null
+    },
+    "_kAudioSessionOutputRoute_LineOut": {
+      "kind": null
+    },
+    "_kAudioSessionOutputRoute_USBAudio": {
+      "kind": null
+    },
+    "_kAudioSession_AudioRouteChangeKey_CurrentRouteDescription": {
+      "kind": null
+    },
+    "_kAudioSession_AudioRouteChangeKey_PreviousRouteDescription": {
+      "kind": null
+    },
+    "_kAudioSession_AudioRouteKey_Inputs": {
+      "kind": null
+    },
+    "_kAudioSession_AudioRouteKey_Outputs": {
+      "kind": null
+    },
+    "_kAudioSession_AudioRouteKey_Type": {
+      "kind": null
+    },
+    "_kAudioSession_InputSourceKey_Description": {
+      "kind": null
+    },
+    "_kAudioSession_InputSourceKey_ID": {
+      "kind": null
+    },
+    "_kAudioSession_OutputDestinationKey_Description": {
+      "kind": null
+    },
+    "_kAudioSession_OutputDestinationKey_ID": {
+      "kind": null
+    },
+    "_kAudioSession_RouteChangeKey_Reason": {
+      "kind": null
+    },
+    "_kAudioTranslationKey_Enabled": {
+      "kind": null
+    },
+    "_kAudioTranslationKey_InputConfiguration": {
+      "kind": null
+    },
+    "_kAudioTranslationKey_OriginalSignalMaskingMode": {
+      "kind": null
+    },
+    "_kAudioTranslationKey_OutputConfiguration": {
+      "kind": null
+    },
+    "_kAudioTranslationKey_SignalMaskingMode": {
+      "kind": null
+    },
+    "_kAudioTranslationKey_TranslationConfiguration": {
+      "kind": null
+    },
+    "_kAudioTranslationKey_TranslationFeedbackOptions": {
+      "kind": null
+    },
+    "_kAudioTranslationKey_TranslationMode": {
+      "kind": null
+    },
+    "_kAudioTranslationKey_TranslatorToken": {
+      "kind": null
+    },
+    "_kHapticActuatorProtectionModeNotification_DefaultProtection": {
+      "kind": null
+    },
+    "_kHapticActuatorProtectionModeNotification_MinimalProtection": {
+      "kind": null
+    },
+    "_kHapticEngineNotificationObject": {
+      "kind": null
+    },
+    "_kHapticSequenceNotification_SequenceWillStart": {
+      "kind": null
+    },
+    "_kHapticSequenceNotification_SequenceWillStart_SequenceDuration": {
+      "kind": null
+    },
+    "_kLoudnessInfoDictionary_AdditionalLoudnessInfoKey": {
+      "kind": null
+    },
+    "_kLoudnessInfoDictionary_AdditionalLoudnessParametersKey": {
+      "kind": null
+    },
+    "_kLoudnessInfoDictionary_AdjustToAlbumLoudnessKey": {
+      "kind": null
+    },
+    "_kLoudnessInfoDictionary_AlbumLoudnessParametersKey": {
+      "kind": null
+    },
+    "_kLoudnessInfoDictionary_AnchorLoudnessKey": {
+      "kind": null
+    },
+    "_kLoudnessInfoDictionary_BitDepthPCMMasterKey": {
+      "kind": null
+    },
+    "_kLoudnessInfoDictionary_DialnormKey": {
+      "kind": null
+    },
+    "_kLoudnessInfoDictionary_DialogueAnchorParametersKey": {
+      "kind": null
+    },
+    "_kLoudnessInfoDictionary_LoudnessInfoKey": {
+      "kind": null
+    },
+    "_kLoudnessInfoDictionary_MainLoudnessParametersKey": {
+      "kind": null
+    },
+    "_kLoudnessInfoDictionary_MediaKindKey": {
+      "kind": null
+    },
+    "_kLoudnessInfoDictionary_PrecalculatedSCAdjustmentKey": {
+      "kind": null
+    },
+    "_kLoudnessInfoDictionary_SoundCheckInfoKey": {
+      "kind": null
+    },
+    "_kLoudnessInfoDictionary_SoundCheckLoudnessTargetOverrideKey": {
+      "kind": null
+    },
+    "_kLoudnessInfoDictionary_SoundCheckMaxPeakLevelOverrideKey": {
+      "kind": null
+    },
+    "_kMediaKind_AudiobookValue": {
+      "kind": null
+    },
+    "_kMediaKind_HomeVideoValue": {
+      "kind": null
+    },
+    "_kMediaKind_MovieValue": {
+      "kind": null
+    },
+    "_kMediaKind_MusicValue": {
+      "kind": null
+    },
+    "_kMediaKind_MusicVideoValue": {
+      "kind": null
+    },
+    "_kMediaKind_PodcastValue": {
+      "kind": null
+    },
+    "_kMediaKind_TVShowValue": {
+      "kind": null
+    },
+    "_kMediaKind_VoiceMemoValue": {
+      "kind": null
+    },
+    "_kMediaKind_iTunesUValue": {
+      "kind": null
+    },
+    "_kSoundCheck_AvePerceivedPowerCoeffKey": {
+      "kind": null
+    },
+    "_kSoundCheck_MaxPerceivedPowerCoeffKey": {
+      "kind": null
+    },
+    "_kSoundCheck_MaxPerceivedPowerMsecKey": {
+      "kind": null
+    },
+    "_kSoundCheck_PeakAmplitudeKey": {
+      "kind": null
+    },
+    "_kSoundCheck_PeakAmplitudeMsecKey": {
+      "kind": null
+    },
+    "_readHapticCommand": {
+      "kind": null
+    },
+    "_reserveForWrite": {
+      "kind": null
+    },
+    "_tkqMjk4y": {
+      "kind": null
+    },
+    "_updateReservedWriteIndex": {
+      "kind": null
+    },
+    "_writeCommand": {
+      "kind": null
+    },
+    "_writeCommandToReserved": {
+      "kind": null
+    }
   }
 }
