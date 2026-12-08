@@ -1078,6 +1078,8 @@ pub type PlaceRegistryOp: send =
         HubForkRequest,
         Sender[Result[ForkDecision, store.Error]],
     )
+    | RegistryForkEpochOp(u32, Sender[Option[u64]])
+    | RegistrySeatForkOp(ForkHandoff, ForkReceipt, u64, Sender[Result[bool, store.Error]])
     | RegistryNextForkOp(Option[String], Sender[Result[Option[ForkHandoff], store.Error]])
     | RegistryRemoveOp(
         PlaceClassBound,
@@ -1114,6 +1116,7 @@ pub type PlaceRegistryOp: send =
 fn handle_place_registry(
     mut db: store.Db,
     mut fences: Map[u32, Bytes],
+    mut class_epoch: u64,
     take op: PlaceRegistryOp,
 ) -> Result[(), store.Error] waits {
     match take op {
@@ -1144,6 +1147,28 @@ fn handle_place_registry(
             }
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take res)
+        },
+        RegistryForkEpochOp(number, take reply) => {
+            let observed = if map.contains(fences, number) {
+                None
+            } else {
+                Some(class_epoch)
+            }
+            // try_send-drop-ok: requester-owned reply
+            let _ = channel.try_send(reply, take observed)
+        },
+        RegistrySeatForkOp(take work, take receipt, epoch, take reply) => {
+            let result: Result[
+                bool,
+                store.Error,
+            ] = if epoch != class_epoch
+                || map.contains(fences, place_class_number(work.grant.class_tag)) {
+                Error(Changed("class decision during fork publication"))
+            } else {
+                publish_hub_fork(mut db, work, receipt)
+            }
+            // try_send-drop-ok: requester-owned reply
+            let _ = channel.try_send(reply, take result)
         },
         RegistryNextForkOp(take after, take reply) => {
             let result = next_hub_fork(db, after)
@@ -1207,6 +1232,12 @@ fn handle_place_registry(
         },
         RegistryCountsOp(ask, take classes, take expected, take reply) => {
             let count = count_registry_decision(db, mut fences, ask, classes, expected)
+            if let Some(decision) = view count {
+                if decision.fenced {
+                    class_epoch = int.checked_add(class_epoch, 1u64)
+                        ?=> |_| Conflict("class decision epoch exhausted")
+                }
+            }
             // try_send-drop-ok: a lost answer is released by the Catalog or ends with the head
             let _ = channel.try_send(reply, take count)
         },

@@ -164,7 +164,11 @@ fn same_fork_request(intent: ForkIntent, request: HubForkRequest) -> bool {
         || intent.seed_digest != sha256_bytes(request.seed) {
         return false
     }
-    match (intent.at, request.at) {
+    same_fork_selector(intent.at, request.at)
+}
+
+fn same_fork_selector(left: places.ForkAt, right: places.ForkAt) -> bool {
+    match (left, right) {
         (Latest, Latest) => true,
         (Version(a), Version(b)) => a == b,
         (At(a), At(b)) => a == b,
@@ -501,14 +505,46 @@ fn send_hub_fork(
             hub_put_bytes(mut frame, template)
         },
     }
+    let Some(
+        epoch,
+    ) = host_head(
+        head,
+        scoped fn(take done: Sender[Option[u64]]) -> Result[HeadInput, Capacity] {
+            Ok(PlaceRegistryCommand(box
+                .new(RegistryForkEpochOp(place_class_number(class.tag), take done))))
+        },
+    )? else {
+        return Some(b"\x0a")
+    }
     let reply = hub_exchange_upstream(mut w, mut r, frame)?
     if reply == b"\x0a" {
         return Some(take reply)
     }
     if list.len(reply) < 42
-        || reply[0u64] != 130u8
         || list.slice(reply, 1, 33) != sha256_bytes(body)
         || list.word_le(reply, 33) != withdrawal {
+        return Some(b"\x05")
+    }
+    if reply[0u64] == 131u8 {
+        let co: std.codec.Codec[ForkReceipt] = std.codec.of()
+        let Ok(receipt) = std.codec.decode(co, list.slice(reply, 41, list.len(reply))) else {
+            return Some(b"\x05")
+        }
+        let completed = host_head(
+            head,
+            scoped fn(take done: Sender[Result[bool, store.Error]]) -> Result[HeadInput, Capacity] {
+                Ok(PlaceRegistryCommand(box
+                    .new(RegistrySeatForkOp(clone(work), clone(receipt), epoch, take done))))
+            },
+        )
+        let Some(Ok(true)) = completed else {
+            return Some(b"\x05")
+        }
+        let mut created: Bytes = b"\x00\x01"
+        hub_put_reach(mut created, work.destination, class.front_origin)
+        return Some(take created)
+    }
+    if reply[0u64] != 130u8 {
         return Some(b"\x05")
     }
     // Only definitive refusals returned before reserving any Catalog work
@@ -580,5 +616,115 @@ fn fork_refused_reply(why: places.ForkRefused) -> Bytes {
         Unverified => b"\x10",
         Damaged => b"\x11",
         Unsupported => b"\x12",
+    }
+}
+
+fn publish_hub_fork(
+    mut db: store.Db,
+    work: ForkHandoff,
+    receipt: ForkReceipt,
+) -> Result[bool, store.Error] waits {
+    let grant = view work.grant
+    if grant.hub_store != store.identity(db)
+        || receipt.activation == 0
+        || receipt.source_incarnation == 0
+        || list.len(receipt.describe) != 32
+        || list.len(receipt.seat) != 32 {
+        return Error(Foreign)
+    }
+    let Some(origin) = store.manifest.restore_origin_from_payload(receipt.origin) else {
+        return Error(Foreign)
+    }
+    if origin.branch != 0
+        || origin.attempt != work.intent.attempt
+        || (
+            origin.boundary.source_kind == store.format.RESTORE_SOURCE_BACKUP
+                && origin.capture_attempt != work.intent.attempt
+        )
+        || receipt.child == store.StoreId(hi: origin.parent.hi, lo: origin.parent.lo)
+        || receipt.child == store.StoreId(hi: 0, lo: 0)
+        || origin.version != receipt.main_version
+        || origin.at != receipt.main_at {
+        return Error(Foreign)
+    }
+    match work.intent.at {
+        Version(v) if origin.version != v => return Error(Foreign),
+        At(t) if origin.at > t => return Error(Foreign),
+        _ => (),
+    }
+    let tables = place_registry(db)?
+    let names = store.place_names(db)?
+    let made = store.run(
+        mut db,
+        None,
+        (
+            store.copy_env(tables),
+            store.copy_env(names),
+            store.copy_env(work),
+            store.copy_env(receipt),
+        ),
+        fn(mut tx, e) -> Result[bool, store.Error] {
+            let w = view e.2
+            let id = place_class_number(w.grant.class_tag)
+            let Some(class) = store.fetch(tx, e.0.0, id)? else {
+                return Error(Foreign)
+            }
+            if class.store != w.grant.hub_store
+                || class.fence != w.grant.fence
+                || store.fetch(tx, e.1, (id, clone(w.key)))? != Some(w.birth)
+                || place_key_from(w.grant.class_tag, class.secret, w.birth, w.key)
+                    != w.destination {
+                return Error(Foreign)
+            }
+            let Some(found) = store.fetch(tx, e.0.1, w.destination)? else {
+                return Error(Foreign)
+            }
+            if found.class != id
+                || found.key != w.key
+                || found.seed != w.seed
+                || found.template != w.grant.template
+                || found.handed != Some(clone(w.grant.catalog)) {
+                return Error(Foreign)
+            }
+            {
+                let Pending(intent, grant) = view found.fate else {
+                    return Ok(false)
+                }
+                if grant != w.grant
+                    || intent.attempt != w.intent.attempt
+                    || intent.source != w.intent.source
+                    || intent.parent_key != w.intent.parent_key
+                    || intent.requested_template != w.intent.requested_template
+                    || intent.seed_digest != w.intent.seed_digest
+                    || !same_fork_selector(intent.at, w.intent.at) {
+                    return Error(Foreign)
+                }
+                let Some(source) = store.fetch(tx, e.0.1, intent.source)? else {
+                    return Error(Foreign)
+                }
+                let Live(_) = view source.fate else {
+                    return Error(Foreign)
+                }
+                if source.class != id
+                    || source.key != intent.parent_key
+                    || source.template != grant.template
+                    || source.handed != Some(clone(grant.catalog)) {
+                    return Error(Foreign)
+                }
+            }
+            let mut child = take found
+            child.fate = Live(Fork(clone(w.intent), clone(e.3)))
+            store.put(mut tx, e.0.1, w.destination, take child)?
+            Ok(true)
+        },
+    )?
+    match take made {
+        Committed(store.Done(value: changed, ticket, ..)) => {
+            store.durable(mut db, ticket)?
+            Ok(changed)
+        },
+        Aborted(store.Undone(value: take why, ..)) => Error(take why),
+        Refused(cap) => Error(Full(cap)),
+        _ => Error(Conflict("Place fork publication")),
     }
 }

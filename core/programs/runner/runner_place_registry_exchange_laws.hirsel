@@ -46,10 +46,12 @@ fn exchange_bytes(n: u64, fill: u8) -> Bytes {
 fn exchange_host_child(mut db: store.Db, place: String, instance: Bytes) -> ChildAnswer waits {
     let (take reply, take answer): (Sender[ChildAnswer], Receiver[ChildAnswer]) = channel.new(1u64)
     let mut fences: Map[u32, Bytes] = map.new()
+    let mut epoch = 0u64
     result
         .unwrap(handle_place_registry(
         mut db,
         mut fences,
+        mut epoch,
         RegistryHostChildOp(string.from(place), clone(instance), take reply),
     ))
     result.unwrap(channel.receive(answer))
@@ -193,11 +195,12 @@ fn unreceived_retire_is_not_a_completed_withdrawal(
         },
     )
     let mut fences: Map[u32, Bytes] = map.new()
+    let mut epoch = 0u64
     while let Ok(take input) = channel.receive(inbox) {
         let PlaceRegistryCommand(take command) = take input else {
             fail("the remove law sent the head a non-registry command")
         }
-        result.unwrap(handle_place_registry(mut db, mut fences, box.unbox(take command)))
+        result.unwrap(handle_place_registry(mut db, mut fences, mut epoch, box.unbox(take command)))
     }
     result.unwrap(task.join(take running))
     Ok(())
@@ -368,11 +371,12 @@ fn hub_registry_follows_the_template_authority(
         },
     )
     let mut fences: Map[u32, Bytes] = map.new()
+    let mut epoch = 0u64
     while let Ok(take input) = channel.receive(inbox) {
         let PlaceRegistryCommand(take command) = take input else {
             fail("the template law sent the head a non-registry command")
         }
-        result.unwrap(handle_place_registry(mut db, mut fences, box.unbox(take command)))
+        result.unwrap(handle_place_registry(mut db, mut fences, mut epoch, box.unbox(take command)))
     }
     match task.join(take running) {
         Ok(()) => (),
@@ -416,6 +420,7 @@ fn exchange_registry_turn_with_read_failure(
     )
     let mut next_read = take failure
     let mut fences: Map[u32, Bytes] = map.new()
+    let mut epoch = 0u64
     while let Ok(take input) = channel.receive(inbox) {
         let PlaceRegistryCommand(take command) = take input else {
             fail("the Places stream sent the head a non-registry command")
@@ -429,7 +434,8 @@ fn exchange_registry_turn_with_read_failure(
                 let problem = option.unwrap(replace(mut next_read, None))
                 result.unwrap(channel.send(reply, Error(take problem)))
             },
-            take live => result.unwrap(handle_place_registry(mut db, mut fences, take live)),
+            take live => result
+                .unwrap(handle_place_registry(mut db, mut fences, mut epoch, take live)),
         }
     }
     if option.is_some(next_read) {
@@ -1355,5 +1361,100 @@ fn prepin_refusal_releases_only_the_answered_birth(
         assert(list.len(place_registry_list(db, class, None, 4, [], None)?) == 1)
         prior = take refusal
     }
+    store.close(take db)
+}
+
+@test
+fn seated_fork_becomes_visible_once_at_the_hub(
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let (take configured, class, source) = exchange_hub(c, r)
+    let mut db = take configured
+    let owner = exchange_bytes(16, 1)
+    let ChildLive(_) = exchange_host_child(mut db, source, owner) else {
+        fail("missing source handoff")
+    }
+    let grant = exchange_fork_grant(db, class, owner, None)
+    let request = scoped_fork_request(b"r-2", b"r-1", 0)
+    let (
+        first,
+        asks,
+    ) = exchange_registry_turn(mut db, n, tasks, class, [clone(request)], [clone(grant), b"\x0a"])
+    assert(first == [b"\x0a"] && list.len(asks) == 2)
+    let mut offset = 1u64
+    let body = option.unwrap(hub_places_field(asks[1], mut offset))
+    let work_co: std.codec.Codec[ForkHandoff] = std.codec.of()
+    let work = result.unwrap(std.codec.decode(work_co, body))
+    let origin = store.manifest.RestoreOrigin(
+        parent: store.types.StoreKey(hi: 1, lo: 2),
+        branch: 0,
+        version: 17,
+        at: 4,
+        boundary: store.format.RestoreBoundary(
+            source_kind: 0,
+            base_ordinal: 1,
+            base_digest: 9,
+            unit: 1,
+            epoch: 1,
+            unit_digest: 7,
+            frame_end: 0,
+        ),
+        attempt: work.intent.attempt,
+        capture_attempt: work.intent.attempt,
+    )
+    let receipt = ForkReceipt(
+        source_incarnation: 1,
+        child: store.StoreId(hi: 1, lo: 99),
+        origin: result.unwrap(store.manifest.restore_origin_payload(origin)),
+        main_version: 17,
+        main_at: 4,
+        activation: 3,
+        binding: [1; 32],
+        recipe: [2; 32],
+        describe: sha256_bytes(b"description"),
+        seat: sha256_bytes(b"seat"),
+    )
+    let rc: std.codec.Codec[ForkReceipt] = std.codec.of()
+    let mut stale = clone(work)
+    stale.grant.hub_incarnation += 1
+    let mut foreign: Bytes = b""
+    result.unwrap(std.codec.encode(work_co, mut foreign, stale))
+    for (digest, good) in [(sha256_bytes(foreign), false), (sha256_bytes(body), true)] {
+        let mut completion: Bytes = b"\x83"
+        list.append(mut completion, digest)
+        list.put_word_le(mut completion, 0u64)
+        result.unwrap(std.codec.encode(rc, mut completion, receipt))
+        let (
+            seen,
+            _,
+        ) = exchange_registry_turn(
+            mut db,
+            n,
+            tasks,
+            class,
+            [clone(request)],
+            [clone(grant), b"\x0a", clone(grant), take completion],
+        )
+        let rows = place_registry_list(db, class, None, 2, [], None)?
+        if good {
+            let mut created: Bytes = b"\x00\x01"
+            hub_put_reach(mut created, work.destination, class.front_origin)
+            if seen != [created] || list.len(rows) != 2 {
+                fail("the handed seat did not publish its Hub birth")
+            }
+        } else {
+            assert(seen == [b"\x05"] && list.len(rows) == 1 && rows[0].place == source)
+        }
+    }
+    let (
+        replay,
+        sent,
+    ) = exchange_registry_turn(mut db, n, tasks, class, [take request], [take grant])
+    let mut exists: Bytes = b"\x00\x00"
+    hub_put_reach(mut exists, work.destination, class.front_origin)
+    assert(replay == [exists] && list.len(sent) == 1)
     store.close(take db)
 }
