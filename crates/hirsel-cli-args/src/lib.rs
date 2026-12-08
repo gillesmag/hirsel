@@ -407,6 +407,14 @@ commands! {
         [OperatorKeys] OperatorKeys(OperatorKeysOption), None: HELP, Context as Once, Json as Once;
     "host operators revoke", "host operators revoke FINGERPRINT [--context NAME] [--json]", "Revoke the operator key with this SHA-256 fingerprint.";
         [OperatorRevoke] OperatorRevoke(OperatorKeysOption), One: HELP, Context as Once, Json as Once;
+    "host quota", "host quota <get|set|clear>", "Manage per-tenant limits on the selected host.";
+        Simple(NoOption), Namespace: HELP;
+    "host quota get", "host quota get TENANT [--context NAME|/FILE] [--json]", "Read a tenant's limits and usage from one catalog snapshot.";
+        [QuotaRead] HostQuota(QuotaOption), One: HELP, Context as Once, Json as Once;
+    "host quota set", "host quota set TENANT --groups N --live N [--template-bytes N] [--deploy-calls N --window-ms N] [--context NAME|/FILE] [--json]", "Replace the tenant's complete quota. Zero is a valid limit.";
+        [QuotaWrite] HostQuota(QuotaOption), One: HELP, Context as Once, Json as Once, QuotaGroups as Once, QuotaLive as Once, QuotaTemplateBytes as Once, QuotaDeployCalls as Once, QuotaWindowMs as Once;
+    "host quota clear", "host quota clear TENANT [--context NAME|/FILE] [--json]", "Remove the tenant's quota while retaining its usage.";
+        [QuotaWrite] HostQuota(QuotaOption), One: HELP, Context as Once, Json as Once;
     "host ready", "host ready [--state DIR] [--fleet-only]", "Wait for the system service's catalog and Fleet controller.";
         HostReady(HostReadyOption), None: HostState as Once, FleetOnly as Once, HELP;
     "host adopt", "host adopt @RESTORE.json --as hirsel.hcfg [--assembly HEX] [--code-source PATH] [--plan] [--wait] [--context NAME|/FILE] [--json]", "Admit a verified restored child as a new group.";

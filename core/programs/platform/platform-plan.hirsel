@@ -651,8 +651,12 @@ fn register(
             return
         }
     }
-    if spec.name == "" || spec.tenant == "" || spec.listen == "" {
+    if spec.name == "" || spec.listen == "" {
         refuse(mut h, conn, InvalidClass, "a registration names its group, tenant and listener")
+        return
+    }
+    if !valid_tenant_key(spec.tenant) {
+        refuse(mut h, conn, InvalidClass, INVALID_TENANT_KEY)
         return
     }
     if place_key_named(spec.name) {

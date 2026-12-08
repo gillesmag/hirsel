@@ -234,6 +234,11 @@ flags! {
     UpFleetListen ["--fleet-listen"] "IP:PORT" => "Install a managed founder Fleet controller unit listening on IP:PORT.";
     FleetOnly ["--fleet-only"] => "Wait for an external Fleet controller without waiting for the host catalog.";
     ExternalController ["--external-controller"] => "Do not start the embedded Fleet controller; a separate controller unit owns fleet.sock.";
+    QuotaGroups ["--groups"] "N" => "Maximum number of groups for the tenant.";
+    QuotaLive ["--live"] "N" => "Maximum number of live groups for the tenant.";
+    QuotaTemplateBytes ["--template-bytes"] "N" => "Maximum stored template bytes for the tenant.";
+    QuotaDeployCalls ["--deploy-calls"] "N" => "Maximum deploy calls per window; requires --window-ms.";
+    QuotaWindowMs ["--window-ms"] "N" => "Positive deploy window duration in milliseconds; requires --deploy-calls.";
     WakePhases ["--hirsel-wake-phases"] => "Emit monotonic cold-wake phase timelines and Store-open replay counters.";
     FleetFounder ["--founder"] => "Initialize founder identity on first start and enable founder enrollment.";
     FleetListen ["--listen"] "IP:PORT" => "UDP address of the controller's Fleet links.";

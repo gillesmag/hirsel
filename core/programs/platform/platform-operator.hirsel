@@ -274,7 +274,10 @@ pub fn asked(
         return out
     }
     if let Key(key) = principal {
-        let reader = result.unwrap(store.reader(h.db))
+        let Ok(reader) = store.reader(h.db) else {
+            refuse(mut h, conn, StoreClass, "the catalog could not be read")
+            return out
+        }
         match store.get(reader, store.snapshot(h.db), h.t.operator_keys, key) {
             Ok(Some(true)) => (),
             Ok(_) => {
@@ -805,6 +808,18 @@ pub fn asked(
             "tape continuation requires a pinned catalog",
         ),
         TapeNextAsk(id, offset) => capture_next(mut h, conn, id, offset, mut out),
+        QuotaGetAsk(tenant) => {
+            let observed = quota_observation(h, tenant)
+            answer_observation(mut h, conn, take observed)
+        },
+        QuotaSetAsk(..) | QuotaClearAsk(_) if !pinned => {
+            refuse(mut h, conn, DeniedClass, "quota changes require a pinned catalog")
+        },
+        QuotaSetAsk(
+            tenant,
+            limits,
+        ) => quota_change(mut h, conn, tenant, Some(clone(limits)), now, mut out),
+        QuotaClearAsk(tenant) => quota_change(mut h, conn, tenant, None, now, mut out),
     }
     notify(mut h)
     notify_upgrades(mut h, mut out)
@@ -872,6 +887,81 @@ fn answer_observation(mut h: Host, conn: u64, take observed: Result[operator.Ans
         Ok(take reply) => say_observed(mut h, conn, take reply),
         Error(e) => refuse(mut h, conn, class_of(e), refused_text(e)),
     }
+}
+
+fn quota_observation(h: Host, tenant: String) -> Result[operator.Answer, Refused] waits {
+    if !valid_tenant_key(tenant) {
+        return Error(Invalid(INVALID_TENANT_KEY))
+    }
+    let reader = st(store.reader(h.db))?
+    let snap = store.snapshot(h.db)
+    let limits = match st(store.get(reader, snap, h.t.quotas, tenant))? {
+        Some(
+            q,
+        ) => Some(operator.QuotaLimits(
+            groups: q.groups,
+            live: q.live,
+            template_bytes: q.template_bytes,
+            deploy_rate: match q.deploy_rate {
+                Some(
+                    rate,
+                ) => Some(operator.QuotaRate(calls: rate.calls, window_ms: rate.window_ms)),
+                None => None,
+            },
+        )),
+        None => None,
+    }
+    let usage = usage_or_zero(st(store.get(reader, snap, h.t.usage, tenant))?)
+    Ok(quota_answer(tenant, take limits, usage))
+}
+
+fn quota_change(
+    mut h: Host,
+    conn: u64,
+    tenant: String,
+    take limits: Option[operator.QuotaLimits],
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
+    let row = match limits {
+        Some(
+            q,
+        ) => Some(Quota(
+            groups: q.groups,
+            live: q.live,
+            template_bytes: q.template_bytes,
+            deploy_rate: match q.deploy_rate {
+                Some(rate) => Some(DeployRate(calls: rate.calls, window_ms: rate.window_ms)),
+                None => None,
+            },
+        )),
+        None => None,
+    }
+    match set_quota_turn(mut h, tenant, take row) {
+        Ok(usage) => {
+            say(mut h, conn, quota_answer(tenant, take limits, usage), true)
+            retry_queue(mut h, now, mut out)
+        },
+        Error(e) => refuse(mut h, conn, class_of(e), refused_text(e)),
+    }
+}
+
+fn quota_answer(
+    tenant: String,
+    take limits: Option[operator.QuotaLimits],
+    usage: Usage,
+) -> operator.Answer {
+    QuotaAnswer(
+        string.from(tenant),
+        take limits,
+        operator.QuotaUsage(
+            groups: usage.groups,
+            live: usage.live,
+            template_bytes: usage.template_bytes,
+            deploy_until_ms: usage.deploy_until_ms,
+            deploy_calls: usage.deploy_calls,
+        ),
+    )
 }
 
 fn observed_phase(p: operator.Phase) -> operator.OperationPhase {

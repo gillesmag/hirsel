@@ -1547,6 +1547,177 @@ fn operator_roster_requires_local_uid(c: Clock, rnd: Random) -> Result[(), ()] w
     Ok(())
 }
 
+fn pinned_quota(r: Rig, ask: operator.Ask) -> operator.Ask {
+    let id = store.identity(r.h.db)
+    PinnedAsk(id.hi, id.lo, operator.ask_bytes(ask))
+}
+
+@test
+fn operator_quota_durable_and_authorized(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let key = fleet_key()
+    let _ = observe_answer(mut r, SetOperatorKeyAsk(clone(key), true))
+    let limits = operator.QuotaLimits(
+        groups: 1u64,
+        live: 1u64,
+        template_bytes: Some(0u64),
+        deploy_rate: Some(operator.QuotaRate(calls: 2u64, window_ms: 10000u64)),
+    )
+    let set: operator.Ask = QuotaSetAsk("t", clone(limits))
+    let ErrorAnswer(DeniedClass, unpinned) = observe_as(mut r, Key(clone(key)), set) else {
+        fail("unbound set was not denied")
+    }
+    expect(unpinned == "quota changes require a pinned catalog", "wrong pin requirement")
+    let id = store.identity(r.h.db)
+    let wrong: operator.Ask = PinnedAsk(id.hi, id.lo ^ 1u64, operator.ask_bytes(set))
+    let ErrorAnswer(ConflictClass, stale) = observe_as(mut r, Key(clone(key)), wrong) else {
+        fail("quota mutation crossed catalogs")
+    }
+    expect(stale == "catalog identity changed", "wrong catalog mismatch refusal")
+    let QuotaAnswer(tenant, None, before) = observe_answer(mut r, QuotaGetAsk("t")) else {
+        fail("refused writes installed a quota")
+    }
+    expect(tenant == "t" && before.groups == 0u64 && before.live == 0u64, "new tenant has use")
+    let mut deny_groups = clone(limits)
+    deny_groups.groups = 0u64
+    let set_zero_groups = pinned_quota(r, QuotaSetAsk("t", take deny_groups))
+    let QuotaAnswer(_, Some(zero_groups), _) = observe_answer(mut r, set_zero_groups) else {
+        fail("zero group quota refused")
+    }
+    let zero_req = request_id(199u64)
+    let _ = register_as(mut r, zero_req, registration("zero"))
+    expect(
+        zero_groups.groups == 0u64
+            && is_failed(status_of(mut r, zero_req), FullClass)
+            && admits(r) == 0u64,
+        "zero group quota admitted a group",
+    )
+    let enrolled_set = pinned_quota(r, set)
+    let QuotaAnswer(
+        _,
+        Some(first_limits),
+        _,
+    ) = observe_as(mut r, Key(clone(key)), enrolled_set) else {
+        fail("enrolled operator could not set quota")
+    }
+    expect(first_limits.template_bytes == Some(0u64), "zero bytes lost in the reply")
+    let _ = register_as(mut r, request_id(200u64), registration("first"))
+    let second = request_id(201u64)
+    let _ = register_as(mut r, second, registration("second"))
+    expect(
+        is_failed(status_of(mut r, second), FullClass) && admits(r) == 1u64,
+        "second group consumed quota",
+    )
+    let mut other = registration("other")
+    other.tenant = "other"
+    let _ = register_as(mut r, request_id(202u64), take other)
+    expect(admits(r) == 2u64, "quota affected a different tenant")
+    must(charge_deploy(mut r.h, "t"), "consume one rate token")
+    let mut lower = clone(limits)
+    lower.groups = 0u64
+    let lower_groups = pinned_quota(r, QuotaSetAsk("t", take lower))
+    let ErrorAnswer(BusyClass, busy) = observe_answer(mut r, lower_groups) else {
+        fail("lowering groups below use did not name the resource and count")
+    }
+    expect(busy == "groups limit is below current usage 1", "busy detail lost resource or usage")
+    let _ = observe_answer(mut r, SetOperatorKeyAsk(clone(key), false))
+    let clear = pinned_quota(r, QuotaClearAsk("t"))
+    let ErrorAnswer(DeniedClass, revoked) = observe_as(mut r, Key(clone(key)), clear) else {
+        fail("revoked operator could clear quota")
+    }
+    expect(revoked == "operator key is not enrolled", "wrong revocation refusal")
+    let mut longer_window = clone(limits)
+    longer_window.deploy_rate = Some(operator.QuotaRate(calls: 2u64, window_ms: 20000u64))
+    let replace_limits: operator.Ask = QuotaSetAsk("t", take longer_window)
+    let lost_reply = pinned_quota(r, replace_limits)
+    r.conns += 1u64
+    send(mut r, r.conns, lost_reply)
+    hang_up(mut r, r.conns)
+    let mut b = restart(take r, 4u64)
+    let QuotaAnswer(_, Some(saved), charged) = observe_answer(mut b, QuotaGetAsk("t")) else {
+        fail("committed quota did not survive reopen")
+    }
+    let Some(rate) = saved.deploy_rate else {
+        fail("reopened quota lost its rate")
+    }
+    expect(
+        saved.groups == 1u64
+            && saved.live == 1u64
+            && saved.template_bytes == Some(0u64)
+            && charged.groups == 1u64
+            && charged.deploy_calls == 1u64
+            && rate.window_ms == 20000u64
+            && charged.deploy_until_ms == b.now.wall_ms + 10000u64,
+        "lost reply or reopen changed the committed limit or its active window",
+    )
+    let retry = pinned_quota(b, replace_limits)
+    let QuotaAnswer(_, Some(_), after) = observe_answer(mut b, retry) else {
+        fail("repeated set failed")
+    }
+    expect(
+        after.deploy_calls == charged.deploy_calls
+            && after.deploy_until_ms == charged.deploy_until_ms,
+        "retry restarted the rate window",
+    )
+    let mut zero = clone(limits)
+    zero.deploy_rate = Some(operator.QuotaRate(calls: 0u64, window_ms: 20000u64))
+    let set_zero_rate = pinned_quota(b, QuotaSetAsk("t", take zero))
+    let _ = observe_answer(mut b, set_zero_rate)
+    let Error(Full(DeployRate)) = charge_deploy(mut b.h, "t") else {
+        fail("zero rate allowed a deploy")
+    }
+    for _ in 0u64 .. 2u64 {
+        let clear_quota = pinned_quota(b, QuotaClearAsk("t"))
+        let QuotaAnswer(_, None, usage) = observe_answer(mut b, clear_quota) else {
+            fail("clear did not restore the default")
+        }
+        expect(
+            usage.groups == charged.groups
+                && usage.deploy_calls == charged.deploy_calls
+                && usage.deploy_until_ms == charged.deploy_until_ms,
+            "clear erased usage",
+        )
+    }
+    must(charge_deploy(mut b.h, "t"), "an absent rate does not refuse")
+    let QuotaAnswer(_, None, unmetered) = observe_answer(mut b, QuotaGetAsk("t")) else {
+        fail("clear left a quota row")
+    }
+    expect(unmetered.deploy_calls == charged.deploy_calls, "absent rate was charged")
+    unplug(mut b)
+    Ok(())
+}
+
+@test
+fn operator_quota_clear_retries_queued_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    cold_due(mut r, "queued", "t", T0 + 1000u64)
+    let limits = operator.QuotaLimits(
+        groups: 1u64,
+        live: 0u64,
+        template_bytes: None,
+        deploy_rate: None,
+    )
+    let set_zero_live = pinned_quota(r, QuotaSetAsk("t", take limits))
+    let QuotaAnswer(_, Some(saved_limits), _) = observe_answer(mut r, set_zero_live) else {
+        fail("zero live quota refused")
+    }
+    expect(saved_limits.live == 0u64, "zero live quota was discarded")
+    at_wall(mut r, T0 + 1000u64)
+    expect(gens(r, "queued") == one(1u64), "queued wake exceeded the live limit")
+    let clear_quota = pinned_quota(r, QuotaClearAsk("t"))
+    let QuotaAnswer(_, None, before_retry) = observe_answer(mut r, clear_quota) else {
+        fail("clear failed")
+    }
+    expect(before_retry.groups == 1u64 && before_retry.live == 0u64, "wrong commit snapshot")
+    expect(gens(r, "queued") == two(1u64, 2u64), "clear did not retry the queued wake")
+    let QuotaAnswer(_, None, usage) = observe_answer(mut r, QuotaGetAsk("t")) else {
+        fail("get failed after clear")
+    }
+    expect(usage.live == 1u64, "actual start was not charged")
+    unplug(mut r)
+    Ok(())
+}
+
 // A Store has no managed archive: a Register, a Begin and a saved Stack root that name
 // pitr_days are refused as InvalidRetention before anything is recorded, even when the
 // reviewed member asks for the same days.

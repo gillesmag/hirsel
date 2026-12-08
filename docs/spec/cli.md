@@ -441,6 +441,26 @@ operator key by the lowercase hex SHA-256 digest of its 32 public bytes.
 that key. Both commands require the local operator socket. A revoked key loses
 access at its next request, including requests on an open connection.
 
+`hirsel host quota get TENANT` reads a tenant's limits and current usage.
+`hirsel host quota set TENANT --groups N --live N [--template-bytes N]
+[--deploy-calls N --window-ms N]` replaces its entire quota.
+`hirsel host quota clear TENANT` removes the limits and preserves usage. All three
+accept `--context NAME|/FILE` and `--json` and require an authenticated local
+operator or an enrolled operator key. Mutations pin the selected catalog.
+
+Use unsigned decimal 64-bit counts. Pass both rate flags together with a positive
+window in milliseconds. Zero is a limit. Omitting template bytes or a deploy
+rate leaves that resource without a tenant limit. Set refuses a groups, live or
+template-bytes limit below current usage. Host capacity still applies after clear.
+
+The finite JSON result is `{tenant,limits,usage}`. The `get` contract is `read`
+and the `set` and `clear` contracts are `submit`. Counts and times are decimal
+strings. `limits` is null for an absent quota. Within a quota, absent
+`template_bytes` and `deploy_rate` are null. A present `deploy_rate` contains
+`calls` and `window_ms`. Usage contains `groups`, `live`, `template_bytes`,
+`deploy_until_ms` and `deploy_calls`. If a mutation's reply is lost, use
+`host quota get` to observe the current committed state.
+
 Login saves contexts and the active name in the private
 `$XDG_CONFIG_HOME/hirsel/contexts.json` or `~/.config/hirsel/contexts.json`.
 The local context is named `local` and each remote context is named by its

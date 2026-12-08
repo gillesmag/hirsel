@@ -23,6 +23,7 @@ pub fn default_contract(command: &str) -> hirsel_envelope::ContractMode {
             | ReadContract::Restore
             | ReadContract::PackageEdit
             | ReadContract::RegistrySubmit
+            | ReadContract::QuotaWrite
             | ReadContract::FleetSubmit,
         ) => ContractMode::Submit,
         Some(
@@ -281,6 +282,10 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
                 ("host", "operator_uid", "operator key inventory read", false)
             }
             ReadContract::OperatorRevoke => ("host", "operator_uid", "operator key revoked", false),
+            ReadContract::QuotaRead => ("host", "operator", "tenant quota and usage read", false),
+            ReadContract::QuotaWrite => {
+                ("host", "operator", "tenant quota change committed", false)
+            }
             ReadContract::ProfQuery => ("file", "local", "profile queried", false),
             ReadContract::CoverageRead => ("file", "local", "coverage report computed", false),
             ReadContract::InspectInterface => {
@@ -327,6 +332,7 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             | ReadContract::Restore
             | ReadContract::PackageEdit
             | ReadContract::RegistrySubmit
+            | ReadContract::QuotaWrite
             | ReadContract::FleetSubmit => "submit",
             ReadContract::TapeCapture
             | ReadContract::TapeExport

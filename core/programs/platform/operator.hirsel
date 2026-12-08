@@ -320,6 +320,26 @@ pub type StackRollbackPlan: codec + send {
 // The identity established by the launcher or its inherited Unix listener.
 pub type Principal: codec + send = Uid(u32) | Key(Bytes) | HubClass(String, String)
 
+pub type QuotaRate: codec + send {
+    calls: u64,
+    window_ms: u64
+}
+
+pub type QuotaLimits: codec + send {
+    groups: u64,
+    live: u64,
+    template_bytes: Option[u64],
+    deploy_rate: Option[QuotaRate]
+}
+
+pub type QuotaUsage: codec + send {
+    groups: u64,
+    live: u64,
+    template_bytes: u64,
+    deploy_until_ms: u64,
+    deploy_calls: u64
+}
+
 // One operator request. Tags: 0 Begin, 1 Data, 2 EndInput, 3 Confirm, 4 Status,
 // 5 ResolvePin, 6 LookupGroup, 7 Register, 8 Decide, 9 Backup (operator.sock only), …,
 // 22 Snapshot.
@@ -427,6 +447,9 @@ pub type Ask: codec + send =
     // The local controller or the authenticated link relays a release request and its decision.
     | HorizonReleaseNeedAsk
     | HorizonReleaseReplyAsk(Bytes, HorizonReleaseResult)
+    | QuotaGetAsk(String)
+    | QuotaSetAsk(String, QuotaLimits)
+    | QuotaClearAsk(String)
 
 /// An admitted root release waiting for the controller's decision about its signed seat.
 pub type HorizonRelease: codec + key + send {
@@ -1238,6 +1261,7 @@ pub type Answer: codec + send =
     | HorizonTimeDeliveredAnswer
     | HorizonPoliciesAnswer
     | HorizonReleaseNeedAnswer(Option[HorizonRelease])
+    | QuotaAnswer(String, Option[QuotaLimits], QuotaUsage)
 
 pub fn terminal(p: Phase) -> bool {
     match p {

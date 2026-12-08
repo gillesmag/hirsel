@@ -13,6 +13,7 @@ OPERATOR_COMMAND_ROOT_TEST_CASES = [
 ]
 
 LAUNCHER_OPERATOR_ROOT_TEST_CASES = [
+    "launcher::cli::tests::operator_quota_survives_catalog_restart",
     "launcher::spawn::tests::socket_activation_works_without_operator_listen_and_refuses_unlistened",
     "sealed_laws::secret_status_manifest_reconciliation",
 ]

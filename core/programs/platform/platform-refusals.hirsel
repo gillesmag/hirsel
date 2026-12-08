@@ -14,6 +14,8 @@ pub type Limit: send =
 pub type Refused: send =
     Full(Limit)
     | Busy(u64)
+    | QuotaBusy(String, u64)
+    | Invalid(String)
     | Unknown
     | Exists
     | Retiring
@@ -29,7 +31,8 @@ pub type Refused: send =
 fn class_of(e: Refused) -> operator.Class {
     match e {
         Full(_) => FullClass,
-        Busy(_) => BusyClass,
+        Busy(_) | QuotaBusy(..) => BusyClass,
+        Invalid(_) => InvalidClass,
         Unknown => UnknownGroupClass,
         Exists => ConflictClass,
         Retiring => UnknownGroupClass,
@@ -50,6 +53,8 @@ pub fn refused_text(e: Refused) -> String {
     match e {
         Full(_) => "full",
         Busy(_) => "busy",
+        QuotaBusy(limit, used) => "\(limit) limit is below current usage \(used:d)",
+        Invalid(detail) => string.from(detail),
         Unknown => "unknown group",
         Exists => "exists",
         Retiring => "retiring",

@@ -2,7 +2,8 @@
 fn refused_of(r: platform.Refused) -> Refused {
     match r {
         Full(_) => Full,
-        Busy(_) => Busy,
+        Busy(_) | QuotaBusy(..) => Busy,
+        Invalid(why) => Failed(string.from(why)),
         Unknown => Unknown,
         Exists => Exists,
         Retiring => Retiring,

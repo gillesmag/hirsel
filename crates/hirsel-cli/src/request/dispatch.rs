@@ -270,6 +270,9 @@ pub(super) fn run(
             operator_cli::operators::run(request, true)?;
             conclude(Outcome::Exit(0))
         }
+        Invocation::HostQuota(request) => {
+            conclude(Outcome::Exit(operator_cli::quota::run(request)))
+        }
         Invocation::HostPair(request) => {
             hirsel_cli_launcher::operator_cli::context::pair(request)?;
             conclude(Outcome::Exit(0))

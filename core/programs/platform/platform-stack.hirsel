@@ -265,7 +265,7 @@ fn stack_validate_routes(h: Host, roots: List[operator.StackRoot]) -> Result[(),
         if !create || option.is_some(group_row(h, subject.name) ?=> |e| StackStore(take e)) {
             continue
         }
-        if spec.tenant == "" || subject.name != spec.name {
+        if !valid_tenant_key(spec.tenant) || subject.name != spec.name {
             return Error(StackInvalid("invalid registration for \(subject.name)"))
         }
         stack_route(mut routes, subject.name, 0u64, spec.listen, spec.fronts, h.policy.idle_ms)?

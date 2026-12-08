@@ -650,16 +650,27 @@ fn enqueue(mut h: Host, name: String, since: u64) {
 }
 
 fn usage_of(tx: store.Tx, t: Tables, tenant: String) -> Result[Usage, Refused] {
-    match st(store.fetch(tx, t.usage, tenant))? {
-        Some(u) => Ok(u),
-        None => Ok(Usage(
+    Ok(usage_or_zero(st(store.fetch(tx, t.usage, tenant))?))
+}
+
+fn usage_or_zero(take usage: Option[Usage]) -> Usage {
+    match take usage {
+        Some(take u) => take u,
+        None => Usage(
             groups: 0u64,
             live: 0u64,
             template_bytes: 0u64,
             deploy_until_ms: 0u64,
             deploy_calls: 0u64,
-        ))
+        ),
     }
+}
+
+const INVALID_TENANT_KEY: String =
+    "tenant must be a nonempty catalog key within the Store key bound"
+
+fn valid_tenant_key(tenant: String) -> bool {
+    tenant != "" && std.codec.encoded_key_len(std.codec.key_string(), tenant) <= store.ROW_KEY_LIMIT
 }
 
 fn quota_of(tx: store.Tx, t: Tables, tenant: String) -> Result[Option[Quota], Refused] {
@@ -1859,48 +1870,59 @@ pub fn set_quota(
     q: Quota,
     now: Now,
 ) -> Result[List[launcher.Request], Refused] waits {
-    let r = set_quota_turn(mut h, tenant, q, now)
-    turned_result(mut h, take r)
+    let mut out: List[launcher.Request] = list.new()
+    let result = match set_quota_turn(mut h, tenant, Some(clone(q))) {
+        Ok(_) => {
+            retry_queue(mut h, now, mut out)
+            Ok(take out)
+        },
+        Error(take why) => Error(take why),
+    }
+    turned_result(mut h, take result)
 }
 
 fn set_quota_turn(
     mut h: Host,
     tenant: String,
-    q: Quota,
-    now: Now,
-) -> Result[List[launcher.Request], Refused] waits {
+    limits: Option[Quota],
+) -> Result[Usage, Refused] waits {
+    if !valid_tenant_key(tenant) {
+        return Error(Invalid(INVALID_TENANT_KEY))
+    }
     let made = {
         let t = view h.t
         store.run(
             mut h.db,
             None,
-            (store.copy_env(q), store.copy_env(tenant), store.copy_env(t)),
-            fn(mut tx, call_env) -> Result[(), Refused] {
+            (store.copy_env(limits), store.copy_env(tenant), store.copy_env(t)),
+            fn(mut tx, call_env) -> Result[Usage, Refused] {
                 let u = usage_of(tx, call_env.2, call_env.1)?
-                if call_env.0.live < u.live {
-                    return Error(Busy(u.live))
-                }
-                if call_env.0.groups < u.groups {
-                    return Error(Busy(u.groups))
-                }
-                if let Some(cap) = call_env.0.template_bytes {
-                    if cap < u.template_bytes {
-                        return Error(Busy(u.template_bytes))
+                if let Some(q) = call_env.0 {
+                    if q.live < u.live {
+                        return Error(QuotaBusy("live", u.live))
                     }
-                }
-                if let Some(rate) = call_env.0.deploy_rate {
-                    if rate.window_ms == 0u64 {
-                        return Error(Denied("the deploy rate window must be positive"))
+                    if q.groups < u.groups {
+                        return Error(QuotaBusy("groups", u.groups))
                     }
+                    if let Some(cap) = q.template_bytes {
+                        if cap < u.template_bytes {
+                            return Error(QuotaBusy("template_bytes", u.template_bytes))
+                        }
+                    }
+                    if let Some(rate) = q.deploy_rate {
+                        if rate.window_ms == 0u64 {
+                            return Error(Invalid("the deploy rate window must be positive"))
+                        }
+                    }
+                    st(store.put(mut tx, call_env.2.quotas, call_env.1, q))?
+                } else {
+                    let _ = st(store.delete(mut tx, call_env.2.quotas, call_env.1))?
                 }
-                st(store.put(mut tx, call_env.2.quotas, call_env.1, call_env.0))
+                Ok(take u)
             },
         )
     }
-    decided(mut h, take made)?
-    let mut out: List[launcher.Request] = list.new()
-    retry_queue(mut h, now, mut out)
-    Ok(take out)
+    decided(mut h, take made)
 }
 
 // Starts a collection (launch.md "Collect"). The launcher takes its fence and answers

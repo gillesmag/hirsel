@@ -27,6 +27,7 @@ pub mod observe;
 pub mod operators;
 pub mod preview;
 mod pump;
+pub mod quota;
 mod receipt;
 pub mod repair;
 mod restore_decision;

@@ -1840,6 +1840,20 @@ reconciles it.
 refused with the quota it exceeds. The host never evicts a live group to admit another
 (RUNNER-SPEC §14.2, "No eviction").
 
+An authenticated operator can replace or delete a tenant's quota row over the
+operator socket. Reads observe limits and usage at the same catalog snapshot.
+The host commits a mutation before replying with its quota and the usage at
+that commit, then retries queued wakes. Concurrent mutations serialize in commit
+order. Repeating a set of the same limits or clearing an absent row preserves
+the same quota state. A groups, live or template-bytes limit below current usage
+refuses with `Busy` and the resource and count. The host preserves all obligations.
+
+An absent row removes tenant caps. The host's own limits still apply. Zero is a
+limit, and absent optional template and rate limits disable those checks. Set
+and clear preserve deploy usage and the window deadline. A changed call limit
+applies immediately, and a changed window duration applies when a new window
+opens. A deploy without a tenant rate limit does not charge the rate meter.
+
 ### Starting the host
 
 Run `sudo hirsel up` from an installed release on a Linux systemd host. The installer
@@ -2165,6 +2179,15 @@ answered `Error(Protocol)` and closes only that exchange.
 | 38 RestoreGet(D) | Read the held plan or observe its receipt. |
 | 39 RestoreDecide(D, H, approved) | Record one verdict for the exact restore digest. Approval publishes a fresh Store at the reviewed destination. |
 | 46 OperatorKeys | Return the enrolled raw Ed25519 keys in catalog order. A remote `Key` receives `Error(Denied)`. |
+| QuotaGet(tenant) | Either authenticated operator principal may read the tenant quota and usage from one catalog snapshot. |
+| QuotaSet(tenant, limits) | Replace the tenant quota. Requires `Pinned` and either authenticated operator principal. |
+| QuotaClear(tenant) | Delete the quota row only. Requires `Pinned` and either authenticated operator principal. |
+
+Quota requests use the same nonempty, Store-bounded tenant key as registration.
+The variants follow `HorizonReleaseReplyAsk` in the operator codec. `QuotaLimits`
+encodes groups and live as `u64`, then template bytes as `Option[u64]` and deploy
+rate as `Option[QuotaRate]`. `QuotaRate` holds calls and positive window_ms,
+both `u64`.
 
 Restore requests require the Catalog pin and either authenticated operator principal.
 The Catalog forwards the request to the launcher. Launcher Request 27 and Event 30
@@ -2204,6 +2227,7 @@ signed assignment.
 | 25 CatalogAttestation(key) | The catalog's Ed25519 public key for Fleet receipts. |
 | 27 Bounds(bounds) | The host bounds for the paired operator client. |
 | 28 Restore(bytes) | JSON containing the restore result and operation receipt, the current outcome and the immutable held plan facts. |
+| Quota(tenant, limits, usage) | `limits` is `Option[QuotaLimits]`. Usage encodes five `u64` fields in order: groups, live, template bytes, deploy deadline in Unix milliseconds, deploy calls. |
 
 A report is (fetchNs, assembleNs, pause, preview): two `Option[u64]`, a pause (0 NotStarted,
 1 AwaitWrite, 2 Measured(ns), 3 MeasurementLost, 4 StartFailed(detail)) and the deploy's

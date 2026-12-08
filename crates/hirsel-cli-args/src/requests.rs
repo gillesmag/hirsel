@@ -265,6 +265,17 @@ pub enum OperatorKeysOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QuotaOption {
+    Context(String),
+    Json,
+    QuotaGroups(String),
+    QuotaLive(String),
+    QuotaTemplateBytes(String),
+    QuotaDeployCalls(String),
+    QuotaWindowMs(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostPairOption {
     Context(String),
 }
