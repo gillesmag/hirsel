@@ -558,7 +558,7 @@ impl ClientState {
         *wire = sub.handle;
         // runner.Grant's Denied variant has the little-endian u32 tag 0.
         let mut grant = |value: &[u8]| {
-            if entry.kind == EntryKind::Room {
+            if matches!(entry.role, EntryRole::Room { .. }) {
                 grants.retain(|(granted, _)| *granted != index);
                 grants.push((index, value == [0; 4]));
             }
@@ -588,7 +588,9 @@ impl ClientState {
                 }
                 let mut previous = None;
                 for event in events.iter() {
-                    let validate = entry.event.ok_or(CodecError::InvalidTag)?;
+                    let EntryRole::Event(validate) = entry.role else {
+                        return Err(CodecError::InvalidTag);
+                    };
                     if previous.is_some_and(|order| order >= event.order) {
                         return Err(CodecError::InvalidTag);
                     }
@@ -607,7 +609,11 @@ impl ClientState {
         };
         let sub = &mut self.subscriptions[index];
         let entry = &self.place.entries[sub.entry];
-        let (Some(validate_state), Some(validate_message)) = (entry.state, entry.message) else {
+        let EntryRole::Room {
+            state: validate_state,
+            message: validate_message,
+        } = entry.role
+        else {
             return Err(CodecError::InvalidTag);
         };
         let mut roster = match &part.kind {
@@ -699,7 +705,8 @@ impl ClientState {
         let mut affected = Vec::new();
         for index in 0..self.subscriptions.len() {
             let sub = &mut self.subscriptions[index];
-            if sub.established && self.place.entries[sub.entry].kind == EntryKind::Event {
+            if sub.established && matches!(self.place.entries[sub.entry].role, EntryRole::Event(_))
+            {
                 affected.push(sub.handle);
             }
             let wire = sub.wire.take();

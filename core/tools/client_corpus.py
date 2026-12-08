@@ -251,6 +251,25 @@ def rust_clients(root, compiler, runtime, rustc, work, variants, *, release=Fals
     return executable, schema, outputs
 
 
+def reject_contradictory_entry_roles(rustc, work, out):
+    for role, code, detail in (
+        ('Query { event: check }', 'E0559', 'no field named `event`'),
+        ('Room { state: check }', 'E0063', 'missing field `message`'),
+    ):
+        source = f'''use hirsel_client::{{bindings::EntryRole, codec::CodecError}};
+fn check(_: &[u8]) -> Result<(), CodecError> {{ Ok(()) }}
+pub fn role() -> EntryRole {{ EntryRole::{role} }}
+'''
+        result = subprocess.run(
+            [rustc, '--edition=2024', '--crate-type=lib', '--emit=metadata',
+             '--crate-name=invalid_entry_role', '--out-dir', work,
+             f'--extern=hirsel_client={out}/libhirsel_client.rlib', '-'],
+            input=source, capture_output=True, text=True, cwd=work)
+        if result.returncode != 1 or f'error[{code}]' not in result.stderr or detail not in result.stderr:
+            raise SystemExit(f'wrong compile result for EntryRole::{role}: {result.stderr}')
+    print('PASS contradictory Query and Room constructors refused by rustc', flush=True)
+
+
 def rust_check(root, compiler, runtime, rustc, corpus, frames=None, seconds=10):
     """Compiles what `hirsel sdk rust-remote` published with plain rustc and runs the corpus driver."""
     import client_erasure
@@ -260,6 +279,7 @@ def rust_check(root, compiler, runtime, rustc, corpus, frames=None, seconds=10):
         # products meet the same delivery assertions, and gives the erasure scan a real recorder to find.
         executable, schema, outputs = rust_clients(root, compiler, runtime, rustc, work,
                                                    (('plain', []), ('Tap', ['--cfg', 'hirsel_tap'])))
+        reject_contradictory_entry_roles(rustc, work, outputs['plain'])
         expected = contract_digest(root, schema, corpus.read_bytes())
         products = []
         for name, out in outputs.items():

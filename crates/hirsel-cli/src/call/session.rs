@@ -3,7 +3,7 @@
 //! entry, waits within the call timeout and words what the session reports.
 use super::catalog::Kind;
 use super::*;
-use hirsel_client::bindings::{EntryKind, EntryValidation, PlaceConfiguration, SlotValidation};
+use hirsel_client::bindings::{EntryRole, EntryValidation, PlaceConfiguration, SlotValidation};
 use hirsel_client::codec::CodecError;
 use hirsel_client::frame::{Dial, Driver};
 use hirsel_client::kernel::HandshakeRefusal;
@@ -112,14 +112,11 @@ impl<'a> EntryRequest<'a> {
                 arguments: accept,
                 result: accept,
                 slots: vec![slot; entry.slots.len()],
-                kind: match entry.kind {
-                    Kind::Granted => EntryKind::Granted,
-                    Kind::Query => EntryKind::Query,
-                    _ => EntryKind::Call,
+                role: match entry.kind {
+                    Kind::Granted => EntryRole::Granted,
+                    Kind::Query => EntryRole::Query,
+                    _ => EntryRole::Call,
                 },
-                event: None,
-                state: None,
-                message: None,
             }],
         };
         let outcome = self

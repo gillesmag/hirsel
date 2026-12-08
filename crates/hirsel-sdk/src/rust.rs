@@ -190,13 +190,12 @@ fn render_place(ir: &BindingIr<'_>) -> Result<String, Error> {
             )?;
         }
         let kind = text(&entry["kind"])?;
-        let (mut event, mut state, mut message) = (None, None, None);
         let query = format!(
             "hirsel_client::bindings::QueryBinding::new({i}, crate::{arguments}, crate::{result})"
         );
-        let (variant, binding, ty) = match kind {
+        let (role, binding, ty) = match kind {
             "query" => (
-                "Query",
+                "Query".to_owned(),
                 query,
                 format!(
                     "hirsel_client::bindings::QueryBinding<crate::{prefix}Args, crate::{prefix}Result>"
@@ -207,9 +206,8 @@ fn render_place(ir: &BindingIr<'_>) -> Result<String, Error> {
                 let binding = format!(
                     "hirsel_client::bindings::EventBinding::new({query}, crate::{payload})"
                 );
-                event = Some(payload);
                 (
-                    "Event",
+                    format!("Event(|bytes| {payload}.check(bytes))"),
                     binding,
                     format!(
                         "hirsel_client::bindings::EventBinding<crate::{prefix}Args, crate::{prefix}Result, crate::{prefix}Payload>"
@@ -222,10 +220,10 @@ fn render_place(ir: &BindingIr<'_>) -> Result<String, Error> {
                 let binding = format!(
                     "hirsel_client::bindings::RoomBinding::new({query}, crate::{room_state}, crate::{room_message})"
                 );
-                state = Some(room_state);
-                message = Some(room_message);
                 (
-                    "Room",
+                    format!(
+                        "Room {{ state: |bytes| {room_state}.check(bytes), message: |bytes| {room_message}.check(bytes) }}"
+                    ),
                     binding,
                     format!(
                         "hirsel_client::bindings::RoomBinding<crate::{prefix}Args, crate::{prefix}Result, crate::{prefix}State, crate::{prefix}Message>"
@@ -233,7 +231,7 @@ fn render_place(ir: &BindingIr<'_>) -> Result<String, Error> {
                 )
             }
             "granted" | "transact" | "compute" => (
-                if kind == "granted" { "Granted" } else { "Call" },
+                if kind == "granted" { "Granted" } else { "Call" }.to_owned(),
                 format!(
                     "hirsel_client::bindings::CallBinding::new({i}, crate::{arguments}, crate::{result})"
                 ),
@@ -251,21 +249,12 @@ fn render_place(ir: &BindingIr<'_>) -> Result<String, Error> {
             ),
             None => "None".into(),
         };
-        let optional = |codec: Option<String>| {
-            codec.map_or_else(
-                || "None".to_owned(),
-                |codec| format!("Some(|bytes| {codec}.check(bytes))"),
-            )
-        };
         writeln!(
             validations,
-            "            hirsel_client::bindings::EntryValidation {{\n                want: hirsel_client::protocol::Want {{ identity: vec!{:?}, args_fp: {}, result_fp: {}, recovery: {recovery} }},\n                arguments: |bytes| {arguments}.check(bytes),\n                result: |bytes| {result}.check(bytes),\n                slots: vec![{slots}],\n                kind: hirsel_client::bindings::EntryKind::{variant},\n                event: {},\n                state: {},\n                message: {},\n            }},",
+            "            hirsel_client::bindings::EntryValidation {{\n                want: hirsel_client::protocol::Want {{ identity: vec!{:?}, args_fp: {}, result_fp: {}, recovery: {recovery} }},\n                arguments: |bytes| {arguments}.check(bytes),\n                result: |bytes| {result}.check(bytes),\n                slots: vec![{slots}],\n                role: hirsel_client::bindings::EntryRole::{role},\n            }},",
             serde_json::from_value::<Vec<u8>>(entry["identity"].clone())?,
             text(&entry["args_fp"])?.parse::<u64>()?,
             text(&entry["result_fp"])?.parse::<u64>()?,
-            optional(event),
-            optional(state),
-            optional(message),
         )?;
         let mut module = &mut tree;
         for part in array(&entry["module"])? {

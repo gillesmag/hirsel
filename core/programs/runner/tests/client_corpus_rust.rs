@@ -2,7 +2,7 @@
 // the kernel and Place crates `hirsel sdk rust-remote` published, and runs the cases the
 // TypeScript and Swift clients run.
 use hirsel_client::bindings::{
-    CallBinding, EntryKind, EntryValidation, EventBinding, PlaceConfiguration, RoomBinding,
+    CallBinding, EntryRole, EntryValidation, EventBinding, PlaceConfiguration, RoomBinding,
     SlotValidation,
 };
 use hirsel_client::codec::{Codec, decode, encode};
@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 mod json;
 #[path = "client_corpus_rust_live.rs"]
 mod live;
+#[path = "client_corpus_rust_roles.rs"]
+mod roles;
 #[path = "client_corpus_rust_room.rs"]
 mod room;
 use json::*;
@@ -61,16 +63,13 @@ fn anything(_: &[u8]) -> Result<(), hirsel_client::codec::CodecError> {
     Ok(())
 }
 
-fn entry(want: Want, kind: EntryKind) -> EntryValidation {
+fn entry(want: Want, role: EntryRole) -> EntryValidation {
     EntryValidation {
         want,
         arguments: anything,
         result: anything,
         slots: Vec::new(),
-        kind,
-        event: None,
-        state: None,
-        message: None,
+        role,
     }
 }
 
@@ -87,12 +86,12 @@ fn memory_place() -> PlaceConfiguration {
     place_of(
         (0..12u8)
             .map(|index| {
-                let kind = if index == 6 || index == 11 { EntryKind::Query } else { EntryKind::Call };
+                let kind = if index == 6 || index == 11 { EntryRole::Query } else { EntryRole::Call };
                 let want = Want {
                     identity: vec![index],
                     args_fp: u64::from(index) * 2 + 1,
                     result_fp: u64::from(index) * 2 + 2,
-                    recovery: (kind == EntryKind::Call).then_some(Recovery::Recovered),
+                    recovery: matches!(kind, EntryRole::Call).then_some(Recovery::Recovered),
                 };
                 // The corpus records malformed arguments the Runner is expected to refuse.
                 let mut entry = entry(want, kind);
@@ -108,9 +107,7 @@ fn memory_place() -> PlaceConfiguration {
 
 fn room_place() -> (Want, PlaceConfiguration) {
     let want = Want { identity: vec![1], args_fp: 1, result_fp: 2, recovery: None };
-    let mut entry = entry(want.clone(), EntryKind::Room);
-    entry.state = Some(anything);
-    entry.message = Some(anything);
+    let entry = entry(want.clone(), EntryRole::Room { state: anything, message: anything });
     (want, place_of(vec![entry]))
 }
 
@@ -225,9 +222,9 @@ impl Peer {
             grant,
             262_144,
             0,
-            DIGEST.to_vec(),
-            "corpus".into(),
-            1_048_576,
+            self.place.digest.clone(),
+            self.place.target.clone(),
+            self.place.allowance,
             NOW,
             100_000, StoreId { hi: 0, lo: 0 }, 0,
         ))?;
@@ -578,7 +575,7 @@ fn call_routes(file: &Path) -> Law {
             };
             let want = Want { identity: vec![slot as u8], args_fp: 1, result_fp: 2, recovery };
             let granted = route.get("kind").text() == Some("granted");
-            entry(want, if granted { EntryKind::Granted } else { EntryKind::Call })
+            entry(want, if granted { EntryRole::Granted } else { EntryRole::Call })
         })
         .collect();
     let mut peer = Peer::new(place_of(entries.clone()));
@@ -825,6 +822,7 @@ fn run(args: &[String]) -> Law {
         replay(test).map_err(|error| format!("{name}: {error}"))?;
         println!("PASS {name}");
     }
+    roles::entry_validators_follow_the_entry_variant()?;
     let beside = |name: &str| corpus.with_file_name(name);
     close_loss(&beside("client-close-loss.json"))?;
     malformed_and_budget()?;

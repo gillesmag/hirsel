@@ -40,6 +40,10 @@ fn swift_events(
     Ok(Allow(table_answer("rows", h.rows, Included(1u64), Included(1u64))?))
 }
 
+fn corpus_query(_tx: store.Tx, h: SwiftTables, take _topic: u8) -> Result[Answer[()], Capacity] {
+    table_answer("rows", h.rows, Included(1u64), Included(1u64))
+}
+
 fn swift_feed() -> Feed[SwiftTables, u8, (), u8] {
     feed(code.describe(swift_events), std.codec.of_u8())
 }
@@ -79,6 +83,13 @@ fn swift_place(mut entries: Registry[(), SwiftTables]) -> Result[(), RegisterErr
     event(
         mut entries,
         swift_feed(),
+        table_slot("rows", code.describe(swift_rows))?,
+        131072u64,
+        DEFAULT_STEPS,
+    )?
+    query(
+        mut entries,
+        code.describe(corpus_query),
         table_slot("rows", code.describe(swift_rows))?,
         131072u64,
         DEFAULT_STEPS,

@@ -67,20 +67,7 @@ pub fn room_subscribe(peer: &mut Peer, want: &Want) -> Law<u32> {
 
 pub fn room_grant_transitions(file: &Path) -> Law {
     let (want, place) = room_place();
-    let cases = Json::read(file);
-    let quota = cases.get("quota");
-    let bytes = unhex(quota.get("ended").text().unwrap());
-    let expected = Frame::Ended(
-        quota.get("sub").u32().unwrap(),
-        Outcome::Refused(Refusal::RoomMembershipQuota(
-            quota.get("limit").u32().unwrap(),
-        )),
-    );
-    require(
-        codec(decode::<Frame>(&bytes))? == expected && codec(encode(&expected))? == bytes,
-        "membership quota frame",
-    )?;
-    for test in cases.get("waiting").list() {
+    for test in Json::read(file).list() {
         let (from, to) = (grant_bytes(test.get("from")), grant_bytes(test.get("to")));
         let name = format!("{:?} to {:?}", test.get("from").text(), test.get("to").text());
         let mut peer = Peer::new(place.clone());
@@ -174,7 +161,20 @@ pub fn room_send_credit() -> Law {
 
 pub fn room_full(file: &Path) -> Law {
     let (want, place) = room_place();
-    for test in Json::read(file).list() {
+    let cases = Json::read(file);
+    let quota = cases.get("quota");
+    let bytes = unhex(quota.get("ended").text().unwrap());
+    let expected = Frame::Ended(
+        quota.get("sub").u32().unwrap(),
+        Outcome::Refused(Refusal::RoomMembershipQuota(
+            quota.get("limit").u32().unwrap(),
+        )),
+    );
+    require(
+        codec(decode::<Frame>(&bytes))? == expected && codec(encode(&expected))? == bytes,
+        "membership quota frame",
+    )?;
+    for test in cases.get("waiting").list() {
         let reason = test.get("reason").text().unwrap_or("");
         let mut peer = Peer::new(place.clone());
         let wire = room_subscribe(&mut peer, &want)?;

@@ -2,7 +2,7 @@
 //! commands, received frames, losses and completions, answering with effects for a driver.
 //!
 //! This is the session-memory profile. Nothing here reads a clock, a socket or storage.
-use crate::bindings::{EntryKind, PlaceConfiguration};
+use crate::bindings::{EntryRole, PlaceConfiguration};
 use crate::codec::{CodecError, encode};
 use crate::lanes::Lane;
 use crate::playout::{RoomPlayback, RoomSample, Tick};
@@ -366,7 +366,7 @@ impl ClientState {
             .find(|sub| sub.handle == handle)
             .filter(|sub| {
                 let entry = &place.entries[sub.entry];
-                entry.want == *want && entry.kind == EntryKind::Room
+                entry.want == *want && matches!(entry.role, EntryRole::Room { .. })
             })
             .ok_or(CodecError::InvalidTag)?;
         sub.playback =
@@ -579,7 +579,7 @@ impl ClientState {
                         let deadline =
                             deadline.filter(|deadline| *deadline > 0 && queue.is_empty());
                         let entry = self.entry_index(&want).filter(|entry| {
-                            self.place.entries[*entry].kind.accepts_call()
+                            self.place.entries[*entry].role.accepts_call()
                                 && !self.intents.iter().any(|intent| intent.id == id)
                         });
                         let (Some(entry), Some(deadline)) = (entry, deadline) else {
@@ -608,7 +608,7 @@ impl ClientState {
                     }
                     HostCommand::Subscribe(handle, want, arguments) => {
                         let Some(entry) = self.entry_index(&want).filter(|entry| {
-                            !self.place.entries[*entry].kind.accepts_call()
+                            !self.place.entries[*entry].role.accepts_call()
                                 && !self.subscriptions.iter().any(|sub| sub.handle == handle)
                         }) else {
                             return refuse(EndReason::Malformed);
@@ -662,7 +662,12 @@ impl ClientState {
                         }
                     }
                     HostCommand::Set(handle, state) => {
-                        let Some((wire, validate)) = self.seated(handle, |entry| entry.state)
+                        let Some((
+                            wire,
+                            EntryRole::Room {
+                                state: validate, ..
+                            },
+                        )) = self.seated(handle)
                         else {
                             return refuse(EndReason::Malformed);
                         };
@@ -672,7 +677,12 @@ impl ClientState {
                         self.send(Frame::Set(wire, state), effects);
                     }
                     HostCommand::Send(handle, peer, message) => {
-                        let Some((wire, validate)) = self.seated(handle, |entry| entry.message)
+                        let Some((
+                            wire,
+                            EntryRole::Room {
+                                message: validate, ..
+                            },
+                        )) = self.seated(handle)
                         else {
                             return refuse(EndReason::Malformed);
                         };
@@ -708,15 +718,11 @@ impl ClientState {
             .position(|entry| entry.want == *want)
     }
 
-    /// A Room subscription's wire id and one of its checks, while this session holds a seat.
-    fn seated(
-        &self,
-        handle: u32,
-        check: fn(&crate::bindings::EntryValidation) -> Option<crate::bindings::Validation>,
-    ) -> Option<(u32, crate::bindings::Validation)> {
+    /// Looks up a subscription while this session holds a seat.
+    fn seated(&self, handle: u32) -> Option<(u32, EntryRole)> {
         let sub = self.subscriptions.iter().find(|sub| sub.handle == handle)?;
         sub.roster.as_ref()?.seat?;
-        Some((sub.wire?, check(&self.place.entries[sub.entry])?))
+        Some((sub.wire?, self.place.entries[sub.entry].role))
     }
 
     fn complete(&mut self, id: u64, completion: Completion, effects: &mut Vec<StepEffect>) -> Step {
@@ -768,7 +774,7 @@ impl ClientState {
                 continue;
             }
             if let Some(id) = marks.lane.filter(|_| non_replayable_only) {
-                if self.place.entries[intent.entry].kind != EntryKind::Granted {
+                if !matches!(self.place.entries[intent.entry].role, EntryRole::Granted) {
                     continue;
                 }
                 if let Some(lane) = self.lanes.iter_mut().find(|lane| lane.id == id) {

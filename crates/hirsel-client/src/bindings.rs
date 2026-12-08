@@ -11,16 +11,19 @@ pub struct SlotValidation {
     pub value: Validation,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EntryKind {
+#[derive(Clone, Copy)]
+pub enum EntryRole {
     Call,
     Granted,
     Query,
-    Event,
-    Room,
+    Event(Validation),
+    Room {
+        state: Validation,
+        message: Validation,
+    },
 }
 
-impl EntryKind {
+impl EntryRole {
     pub(crate) fn accepts_call(self) -> bool {
         matches!(self, Self::Call | Self::Granted)
     }
@@ -32,10 +35,7 @@ pub struct EntryValidation {
     pub arguments: Validation,
     pub result: Validation,
     pub slots: Vec<SlotValidation>,
-    pub kind: EntryKind,
-    pub event: Option<Validation>,
-    pub state: Option<Validation>,
-    pub message: Option<Validation>,
+    pub role: EntryRole,
 }
 
 impl EntryValidation {
