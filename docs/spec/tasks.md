@@ -112,6 +112,11 @@ channel's whole charge, including `cap` items, at creation; sending never alloca
 channel is closed for receiving after its queued items; when the receiver is cleaned, the
 channel is closed for sending and its queued items are dropped (CONC-9).
 
+`channel.depth[T: send](rx: Receiver[T]) -> u64 noalloc` borrows the live receiver and
+returns the number of buffered items at that instant. It excludes sends still waiting for
+room and items already taken. It neither waits nor consumes an item. Like the other
+channel operations, it is unavailable on freestanding Compute, including wasm32.
+
 ### CONC-5: send and receive
 
 `channel.send(tx, take x) -> Result[(), Closed[T]] waits` waits while the queue is full, then

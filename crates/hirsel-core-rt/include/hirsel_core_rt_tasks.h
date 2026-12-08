@@ -39,6 +39,7 @@ uint8_t hirsel_core_task_drop(HirselCoreContext *, HirselCoreTask *);
 bool hirsel_core_task_release(HirselCoreContext *, HirselCoreTask *, HirselCoreWorklist *, uint64_t point);
 typedef struct { HirselCoreChannel *sender, *receiver; uint64_t available; uint8_t status; } HirselCoreChannelNew;
 HirselCoreChannelNew hirsel_core_channel_new(HirselCoreContext *, uint64_t capacity, HirselCoreValueLayout, uint64_t site);
+uint64_t hirsel_core_channel_depth(const HirselCoreChannel *);
 HirselCoreChannel *hirsel_core_channel_sender(HirselCoreChannel *);
 typedef struct { bool transferred; uint8_t status; } HirselCoreTransfer;
 HirselCoreTransfer hirsel_core_send(HirselCoreContext *, HirselCoreChannel *, void *input, uint64_t site);

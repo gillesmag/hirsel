@@ -385,6 +385,10 @@ impl Machine<'_> {
                 let cur = cur.clone();
                 self.conn_receive(t, &cur, wait, a[0], a[1], until)?
             }
+            RtOp::ChannelDepth => {
+                let c = &self.host.chans[((a[0] - CHAN_BASE) / 2) as usize];
+                vec![c.queue.len() as u64]
+            }
             RtOp::ChannelSender => {
                 let c = &mut self.host.chans[((a[0] - CHAN_BASE) / 2) as usize];
                 c.senders += 1;

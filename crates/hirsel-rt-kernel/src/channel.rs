@@ -133,6 +133,17 @@ pub unsafe extern "C" fn hirsel_core_channel_sender(channel: *mut Channel) -> *m
         channel
     }
 }
+/// Number of published items not yet taken. Does not poll the scheduler.
+/// # Safety
+/// The executing task holds a live receiver borrow.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_channel_depth(channel: *const Channel) -> u64 {
+    // SAFETY: the borrow pins the queue and we hold the execution token.
+    unsafe {
+        tasks::before_commit();
+        (*channel).len as u64
+    }
+}
 /// Whether the channel's receiver can still be delivered to.
 /// # Safety
 /// A sender pins the channel.

@@ -1547,7 +1547,6 @@ impl BodyParser {
                 "try_join" => RtOp::TryJoin { r: tys(1)?[0] },
                 name if let Some(op) = runtime::task(name) => op,
                 "channel_new" => RtOp::ChannelNew { item: tys(1)?[0] },
-                "channel_sender" => RtOp::ChannelSender,
                 "send" => RtOp::Send { item: tys(1)?[0] },
                 "try_send" => RtOp::TrySend { item: tys(1)?[0] },
                 "receive" => RtOp::Receive { item: tys(1)?[0] },

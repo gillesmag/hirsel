@@ -108,6 +108,7 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::GiveBack
         | RtOp::CheckCancel
         | RtOp::ChannelNew { .. }
+        | RtOp::ChannelDepth
         | RtOp::ChannelSender
         | RtOp::Send { .. }
         | RtOp::TrySend { .. }

@@ -41,6 +41,7 @@ const BUILTIN_SEMANTICS: &[(&str, Definitions)] = &[
     (
         "channel",
         &[
+            ("depth", 1),
             ("new", 2),
             ("receive", 1),
             ("send", 1),

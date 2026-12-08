@@ -20,6 +20,7 @@ fn runtime_probes() -> Module {
         RtOp::GiveBack,
         RtOp::CheckCancel,
         RtOp::ChannelNew { item: ITEM },
+        RtOp::ChannelDepth,
         RtOp::ChannelSender,
         RtOp::Send { item: ITEM },
         RtOp::TrySend { item: ITEM },

@@ -39,6 +39,7 @@ core@1/cell/into_inner
 core@1/cell/new
 core@1/cell/replace
 core@1/cell/with
+core@1/channel/depth
 core@1/channel/new
 core@1/channel/receive
 core@1/channel/send

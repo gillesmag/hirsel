@@ -522,6 +522,7 @@ tags!(RtOp {
     143 => Widen,
     144 => GiveBack,
     145 => StepEnterClamped,
+    146 => ChannelDepth,
 });
 
 tags!(Wait {

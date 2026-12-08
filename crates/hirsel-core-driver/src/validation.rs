@@ -550,6 +550,7 @@ fn refused_operation(op: RtOp, allow_scopes: bool) -> Option<&'static str> {
         | RtOp::SecretShare => "a granted authority",
         RtOp::CheckCancel
         | RtOp::ChannelNew { .. }
+        | RtOp::ChannelDepth
         | RtOp::ChannelSender
         | RtOp::Send { .. }
         | RtOp::TrySend { .. }

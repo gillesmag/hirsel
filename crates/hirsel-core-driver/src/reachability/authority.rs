@@ -79,6 +79,7 @@ impl Node {
             RtOp::CheckCancel
             | RtOp::GiveBack
             | RtOp::ChannelNew { .. }
+            | RtOp::ChannelDepth
             | RtOp::ChannelSender
             | RtOp::Send { .. }
             | RtOp::TrySend { .. }

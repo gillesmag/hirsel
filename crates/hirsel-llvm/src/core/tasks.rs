@@ -712,6 +712,7 @@ impl FunctionEmitter<'_> {
                     ],
                 )
             }
+            RtOp::ChannelDepth => self.native_call(hirsel_core_channel_depth, &[U], &[p(&args[0])]),
             RtOp::ChannelSender => {
                 self.native_call(hirsel_core_channel_sender, &[P], &[p(&args[0])])
             }

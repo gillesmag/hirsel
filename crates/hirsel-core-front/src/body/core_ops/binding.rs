@@ -70,6 +70,7 @@ operations! {
     ("args", "get", Lane::Runtime(Kernel::ArgsGet), "B", "core-ops-914", false),
     ("box", "new", Lane::Runtime(Kernel::NewOwner(None)), "A", "core-ops-914", false),
     ("box", "unbox", Lane::Runtime(Kernel::Unbox), "A", "core-ops-914", false),
+    ("channel", "depth", Lane::Runtime(Kernel::ChannelDepth), "B", "channel-depth", false),
     ("channel", "new", Lane::Runtime(Kernel::ChannelNew), "B", "core-ops-914", false),
     ("channel", "sender", Lane::Runtime(Kernel::ChannelSender), "B", "core-ops-914", false),
     ("channel", "send", Lane::Runtime(Kernel::Send), "B", "core-ops-914", false),

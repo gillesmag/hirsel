@@ -30,6 +30,7 @@ pub enum RtOp {
         item: TypeId,
     },
     ChannelSender,
+    ChannelDepth,
     Send {
         item: TypeId,
     },
@@ -520,6 +521,7 @@ impl RtOp {
             RtOp::GiveBack => (vec![V(u64_)], vec![u64_, u64_]),
             RtOp::CheckCancel => (vec![], vec![]),
             RtOp::ChannelNew { .. } => (vec![V(u64_)], vec![p, p, u64_]),
+            RtOp::ChannelDepth => (vec![V(p)], vec![u64_]),
             RtOp::ChannelSender => (vec![V(p)], vec![p]),
             RtOp::Send { item } => (vec![V(p), take(item)], vec![bool_]),
             RtOp::TrySend { item } => (vec![V(p), take(item)], vec![u8_]),
@@ -876,6 +878,7 @@ impl RtOp {
             | RtOp::Widen
             | RtOp::GiveBack
             | RtOp::CheckCancel
+            | RtOp::ChannelDepth
             | RtOp::ChannelSender
             | RtOp::ConnClient
             | RtOp::LatestHandle

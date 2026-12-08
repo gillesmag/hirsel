@@ -143,6 +143,8 @@ pub(super) fn task(name: &str) -> Option<RtOp> {
         "cancel" => RtOp::Cancel,
         "widen" => RtOp::Widen,
         "give_back" => RtOp::GiveBack,
+        "channel_depth" => RtOp::ChannelDepth,
+        "channel_sender" => RtOp::ChannelSender,
         "check_cancel" => RtOp::CheckCancel,
         _ => return None,
     })
@@ -221,6 +223,7 @@ pub(super) fn rt(op: RtOp) -> String {
         RtOp::DropStaticStrings => "rt.drop_static_strings".into(),
         RtOp::ReleaseStaticBytes => "rt.release_static_bytes".into(),
         RtOp::ChannelNew { item } => format!("rt.channel_new[t{}]", item.0),
+        RtOp::ChannelDepth => "rt.channel_depth".into(),
         RtOp::ChannelSender => "rt.channel_sender".into(),
         RtOp::Send { item } => format!("rt.send[t{}]", item.0),
         RtOp::TrySend { item } => format!("rt.try_send[t{}]", item.0),

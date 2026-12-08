@@ -293,6 +293,10 @@ fn reach_try_send(tx: Option[Sender[u64]]) -> u64 {
     }
 }
 pub fn try_send_op() -> u64 { reach_try_send(None) }
+fn buffered(rx: Option[Receiver[u64]]) -> u64 {
+    match rx { Some(r) => channel.depth(r), None => 0 }
+}
+pub fn channel_depth_op() -> u64 { buffered(None) }
 pub fn carries_dir(d: Dir) -> u64 { 0 }
 pub fn carries_file(take f: HostFile) -> u64 { 0 }
 pub fn carries_secret(s: Secret) -> u64 { 0 }
@@ -538,6 +542,10 @@ fn only_selected_closed_compute_roots_are_admitted() {
             "unavailable runtime operation Host(ScheduleImportSframe)",
         ),
         ("try_send_op", "unavailable runtime operation TrySend"),
+        (
+            "channel_depth_op",
+            "unavailable runtime operation ChannelDepth",
+        ),
         ("carries_dir", "boundary carries a capability"),
         ("carries_file", "boundary carries a capability"),
         ("carries_secret", "boundary carries a capability"),

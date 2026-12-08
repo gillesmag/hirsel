@@ -36,6 +36,7 @@ macro_rules! native_imports {
             hirsel_core_cause_owner Pure,
             hirsel_core_cause_value Metered,
             hirsel_core_causes_drop Metered,
+            hirsel_core_channel_depth Task,
             hirsel_core_channel_new Task,
             hirsel_core_channel_sender Task,
             hirsel_core_check_cancel Task,

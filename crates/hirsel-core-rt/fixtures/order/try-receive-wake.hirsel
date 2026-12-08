@@ -1,6 +1,7 @@
 // CONC-5: try_receive delivers the front item as receive would, so the slot it frees
 // lets a sender parked on the full queue publish. Hand-derived: the child takes 7 with
 // try_receive, the root's parked send of 9 publishes, the child receives 9; stdout "7s9".
+// expect: returned stdout=7s9
 type Rx: send {
     rx: Receiver[u64],
     out: Stdout
@@ -8,6 +9,7 @@ type Rx: send {
 
 fn child(take x: Rx) -> u64 waits {
     let Rx(rx: rx, out: out) = take x
+    assert(channel.depth(rx) == 1u64)
     let a = match channel.try_receive(rx) {
         Ok(v) => v,
         _ => 0u64
@@ -17,12 +19,14 @@ fn child(take x: Rx) -> u64 waits {
         Ok(v) => v,
         _ => 0u64
     }
+    assert(channel.depth(rx) == 0u64)
     result.unwrap(stdout.write(out, "9"))
     a * 10u64 + b
 }
 
 pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
+    assert(channel.depth(rx) == 0u64)
     result.unwrap(channel.try_send(tx, 7u64))
     let h = task.spawn(tasks, bytes 4096, Rx(rx: take rx, out: out), child)
     result.unwrap(channel.send(tx, 9u64))

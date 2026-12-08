@@ -93,6 +93,7 @@ pub(crate) enum Kernel {
     SharedNew,
     SharedShare,
     ChannelSender,
+    ChannelDepth,
     Send,
     TrySend,
     Receive,
@@ -283,11 +284,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 types[0], types[1], vals[0]?, vals[1]?, vals[2], vals[3]?, result, n,
             ),
             Kernel::ConnNew => self.runtime_conn_new(types[0], vals[0]?, vals[1]?, result, n),
-            Kernel::ConnClient => {
-                let handle = self.runtime_handle(vals[0]?, n);
-                let [handle, ..] = self.runtime_row(RtOp::ConnClient, &[Arg::Value(handle)], n)?;
-                self.runtime_carrier(result, handle, n)
-            }
+            Kernel::ConnClient => self.clone_handle(RtOp::ConnClient, vals[0]?, result, n),
             Kernel::SecretShare => {
                 let key = self.runtime_key(vals[0]?, n);
                 let [key, ..] = self.runtime_row(RtOp::SecretShare, &[Arg::Value(key)], n)?;
@@ -319,26 +316,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Kernel::CheckCancel | Kernel::Cancel | Kernel::Widen | Kernel::GiveBack => {
                 self.runtime_task_control(kernel, vals, result, n)
             }
-            Kernel::ChannelSender => {
-                let handle = self.runtime_handle(vals[0]?, n);
-                let [handle, ..] =
-                    self.runtime_row(RtOp::ChannelSender, &[Arg::Value(handle)], n)?;
-                self.runtime_carrier(result, handle, n)
+            Kernel::ChannelDepth => {
+                let receiver = self.runtime_handle(vals[0]?, n);
+                self.runtime_row(RtOp::ChannelDepth, &[Arg::Value(receiver)], n)
+                    .map(|values| values[0])
             }
+            Kernel::ChannelSender => self.clone_handle(RtOp::ChannelSender, vals[0]?, result, n),
             Kernel::ChannelNew => self.runtime_channel(types[0], vals[0]?, result, n),
             Kernel::LatestNew => self.runtime_latest_new(types[0], vals[0], result, n),
             Kernel::SharedNew => self.runtime_shared_new(types[0], vals[0], result, n),
-            Kernel::SharedShare => {
-                let node = self.runtime_handle(vals[0]?, n);
-                let [node, ..] = self.runtime_row(RtOp::SharedShare, &[Arg::Value(node)], n)?;
-                self.runtime_carrier(result, node, n)
-            }
-            Kernel::LatestHandle => {
-                let handle = self.runtime_handle(vals[0]?, n);
-                let [handle, ..] =
-                    self.runtime_row(RtOp::LatestHandle, &[Arg::Value(handle)], n)?;
-                self.runtime_carrier(result, handle, n)
-            }
+            Kernel::SharedShare => self.clone_handle(RtOp::SharedShare, vals[0]?, result, n),
+            Kernel::LatestHandle => self.clone_handle(RtOp::LatestHandle, vals[0]?, result, n),
             Kernel::LatestPublish => {
                 let handle = self.runtime_handle(vals[0]?, n);
                 let node = self.runtime_handle(vals[1]?, n);
@@ -524,6 +512,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let value = self.pointer(to, n);
         self.temp(ty, Some(value));
         Some(value)
+    }
+
+    fn clone_handle(
+        &mut self,
+        op: RtOp,
+        value: ValueId,
+        result: TyId,
+        n: NodeId,
+    ) -> Option<ValueId> {
+        let handle = self.runtime_handle(value, n);
+        let [copy, ..] = self.runtime_row(op, &[Arg::Value(handle)], n)?;
+        self.runtime_carrier(result, copy, n)
     }
 
     pub(super) fn runtime_carrier(

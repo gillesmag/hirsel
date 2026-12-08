@@ -664,6 +664,10 @@ impl Function<'_, '_, '_> {
                 outputs[2] = values[2];
                 3
             }
+            RtOp::ChannelDepth => {
+                outputs[0] = self.c_call(hirsel_core_channel_depth, &[P], &[U], &[args[0]])?[0];
+                1
+            }
             RtOp::ChannelSender => {
                 outputs[0] = self.c_call(hirsel_core_channel_sender, &[P], &[P], &[args[0]])?[0];
                 1
