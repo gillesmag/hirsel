@@ -76,7 +76,12 @@ fn begin_catalog_fork(
                 let tag = bytebuf.view_inline(w.intent.attempt, 0, 16)
                 if let Some(artifact) = st(store.fetch(tx, t.directory_forks, tag))? {
                     if let Some(reason) = view artifact.refusal {
-                        return Ok(prepin_refusal(w, e.3, reason))
+                        return Ok(
+                            match view reason {
+                                BeforePin(raw) => fork_disposition(w, e.3, 130u8, raw),
+                                AfterPin(why) => fork_disposition(w, e.3, 132u8, plan_bytes(why)),
+                            },
+                        )
                     }
                     if let Some((receipt, _)) = view artifact.verified {
                         let Some(p) = view artifact.pinned else {
@@ -85,11 +90,7 @@ fn begin_catalog_fork(
                         if !approved_fork_point(line, job, p.point) {
                             return Error(Denied("fork approval changed"))
                         }
-                        let mut out: Bytes = b"\x83"
-                        list.append(mut out, digest_of(plan_bytes(w)))
-                        list.put_word_le(mut out, e.3)
-                        list.append(mut out, plan_bytes(receipt))
-                        return Ok(take out)
+                        return Ok(fork_disposition(w, e.3, 131u8, plan_bytes(receipt)))
                     }
                 }
                 return Ok(b"\x0a")
@@ -167,14 +168,14 @@ fn begin_catalog_fork(
         Error(Full(Groups(_, maximum))) => publish_full(1u8, maximum),
         _ => return place_unavailable(),
     }
-    prepin_refusal(work, serial, reason)
+    fork_disposition(work, serial, 130u8, reason)
 }
 
-fn prepin_refusal(w: runner.ForkHandoff, serial: u64, reason: Bytes) -> Bytes {
-    let mut reply: Bytes = b"\x82"
+fn fork_disposition(w: runner.ForkHandoff, serial: u64, tag: u8, payload: Bytes) -> Bytes {
+    let mut reply: Bytes = [tag]
     list.append(mut reply, digest_of(plan_bytes(w)))
     list.put_word_le(mut reply, serial)
-    list.append(mut reply, reason)
+    list.append(mut reply, payload)
     take reply
 }
 
@@ -277,6 +278,8 @@ fn check_fork_budget(fork: Option[operator.ForkBudget], used: Usage) -> Result[(
 
 // A Directory export belongs to this job from before the first holder command.
 // The record survives removal of the hidden birth and owns its physical charge.
+type DirectoryRefusal: codec + send = BeforePin(Bytes) | AfterPin(places.ForkRefused)
+
 type DirectoryFork: codec + send {
     tenant: String,
     class: ClassId,
@@ -287,7 +290,7 @@ type DirectoryFork: codec + send {
     reseal: u64,
     resident: u64,
     captured_head: Option[u64],
-    refusal: Option[Bytes],
+    refusal: Option[DirectoryRefusal],
     pinned: Option[store.ForkRestorePlan],
     verified: Option[(runner.ForkReceipt, RestoredLaunch)],
 }
@@ -449,7 +452,7 @@ fn directory_capture_refused(mut h: Host, holder: launcher.Child, tag: Bytes, re
                 return Ok(())
             }
             let mut work = take artifact
-            work.refusal = Some(clone(e.3))
+            work.refusal = Some(BeforePin(clone(e.3)))
             st(store.put(mut tx, t.directory_forks, e.2, take work))
         },
     )
@@ -655,10 +658,23 @@ fn directory_fork_ran(
                         FoundFork(clone(plan)),
                     )))
                 },
+                PinnedForkRefusal(plan, why) => {
+                    let Some(pinned) = view work.pinned else {
+                        return Ok(None)
+                    }
+                    if plan_bytes(plan) != plan_bytes(pinned)
+                        || !approved_fork_point(line, job, plan.point)
+                        || !runner.terminal_fork_refusal(why) {
+                        return Ok(None)
+                    }
+                    work.refusal = Some(AfterPin(clone(why)))
+                    st(store.put(mut tx, t.directory_forks, e.1, take work))?
+                    Ok(None)
+                },
                 ForkRefusal(why) => {
                     let reason = runner.fork_refused_reply(why)
                     if option.is_none(work.pinned) && runner.definitive_fork_refusal(reason) {
-                        work.refusal = Some(take reason)
+                        work.refusal = Some(BeforePin(take reason))
                         st(store.put(mut tx, t.directory_forks, e.1, take work))?
                     }
                     Ok(None)

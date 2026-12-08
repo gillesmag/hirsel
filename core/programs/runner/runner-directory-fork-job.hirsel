@@ -18,6 +18,7 @@ pub type DirectoryForkOutcome: codec + send =
     | ForkVerified(store.ForkRestorePlan, Bytes)
     | ForkNeedsCapture
     | ForkRefusal(places.ForkRefused)
+    | PinnedForkRefusal(store.ForkRestorePlan, places.ForkRefused)
 
 pub type DirectoryForkAnswer: codec + send {
     generation: u64,
@@ -111,7 +112,17 @@ fn directory_fork_step(
     ) {
         Ok(take saved) => take saved,
         Error(Store(NotFound)) if recover => return Ok(ForkNeedsCapture),
-        Error(take e) => return Error(directory_fork_refusal(take e)),
+        Error(take e) => {
+            let why = directory_fork_refusal(take e)
+            // The Store may repair an interrupted, fenced foundation with its
+            // original capture. Only that pinned retry can declare it damaged.
+            if let Damaged = why {
+                if recover {
+                    return Ok(ForkNeedsCapture)
+                }
+            }
+            return Error(take why)
+        },
     }
     let Some(
         take raw,
@@ -141,7 +152,13 @@ pub fn run_directory_fork(
 ) -> DirectoryForkAnswer waits {
     let outcome = match directory_fork_step(capture, target, c, r, tasks, job) {
         Ok(take found) => take found,
-        Error(why) => ForkRefusal(why),
+        Error(why) => match view job.step {
+            RecoverFork(plan)
+                | FoundFork(
+                    plan,
+                ) if terminal_fork_refusal(why) => PinnedForkRefusal(clone(plan), take why),
+            _ => ForkRefusal(take why),
+        },
     }
     DirectoryForkAnswer(generation: job.generation, outcome: take outcome)
 }

@@ -376,11 +376,13 @@ fn directory_fork_recovers_the_selected_release(
     job.step = RecoverFork(clone(plan))
     let occupied = fork_law_dir(d)
     result.unwrap(host.mkdir(occupied, "another-job"))
-    let ForkRefusal(
+    let PinnedForkRefusal(
+        refused_plan,
         Conflict,
     ) = runner.run_directory_fork(empty, occupied, clock, random, tasks, job).outcome else {
         fail("recovery asked for the parent to found an occupied destination")
     }
+    assert(refused_plan.child == plan.child && refused_plan.attempt == plan.attempt)
     let _ = result.unwrap(host.open_dir(occupied, "another-job"))
     let ForkNeedsCapture = runner.run_directory_fork(empty, child, clock, random, tasks, job)
         .outcome else {
@@ -406,12 +408,14 @@ fn directory_fork_recovers_the_selected_release(
     assert(restored.child == plan.child && restored.point.token == plan.point.token && again == raw)
     let mut wrong = plan
     wrong.child = store.fork_restore_identity(random, plan.child)?
-    job.step = RecoverFork(take wrong)
-    let ForkRefusal(
+    job.step = RecoverFork(clone(wrong))
+    let PinnedForkRefusal(
+        refused_plan,
         Denied,
     ) = runner.run_directory_fork(empty, child, clock, random, tasks, job).outcome else {
         fail("readback accepted another child StoreId")
     }
+    assert(refused_plan.child == wrong.child && refused_plan.child != plan.child)
     let mut actual = store.open(tasks, child, clock, random, opening)?
     let values = store.bind_declaration(mut actual, Open, fork_law_values)?
     assert(store.identity(actual) == plan.child && runner.current_description(actual)? == desc)

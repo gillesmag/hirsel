@@ -710,7 +710,13 @@ type CaptureCase: send =
     | HolderFull
     | LostHolderReply
     | PublishedWithoutDemand
+    | FailedAfterPin
     | RetiredAfterPin(bool)
+
+@test
+fn catalog_retires_only_the_failed_pinned_plan(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    exercise_directory_capture(c, rnd, FailedAfterPin)
+}
 
 @test
 fn retired_pinned_fork_drains_its_own_scratch(c: Clock, rnd: Random) -> Result[(), ()] waits {
@@ -1045,6 +1051,59 @@ fn exercise_directory_capture(
         }
     }
     let commands = apply(mut r, Got(ForkRan(attempt, gen, clone(selected))))
+    if let FailedAfterPin = scenario {
+        let why: places.ForkRefused = Damaged
+        let mut other = clone(plan)
+        other.child.lo += 1
+        let before = catalog_version(r)
+        // The helper first selected the plan; a delayed selector refusal is not its fate.
+        let late = plan_bytes(runner.DirectoryForkAnswer(
+            generation: gen,
+            outcome: ForkRefusal(Damaged),
+        ))
+        let _ = apply(mut r, Got(ForkRan(attempt, gen, take late)))
+        assert(catalog_version(r) == before)
+        for (candidate, valid) in [(other, false), (plan, true)] {
+            let mut raw: Bytes = b""
+            list.put_word_le(mut raw, gen)
+            list.put_word_le(mut raw, 4u32)
+            list.append(mut raw, plan_bytes(candidate))
+            list.append(mut raw, plan_bytes(why))
+            let _ = apply(mut r, Got(ForkRan(attempt, gen, take raw)))
+            if !valid {
+                assert(catalog_version(r) == before)
+            }
+        }
+        let mut expected = b"\x84"
+        list.append(mut expected, digest_of(plan_bytes(job)))
+        list.put_word_le(mut expected, approval.withdrawal)
+        list.append(mut expected, plan_bytes(why))
+        let mut again = restart(take r, 4)
+        let Serving(serving) = hub.role else {
+            fail("missing Hub holder")
+        }
+        idle_stop_child(mut again, "hub", serving)
+        op_wake(mut again, "hub")
+        answer_opened(mut again, "hub", 1)
+        let current = last(again, "hub")
+        for ask in [53u64, 54u64] {
+            let from = list.len(again.asked)
+            open_place_ask(mut again, current, ask, begin_fork_frame(job, approval.withdrawal))
+            expect(
+                open_place_answer(again, current, ask) == Some(clone(expected)),
+                "lost terminal founder refusal after Catalog reopen",
+            )
+            for i in from .. list.len(again.asked) {
+                if let RunFork(..) = again.asked[i] {
+                    fail("retried a failed pinned plan")
+                }
+            }
+        }
+        assert(!has_group(again, dest) && launches(again, dest) == 0)
+        result.unwrap(store.close(take db))
+        close_rig(take again)
+        return Ok(())
+    }
     if let RetiredAfterPin(discard) = scenario {
         let (
             retired,

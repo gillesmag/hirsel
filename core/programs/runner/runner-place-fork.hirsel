@@ -657,7 +657,9 @@ type ForkCompletion: send = Seated(ForkReceipt) | Unseated(places.ForkRefused)
 
 pub fn terminal_fork_refusal(why: places.ForkRefused) -> bool noalloc {
     match why {
-        Damaged
+        Denied
+            | Conflict
+            | Damaged
             | Unsupported
             | Unverified
             | NoHistory

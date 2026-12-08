@@ -258,11 +258,13 @@ fn check_applied_claim(
                 let owned = option.unwrap(recovered)
                 let origin = option.unwrap(owned.origin)
                 let recorded = option.unwrap(capture.head.origin)
+                let Continue(Some(older)) = store.history.history_origin_proof(recorded) else {
+                    fail("continued claim lost its older permit")
+                }
                 assert(
                     owned.pair.epoch == capture.head.pair.epoch
-                        && recorded.class == 1
-                        && recorded.epoch == origin.epoch
-                        && recorded.permit_epoch == actual.epoch,
+                        && store.history.history_origin_epoch(recorded) == origin.epoch
+                        && older.epoch == actual.epoch,
                 )
                 let continued = live
                     .head_auth(fleet_kernel.move_kernel.ClaimAuth(
@@ -271,12 +273,11 @@ fn check_applied_claim(
                     class: Continue,
                 ))
                 let permitted = live.head_auth(auth)
-                for i in 0 .. 16u64 {
-                    assert(
-                        recorded.attempt[i] == continued.attempt[i]
-                            && recorded.permit_attempt[i] == permitted.attempt[i],
-                    )
-                }
+                assert(
+                    bytebuf.view_inline(store.history.history_origin_attempt(recorded), 0, 16)
+                        == continued.attempt
+                        && bytebuf.view_inline(older.attempt, 0, 16) == permitted.attempt,
+                )
                 owned.pair.holder
             }
         }
@@ -296,18 +297,15 @@ fn check_applied_claim(
             if s3.strong_match(before.tag, string.as_bytes(expected)) {
                 assert(request == None && capture.head.pair.epoch == actual.epoch)
                 let applied = option.unwrap(capture.head.origin)
-                assert(
-                    applied.class == 0
-                        && applied.epoch == actual.epoch
-                        && applied.permit_epoch == actual.epoch,
-                )
                 let permit = live.head_auth(auth)
-                for i in 0 .. 16u64 {
-                    assert(
-                        applied.attempt[i] == permit.attempt[i]
-                            && applied.permit_attempt[i] == permit.attempt[i],
-                    )
+                let Permit = store.history.history_origin_proof(applied) else {
+                    fail("applied claim lost its permit")
                 }
+                assert(
+                    store.history.history_origin_epoch(applied) == actual.epoch
+                        && bytebuf.view_inline(store.history.history_origin_attempt(applied), 0, 16)
+                            == permit.attempt,
+                )
                 if lost {
                     assert(
                         write.data == after.bytes
