@@ -36,7 +36,7 @@ exactly when no read failed, including when the bound is zero.
 | `u64` | Unsigned 64-bit decimal integer | `0` |
 | `i64` | Signed 64-bit decimal integer, with an optional leading minus | `0` |
 | `bool` | Exactly `true` or `false` | `false` |
-| `port` | Decimal integer from 1 through 65535, returned as `u16` | `0` |
+| `port` | Decimal integer from 0 through 65535, returned as `u16` | `0` |
 | `duration_ms` | Unsigned 64-bit decimal millisecond count | `0` |
 
 Numeric input is parsed as written. Whitespace, a leading plus, prefixes,

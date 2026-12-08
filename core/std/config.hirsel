@@ -304,12 +304,10 @@ fn parse_bool(s: String) -> Result[bool, ConfigProblem] noalloc {
 }
 
 fn parse_port(s: String) -> Result[u16, ConfigProblem] noalloc {
-    if let Ok(n) = (int.parse(s) : Result[u16, ParseError]) {
-        if n != 0 {
-            return Ok(n)
-        }
+    match (int.parse(s) : Result[u16, ParseError]) {
+        Ok(n) => Ok(n),
+        Error(_) => Error(Invalid("expected a decimal port in 0..65535")),
     }
-    Error(Invalid("expected a decimal port in 1..65535"))
 }
 
 fn parse_duration_ms(s: String) -> Result[u64, ConfigProblem] noalloc {
@@ -359,7 +357,7 @@ pub fn bool_or(mut r: Reader, key: String, fallback: bool) -> bool {
     get(mut r, key, Some(fallback), false, true, parse_bool, push_bool)
 }
 
-/// Reads a decimal port in 1..65535, or returns zero on error.
+/// Reads a decimal port in 0..65535. A zero returned on error is reported by finish.
 pub fn port(mut r: Reader, key: String) -> u16 {
     get(mut r, key, None, 0, false, parse_port, push_port)
 }

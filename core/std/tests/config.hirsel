@@ -1,4 +1,4 @@
-// test-env-fixture: {"MISSING": null, "BOOL_MISSING": null, "RAW": [255], "BAD": "invalid", "EMPTY": "", "SINT": "-9223372036854775808", "UINT": "18446744073709551615", "TRUE": "true", "FALSE": "false", "PORT_LOW": "1", "PORT_HIGH": "65535", "PORT_ZERO": "0", "PORT_OVER": "65536", "MILLIS": "1250", "DURATION_SUFFIX": "1s", "APP_PORT": "8000", "TAG": "a,b", "X": "6", "LOG": "warn"}
+// test-env-fixture: {"MISSING": null, "BOOL_MISSING": null, "RAW": [255], "BAD": "invalid", "EMPTY": "", "SINT": "-9223372036854775808", "UINT": "18446744073709551615", "TRUE": "true", "FALSE": "false", "PORT_LOW": "1", "PORT_HIGH": "65535", "PORT_ZERO": "0", "PORT_NEGATIVE": "-1", "PORT_OVER": "65536", "PORT_BAD": "invalid", "MILLIS": "1250", "DURATION_SUFFIX": "1s", "APP_PORT": "8000", "TAG": "a,b", "X": "6", "LOG": "warn"}
 // The call order deliberately differs from key order.
 // expect: run read_errors(args, env) = true
 fn read_errors(a: Args, e: Env) -> bool {
@@ -61,16 +61,27 @@ fn defaults_and_success(a: Args, e: Env) -> bool {
         && dd == 13
 }
 
+// test-argv: ["--app-port=0"]
+// expect: run zero_ports(args, env) = true
+fn zero_ports(a: Args, e: Env) -> bool {
+    let mut r = config.new(Some(e), a, 3)
+    let from_env = config.port(mut r, "PORT_ZERO")
+    let from_flag = config.port(mut r, "APP_PORT")
+    let fallback = config.port_or(mut r, "MISSING", 0)
+    from_env == 0 && from_flag == 0 && fallback == 0 && passed(take r)
+}
+
 // expect: run invalid_values_and_ports(args, env) = true
 fn invalid_values_and_ports(a: Args, e: Env) -> bool {
-    let mut r = config.new(Some(e), a, 5)
+    let mut r = config.new(Some(e), a, 6)
     let bad_unsigned = config.u64_or(mut r, "BAD", 9)
     let bad_signed = config.i64_or(mut r, "UINT", -9)
     let bad_time = config.duration_ms_or(mut r, "DURATION_SUFFIX", 10)
     let low = config.port(mut r, "PORT_LOW")
     let high = config.port_or(mut r, "PORT_HIGH", 8080)
-    let zero = config.port(mut r, "PORT_ZERO")
+    let negative = config.port(mut r, "PORT_NEGATIVE")
     let over = config.port_or(mut r, "PORT_OVER", 8080)
+    let bad = config.port(mut r, "PORT_BAD")
     let Error(errors) = config.finish(take r) else {
         return false
     }
@@ -79,9 +90,10 @@ fn invalid_values_and_ports(a: Args, e: Env) -> bool {
         || bad_time != 0
         || low != 1
         || high != 65535
-        || zero != 0
+        || negative != 0
         || over != 0
-        || list.len(errors) != 5 {
+        || bad != 0
+        || list.len(errors) != 6 {
         return false
     }
     let KeyError(key, Invalid(reason)) = errors[0] else {
@@ -90,13 +102,13 @@ fn invalid_values_and_ports(a: Args, e: Env) -> bool {
     key == "BAD"
         && reason == "expected an unsigned 64-bit decimal integer"
         && error_text(errors)
-            == "BAD: expected an unsigned 64-bit decimal integer\nUINT: expected a signed 64-bit decimal integer\nDURATION_SUFFIX: expected a decimal millisecond count\nPORT_ZERO: expected a decimal port in 1..65535\nPORT_OVER: expected a decimal port in 1..65535"
+            == "BAD: expected an unsigned 64-bit decimal integer\nUINT: expected a signed 64-bit decimal integer\nDURATION_SUFFIX: expected a decimal millisecond count\nPORT_NEGATIVE: expected a decimal port in 0..65535\nPORT_OVER: expected a decimal port in 0..65535\nPORT_BAD: expected a decimal port in 0..65535"
 }
 
 // expect: run bounded_errors(args, env) = true
 fn bounded_errors(a: Args, e: Env) -> bool {
     let mut r = config.new(Some(e), a, 1)
-    let _ = config.port(mut r, "PORT_ZERO")
+    let _ = config.port(mut r, "PORT_OVER")
     let bad = config.bool_or(mut r, "BAD", true)
     let _ = config.string(mut r, "MISSING")
     let after = config.port(mut r, "PORT_HIGH")
@@ -117,7 +129,7 @@ fn bounded_errors(a: Args, e: Env) -> bool {
     let More(1) = omitted[0] else {
         return false
     }
-    error_text(errors) == "PORT_ZERO: expected a decimal port in 1..65535\nand 2 more"
+    error_text(errors) == "PORT_OVER: expected a decimal port in 0..65535\nand 2 more"
         && error_text(omitted) == "and 1 more"
 }
 
@@ -282,7 +294,7 @@ fn flag_case(a: Args, e: Env, row: u64) -> bool {
                 && x == 6
                 && errors_are(
                     take env,
-                    "APP_PORT: expected a decimal port in 1..65535\nRAW: no value\nDENIED: expected true or false",
+                    "APP_PORT: expected a decimal port in 0..65535\nRAW: no value\nDENIED: expected true or false",
                 )
         },
         12 => {
