@@ -48,6 +48,7 @@ pub type HeadInput: send =
     | DeskTimelineStats(Sender[(u64, u64, u64)])
     | LiveWriterCommand(Box[LiveWriterOp])
     | PlaceRegistryCommand(Box[PlaceRegistryOp])
+    | HubRegistryCommand(Box[HubRegistryWork])
 
 type HeadLoop {
     class_decisions: Map[u32, Bytes],
@@ -571,6 +572,16 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     box.unbox(take op),
                     state.closed || option.is_some(state.pause),
                 )?
+                continue
+            },
+            Some(HubRegistryCommand(take op)) => {
+                answer_hub_registry(
+                    mut head.db,
+                    drain,
+                    state.closed || option.is_some(state.pause) || option.is_some(state.hold),
+                    state.class_decisions,
+                    box.unbox(take op),
+                )
                 continue
             },
             Some(PlaceRegistryCommand(take op)) => {

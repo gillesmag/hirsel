@@ -484,6 +484,7 @@ pub type RegistryEnsure: send =
     RegistryCreated(String)
     | RegistryExists(String)
     | RegistryInDoubt
+    | RegistryGone
     | RegistryConflict
     | RegistryFull(u32)
     | RegistryDenied
@@ -509,6 +510,19 @@ pub fn place_registry_ensure(
     key_max: u64,
     seed_max: u64,
 ) -> Result[RegistryEnsure, store.Error] waits {
+    place_registry_ensure_for(mut db, class, key, seed, template, key_max, seed_max, None)
+}
+
+fn place_registry_ensure_for(
+    mut db: store.Db,
+    class: PlaceClassBound,
+    key: Bytes,
+    seed: Bytes,
+    template: Option[Bytes],
+    key_max: u64,
+    seed_max: u64,
+    caller: Option[HubCaller],
+) -> Result[RegistryEnsure, store.Error] waits {
     if list.len(key) > key_max {
         return Ok(RegistryKeyTooLong(int.narrow(key_max)))
     }
@@ -518,6 +532,7 @@ pub fn place_registry_ensure(
     let (class_table, child_table) = place_registry(db)?
     let names = store.place_names(db)?
     let digest = sha256_bytes(seed)
+    let destination = store.identity(db)
     let outcome = store.run(
         mut db,
         None,
@@ -532,10 +547,25 @@ pub fn place_registry_ensure(
             take digest,
             store.copy_env(template),
             store.copy_env(names),
+            store.copy_env(caller),
+            store.copy_env(class.fence),
+            destination,
         ),
         fn(mut tx, env) -> Result[String, EnsureAbort] {
             let Some(found) = store.fetch(tx, env.0, env.2) ?=> EnsureStore else {
                 return Error(EnsureDone(RegistryDenied))
+            }
+            if let Some(source) = view env.10 {
+                if found.store != env.12 || source.store_id != env.12 || found.fence != env.11 {
+                    return Error(EnsureDone(RegistryGone))
+                }
+                let actual_class = store.fetch(tx, env.0, source.source_number) ?=> EnsureStore
+                let child = store.fetch(tx, env.1, source.place) ?=> EnsureStore
+                match hub_caller_row(source, actual_class, child) {
+                    Error(Gone) => return Error(EnsureDone(RegistryGone)),
+                    Error(_) => return Error(EnsureDone(RegistryDenied)),
+                    Ok(()) => (),
+                }
             }
             let mut rec = found
             let name = (env.2, clone(env.5))
@@ -1519,6 +1549,7 @@ fn hub_handle_frame(
                 hub_put_reach(mut body, place, bound.front_origin)
                 take body
             },
+            Some(Ok(RegistryGone)) => hub_place_tag_reply(3u8),
             Some(Ok(RegistryInDoubt)) => hub_place_tag_reply(24u8),
             Some(Ok(RegistryConflict)) => hub_place_tag_reply(PLACE_REPLY_CONFLICT),
             Some(Ok(RegistryFull(n))) => hub_place_full(0u8, int.widen(n)),

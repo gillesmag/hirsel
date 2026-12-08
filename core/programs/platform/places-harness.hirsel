@@ -318,6 +318,7 @@ fn answer(
                 put_reach(mut out, place)
                 take out
             },
+            Ok(RegistryGone) => tag_reply(3u8),
             Ok(RegistryInDoubt) => tag_reply(24u8),
             Ok(RegistryConflict) => tag_reply(2u8),
             Ok(RegistryFull(n)) => full_reply(0u8, int.widen(n)),

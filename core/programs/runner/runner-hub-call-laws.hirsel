@@ -1,0 +1,321 @@
+@test
+fn delegated_ensure_checks_the_handed_birth_at_commit(
+    c: Clock,
+    r: Random,
+) -> Result[(), store.Error] waits {
+    let options = store.writer_opening(Memory, 268435456u64, store.default_settings())
+    let mut db = store.memory(c, r, options)?
+    let declared = store.declare(db, Migrate)?
+    let mut stage = store.finish_migration(db, take declared)?
+    stage_place_registry(mut stage)?
+    store.stage_activation(
+        mut stage,
+        3u64,
+        None,
+        b"release",
+        (std.codec.of() : std.codec.Codec[ReleaseRecord]),
+        ReleaseRecord(
+            release: b"release",
+            digest: b"",
+            binding: b"",
+            n_place: 65536u64,
+            prepared: b"",
+        ),
+    )?
+    store.install_activation(mut db, take stage)?
+    let mut classes: List[PlaceClassBound] = list.new()
+    for name in ["tenants", "sessions"] {
+        let position: u32 = int.narrow(list.len(classes))
+        list.push(mut classes, place_class(position, place_class_tag("hub", name), 2u32))
+    }
+    reconcile_place_registry(mut db, r, classes)?
+    let RegistryCreated(
+        birth,
+    ) = place_registry_ensure(mut db, classes[0], b"tenant", b"seed", None, 128u64, 128u64)? else {
+        fail("source birth")
+    }
+    let mut table = HubBindings(
+        hub: "hub",
+        activation: 3u64,
+        catalog_instance: [7u8; 16],
+        rows: list.new(),
+    )
+    list.push(
+        mut table.rows,
+        HubBinding(
+            source: scope_for_binding("hub", "tenants", b""),
+            source_template: None,
+            parameter: "sessions",
+            position: 0u64,
+            endpoint: DelegatedPlaces(scope_for_binding("hub", "sessions", b"")),
+        ),
+    )
+    let mut invocation = HubCallSource(
+        caller: string.from(birth),
+        class_name: "tenants",
+        fence: b"",
+        store_id: store.identity(db),
+        activation: 3u64,
+        binding: 0u32,
+    )
+    let mut partition = b"\x29"
+    list.append(mut partition, string.as_bytes(birth))
+    let mut key = clone(partition)
+    list.append(mut key, b"\x02s1")
+    let mut request = places.DelegateReq(prefix: b"", template: None, op: Ensure(clone(key), b"x"))
+    let mut fences: Map[u32, Bytes] = map.new()
+    let version = store.version(store.snapshot(db))
+    let RegistryDenied = registry_delegated_ensure(
+        mut db,
+        table,
+        classes,
+        3u64,
+        invocation,
+        request,
+        fences,
+    )? else {
+        fail("check itself handed the child")
+    }
+    assert(store.version(store.snapshot(db)) == version)
+    let ChildLive(
+        fill,
+    ) = place_registry_host_child(mut db, birth, registry_bytes(16u64, 7u8))? else {
+        fail("source handoff")
+    }
+    let First = fill.handed else {
+        fail("authority probe changed the handoff")
+    }
+    let handed = store.version(store.snapshot(db))
+    table.catalog_instance = [6u8; 16]
+    let RegistryDenied = registry_delegated_ensure(
+        mut db,
+        table,
+        classes,
+        3u64,
+        invocation,
+        request,
+        fences,
+    )? else {
+        fail("wrong Catalog")
+    }
+    table.catalog_instance = [7u8; 16]
+    invocation.class_name = "sessions"
+    let RegistryDenied = registry_delegated_ensure(
+        mut db,
+        table,
+        classes,
+        3u64,
+        invocation,
+        request,
+        fences,
+    )? else {
+        fail("source class substituted")
+    }
+    invocation.class_name = "tenants"
+    request.prefix = b"other"
+    let RegistryDenied = registry_delegated_ensure(
+        mut db,
+        table,
+        classes,
+        3u64,
+        invocation,
+        request,
+        fences,
+    )? else {
+        fail("lost narrowing")
+    }
+    request.prefix = clone(partition)
+    for tail in [b"", b"\x02s", b"\x81\x00s"] {
+        let mut malformed = clone(partition)
+        list.append(mut malformed, tail)
+        request.op = Ensure(take malformed, b"x")
+        let RegistryDenied = registry_delegated_ensure(
+            mut db,
+            table,
+            classes,
+            3u64,
+            invocation,
+            request,
+            fences,
+        )? else {
+            fail("invalid partition key")
+        }
+    }
+    assert(store.version(store.snapshot(db)) == handed)
+    request.op = Ensure(clone(key), b"x")
+    for class in classes {
+        let n = place_class_number(class.tag)
+        map.insert(mut fences, n, b"drop")
+        let RegistryDenied = registry_delegated_ensure(
+            mut db,
+            table,
+            classes,
+            3u64,
+            invocation,
+            request,
+            fences,
+        )? else {
+            fail("retirement decision admitted a write")
+        }
+        let _ = map.remove(mut fences, n)
+    }
+    let mut fields = registry_open_fields(true, clone(classes))
+    fields.hub_bindings = Some(clone(table))
+    let Ok(
+        EnsuredResult(Ok(Created(reach))),
+    ) = hub_registry_turn(mut db, fields, invocation, request, fences, 10u64, 65536u64) else {
+        fail("allowed session")
+    }
+    let session = string.from(places.key_text(reach.place))
+    let RegistryExists(
+        same,
+    ) = place_registry_ensure(mut db, classes[1], key, b"x", None, 128u64, 128u64)? else {
+        fail("manager did not see session")
+    }
+    assert(same == session)
+    let mut list_request = places.DelegateReq(
+        prefix: clone(partition),
+        template: None,
+        op: List(None, 10u32),
+    )
+    let Ok(
+        ListedResult(Ok(listed)),
+    ) = delegate_list(
+        db,
+        table,
+        classes,
+        3u64,
+        invocation,
+        list_request,
+        fences,
+        10u64,
+        65536u64,
+    ) else {
+        fail("list refused")
+    }
+    assert(
+        list.len(listed) == 1u64
+            && listed[0u64].key == key
+            && places.key_text(listed[0u64].reach.place) == session,
+    )
+    let RegistryCreated(
+        _,
+    ) = place_registry_ensure(mut db, classes[1], b"sibling", b"x", None, 128u64, 128u64)? else {
+        fail("manager sibling")
+    }
+    list_request.op = List(Some(clone(listed[0u64].reach.place)), 100u32)
+    let Ok(
+        ListedResult(Ok(paged)),
+    ) = delegate_list(
+        db,
+        table,
+        classes,
+        3u64,
+        invocation,
+        list_request,
+        fences,
+        10u64,
+        65536u64,
+    ) else {
+        fail("cursor refused")
+    }
+    assert(list.len(paged) == 0u64)
+    list_request.op = List(None, 100u32)
+    let Error(
+        Busy,
+    ) = delegate_list(
+        db,
+        table,
+        classes,
+        3u64,
+        invocation,
+        list_request,
+        fences,
+        1u64,
+        65536u64,
+    ) else {
+        fail("scan budget hid remaining rows")
+    }
+    let Error(
+        TooLarge,
+    ) = delegate_list(
+        db,
+        table,
+        classes,
+        3u64,
+        invocation,
+        list_request,
+        fences,
+        10u64,
+        12u64,
+    ) else {
+        fail("oversized first result")
+    }
+    list_request.template = Some(registry_bytes(32u64, 9u8))
+    let Ok(
+        ListedResult(Ok(filtered)),
+    ) = delegate_list(
+        db,
+        table,
+        classes,
+        3u64,
+        invocation,
+        list_request,
+        fences,
+        10u64,
+        65536u64,
+    ) else {
+        fail("template filter")
+    }
+    assert(list.len(filtered) == 0u64)
+    list_request.prefix = b"other"
+    let Error(
+        Denied,
+    ) = delegate_list(
+        db,
+        table,
+        classes,
+        3u64,
+        invocation,
+        list_request,
+        fences,
+        10u64,
+        65536u64,
+    ) else {
+        fail("incompatible list narrowing")
+    }
+    let _ = place_registry_remove(mut db, classes[0], b"tenant", birth)?
+    let RegistryCreated(
+        reborn,
+    ) = place_registry_ensure(mut db, classes[0], b"tenant", b"seed", None, 128u64, 128u64)? else {
+        fail("replacement birth")
+    }
+    assert(reborn != birth)
+    let _ = place_registry_host_child(mut db, reborn, registry_bytes(16u64, 7u8))?
+    let replaced = store.version(store.snapshot(db))
+    let RegistryGone = registry_delegated_ensure(
+        mut db,
+        table,
+        classes,
+        3u64,
+        invocation,
+        request,
+        fences,
+    )? else {
+        fail("removed birth retained authority")
+    }
+    invocation.caller = string.from(reborn)
+    let RegistryDenied = registry_delegated_ensure(
+        mut db,
+        table,
+        classes,
+        3u64,
+        invocation,
+        request,
+        fences,
+    )? else {
+        fail("replacement inherited partition")
+    }
+    assert(store.version(store.snapshot(db)) == replaced)
+    store.close(take db)
+}

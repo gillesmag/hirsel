@@ -25,6 +25,11 @@ pub opaque type PlaceKey: codec + key + send {
     text: String
 }
 
+// The birth name in a Reach, stamped caller or list cursor.
+pub fn key_text(k: PlaceKey) -> View[String] in k noalloc {
+    view k.text
+}
+
 pub type Reach: codec + send {
     place: PlaceKey,
     base: String

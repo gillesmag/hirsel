@@ -1,0 +1,466 @@
+// The immutable row selected by Catalog, bound to this Hub Store and serving
+// activation. The lifecycle envelope supplies the caller; application data never does.
+type HubCaller: shareable + send {
+    place: String,
+    store_id: store.StoreId,
+    source_number: u32,
+    source_fence: Bytes,
+    source_template: Option[Bytes],
+    catalog: Bytes,
+}
+
+fn hub_caller(
+    table: HubBindings,
+    binding_index: u32,
+    caller: String,
+    source: String,
+    fence: Bytes,
+    destination: store.StoreId,
+    active: u64,
+    asked_activation: u64,
+) -> Result[HubCaller, places.HubError] {
+    if asked_activation != active || table.activation != active {
+        return Error(Gone)
+    }
+    let at: u64 = int.widen(binding_index)
+    if at >= list.len(table.rows) {
+        return Error(Denied)
+    }
+    let row = view table.rows[at]
+    let Some(tag) = place_key_tag(caller) else {
+        return Error(Denied)
+    }
+    if source != row.source.class_name || fence != row.source.fence {
+        return Error(Denied)
+    }
+    for i in 0u64 .. 5u64 {
+        if row.source.tag[i] != tag[i] {
+            return Error(Denied)
+        }
+    }
+    let mut catalog: Bytes = list.with_capacity(16u64)
+    for byte in table.catalog_instance {
+        list.push(mut catalog, byte)
+    }
+    let selected: Option[Bytes] = match row.source_template {
+        None => None,
+        Some(hash) => {
+            let mut raw: Bytes = list.with_capacity(32u64)
+            for byte in hash {
+                list.push(mut raw, byte)
+            }
+            Some(take raw)
+        },
+    }
+    Ok(HubCaller(
+        place: string.from(caller),
+        store_id: destination,
+        source_number: place_class_number(tag),
+        source_fence: clone(fence),
+        source_template: take selected,
+        catalog: take catalog,
+    ))
+}
+
+fn hub_caller_row(
+    caller: HubCaller,
+    class: Option[ClassRecord],
+    child: Option[ChildRecord],
+) -> Result[(), places.HubError] {
+    let Some(source) = view class else {
+        return Error(Gone)
+    }
+    if source.store != caller.store_id || source.fence != caller.source_fence {
+        return Error(Gone)
+    }
+    let Some(live) = view child else {
+        return Error(Gone)
+    }
+    let Live(_) = view live.fate else {
+        return Error(Gone)
+    }
+    if live.class != caller.source_number || live.template != caller.source_template {
+        return Error(Denied)
+    }
+    let Some(handed) = view live.handed else {
+        return Error(Denied)
+    }
+    if handed != caller.catalog {
+        return Error(Denied)
+    }
+    Ok(())
+}
+
+// The first component of a delegated key is the 41-byte stamped birth.
+// Every subsequent component has a complete, shortest unsigned LEB128 length.
+fn delegate_key_allowed(caller: String, prefix: Bytes, key: Bytes) -> bool noalloc {
+    let name = string.as_bytes(caller)
+    let end = list.len(key)
+    if list.len(name) != 41u64
+        || end <= 42u64
+        || key[0u64] != 41u8
+        || !std.list.starts_with_at(key, 1u64, name)
+        || !std.list.starts_with(key, prefix) {
+        return false
+    }
+    let mut at = 42u64
+    while at < end {
+        let mut length = 0u64
+        let mut shift = 0u64
+        loop {
+            if at == end || shift > 56u64 {
+                return false
+            }
+            let byte = key[at]
+            at += 1u64
+            let low: u64 = int.widen(byte & 127u8)
+            length = length | (low << shift)
+            if byte < 128u8 {
+                if shift != 0u64 && low == 0u64 {
+                    return false
+                }
+                break
+            }
+            shift += 7u64
+        }
+        if length > end - at {
+            return false
+        }
+        at += length
+    }
+    true
+}
+
+type HubCallSource: shareable + send {
+    caller: String,
+    class_name: String,
+    fence: Bytes,
+    store_id: store.StoreId,
+    activation: u64,
+    binding: u32,
+}
+
+fn delegate_target(
+    table: HubBindings,
+    invocation: HubCallSource,
+    classes: List[PlaceClassBound],
+) -> Option[View[PlaceClassBound]] in classes {
+    let at: u64 = int.widen(invocation.binding)
+    if at >= list.len(table.rows) {
+        return None
+    }
+    let DelegatedPlaces(target) = view table.rows[at].endpoint else {
+        return None
+    }
+    for class in classes {
+        if list.len(class.tag) == 5u64 && class.fence == target.fence {
+            let mut matches_tag = true
+            for i in 0u64 .. 5u64 {
+                if class.tag[i] != target.tag[i] {
+                    matches_tag = false
+                }
+            }
+            if matches_tag {
+                return Some(view class)
+            }
+        }
+    }
+    None
+}
+
+fn delegate_context(
+    table: HubBindings,
+    classes: List[PlaceClassBound],
+    activation: u64,
+    invocation: HubCallSource,
+    fences: Map[u32, Bytes],
+) -> Result[(HubCaller, View[PlaceClassBound]), places.HubError] in classes {
+    let source = hub_caller(
+        table,
+        invocation.binding,
+        invocation.caller,
+        invocation.class_name,
+        invocation.fence,
+        invocation.store_id,
+        activation,
+        invocation.activation,
+    )?
+    let Some(target) = delegate_target(table, invocation, classes) else {
+        return Error(Denied)
+    }
+    if map.contains(fences, source.source_number)
+        || map.contains(fences, place_class_number(target.tag)) {
+        return Error(Denied)
+    }
+    Ok((take source, view target))
+}
+
+// Catalog admits the destination template before this Head turn. The source
+// birth and both class fences are rechecked with the destination write.
+fn registry_delegated_ensure(
+    mut db: store.Db,
+    table: HubBindings,
+    classes: List[PlaceClassBound],
+    activation: u64,
+    invocation: HubCallSource,
+    request: places.DelegateReq,
+    fences: Map[u32, Bytes],
+) -> Result[RegistryEnsure, store.Error] waits {
+    let (
+        take caller,
+        target,
+    ) = match delegate_context(table, classes, activation, invocation, fences) {
+        Ok(take checked) => take checked,
+        Error(Gone) => return Ok(RegistryGone),
+        Error(_) => return Ok(RegistryDenied),
+    }
+    let Ensure(key, seed) = view request.op else {
+        return Ok(RegistryDenied)
+    }
+    if !delegate_key_allowed(caller.place, request.prefix, key) {
+        return Ok(RegistryDenied)
+    }
+    if let Some(hash) = view request.template {
+        if list.len(hash) != 32u64 {
+            return Ok(RegistryDenied)
+        }
+    }
+    place_registry_ensure_for(
+        mut db,
+        target,
+        key,
+        seed,
+        request.template,
+        target.key_bytes,
+        target.seed_bytes,
+        Some(take caller),
+    )
+}
+
+// A PlaceKey is a codec value. Runner constructs it only from the live birth
+// read under its class fence. This does not give the child a handle or a grant.
+fn stamped_place_key(place: String) -> Result[places.PlaceKey, places.HubError] {
+    let mut raw: Bytes = list.with_capacity(4u64 + string.byte_len(place))
+    std.codec.put_string(mut raw, place) ?=> |_| Failed
+    Ok(std.codec.decode((std.codec.of() : std.codec.Codec[places.PlaceKey]), raw) ?=> |_| Failed)
+}
+
+fn delegate_list(
+    db: store.Db,
+    table: HubBindings,
+    classes: List[PlaceClassBound],
+    activation: u64,
+    invocation: HubCallSource,
+    request: places.DelegateReq,
+    fences: Map[u32, Bytes],
+    max_examined: u64,
+    reply_bytes: u64,
+) -> Result[places.DelegateReply, places.HubError] waits {
+    let (take caller, target) = delegate_context(table, classes, activation, invocation, fences)?
+    let List(after, limit) = view request.op else {
+        return Error(Denied)
+    }
+    if let Some(hash) = view request.template {
+        if list.len(hash) != 32u64 {
+            return Error(Denied)
+        }
+    }
+    let mut partition: Bytes = b"\x29"
+    list.append(mut partition, string.as_bytes(caller.place))
+    if !std.list.starts_with(partition, request.prefix)
+        && !std.list.starts_with(request.prefix, partition) {
+        return Error(Denied)
+    }
+    let reader = store.reader(db) ?=> |_| Unavailable
+    let snap = store.snapshot(db)
+    if store.snapshot_identity(snap) != caller.store_id {
+        return Error(Gone)
+    }
+    let (scopes, children) = place_registry(db) ?=> |_| Unavailable
+    let source = store.get(reader, snap, scopes, caller.source_number) ?=> |_| Unavailable
+    let live = store.get(reader, snap, children, caller.place) ?=> |_| Unavailable
+    hub_caller_row(caller, source, live)?
+    let n = place_class_number(target.tag)
+    let Some(destination) = store.get(reader, snap, scopes, n) ?=> |_| Unavailable else {
+        return Error(Gone)
+    }
+    if destination.store != caller.store_id || destination.fence != target.fence {
+        return Error(Gone)
+    }
+    let from: store.Bound[String] = match view after {
+        Some(cursor) => Excluded(string.from(places.key_text(cursor))),
+        None => Unbounded,
+    }
+    let mut rows = store.scan(reader, snap, children, take from, Unbounded) ?=> |_| Unavailable
+    let mut found: List[places.Child] = list.new()
+    // DelegateReply.ListedResult, Result.Ok and the list count.
+    let mut size = 12u64
+    if reply_bytes < size {
+        return Error(TooLarge)
+    }
+    let mut examined = 0u64
+    while list.len(found) < int.widen(limit) {
+        if examined == max_examined {
+            return Error(Busy)
+        }
+        let Some((birth, row)) = store.next(reader, mut rows) ?=> |_| Unavailable else {
+            break
+        }
+        examined += 1u64
+        if row.class != n || !delegate_key_allowed(caller.place, request.prefix, row.key) {
+            continue
+        }
+        let Live(_) = view row.fate else {
+            continue
+        }
+        if option.is_some(request.template) && row.template != request.template {
+            continue
+        }
+        if place_key_tag(birth) != Some(clone(target.tag)) {
+            continue
+        }
+        let base = "\(target.front_origin)/place/\(birth)/hirsel"
+        let reach = places.Reach(place: stamped_place_key(birth)?, base: take base)
+        let ChildRecord(key: take key, ..) = take row
+        let item = places.Child(key: take key, reach: take reach)
+        let length = std.codec.encoded_len((std.codec.of() : std.codec.Codec[places.Child]), item)
+            ?=> |_| TooLarge
+        if length > reply_bytes - size {
+            if list.len(found) == 0u64 {
+                return Error(TooLarge)
+            }
+            break
+        }
+        size += length
+        list.push(mut found, take item)
+    }
+    Ok(ListedResult(Ok(take found)))
+}
+
+// The lifecycle worker holds the reply and the local monotonic cutoff. An
+// ensure reaches the Head only after Catalog has admitted its target template.
+type HubRegistryWork: send {
+    invocation: HubCallSource,
+    request: places.DelegateReq,
+    end_ns: u64,
+    examined: u64,
+    reply_bytes: u64,
+    answer: Sender[Result[places.DelegateReply, places.HubError]],
+}
+
+fn hub_registry_turn(
+    mut db: store.Db,
+    fields: ServingFields,
+    invocation: HubCallSource,
+    request: places.DelegateReq,
+    fences: Map[u32, Bytes],
+    examined: u64,
+    reply_bytes: u64,
+) -> Result[places.DelegateReply, places.HubError] waits {
+    let Some(table) = view fields.hub_bindings else {
+        return Error(Denied)
+    }
+    if store.identity(db) != invocation.store_id {
+        return Error(Gone)
+    }
+    let activation = activation_version(db) ?=> |_| Unavailable
+    let limit = std.order.min(65536u64, reply_bytes)
+    if let List(_, _) = view request.op {
+        return delegate_list(
+            db,
+            table,
+            fields.classes,
+            activation,
+            invocation,
+            request,
+            fences,
+            examined,
+            limit,
+        )
+    }
+    let answer = registry_delegated_ensure(
+        mut db,
+        table,
+        fields.classes,
+        activation,
+        invocation,
+        request,
+        fences,
+    )
+        ?=> |_| Unavailable
+    let result: Result[places.Ensured, places.Refused] = match take answer {
+        RegistryCreated(
+            birth,
+        ) => Ok(Created(delegate_reach(table, fields.classes, invocation, birth)?)),
+        RegistryExists(
+            birth,
+        ) => Ok(Exists(delegate_reach(table, fields.classes, invocation, birth)?)),
+        RegistryInDoubt => return Error(InDoubt),
+        RegistryGone => return Error(Gone),
+        RegistryConflict => Error(Conflict),
+        RegistryFull(n) => Error(Full(Class(n))),
+        RegistryKeyTooLong(n) => Error(Full(KeyBytes(n))),
+        RegistrySeedTooLong(n) => Error(Full(SeedBytes(n))),
+        RegistryDenied => Error(Denied),
+    }
+    let reply: places.DelegateReply = EnsuredResult(take result)
+    let size = std.codec.encoded_len(
+        (std.codec.of() : std.codec.Codec[places.DelegateReply]),
+        reply,
+    )
+        ?=> |_| InDoubt
+    if size > limit {
+        return Error(InDoubt)
+    }
+    Ok(take reply)
+}
+
+fn delegate_reach(
+    table: HubBindings,
+    classes: List[PlaceClassBound],
+    invocation: HubCallSource,
+    birth: String,
+) -> Result[places.Reach, places.HubError] {
+    let Some(target) = delegate_target(table, invocation, classes) else {
+        return Error(InDoubt)
+    }
+    Ok(places.Reach(
+        place: stamped_place_key(birth)?,
+        base: "\(target.front_origin)/place/\(birth)/hirsel",
+    ))
+}
+
+fn answer_hub_registry(
+    mut db: store.Db,
+    drain: Option[HeadDrain],
+    closed: bool,
+    fences: Map[u32, Bytes],
+    take work: HubRegistryWork,
+) -> () waits {
+    let result: Result[places.DelegateReply, places.HubError] = match view drain {
+        Some(control) => if closed || option.is_some(drain_window(latest.read(control.window))) {
+            Error(Unavailable)
+        } else if host.mono_ns(control.clock) >= work.end_ns {
+            Error(Deadline)
+        } else {
+            let ran = hub_registry_turn(
+                mut db,
+                control.fields,
+                work.invocation,
+                work.request,
+                fences,
+                work.examined,
+                work.reply_bytes,
+            )
+            if host.mono_ns(control.clock) >= work.end_ns
+                || option.is_some(drain_window(latest.read(control.window))) {
+                Error(InDoubt)
+            } else {
+                take ran
+            }
+        },
+        None => Error(Denied),
+    }
+    // try_send-drop-ok: a worker that lost the call withholds its reply.
+    let _ = channel.try_send(work.answer, take result)
+}
