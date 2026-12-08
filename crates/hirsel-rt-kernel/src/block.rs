@@ -19,6 +19,7 @@ const _: () = assert!(std::mem::offset_of!(Point, index) == abi_layout::FIXED_PO
 pub const fn own_prefix(kind: u8) -> usize {
     match kind {
         abi_layout::NATIVE_PLAIN => 0,
+        abi_layout::NATIVE_PRIVATE_BYTES => size_of::<usize>(),
         abi_layout::NATIVE_GRAPH => abi_layout::GRAPH_PREFIX_BYTES,
         abi_layout::NATIVE_RESOURCE => abi_layout::RESOURCE_PREFIX_BYTES,
         abi_layout::NATIVE_SPLIT_BYTES => abi_layout::SPLIT_BYTES_PREFIX,

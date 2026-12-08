@@ -470,6 +470,19 @@ impl Function<'_, '_, '_> {
                 outputs[0] = self.c_call(hirsel_core_crc32c, &[W, P, U], &[W], &args[..3])?[0];
                 1
             }
+            RtOp::TryAesRound | RtOp::TryClmul => {
+                let (symbol, params) = if op == RtOp::TryAesRound {
+                    (hirsel_core_try_aes_round, [P, P, B])
+                } else {
+                    (hirsel_core_try_clmul, [P, U, U])
+                };
+                outputs[0] = self.c_call(symbol, &params, &[B], &args[..3])?[0];
+                1
+            }
+            RtOp::CtBarrier => {
+                outputs[0] = self.c_call(hirsel_core_ct_barrier, &[U], &[U], &args[..1])?[0];
+                1
+            }
             RtOp::Crc64Nvme => {
                 outputs[0] = self.c_call(hirsel_core_crc64nvme, &[U, P, U], &[U], &args[..3])?[0];
                 1

@@ -929,6 +929,15 @@ The float operation table gives the comparison result types.
   [MEM-24](budgets.md#mem-24-logical-charges) for `len + k`; refusal preserves the
   old elements and length. When k is zero it accesses no lane storage.
 
+For every integer and floating packet, `simd.shuffle(a, b, indices)` takes one
+literal per output lane. The first n indices refer to lanes of a and the next n
+refer to b. Lane selection preserves every bit of an integer lane.
+`simd.aes_round` takes the state and round key in FIPS 197 column-major order.
+It applies SubBytes, ShiftRows, MixColumns (only for `MixColumns`), and
+AddRoundKey. `simd.clmul` multiplies one explicitly selected 64-bit lane from
+each operand as polynomials over GF(2). Result lane zero holds coefficients
+0 through 63 and lane one holds coefficients 64 through 127.
+
 The float shapes are `Simd[f32, 4]`, `Simd[f32, 8]`, `Simd[f64, 2]` and
 `Simd[f64, 4]`. In the table, V is one shape, F is its lane type, n its lane
 count, and U its unsigned integer shape with the same lane count and width.

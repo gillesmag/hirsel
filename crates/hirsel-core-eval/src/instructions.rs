@@ -547,6 +547,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                         };
                         let p = self.block(size, Some(l.clone()), n, res);
                         self.mem[split(p).0].align = align;
+                        self.mem[split(p).0].private = place == AllocPlace::PrivateBytes;
                         if let AllocKind::Environment { ty } = kind {
                             self.store(p, 8, ENV_BASE + u64::from(ty.0));
                         }

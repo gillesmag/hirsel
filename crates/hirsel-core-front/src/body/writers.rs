@@ -439,7 +439,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
     }
     /// Go on only when `c` holds; otherwise fail with `Bounds`.
-    fn or_bounds(&mut self, c: ValueId, n: NodeId) {
+    pub(super) fn or_bounds(&mut self, c: ValueId, n: NodeId) {
         let (yes, no) = (self.new_block(&[]), self.new_block(&[]));
         self.branch(c, yes, no, n);
         self.start(no);

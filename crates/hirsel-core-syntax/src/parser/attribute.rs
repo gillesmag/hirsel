@@ -2,7 +2,7 @@ use super::*;
 
 impl<const BORROWED: bool> Parser<'_, BORROWED> {
     pub(super) fn attributes(&mut self, c: &mut Nodes) -> Parsed<bool> {
-        let mut codec_value = false;
+        let mut function_attribute = false;
         while self.eat(sym::AT) {
             let a = self.pos - 1;
             let n = self.name()?;
@@ -26,8 +26,11 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                 }
                 self.bump();
                 self.expect(sym::RPAREN)?;
-            } else if self.text_token(n.0 as usize) == "codec_value" {
-                codec_value = true;
+            } else if matches!(
+                self.text_token(n.0 as usize),
+                "codec_value" | "private_kernel"
+            ) {
+                function_attribute = true;
             } else if self.text_token(n.0 as usize) == "validate" {
                 // HCFG-VALIDATE-1: the hook is one function name of the declaring module.
                 self.expect(sym::LPAREN)?;
@@ -42,14 +45,14 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                     )
                     .with_comparison(
                         self.symbols.unwrap().text(word),
-                        "test, compact, codec_value or validate",
+                        "test, compact, codec_value, private_kernel or validate",
                     ),
                 );
                 return Err(());
             }
             c.push(self.node(a, NodeKind::Attribute, Some(n), &[])?);
         }
-        Ok(codec_value)
+        Ok(function_attribute)
     }
 }
 

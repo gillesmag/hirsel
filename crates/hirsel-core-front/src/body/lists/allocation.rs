@@ -36,6 +36,79 @@ impl Cx<'_, '_, '_> {
         self.list_with_capacity_at(item, count, result, place, align, n)
     }
 
+    /// Admit the exact public capacity before the caller installs private bytes.
+    /// The empty carrier owns no allocation. On refusal neither variant owns bytes.
+    pub(in crate::body) fn private_buffer(
+        &mut self,
+        count: ValueId,
+        result: TyId,
+        n: NodeId,
+    ) -> Option<ValueId> {
+        let bytes = scalar(Scalar::U8);
+        let list = self.list_carrier(bytes, n)?;
+        let result_id = self.place_row(result, "private buffer result has no place", n)?;
+        let cap = self.prelude("Capacity", n)?;
+        let cap = self.t.mk(TyKind::Adt(cap, vec![]));
+        let capacity = self.place_row(cap, "capacity has no place", n)?;
+        let to = self.result_slot(PlaceTy::Declared(result_id), n);
+        let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
+        let storage = self.e.byte_storage_ptr();
+        let null = self.konst(storage, 0, n)?;
+        let empty = self.list_compare(CompareOp::Eq, count, zero, n);
+        let allocate = self.new_block(&[]);
+        let made = self.new_block(&[storage]);
+        let done = self.new_block(&[]);
+        let yes = self.edge(made, &[null]);
+        let no = self.edge(allocate, &[]);
+        self.end(
+            Terminator::Branch {
+                condition: empty,
+                yes,
+                no,
+            },
+            Some(n),
+        );
+        self.start(allocate);
+        let plan = self.list_plan(bytes, count, None, n)?;
+        let (block, room) = self.list_allocate(&plan, AllocPlace::PrivateBytes, n);
+        let ok = self.list_compare(CompareOp::Ne, block, null, n);
+        let refused = self.new_block(&[]);
+        let yes = self.edge(made, &[block]);
+        let no = self.edge(refused, &[]);
+        self.end(
+            Terminator::Branch {
+                condition: ok,
+                yes,
+                no,
+            },
+            Some(n),
+        );
+        self.start(refused);
+        self.list_refused(to, capacity, plan.charge, room, n);
+        self.jump(done, &[], n);
+        self.start(made);
+        let data = self.block_params(made)[0];
+        self.inst(
+            Inst::SetCase {
+                address: to,
+                case: 0,
+            },
+            n,
+        );
+        let output = self.address(
+            AddressBase::Address(to),
+            &[Step::CaseField { case: 0, field: 0 }],
+            PlaceTy::Declared(list),
+            n,
+        );
+        self.list_allocated(output, list, data, count, zero, n);
+        self.jump(done, &[], n);
+        self.start(done);
+        let value = self.pointer(to, n);
+        self.temp(result, Some(value));
+        Some(value)
+    }
+
     pub(in crate::body) fn list_allocate(
         &mut self,
         plan: &ListPlan,

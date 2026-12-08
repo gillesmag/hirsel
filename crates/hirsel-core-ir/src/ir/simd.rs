@@ -1,11 +1,13 @@
 use super::*;
 
-/// Indices into two consecutive float packets, in result-lane order.
+/// Indices into two consecutive packets, in result-lane order.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum LaneMap {
     Two([u8; 2]),
     Four([u8; 4]),
     Eight([u8; 8]),
+    Sixteen([u8; 16]),
+    ThirtyTwo([u8; 32]),
 }
 
 impl LaneMap {
@@ -17,6 +19,8 @@ impl LaneMap {
             2 => indices.try_into().ok().map(Self::Two),
             4 => indices.try_into().ok().map(Self::Four),
             8 => indices.try_into().ok().map(Self::Eight),
+            16 => indices.try_into().ok().map(Self::Sixteen),
+            32 => indices.try_into().ok().map(Self::ThirtyTwo),
             _ => None,
         }
     }
@@ -26,11 +30,13 @@ impl LaneMap {
             Self::Two(a) => a,
             Self::Four(a) => a,
             Self::Eight(a) => a,
+            Self::Sixteen(a) => a,
+            Self::ThirtyTwo(a) => a,
         }
     }
 
     pub fn fits(&self, ty: super::Ty) -> bool {
-        matches!(ty, super::Ty::Vector(v) if !v.is_integer() && v.lanes() == self.indices().len() as u64
+        matches!(ty, super::Ty::Vector(v) if v.lanes() == self.indices().len() as u64
             && self.indices().iter().all(|&i| u64::from(i) < 2 * v.lanes()))
     }
 }

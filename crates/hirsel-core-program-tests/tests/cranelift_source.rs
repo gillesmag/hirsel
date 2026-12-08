@@ -4,6 +4,7 @@ const NATIVE: hirsel_core_layout::Target = hirsel_core_layout::Target::X86_64Lin
 hirsel_guard::install!();
 include!("support/cranelift_source.rs");
 include!("support/flow.rs");
+include!("support/pqc_private.rs");
 #[test]
 fn every_front_end_run_case_matches_evaluator() {
     check_front_end_run_cases();

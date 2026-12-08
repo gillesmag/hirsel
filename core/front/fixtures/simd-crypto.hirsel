@@ -1,0 +1,348 @@
+// expect: accept
+// expect: run zip_u8() = true
+// expect: run zip_i16() = true
+// expect: run zip_u32() = true
+// expect: run zip_u64() = true
+// expect: run first_round() = true
+// expect: run last_round() = true
+// expect: run lane_products() = true
+
+fn zip_u8() -> bool {
+    let a: Simd[
+        u8,
+        32,
+    ] = simd
+        .from([
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+    ])
+    let b: Simd[
+        u8,
+        32,
+    ] = simd
+        .from([
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60,
+        61,
+        62,
+        63,
+    ])
+    let lanes = simd.shuffle(
+        a,
+        b,
+        [
+            63,
+            0,
+            62,
+            1,
+            61,
+            2,
+            60,
+            3,
+            59,
+            4,
+            58,
+            5,
+            57,
+            6,
+            56,
+            7,
+            55,
+            8,
+            54,
+            9,
+            53,
+            10,
+            52,
+            11,
+            51,
+            12,
+            50,
+            13,
+            49,
+            14,
+            48,
+            15,
+        ],
+    )
+    let want: Simd[
+        u8,
+        32,
+    ] = simd
+        .from([
+        63,
+        0,
+        62,
+        1,
+        61,
+        2,
+        60,
+        3,
+        59,
+        4,
+        58,
+        5,
+        57,
+        6,
+        56,
+        7,
+        55,
+        8,
+        54,
+        9,
+        53,
+        10,
+        52,
+        11,
+        51,
+        12,
+        50,
+        13,
+        49,
+        14,
+        48,
+        15,
+    ])
+    !simd.any(lanes ^ want)
+}
+
+fn zip_i16() -> bool {
+    let a: Simd[i16, 16] = simd.from([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+    let b: Simd[
+        i16,
+        16,
+    ] = simd.from([16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31])
+    let lanes = simd.shuffle(a, b, [31, 0, 30, 1, 29, 2, 28, 3, 27, 4, 26, 5, 25, 6, 24, 7])
+    let want: Simd[i16, 16] = simd.from([31, 0, 30, 1, 29, 2, 28, 3, 27, 4, 26, 5, 25, 6, 24, 7])
+    !simd.any(lanes ^ want)
+}
+
+fn zip_u32() -> bool {
+    let a: Simd[u32, 8] = simd.from([0, 1, 2, 3, 4, 5, 6, 7])
+    let b: Simd[u32, 8] = simd.from([8, 9, 10, 11, 12, 13, 14, 15])
+    let lanes = simd.shuffle(a, b, [15, 0, 14, 1, 13, 2, 12, 3])
+    let want: Simd[u32, 8] = simd.from([15, 0, 14, 1, 13, 2, 12, 3])
+    !simd.any(lanes ^ want)
+}
+
+fn zip_u64() -> bool {
+    let a: Simd[u64, 2] = simd.from([0, 1])
+    let b: Simd[u64, 2] = simd.from([2, 3])
+    let lanes = simd.shuffle(a, b, [3, 0])
+    let want: Simd[u64, 2] = simd.from([3, 0])
+    !simd.any(lanes ^ want)
+}
+
+// AES-128 cipher example, FIPS 197 Appendix C, round 1.
+fn first_round() -> bool {
+    let s: Simd[
+        u8,
+        16,
+    ] = simd
+        .from([
+        0x00,
+        0x10,
+        0x20,
+        0x30,
+        0x40,
+        0x50,
+        0x60,
+        0x70,
+        0x80,
+        0x90,
+        0xa0,
+        0xb0,
+        0xc0,
+        0xd0,
+        0xe0,
+        0xf0,
+    ])
+    let k: Simd[
+        u8,
+        16,
+    ] = simd
+        .from([
+        0xd6,
+        0xaa,
+        0x74,
+        0xfd,
+        0xd2,
+        0xaf,
+        0x72,
+        0xfa,
+        0xda,
+        0xa6,
+        0x78,
+        0xf1,
+        0xd6,
+        0xab,
+        0x76,
+        0xfe,
+    ])
+    let want: Simd[
+        u8,
+        16,
+    ] = simd
+        .from([
+        0x89,
+        0xd8,
+        0x10,
+        0xe8,
+        0x85,
+        0x5a,
+        0xce,
+        0x68,
+        0x2d,
+        0x18,
+        0x43,
+        0xd8,
+        0xcb,
+        0x12,
+        0x8f,
+        0xe4,
+    ])
+    !simd.any(simd.aes_round(s, k, MixColumns) ^ want)
+}
+
+// AES-128 cipher example, FIPS 197 Appendix C, round 10.
+fn last_round() -> bool {
+    let s: Simd[
+        u8,
+        16,
+    ] = simd
+        .from([
+        0xbd,
+        0x6e,
+        0x7c,
+        0x3d,
+        0xf2,
+        0xb5,
+        0x77,
+        0x9e,
+        0x0b,
+        0x61,
+        0x21,
+        0x6e,
+        0x8b,
+        0x10,
+        0xb6,
+        0x89,
+    ])
+    let k: Simd[
+        u8,
+        16,
+    ] = simd
+        .from([
+        0x13,
+        0x11,
+        0x1d,
+        0x7f,
+        0xe3,
+        0x94,
+        0x4a,
+        0x17,
+        0xf3,
+        0x07,
+        0xa7,
+        0x8b,
+        0x4d,
+        0x2b,
+        0x30,
+        0xc5,
+    ])
+    let want: Simd[
+        u8,
+        16,
+    ] = simd
+        .from([
+        0x69,
+        0xc4,
+        0xe0,
+        0xd8,
+        0x6a,
+        0x7b,
+        0x04,
+        0x30,
+        0xd8,
+        0xcd,
+        0xb7,
+        0x80,
+        0x70,
+        0xb4,
+        0xc5,
+        0x5a,
+    ])
+    !simd.any(simd.aes_round(s, k, LastRound) ^ want)
+}
+
+fn lane_products() -> bool {
+    let a: Simd[u64, 2] = simd.from([3, 0x8000000000000000])
+    let b: Simd[u64, 2] = simd.from([3, 2])
+    let ll: Simd[u64, 2] = simd.from([5, 0])
+    let lh: Simd[u64, 2] = simd.from([6, 0])
+    let hl: Simd[u64, 2] = simd.from([0x8000000000000000, 1])
+    let hh: Simd[u64, 2] = simd.from([0, 1])
+    !simd.any(
+        (simd.clmul(a, b, Low64, Low64) ^ ll)
+            | (simd.clmul(a, b, Low64, High64) ^ lh)
+            | (simd.clmul(a, b, High64, Low64) ^ hl)
+            | (simd.clmul(a, b, High64, High64) ^ hh),
+    )
+}

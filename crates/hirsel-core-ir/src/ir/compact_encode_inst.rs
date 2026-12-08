@@ -222,6 +222,7 @@ impl FastVec<'_> {
                         self.u8_u(3);
                         self.var_u32_u(v.0);
                     }
+                    AllocPlace::PrivateBytes => self.u8_u(9),
                     AllocPlace::ByteHead => self.u8_u(4),
                     AllocPlace::ByteTail(v) => {
                         self.u8_u(5);
@@ -473,25 +474,17 @@ impl FastVec<'_> {
                 self.var_u32_u(result.0);
                 self.var_u32_u(left.0);
                 self.var_u32_u(right.0);
-                match lanes {
-                    LaneMap::Two(a) => {
-                        self.u8_u(0);
-                        for &b in a {
-                            self.u8_u(b);
-                        }
-                    }
-                    LaneMap::Four(a) => {
-                        self.u8_u(1);
-                        for &b in a {
-                            self.u8_u(b);
-                        }
-                    }
-                    LaneMap::Eight(a) => {
-                        self.u8_u(2);
-                        for &b in a {
-                            self.u8_u(b);
-                        }
-                    }
+                let tag = match lanes {
+                    LaneMap::Two(_) => 0,
+                    LaneMap::Four(_) => 1,
+                    LaneMap::Eight(_) => 2,
+                    LaneMap::Sixteen(_) => 3,
+                    LaneMap::ThirtyTwo(_) => 4,
+                };
+                self.u8_u(tag);
+                self.ensure(lanes.indices().len());
+                for &index in lanes.indices() {
+                    self.u8_u(index);
                 }
             }
             Inst::SimdExtract {

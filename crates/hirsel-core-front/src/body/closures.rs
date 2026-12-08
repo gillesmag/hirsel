@@ -245,6 +245,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         n: NodeId,
         want: Option<Want>,
     ) -> (TyId, Option<ValueId>) {
+        if self.p.fns[f].private_kernel {
+            self.refuse("CT-1", n, "a private kernel cannot become a callable value");
+            return (ERROR, None);
+        }
         let mut scratch = self.call_scratch.pop().unwrap_or_default();
         let result = self.function_value_inner(f, n, want, &mut scratch);
         self.call_scratch.push(scratch);
@@ -2848,9 +2852,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let value = Some(carrier);
         (result, value)
     }
-}
 
-impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn capture_assignment(&mut self, slot: u32, n: NodeId) -> bool {
         if self
             .capture_frame
@@ -2864,9 +2866,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         true
     }
-}
 
-impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn capture_anchors(&mut self, value: Option<ValueId>) -> anchors::Fact {
         let Some(id) = self.descriptors.of(value) else {
             return 0;

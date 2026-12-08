@@ -39,6 +39,8 @@ pub(super) fn parse(l: &mut Line<'_>, defs: &[ValueId]) -> R<Inst> {
         AllocPlace::FileBuffer
     } else if l.eat("file_partner") {
         AllocPlace::FilePartner(l.value()?)
+    } else if l.eat("private_bytes") {
+        AllocPlace::PrivateBytes
     } else if l.eat("byte_head") {
         AllocPlace::ByteHead
     } else if l.eat("byte_tail") {
@@ -82,6 +84,7 @@ pub(super) fn format_place(place: AllocPlace) -> String {
         AllocPlace::LentFrame(r) => format!(" lent_frame a{}", r.0),
         AllocPlace::FileBuffer => " file_buffer".into(),
         AllocPlace::FilePartner(r) => format!(" file_partner v{}", r.0),
+        AllocPlace::PrivateBytes => " private_bytes".into(),
         AllocPlace::ByteHead => " byte_head".into(),
         AllocPlace::ByteTail(r) => format!(" byte_tail v{}", r.0),
     }

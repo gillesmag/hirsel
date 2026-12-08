@@ -79,6 +79,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         let units = units.to_str().ok_or("UNITS")?.parse()?;
         return scale::measure(&checkout, &kit, units);
     }
+    if let [mode, fixture] = selector
+        && mode == "simd"
+    {
+        return simd::integer_fixture(&checkout, &kit, fixture.to_str().ok_or("FIXTURE")?);
+    }
     if selector == ["simd"] {
         return simd::check(&checkout, &kit);
     }
@@ -109,7 +114,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if !selector.is_empty() {
         return Err(
-            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, bounds, steps, digests, matrix-eval, matrix-doc-eval LIBRARIES, status, scale UNITS, matrix ARTIFACT FIXTURES, or payer-scopes OUTPUT"
+            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd [FIXTURE], bounds, steps, digests, matrix-eval, matrix-doc-eval LIBRARIES, status, scale UNITS, matrix ARTIFACT FIXTURES, or payer-scopes OUTPUT"
                 .into(),
         );
     }

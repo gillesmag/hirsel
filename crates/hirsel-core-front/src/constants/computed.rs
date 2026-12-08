@@ -170,6 +170,7 @@ impl Program<'_> {
             visibility: hirsel_core_resolve::Visibility::Module,
             is_test: false,
             codec_value: false,
+            private_kernel: false,
             cold: false,
             path,
             site,

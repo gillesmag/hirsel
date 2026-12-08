@@ -622,3 +622,23 @@ run-owned memory. Their erasure guarantees exclude state held by the cryptograph
 backend and earlier copies in registers and on the stack. An HSE1 sealer and opening erase
 their payload key as [HSE1](#keys-memory-and-replay) says, under the same exclusions. TLS-8 defines which
 [packet cipher state Hirsel erases](tls.md#tls-8-packet-ciphers-and-key-agreement).
+
+### CT-1: Private kernel admission
+
+`@private_kernel` declares a monomorphic function with private scalar inputs
+and private buffer contents. The allocation address and length of a borrowed
+byte buffer are public. Private control flow, indexing, division, traps,
+callbacks, serialization and charges that depend on private data are refused.
+Direct callees must also satisfy the kernel contract. A private function
+cannot be taken as a callable or called from ordinary application code.
+
+`core.ct.Mask` holds an opaque comparison result. `eq_fixed` requires equal
+public lengths and reads every byte. `lookup_u8` requires a 256-byte table.
+It reads the table at fixed addresses and combines the bytes with masks.
+`select_u32` applies a mask to two words. The three unsigned value barriers
+preserve the input bits through an opaque register dependency in native code.
+`wipe` consumes a private region. Mechanical storage release erases every allocated byte before reuse,
+including when a failed or exhausted finalizer abandons its body.
+
+Admission of production key material requires inspection of the final linked
+kernel for the specific backend, target, ISA and optimization settings.

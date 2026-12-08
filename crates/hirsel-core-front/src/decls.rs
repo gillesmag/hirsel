@@ -156,9 +156,9 @@ pub(crate) use holds::{
 };
 pub use roles::Role;
 pub(crate) use roles::{is_core_prelude, is_grant_type, nominal_bounds};
-pub(crate) use type_queries::LayoutKinds;
 use type_queries::kind_row;
 pub use type_queries::{Def, collect_roots, copyable, holds_vector, kind};
+pub(crate) use type_queries::{LayoutKinds, literal_length};
 pub use validation::{SourceMapRow, ValidateHook, ValidationHook};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -305,6 +305,7 @@ pub struct FnDecl {
     /// PROG-4: only another test function may refer to this function.
     pub is_test: bool,
     pub codec_value: bool,
+    pub private_kernel: bool,
     /// LANG-8: `cold fn`. Calls to it are cold sites and its body stays out of line.
     #[serde(default)]
     pub cold: bool,
@@ -484,6 +485,7 @@ impl Program<'_> {
                 };
                 let mut is_test = false;
                 let mut codec_value = false;
+                let mut private_kernel = false;
                 let mut validate = None;
                 let mut cold = false;
                 let mut opaque = false;
@@ -540,6 +542,7 @@ impl Program<'_> {
                             self.claim_declaration_name(&mut attributes, at, c, "attribute");
                             match item.tree.token_text(item.text, n.token.unwrap()) {
                                 "codec_value" => codec_value = true,
+                                "private_kernel" => private_kernel = true,
                                 "test" => is_test = true,
                                 "compact" => compact = encoding::compact_width(item, n),
                                 "validate" => validate = self.hook_named(item, n, root, at, c),
@@ -561,10 +564,27 @@ impl Program<'_> {
                             .iter()
                             .copied()
                             .find(|&c| item.tree.node(c).kind == NodeKind::Block);
+                        if private_kernel
+                            && (body.is_none()
+                                && !(path.package_is("core", "1")
+                                    && path.0.modules == ["ct"]
+                                    && matches!(
+                                        path.0.name.as_str(),
+                                        "opaque_word" | "require_shape"
+                                    ))
+                                || !generics.is_empty())
+                        {
+                            self.refusals.push(refusal(
+                                "CT-1",
+                                site,
+                                "a private kernel requires a monomorphic checked body",
+                            ));
+                        }
                         self.fns.push(FnDecl {
                             visibility: self.index.get(definition).visibility,
                             is_test,
                             codec_value,
+                            private_kernel,
                             cold,
                             path,
                             result_site: site,
@@ -607,6 +627,7 @@ impl Program<'_> {
                         visibility: Visibility::Module,
                         is_test: false,
                         codec_value: false,
+                        private_kernel: false,
                         cold: false,
                         path: path.clone(),
                         result_site: site,
@@ -750,6 +771,7 @@ impl Program<'_> {
             visibility: Visibility::Module,
             is_test: false,
             codec_value: false,
+            private_kernel: false,
             cold: false,
             path,
             result_site: site,
@@ -2403,55 +2425,6 @@ fn write_canonical<const LAYOUT: bool>(
             s.push_str(if LAYOUT { "" } else { w.words() });
         }
     }
-}
-
-/// A literal inline length, checked without evaluating a body or a constant.
-pub(crate) fn literal_length(item: hirsel_core_syntax::Item<'_>, n: NodeId) -> Option<u64> {
-    if item.tree.node(n).kind != NodeKind::Literal {
-        return None;
-    }
-    let token = item.tree.node(n).token?;
-    let text = item.tree.token_text(item.text, token);
-    let suffix = Scalar::ALL
-        .into_iter()
-        .find(|&s| hirsel_core_ir::Ty::Scalar(s).int().is_some() && text.ends_with(s.name()));
-    let digits = suffix
-        .and_then(|s| text.strip_suffix(s.name()))
-        .unwrap_or(text);
-    let (radix, digits) = if let Some(d) = digits.strip_prefix("0x") {
-        (16u64, d)
-    } else if let Some(d) = digits.strip_prefix("0o") {
-        (8, d)
-    } else if let Some(d) = digits.strip_prefix("0b") {
-        (2, d)
-    } else {
-        (10, digits)
-    };
-    let mut seen = false;
-    let value = digits
-        .chars()
-        .filter(|&c| c != '_')
-        .try_fold(0u64, |n, c| {
-            seen = true;
-            n.checked_mul(radix)?
-                .checked_add(u64::from(c.to_digit(radix as u32)?))
-        })?;
-    if !seen {
-        return None;
-    }
-    if let Some(suffix) = suffix {
-        let (signed, width) = hirsel_core_ir::Ty::Scalar(suffix).int().unwrap();
-        let bits = width - u32::from(signed);
-        let max = if bits == 64 {
-            u64::MAX
-        } else {
-            (1u64 << bits) - 1
-        };
-        if value > max {
-            return None;
-        }
-    }
-    Some(value)
 }
 
 impl FnDecl {

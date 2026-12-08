@@ -3,6 +3,7 @@ use super::{
     Vector,
 };
 use hirsel_core_layout::{Body as ShapeBody, FieldTy, Handle, Repr, TypeRef};
+mod binding;
 mod fails;
 mod wait;
 pub use wait::Wait;
@@ -490,25 +491,12 @@ pub enum RtOp {
     StepPaid,
     /// Reserve up to the requested steps, returning the reservation.
     StepEnterClamped,
+    CtBarrier,
+    TryAesRound,
+    TryClmul,
 }
 
 impl RtOp {
-    pub fn binding_operation(self) -> Option<hirsel_core_ids::binding::BindingOperation> {
-        use hirsel_core_ids::binding::BindingOperation;
-        Some(match self {
-            RtOp::RunnerCompute { .. } => BindingOperation::Compute,
-            RtOp::RunnerGranted { .. } => BindingOperation::Granted,
-            RtOp::RunnerTransactLocal { .. } => BindingOperation::TransactLocal,
-            RtOp::RunnerTransactServe { .. } => BindingOperation::TransactServe,
-            RtOp::RunnerTransactResume { .. } => BindingOperation::TransactResume,
-            RtOp::RunnerTransactTrigger { .. } => BindingOperation::TransactTrigger,
-            RtOp::RunnerTransactAttempt { .. } => BindingOperation::TransactAttempt,
-            RtOp::RunnerQuery { .. } => BindingOperation::Query,
-            RtOp::RunnerFencedAttempt { .. } => BindingOperation::FencedAttempt,
-            _ => return None,
-        })
-    }
-
     /// The signature row a call of this operation names. A `take` input is `&take T`
     /// and stays the caller's when the operation refuses before its commit point; an
     /// output the operation writes is `&mut T`.
@@ -746,6 +734,15 @@ impl RtOp {
                 vec![],
             ),
             RtOp::Crc32c => (vec![V(u32_), V(rd), V(u64_)], vec![u32_]),
+            RtOp::CtBarrier => (vec![V(u64_)], vec![u64_]),
+            RtOp::TryAesRound => {
+                let packet = V(RtTy::Ptr(RtPtr::PlainMut(16)));
+                (vec![packet, packet, V(bool_)], vec![bool_])
+            }
+            RtOp::TryClmul => (
+                vec![V(RtTy::Ptr(RtPtr::PlainMut(16))), V(u64_), V(u64_)],
+                vec![bool_],
+            ),
             RtOp::Crc64Nvme => (vec![V(u64_), V(rd), V(u64_)], vec![u64_]),
             RtOp::TelemetryEmit => (vec![V(u32_), V(rd), V(u64_)], vec![]),
             RtOp::TelemetryOpen => (vec![V(u64_)], vec![]),
@@ -1200,6 +1197,9 @@ impl RtOp {
             | RtOp::Sha512Blocks
             | RtOp::Crc32c
             | RtOp::Crc64Nvme
+            | RtOp::CtBarrier
+            | RtOp::TryAesRound
+            | RtOp::TryClmul
             | RtOp::TelemetryEmit
             | RtOp::TelemetryOpen
             | RtOp::TelemetryClose

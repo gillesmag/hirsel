@@ -419,6 +419,7 @@ tags!(AllocPlace {
     7 => FileBuffer,
     8 => FilePartner(part0),
     9 => ConstantCharge,
+    10 => PrivateBytes,
 });
 
 tags!(Counted {
@@ -565,6 +566,9 @@ tags!(RtOp {
     144 => GiveBack,
     145 => StepEnterClamped,
     146 => ChannelDepth,
+    147 => CtBarrier,
+    149 => TryAesRound,
+    150 => TryClmul,
 });
 
 tags!(Wait {

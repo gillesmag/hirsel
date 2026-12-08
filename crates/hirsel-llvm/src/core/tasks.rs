@@ -505,6 +505,20 @@ impl FunctionEmitter<'_> {
                 &[W],
                 &[arg(Type::I32, args[0].clone()), p(&args[1]), u(&args[2])],
             ),
+            RtOp::TryAesRound => {
+                let last = self.cast(Cast::Trunc, &Type::I8, &args[2], &Type::I1);
+                self.native_call(
+                    hirsel_core_try_aes_round,
+                    &[B],
+                    &[p(&args[0]), p(&args[1]), zeroext(Type::I1, last)],
+                )
+            }
+            RtOp::TryClmul => self.native_call(
+                hirsel_core_try_clmul,
+                &[B],
+                &[p(&args[0]), u(&args[1]), u(&args[2])],
+            ),
+            RtOp::CtBarrier => self.native_call(hirsel_core_ct_barrier, &[U], &[u(&args[0])]),
             RtOp::Crc64Nvme => self.native_call(
                 hirsel_core_crc64nvme,
                 &[U],

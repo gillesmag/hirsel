@@ -159,6 +159,8 @@ pub enum AllocPlace {
     /// `available` 1: the body frees the result only when `available` is 0, so
     /// it never names the tag (a pointer constant is null).
     ConstantCharge,
+    /// A fixed byte buffer scrubbed by its mechanical storage release.
+    PrivateBytes,
 }
 
 /// The non-null result of a successful constant-only admission outside MEM-34.
@@ -169,6 +171,7 @@ impl AllocPlace {
     /// Runtime entry and optional first-buffer operand for a paired byte allocation.
     pub fn byte_allocator(self) -> Option<(native_import::Symbol, Option<ValueId>)> {
         Some(match self {
+            Self::PrivateBytes => (native_import::hirsel_core_alloc_private_bytes, None),
             Self::ByteHead => (native_import::hirsel_core_alloc_byte_head, None),
             Self::ByteTail(head) => (native_import::hirsel_core_alloc_byte_tail, Some(head)),
             Self::FileBuffer => (native_import::hirsel_core_alloc_file_buffer, None),

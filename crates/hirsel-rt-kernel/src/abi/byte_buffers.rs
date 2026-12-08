@@ -94,3 +94,40 @@ pub unsafe extern "C" fn hirsel_core_alloc_file_partner(
         overflow,
     )
 }
+
+/// # Safety
+/// For a nonzero length the caller has exclusive access to the whole region.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub unsafe extern "C" fn hirsel_core_ct_erase(storage: *mut u8, len: u64) {
+    for index in 0..len as usize {
+        // SAFETY: each index is inside the exclusively held region.
+        unsafe { storage.add(index).write_volatile(0) };
+    }
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+}
+
+/// # Safety
+/// The context is live; bytes and charge describe a nonempty fixed byte buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_alloc_private_bytes(
+    context: *const Context,
+    bytes: usize,
+    charge: u64,
+    overflow: bool,
+) -> Allocation {
+    let context = unsafe { &*context };
+    let result = crate::block::allocate(
+        context,
+        context.payer(),
+        (!overflow).then_some(charge),
+        bytes,
+        8,
+        hirsel_core_layout::abi_layout::NATIVE_PRIVATE_BYTES,
+    );
+    if let Ok(payload) = result {
+        // SAFETY: this size class reserves a word between payer and payload.
+        unsafe { payload.as_ptr().cast::<usize>().sub(1).write(bytes) };
+    }
+    result.into()
+}

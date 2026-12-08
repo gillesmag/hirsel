@@ -1809,7 +1809,7 @@ impl BodyParser {
                 "map_strong_start" => RtOp::MapStrongStart,
                 "xxh3_short" => RtOp::Xxh3Short,
                 "xxh3_stripes" => RtOp::Xxh3Stripes,
-                name if let Some(op) = runtime::sha(name) => op,
+                name if let Some(op) = runtime::crypto(name) => op,
                 "zero_bytes" => RtOp::ZeroBytes,
                 "glue_mark" => RtOp::GlueMark,
                 "glue_push" => RtOp::GluePush { frame: tys(1)?[0] },

@@ -35,7 +35,7 @@ pub fn before_foreign_return(pause: impl FnOnce() + 'static) {
 
 use crate::heap::SLAB;
 const _: () = assert!(size_of::<Payer>() == size_of::<*mut crate::limit::LimitRecord>());
-const NATIVE_KINDS: usize = abi_layout::NATIVE_SPLIT_BYTES as usize + 1;
+const NATIVE_KINDS: usize = abi_layout::NATIVE_PRIVATE_BYTES as usize + 1;
 // A reused reservation may coexist with other warm extents from its growth sequence.
 const DEDICATED_REUSE_MARGIN: usize = 4 << 20;
 // A block of another stride reuses a resident extent of at most this many

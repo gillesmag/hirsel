@@ -284,3 +284,52 @@ pub(crate) fn erase_scoped_result(
         _ => ty,
     }
 }
+
+/// A literal inline length, checked without evaluating a body or a constant.
+pub(crate) fn literal_length(item: hirsel_core_syntax::Item<'_>, n: NodeId) -> Option<u64> {
+    if item.tree.node(n).kind != NodeKind::Literal {
+        return None;
+    }
+    let token = item.tree.node(n).token?;
+    let text = item.tree.token_text(item.text, token);
+    let suffix = Scalar::ALL
+        .into_iter()
+        .find(|&s| hirsel_core_ir::Ty::Scalar(s).int().is_some() && text.ends_with(s.name()));
+    let digits = suffix
+        .and_then(|s| text.strip_suffix(s.name()))
+        .unwrap_or(text);
+    let (radix, digits) = if let Some(d) = digits.strip_prefix("0x") {
+        (16u64, d)
+    } else if let Some(d) = digits.strip_prefix("0o") {
+        (8, d)
+    } else if let Some(d) = digits.strip_prefix("0b") {
+        (2, d)
+    } else {
+        (10, digits)
+    };
+    let mut seen = false;
+    let value = digits
+        .chars()
+        .filter(|&c| c != '_')
+        .try_fold(0u64, |n, c| {
+            seen = true;
+            n.checked_mul(radix)?
+                .checked_add(u64::from(c.to_digit(radix as u32)?))
+        })?;
+    if !seen {
+        return None;
+    }
+    if let Some(suffix) = suffix {
+        let (signed, width) = hirsel_core_ir::Ty::Scalar(suffix).int().unwrap();
+        let bits = width - u32::from(signed);
+        let max = if bits == 64 {
+            u64::MAX
+        } else {
+            (1u64 << bits) - 1
+        };
+        if value > max {
+            return None;
+        }
+    }
+    Some(value)
+}

@@ -58,6 +58,7 @@ impl Cx<'_, '_, '_> {
                 };
                 shape
             }
+            SimdCall::Shuffle => shape,
             _ if !shape.is_integer() => shape,
             _ => return self.packet_refusal(args[0], "this operation requires float lanes"),
         };

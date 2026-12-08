@@ -170,6 +170,7 @@ pub const NATIVE_PLAIN: u8 = 0;
 pub const NATIVE_GRAPH: u8 = 1;
 pub const NATIVE_RESOURCE: u8 = 2;
 pub const NATIVE_SPLIT_BYTES: u8 = 3;
+pub const NATIVE_PRIVATE_BYTES: u8 = 4;
 pub const SPLIT_BYTES_PREFIX: usize = 24;
 pub const FIXED_DESCRIPTOR_RECIPE: usize = 0;
 pub const FIXED_DESCRIPTOR_CHARGE: usize = 8;

@@ -119,6 +119,10 @@ void hirsel_core_sha512_blocks(uint64_t *state, const uint8_t *data, uint64_t bl
 
 /* Extend a finalized CRC. Zero length reads nothing. */
 uint32_t hirsel_core_crc32c(uint32_t crc, const uint8_t *data, uint64_t len);
+uint64_t hirsel_core_ct_barrier(uint64_t value);
+void hirsel_core_ct_erase(uint8_t *storage, uint64_t len);
+bool hirsel_core_try_aes_round(uint8_t *state, const uint8_t *key, bool last);
+bool hirsel_core_try_clmul(uint8_t *out, uint64_t x, uint64_t y);
 uint64_t hirsel_core_crc64nvme(uint64_t crc, const uint8_t *data, uint64_t len);
 
 /* The telemetry sink of the executing unit (TEL-1). Each returns nothing and
@@ -300,6 +304,7 @@ HirselCoreAllocation hirsel_core_frame_admit(const HirselCoreContext *, uint64_t
 /* Return a frame charge to the current limit. No status/admission/allocation. */
 void hirsel_core_frame_refund(const HirselCoreContext *, uint64_t bytes);
 HirselCoreAllocation hirsel_core_admit_lent_frame(const HirselCoreContext *, uint8_t *frame, size_t bytes, uint64_t charge, bool charge_overflow);
+HirselCoreAllocation hirsel_core_alloc_private_bytes(const HirselCoreContext *, size_t bytes, uint64_t charge, bool charge_overflow);
 HirselCoreAllocation hirsel_core_alloc_byte_head(const HirselCoreContext *, size_t bytes, uint64_t charge, bool charge_overflow);
 HirselCoreAllocation hirsel_core_alloc_byte_tail(const HirselCoreContext *, uint8_t *head, size_t bytes, uint64_t charge, bool charge_overflow);
 HirselCoreAllocation hirsel_core_alloc_file_buffer(const HirselCoreContext *, size_t bytes, uint64_t charge, bool charge_overflow);

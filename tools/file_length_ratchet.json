@@ -278,7 +278,7 @@
     "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
   },
   "crates/hirsel-core-front/src/body/mod.rs": {
-    "lines": 2756,
+    "lines": 2687,
     "raise_revision": 16,
     "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
   },
@@ -337,11 +337,6 @@
     "raise_revision": 1,
     "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
   },
-  "crates/hirsel-core-ir/src/normal/fast_reach.rs": {
-    "lines": 1018,
-    "raise_revision": 1,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
   "crates/hirsel-core-ir/src/normal/packed.rs": {
     "lines": 1252,
     "raise_revision": 1,
@@ -350,11 +345,6 @@
   "crates/hirsel-core-ir/src/returnable.rs": {
     "lines": 2350,
     "raise_revision": 6,
-    "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
-  },
-  "crates/hirsel-core-ir/src/roles.rs": {
-    "lines": 1027,
-    "raise_revision": 1,
     "reason": "prov-s3c: pointer provenance pointees, carriers, closures, and closed RtPtr table"
   },
   "crates/hirsel-core-ir/src/tests.rs": {

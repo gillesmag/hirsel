@@ -196,6 +196,7 @@ pub(crate) fn visit_operands(
                 | AllocPlace::FilePartner(x) => uses.push(v(x)),
                 AllocPlace::LentFrame(x) => uses.push(a(x)),
                 AllocPlace::Current
+                | AllocPlace::PrivateBytes
                 | AllocPlace::ByteHead
                 | AllocPlace::FileBuffer
                 | AllocPlace::ConstantCharge => {}

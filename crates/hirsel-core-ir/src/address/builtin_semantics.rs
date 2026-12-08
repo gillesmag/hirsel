@@ -109,6 +109,14 @@ const BUILTIN_SEMANTICS: &[(&str, Definitions)] = &[
     ("crc64nvme", &[("native_update", 1), ("work_steps", 1)]),
     ("cred", &[("fetch", 1)]),
     (
+        "ct",
+        &[
+            ("opaque_word", 1),
+            ("private_buffer", 1),
+            ("require_shape", 1),
+        ],
+    ),
+    (
         "deque",
         &[
             ("slots_empty", 1),
@@ -468,6 +476,8 @@ const BUILTIN_SEMANTICS: &[(&str, Definitions)] = &[
             ("mulhi_i16", 1),
             ("narrow", 1),
             ("narrow_pair", 1),
+            ("native_aes", 1),
+            ("native_clmul", 1),
             ("ne", 1),
             ("neg", 1),
             ("pack_saturating", 1),

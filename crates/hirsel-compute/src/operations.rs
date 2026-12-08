@@ -182,6 +182,9 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::DataDecode { .. }
         | RtOp::CodeIdentity
         | RtOp::CodeRevision
+        | RtOp::CtBarrier
+        | RtOp::TryAesRound
+        | RtOp::TryClmul
         | RtOp::Crc32c
         | RtOp::Crc64Nvme
         | RtOp::Mldsa65Verify => Err(format!("unavailable runtime operation {op:?}")),
@@ -201,11 +204,13 @@ pub fn instruction(
         Inst::Call { call } => match body.calls[call.index()].callee {
             Callee::Direct(_) => Ok(()),
             // These pure accelerators exist only in the native compute image.
-            Callee::Runtime(RtOp::Crc32c | RtOp::Crc64Nvme)
-                if matches!(target, hirsel_core_layout::BuildTarget::Native(_)) =>
-            {
-                Ok(())
-            }
+            Callee::Runtime(
+                RtOp::Crc32c
+                | RtOp::Crc64Nvme
+                | RtOp::TryAesRound
+                | RtOp::TryClmul
+                | RtOp::CtBarrier,
+            ) if matches!(target, hirsel_core_layout::BuildTarget::Native(_)) => Ok(()),
             Callee::Runtime(RtOp::Host(op)) if packet_fixture && packet_symbol(op).is_some() => {
                 Ok(())
             }
@@ -215,6 +220,9 @@ pub fn instruction(
             Callee::Indirect(_) | Callee::Closure(_) => Ok(()),
         },
         Inst::Alloc { place, .. } => match place {
+            AllocPlace::PrivateBytes => {
+                Err("private storage requires native mechanical erasure".into())
+            }
             AllocPlace::FileBuffer | AllocPlace::FilePartner(_) => {
                 Err("host file buffer allocation".into())
             }

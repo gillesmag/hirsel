@@ -13,6 +13,7 @@ fn block() -> Blk {
         counted: None,
         class: None,
         fixed: false,
+        private: false,
         marks: BTreeMap::new(),
     }
 }

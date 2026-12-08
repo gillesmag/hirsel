@@ -175,8 +175,11 @@ pub(super) fn telemetry(name: &str) -> Option<RtOp> {
     })
 }
 
-pub(super) fn sha(name: &str) -> Option<RtOp> {
+pub(super) fn crypto(name: &str) -> Option<RtOp> {
     Some(match name {
+        "ct_barrier" => RtOp::CtBarrier,
+        "try_aes_round" => RtOp::TryAesRound,
+        "try_clmul" => RtOp::TryClmul,
         "sha1_blocks" => RtOp::Sha1Blocks,
         "sha1_compress" => RtOp::Sha1Compress,
         "sha256_blocks" => RtOp::Sha256Blocks,
@@ -271,6 +274,9 @@ pub(super) fn rt(op: RtOp) -> String {
         RtOp::Sha256Blocks => "rt.sha256_blocks".into(),
         RtOp::Sha512Blocks => "rt.sha512_blocks".into(),
         RtOp::Crc32c => "rt.crc32c".into(),
+        RtOp::CtBarrier => "rt.ct_barrier".into(),
+        RtOp::TryAesRound => "rt.try_aes_round".into(),
+        RtOp::TryClmul => "rt.try_clmul".into(),
         RtOp::Crc64Nvme => "rt.crc64nvme".into(),
         RtOp::TelemetryEmit => "rt.telemetry_emit".into(),
         RtOp::TelemetryOpen => "rt.telemetry_open".into(),

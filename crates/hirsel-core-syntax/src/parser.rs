@@ -324,7 +324,7 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
                 return self.fail("FFI-2", "a foreign module contains only pub fn headers");
             }
         }
-        let codec_value = self.attributes(&mut c)?;
+        let function_attribute = self.attributes(&mut c)?;
         let visible = self.visibility_and_cold(&mut c)?;
         if self.eat(sym::FN) {
             let name = self.name()?;
@@ -348,8 +348,8 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
             }
             return self.node(s, NodeKind::Function, Some(name), &c);
         }
-        if codec_value {
-            return self.fail("LANG-5", "codec_value is an attribute of a function");
+        if function_attribute {
+            return self.fail("LANG-5", "this attribute requires a function");
         }
         // `clone` is contextual: an item starting `clone [` or `clone (` is a clone body.
         if self.at(sym::CLONE) && matches!(self.word(1), sym::LBRACKET | sym::LPAREN) {

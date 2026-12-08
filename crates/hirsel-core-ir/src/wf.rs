@@ -21,6 +21,7 @@ mod own;
 pub(crate) mod own_flow;
 mod own_names;
 pub(crate) mod places;
+pub mod private_kernel;
 mod raised;
 mod roots;
 mod signatures;
@@ -1199,33 +1200,7 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
                 c.is(flag, Ty::Scalar(Scalar::Bool))?;
             }
             use hirsel_core_layout::FieldTy as F;
-            match place {
-                AllocPlace::Region(v) => need(
-                    *c.ptr_pointee(v)? == Pointee::Token(TokenKind::Region),
-                    || "alloc region operand must be a region token".into(),
-                )?,
-                AllocPlace::Like(v) => need(
-                    matches!(
-                        c.ptr_pointee(v)?,
-                        Pointee::Node(_) | Pointee::Storage(_) | Pointee::Env(_)
-                    ),
-                    || "alloc like operand must be a block pointer".into(),
-                )?,
-                AllocPlace::ByteTail(v) | AllocPlace::FilePartner(v) => need(
-                    matches!(
-                        c.ptr_pointee(v)?,
-                        Pointee::Storage(F::Seq(elem)) if **elem == F::Scalar(Scalar::U8)
-                    ),
-                    || "byte backing partner must be byte storage".into(),
-                )?,
-                AllocPlace::LentFrame(addr) => {
-                    c.range(addr)?;
-                }
-                AllocPlace::Current
-                | AllocPlace::ByteHead
-                | AllocPlace::ConstantCharge
-                | AllocPlace::FileBuffer => {}
-            }
+            places::check_allocation_place(c, place)?;
             let edge = match kind {
                 AllocKind::Own { edge } => Some(edge.as_ref()),
                 _ => None,

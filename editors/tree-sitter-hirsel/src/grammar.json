@@ -111,6 +111,10 @@
               "value": "codec_value"
             },
             {
+              "type": "STRING",
+              "value": "private_kernel"
+            },
+            {
               "type": "SEQ",
               "members": [
                 {

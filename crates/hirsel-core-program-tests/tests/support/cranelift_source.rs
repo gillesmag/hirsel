@@ -372,3 +372,14 @@ fn run_float_simd(
     };
     command.output().unwrap()
 }
+
+#[test]
+fn pqc_simd_value_laws() {
+    let source = include_str!("../../../../core/front/fixtures/simd-crypto.hirsel");
+    let (program, names) = hirsel_core_program_tests::SourceProgram::lower(source, None);
+    let runs = front_runs(&program, &names, source);
+    assert_eq!(runs.len(), 7);
+    for optimize in [false, true] {
+        execute(&program, &runs, optimize);
+    }
+}

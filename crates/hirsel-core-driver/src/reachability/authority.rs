@@ -157,6 +157,9 @@ impl Node {
             | RtOp::SeatRight
             | RtOp::LifecycleSession
             | RtOp::StartupScratch
+            | RtOp::CtBarrier
+            | RtOp::TryAesRound
+            | RtOp::TryClmul
             | RtOp::Crc32c
             | RtOp::Crc64Nvme
             | RtOp::Ed25519Verify

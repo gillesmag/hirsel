@@ -941,6 +941,9 @@ impl FastReachState<'_, '_> {
             | RtOp::ReleaseBindings
             | RtOp::Crc32c
             | RtOp::Crc64Nvme
+            | RtOp::CtBarrier
+            | RtOp::TryAesRound
+            | RtOp::TryClmul
             | RtOp::TelemetryEmit
             | RtOp::TelemetryOpen
             | RtOp::TelemetryClose
@@ -977,39 +980,6 @@ impl FastReachState<'_, '_> {
             | RtOp::CodeRevision
             | RtOp::StepRoom
             | RtOp::StepPaid => {}
-        }
-    }
-
-    fn visit_call(
-        &mut self,
-        body: &Body,
-        call: CallId,
-        bepoch: u32,
-        slots_seen: &mut [u32],
-        addrs_seen: &mut [u32],
-        calls_seen: &mut [u32],
-        on_runtime: &mut impl FnMut(RtOp),
-    ) {
-        let idx = call.index();
-        if calls_seen[idx] == bepoch {
-            return;
-        }
-        calls_seen[idx] = bepoch;
-        let c = &body.calls[idx];
-        match c.callee {
-            Callee::Direct(f) => self.queue_func(f.index()),
-            Callee::Indirect(_) | Callee::PackExport(_) => {}
-            Callee::Closure(a) => self.visit_address(body, a, bepoch, slots_seen, addrs_seen),
-            Callee::Runtime(op) => {
-                on_runtime(op);
-                self.visit_rtop(op);
-            }
-        }
-        self.visit_sig(c.signature.index(), false);
-        for arg in c.args.get(&body.pools.args).unwrap() {
-            if let Arg::Address(a) = *arg {
-                self.visit_address(body, a, bepoch, slots_seen, addrs_seen);
-            }
         }
     }
 }

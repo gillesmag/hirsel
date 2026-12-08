@@ -20,6 +20,7 @@ pub(super) struct Blk {
     pub(super) class: Option<Option<Cleanup>>,
     /// Static data (`static dN`): read, never written or freed.
     pub(super) fixed: bool,
+    pub(super) private: bool,
     /// The liveness shadow of `mark` (crate docs, "Slot kernels"): each marked
     /// slot's offset, whether it holds a value, and its size.
     pub(super) marks: BTreeMap<usize, (bool, usize)>,
@@ -38,6 +39,15 @@ pub(super) struct Blocks {
     pub(super) next: usize,
     pub(super) chunks: Vec<Option<Box<BlockChunk>>>,
     pub(super) entries: Vec<(usize, Blk)>,
+}
+impl Drop for Blocks {
+    fn drop(&mut self) {
+        for (_, block) in &mut self.entries {
+            if block.private {
+                zeroize::Zeroize::zeroize(&mut block.bytes);
+            }
+        }
+    }
 }
 impl Blocks {
     pub(super) fn insert(&mut self, block: Blk) -> usize {
@@ -73,7 +83,10 @@ impl Blocks {
         if chunk.live == 0 && id / BLOCK_CHUNK < self.next / BLOCK_CHUNK {
             self.chunks[id / BLOCK_CHUNK] = None;
         }
-        let (_, block) = self.entries.swap_remove(slot);
+        let (_, mut block) = self.entries.swap_remove(slot);
+        if block.private {
+            zeroize::Zeroize::zeroize(&mut block.bytes);
+        }
         if let Some(&(moved, _)) = self.entries.get(slot) {
             self.chunks[moved / BLOCK_CHUNK].as_mut().unwrap().slots[moved % BLOCK_CHUNK] =
                 (slot + 1) as u32;
@@ -100,6 +113,7 @@ static DEAD_BLOCK: Blk = Blk {
     counted: None,
     class: None,
     fixed: false,
+    private: false,
     marks: BTreeMap::new(),
 };
 impl std::ops::Index<usize> for Blocks {
@@ -139,6 +153,7 @@ impl<'m, H: super::Host<'m>> super::Machine<'m, H> {
             counted: None,
             class: None,
             fixed: false,
+            private: false,
             marks: BTreeMap::new(),
         });
         super::ptr(id, 0)

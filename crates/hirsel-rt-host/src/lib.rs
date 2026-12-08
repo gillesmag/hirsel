@@ -9,6 +9,8 @@ pub mod argon2id;
 pub mod crc;
 pub mod crc32c;
 pub mod cred;
+pub mod crypto_packet;
+pub mod ct;
 pub mod entry;
 pub mod env;
 #[path = "host/exec_grant.rs"]

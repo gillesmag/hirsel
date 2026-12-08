@@ -95,3 +95,254 @@ pub fn shuffle(a: Simd[f32, 4], b: Simd[f32, 4], c: Inline[u8, 4]) -> Simd[f32, 
 pub fn extract(a: Simd[f32, 4], b: u8) -> f32 noalloc
 
 pub fn to_int(a: Simd[f32, 4]) -> Result[Inline[i32, 4], FloatError] noalloc
+
+pub type AesRound: key + send = MixColumns | LastRound
+
+fn native_aes(mut state: Inline[u8, 16], key: Inline[u8, 16], last: bool) -> bool noalloc
+
+fn native_clmul(mut out: Inline[u64, 2], x: u64, y: u64) -> bool noalloc
+
+fn aes_xtime(x: Simd[u8, 16]) -> Simd[u8, 16] noalloc {
+    let zero: Simd[u8, 16] = simd.splat(0)
+    let top = simd.wrapping_sub(zero, x >> 7)
+    (x << 1) ^ (top & simd.splat(0x1b))
+}
+
+// Boyar-Peralta circuit from ring 0.17.14 aes_nohw_sub_bytes. Each packet
+// carries one bit from each of sixteen independent substitutions.
+// Copyright (c) 2019, Google Inc.
+//
+// Permission to use, copy, modify, and/or distribute this software for any
+// purpose with or without fee is hereby granted, provided that the above
+// copyright notice and this permission notice appear in all copies.
+//
+// THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+// WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+// MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+// SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+// WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+// OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+// CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+fn aes_sub_bytes(x: Simd[u8, 16], accelerated: bool) -> Simd[u8, 16] noalloc {
+    let one: Simd[u8, 16] = simd.splat(1)
+    if accelerated {
+        return x
+    }
+    let x0 = (x >> 7) & one
+    let x1 = (x >> 6) & one
+    let x2 = (x >> 5) & one
+    let x3 = (x >> 4) & one
+    let x4 = (x >> 3) & one
+    let x5 = (x >> 2) & one
+    let x6 = (x >> 1) & one
+    let x7 = x & one
+
+    let y14 = x3 ^ x5
+    let y13 = x0 ^ x6
+    let y9 = x0 ^ x3
+    let y8 = x0 ^ x5
+    let t0 = x1 ^ x2
+    let y1 = t0 ^ x7
+    let y4 = y1 ^ x3
+    let y12 = y13 ^ y14
+    let y2 = y1 ^ x0
+    let y5 = y1 ^ x6
+    let y3 = y5 ^ y8
+    let t1 = x4 ^ y12
+    let y15 = t1 ^ x5
+    let y20 = t1 ^ x1
+    let y6 = y15 ^ x7
+    let y10 = y15 ^ t0
+    let y11 = y20 ^ y9
+    let y7 = x7 ^ y11
+    let y17 = y10 ^ y11
+    let y19 = y10 ^ y8
+    let y16 = t0 ^ y11
+    let y21 = y13 ^ y16
+    let y18 = x0 ^ y16
+
+    let t2 = y12 & y15
+    let t3 = y3 & y6
+    let t4 = t3 ^ t2
+    let t5 = y4 & x7
+    let t6 = t5 ^ t2
+    let t7 = y13 & y16
+    let t8 = y5 & y1
+    let t9 = t8 ^ t7
+    let t10 = y2 & y7
+    let t11 = t10 ^ t7
+    let t12 = y9 & y11
+    let t13 = y14 & y17
+    let t14 = t13 ^ t12
+    let t15 = y8 & y10
+    let t16 = t15 ^ t12
+    let t17 = t4 ^ t14
+    let t18 = t6 ^ t16
+    let t19 = t9 ^ t14
+    let t20 = t11 ^ t16
+    let t21 = t17 ^ y20
+    let t22 = t18 ^ y19
+    let t23 = t19 ^ y21
+    let t24 = t20 ^ y18
+    let t25 = t21 ^ t22
+    let t26 = t21 & t23
+    let t27 = t24 ^ t26
+    let t28 = t25 & t27
+    let t29 = t28 ^ t22
+    let t30 = t23 ^ t24
+    let t31 = t22 ^ t26
+    let t32 = t31 & t30
+    let t33 = t32 ^ t24
+    let t34 = t23 ^ t33
+    let t35 = t27 ^ t33
+    let t36 = t24 & t35
+    let t37 = t36 ^ t34
+    let t38 = t27 ^ t36
+    let t39 = t29 & t38
+    let t40 = t25 ^ t39
+    let t41 = t40 ^ t37
+    let t42 = t29 ^ t33
+    let t43 = t29 ^ t40
+    let t44 = t33 ^ t37
+    let t45 = t42 ^ t41
+    let z0 = t44 & y15
+    let z1 = t37 & y6
+    let z2 = t33 & x7
+    let z3 = t43 & y16
+    let z4 = t40 & y1
+    let z5 = t29 & y7
+    let z6 = t42 & y11
+    let z7 = t45 & y17
+    let z8 = t41 & y10
+    let z9 = t44 & y12
+    let z10 = t37 & y3
+    let z11 = t33 & y4
+    let z12 = t43 & y13
+    let z13 = t40 & y5
+    let z14 = t29 & y2
+    let z15 = t42 & y9
+    let z16 = t45 & y14
+    let z17 = t41 & y8
+
+    let t46 = z15 ^ z16
+    let t47 = z10 ^ z11
+    let t48 = z5 ^ z13
+    let t49 = z9 ^ z10
+    let t50 = z2 ^ z12
+    let t51 = z2 ^ z5
+    let t52 = z7 ^ z8
+    let t53 = z0 ^ z3
+    let t54 = z6 ^ z7
+    let t55 = z16 ^ z17
+    let t56 = z12 ^ t48
+    let t57 = t50 ^ t53
+    let t58 = z4 ^ t46
+    let t59 = z3 ^ t54
+    let t60 = t46 ^ t57
+    let t61 = z14 ^ t57
+    let t62 = t52 ^ t58
+    let t63 = t49 ^ t58
+    let t64 = z4 ^ t59
+    let t65 = t61 ^ t62
+    let t66 = z1 ^ t63
+    let s0 = t59 ^ t63
+    let s6 = t56 ^ (t62 ^ one)
+    let s7 = t48 ^ (t60 ^ one)
+    let t67 = t64 ^ t65
+    let s3 = t53 ^ t66
+    let s4 = t51 ^ t66
+    let s5 = t47 ^ t65
+    let s1 = t64 ^ (s3 ^ one)
+    let s2 = t55 ^ (t67 ^ one)
+    (s0 << 7) | (s1 << 6) | (s2 << 5) | (s3 << 4) | (s4 << 3) | (s5 << 2) | (s6 << 1) | s7
+}
+
+/// FIPS 197 forward round, in column-major byte order. AddRoundKey is last.
+pub fn aes_round(
+    state: Simd[u8, 16],
+    round_key: Simd[u8, 16],
+    mode: AesRound,
+) -> Simd[u8, 16] noalloc {
+    let mut block: Inline[u8, 16] = [0; 16]
+    let mut key: Inline[u8, 16] = [0; 16]
+    inline.set_lanes(mut block, 0, state)
+    inline.set_lanes(mut key, 0, round_key)
+    let accelerated = if target.arch != (Wasm32 : target.Arch) {
+        native_aes(mut block, key, mode == (LastRound : AesRound))
+    } else {
+        false
+    }
+    let hardware: Simd[u8, 16] = simd.from(block)
+    let s = aes_sub_bytes(state, accelerated)
+    let row = simd.shuffle(s, s, [0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11])
+    let software = match mode {
+        LastRound => row ^ round_key,
+        MixColumns => {
+            let next = simd.shuffle(
+                row,
+                row,
+                [1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12],
+            )
+            let pair = row ^ next
+            let other = simd.shuffle(
+                pair,
+                pair,
+                [2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13],
+            )
+            row ^ pair ^ other ^ aes_xtime(pair) ^ round_key
+        },
+    }
+    if accelerated {
+        hardware
+    } else {
+        software
+    }
+}
+
+pub type ProductLane: key + send = Low64 | High64
+
+fn product_lane(x: Simd[u64, 2], lane: ProductLane) -> u64 noalloc {
+    let mut words: Inline[u64, 2] = [0; 2]
+    inline.set_lanes(mut words, 0, x)
+    match lane {
+        Low64 => words[0],
+        High64 => words[1],
+    }
+}
+
+/// Polynomial product over GF(2), least significant coefficient first.
+pub fn clmul(
+    a: Simd[u64, 2],
+    b: Simd[u64, 2],
+    left: ProductLane,
+    right: ProductLane,
+) -> Simd[u64, 2] noalloc {
+    let mut x = product_lane(a, left)
+    let mut high: u64 = 0
+    let mut y = product_lane(b, right)
+    let mut product: Inline[u64, 2] = [0; 2]
+    let accelerated = if target.arch != (Wasm32 : target.Arch) {
+        native_clmul(mut product, x, y)
+    } else {
+        false
+    }
+    let hardware: Simd[u64, 2] = simd.from(product)
+    let mut lo: u64 = 0
+    let mut hi: u64 = 0
+    for bit in 0u64 .. 64 {
+        let mask = int.wrapping_sub(0u64, y & 1)
+        if !accelerated {
+            lo ^= x & mask
+            hi ^= high & mask
+            high = (high << 1) | (x >> 63)
+            x <<= 1
+            y >>= 1
+        }
+    }
+    let software: Simd[u64, 2] = simd.from([lo, hi])
+    if accelerated {
+        hardware
+    } else {
+        software
+    }
+}

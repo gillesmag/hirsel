@@ -1,0 +1,5 @@
+// expect: refuse CT-1 at 2:1
+@private_kernel
+fn private_branch(key: u32) -> u32 noalloc {
+    if key == 0 { 1 } else { 2 }
+}

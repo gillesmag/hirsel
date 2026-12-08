@@ -302,3 +302,37 @@ int main(int argc, char **argv) {
     };
     vec![(mode, command.output().unwrap())]
 }
+
+#[test]
+fn pqc_simd_value_laws() {
+    let source = include_str!("../../../../core/front/fixtures/simd-crypto.hirsel");
+    let (program, names) = hirsel_core_program_tests::SourceProgram::lower(source, None);
+    let cases: Vec<_> = source
+        .lines()
+        .filter_map(|s| s.strip_prefix("// expect: run "))
+        .map(|s| {
+            let f = names[s.strip_suffix("() = true").unwrap()];
+            let result = eval::run(&program, f, &[], u64::MAX);
+            assert_eq!(result.outcome, eval::Outcome::Returned(vec![1]), "{s}");
+            Case {
+                function: f,
+                args: vec![],
+                limit: u64::MAX,
+                injection: None,
+            }
+        })
+        .collect();
+    assert_eq!(cases.len(), 7);
+    for optimization in [Optimization::None, Optimization::Speed] {
+        let reports = execute_target_object(
+            &program,
+            &cases,
+            "",
+            "",
+            optimization,
+            None,
+            simd_test_target(),
+        );
+        check_native_reports(&program, &program.sites, &cases, reports, true);
+    }
+}

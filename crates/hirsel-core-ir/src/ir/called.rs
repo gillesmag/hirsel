@@ -142,6 +142,9 @@ fn no_callback(op: RtOp) -> bool {
             | Xxh3Stripes
             | Crc32c
             | Crc64Nvme
+            | CtBarrier
+            | TryAesRound
+            | TryClmul
             | TelemetryEmit
             | TelemetryOpen
             | TelemetryClose

@@ -7,7 +7,7 @@ mod emit;
 pub(super) mod inference;
 mod numeric;
 mod substitution;
-use substitution::fill_call_type;
+use substitution::{contained, fill_call_type};
 
 #[derive(Clone, Copy)]
 pub(super) enum DiagnosticCallee {
@@ -188,6 +188,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             _ => return self.call_value(n, callee, args, false, scratch),
         };
+        if p.fns[f].private_kernel && !self.fd.private_kernel {
+            self.refuse(
+                "CT-1",
+                n,
+                "private kernel calls require a checked private kernel",
+            );
+            return (ERROR, None);
+        }
         let source_function = f;
         let (f, reflect) = self.pack_call_overload(f, want);
         let source_flags = p.fn_flags(source_function);
@@ -1614,29 +1622,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.inst(Inst::Store { address: at, value }, n);
         }
         Some(self.pointer(to, n))
-    }
-}
-
-/// Whether type parameter `i` occurs in `ty` as, or inside, a type argument of a generic
-/// other than Option and Result, or an array element (OWN-19). A callable's parameters
-/// and result are not containers.
-fn contained(
-    decls: &crate::Rows<crate::decls::TypeDecl>,
-    t: &impl TyRead,
-    ty: TyId,
-    i: u32,
-    inside: bool,
-) -> bool {
-    match t.kind(ty) {
-        TyKind::Param(j) => inside && *j == i,
-        TyKind::Adt(d, args) => {
-            let inside = inside || !decls[d.index()].structural;
-            args.iter().any(|&a| contained(decls, t, a, i, inside))
-        }
-        TyKind::Tuple(xs) => xs.iter().any(|&x| contained(decls, t, x, i, inside)),
-        TyKind::Array(x, _) => contained(decls, t, *x, i, true),
-        TyKind::View(x) | TyKind::Anchored(x, _) => contained(decls, t, *x, i, inside),
-        _ => false,
     }
 }
 

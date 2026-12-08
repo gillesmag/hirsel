@@ -480,7 +480,10 @@ pub(super) fn check_byte_backing(
         })?;
     }
     if let Some(required) = match place {
-        AllocPlace::ByteHead | AllocPlace::ByteTail(_) | AllocPlace::ConstantCharge => Some(8),
+        AllocPlace::PrivateBytes
+        | AllocPlace::ByteHead
+        | AllocPlace::ByteTail(_)
+        | AllocPlace::ConstantCharge => Some(8),
         AllocPlace::FileBuffer | AllocPlace::FilePartner(_) => Some(4096),
         _ => None,
     } {
@@ -581,4 +584,36 @@ pub(crate) fn inline_bounds(m: &Module, b: &Body) -> Vec<Vec<ElementBound>> {
             bounds
         })
         .collect()
+}
+
+pub(super) fn check_allocation_place(c: &mut Ctx, place: AllocPlace) -> R {
+    match place {
+        AllocPlace::Region(v) => need(
+            *c.ptr_pointee(v)? == Pointee::Token(TokenKind::Region),
+            || "alloc region operand must be a region token".into(),
+        )?,
+        AllocPlace::Like(v) => need(
+            matches!(
+                c.ptr_pointee(v)?,
+                Pointee::Node(_) | Pointee::Storage(_) | Pointee::Env(_)
+            ),
+            || "alloc like operand must be a block pointer".into(),
+        )?,
+        AllocPlace::ByteTail(v) | AllocPlace::FilePartner(v) => need(
+            matches!(
+                c.ptr_pointee(v)?,
+                Pointee::Storage(FieldTy::Seq(elem)) if **elem == FieldTy::Scalar(Scalar::U8)
+            ),
+            || "byte backing partner must be byte storage".into(),
+        )?,
+        AllocPlace::LentFrame(addr) => {
+            c.range(addr)?;
+        }
+        AllocPlace::Current
+        | AllocPlace::PrivateBytes
+        | AllocPlace::ByteHead
+        | AllocPlace::ConstantCharge
+        | AllocPlace::FileBuffer => {}
+    }
+    Ok(())
 }

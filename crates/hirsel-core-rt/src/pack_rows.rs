@@ -20,6 +20,8 @@ mod functions {
     pub(super) use hirsel_rt_host::crc::*;
     pub(super) use hirsel_rt_host::crc32c::*;
     pub(super) use hirsel_rt_host::cred::*;
+    pub(super) use hirsel_rt_host::crypto_packet::*;
+    pub(super) use hirsel_rt_host::ct::*;
     pub(super) use hirsel_rt_host::entry::hirsel_core_launch_word;
     pub(super) use hirsel_rt_host::env::*;
     pub(super) use hirsel_rt_host::exec::narrow::*;

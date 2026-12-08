@@ -1,0 +1,85 @@
+// Fixed-shape private arithmetic. Region creation admits the public size
+// before the caller writes any key material. The backing buffer never grows.
+pub opaque type Mask {
+    bits: u64
+}
+
+pub opaque resource type PrivateRegion {
+    storage: Bytes
+} drop(slot) noalloc {}
+
+@private_kernel
+fn opaque_word(value: u64) -> u64 noalloc
+
+fn private_buffer(size: u64) -> Result[Bytes, Capacity]
+
+@private_kernel
+fn require_shape(ok: bool) noalloc
+
+@private_kernel
+pub fn barrier_u64(value: u64) -> u64 noalloc {
+    opaque_word(value)
+}
+
+@private_kernel
+pub fn barrier_u32(value: u32) -> u32 noalloc {
+    int.truncate(opaque_word(int.widen(value)))
+}
+
+@private_kernel
+pub fn barrier_u16(value: u16) -> u16 noalloc {
+    int.truncate(opaque_word(int.widen(value)))
+}
+
+@private_kernel
+fn zero_mask(word: u64) -> Mask noalloc {
+    let high = (word | int.wrapping_neg(word)) >> 63
+    Mask(bits: opaque_word(int.wrapping_sub(high, 1)))
+}
+
+@private_kernel
+pub fn select_u32(mask: Mask, on_true: u32, on_false: u32) -> u32 noalloc {
+    let bits: u32 = int.truncate(opaque_word(mask.bits))
+    (on_true & bits) | (on_false & ~bits)
+}
+
+@private_kernel
+pub fn eq_fixed(left: Bytes, right: Bytes) -> Mask noalloc {
+    let count = list.len(left)
+    require_shape(count == list.len(right))
+    let mut diff: u64 = 0
+    for i in 0u64 .. count {
+        diff = opaque_word(diff | int.widen(left[i] ^ right[i]))
+    }
+    zero_mask(diff)
+}
+
+@private_kernel
+pub fn lookup_u8(table: Bytes, index: u8) -> u8 noalloc {
+    require_shape(list.len(table) == 256)
+    let mut word: u64 = 0
+    for i in 0u64 .. 256 {
+        let mask = zero_mask(i ^ int.widen(index))
+        word |= opaque_word(int.widen(table[i])) & mask.bits
+    }
+    int.truncate(word)
+}
+
+pub fn allocate(size: u64) -> Result[PrivateRegion, Capacity] {
+    let mut storage = private_buffer(size)?
+    list.fill(mut storage, size, 0)
+    match PrivateRegion(storage: take storage) {
+        Ok(take made) => Ok(take made),
+        Error((capacity, _)) => Error(capacity),
+    }
+}
+
+pub fn from_bytes(input: Bytes) -> Result[PrivateRegion, Capacity] {
+    let mut slot = allocate(list.len(input))?
+    list.copy_from_slice(mut slot.storage, 0, input)
+    Ok(take slot)
+}
+
+pub fn wipe(take slot: PrivateRegion) noalloc {
+    let _ = take slot
+}

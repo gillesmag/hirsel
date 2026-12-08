@@ -88,6 +88,8 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ("check", "xxh3_short") => (0, 1),
         ("check", "xxh3_short_inline") => (0, 2),
         ("check", "xxh3_stripe" | "xxh3_stripes") => (0, 4),
+        ("simd", "native_aes" | "native_clmul") => (0, 3),
+        ("ct", "opaque_word" | "private_buffer" | "require_shape") => (0, 1),
         ("crc32c" | "crc64nvme", "native_update") => (0, 2),
         ("telemetry", "emit") => (1, 3),
         ("telemetry", "open") => (0, 2),
@@ -286,6 +288,32 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 "xxh3_stripe" => Some(self.xxh3_stripe(vals[0]?, vals[1]?, vals[2]?, vals[3]?, n)),
                 _ => None,
             };
+        }
+        if module == ["simd"] {
+            let op = match name {
+                "native_aes" => RtOp::TryAesRound,
+                "native_clmul" => RtOp::TryClmul,
+                _ => return None,
+            };
+            let args = [
+                Arg::Value(vals[0]?),
+                Arg::Value(vals[1]?),
+                Arg::Value(vals[2]?),
+            ];
+            return Some(Some(self.runtime_row(op, &args, n)?[0]));
+        }
+        if module == ["ct"] {
+            let input = vals[0]?;
+            if name == "require_shape" {
+                self.or_bounds(input, n);
+                return Some(None);
+            }
+            if name == "opaque_word" {
+                return Some(Some(
+                    self.runtime_row(RtOp::CtBarrier, &[Arg::Value(input)], n)?[0],
+                ));
+            }
+            return Some(self.private_buffer(input, result, n));
         }
         let checksum = match (module, name) {
             ([m], "native_update") if m == "crc32c" => Some((RtOp::Crc32c, Scalar::U32)),

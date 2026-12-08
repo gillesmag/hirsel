@@ -172,7 +172,10 @@ impl Function<'_, '_, '_> {
 
     pub(super) fn simd_shuffle(&mut self, result: ValueId, a: ValueId, b: ValueId, lanes: LaneMap) {
         let native = ssa_type(self.body.values[result.index()]);
-        let width = native.lane_bits() as usize / 8;
+        let Ty::Vector(shape) = self.body.values[result.index()] else {
+            unreachable!("verified vector shuffle")
+        };
+        let width = shape.lane().size() as usize;
         let per_part = 16 / width;
         let count = lanes.indices().len();
         let mut input_parts = Vec::with_capacity(count / per_part);

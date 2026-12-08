@@ -128,6 +128,14 @@ pub unsafe fn release_page(
 ) {
     // SAFETY: the outstanding slot pins the page through publication.
     let header = unsafe { page.as_ref() };
+    if unsafe { Page::kind(page) } == abi_layout::NATIVE_PRIVATE_BYTES {
+        // SAFETY: this kind reserves an exact length word immediately before
+        // its payload. The last owner still holds the whole slot exclusively.
+        unsafe {
+            let bytes = payload.as_ptr().cast::<usize>().sub(1).read();
+            crate::abi::hirsel_core_ct_erase(payload.as_ptr(), bytes as u64);
+        }
+    }
     header.forget_raw(payload);
     let heap = &header.heap;
     #[cfg(any(

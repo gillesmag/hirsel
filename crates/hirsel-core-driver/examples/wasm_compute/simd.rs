@@ -202,13 +202,13 @@ pub(super) fn check(checkout: &Path, kit: &ComputeKit) -> Result<()> {
         "base64",
         &["rfc4648", "vector_blocks_match_rfc4648"],
     )?;
-    for name in ["simd-stored", "simd-operations", "simd-differential"] {
-        let calls = integers(
-            &libraries,
-            kit,
-            &fs::read_to_string(fixtures.join(format!("{name}.hirsel")))?,
-        )?;
-        println!("{name}: {calls} Wasmtime calls agreed with the corpus");
+    for name in [
+        "simd-stored",
+        "simd-operations",
+        "simd-differential",
+        "simd-crypto",
+    ] {
+        integer_fixture(checkout, kit, name)?;
     }
     native_offsets(kit)?;
     let calls = floats(
@@ -217,5 +217,16 @@ pub(super) fn check(checkout: &Path, kit: &ComputeKit) -> Result<()> {
         &fs::read_to_string(fixtures.join("float-simd/words.jsonl"))?,
     )?;
     println!("float-simd: {calls} Wasmtime lane results agreed with the stored oracle");
+    Ok(())
+}
+
+pub(super) fn integer_fixture(checkout: &Path, kit: &ComputeKit, name: &str) -> Result<()> {
+    let libraries = checkout.join("core");
+    let file = libraries
+        .join("front/fixtures")
+        .join(format!("{name}.hirsel"));
+    let calls = integers(&libraries, kit, &fs::read_to_string(file)?)?;
+    assert!(calls > 0, "{name} has no expected calls");
+    println!("{name}: {calls} Wasmtime calls agreed with the corpus");
     Ok(())
 }

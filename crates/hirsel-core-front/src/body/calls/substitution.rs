@@ -52,3 +52,26 @@ pub(super) fn fill_call_type(
         _ => ty,
     }
 }
+
+/// Whether type parameter `i` occurs in `ty` as, or inside, a type argument of a generic
+/// other than Option and Result, or an array element (OWN-19). A callable's parameters
+/// and result are not containers.
+pub(super) fn contained(
+    decls: &crate::Rows<crate::decls::TypeDecl>,
+    t: &impl TyRead,
+    ty: TyId,
+    i: u32,
+    inside: bool,
+) -> bool {
+    match t.kind(ty) {
+        TyKind::Param(j) => inside && *j == i,
+        TyKind::Adt(d, args) => {
+            let inside = inside || !decls[d.index()].structural;
+            args.iter().any(|&a| contained(decls, t, a, i, inside))
+        }
+        TyKind::Tuple(xs) => xs.iter().any(|&x| contained(decls, t, x, i, inside)),
+        TyKind::Array(x, _) => contained(decls, t, *x, i, true),
+        TyKind::View(x) | TyKind::Anchored(x, _) => contained(decls, t, *x, i, inside),
+        _ => false,
+    }
+}

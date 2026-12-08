@@ -248,7 +248,7 @@ item        = { attribute }, ( [ visibility ], [ "cold" ], function
             | [ visibility, [ "opaque" ] ], type-def | [ visibility ], const-def
             | "const", "_", ":", type, "=", expression )
             | "clone", fn-header, block ;
-attribute   = "@", ( "test" | "codec_value" | "compact", "(", ( "u16" | "u32" | "u64" ), ")" ) ;
+attribute   = "@", ( "test" | "codec_value" | "private_kernel" | "compact", "(", ( "u16" | "u32" | "u64" ), ")" ) ;
 visibility  = "pub" | "pkg" ;
 const-def   = "const", name, ":", type, "=", expression ;
 function    = "fn", name, fn-header, block ;
@@ -402,7 +402,7 @@ a type ([OWN-5](ownership.md#own-5-availability)); `let x` alone is refused here
 or `match` subject cannot end in an unparenthesized block. `for` patterns, `let` patterns
 without `else`, and `let`-condition patterns are checked for refutability after parsing
 ([LANG-17](language.md#lang-17-match)). An attribute applies only to its own target:
-`@test` and `@codec_value` to a function, `@compact` to a `type` that is neither `resource` nor `scoped`; a repeated
+`@test`, `@codec_value`, and `@private_kernel` to a function, `@compact` to a `type` that is neither `resource` nor `scoped`; a repeated
 attribute is refused by [LANG-7](language.md#lang-7-names), and an attribute on another item, a representation keyword on an alias,
 and `drop` on a declaration that is not `resource` are refused. In `bytes size: u64`, the mark
 declares `size` to be a byte count and the caller writes `bytes e`. In `bytes: u64`, LANG-2
