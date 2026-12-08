@@ -685,7 +685,7 @@ impl Packs {
             return Ok(());
         }
         let Some(capacity) = self.capacity else {
-            return self.commit_product();
+            return self.commit_product(|_| false);
         };
         #[cfg(any(test, feature = "native-test-fixtures"))]
         self.publish_rendezvous();

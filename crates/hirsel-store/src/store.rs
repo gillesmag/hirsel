@@ -602,6 +602,23 @@ impl Store {
             None => Ok(()),
         }
     }
+    /// Publish an image atomically, packing its index records and body heads
+    /// apart from source text and IR. A cold interface or authority walk can
+    /// then read ahead without pulling in the bodies those records describe.
+    pub fn commit_image(&self, index: impl IntoIterator<Item = ContentHash>) -> io::Result<()> {
+        let own = self
+            .own
+            .as_ref()
+            .filter(|shared| shared.trust == Trust::Product)
+            .ok_or_else(|| io::Error::other("indexed publication needs a product store"))?;
+        let index: rustc_hash::FxHashSet<_> = index.into_iter().map(|key| key.0).collect();
+        own.with(|packs| {
+            packs.commit_product(|(kind, key)| {
+                matches!(kind, kind::HEAD | kind::SELECTION)
+                    || (kind == kind::RECORD && index.contains(&key))
+            })
+        })
+    }
     /// The `kind` entry under `key` of this store's origin: the shipped
     /// layer's, else its own.
     pub fn entry(&self, kind: u8, key: ContentHash) -> io::Result<Option<Entry>> {

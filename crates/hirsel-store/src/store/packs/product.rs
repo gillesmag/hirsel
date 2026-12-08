@@ -7,38 +7,30 @@ use std::os::unix::fs::PermissionsExt;
 impl Packs {
     /// Stage a whole generation before publishing it. Split the sorted keys
     /// into bounded packs so a writer's insertion order cannot set pack boundaries.
-    pub(super) fn commit_product(&mut self) -> io::Result<()> {
+    pub(in crate::store) fn commit_product(
+        &mut self,
+        index: impl Fn(Name) -> bool,
+    ) -> io::Result<()> {
+        assert!(self.capacity.is_none());
+        if self.pending.is_empty() {
+            return Ok(());
+        }
         let limit = max_pack_bytes()?;
         let tmp = self.root.join(TMP);
         make_dir(&tmp)?;
         let (staged, _staged_lock) = Self::locked_staging_dir(&tmp)?;
         Self::sweep_product_tmp(&self.root)?;
-        let mut entries: Vec<_> = self
-            .pending
-            .iter()
-            .map(|(&key, entry)| put(key, Entry::Pending(entry.bytes.clone()), None))
-            .collect();
-        entries.sort_unstable_by_key(|entry| (entry.name, entry.kind, entry.origin));
-
-        let mut size = hpack::Size::default();
-        let mut batch = Vec::new();
-        for entry in entries {
-            let len = entry.bytes.len();
-            if !size.try_add(len, entry.origin, None, limit.min(HOLD)) {
-                if !batch.is_empty() {
-                    self.stage_product_pack(staged.path(), std::mem::take(&mut batch))?;
-                }
-                size = hpack::Size::default();
-                if !size.try_add(len, entry.origin, None, limit) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::FileTooLarge,
-                        "product pack entry exceeds the process file size limit",
-                    ));
-                }
-            }
-            batch.push(entry);
+        let mut groups = [Vec::new(), Vec::new()];
+        for (&key, entry) in &self.pending {
+            groups[usize::from(index(key.0))].push(put(
+                key,
+                Entry::Pending(entry.bytes.clone()),
+                None,
+            ));
         }
-        self.stage_product_pack(staged.path(), batch)?;
+        for entries in groups {
+            self.stage_product_group(staged.path(), entries, limit)?;
+        }
 
         // Writers stage independently. The directory lock assigns commit order
         // and keeps the rename atomic for readers of several packs.
@@ -58,6 +50,37 @@ impl Packs {
         drop(_staged_lock);
         self.pending.clear();
         self.listed = false;
+        Ok(())
+    }
+
+    fn stage_product_group(
+        &self,
+        dir: &Path,
+        mut entries: Vec<Put<Entry>>,
+        limit: u64,
+    ) -> io::Result<()> {
+        entries.sort_unstable_by_key(|entry| (entry.name, entry.kind, entry.origin));
+        let mut size = hpack::Size::default();
+        let mut batch = Vec::new();
+        for entry in entries {
+            let len = entry.bytes.len();
+            if !size.try_add(len, entry.origin, None, limit.min(HOLD)) {
+                if !batch.is_empty() {
+                    self.stage_product_pack(dir, std::mem::take(&mut batch))?;
+                }
+                size = hpack::Size::default();
+                if !size.try_add(len, entry.origin, None, limit) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::FileTooLarge,
+                        "product pack entry exceeds the process file size limit",
+                    ));
+                }
+            }
+            batch.push(entry);
+        }
+        if !batch.is_empty() {
+            self.stage_product_pack(dir, batch)?;
+        }
         Ok(())
     }
 

@@ -580,7 +580,7 @@ impl Driver {
         let indexed = Arc::new(crate::image_index::DiskIndex::new(&store_path)?);
         let mut writer = crate::image_index::Writer::new(Reader::new(namespace, indexed.clone()));
         let relocation: Arc<dyn Relocate> = producing.clone();
-        let (directory, sections, pages) =
+        let (directory, declarations, sections, pages) =
             relocate::with(Some(relocation), || -> io::Result<_> {
                 let mut files = Vec::new();
                 let mut sources = Map::default();
@@ -647,10 +647,11 @@ impl Driver {
                     resources: Table::default(),
                     authority,
                 };
+                let declarations = directory.declarations;
                 let directory = store.put(&encode(&directory)?)?;
                 // The writer encodes its tables' rows as it finishes.
                 let (sections, pages) = writer.finish(&store)?;
-                Ok((directory, sections, pages))
+                Ok((directory, declarations, sections, pages))
             })?;
         let imports = producing.finish(
             toolchain.content()?,
@@ -660,18 +661,16 @@ impl Driver {
         )?;
         let imports = store.put(&encode(&imports)?)?;
         let sections_hash = store.put(&sections.encode()?)?;
-        let identity = store.put(&encode(&ImageRoot {
+        let identity = ImageRoot {
             compiler: self.compiler.checker().0,
             directory,
             namespace,
             source_stamp: key,
             sections: sections_hash,
             imports: Some(imports),
-        })?)?;
+        }
+        .publish(&store, declarations, &sections.pages)?;
         indexed.publish(identity, sections, pages);
-        store.select("image-root", identity)?;
-        // An image is a product: its packs are on disk before it is named.
-        store.commit()?;
         crate::store::collect::commit_entry(&store_path)?;
         meter.finish("package image publication");
         PackageImage::open(self.compiler, &store_path, key, vec![])
