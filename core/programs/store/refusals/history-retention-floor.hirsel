@@ -1,0 +1,5 @@
+// expect: refuse PROG-2 at 4:5
+// S3.1 negative control: callers outside history cannot supply a floor to HistoryRetention.
+fn forged_retention_floor() -> store.history.HistoryRetention {
+    store.history.HistoryRetention(floor: 23, earlier: list.new())
+}

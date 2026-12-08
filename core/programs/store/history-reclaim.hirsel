@@ -1,4 +1,76 @@
-pub type HistoryRetention {
-    floor: u64,
+pub const HISTORY_RETENTION_MAX: u64 = 254
+
+pub opaque type HistoryRetention {
     earlier: List[pages.HistoryRef]
+}
+
+pub fn history_retention_empty() -> HistoryRetention {
+    HistoryRetention(earlier: list.new())
+}
+
+pub fn history_retention_from(
+    take earlier: List[pages.HistoryRef],
+) -> Result[HistoryRetention, types.Failure] {
+    if list.len(earlier) > HISTORY_RETENTION_MAX {
+        return Error(format.disk_fault("mark", 112, Malformed))
+    }
+    let mut prev_seq = 0u64
+    for item in earlier {
+        if item.seq <= prev_seq {
+            return Error(format.disk_fault("mark", 112, Malformed))
+        }
+        prev_seq = item.seq
+    }
+    Ok(HistoryRetention(earlier: take earlier))
+}
+
+pub fn history_retention_insert(
+    mut retained: HistoryRetention,
+    item: pages.HistoryRef,
+) -> Result[bool, types.Failure] {
+    if item.seq == 0 {
+        return Error(format.disk_fault("mark", 112, Malformed))
+    }
+    let mut at = 0u64
+    while at < list.len(retained.earlier)
+        && retained.earlier[at].seq < item.seq limit list.len(retained.earlier) {
+        at += 1u64
+    }
+    if at < list.len(retained.earlier) && retained.earlier[at].seq == item.seq {
+        if history_ref_matches(retained.earlier[at], item) {
+            return Ok(false)
+        }
+        return Error(format.disk_fault("mark", 112, Malformed))
+    }
+    if list.len(retained.earlier) >= HISTORY_RETENTION_MAX {
+        return Error(format.disk_fault("mark", 112, Malformed))
+    }
+    types.capacity(list.try_reserve(mut retained.earlier, 1))?
+    list.insert(mut retained.earlier, at, item)
+    Ok(true)
+}
+
+pub fn history_retention_floor(retained: HistoryRetention, current_seq: u64) -> u64 {
+    if list.len(retained.earlier) == 0 {
+        current_seq
+    } else {
+        retained.earlier[0].seq
+    }
+}
+
+pub fn history_retention_len(retained: HistoryRetention) -> u64 {
+    list.len(retained.earlier)
+}
+
+pub fn history_retention_at(retained: HistoryRetention, index: u64) -> pages.HistoryRef {
+    retained.earlier[index]
+}
+
+pub fn history_retention_contains(retained: HistoryRetention, item: pages.HistoryRef) -> bool {
+    list.contains(retained.earlier, item)
+}
+
+pub fn history_retention_into_earlier(take retained: HistoryRetention) -> List[pages.HistoryRef] {
+    let HistoryRetention(earlier: take rows) = take retained
+    take rows
 }

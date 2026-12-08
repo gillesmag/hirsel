@@ -562,7 +562,7 @@ fn restore_emit_bucket(
         1,
         pred,
         mref,
-        history.HistoryRetention(floor: 1, earlier: list.new()),
+        history.history_retention_empty(),
         root,
         act,
     ))?

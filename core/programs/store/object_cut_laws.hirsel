@@ -163,7 +163,7 @@ fn object_locator_boundary(
         fail("one row above the limit did not make two child chunks")
     }
     let ctx = format.DiskContext(store: head.store, role: 2, seq: 5)
-    let retained = history.HistoryRetention(floor: 5, earlier: list.new())
+    let retained = history.history_retention_empty()
     let mark_entry = failure_result_from_rep(history.history_checkpoint_packet(
         mut workspace.packet,
         ctx,
@@ -288,7 +288,7 @@ fn locator_reuse_law(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(), Error] w
     let unchanged = previous.rows[1]
     let parent = pages.HistoryRef(seq: 19, epoch: 1, len: 112, digest: 19)
     let manifest = pages.HistoryRef(seq: 1, epoch: 1, len: 88, digest: 7)
-    let kept = history.HistoryRetention(floor: 20, earlier: list.new())
+    let kept = history.history_retention_empty()
     let ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 20)
     let prior_cut = failure_result_from_rep(history.history_checkpoint_packet(
         mut workspace.packet,
@@ -346,7 +346,7 @@ fn locator_reuse_law(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(), Error] w
         fail("deleting an earlier row rewrote an unchanged chunk or misplaced it")
     }
     let current_ctx = format.DiskContext(store: store_key_to_rep(id), role: 2, seq: 24)
-    let retained = history.HistoryRetention(floor: 24, earlier: list.new())
+    let retained = history.history_retention_empty()
     let current_cut = failure_result_from_rep(history.history_checkpoint_packet(
         mut workspace.packet,
         current_ctx,

@@ -746,20 +746,17 @@ fn bucket_m2_law_retained() -> Result[(), Error] {
         locate_end: 0,
     )
     let cut = failure_result_from_rep(object_writer.history_retain(before, twenty, 24, 1))?
-    if cut.floor != 24 || list.len(cut.earlier) != 0 {
+    if history.history_retention_floor(cut, 24) != 24 || history.history_retention_len(cut) != 0 {
         fail("retain 1 kept an older checkpoint")
     }
-    let short = history.HistoryMark(
-        activation: history.HistoryActivation(number: 0, binding: [0; 32]),
-        manifest: twenty_four,
-        floor: 24,
-        retained: list.new(),
-        depth: 0,
-        locate_at: 0,
-        locate_end: 0,
-    )
+    let mut short = before
+    short.manifest = twenty_four
+    short.floor = 24
+    short.retained = list.new()
     let widened = failure_result_from_rep(object_writer.history_retain(short, twenty_four, 28, 3))?
-    if widened.floor != 24 || list.len(widened.earlier) != 1 || widened.earlier[0].seq != 24 {
+    if history.history_retention_floor(widened, 28) != 24
+        || history.history_retention_len(widened) != 1
+        || history.history_retention_at(widened, 0).seq != 24 {
         fail("raising retain revived a checkpoint")
     }
     Ok(())

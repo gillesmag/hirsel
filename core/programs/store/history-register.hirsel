@@ -359,7 +359,7 @@ pub fn history_genesis_packet(
 ) -> Result[pages.HistoryRef, types.Failure] {
     let ctx = format.DiskContext(store: id, role: 2, seq: 1)
     let none = pages.HistoryRef(seq: 0, epoch: 0, len: 0, digest: 0)
-    let retained = HistoryRetention(floor: 1, earlier: list.new())
+    let retained = history_retention_empty()
     history_checkpoint_packet(
         mut raw,
         ctx,

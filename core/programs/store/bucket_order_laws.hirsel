@@ -479,7 +479,7 @@ fn witness_cut(
     bucket_m2_object_header(mut raw_manifest, id, 1, generation)?
     let reference = history.history_new_ref(generation, pair.epoch, raw_manifest)
     let mut raw_entry: Bytes = list.with_capacity(1024)
-    let retained = history.HistoryRetention(floor: pos, earlier: list.new())
+    let retained = history.history_retention_empty()
     let locate = history.HistoryLocateRoot(depth: 0, rows: list.new())
     let entry_ref = failure_result_from_rep(history.history_checkpoint_packet(
         mut raw_entry,

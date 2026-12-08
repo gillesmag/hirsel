@@ -43,10 +43,18 @@ pub fn history_checkpoint_packet(
     locator: HistoryLocateRoot,
     activation: HistoryActivation,
 ) -> Result[pages.HistoryRef, types.Failure] {
+    if ctx.seq == 0
+        || (
+            list.len(retained.earlier) != 0
+                && retained.earlier[list.len(retained.earlier) - 1].seq >= ctx.seq
+        ) {
+        return Error(format.disk_fault("mark", 112, Malformed))
+    }
+    let floor = history_retention_floor(retained, ctx.seq)
     history_packet_header(mut raw, ctx, epoch, kind, predecessor)?
     list.fill(mut raw, 16, 0u8)
     history_mark_ref(mut raw, manifest)
-    list.put_word_le(mut raw, retained.floor)
+    list.put_word_le(mut raw, floor)
     list.push(mut raw, locator.depth)
     let earlier_count: u32 = int.narrow(list.len(retained.earlier))
     list.put_word_le(mut raw, earlier_count)
@@ -302,7 +310,7 @@ pub fn history_checkpoint_candidate(
     )?
     candidate.entry = base
     candidate.checkpoint = base
-    candidate.floor = retained.floor
+    candidate.floor = history_retention_floor(retained, seq)
     Ok(candidate)
 }
 

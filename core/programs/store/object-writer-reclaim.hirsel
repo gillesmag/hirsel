@@ -7,8 +7,11 @@ pub fn history_retain(
     if retain == 0 {
         return Error(Missing("retain"))
     }
+    if current_seq == 0 || prior.seq >= current_seq {
+        return Error(format.disk_fault("mark", 112, Malformed))
+    }
     if retain == 1 {
-        return Ok(history.HistoryRetention(floor: current_seq, earlier: list.new()))
+        return Ok(history.history_retention_empty())
     }
     let preceding = list.len(previous.retained)
     let room: u64 = int.widen(retain - 1)
@@ -20,8 +23,7 @@ pub fn history_retain(
                 list.push(mut earlier, previous.retained[i])
             }
             list.push(mut earlier, prior)
-            let floor = earlier[0].seq
-            Ok(history.HistoryRetention(floor, earlier: take earlier))
+            history.history_retention_from(take earlier)
         },
     )
 }

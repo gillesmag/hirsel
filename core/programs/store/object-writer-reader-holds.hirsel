@@ -63,24 +63,25 @@ pub fn reader_retain_for_cut(
     deadline: u64,
 ) -> Result[history.HistoryRetention, types.Failure] waits {
     let mut retention = take ordinary
-    if list.len(requested) == 0 || list.len(retention.earlier) == 254 {
+    if list.len(requested) == 0
+        || history.history_retention_len(retention) == history.HISTORY_RETENTION_MAX {
         return Ok(take retention)
     }
     let head = history.register_head(lane.register)
     let mut live = cut_locator_names(locator)?
-    for item in retention.earlier {
+    for i in 0u64 .. history.history_retention_len(retention) {
         let _ = checkpoint_additional_closure(
             mut lane.client,
             head,
-            item,
+            history.history_retention_at(retention, i),
             map.new(),
             mut live,
             deadline,
         )?
     }
     let mut oldest = head.entry
-    if list.len(retention.earlier) != 0 {
-        oldest = retention.earlier[0]
+    if history.history_retention_len(retention) != 0 {
+        oldest = history.history_retention_at(retention, 0)
         let _ = history.retained_entry_names(
             mut lane.client,
             head.store,
@@ -93,14 +94,15 @@ pub fn reader_retain_for_cut(
     }
     let mut used = 0u64
     let mut index = list.len(previous.retained) + 1u64
-    while index != 0 && list.len(retention.earlier) < 254 limit index {
+    while index != 0
+        && history.history_retention_len(retention) < history.HISTORY_RETENTION_MAX limit index {
         index -= 1u64
         let item = if index == list.len(previous.retained) {
             head.checkpoint
         } else {
             previous.retained[index]
         }
-        if !list.contains(requested, item) || list.contains(retention.earlier, item) {
+        if !list.contains(requested, item) || history.history_retention_contains(retention, item) {
             continue
         }
         let mut added: Map[String, ()] = map.new()
@@ -146,14 +148,7 @@ pub fn reader_retain_for_cut(
         if item.seq < oldest.seq {
             oldest = item
         }
-        let mut at = 0u64
-        while at < list.len(retention.earlier)
-            && retention.earlier[at].seq < item.seq limit list.len(retention.earlier) {
-            at += 1u64
-        }
-        types.capacity(list.try_reserve(mut retention.earlier, 1))?
-        list.insert(mut retention.earlier, at, item)
-        retention.floor = order.min(retention.floor, item.seq)
+        let _ = history.history_retention_insert(mut retention, item)?
     }
     Ok(take retention)
 }

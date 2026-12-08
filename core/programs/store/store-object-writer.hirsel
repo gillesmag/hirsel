@@ -1419,7 +1419,7 @@ fn object_cut_work(
                 activation,
                 mut workspace,
             ))?
-            let history.HistoryRetention(earlier: take retained, ..) = take retention
+            let retained = history.history_retention_into_earlier(take retention)
             let event = prepare_cut_publication(
                 db,
                 delta,

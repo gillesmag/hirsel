@@ -1550,7 +1550,7 @@ fn test_place_restore_bad_signature(
         head_a.authority_kind,
         history.history_length(e1_pred, base1_row.entry.seq - 1),
         bad_mref,
-        history.HistoryRetention(floor: base1_row.entry.seq, earlier: list.new()),
+        history.history_retention_empty(),
         loc_root,
         e1_mark.activation,
     )))?

@@ -395,3 +395,154 @@ fn bucket_head_bound(r: Random, tasks: Tasks, s: s3.bucket.Bucket) -> Result[(),
     }
     Ok(())
 }
+
+@test
+fn checkpoint_floor_is_derived_from_retained_rows(
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let sim = s3.bucket.start(tasks, c, s3.bucket.spec(30544))
+    let mut client = bucket_law_client_with(sim, tasks, "s3.test", 1, true)?
+    let deadline = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let authority = failure_result_from_rep(history.history_config_bytes(
+        history.object_history_config(s3.bucket_config(client), "bucket"),
+    ))?
+    let store = store_key_to_rep(StoreId(hi: 2, lo: 7))
+    let ten = pages.HistoryRef(seq: 10, epoch: 1, len: 229, digest: 10)
+    let twenty = pages.HistoryRef(seq: 20, epoch: 1, len: 229, digest: 20)
+    let parent = pages.HistoryRef(seq: 23, epoch: 1, len: 112, digest: 23)
+    let image = pages.HistoryRef(seq: 3, epoch: 1, len: 88, digest: 3)
+    let previous = history.HistoryHead(
+        authority_kind: 1,
+        store,
+        pair: history.HistoryPair(epoch: 1, holder: store),
+        activation: 0,
+        entry: parent,
+        checkpoint: twenty,
+        floor: 20,
+        binding: [0; 32],
+        origin: None,
+    )
+    let mut work = failure_result_from_rep(history.history_buffers(1057000))?
+    let mut head_bytes: Bytes = list.with_capacity(16384)
+    // Negative runtime controls: unsorted, duplicate, and seq >= checkpoint are refused.
+    let mut bad_order: List[pages.HistoryRef] = list.with_capacity(2)
+    list.push(mut bad_order, twenty)
+    list.push(mut bad_order, ten)
+    let Error(Corrupt(_)) = history.history_retention_from(take bad_order) else {
+        fail("unsorted earlier list was accepted")
+    }
+    let mut dup_order: List[pages.HistoryRef] = list.with_capacity(2)
+    list.push(mut dup_order, twenty)
+    list.push(mut dup_order, twenty)
+    let Error(Corrupt(_)) = history.history_retention_from(take dup_order) else {
+        fail("duplicate earlier sequence was accepted")
+    }
+    let mut future_rows: List[pages.HistoryRef] = list.with_capacity(1)
+    list.push(mut future_rows, pages.HistoryRef(seq: 24, epoch: 1, len: 229, digest: 24))
+    let future_retained = failure_result_from_rep(history.history_retention_from(take future_rows))?
+    let Error(
+        Corrupt(_),
+    ) = history.history_checkpoint_candidate(
+        previous,
+        image,
+        future_retained,
+        history.HistoryLocateRoot(depth: 0, rows: list.new()),
+        None,
+        mut work,
+    ) else {
+        fail("earlier row at checkpoint sequence 24 was accepted")
+    }
+    let expected: Inline[u64, 3] = [24, 20, 10]
+    for count in 0u64 .. 3 {
+        let retained = if count == 0 {
+            history.history_retention_empty()
+        } else {
+            let mut base_rows: List[pages.HistoryRef] = list.with_capacity(1)
+            list.push(mut base_rows, twenty)
+            let mut draft = failure_result_from_rep(history.history_retention_from(take base_rows))?
+            if count == 2 {
+                let inserted = failure_result_from_rep(history.history_retention_insert(
+                    mut draft,
+                    ten,
+                ))?
+                if !inserted {
+                    fail("granting earlier row 10 onto [20] did not insert")
+                }
+            }
+            take draft
+        }
+        let head = failure_result_from_rep(history.history_checkpoint_candidate(
+            previous,
+            image,
+            retained,
+            history.HistoryLocateRoot(depth: 0, rows: list.new()),
+            None,
+            mut work,
+        ))?
+        failure_result_from_rep(history.history_encode_head(mut head_bytes, head, authority))?
+        // Literal Format 22 frame starts + header widths + payload offsets.
+        if format.read_le(head_bytes, 88 + 96, 8) != expected[count]
+            || format.read_le(work.packet, 128 + 32, 8) != expected[count]
+            || format.read_le(work.packet, 128 + 41, 4) != count
+            || (count != 0 && format.read_le(work.packet, 128 + 85, 8) != expected[count])
+            || (count == 2 && format.read_le(work.packet, 128 + 85 + 32, 8) != 20) {
+            fail("checkpoint 24 did not encode the floor from the retained row order")
+        }
+        if count != 2 {
+            continue
+        }
+        let mut bad_mark = clone(list.slice(work.packet, 0, 277))
+        list.set_word_le(mut bad_mark, 128 + 32, 20u64)
+        failure_result_from_rep(types
+            .capacity(format.history_seal(
+            mut bad_mark,
+            format.DiskContext(store, role: 2, seq: 24),
+            112,
+            0x0090,
+        )))?
+        list.append(mut bad_mark, list.slice(work.packet, 277, list.len(work.packet)))
+        let bad_ref = history.history_new_ref(24, 1, bad_mark)
+        let Error(
+            Corrupt(fault),
+        ) = history.history_read_mark("bad MARK floor", store, bad_ref, bad_mark) else {
+            fail("an internally inconsistent, resealed MARK was accepted")
+        }
+        let Malformed = fault.why else {
+            fail("the resealed MARK was not refused as Malformed")
+        }
+        if fault.offset != 112 {
+            fail("the resealed MARK was not refused at its floor witness")
+        }
+        let key = history.history_key("e-", head.checkpoint)
+        let (stored, _) = s3.store(mut client, key, clone(work.packet), deadline)
+        if let Error(_) = stored {
+            fail("could not plant the valid MARK")
+        }
+        let mut bad_head = clone(list.slice(head_bytes, 0, 224))
+        list.set_word_le(mut bad_head, 88 + 96, 20u64)
+        failure_result_from_rep(types
+            .capacity(format.history_seal(
+            mut bad_head,
+            format.DiskContext(store, role: 7, seq: 24),
+            72,
+            0x00A0,
+        )))?
+        list.append(mut bad_head, list.slice(head_bytes, 224, list.len(head_bytes)))
+        let capture = failure_result_from_rep(history.history_decode_head(bad_head))?
+        let Error(
+            Corrupt(mismatch),
+        ) = history.history_checkpoint(mut client, capture.head, deadline) else {
+            fail("checked checkpoint admitted a valid MARK against a different HEAD floor")
+        }
+        let Malformed = mismatch.why else {
+            fail("HEAD/MARK mismatch was not refused as Malformed")
+        }
+        if mismatch.offset != 112 {
+            fail("HEAD/MARK mismatch was not refused at the MARK witness")
+        }
+    }
+    let _ = take client
+    let _ = bucket_law_finish(take sim)
+    Ok(())
+}

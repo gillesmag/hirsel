@@ -214,9 +214,9 @@ pub fn law_reclaim_historical_group(
         let retained = if keep {
             let mut roots: List[pages.HistoryRef] = list.new()
             list.push(mut roots, before.checkpoint)
-            history.HistoryRetention(floor: before.checkpoint.seq, earlier: take roots)
+            history.history_retention_from(take roots)?
         } else {
-            history.HistoryRetention(floor: pos, earlier: list.new())
+            history.history_retention_empty()
         }
         let HistoryApplied(
             _,
