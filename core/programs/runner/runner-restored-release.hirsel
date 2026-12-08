@@ -245,7 +245,12 @@ fn retention_code(
 }
 
 pub fn described_release(description: Describe) -> Result[Bytes, std.codec.EncodeError] {
-    contract_release(description.exported, description.bindings, description.hooks)
+    contract_release(
+        description.exported,
+        description.bindings,
+        description.hooks,
+        description.host_entries,
+    )
 }
 
 // The host uses the saved Describe to select a retained executable for this

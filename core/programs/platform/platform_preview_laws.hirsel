@@ -268,21 +268,6 @@ fn entry_of(identity: u8, revision: u8) -> runner.Exported {
     )
 }
 
-// A Describe of image `digest` exporting `entries`.
-fn describing(digest: Bytes, take entries: List[runner.Exported]) -> runner.Describe {
-    runner.Describe(
-        digest: clone(digest),
-        target: "t",
-        n_place: 1u64,
-        revision: clone(digest),
-        exported: take entries,
-        tables: list.new(),
-        bindings: list.new(),
-        hooks: list.new(),
-        sizing: None,
-    )
-}
-
 // L54 `deploy_preview` (launch.md "Deploy preview"): the deploy's report shows what NEW
 // changes. OLD exports entries 1 and 2 at revision 1, and NEW, an edit that swaps the
 // tool entry 2 reaches and adds entry 3, exports 1 at revision 1, 2 at revision 2 and 3:

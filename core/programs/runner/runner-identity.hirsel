@@ -24,6 +24,12 @@ pub fn identity_digest(description: Describe) -> Result[Bytes, RegisterError] {
         description.hooks,
     )
         ?=> |_| Bounds
+    std.codec.encode(
+        (std.codec.of() : std.codec.Codec[List[HubExport]]),
+        mut payload,
+        description.host_entries,
+    )
+        ?=> |_| Bounds
     let mut hash = std.sha256.start()
     let domain = string.as_bytes("hirsel.identity.v1")
     std.sha256.add_byte(mut hash, 18u8)
@@ -122,6 +128,24 @@ fn take_description(raw: Bytes, mut at: u64) -> Result[Describe, store.Error] {
             let _ = event_schemas(entry) ?=> Decode
         }
     }
+    let host_entries = std.codec.take_list(
+        raw,
+        mut at,
+        (std.codec.of() : std.codec.Codec[HubExport]),
+    )
+        ?=> Decode
+    let mut names: Map[String, ()] = map.new()
+    let mut keys: Map[Bytes, ()] = map.new()
+    for export in host_entries {
+        let entry = view export.entry
+        if !valid_hub_export(entry)
+            || map.contains(names, entry.name)
+            || map.contains(keys, entry.key) {
+            return Error(Decode(Invalid(at)))
+        }
+        map.insert(mut names, string.from(entry.name), ())
+        map.insert(mut keys, clone(entry.key), ())
+    }
     Ok(Describe(
         digest: take digest,
         target: take target,
@@ -131,6 +155,7 @@ fn take_description(raw: Bytes, mut at: u64) -> Result[Describe, store.Error] {
         tables: take tables,
         bindings: take bindings,
         hooks: take hooks,
+        host_entries: take host_entries,
         sizing: take_sizing_declaration(raw, mut at) ?=> Decode,
     ))
 }
@@ -430,6 +455,7 @@ fn describe_of[G: send, H: shareable + inert + send](
         tables: take tables,
         bindings: clone(r.t.bindings),
         hooks: session_contracts(r),
+        host_entries: clone(r.t.host_entries),
         sizing: clone(r.sizing),
     )
 }
@@ -440,7 +466,13 @@ fn activation_of[G: send, H: shareable + inert + send](
     take tables: List[store.DeclaredCollection],
     take image: ReleaseImage,
 ) -> Result[(Bytes, ReleaseRecord), RegisterError] {
-    let release = contract_release(r.t.exported, r.t.bindings, session_contracts(r)) ?=> |_| Bounds
+    let release = contract_release(
+        r.t.exported,
+        r.t.bindings,
+        session_contracts(r),
+        r.t.host_entries,
+    )
+        ?=> |_| Bounds
     let unbound = list.len(image.revision) == 0u64
     let description = describe_of(r, n_place, take tables, take image)
     let binding: Bytes = if unbound {
@@ -496,6 +528,7 @@ fn generation_stamp[G: send, H: shareable + inert + send](
         tables: list.new(),
         bindings: clone(r.t.bindings),
         hooks: take hooks,
+        host_entries: clone(r.t.host_entries),
         sizing: None,
     )
     Ok(identity_digest(identity) ?=> |_| Limit(Value))

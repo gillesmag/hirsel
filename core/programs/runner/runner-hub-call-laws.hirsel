@@ -319,3 +319,65 @@ fn delegated_ensure_checks_the_handed_birth_at_commit(
     assert(store.version(store.snapshot(db)) == replaced)
     store.close(take db)
 }
+
+fn law_stamped_identity(
+    _g: (),
+    _caller: places.PlaceKey,
+    take value: u8,
+) -> Result[u32, Capacity] waits {
+    let (sender, inbox): (Sender[u8], Receiver[u8]) = channel.new(1u64)
+    let _ = channel.send(sender, value)
+    Ok(int.widen(result.unwrap(channel.receive(inbox))))
+}
+
+@test
+fn hub_export_is_host_only_and_requires_its_exact_call_mint() -> Result[(), ()] {
+    let mut reg: Registry[(), ()] = registry()
+    let func = code.describe(law_stamped_identity)
+    let Ok(()) = hub_entry(mut reg, "ping", func, 65536u64, 900u64) else {
+        fail("host registration")
+    }
+    let entry = clone(reg.t.host_entries[0u64].entry)
+    assert(entry.name == "ping" && entry.bytes_max == 65536u64 && entry.steps == 900u64)
+    let Gone = answer_want(reg, entry.key, 0u32) else {
+        fail("public Want found the host entry")
+    }
+    let mut entries = triggers.empty_entries()
+    assert(!triggers.lists_hub(entries, entry))
+    let selected = result.unwrap(triggers.hub_entry(func))
+    result.unwrap(triggers.allow(mut entries, selected))
+    assert(triggers.lists_hub(entries, entry))
+    let mut forged = clone(entry)
+    forged.result = clone(entry.args)
+    assert(!triggers.lists_hub(entries, forged))
+    assert(option
+        .is_some(triggers.first_unlisted(
+        entries,
+        scoped fn(_p: Bytes, _s: Bytes, _g: bool) -> bool {
+            true
+        },
+    )))
+    let image = ReleaseImage(
+        revision: registry_bytes(32u64, 9u8),
+        digest: registry_bytes(32u64, 8u8),
+        target: "t",
+    )
+    let description = describe_of(reg, 65536u64, list.new(), take image)
+    let document = result.unwrap(encode_describe(description))
+    let decoded = result.unwrap(decode_description(document))
+    assert(
+        list.len(decoded.host_entries) == 1u64 && decoded.host_entries[0u64].entry.key == entry.key,
+    )
+    assert(list.len(decoded.exported) == 0u64)
+    let key = clone(entry.key)
+    let Error(
+        AlreadyRegistered(duplicate),
+    ) = hub_entry(mut reg, "ping", func, 65536u64, 100u64) else {
+        fail("duplicate name")
+    }
+    assert(duplicate == key)
+    let Error(Bounds) = hub_entry(mut reg, "Ping", func, 65536u64, 100u64) else {
+        fail("invalid name")
+    }
+    Ok(())
+}

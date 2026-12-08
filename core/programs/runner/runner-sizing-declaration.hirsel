@@ -215,6 +215,7 @@ fn quote_size_declaration(
         tables: list.new(),
         bindings: list.new(),
         hooks: list.new(),
+        host_entries: list.new(),
         sizing: Some(clone(declaration)),
     )
     let shape = sizing_shape(

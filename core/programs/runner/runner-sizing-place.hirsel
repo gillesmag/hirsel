@@ -66,7 +66,12 @@ pub fn place_sizing[G: send, H: shareable + inert + send, S: send, A: send](
             path: "place.n_place",
             reason: "registration refused under the declared grant",
         )
-    let release = contract_release(reg.t.exported, reg.t.bindings, session_contracts(reg))
+    let release = contract_release(
+        reg.t.exported,
+        reg.t.bindings,
+        session_contracts(reg),
+        reg.t.host_entries,
+    )
         ?=> |_| SizeOverflow(path: "place", operation: "release identity")
     let rooms = fold_rooms(reg)
     let Some(keys) = keyed_template_count(reg.t) else {

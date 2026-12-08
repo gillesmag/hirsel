@@ -104,6 +104,7 @@ pub fn sizing_shape(
             description.exported,
             description.bindings,
             description.hooks,
+            description.host_entries,
         )
             ?=> |_| SizeOverflow(path: "place", operation: "release identity")
         if release != place.release || description.n_place != place.n_place {

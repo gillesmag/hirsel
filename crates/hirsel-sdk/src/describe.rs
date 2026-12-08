@@ -191,6 +191,49 @@ impl Describe {
             }
             hooks.push(hook);
         }
+        let mut host_entries = Vec::new();
+        for _ in 0..r.count()? {
+            let entry = hirsel_core_ids::launch::HubEntryBinding {
+                name: r.name()?,
+                key: r.bytes()?,
+                args: r.bytes()?,
+                result: r.bytes()?,
+                bytes_max: r.word()?,
+                steps: r.word()?,
+                reply_max: r.word()?,
+            };
+            let name = entry.name.as_bytes();
+            if name.len() > 64
+                || !name.first().is_some_and(u8::is_ascii_lowercase)
+                || !name
+                    .iter()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
+                || entry.key.len() <= 17
+                || entry.key.last() != Some(&0)
+                || entry.bytes_max == 0
+                || entry.steps == 0
+                || entry.reply_max > 65536
+            {
+                return Err("Malformed: Hub entry name, key or bounds".into());
+            }
+            let suffix = &entry.key[entry.key.len() - 17..];
+            if suffix[..8] != super::codec_fingerprint(&entry.args).to_le_bytes()
+                || suffix[8..16] != super::codec_fingerprint(&entry.result).to_le_bytes()
+            {
+                return Err("Malformed: Hub entry schema fingerprint".into());
+            }
+            host_entries.push(super::HubExport {
+                entry,
+                revision: r.bytes()?,
+            });
+        }
+        let mut names = std::collections::HashSet::new();
+        let mut keys = std::collections::HashSet::new();
+        for host in &host_entries {
+            if !names.insert(&host.entry.name) || !keys.insert(&host.entry.key) {
+                return Err("Malformed: duplicate Hub entry".into());
+            }
+        }
         if let Some(hash) = identity {
             hash.update(&r.bytes[bindings_start..r.at]);
         }
@@ -204,6 +247,7 @@ impl Describe {
             tables,
             bindings,
             hooks,
+            host_entries,
             sizing,
         })
     }

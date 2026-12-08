@@ -70,8 +70,15 @@ fn connect(
     Ok(())
 }
 
+fn hub_ping(_grant: (), _caller: places.PlaceKey, take value: u8) -> Result[u32, Capacity] waits {
+    let (to, inbox): (Sender[u8], Receiver[u8]) = channel.new(1u64)
+    let _ = channel.send(to, value)
+    Ok(int.widen(result.unwrap(channel.receive(inbox))))
+}
+
 fn hooked_place(mut r: runner.Registry[(), ()]) -> Result[(), runner.RegisterError] {
     place(mut r)?
+    runner.hub_entry(mut r, "ping", code.describe(hub_ping), 16384u64, 900u64)?
     runner.on_connect(mut r, code.describe(connect), 65536u64, runner.DEFAULT_STEPS)
 }
 

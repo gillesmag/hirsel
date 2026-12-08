@@ -517,7 +517,13 @@ pub struct Describe {
     pub tables: Vec<DeclaredCollection>,
     pub bindings: Vec<HttpBinding>,
     pub hooks: Vec<Hook>,
+    pub host_entries: Vec<HubExport>,
     pub sizing: Option<Vec<u8>>,
+}
+
+pub struct HubExport {
+    pub entry: hirsel_core_ids::launch::HubEntryBinding,
+    pub revision: Vec<u8>,
 }
 
 pub struct Hook {

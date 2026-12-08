@@ -23,6 +23,7 @@ fn fork_law_source(
         tables: [],
         bindings: [],
         hooks: [],
+        host_entries: list.new(),
         sizing: None,
     )
     let identity = result.unwrap(runner.identity_digest(desc))

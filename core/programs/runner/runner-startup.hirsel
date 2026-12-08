@@ -93,6 +93,21 @@ fn hub_entry_name(name: String) -> bool noalloc {
     true
 }
 
+fn valid_hub_export(entry: HubEntryBinding) -> bool {
+    let size = list.len(entry.key)
+    if !hub_entry_name(entry.name)
+        || size <= 17u64
+        || entry.key[size - 1u64] != 0u8
+        || entry.bytes_max == 0u64
+        || entry.steps == 0u64
+        || entry.reply_max > 65536u64 {
+        return false
+    }
+    let af: u64 = list.word_le(entry.key, size - 17u64)
+    let rf: u64 = list.word_le(entry.key, size - 9u64)
+    af == std.codec.fingerprint_of(entry.args) && rf == std.codec.fingerprint_of(entry.result)
+}
+
 fn hub_class_installed(
     hub: String,
     designation: HubClassScope,
@@ -141,14 +156,7 @@ fn hub_bindings_valid(table: HubBindings, classes: List[PlaceClassBound]) -> boo
         map.insert(mut parameters, take param, ())
         match view row.endpoint {
             HubEntry(entry) => {
-                let size = list.len(entry.key)
-                if !hub_entry_name(entry.name) || size <= 17u64 || entry.key[size - 1u64] != 0u8 {
-                    return false
-                }
-                let af: u64 = list.word_le(entry.key, size - 17u64)
-                let rf: u64 = list.word_le(entry.key, size - 9u64)
-                if af != std.codec.fingerprint_of(entry.args)
-                    || rf != std.codec.fingerprint_of(entry.result) {
+                if !valid_hub_export(entry) {
                     return false
                 }
             },

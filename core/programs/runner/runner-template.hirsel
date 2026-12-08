@@ -75,6 +75,7 @@ type Template[G: send]: shareable + send {
     keyed: Map[Bytes, KeyedRegistration[G]],
     gone: Map[Bytes, u64],
     ingress_only: Map[Bytes, ()],
+    host_entries: List[HubExport],
 }
 
 type RegisteredSlot[G: send, H: shareable + inert + send]: send {
@@ -118,6 +119,7 @@ pub opaque type Registry[G: send, H: shareable + inert + send]: send {
     reply_max: u64,
     slots: RegistrySlots[G, H],
     writers: List[WriterHook[H]],
+    hub_workers: List[HubWorker[G]],
     arguments: List[Option[CheckedArgument]],
     emission_limits: EventLimits,
     event_width: u64,
@@ -277,6 +279,7 @@ fn bound_fact[G: send, H: shareable + inert + send](
     }
     if field == 9u64 {
         let keeps_registration = list.len(registered.writers) != 0u64
+            || list.len(registered.hub_workers) != 0u64
             || list.len(registered.t.bindings) != 0u64
             || map.len(registered.t.keyed) != 0u64
             || map.len(registered.t.gone) != 0u64
@@ -380,12 +383,14 @@ pub fn registry[G: send, H: shareable + inert + send]() -> Registry[G, H] {
         keyed: map.new(),
         gone: map.new(),
         ingress_only: map.new(),
+        host_entries: list.new(),
     )
     Registry(
         t: arc.new(take empty),
         reply_max: DEFAULT_REPLY_MAX,
         slots: CapturedRows(list.new()),
         writers: list.new(),
+        hub_workers: list.new(),
         arguments: list.new(),
         emission_limits: EventLimits(count: 0u32, byte_count: 0u64),
         event_width: 0u64,
@@ -610,6 +615,11 @@ fn register_index[G: send, H: shareable + inert + send](
 ) -> Result[(), RegisterError] {
     if map.contains(r.t.by_key, key) {
         return Error(AlreadyRegistered(take key))
+    }
+    for host in r.t.host_entries {
+        if host.entry.key == key {
+            return Error(AlreadyRegistered(take key))
+        }
     }
     let mut carried = take d
     let maximum = r.reply_max

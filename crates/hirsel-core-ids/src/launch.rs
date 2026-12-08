@@ -15,7 +15,7 @@ pub const DEFAULT_N_PLACE: u64 = 16 * 1024 * 1024;
 pub const HUB_PLACES_RIGHT: u64 = 10;
 pub const PLACES_ENABLED_RIGHT: u64 = 11;
 /// The one Runner description layout. Its session hook list may be empty.
-pub const DESCRIBE_VERSION: u32 = 10;
+pub const DESCRIBE_VERSION: u32 = 11;
 /// Maximum encoded Runner sizing declaration carried by Describe.
 pub const MAX_SIZING_DECLARATION: usize = 1 << 20;
 /// Maximum encoded Runner sizing evidence in a release recipe.

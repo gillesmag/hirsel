@@ -1,0 +1,76 @@
+type HubWorker[G: send]: send {
+    check: CheckedArgument,
+    run: own[send] fn(take G, places.PlaceKey, take Bytes) -> Result[Bytes, places.HubError] waits,
+}
+
+pub fn hub_entry[G: send, H: shareable + inert + send, A: codec, R: codec](
+    mut r: Registry[G, H],
+    name: String,
+    f: StaticFn[fn(G, places.PlaceKey, take A) -> Result[R, Capacity] waits],
+    n: u64,
+    s: u64,
+) -> Result[(), RegisterError] {
+    if !hub_entry_name(name) || n == 0u64 || s == 0u64 {
+        return Error(Bounds)
+    }
+    let ca: std.codec.Codec[A] = std.codec.of()
+    let cr: std.codec.Codec[R] = std.codec.of()
+    let (
+        take key,
+        take export,
+    ) = described(code.identity(f), code.revision(f), Granted, ca, cr) ?=> |_| Bounds
+    if map.contains(r.t.by_key, key) {
+        return Error(AlreadyRegistered(take key))
+    }
+    for existing in r.t.host_entries {
+        if existing.entry.name == name || existing.entry.key == key {
+            return Error(AlreadyRegistered(take key))
+        }
+    }
+    let bound = std.order.min(r.reply_max, 65536u64)
+    let Exported(described: take d, revision: take revision, ..) = take export
+    let Described(args: take args, result: take answer_schema, ..) = take d
+    let mut definition = Some(HubExport(
+        entry: HubEntryBinding(
+            name: string.from(name),
+            key: take key,
+            args: take args,
+            result: take answer_schema,
+            bytes_max: n,
+            steps: s,
+            reply_max: bound,
+        ),
+        revision: take revision,
+    ))
+    let run: own[send] fn(
+        take G,
+        places.PlaceKey,
+        take Bytes,
+    ) -> Result[
+        Bytes,
+        places.HubError,
+    ] waits = fn(
+        take grant: G,
+        caller: places.PlaceKey,
+        take raw: Bytes,
+    ) -> Result[Bytes, places.HubError] waits {
+        let argument = std.codec.decode(ca, raw) ?=> |_| Malformed
+        let body = code.callable(f)
+        let result = body(grant, caller, take argument) ?=> |_| Failed
+        let width = std.codec.encoded_len(cr, result) ?=> |_| Failed
+        if width > bound {
+            return Error(Failed)
+        }
+        let mut answer: Bytes = list.with_capacity(width)
+        std.codec.encode_bounded(cr, mut answer, result, width) ?=> |_| Failed
+        Ok(take answer)
+    }
+    list.push(mut r.hub_workers, HubWorker(check: checked_argument(ca, n, s), run: take run))
+    edit_template(
+        mut r,
+        scoped fn(mut t: Template[G]) {
+            list.push(mut t.host_entries, option.unwrap(replace(mut definition, None)))
+        },
+    )
+    Ok(())
+}

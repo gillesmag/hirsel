@@ -37,7 +37,7 @@ def t1_release_identity(raw, expected_allowance):
         return size
 
     assert u32() == 0xffffffff  # Describe marker
-    assert u32() == 8
+    assert u32() == 11
     skip_blob()  # image digest
     skip_blob()  # target
     allowance = raw[offset:offset + 8]
@@ -71,8 +71,8 @@ def t1_release_identity(raw, expected_allowance):
     bindings = raw[start:offset]
     start = offset
     assert u32() == 0  # session hooks
-    assert raw[offset:] == bytes([0])  # Directory-only release
-    offset += 1
+    assert u32() == 0  # host-only entries
+    assert raw[offset:] == bytes(4)  # no sizing declaration
     return hashlib.sha256(b'\x12hirsel.identity.v1' + revision + allowance + exports
                           + bindings + raw[start:offset]).digest()
 

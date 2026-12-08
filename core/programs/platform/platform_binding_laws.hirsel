@@ -410,3 +410,19 @@ fn summary_of(
         sizing: None,
     )
 }
+
+// A Describe of image `digest` exporting `entries`.
+fn describing(digest: Bytes, take entries: List[runner.Exported]) -> runner.Describe {
+    runner.Describe(
+        digest: clone(digest),
+        target: "t",
+        n_place: 1u64,
+        revision: clone(digest),
+        exported: take entries,
+        tables: list.new(),
+        bindings: list.new(),
+        hooks: list.new(),
+        host_entries: list.new(),
+        sizing: None,
+    )
+}

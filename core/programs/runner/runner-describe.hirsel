@@ -58,6 +58,11 @@ fn describe_version() -> u32 {
     fail("Runner description version requires the toolchain")
 }
 
+pub type HubExport: codec + shareable + send {
+    entry: HubEntryBinding,
+    revision: Bytes,
+}
+
 pub type Describe: send {
     digest: Bytes,
     target: String,
@@ -67,6 +72,7 @@ pub type Describe: send {
     tables: List[store.DeclaredCollection],
     bindings: List[HttpDescribe],
     hooks: List[HookContract],
+    host_entries: List[HubExport],
     sizing: Option[SizingDeclaration],
 }
 
@@ -95,7 +101,7 @@ fn http_release_digest(
     Ok(take out)
 }
 
-fn contract_release(
+fn registered_release(
     exported: List[Exported],
     bindings: List[HttpDescribe],
     hooks: List[HookContract],
@@ -115,6 +121,31 @@ fn contract_release(
     let digest = std.sha256.finish(hash)
     let mut out: Bytes = list.with_capacity(32u64)
     for byte in digest {
+        list.push(mut out, byte)
+    }
+    Ok(take out)
+}
+
+fn contract_release(
+    exported: List[Exported],
+    bindings: List[HttpDescribe],
+    hooks: List[HookContract],
+    host: List[HubExport],
+) -> Result[Bytes, std.codec.EncodeError] {
+    let base = registered_release(exported, bindings, hooks)?
+    if list.len(host) == 0u64 {
+        return Ok(take base)
+    }
+    let mut payload: Bytes = list.new()
+    std.codec.encode((std.codec.of() : std.codec.Codec[List[HubExport]]), mut payload, host)?
+    let mut hash = std.sha256.start()
+    let domain = string.as_bytes("hirsel.release.hub.v1")
+    std.sha256.add_byte(mut hash, int.narrow(list.len(domain)))
+    std.sha256.add(mut hash, domain, 0u64, list.len(domain))
+    std.sha256.add(mut hash, base, 0u64, list.len(base))
+    std.sha256.add(mut hash, payload, 0u64, list.len(payload))
+    let mut out: Bytes = list.with_capacity(32u64)
+    for byte in std.sha256.finish(hash) {
         list.push(mut out, byte)
     }
     Ok(take out)
@@ -253,6 +284,11 @@ pub fn encode_describe(description: Describe) -> Result[Bytes, std.codec.EncodeE
         mut out,
         description.hooks,
     )?
+    std.codec.encode(
+        (std.codec.of() : std.codec.Codec[List[HubExport]]),
+        mut out,
+        description.host_entries,
+    )?
     put_sizing_declaration(mut out, description.sizing)?
     Ok(take out)
 }
@@ -275,6 +311,7 @@ fn describe_registered[G: send, H: shareable + inert + send](
         tables: take tables,
         bindings: clone(r.t.bindings),
         hooks: take hooks,
+        host_entries: clone(r.t.host_entries),
         sizing: clone(r.sizing),
     )
     if let Some(take answers) = take preview {

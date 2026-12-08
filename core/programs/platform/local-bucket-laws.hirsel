@@ -1639,6 +1639,7 @@ fn owner_law_install(
         tables: list.new(),
         bindings: list.new(),
         hooks: list.new(),
+        host_entries: list.new(),
         sizing: None,
     )
     let identity = result.unwrap(runner.identity_digest(description))

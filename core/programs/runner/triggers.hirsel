@@ -74,7 +74,8 @@ pub opaque type Entry[A] {
 type EntryRef: shareable + send {
     path: Bytes,
     schema: Bytes,
-    granted: bool
+    granted: bool,
+    host: Option[(Bytes, Bytes)],
 }
 
 pub opaque type Destination: codec + send {
@@ -243,7 +244,7 @@ fn entry[F, A: codec](
     let mut schema: Bytes = list.new()
     std.codec.schema(codec, mut schema)?
     Ok(Entry(
-        ref: EntryRef(path: path(f), schema: take schema, granted: carries_grants),
+        ref: EntryRef(path: path(f), schema: take schema, granted: carries_grants, host: None),
         codec: codec,
     ))
 }
@@ -275,6 +276,23 @@ pub fn granted[G, A: codec, R](
     entry(f, true)
 }
 
+/// A call-mint designation for a host-only Hub entry.
+pub fn hub_entry[G, A: codec, R: codec](
+    f: StaticFn[fn(G, places.PlaceKey, take A) -> Result[R, Capacity] waits],
+) -> Result[Entry[A], std.codec.EncodeError] {
+    let mut target: Entry[A] = entry(f, true)?
+    let mut result_schema: Bytes = list.new()
+    std.codec.schema((std.codec.of() : std.codec.Codec[R]), mut result_schema)?
+    let key = runner.entry_key(
+        code.identity(f),
+        std.codec.fingerprint_of(target.ref.schema),
+        std.codec.fingerprint_of(result_schema),
+        None,
+    )
+    target.ref.host = Some((take key, take result_schema))
+    Ok(take target)
+}
+
 /// Names a trigger registered by `runner.granted_attempt`.
 pub fn granted_attempt[G, A: codec, R](
     f: StaticFn[fn(G, runner.TriggerContext, store.Caller, take A) -> Result[R, Capacity] waits],
@@ -303,7 +321,7 @@ pub fn allow[A](mut entries: Entries, target: Entry[A]) -> Result[(), Error] {
 fn listed(entries: Entries, path_bytes: Bytes, schema: Bytes, carries_grants: bool) -> bool {
     for ref in entries.listed {
         if ref.path == path_bytes {
-            return ref.schema == schema && ref.granted == carries_grants
+            return option.is_none(ref.host) && ref.schema == schema && ref.granted == carries_grants
         }
     }
     false
@@ -322,7 +340,44 @@ pub fn first_unlisted(
     known: scoped[view] fn(Bytes, Bytes, bool) -> bool,
 ) -> Option[Bytes] {
     for ref in entries.listed {
-        if !known(ref.path, ref.schema, ref.granted) {
+        if option.is_some(ref.host) || !known(ref.path, ref.schema, ref.granted) {
+            return Some(clone(ref.path))
+        }
+    }
+    None
+}
+
+pub fn lists_hub(entries: Entries, host: runner.HubEntryBinding) -> bool {
+    for ref in entries.listed {
+        if let Some((key, result_schema)) = view ref.host {
+            if key == host.key && ref.schema == host.args && result_schema == host.result {
+                return true
+            }
+        }
+    }
+    false
+}
+
+pub fn first_unlisted_call(
+    entries: Entries,
+    exports: List[runner.HubExport],
+    known: scoped[view] fn(Bytes, Bytes, bool) -> bool,
+) -> Option[Bytes] {
+    for ref in entries.listed {
+        if let Some((key, result_schema)) = view ref.host {
+            let mut found = false
+            for host in exports {
+                if host.entry.key == key
+                    && host.entry.args == ref.schema
+                    && host.entry.result == result_schema {
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                return Some(clone(ref.path))
+            }
+        } else if !known(ref.path, ref.schema, ref.granted) {
             return Some(clone(ref.path))
         }
     }
@@ -387,7 +442,12 @@ pub fn saved_entry[A: codec](saved: Destination) -> Result[Entry[A], Error] {
         return Error(MissingEntry)
     }
     Ok(Entry(
-        ref: EntryRef(path: clone(saved.path), schema: take schema, granted: saved.granted),
+        ref: EntryRef(
+            path: clone(saved.path),
+            schema: take schema,
+            granted: saved.granted,
+            host: None,
+        ),
         codec: codec,
     ))
 }
@@ -402,7 +462,8 @@ fn allocate_id[A](
     entries: Entries,
     target: Entry[A],
 ) -> Result[(Id, u64), Error] {
-    if !listed(entries, target.ref.path, target.ref.schema, target.ref.granted) {
+    if option.is_some(target.ref.host)
+        || !listed(entries, target.ref.path, target.ref.schema, target.ref.granted) {
         return Error(MissingEntry)
     }
     let info = store.info(mut tx)

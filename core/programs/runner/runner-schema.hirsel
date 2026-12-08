@@ -122,7 +122,12 @@ fn head_prepare_for[G: send, H: shareable + inert + send](
         } else {
             open_place_schema(mut db, schema) ?=> Store
         }
-        let release = contract_release(reg.t.exported, reg.t.bindings, session_contracts(reg))
+        let release = contract_release(
+            reg.t.exported,
+            reg.t.bindings,
+            session_contracts(reg),
+            reg.t.host_entries,
+        )
             ?=> |_| Place(Bounds)
         return Ok((take reg, take h, take release))
     }

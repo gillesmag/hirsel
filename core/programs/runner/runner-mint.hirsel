@@ -780,8 +780,9 @@ fn check_grant_lists[G: send, H: shareable + inert + send, S: send](
     }
     if let Some(
         take path,
-    ) = triggers.first_unlisted(
+    ) = triggers.first_unlisted_call(
         cm.entries,
+        t.host_entries,
         scoped fn(path: Bytes, schema: Bytes, is_granted: bool) -> bool {
             is_granted && registers_granted(t, path, schema)
         },

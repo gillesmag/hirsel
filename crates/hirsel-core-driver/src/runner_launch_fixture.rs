@@ -133,12 +133,12 @@ fn runner_describe_capture_matches_reply_schema() {
         &report.stdout[4..8],
         &hirsel_core_ids::launch::DESCRIBE_VERSION.to_le_bytes()
     );
-    for old in [3u32, 4, 5, 6, 7, 8, 9] {
+    for old in [3u32, 4, 5, 6, 7, 8, 9, 10] {
         let mut raw = report.stdout.clone();
         raw[4..8].copy_from_slice(&old.to_le_bytes());
         assert_eq!(
             hirsel_sdk::Describe::read(&raw).err().unwrap().to_string(),
-            format!("UnsupportedDescribeVersion({old}, 10)")
+            format!("UnsupportedDescribeVersion({old}, 11)")
         );
     }
     let hooked = run_runner_launch(&product, "law_hooked", 1024 * 1024, true);
@@ -158,6 +158,25 @@ fn runner_describe_capture_matches_reply_schema() {
             .starts_with(b"\x02runner@1/runner_launch/connect(")
     );
     assert_eq!(connect.byte_limit, 65536);
+
+    let [host] = with_hooks.host_entries.as_slice() else {
+        panic!("expected the host-only ping entry");
+    };
+    assert_eq!(host.entry.name, "ping");
+    assert_eq!(host.entry.args, [3, 0, 0, 0, 0, 3]);
+    assert_eq!(host.entry.result, [3, 0, 0, 0, 0, 5]);
+    assert_eq!((host.entry.bytes_max, host.entry.steps), (16384, 900));
+    assert!(
+        host.entry
+            .key
+            .starts_with(b"\x02runner@1/runner_launch/hub_ping(")
+    );
+    assert!(
+        with_hooks
+            .exported
+            .iter()
+            .all(|e| !host.entry.key.starts_with(&e.identity))
+    );
 
     let describe = hirsel_sdk::Describe::read(&report.stdout).unwrap();
     assert_eq!(describe.digest, [7; 32]);

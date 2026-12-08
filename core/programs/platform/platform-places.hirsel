@@ -707,6 +707,7 @@ fn harness_describe(digest: Bytes) -> Bytes {
         tables: list.new(),
         bindings: list.new(),
         hooks: list.new(),
+        host_entries: list.new(),
         sizing: None,
     )
     result.unwrap(runner.encode_describe(desc))

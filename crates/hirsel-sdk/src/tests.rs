@@ -117,6 +117,7 @@ fn sdk_stub_paths_namespace_by_module() {
         tables: vec![],
         bindings: vec![],
         hooks: vec![],
+        host_entries: vec![],
         sizing: None,
     };
     let files = generate(&d).unwrap();
@@ -227,6 +228,7 @@ fn sdk_generation_preserves_identity_fingerprints_and_entry_kinds() {
         tables: vec![],
         bindings: vec![],
         hooks: vec![],
+        host_entries: vec![],
         sizing: None,
     };
     let files = generate(&d).unwrap();
@@ -276,6 +278,7 @@ fn sdk_open_place_exposes_every_bound_namespace() {
         tables: vec![],
         bindings: vec![],
         hooks: vec![],
+        host_entries: vec![],
         sizing: None,
     };
     let output = tempfile::tempdir().unwrap();
@@ -294,8 +297,8 @@ fn sdk_open_place_exposes_every_bound_namespace() {
 fn sdk_describe_and_nominal_schemas() {
     // Describe {digest: [], target: "t", n_place: 17, revision: [], exported: [], tables: [], bindings: [], hooks: []}.
     let bytes = [
-        255, 255, 255, 255, 10, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, b't', 17, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        255, 255, 255, 255, 11, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, b't', 17, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ];
     let describe = Describe::read(&bytes).unwrap();
     assert_eq!(describe.target, "t");
@@ -309,14 +312,14 @@ fn sdk_describe_and_nominal_schemas() {
     assert!(Describe::read(&extra).is_err());
     assert_eq!(
         Describe::read(&bytes[8..]).err().unwrap().to_string(),
-        "UnsupportedDescribeVersion(0, 10)"
+        "UnsupportedDescribeVersion(0, 11)"
     );
     let mut unsupported = bytes;
-    for old in [3, 4, 5, 6, 7, 8, 9] {
+    for old in [3, 4, 5, 6, 7, 8, 9, 10] {
         unsupported[4] = old;
         assert_eq!(
             Describe::read(&unsupported).err().unwrap().to_string(),
-            format!("UnsupportedDescribeVersion({old}, 10)")
+            format!("UnsupportedDescribeVersion({old}, 11)")
         );
     }
     // One nominal record R{x:u32}, root reference 0.
@@ -377,6 +380,7 @@ fn sdk_describe_names_or_refuses_every_collection_kind_hook_role_and_http_mode()
         blob(&mut wire, &[1; 32]);
         wire.extend(8192u64.to_le_bytes());
         wire.extend(50u64.to_le_bytes());
+        wire.extend(0u32.to_le_bytes()); // host entries
         wire.extend(0u32.to_le_bytes());
         wire
     }
@@ -423,7 +427,7 @@ fn sdk_place_errors_retain_tiny_allowance_capacity_and_duplicate_identity() {
 #[test]
 fn sdk_describe_result_is_the_complete_returned_codec() {
     let e = entry("m", "commit");
-    let mut bytes = vec![255, 255, 255, 255, 10, 0, 0, 0];
+    let mut bytes = vec![255, 255, 255, 255, 11, 0, 0, 0];
     blob(&mut bytes, &[]);
     blob(&mut bytes, b"t");
     bytes.extend_from_slice(&17u64.to_le_bytes());
@@ -444,6 +448,7 @@ fn sdk_describe_result_is_the_complete_returned_codec() {
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
     let sizing_start = bytes.len();
+    bytes.extend_from_slice(&0u32.to_le_bytes()); // host entries
     bytes.extend_from_slice(&0u32.to_le_bytes()); // sizing: None
     for end in sizing_start..bytes.len() {
         assert_eq!(
@@ -477,7 +482,7 @@ fn sdk_event_entry_contract() {
     blob(&mut result, &scalar(0));
     result.extend_from_slice(&0u32.to_le_bytes());
     blob(&mut result, &scalar(3));
-    let mut wire = vec![255, 255, 255, 255, 10, 0, 0, 0];
+    let mut wire = vec![255, 255, 255, 255, 11, 0, 0, 0];
     blob(&mut wire, &[]);
     blob(&mut wire, b"test");
     wire.extend_from_slice(&1048576u64.to_le_bytes());
@@ -499,6 +504,7 @@ fn sdk_event_entry_contract() {
     wire.extend_from_slice(&0u32.to_le_bytes());
     let hooks_start = wire.len();
     wire.extend_from_slice(&0u32.to_le_bytes()); // no session hooks
+    wire.extend_from_slice(&0u32.to_le_bytes()); // host entries
     wire.extend_from_slice(&0u32.to_le_bytes()); // sizing: None
     let description = Describe::read(&wire).unwrap();
     let manifest: serde_json::Value =
@@ -520,6 +526,7 @@ fn sdk_event_entry_contract() {
     blob(&mut wire, &[1; 32]);
     wire.extend_from_slice(&8192u64.to_le_bytes());
     wire.extend_from_slice(&50u64.to_le_bytes());
+    wire.extend_from_slice(&0u32.to_le_bytes()); // host entries
     wire.extend_from_slice(&0u32.to_le_bytes()); // sizing: None
     let mut extended = Describe::read(&wire).unwrap();
     let files = generate(&extended).unwrap();
@@ -834,6 +841,7 @@ fn sdk_hirsel_generates_typed_bindings_without_server_bodies() {
         tables: vec![],
         bindings: vec![],
         hooks: vec![],
+        host_entries: vec![],
         sizing: None,
     };
 
