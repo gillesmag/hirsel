@@ -39,9 +39,9 @@ pub(super) fn entry_bindings(
                 parameter.name
             ));
         }
-        // A Hub receives its Places from the host. The approved class still needs
-        // its Serve parameter's name and slot when the recipe supplies no values.
-        if grant.kind == GrantKind::Places
+        // Host-installed Places and Seed parameters have no recipe values. Catalog
+        // still needs their exact slots to authorize a child's request.
+        if matches!(grant.kind, GrantKind::Places | GrantKind::Seed)
             || (grant.kind != GrantKind::Args && !grant.values.is_empty())
         {
             bindings.push(EntryBinding {
@@ -328,6 +328,7 @@ mod tests {
             (GrantKind::Places, "core@1/places/Places", "items"),
             (GrantKind::Env, "core@1/core/Env", "env"),
             (GrantKind::Places, "core@1/places/Places", "sessions"),
+            (GrantKind::Seed, "core@1/places/Seed", "tenant_seed"),
         ];
         fixture.recipe.launch.grants = fields
             .iter()
@@ -354,6 +355,7 @@ mod tests {
             [
                 (GrantKind::Places, 1, "items", [].as_slice()),
                 (GrantKind::Places, 3, "sessions", [].as_slice()),
+                (GrantKind::Seed, 4, "tenant_seed", [].as_slice()),
             ]
         );
     }

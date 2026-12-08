@@ -333,10 +333,7 @@ fn places_asked(
     mut out: List[launcher.Request],
 ) waits {
     let body = match (place_frame(take frame), group_row(h, c.group.name)) {
-        (
-            Some(PlaceFrame(ask: AskSeed, ..)),
-            Ok(Some(row)),
-        ) if row.incarnation == c.group.incarnation => child_seed(c.group.name, row),
+        (Some(PlaceFrame(ask: AskSeed, ..)), Ok(Some(row))) => installed_child_seed(h, c, row),
         (Some(take f), Ok(Some(take row))) if row.incarnation == c.group.incarnation => {
             let class = ClassId(hub: string.from(c.group.name), param: string.from(param))
             match f.ask {
@@ -495,15 +492,6 @@ fn fork_approval_reply(take checked: Result[runner.ForkApproval, Bytes]) -> Byte
         return place_unavailable()
     }
     take reply
-}
-
-// The seed reply of group `place`: the seed bytes and application key from its cached
-// GroupRow, and its PlaceKey. A group that is not a class child has no seed.
-fn child_seed(place: String, row: GroupRow) -> Bytes {
-    if option.is_none(row.class) {
-        return place_denied("`\(place)` is not a class child")
-    }
-    seed_reply(row.class_seed, row.class_key, place)
 }
 
 // Retires a class child at the Catalog via a `KeyRetire` ask (test helper mirroring the

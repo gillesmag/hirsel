@@ -79,6 +79,10 @@ fn class_rig(c: Clock, rnd: Random, children: u32) -> Rig waits {
 
 // Approves the class `repos` of `children` on the rig's Hub `hub`.
 fn class_on(mut r: Rig, children: u32) waits {
+    class_on_image(mut r, children, harness_class_image(image()))
+}
+
+fn class_on_image(mut r: Rig, children: u32, take built: ClassImage) waits {
     let line = ClassLine(
         code: Pinned(image()),
         ceiling: list.new(),
@@ -93,9 +97,9 @@ fn class_on(mut r: Rig, children: u32) waits {
         store.run(
             mut r.h.db,
             None,
-            (store.copy_env(line), store.copy_env(t)),
+            (store.copy_env(line), store.copy_env(t), store.copy_env(built)),
             fn(mut tx, env) -> Result[(), Refused] {
-                class_put(mut tx, env.1, repos(), env.0, Some(harness_class_image(image())))
+                class_put(mut tx, env.1, repos(), env.0, Some(clone(env.2)))
             },
         )
     }
@@ -908,7 +912,16 @@ fn seed_part(mut out: Bytes, text: String) {
 // starts. The Hub, which is no class child, is denied a seed.
 @test
 fn class_child_reads_its_seed(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut r = class_rig(c, rnd, 2u32)
+    let mut denied = class_rig(c, rnd, 2u32)
+    let _ = fill_fixed_child(mut denied, PLACE_R1, "r-1", "seed-a")
+    let live = start_child(mut denied, PLACE_R1)
+    expect(seed_asked(mut denied, live, 0u64) == Some(b"\x04"), "seed without installed grant")
+    unplug(mut denied)
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "hub", "ci")
+    let mut built = harness_class_image(image())
+    built.selection.has_seed = true
+    class_on_image(mut r, 2u32, take built)
     let _ = fill_fixed_child(mut r, PLACE_R1, "r-1", "seed-a")
     let mut want: Bytes = list.new()
     list.push(mut want, 0u8)
@@ -923,6 +936,7 @@ fn class_child_reads_its_seed(c: Clock, rnd: Random) -> Result[(), ()] waits {
     finish(mut r, first, Code(0i32), Some(None))
     op_wake(mut r, PLACE_R1)
     let again = last(r, PLACE_R1)
+    expect(seed_asked(mut r, first, 1u64) == Some(b"\x04"), "seed for a stale generation")
     expect(
         !launcher.same_child(again, first) && seed_asked(mut r, again, 0u64) == Some(take want),
         "seed: a later start was not granted the same seed",

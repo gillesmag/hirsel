@@ -37,6 +37,7 @@ pkg_v1.Package(
         ("platform-rollout.hirsel", "platform"),
         ("platform-places.hirsel", "platform"),
         ("platform-fork-jobs.hirsel", "platform"),
+        ("platform-child-seed.hirsel", "platform"),
         ("platform-upgrade.hirsel", "platform"),
         ("platform-front.hirsel", "platform"),
         ("platform-source.hirsel", "platform"),

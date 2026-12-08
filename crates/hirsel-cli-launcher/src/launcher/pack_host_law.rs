@@ -402,6 +402,14 @@ def seed_exchange(places):
 tag, body, fds = order()
 assert tag == 1 and len(fds) == 6, (tag, len(fds))
 assert is_group(fds[2]) and is_group(fds[5])
+# Empty Rooms exit. The next Room gets a fresh host for the refused start.
+if os.path.exists("refuse-start"):
+    places2 = socket.socket(fileno=fds[4])
+    places2.sendall(struct.pack("<Q", 1) + b"\x04")
+    why = b"seed start refused"
+    tell(struct.pack("<I", 2) + child2 + struct.pack("<I", len(why)) + why)
+    places2.close()
+    raise SystemExit(0)
 os.close(fds[2])
 os.close(fds[3])
 os.close(fds[5])
@@ -421,17 +429,7 @@ life.close()
 front.close()
 places.close()
 
-# 2. The same group's directory + Refused before Started (teardown of pre-watched places).
-tag, body, fds = order()
-assert tag == 1 and len(fds) == 6, (tag, len(fds))
-assert is_group(fds[2]) and is_group(fds[5])
-places2 = socket.socket(fileno=fds[4])
-places2.sendall(struct.pack("<Q", 1) + b"\x04")
-why = b"seed start refused"
-tell(struct.pack("<I", 2) + child2 + struct.pack("<I", len(why)) + why)
-for raw in fds[:4] + fds[5:]:
-    os.close(raw)
-places2.close()
+
 "#;
 
 /// Packed image with a `places` stream (`places.Seed`), plus a dedicated executable image.
@@ -454,7 +452,10 @@ impl Images for SeedModules {
                     .decoded_bytes as u64,
                 module: path.clone(),
             });
-            image.services.places = Some(Vec::new());
+            image.services.places = Some(hirsel_launch::PlacesService {
+                params: Vec::new(),
+                seed: true,
+            });
         }
         Ok(image)
     }
@@ -579,6 +580,7 @@ fn packed_child_gets_its_group_directory_and_serves_seed_before_started() {
     assert!(!group.join("ran-packed-as-process").exists());
 
     // 2. Packed child refused mid-start cleans up its places watch.
+    fs::write(work.join("refuse-start"), []).unwrap();
     rig.launcher
         .handle(launch(0, Mode::Serving(11, serve(0, None))));
     let refused = rig.until(|events| {

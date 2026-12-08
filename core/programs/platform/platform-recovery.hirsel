@@ -551,6 +551,7 @@ fn select_release(
         if let Some(selection) = d.class_rollout {
             g.class_root_limit = selection.root_limit
             g.class_binding = clone(selection.binding)
+            g.class_has_seed = selection.has_seed
             g.room = Some(clone(selection.room))
         }
     }

@@ -242,9 +242,9 @@ impl LaunchSpec {
         if let Some(path) = &self.image {
             let services = hirsel_launch::services(path)?;
             services.direct(&mut command)?;
-            if services.needs_places() {
+            if let Some(grants) = &services.places {
                 let mut open_params = Vec::with_capacity(self.open_places.len());
-                let declared = services.places.as_deref().unwrap_or(&[]);
+                let declared = &grants.params;
                 for name in &self.open_places {
                     let Some((position, _)) = declared.iter().find(|(_, param)| param == name)
                     else {
@@ -265,7 +265,7 @@ impl LaunchSpec {
                     &seed.body,
                     &open_params,
                 )?;
-                places = Some(harness);
+                places = Some((harness, grants.seed));
             } else if let Some(name) = self.open_places.first() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -281,7 +281,7 @@ impl LaunchSpec {
             &mut command,
             &self.slots,
             &self.sealed_creds,
-            places.as_ref(),
+            places.as_ref().map(|(h, seed)| (h, *seed)),
         )?;
         let _places = places;
         let directory = private_directory(&mut command)?;
@@ -339,7 +339,7 @@ fn attach_child_fds(
     command: &mut Command,
     slots: &InheritedSlots,
     sealed_creds: &[SealedCred],
-    places: Option<&hirsel_launch::places::Harness>,
+    places: Option<(&hirsel_launch::places::Harness, bool)>,
 ) -> io::Result<(Option<std::thread::JoinHandle<()>>, std::fs::File)> {
     slots.pass(command)?;
     let mut next_slot = slots.above();
@@ -351,8 +351,8 @@ fn attach_child_fds(
     next_slot += 1;
     // `Harness::connect` allocates with `F_DUPFD_CLOEXEC` at or above `floor`,
     // so every fixed `dup2` target slot must be reserved and attached first.
-    if let Some(harness) = places {
-        harness.connect(command, next_slot)?;
+    if let Some((harness, seed)) = places {
+        harness.connect(command, next_slot, seed)?;
     }
     Ok((sealed_writer, outcome_file))
 }
@@ -961,7 +961,7 @@ exit 101
             .args(["--exact", LAW, "--nocapture"])
             .env(MODE_ENV, "child");
         let (sealed_writer, outcome_file) =
-            attach_child_fds(&mut command, &slots, &sealed_creds, Some(&harness)).unwrap();
+            attach_child_fds(&mut command, &slots, &sealed_creds, Some((&harness, false))).unwrap();
         let output = command.output().unwrap();
         if let Some(writer) = sealed_writer {
             let _ = writer.join();

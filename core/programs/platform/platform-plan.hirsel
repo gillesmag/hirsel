@@ -1077,6 +1077,7 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
         class_seed: list.new(),
         class_template: None,
         class_root_limit: 0u64,
+        class_has_seed: false,
         room: None,
         class_binding: list.new(),
         open_binding: None,

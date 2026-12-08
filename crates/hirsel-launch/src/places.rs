@@ -14,15 +14,17 @@ use std::{
 pub struct Harness {
     helper: Child,
     dir: PathBuf,
+    seed_grant: [u8; 16],
 }
 
 impl Harness {
     /// Start `helper` in a fresh directory and wait until it listens.
     pub fn start(helper: &Path, key: &[u8], body: &[u8], open_params: &[u64]) -> io::Result<Self> {
+        let seed_grant = nonce()?;
         let dir = std::env::temp_dir().join(format!(
             "hirsel-places-{}-{}",
             std::process::id(),
-            hirsel_core_ids::hex::encode(&nonce()?)
+            hirsel_core_ids::hex::encode(&nonce::<8>()?)
         ));
         std::fs::create_dir(&dir)?;
         let child = match Command::new(helper)
@@ -40,8 +42,12 @@ impl Harness {
                 ));
             }
         };
-        let mut harness = Self { helper: child, dir };
-        // std.codec's (Bytes, Bytes, List[u64]). Closing stdin ends the helper's startup input.
+        let mut harness = Self {
+            helper: child,
+            dir,
+            seed_grant,
+        };
+        // std.codec's (Bytes, Bytes, List[u64], Inline[u8,16]). Closing stdin ends the helper's startup input.
         {
             let mut input = harness.helper.stdin.take().expect("piped stdin");
             for field in [key, body] {
@@ -58,6 +64,7 @@ impl Harness {
             for &param in open_params {
                 input.write_all(&param.to_le_bytes())?;
             }
+            input.write_all(&seed_grant)?;
         }
         let mut line = String::new();
         let ready = BufReader::new(harness.helper.stdout.take().expect("piped stdout"))
@@ -72,14 +79,20 @@ impl Harness {
     }
 
     /// A new `places` stream, one run's connection to the harness.
-    pub fn stream(&self) -> io::Result<UnixStream> {
-        UnixStream::connect(self.dir.join("places.sock"))
+    pub fn stream(&self, seed: bool) -> io::Result<UnixStream> {
+        let mut stream = UnixStream::connect(self.dir.join("places.sock"))?;
+        // The host writes the image's grant before handing the stream to its execution.
+        stream.write_all(&[u8::from(seed)])?;
+        if seed {
+            stream.write_all(&self.seed_grant)?;
+        }
+        Ok(stream)
     }
 
     /// Give `command`'s run its own `places` stream at the lowest free descriptor not
     /// below `floor`, which the caller keeps above every descriptor it moves into place.
-    pub fn connect(&self, command: &mut Command, floor: RawFd) -> io::Result<()> {
-        let stream = self.stream()?;
+    pub fn connect(&self, command: &mut Command, floor: RawFd, seed: bool) -> io::Result<()> {
+        let stream = self.stream(seed)?;
         // SAFETY: fcntl duplicates an open descriptor this function owns.
         let raw = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_DUPFD_CLOEXEC, floor) };
         if raw < 0 {
@@ -110,9 +123,9 @@ impl Drop for Harness {
     }
 }
 
-fn nonce() -> io::Result<[u8; 8]> {
+fn nonce<const N: usize>() -> io::Result<[u8; N]> {
     use io::Read as _;
-    let mut bytes = [0; 8];
+    let mut bytes = [0; N];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     Ok(bytes)
 }

@@ -22,6 +22,12 @@ pub const MACHO_SEGMENT_SECTION: &str = "__TEXT,__hirsel_launch";
 const MACHO_SECTION: &str = "__hirsel_launch";
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct PlacesService {
+    pub params: Vec<(u64, String)>,
+    pub seed: bool,
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Services {
     pub resolver: resolver::Ceiling,
     pub compiler: bool,
@@ -29,7 +35,7 @@ pub struct Services {
     /// parameter, with each `Places` parameter's position among the entry parameters and
     /// its name, which names the parameter's class on a platform host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub places: Option<Vec<(u64, String)>>,
+    pub places: Option<PlacesService>,
 }
 
 impl Services {
@@ -60,7 +66,7 @@ impl Services {
     pub fn places_param(&self, position: u64) -> Option<&str> {
         self.places
             .iter()
-            .flatten()
+            .flat_map(|places| &places.params)
             .find(|(at, _)| *at == position)
             .map(|(_, name)| name.as_str())
     }

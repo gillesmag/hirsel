@@ -37,6 +37,7 @@ pub type ClassImage: codec + send {
 }
 
 type ClassSelection: codec + send {
+    has_seed: bool,
     revision: launcher.Attempt,
     room: operator.Room,
     root_limit: u64,
@@ -337,6 +338,7 @@ fn harness_class_image(assembly: Bytes) -> ClassImage {
         target: "t",
         n_place: 1u64,
         selection: ClassSelection(
+            has_seed: false,
             revision: launcher.Attempt(hi: 0u64, lo: 0u64),
             room: Process,
             root_limit: 0u64,
@@ -1062,6 +1064,7 @@ fn cache_fill_child(
                 } else if let Some(built) = view c.image {
                     g.class_root_limit = built.selection.root_limit
                     g.class_binding = clone(built.selection.binding)
+                    g.class_has_seed = built.selection.has_seed
                 }
                 st(store.put(mut tx, env.0.groups, env.2, clone(g)))?
                 if let Some((fkey, node)) = view env.4 {

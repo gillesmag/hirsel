@@ -80,17 +80,20 @@ fn designates_compiler(parameters: &[hirsel_core_net::LaunchParameter]) -> bool 
 
 /// With a `Places` or `places.Seed` parameter, which the `places` stream serves, each
 /// `Places` parameter's position and name.
-fn places(parameters: &[hirsel_core_net::LaunchParameter]) -> Option<Vec<(u64, String)>> {
+fn places(parameters: &[hirsel_core_net::LaunchParameter]) -> Option<hirsel_launch::PlacesService> {
     use hirsel_core_ids::launch::GrantKind;
     parameters
         .iter()
         .any(|requirement| matches!(requirement.kind(), GrantKind::Places | GrantKind::Seed))
-        .then(|| {
-            (0u64..)
+        .then(|| hirsel_launch::PlacesService {
+            seed: parameters
+                .iter()
+                .any(|p| p.kind() == GrantKind::Seed && p.is_granted()),
+            params: (0u64..)
                 .zip(parameters)
                 .filter(|(_, requirement)| requirement.kind() == GrantKind::Places)
                 .map(|(position, requirement)| (position, requirement.name.clone()))
-                .collect()
+                .collect(),
         })
 }
 

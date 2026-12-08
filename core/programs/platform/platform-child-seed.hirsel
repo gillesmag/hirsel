@@ -1,0 +1,106 @@
+fn has_seed_binding(bindings: List[launcher.Binding]) -> bool {
+    list.any(
+        bindings,
+        fn(b: launcher.Binding) -> bool {
+            b.kind == Seed
+        },
+    )
+}
+
+// Seed is fetched during grant construction, including before a packed child's Started.
+// Resolve the exact execution that is being started and the assembly it was assigned.
+fn seed_assignment(
+    h: Host,
+    c: launcher.Child,
+    row: GroupRow,
+) -> Result[Option[(Bytes, Option[Bytes])], Refused] waits {
+    let v = vol_read(h, c.group.name)
+    match c.role {
+        Serving(gen) => {
+            if let Some(run) = view v.run {
+                if run.gen == gen && run.selected.assembly == row.assembly {
+                    return Ok(Some((clone(row.assembly), clone(row.class_template))))
+                }
+            }
+            if let Some(cut) = view v.cut {
+                if cut.incarnation == c.group.incarnation
+                    && cut.candidate == gen
+                    && option.is_none(cut.candidate_end) {
+                    if let Some(d) = class_deploy_row(h, c.group.name)? {
+                        if d.candidate == gen && same_attempt(d.attempt, cut.attempt) {
+                            return Ok(Some((clone(d.assembly), clone(d.recipe))))
+                        }
+                    }
+                }
+            }
+        },
+        Prepare(_) => {
+            if let Some(prep) = view v.prep {
+                if let Some(helper) = view prep.helper {
+                    if launcher.same_child(c, helper) {
+                        return Ok(Some((clone(prep.assembly), clone(prep.recipe))))
+                    }
+                }
+            }
+        },
+        Install(gen) => {
+            if v.class_install == Some(gen) {
+                if let Some(d) = class_deploy_row(h, c.group.name)? {
+                    if let ColdInstalling(_) = d.outcome {
+                        if d.old == gen {
+                            return Ok(Some((clone(d.assembly), clone(d.recipe))))
+                        }
+                    }
+                }
+            }
+        },
+        _ => (),
+    }
+    Ok(None)
+}
+
+fn installed_child_seed(h: Host, c: launcher.Child, row: GroupRow) -> Bytes waits {
+    let Some(id) = view row.class else {
+        return place_tag(PLACE_DENIED)
+    }
+    if c.group.incarnation != row.incarnation || option.is_some(row.retiring) {
+        return place_tag(PLACE_DENIED)
+    }
+    let (assembly, recipe) = match seed_assignment(h, c, row) {
+        Ok(Some(take a)) => take a,
+        Ok(None) => return place_tag(PLACE_DENIED),
+        Error(_) => return place_unavailable(),
+    }
+    let class = match class_record(h, id) {
+        Ok(Some(take line)) if option.is_none(line.ending) => take line,
+        Ok(_) => return place_tag(PLACE_DENIED),
+        Error(_) => return place_unavailable(),
+    }
+    let installed = match view class.code {
+        Pinned(_) => {
+            if assembly == row.assembly {
+                row.class_has_seed
+            } else if let Some(image) = view class.image {
+                image.assembly == assembly && image.selection.has_seed
+            } else {
+                false
+            }
+        },
+        Published(roots, _) => {
+            let Some(selected) = view recipe else {
+                return place_tag(PLACE_DENIED)
+            }
+            let Some(i) = held_template(class, selected) else {
+                return place_tag(PLACE_DENIED)
+            }
+            let t = view class.published[i]
+            t.assembly == assembly
+                && template_allowed(t, class.ceiling, roots)
+                && has_seed_binding(t.bindings)
+        },
+    }
+    if !installed {
+        return place_tag(PLACE_DENIED)
+    }
+    seed_reply(row.class_seed, row.class_key, c.group.name)
+}

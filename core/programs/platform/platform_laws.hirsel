@@ -1617,11 +1617,7 @@ fn place_answers(mut r: Rig, store_at: u64) waits {
 fn seed_clean(mut r: Rig, n: u64, due: u64) waits {
     let mut done = 0u64
     while done < n {
-        let upto = if n - done > 1000u64 {
-            done + 1000u64
-        } else {
-            n
-        }
+        let upto = done + std.order.min(n - done, 1000u64)
         let lo = done
         let made = {
             let t = view r.h.t
@@ -1660,6 +1656,7 @@ fn seed_clean(mut r: Rig, n: u64, due: u64) waits {
                             class_seed: list.new(),
                             class_template: None,
                             class_root_limit: 0u64,
+                            class_has_seed: false,
                             room: None,
                             class_binding: list.new(),
                             open_binding: None,

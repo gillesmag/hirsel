@@ -11,6 +11,7 @@ type Accepter: send {
 }
 
 type Conn: send {
+    seed_grant: Bytes,
     socket: Socket,
     to: Sender[Input]
 }
@@ -67,10 +68,20 @@ fn write_frame(mut output: WriteHalf, body: Bytes) -> bool waits {
 
 // Answers one connection's frames in order until it closes or sends a frame out of bounds.
 fn serve(take seed: Conn) -> () waits {
-    let Conn(socket: take socket, to: take to) = take seed
+    let Conn(seed_grant: take seed_grant, socket: take socket, to: take to) = take seed
     let (take input, take output) = net.split(take socket)
     let mut r = take input
     let mut w = take output
+    let mut granted: Bytes = list.with_capacity(1u64)
+    if !read_exact(mut r, mut granted, 1u64) || granted[0u64] > 1u8 {
+        return
+    }
+    if granted[0u64] == 1u8 {
+        let mut proof: Bytes = list.with_capacity(16u64)
+        if !read_exact(mut r, mut proof, 16u64) || proof != seed_grant {
+            return
+        }
+    }
     loop {
         let mut header: Bytes = list.with_capacity(8u64)
         if !read_exact(mut r, mut header, 8u64) {
@@ -83,6 +94,12 @@ fn serve(take seed: Conn) -> () waits {
         let mut frame: Bytes = list.with_capacity(size)
         if !read_exact(mut r, mut frame, size) {
             return
+        }
+        if frame[0u64] == 4u8 && granted[0u64] == 0u8 {
+            if !write_frame(mut w, b"\x04") {
+                return
+            }
+            continue
         }
         let (back, answered): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
         if let Error(_) = channel.send(to, Asked(take frame, take back)) {
@@ -526,14 +543,19 @@ pub fn main(
     if let Error(_) = std.io.read_all(input, mut bytes_in) {
         return Error(Exit(status: 74u8))
     }
-    let codec: std.codec.Codec[(Bytes, Bytes, List[u64])] = std.codec.of()
+    let codec: std.codec.Codec[(Bytes, Bytes, List[u64], Inline[u8, 16])] = std.codec.of()
     let (
         take seed_key,
         take seed_body,
         take open_params,
+        seed_token,
     ) = match std.codec.decode(codec, bytes_in) {
         Ok(take config) => take config,
         Error(_) => return Error(Exit(status: 65u8)),
+    }
+    let mut seed_grant: Bytes = list.with_capacity(16u64)
+    for i in 0 .. 16u64 {
+        list.push(mut seed_grant, seed_token[i])
     }
     let seed: (Bytes, Bytes) = (take seed_key, take seed_body)
     let db = match store.memory(
@@ -621,7 +643,7 @@ pub fn main(
                 ) = task.try_spawn(
                     tasks,
                     bytes FRAME_BYTES + 1048576u64,
-                    Conn(socket: take s, to: channel.sender(to)),
+                    Conn(seed_grant: clone(seed_grant), socket: take s, to: channel.sender(to)),
                     serve,
                 ) {
                     list.push(mut conns, take t)

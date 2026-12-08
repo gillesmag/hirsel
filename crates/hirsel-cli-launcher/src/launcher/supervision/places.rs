@@ -20,7 +20,7 @@ const UNAVAILABLE: u8 = 5;
 pub(in crate::launcher) struct PlacesStream {
     conn: Conn,
     /// Each `Places` parameter's position and name, from the image's launch plan.
-    params: Vec<(u64, String)>,
+    grants: hirsel_launch::PlacesService,
     /// The number of the stream's next request.
     next: u64,
     /// The request the host has not answered yet.
@@ -28,10 +28,10 @@ pub(in crate::launcher) struct PlacesStream {
 }
 
 impl PlacesStream {
-    pub(in crate::launcher) fn new(conn: Conn, params: Vec<(u64, String)>) -> Self {
+    pub(in crate::launcher) fn new(conn: Conn, grants: hirsel_launch::PlacesService) -> Self {
         Self {
             conn,
-            params,
+            grants,
             next: 0,
             asked: None,
         }
@@ -66,11 +66,12 @@ impl PlacesStream {
         self.next += 1;
         let param = match request_param(&body) {
             None => return self.reply(&[UNAVAILABLE]),
-            Some(Some(position)) => match self.params.iter().find(|(at, _)| *at == position) {
+            Some(Some(position)) => match self.grants.params.iter().find(|(at, _)| *at == position)
+            {
                 Some((_, name)) => name.clone(),
                 None => return self.reply(&[DENIED]),
             },
-            Some(None) if body[0] == SEED => String::new(),
+            Some(None) if body[0] == SEED && self.grants.seed => String::new(),
             Some(None) => return self.reply(&[DENIED]),
         };
         self.asked = Some(n);
@@ -289,8 +290,13 @@ mod tests {
         let poll = Readiness::new().unwrap();
         let (mut client, server) = UnixStream::pair().unwrap();
         client.set_nonblocking(true).unwrap();
-        let mut relay =
-            PlacesStream::new(Conn::new(&poll, server).unwrap(), vec![(3, "books".into())]);
+        let mut relay = PlacesStream::new(
+            Conn::new(&poll, server).unwrap(),
+            hirsel_launch::PlacesService {
+                params: vec![(3, "books".into())],
+                seed: false,
+            },
+        );
         let mut events = Vec::new();
         let slot = 3u64.to_le_bytes();
         let missing = 4u64.to_le_bytes();
@@ -314,7 +320,13 @@ mod tests {
         let bound_slot = frame(&[&[9], &slot, &0u32.to_le_bytes(), &word]);
         let begin =
             |param: &[u8]| frame(&[&[129], &tag_size, b"birth", &word, param, &word, &word]);
-        for refused in [raw, bound_slot, grant(&missing), begin(&missing)] {
+        for refused in [
+            frame(&[&[4], &word, &word]),
+            raw,
+            bound_slot,
+            grant(&missing),
+            begin(&missing),
+        ] {
             client
                 .write_all(&(refused.len() as u64).to_le_bytes())
                 .unwrap();
@@ -331,7 +343,7 @@ mod tests {
                 .unwrap();
             client.write_all(&approved).unwrap();
             relay.read(&child, &mut events);
-            let number = 4 + i as u64;
+            let number = 5 + i as u64;
             assert!(
                 matches!(events.as_slice(), [ChildNotice::Event(Event::PlacesAsked(c, n, name, actual))]
             if c == &child && *n == number && name == "books" && actual == &approved)
