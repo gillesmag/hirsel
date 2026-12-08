@@ -287,7 +287,9 @@ pub fn dispatch(
         return Ok(take resp)
     }
 
-    let allowed = if op_name == "HeadBucket" || op_name == "GetBucketLocation" {
+    let allowed = if let Some(lease) = map.get(engine.fork_leases, access_key) {
+        fork_allowed(lease, host.mono_ns(engine.clock), bucket, scope_key, op_name, req_headers)
+    } else if op_name == "HeadBucket" || op_name == "GetBucketLocation" {
         principal_has_bucket_access(engine.config.principals[principal_idx], bucket)
     } else {
         principal_authorized(engine.config.principals[principal_idx], bucket, scope_key, perm)
@@ -372,6 +374,15 @@ pub fn dispatch(
         host.sleep_until(engine.clock, int.saturating_add(host.mono_ns(engine.clock), delay_ns))
     }
 
+    // Injected delay can cross the lease deadline. The engine is the sole
+    // issuer of effects and checks again immediately before dispatch.
+    if let Some(lease) = map.get(engine.fork_leases, access_key) {
+        if host.mono_ns(engine.clock) >= lease.until {
+            let mut denied = s3_error(403u16, "AccessDenied")
+            map.insert(mut denied.headers, string.from(s3.sim.PROOF_FIELD), take proof)
+            return Ok(take denied)
+        }
+    }
     let fault = pop_fault(mut engine)
     let mut resp: WireResponse = match fault {
         InternalError => s3_error(500u16, "InternalError"),

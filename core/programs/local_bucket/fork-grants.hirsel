@@ -1,0 +1,176 @@
+// Access keys installed by the private host control pipe. A restart drops the
+// in-memory grants. Revocation is serialized with dispatch by the engine task.
+pub type ForkGrant: codec + send =
+    SourceRead(u64, List[String])
+    | Scratch(Bytes)
+    | Founder(u64, List[String])
+    | StoreOpener(u64)
+
+pub type ForkGrantRequest: codec + send {
+    bucket: String,
+    base: String,
+    attempt: Inline[u8, 16],
+    lifetime_ms: u64,
+    role: ForkGrant,
+}
+
+type ForkLease: send {
+    attempt: Inline[u8, 16],
+    starts: u64,
+    until: u64,
+    bucket: String,
+    prefix: String,
+    code_prefix: String,
+    role: ForkGrant,
+}
+
+fn grant_hex(raw: Bytes) -> String {
+    let mut text = string.new()
+    std.hex.encode(mut text, raw)
+    take text
+}
+
+pub fn install_fork_grant(
+    mut e: Engine,
+    id: String,
+    take secret_key: Secret,
+    bucket: String,
+    until: u64,
+    attempt: Inline[u8, 16],
+    take role: ForkGrant,
+    base: String,
+) -> Result[(), EngineError] {
+    let now = host.mono_ns(e.clock)
+    if string.byte_len(id) == 0
+        || until <= now
+        || string.byte_len(bucket) == 0
+        || !bucket_allowed(e.config.buckets, bucket)
+        || (base != "" && !string.ends_with(base, "/")) {
+        return Error(InvalidConfig("invalid fork grant"))
+    }
+    let mut idx = list.len(e.config.principals)
+    while idx > 0 {
+        idx -= 1
+        let expired = match map.get(e.fork_leases, e.config.principals[idx].access_key_id) {
+            Some(lease) => now < lease.starts || now >= lease.until,
+            None => false,
+        }
+        if expired {
+            let _ = map.remove(mut e.fork_leases, e.config.principals[idx].access_key_id)
+            let _ = list.remove(mut e.config.principals, idx)
+        }
+    }
+    if option.is_some(find_principal(e.config.principals, id)) {
+        return Error(InvalidConfig("access key already issued"))
+    }
+    let mut prefix = string.from(base)
+    match view role {
+        SourceRead(n, _) | Founder(n, _) | StoreOpener(n) => {
+            if n == 0 {
+                return Error(InvalidConfig("missing Place number"))
+            }
+            string.push(mut prefix, "place/\(n)/")
+        },
+        Scratch(tenant) => {
+            if list.len(tenant) == 0 {
+                return Error(InvalidConfig("missing scratch tenant"))
+            }
+            let mut raw: Bytes = list.with_capacity(16)
+            for i in 0u64 .. 16 {
+                list.push(mut raw, attempt[i])
+            }
+            string.push(mut prefix, "fork-scratch/\(grant_hex(tenant))/\(grant_hex(raw))/")
+        },
+    }
+    list.push(
+        mut e.config.principals,
+        Principal(access_key_id: string.from(id), secret: take secret_key, grants: []),
+    )
+    map.insert(
+        mut e.fork_leases,
+        string.from(id),
+        ForkLease(
+            attempt,
+            starts: now,
+            until,
+            bucket: string.from(bucket),
+            prefix: take prefix,
+            code_prefix: "\(base)code/objects/",
+            role: take role,
+        ),
+    )
+    Ok(())
+}
+
+pub fn revoke_fork_grant(mut e: Engine, id: String, attempt: Inline[u8, 16]) -> bool {
+    let Some(idx) = find_principal(e.config.principals, id) else {
+        return false
+    }
+    {
+        let Some(lease) = map.get(e.fork_leases, e.config.principals[idx].access_key_id) else {
+            return false
+        }
+        if lease.attempt != attempt {
+            return false
+        }
+    }
+    let _ = map.remove(mut e.fork_leases, id)
+    let _ = list.remove(mut e.config.principals, idx)
+    true
+}
+
+fn fork_allowed(
+    lease: ForkLease,
+    now: u64,
+    bucket: String,
+    key: String,
+    op: String,
+    headers: Map[String, String],
+) -> bool {
+    if bucket != lease.bucket || now < lease.starts || now >= lease.until {
+        return false
+    }
+    if op == "HeadBucket" || op == "GetBucketLocation" {
+        return true
+    }
+    let reading = op == "GetObject" || op == "HeadObject"
+    let inside = string.starts_with(key, lease.prefix)
+    let create = (op == "PutObject" || op == "CompleteMultipartUpload")
+        && map.get(headers, "if-none-match") == Some("*")
+    let staging = op == "CreateMultipartUpload"
+        || op == "UploadPart"
+        || op == "AbortMultipartUpload"
+    let listing = op == "ListObjectsV2" || op == "ListMultipartUploads"
+    match view lease.role {
+        SourceRead(_, names) => {
+            if !reading {
+                return false
+            }
+            if inside {
+                return true
+            }
+            let Some(name) = string.strip_prefix(key, lease.code_prefix) else {
+                return false
+            }
+            std.list.contains(names, name)
+        },
+        Scratch(_) => inside && (reading || create || staging || listing || op == "DeleteObject"),
+        Founder(_, names) => {
+            let Some(name) = string.strip_prefix(key, lease.prefix) else {
+                return false
+            }
+            std.list.contains(names, name) && (reading || create || staging)
+        },
+        StoreOpener(
+            _,
+        ) => inside
+            && (
+                reading
+                    || listing
+                    || staging
+                    || op == "DeleteObject"
+                    || op == "PutObject"
+                    || op == "CompleteMultipartUpload"
+            ),
+    }
+}

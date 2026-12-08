@@ -1,0 +1,204 @@
+// Service-level grants for two simultaneous fork attempts. The control principal
+// observes object contents independently of the principals performing each request.
+@test
+fn fork_grants_isolate_reads_and_scratch(
+    root: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let dir = make_dir(root, "fork-grants")
+    let control = make_secret("control-material")
+    let reader = make_secret("source-material")
+    let a = make_secret("scratch-a-material")
+    let b = make_secret("scratch-b-material")
+    let config = local_bucket.default_config("fleet", "us-east-1", "CTRL", secret.share(control))
+    let mut engine = result.unwrap(local_bucket.open(tasks, dir, c, r, take config))
+    let now = host.mono_ns(c)
+    let until = int.saturating_add(now, 60000000000u64)
+    let attempt_a: Inline[u8, 16] = [1u8; 16]
+    let attempt_b: Inline[u8, 16] = [2u8; 16]
+    result
+        .unwrap(local_bucket.install_fork_grant(
+        mut engine,
+        "SRC",
+        secret.share(reader),
+        "fleet",
+        until,
+        attempt_a,
+        SourceRead(17, ["body/digest"]),
+        "",
+    ))
+    result
+        .unwrap(local_bucket.install_fork_grant(
+        mut engine,
+        "A",
+        secret.share(a),
+        "fleet",
+        until,
+        attempt_a,
+        Scratch(b"tenant"),
+        "",
+    ))
+    result
+        .unwrap(local_bucket.install_fork_grant(
+        mut engine,
+        "B",
+        secret.share(b),
+        "fleet",
+        until,
+        attempt_b,
+        Scratch(b"tenant"),
+        "",
+    ))
+    let source = "/fleet/place/17/head"
+    let code = "/fleet/code/objects/body/digest"
+    let akey = "/fleet/fork-scratch/74656e616e74/01010101010101010101010101010101/data"
+    let bkey = "/fleet/fork-scratch/74656e616e74/02020202020202020202020202020202/data"
+    for path in [
+        clone(source),
+        clone(code),
+        "/fleet/place/18/head",
+        "/fleet/code/objects/body/other",
+    ] {
+        assert(fork_http(mut engine, "CTRL", control, "PUT", path, false).status == 200u16)
+    }
+    for path in [clone(source), clone(code)] {
+        assert(fork_http(mut engine, "SRC", reader, "GET", path, false).status == 200u16)
+        assert(fork_http(mut engine, "SRC", reader, "DELETE", path, false).status == 403u16)
+        assert(fork_http(mut engine, "SRC", reader, "PUT", path, true).status == 403u16)
+    }
+    for path in [
+        "/fleet/place/18/head",
+        "/fleet/code/objects/body/other",
+        "/fleet?list-type=2&prefix=place%2F17%2F",
+    ] {
+        assert(fork_http(mut engine, "SRC", reader, "GET", path, false).status == 403u16)
+    }
+    assert(fork_http(mut engine, "A", a, "PUT", akey, false).status == 403u16)
+    local_bucket.add_hold(
+        mut engine,
+        local_bucket.HoldRule(
+            method: "PUT",
+            key: "fork-scratch/74656e616e74/01010101010101010101010101010101/data",
+            from: 1,
+            count: 1,
+            action: HoldApplyLoseReply,
+        ),
+    )
+    let lost = fork_http(mut engine, "A", a, "PUT", akey, true)
+    assert(lost.reset_after)
+    assert(fork_http(mut engine, "A", a, "PUT", akey, true).status == 412u16)
+    assert(fork_http(mut engine, "B", b, "PUT", bkey, true).status == 200u16)
+    for path in [clone(bkey), clone(source), clone(code)] {
+        assert(fork_http(mut engine, "A", a, "GET", path, false).status == 403u16)
+        assert(fork_http(mut engine, "A", a, "DELETE", path, false).status == 403u16)
+    }
+    assert(!local_bucket.revoke_fork_grant(mut engine, "A", attempt_b))
+    assert(fork_http(mut engine, "A", a, "GET", akey, false).status == 200u16)
+    assert(local_bucket.revoke_fork_grant(mut engine, "A", attempt_a))
+    assert(fork_http(mut engine, "A", a, "DELETE", akey, false).status == 403u16)
+    for path in [source, code, akey, bkey] {
+        let response = fork_http(mut engine, "CTRL", control, "GET", path, false)
+        assert(response.status == 200u16 && body_text(engine, response) == "data")
+    }
+    let child = make_secret("child-opener-material")
+    let founder = make_secret("child-founder-material")
+    result
+        .unwrap(local_bucket.install_fork_grant(
+        mut engine,
+        "CHILD",
+        secret.share(child),
+        "fleet",
+        until,
+        attempt_a,
+        StoreOpener(31),
+        "",
+    ))
+    result
+        .unwrap(local_bucket.install_fork_grant(
+        mut engine,
+        "FOUND",
+        secret.share(founder),
+        "fleet",
+        until,
+        attempt_a,
+        Founder(31, ["base", "head"]),
+        "",
+    ))
+    for path in ["/fleet/place/17/head", "/fleet/place/18/head", "/fleet/code/objects/body/in"] {
+        assert(fork_http(mut engine, "CHILD", child, "GET", path, false).status == 403u16)
+        assert(fork_http(mut engine, "FOUND", founder, "PUT", path, true).status == 403u16)
+    }
+    assert(
+        fork_http(mut engine, "FOUND", founder, "PUT", "/fleet/place/31/extra", true).status
+            == 403u16,
+    )
+    assert(
+        fork_http(mut engine, "FOUND", founder, "PUT", "/fleet/place/31/base", false).status
+            == 403u16,
+    )
+    assert(
+        fork_http(mut engine, "FOUND", founder, "PUT", "/fleet/place/31/base", true).status
+            == 200u16,
+    )
+    assert(
+        fork_http(mut engine, "CHILD", child, "GET", "/fleet/place/31/base", false).status
+            == 200u16,
+    )
+    let short = make_secret("expires-inside-dispatch")
+    local_bucket.add_hold(
+        mut engine,
+        local_bucket.HoldRule(
+            method: "PUT",
+            key: "place/31/head",
+            from: 1,
+            count: 1,
+            action: HoldDelayMs(220),
+        ),
+    )
+    result
+        .unwrap(local_bucket.install_fork_grant(
+        mut engine,
+        "SHORT",
+        secret.share(short),
+        "fleet",
+        std.clock.deadline_after_ms(host.mono_ns(c), 200),
+        attempt_b,
+        Founder(31, ["head"]),
+        "",
+    ))
+    assert(
+        fork_http(mut engine, "SHORT", short, "PUT", "/fleet/place/31/head", true).status == 403u16,
+    )
+    assert(
+        fork_http(mut engine, "CTRL", control, "GET", "/fleet/place/31/head", false).status
+            == 404u16,
+    )
+    result.unwrap(local_bucket.close(take engine))
+    Ok(())
+}
+
+fn fork_http(
+    mut engine: local_bucket.Engine,
+    id: String,
+    key: Secret,
+    method: String,
+    path: String,
+    create_only: bool,
+) -> local_bucket.WireResponse waits {
+    let mut headers: List[(String, String)] = list.new()
+    if create_only {
+        list.push(mut headers, ("if-none-match", "*"))
+    }
+    let body: Bytes = if method == "PUT" {
+        b"data"
+    } else {
+        b""
+    }
+    result
+        .unwrap(local_bucket.dispatch(
+        mut engine,
+        signed_wire(id, key, "us-east-1", method, path, take headers, take body),
+    ))
+}

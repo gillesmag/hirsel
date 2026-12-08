@@ -337,7 +337,53 @@ pub fn main(
             write_stdout_line(out, string.from("ERR unknown command"))?
             continue
         }
-        if cmd == "SNAPSHOT" {
+        if cmd == "FORK_GRANT" {
+            let Some((id, rest)) = string.split_once(arg, " ") else {
+                write_stdout_line(out, "ERR invalid grant")?
+                continue
+            }
+            let Some((material, encoded)) = string.split_once(rest, " ") else {
+                write_stdout_line(out, "ERR invalid grant")?
+                continue
+            }
+            let mut raw: Bytes = list.new()
+            if !std.hex.decode(mut raw, string.as_bytes(encoded)) {
+                write_stdout_line(out, "ERR invalid grant")?
+                continue
+            }
+            let codec: std.codec.Codec[local_bucket.ForkGrantRequest] = std.codec.of()
+            let Ok(take request) = std.codec.decode(codec, raw) else {
+                write_stdout_line(out, "ERR invalid grant")?
+                continue
+            }
+            let Ok(take key) = secret.seal(string.into_bytes(string.from(material)), "kdf") else {
+                write_stdout_line(out, "ERR invalid key")?
+                continue
+            }
+            match local_bucket.server_fork_grant(server, id, take key, take request) {
+                Ok(()) => write_stdout_line(out, "OK")?,
+                Error(_) => write_stdout_line(out, "ERR grant refused")?,
+            }
+        } else if cmd == "REVOKE_GRANT" {
+            let Some((id, encoded)) = string.split_once(arg, " ") else {
+                write_stdout_line(out, "ERR invalid grant")?
+                continue
+            }
+            let mut raw: Bytes = list.new()
+            if !std.hex.decode(mut raw, string.as_bytes(encoded)) || list.len(raw) != 16 {
+                write_stdout_line(out, "ERR invalid attempt")?
+                continue
+            }
+            let mut attempt: Inline[u8, 16] = [0; 16]
+            for i in 0u64 .. 16 {
+                attempt[i] = raw[i]
+            }
+            if local_bucket.server_revoke_grant(server, id, attempt) {
+                write_stdout_line(out, "OK")?
+            } else {
+                write_stdout_line(out, "ERR grant absent")?
+            }
+        } else if cmd == "SNAPSHOT" {
             match local_bucket.server_snapshot(server, arg) {
                 Ok(()) => write_stdout_line(out, string.from("OK"))?,
                 Error(e) => {

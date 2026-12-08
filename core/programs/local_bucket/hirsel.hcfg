@@ -6,6 +6,7 @@ pkg_v1.Package(
     sources: [
         ("types.hirsel", "local_bucket"),
         ("auth.hirsel", "local_bucket"),
+        ("fork-grants.hirsel", "local_bucket"),
         ("blobs.hirsel", "local_bucket"),
         ("list.hirsel", "local_bucket"),
         ("engine.hirsel", "local_bucket"),
@@ -52,7 +53,11 @@ pkg_v1.Package(
         ),
     ],
     tests: Some(Tests(
-        sources: [("laws_engine.hirsel", "laws"), ("laws_http.hirsel", "laws")],
+        sources: [
+            ("laws_engine.hirsel", "laws"),
+            ("laws_http.hirsel", "laws"),
+            ("laws_fork_grants.hirsel", "laws"),
+        ],
         root_limit: Some(1073741824),
         grants: [
             Dir("."),

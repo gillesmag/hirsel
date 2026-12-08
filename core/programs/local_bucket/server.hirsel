@@ -40,6 +40,8 @@ type ServerCmd: send =
     | CmdDeleteSnapshot(String, Sender[Result[(), EngineError]])
     | CmdExpireNoncurrent(u64, List[String], Sender[Result[ExpireStats, EngineError]])
     | CmdGcOrphanBlobs(List[String], Sender[Result[GcStats, EngineError]])
+    | CmdForkGrant(String, Secret, ForkGrantRequest, Sender[Result[(), EngineError]])
+    | CmdRevokeGrant(String, Inline[u8, 16], Sender[bool])
     | CmdShutdown(Sender[Result[(), EngineError]])
 
 pub opaque type ServerHandle {
@@ -189,6 +191,31 @@ fn run_engine_owner(take job: EngineJob) -> Result[(), EngineError] waits {
             CmdGcOrphanBlobs(take preserve, take reply) => {
                 let res = gc_orphan_blobs(mut engine, preserve)
                 let _ = channel.send(reply, take res)
+            },
+            CmdForkGrant(take id, take key, take request, take reply) => {
+                let ForkGrantRequest(
+                    bucket: take bucket,
+                    base: take base,
+                    attempt,
+                    lifetime_ms,
+                    role: take role,
+                ) = take request
+                let until = std.clock.deadline_after_ms(host.mono_ns(engine.clock), lifetime_ms)
+                let result = install_fork_grant(
+                    mut engine,
+                    id,
+                    take key,
+                    bucket,
+                    until,
+                    attempt,
+                    take role,
+                    base,
+                )
+                let _ = channel.send(reply, take result)
+            },
+            CmdRevokeGrant(take id, attempt, take reply) => {
+                let removed = revoke_fork_grant(mut engine, id, attempt)
+                let _ = channel.send(reply, removed)
             },
             CmdShutdown(take reply) => {
                 shutdown_reply = Some(take reply)
@@ -815,5 +842,31 @@ pub fn server_gc_orphan_blobs(
     match channel.receive(rx) {
         Ok(take res) => take res,
         Error(_) => Error(InvalidConfig(string.from("server stopped"))),
+    }
+}
+
+pub fn server_fork_grant(
+    h: ServerHandle,
+    id: String,
+    take key: Secret,
+    take request: ForkGrantRequest,
+) -> Result[(), EngineError] waits {
+    let (
+        tx,
+        rx,
+    ): (Sender[Result[(), EngineError]], Receiver[Result[(), EngineError]]) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdForkGrant(string.from(id), take key, take request, take tx))
+    match channel.receive(rx) {
+        Ok(take res) => take res,
+        Error(_) => Error(InvalidConfig("server stopped")),
+    }
+}
+
+pub fn server_revoke_grant(h: ServerHandle, id: String, attempt: Inline[u8, 16]) -> bool waits {
+    let (tx, rx): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+    let _ = channel.send(h.cmd_tx, CmdRevokeGrant(string.from(id), attempt, take tx))
+    match channel.receive(rx) {
+        Ok(removed) => removed,
+        Error(_) => false
     }
 }
