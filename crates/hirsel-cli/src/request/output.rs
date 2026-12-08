@@ -282,6 +282,9 @@ pub(super) fn validate_target_and_flags(
     output: OutputKind,
     flags: &CompilerFlags,
 ) -> Result<(), String> {
+    if flags.no_debug_bundle && (output != OutputKind::Executable || flags.recipe_root.is_some()) {
+        return Err("--no-debug-bundle requires a source executable build".into());
+    }
     let kind = if matches!(command, "core-product" | "std-product")
         && !flags.explicit_runtime
         && flags.additional_runtimes.contains_key(&Flavour::EMBEDDED)

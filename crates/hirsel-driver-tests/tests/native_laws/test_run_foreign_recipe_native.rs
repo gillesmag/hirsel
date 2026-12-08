@@ -54,6 +54,59 @@ fn direct_foreign_build_writes_the_executed_programs_debug_bundle() {
 }
 
 #[test]
+fn source_executable_can_skip_its_debug_bundle() {
+    use hirsel_core_ir::debug_bundle::DebugBundle;
+
+    let law = PackageLaw::new();
+    law.write(
+        "source/main.hirsel",
+        "pub fn main() -> Result[(), Exit] { Ok(()) }\n",
+    );
+    let build = ["build", "source", "--json", "-o", "program"];
+    let result = PackageLaw::pass(law.run(&build));
+    let report: serde_json::Value = serde_json::from_str(&result).unwrap();
+    let revision = &report["result"]["native"]["revision"];
+    let executable = std::fs::read(law.path("program")).unwrap();
+    let sibling = law.path("program.hirsel-debug");
+    let bytes = std::fs::read(&sibling).unwrap();
+    let bundle = DebugBundle::decode(&bytes, hirsel_compiler_id::IDENTITY.0).unwrap();
+    assert_eq!(revision, &serde_json::to_value(bundle.revision).unwrap());
+
+    std::fs::remove_file(&sibling).unwrap();
+    law.write("program.hirsel-debug/keep", b"existing output");
+    let (exit, out, err) = law.run(&build);
+    assert_eq!(exit, Some(2), "{out}{err}");
+    assert!(
+        format!("{out}{err}").contains("Is a directory"),
+        "{out}{err}"
+    );
+
+    let mut executable_only = build.to_vec();
+    executable_only.push("--no-debug-bundle");
+    let rebuilt = PackageLaw::pass(law.run(&executable_only));
+    let rebuilt: serde_json::Value = serde_json::from_str(&rebuilt).unwrap();
+    assert_eq!(rebuilt["result"]["native"]["revision"], *revision);
+    assert_eq!(std::fs::read(law.path("program")).unwrap(), executable);
+    assert_eq!(
+        std::fs::read(sibling.join("keep")).unwrap(),
+        b"existing output"
+    );
+
+    let explicit = PackageLaw::pass(law.run(&[
+        "debug",
+        "bundle",
+        "source",
+        "--out",
+        "explicit.hirsel-debug",
+        "--libraries",
+        law.libraries.to_str().unwrap(),
+    ]));
+    let bytes = std::fs::read(law.path("explicit.hirsel-debug")).unwrap();
+    let explicit_bundle = DebugBundle::decode(&bytes, hirsel_compiler_id::IDENTITY.0).unwrap();
+    assert_eq!(explicit_bundle.revision, bundle.revision, "{explicit}");
+}
+
+#[test]
 #[ignore = "explicit native integration target"]
 fn warm_standalone_links_match_the_link_editor_without_launching_it() {
     use hirsel_core_layout::Target;

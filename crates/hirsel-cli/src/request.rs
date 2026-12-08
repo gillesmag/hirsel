@@ -110,6 +110,7 @@ fn run_compiler_request(
         backend,
         release,
         debug_lines,
+        no_debug_bundle,
         mut runtime,
         explicit_runtime,
         explicit_target,
@@ -956,15 +957,14 @@ fn run_compiler_request(
     };
     let mut stopped = None;
     let mut module_unsupported = None;
-    // A stored build whose output write failed (D3).
-    let mut undelivered = None;
+    let mut undelivered = None; // A stored build whose output write failed (D3).
     let native = if native_command && accepted {
         let options = native_options.as_ref().unwrap();
         let entry = selected_entry
             .as_ref()
             .ok_or("build/run requires an entry")?;
         let reached = reach.as_mut().unwrap();
-        let bundle = debug_bundle::Beside::new(options.standalone, options);
+        let bundle = debug_bundle::Beside::new(options.standalone && !no_debug_bundle, options);
         let assembled = if use_recipe {
             let local_code = (!recipe_command && !grant_lines && !place_module)
                 .then(|| CodeStore::cache(&options.cas))

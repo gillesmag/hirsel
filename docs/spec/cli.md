@@ -900,9 +900,10 @@ these differences:
 | `native` | The delivered output: its `executable` path, `identity`, `address`, `revision`, link counters and placement. Null when the package was refused or the build stopped. |
 | `reachable` | The walk from the entry: `bodies`, `declarations`, and the first stop of each refused definition as `first_stops`, counted by construct in `census`. The walk decides what is built, never what is accepted. |
 
-A build of a source package that delivers an executable also writes its
-[debug bundle](../debug-bundle.md) to the output path with `.hirsel-debug` added. The
-bundle is no part of the executable or of its code revision, and no build reads it.
+A source executable build writes its [debug bundle](../debug-bundle.md) to the
+output path with `.hirsel-debug` added. Use `--no-debug-bundle` to request the
+executable alone, including for each executable selected by `--workspace`.
+The code revision identifies the same executable in either mode.
 
 `hirsel build --recipe HASH --json` builds from a published recipe without
 checking source. Its `result` is `{ accepted, native }`.

@@ -562,6 +562,7 @@ pub enum CompilerOption {
     CoverageRuns,
     CoverageTargets(String),
     DebugLines(String),
+    NoDebugBundle,
     DebugOut(String),
     Dependents(String),
     Diagnose,

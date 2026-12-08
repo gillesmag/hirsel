@@ -44,6 +44,7 @@ pub(super) struct CompilerFlags {
     pub(super) backend: Option<Backend>,
     pub(super) release: bool,
     pub(super) debug_lines: Option<bool>,
+    pub(super) no_debug_bundle: bool,
     pub(super) runtime: Option<PathBuf>,
     pub(super) explicit_runtime: bool,
     pub(super) explicit_target: bool,
@@ -266,6 +267,7 @@ impl CompilerFlags {
                     flags.test_timeout = Some(std::time::Duration::from_secs(seconds));
                 }
                 Opt::Release => flags.release = true,
+                Opt::NoDebugBundle => flags.no_debug_bundle = true,
                 Opt::DebugLines(value) => {
                     flags.debug_lines = Some(match value.as_str() {
                         "on" => true,

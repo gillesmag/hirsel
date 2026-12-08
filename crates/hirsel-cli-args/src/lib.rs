@@ -364,7 +364,7 @@ commands! {
             PackageStore, Locked, Offline, Frozen, Recipe, CodeStore, ReleaseManifest,
             HELP, Workspace, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Output, Entry, Libraries,
-            Store, Inputs, Metrics, ProfileFront, Image, Emit, ComputeState;
+            Store, Inputs, Metrics, ProfileFront, Image, Emit, ComputeState, NoDebugBundle;
     "manifest", "manifest <show>", "Read a release manifest.";
         Simple(NoOption), Namespace: HELP;
     "manifest show", "manifest show PATH", "Print a release manifest.";

@@ -793,6 +793,7 @@ pub(in crate::request) fn run_compiler(
                     o,
                     Opt::Recipe(_)
                         | Opt::Output(_)
+                        | Opt::NoDebugBundle
                         | Opt::ReleaseManifest(_)
                         | Opt::LogicalChargeReport(_)
                 )

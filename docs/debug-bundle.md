@@ -38,8 +38,10 @@ The revision law harness holds the first two as a law
 
 `hirsel build` of a package given as source, with an executable as its output, writes the
 bundle to the output path with `.hirsel-debug` added: `hirsel build -o out/app` writes
-`out/app` and `out/app.hirsel-debug`. The write is atomic. A build that stops leaves no
-bundle at that path.
+`out/app` and `out/app.hirsel-debug` by default. The bundle write is atomic. Pass
+`--no-debug-bundle` to request the executable alone. Any existing sibling bundle
+keeps its prior contents. In a workspace build the flag applies to each selected
+source executable.
 
 These write no bundle: `hirsel build --emit recipe`, `hirsel build --recipe HASH`, a build
 whose output kind is a module or a static library, `hirsel run`, `hirsel test`, and the
