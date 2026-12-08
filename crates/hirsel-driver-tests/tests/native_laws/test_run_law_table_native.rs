@@ -1,4 +1,51 @@
 #[test]
+fn resumed_property_records_returned_error() {
+    let law = PackageLaw::new();
+    law.app("app", "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [Clock, Tasks], runs: [])),");
+    law.write(
+        "app/main.hirsel",
+        r#"
+fn sleepy(take sample: std.prop.Case[u64, Clock]) -> Result[(), String] waits {
+    host.sleep_until(sample.context, host.mono_ns(sample.context) + 1000000)
+    Error("after sleep")
+}
+
+@test
+fn counterexample(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    std.prop.check_tasks(tasks, c, std.prop.config(), std.prop.just(7u64), sleepy)
+}
+"#,
+    );
+    for backend in ["llvm", "cranelift"] {
+        let (status, stdout, stderr) = law.run(&[
+            "test",
+            "app",
+            "--laws",
+            "--backend",
+            backend,
+            "--rerun",
+            "--json",
+        ]);
+        assert_eq!(status, Some(1), "{backend}: {stdout}\n{stderr}");
+        let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let test = &json["result"]["tests"][0];
+        assert_eq!(test["engine"], backend);
+        assert!(
+            test["failure"]["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains("law: after sleep")),
+            "{backend}: {test}"
+        );
+        let [row] = test["laws"].as_array().unwrap().as_slice() else {
+            panic!("{backend}: expected one falsified property: {test}");
+        };
+        assert_eq!(row["site"], "local/app@1/main/counterexample#1");
+        assert_eq!(row["callee"], "check_tasks");
+        assert_eq!(row["class"], "falsified");
+    }
+}
+
+#[test]
 fn prop_law_table_reports_and_reuses_rows() {
     let law = PackageLaw::property_example();
     law.app("app", "dependencies: [(\"std\", Toolchain(package: \"std\", major: 1, authority: []))], tests: Some(Tests(sources: [], root_limit: Some(67108864), grants: [Tasks], runs: [])),");
