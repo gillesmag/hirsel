@@ -37,6 +37,24 @@ impl Default for SchemaLimits {
 }
 
 impl Descriptor {
+    /// Set a default for a list added to a host-owned document without changing
+    /// the source language's codec defaults. Witnessed descriptors are immutable.
+    pub fn with_empty_list_default(mut self, name: &str) -> Option<Self> {
+        if self.validation.is_some() || self.hooked().is_some() {
+            return None;
+        }
+        let Body::Record(fields) = &mut self.types.first_mut()?.body else {
+            return None;
+        };
+        let field = fields.iter_mut().find(|field| field.name == name)?;
+        if !matches!(field.shape, Shape::List(_)) || field.default.is_some() {
+            return None;
+        }
+        field.default = Some(serde_json::Value::Array(Vec::new()));
+        self.digest = digest_hex(&self.bytes());
+        Some(self)
+    }
+
     pub fn lower(module: &str, source: &str, root: &str) -> Result<Self, ReadFault> {
         Self::lower_with_limits(module, source, root, SchemaLimits::default())
     }

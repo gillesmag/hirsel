@@ -756,6 +756,14 @@ impl<'s> Reader<'s, '_, '_> {
                             Index::leaf(Role::Omitted, span),
                         ))
                     }
+                    (Shape::List(_), Some(default))
+                        if default.as_array().is_some_and(Vec::is_empty) =>
+                    {
+                        Some((
+                            Decoded::Members(Members::Positional(Vec::new())),
+                            Index::leaf(Role::DeclaredDefault, span),
+                        ))
+                    }
                     (Shape::Scalar(s), Some(default)) => {
                         let size = match s {
                             Scalar::String => default.as_str().unwrap().len(),

@@ -2,14 +2,21 @@ use crate::origin::Origin;
 use crate::package_content::{ARCHIVE_LIMIT, Id, PackageArchive, Root};
 use crate::package_files::{FileId, walk};
 use crate::package_manifest::SourceLocation;
+use crate::package_workspace::Workspace;
 use crate::registry::{Registry, RegistryState};
+use hirsel_config_schema::{
+    user_config::{self, GitRepository},
+    user_v1::GitCredential,
+};
 use hirsel_pkg::package_store::PackageStore;
 pub(crate) use hirsel_pkg::package_store::{
     Entry, Libraries, Transport, decode, fetch_https, trace_work,
 };
-use std::collections::BTreeSet;
-use std::fs::File;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+type GitAuth = BTreeMap<GitRepository, GitCredential>;
 
 /// The package cache and the source acquisition state shared by one command.
 #[derive(Clone)]
@@ -18,6 +25,7 @@ pub struct PackageSources {
     pub transport: Transport,
     pub session: crate::package_git::Session,
     registry: RegistryState,
+    git_auth: Arc<OnceLock<Result<GitAuth, String>>>,
 }
 
 impl PackageSources {
@@ -34,7 +42,30 @@ impl PackageSources {
             transport,
             session: crate::package_git::Session::default(),
             registry: RegistryState::default(),
+            git_auth: Arc::new(OnceLock::new()),
         })
+    }
+
+    pub(crate) fn git_credential(&self, url: &str) -> Result<Option<&GitCredential>, String> {
+        let Some(route) = GitRepository::parse(url) else {
+            return Ok(None);
+        };
+        let bindings = self.git_auth.get_or_init(|| {
+            let config = user_config::load()?;
+            Ok(config
+                .into_iter()
+                .flat_map(|config| config.git_auth)
+                .map(|binding| {
+                    let route =
+                        GitRepository::parse(&binding.repository).expect("validated on load");
+                    (route, binding.credential)
+                })
+                .collect())
+        });
+        bindings
+            .as_ref()
+            .map(|bindings| bindings.get(&route))
+            .map_err(Clone::clone)
     }
 
     pub fn with_temporary_cache(mut self, scratch: PathBuf) -> Self {
@@ -75,7 +106,7 @@ impl PackageSources {
     /// Each source contacted, nested ones a git snapshot declares included, joins `fetched`.
     pub(crate) fn fetch(
         &self,
-        directory: &File,
+        workspace: &Workspace,
         id: &Id,
         pin: Root,
         source: &SourceLocation,
@@ -87,7 +118,7 @@ impl PackageSources {
         let spelling = source.to_string();
         let (archive, identity) = match source {
             SourceLocation::Archive(path) => {
-                let file = walk(directory, Path::new(path))
+                let file = walk(&workspace.root, Path::new(path))
                     .and_then(|file| file.read_vec(ARCHIVE_LIMIT))
                     .map_err(|error| {
                         format!(
@@ -127,15 +158,14 @@ impl PackageSources {
                 )
             }
             SourceLocation::Git(git) => {
-                let mut budget = crate::package_git::Budget::new(format!("{id}: {spelling}"));
-                let acquired = crate::package_git::packer::pack_commit(
-                    self,
-                    &self.session,
-                    &mut budget,
-                    id,
-                    pin,
-                    git,
-                )?;
+                use crate::package_git::{AcquisitionOrigin, Budget, packer::pack_commit};
+                let mut budget = Budget::new(format!("{id}: {spelling}"));
+                let origin = if workspace.binds_git(id, pin, git) {
+                    AcquisitionOrigin::Workspace
+                } else {
+                    AcquisitionOrigin::LocalSnapshot
+                };
+                let acquired = pack_commit(self, workspace, &mut budget, (id, pin), git, origin)?;
                 fetched.extend(acquired.fetched);
                 (acquired.archive, None)
             }

@@ -2352,6 +2352,12 @@ package directory), a `.hpkg` path (inside the workspace bound by its path, outs
 the package store and bound to the store), a `sha256:` root already in the package store, a toolchain
 `NAME@MAJOR` (a bare name), a listed member's directory, or a scoped registry name with optional major or exact version.
 `hirsel add --help` and every refused `SOURCE` list these forms with one example each.
+
+For private HTTPS repositories, set an [exact Git credential route](hcfg.md#private-git-credentials)
+in your user configuration. No command-line option or package manifest carries
+the token. `add`, `update` and online locked fetch use the same binding; verified
+copies remain usable in `--frozen` mode without the token file.
+
 New dependency rows use the `hirsel fmt --data` layout. Rebinding an existing row
 preserves the bytes outside the edited values ([HCFG editing](hcfg.md#editing)).
 `add` never moves a root already

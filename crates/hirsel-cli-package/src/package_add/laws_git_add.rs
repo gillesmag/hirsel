@@ -332,7 +332,7 @@ fn repinning_git_keeps_the_rest_of_the_manifest_byte_identical() {
         r#"// Keep this layout.
 pkg_v1.Package(
   version: "1.0.0", name: "local/app",
-  min_hirsel: "0.4.4", charge: ChargeV1,
+  min_hirsel: "0.5.0", charge: ChargeV1,
   dependencies: [
     // Keep this binding comment.
     ("wrap", Published(major: 1, package: "fixture.test/wrap", root: "{PACKAGE_W}",

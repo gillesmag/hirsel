@@ -25,6 +25,33 @@ impl GitSource {
     }
 }
 
+impl crate::package_workspace::Workspace {
+    /// Whether the consuming workspace itself pins these Git inputs. A ref names
+    /// how to update the pin, not which snapshot this acquisition may read.
+    pub fn binds_git(
+        &self,
+        id: &crate::package_content::Id,
+        root: crate::package_content::Root,
+        git: &GitSource,
+    ) -> bool {
+        use super::{Dependency, SourceLocation};
+        use crate::package_workspace::Edge;
+
+        let matches = |pin, source: &SourceLocation| {
+            pin == root
+                && matches!(source, SourceLocation::Git(bound)
+                if bound.url == git.url && bound.rev == git.rev && bound.dir == git.dir)
+        };
+        self.selections.get(id).is_some_and(|(pin, source)| {
+            source.as_ref().is_some_and(|source| matches(*pin, source))
+        }) || self.workspace_dependencies.values().any(|dep| {
+            matches!(dep, Dependency::Published(bound, pin, Some(source), _) if bound == id && matches(*pin, source))
+        }) || self.members.values().filter(|member| !member.supplied()).any(|member| {
+            matches!(member.edges.get(id), Some(Edge::Published(pin, Some(source))) if matches(*pin, source))
+        })
+    }
+}
+
 /// GIT-1's `git` rule: an `https://` URL with a lower-case host, no user information, query
 /// or fragment, kept as written; or `file://` and an absolute path of a repository on this
 /// machine, every component a name.

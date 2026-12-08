@@ -562,10 +562,9 @@ pub fn registry_inputs(
         selections: &workspace.selections,
     };
     let mut fetch = |request: FetchRequest<'_>| match request {
-        FetchRequest::Bundle(id, root, source) => Ok(store
-            .fetch(&workspace.root, id, root, source, fetched)?
-            .0
-            .entries),
+        FetchRequest::Bundle(id, root, source) => {
+            Ok(store.fetch(workspace, id, root, source, fetched)?.0.entries)
+        }
         FetchRequest::Frames(frames) => store.registry().fetch_frames(frames, fetched),
     };
     Ok(acquire(&graph, store, false, cached, &mut fetch)?.0)
@@ -841,10 +840,9 @@ impl Resolution {
                 members: &workspace.members,
                 selections: &workspace.selections,
             };
-            let directory = &workspace.root;
             let mut fetch = |request: FetchRequest<'_>| match request {
                 FetchRequest::Bundle(id, root, source) => {
-                    let (archive, identity) = store.fetch(directory, id, root, source, fetched)?;
+                    let (archive, identity) = store.fetch(&workspace, id, root, source, fetched)?;
                     inputs.extend(identity);
                     Ok(archive.entries)
                 }

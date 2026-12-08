@@ -1,12 +1,14 @@
 //! Git's smart HTTP protocol, version 2 (GIT-7, GIT-8, GIT-10): one `info/refs` GET to learn
 //! the base and capabilities, then `ls-refs` (only for `hirsel add`) and one `fetch` POST that
-//! never follows a redirect. No credentials, no cookies and no content coding.
+//! never follows a redirect. Operator credentials do not follow even discovery redirects.
 
+use super::auth::Authorization;
 use super::hash::{Format, Oid};
 use super::pack::{self, Incoming, Pack};
 use super::pkt::{self, Packet, Reader};
-use super::{Budget, Failure, quote_text};
+use super::{AcquisitionOrigin, Budget, Failure, quote_text};
 use crate::package_content::{ARCHIVE_LIMIT, ARCHIVE_LIMIT_MIB};
+use crate::package_sources::PackageSources;
 use std::io::{self, Read};
 
 const ADVERTISEMENT_LIMIT: u64 = 64 << 10;
@@ -54,21 +56,30 @@ pub fn io_failure(error: io::Error) -> Failure {
     }
 }
 
-fn request_failure(error: ureq::Error) -> Failure {
+fn request_failure(error: ureq::Error, authenticated: bool) -> Failure {
     match error {
         ureq::Error::Timeout(_) => cause("the server sent nothing for 60 s"),
+        ureq::Error::Io(error) if timed_out(&error) => cause("the server sent nothing for 60 s"),
+        _ if authenticated => cause("authenticated HTTPS request failed"),
         ureq::Error::Io(error) => io_failure(error),
         other => cause(other.to_string()),
     }
 }
 
-fn request<B>(builder: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
-    hirsel_http::pinned_package_request(builder, None)
+fn request<B>(
+    builder: ureq::RequestBuilder<B>,
+    auth: Option<&Authorization>,
+) -> ureq::RequestBuilder<B> {
+    match auth {
+        Some(auth) => hirsel_http::authenticated_package_request(builder, auth.header()),
+        None => hirsel_http::pinned_package_request(builder, None),
+    }
 }
 
 /// A response body counted as received against the source's budget and its own limit.
 struct Body<'a> {
     inner: ureq::BodyReader<'static>,
+    authenticated: bool,
     budget: &'a mut Budget,
     read: u64,
     limit: u64,
@@ -77,7 +88,16 @@ struct Body<'a> {
 
 impl Read for Body<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = self.inner.read(buf)?;
+        let n = self.inner.read(buf).map_err(|error| {
+            if self.authenticated
+                && !timed_out(&error)
+                && error.kind() != io::ErrorKind::Interrupted
+            {
+                io::Error::other(cause("could not read authenticated Git response"))
+            } else {
+                error
+            }
+        })?;
         self.read += n as u64;
         if self.read > self.limit {
             return Err(io::Error::other((self.over)()));
@@ -93,24 +113,33 @@ fn open<'a>(
     budget: &'a mut Budget,
     limit: u64,
     over: fn() -> Failure,
+    authenticated: bool,
 ) -> Result<Body<'a>, Failure> {
-    let status = response.status().as_u16();
-    if matches!(status, 401 | 403) {
+    let status = response.status();
+    if authenticated && status.is_redirection() {
+        return Err(refuse_redirect());
+    }
+    if !authenticated && matches!(status.as_u16(), 401 | 403) {
         return Err(cause(
-            "the repository does not exist or requires authentication; hirsel fetches public repositories only",
+            "the repository does not exist or requires authentication; no Git credential was sent",
         ));
     }
     if status != 200 {
-        return Err(cause(format!("the server answered {status}")));
+        return Err(cause(format!("the server answered {}", status.as_u16())));
     }
     if let Some(coding) = response.headers().get("content-encoding") {
-        return Err(cause(format!(
-            "the server answered with Content-Encoding {}",
-            quote_text(coding.as_bytes())
-        )));
+        return Err(if authenticated {
+            cause("the server answered with Content-Encoding")
+        } else {
+            cause(format!(
+                "the server answered with Content-Encoding {}",
+                quote_text(coding.as_bytes())
+            ))
+        });
     }
     Ok(Body {
         inner: response.into_body().into_reader(),
+        authenticated,
         budget,
         read: 0,
         limit,
@@ -149,34 +178,65 @@ fn endpoint(url: &str) -> Option<&str> {
     url.split_once('?')?.0.strip_suffix("/info/refs")
 }
 
+fn refuse_redirect() -> Failure {
+    cause("authenticated Git requests do not follow redirects")
+}
+
 pub struct Remote {
     agent: ureq::Agent,
+    requested: String,
     base: String,
+    auth: Option<std::sync::Arc<Authorization>>,
     format: Format,
     /// Whether the advertisement named an `object-format`, which only then is sent back.
     announced: bool,
     shallow: bool,
 }
 
-/// Opens a git source: one `info/refs` GET, redirects to `https` info/refs only, at most 3.
-pub fn connect(
-    transport: &crate::package_sources::Transport,
+impl Remote {
+    pub(super) fn requested(&self, url: &str) -> bool {
+        self.requested == url
+    }
+
+    pub(super) fn authorization(&self) -> Option<&std::sync::Arc<Authorization>> {
+        self.auth.as_ref()
+    }
+}
+
+/// Opens a Git source, looking up authorization only for the original workspace locator.
+pub(super) fn connect(
+    store: &PackageSources,
     git: &str,
     budget: &mut Budget,
+    origin: AcquisitionOrigin,
 ) -> Result<Remote, Failure> {
-    let agent = transport
+    let agent = store
+        .transport
         .agent()
         .map_err(|error| cause(format!("{git}: {error}")))?
         .ok_or_else(|| cause("--offline does not fetch"))?;
+    let auth = if matches!(origin, AcquisitionOrigin::Workspace) {
+        store
+            .git_credential(git)
+            .map_err(cause)?
+            .map(Authorization::read)
+            .transpose()
+            .map_err(cause)?
+            .map(std::sync::Arc::new)
+    } else {
+        None
+    };
+    let authenticated = auth.is_some();
     let mut url = format!("{git}/info/refs?{QUERY}");
     let mut base = git.to_string();
     let mut redirects = 0;
     let response = loop {
-        let response = request(agent.get(&url))
+        let response = request(agent.get(&url), auth.as_deref())
             .header("Git-Protocol", "version=2")
             .call()
-            .map_err(request_failure)?;
-        if !response.status().is_redirection() {
+            .map_err(|error| request_failure(error, authenticated))?;
+        if !response.status().is_redirection() || authenticated {
+            // `open` refuses authenticated redirects without looking at Location.
             break response;
         }
         redirects += 1;
@@ -203,10 +263,14 @@ pub fn connect(
             .to_string();
         url = next;
     };
-    let body = open(response, budget, ADVERTISEMENT_LIMIT, || {
-        cause("the response is over the limit of 64 KiB")
-    })?;
-    let mut reader = Reader::new(body, not_v2);
+    let body = open(
+        response,
+        budget,
+        ADVERTISEMENT_LIMIT,
+        || cause("the response is over the limit of 64 KiB"),
+        authenticated,
+    )?;
+    let mut reader = Reader::new(body, not_v2, authenticated);
     let mut first = reader.next()?;
     if let Some(Packet::Data(line)) = &first
         && line.starts_with(b"# service=")
@@ -251,6 +315,9 @@ pub fn connect(
     let format = match format.as_deref() {
         None | Some(b"sha1") => Format::Sha1,
         Some(b"sha256") => Format::Sha256,
+        Some(_) if authenticated => {
+            return Err(cause("the server did not advertise sha1 or sha256"));
+        }
         Some(other) => {
             return Err(cause(format!(
                 "the server's object format is {}, not sha1 or sha256",
@@ -260,7 +327,9 @@ pub fn connect(
     };
     Ok(Remote {
         agent: agent.clone(),
+        requested: git.to_owned(),
         base,
+        auth,
         format,
         announced,
         shallow,
@@ -278,13 +347,14 @@ fn post<'a>(
         remote
             .agent
             .post(format!("{}/git-upload-pack", remote.base)),
+        remote.auth.as_deref(),
     )
     .header("Content-Type", "application/x-git-upload-pack-request")
     .header("Accept", "application/x-git-upload-pack-result")
     .header("Git-Protocol", "version=2")
     .send(&body[..])
-    .map_err(request_failure)?;
-    open(response, budget, limit, over)
+    .map_err(|error| request_failure(error, remote.auth.is_some()))?;
+    open(response, budget, limit, over, remote.auth.is_some())
 }
 
 fn packet_request(remote: &Remote, command: &str) -> Vec<u8> {
@@ -308,12 +378,12 @@ pub struct Listed {
 
 /// One `ls-refs` request with `symrefs`, `peel` and a `ref-prefix` per candidate (GIT-10).
 pub fn list_refs(
-    transport: &crate::package_sources::Transport,
+    store: &PackageSources,
     git: &str,
     prefixes: &[String],
     budget: &mut Budget,
 ) -> Result<(Remote, Vec<Listed>), Failure> {
-    let remote = connect(transport, git, budget)?;
+    let remote = connect(store, git, budget, AcquisitionOrigin::Workspace)?;
     let mut body = packet_request(&remote, "ls-refs");
     pkt::line(&mut body, "symrefs");
     pkt::line(&mut body, "peel");
@@ -325,7 +395,7 @@ pub fn list_refs(
     let response = post(&remote, body, budget, LISTING_LIMIT, || {
         cause("the response is over the limit of 16 MiB")
     })?;
-    let mut reader = Reader::new(response, bad);
+    let mut reader = Reader::new(response, bad, remote.auth.is_some());
     let mut listed = Vec::new();
     loop {
         match reader.next()? {
@@ -343,6 +413,14 @@ pub fn list_refs(
                         symref = Some(target.to_string());
                     }
                 }
+                if remote.auth.as_ref().is_some_and(|auth| {
+                    auth.echoed_in(&name)
+                        || symref
+                            .as_deref()
+                            .is_some_and(|target| auth.echoed_in(target))
+                }) {
+                    return Err(bad());
+                }
                 listed.push(Listed {
                     name,
                     id,
@@ -359,6 +437,7 @@ pub fn list_refs(
 /// The side band of the `packfile` section, as the pack parser asks for it.
 struct Band<'r, R> {
     reader: &'r mut Reader<R>,
+    authenticated: bool,
     done: bool,
 }
 
@@ -369,7 +448,7 @@ impl<R: Read> Incoming for Band<'_, R> {
                 Some(Packet::Data(data)) => match data.first() {
                     Some(1) => return Ok(Some(data[1..].to_vec())),
                     Some(2) => {}
-                    Some(3) => return Err(pkt::server_said(&data[1..])),
+                    Some(3) => return Err(pkt::server_said(&data[1..], self.authenticated)),
                     _ => return Err(cause("the server sent a malformed side band")),
                 },
                 Some(Packet::Flush | Packet::End) | None => self.done = true,
@@ -405,7 +484,8 @@ pub fn fetch(remote: &Remote, rev: &str, budget: &mut Budget) -> Result<Pack, Fa
             "the response is over the limit of {ARCHIVE_LIMIT_MIB} MiB; hirsel fetches the whole commit, so a repository whose commit is larger cannot be a git source",
         ))
     })?;
-    let mut reader = Reader::new(response, malformed);
+    let authenticated = remote.auth.is_some();
+    let mut reader = Reader::new(response, malformed, authenticated);
     let refused = |failure: Failure| match failure {
         Failure::Fetch(text)
             if text.starts_with("the server said: ") && text.contains("not our ref") =>
@@ -430,10 +510,12 @@ pub fn fetch(remote: &Remote, rev: &str, budget: &mut Budget) -> Result<Pack, Fa
             b"packfile" => {
                 let mut band = Band {
                     reader: &mut reader,
+                    authenticated,
                     done: false,
                 };
                 return pack::parse(remote.format, &mut band).map_err(refused);
             }
+            _ if authenticated => return Err(cause("the server sent an unexpected Git section")),
             other => {
                 return Err(cause(format!(
                     "the server sent an unexpected {} section",

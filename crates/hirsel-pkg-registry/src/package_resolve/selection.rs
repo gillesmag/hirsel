@@ -19,10 +19,9 @@ pub fn select(
         selections: &Selections::new(),
     };
     let mut fetch = |request: FetchRequest<'_>| match request {
-        FetchRequest::Bundle(id, root, source) => Ok(store
-            .fetch(&workspace.root, id, root, source, fetched)?
-            .0
-            .entries),
+        FetchRequest::Bundle(id, root, source) => {
+            Ok(store.fetch(workspace, id, root, source, fetched)?.0.entries)
+        }
         FetchRequest::Frames(frames) => store.registry().fetch_frames(frames, fetched),
     };
     let (mut libraries, mut declared) = acquire(&graph, store, false, cached, &mut fetch)?;

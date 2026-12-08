@@ -246,7 +246,7 @@ pub(super) fn fetch_workspace_dependencies(
         } else {
             resolution
                 .store
-                .fetch(&resolution.workspace.root, id, *root, source, &mut fetched)?;
+                .fetch(&resolution.workspace, id, *root, source, &mut fetched)?;
         }
     }
     Ok(())

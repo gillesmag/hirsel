@@ -73,6 +73,11 @@ fn main() {
             let schema = Descriptor::lower(module, &source, name).unwrap_or_else(|e| {
                 panic!("{module}.{name}: {}", e.render(None, source.as_bytes()))
             });
+            let schema = if (module, name) == ("user_v1", "Config") {
+                schema.with_empty_list_default("git_auth").unwrap()
+            } else {
+                schema
+            };
             let file = format!("{module}.{name}.json");
             fs::write(dir.join(&file), schema.bytes()).unwrap();
             let artifact = base.join(format!("../rules/{module}.{name}.witness"));

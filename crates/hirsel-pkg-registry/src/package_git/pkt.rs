@@ -29,11 +29,16 @@ pub fn delim(out: &mut Vec<u8>) {
 pub struct Reader<R> {
     inner: R,
     bad: fn() -> Failure,
+    authenticated: bool,
 }
 
 impl<R: Read> Reader<R> {
-    pub fn new(inner: R, bad: fn() -> Failure) -> Self {
-        Self { inner, bad }
+    pub fn new(inner: R, bad: fn() -> Failure, authenticated: bool) -> Self {
+        Self {
+            inner,
+            bad,
+            authenticated,
+        }
     }
 
     fn exact(&mut self, buf: &mut [u8]) -> Result<bool, Failure> {
@@ -72,14 +77,17 @@ impl<R: Read> Reader<R> {
             return Err((self.bad)());
         }
         if let Some(text) = data.strip_prefix(b"ERR ") {
-            return Err(server_said(text));
+            return Err(server_said(text, self.authenticated));
         }
         Ok(Some(Packet::Data(data)))
     }
 }
 
 /// A refusal carrying a server's text, `not our ref` mapped to its own cause by the caller.
-pub fn server_said(text: &[u8]) -> Failure {
+pub fn server_said(text: &[u8], authenticated: bool) -> Failure {
+    if authenticated {
+        return Failure::Fetch("the server refused the authenticated Git request".into());
+    }
     let text = text.strip_suffix(b"\n").unwrap_or(text);
     Failure::Fetch(format!("the server said: {}", quote_text(text)))
 }

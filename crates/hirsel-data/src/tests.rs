@@ -103,7 +103,14 @@ fn host_and_guest_structure_preserve_values_and_error_spans() {
             include_str!("../../hirsel-config-schema/fixtures/orders_v1.hirsel"),
         ),
     ]
-    .map(|(module, root, source)| Descriptor::lower(module, source, root).unwrap());
+    .map(|(module, root, source)| {
+        let descriptor = Descriptor::lower(module, source, root).unwrap();
+        if (module, root) == ("user_v1", "Config") {
+            descriptor.with_empty_list_default("git_auth").unwrap()
+        } else {
+            descriptor
+        }
+    });
     assert!(
         schemas[0].hooked().is_some(),
         "Package declares a validation hook"

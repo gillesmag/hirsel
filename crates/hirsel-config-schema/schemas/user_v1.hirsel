@@ -14,7 +14,17 @@ pub type Config {
     /// applies before `store_capacity_bytes`, which still bounds the images.
     image_capacity_bytes: Option[u64],
     foreign: Option[ForeignSettings],
+    /// Credential files for exact HTTPS Git repositories.
+    /// The built-in HCFG descriptor defaults this field to [].
+    git_auth: List[GitAuth],
 }
+
+pub type GitAuth {
+    repository: String,
+    credential: GitCredential,
+}
+
+pub type GitCredential = BearerFile(String) | BasicTokenFile(user: String, file: String)
 
 pub type Remote {
     url: String,

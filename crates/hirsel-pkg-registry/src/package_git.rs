@@ -3,6 +3,7 @@
 //! the bundle `hirsel pack` writes for the package at that commit. No program runs and no
 //! file of the commit is written.
 
+mod auth;
 mod hash;
 pub mod local;
 mod pack;
@@ -90,22 +91,29 @@ impl Budget {
     }
 }
 
+#[derive(Clone)]
+struct CommitObjects {
+    objects: Arc<dyn pack::Objects>,
+    // Only this invocation keeps the credential, to detect echoes in snapshot diagnostics.
+    auth: Option<Arc<auth::Authorization>>,
+}
+
 /// The commits one command has fetched: one (`git`, `rev`) is fetched once, whatever the
 /// `dir`, and every later use reads the pack already held.
 #[derive(Clone, Default)]
 pub struct Session {
-    packs: Arc<Mutex<HashMap<(String, String), Arc<dyn pack::Objects>>>>,
+    packs: Arc<Mutex<HashMap<(String, String), CommitObjects>>>,
 }
 
 impl Session {
-    fn get(&self, source: &GitSource) -> Option<Arc<dyn pack::Objects>> {
+    fn get(&self, source: &GitSource) -> Option<CommitObjects> {
         let packs = self.packs.lock().unwrap();
         packs
             .get(&(source.url.clone(), source.rev.clone()))
             .cloned()
     }
 
-    fn put(&self, source: &GitSource, pack: Arc<dyn pack::Objects>) {
+    fn put(&self, source: &GitSource, pack: CommitObjects) {
         let mut packs = self.packs.lock().unwrap();
         packs.insert((source.url.clone(), source.rev.clone()), pack);
     }
@@ -129,34 +137,69 @@ pub fn quote_text(text: &[u8]) -> String {
     out
 }
 
+/// Where the locator was authorized, not where the objects happen to be cached.
+#[derive(Clone, Copy)]
+pub(crate) enum AcquisitionOrigin {
+    Workspace,
+    LocalSnapshot,
+    DownloadedSnapshot,
+}
+
+impl AcquisitionOrigin {
+    fn nested(self, parent: &GitSource) -> Self {
+        if parent.local().is_none() || matches!(self, Self::DownloadedSnapshot) {
+            Self::DownloadedSnapshot
+        } else {
+            Self::LocalSnapshot
+        }
+    }
+}
+
 /// The objects of commit `git.rev`, from this command's session, read from a repository on
 /// this machine (`file://`), or fetched once.
 fn commit_pack(
     store: &PackageSources,
-    session: &Session,
     budget: &mut Budget,
     git: &GitSource,
     remote: Option<&Remote>,
-) -> Result<Arc<dyn pack::Objects>, Failure> {
-    if let Some(pack) = session.get(git) {
+    origin: AcquisitionOrigin,
+) -> Result<CommitObjects, Failure> {
+    if let Some(pack) = store.session.get(git) {
         return Ok(pack);
     }
-    let pack: Arc<dyn pack::Objects> = if let Some(top) = git.local() {
+    let pack = if let Some(top) = git.local() {
         let id = Oid::parse(&git.rev).expect("rev is a commit id");
         let format = hash::Format::of_rev(&git.rev).expect("rev is a commit id");
         let local = local::Local::open(top, format)?;
         local.require(&id)?;
-        Arc::new(local)
+        CommitObjects {
+            objects: Arc::new(local),
+            auth: None,
+        }
     } else {
         budget.fetch()?;
-        Arc::new(match remote {
-            Some(remote) => transport::fetch(remote, &git.rev, budget)?,
-            None => {
-                let remote = transport::connect(&store.transport, &git.url, budget)?;
-                transport::fetch(&remote, &git.rev, budget)?
+        let connected;
+        let remote = match remote {
+            Some(remote)
+                if remote.requested(&git.url) && matches!(origin, AcquisitionOrigin::Workspace) =>
+            {
+                remote
             }
-        })
+            Some(_) => {
+                return Err(Failure::Fetch(
+                    "Git reference listing does not authorize this request".into(),
+                ));
+            }
+            None => {
+                connected = transport::connect(store, &git.url, budget, origin)?;
+                &connected
+            }
+        };
+        CommitObjects {
+            objects: Arc::new(transport::fetch(remote, &git.rev, budget)?),
+            auth: remote.authorization().cloned(),
+        }
     };
-    session.put(git, pack.clone());
+    store.session.put(git, pack.clone());
     Ok(pack)
 }

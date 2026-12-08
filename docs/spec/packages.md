@@ -840,7 +840,10 @@ inherited as section 4 says:
    at its `rev`, never by a ref. With none of these it is refused as `no source`. A
    snapshot read from a remote repository may not declare a `file://` source: the commit
    would name a repository on its consumer's machine, so it is refused as
-   `<binder>: <spelling> binds <source>, a repository on this machine`.
+   `<binder>: <spelling> binds <source>, a repository on this machine`. A snapshot's
+   locator cannot request an operator credential. To allow a nested Git fetch to
+   use one, explicitly pin its package, root and repository snapshot in the
+   consuming workspace's dependencies or selections.
 
 A nested fetch is verified against the root that binds it and held in memory. Nothing a git
 source acquires is written to the store until the outermost bundle passes section 7; a
@@ -861,8 +864,8 @@ source they contact, nested ones included, under `fetched`.
 over smart HTTPS with the trust roots and proxy settings used for archive URLs.
 
 1. `GET <git>/info/refs?service=git-upload-pack` with `Git-Protocol: version=2`.
-   Follow HTTPS redirects up to the discovery redirect limit. Each target must be
-   an info/refs request: its path ends in `/info/refs`, its query is exactly
+   Without a credential, follow HTTPS redirects up to the discovery redirect limit.
+   Each target must be an info/refs request: its path ends in `/info/refs`, its query is exactly
    `service=git-upload-pack`, and it has no user information; any other target refuses as
    `redirected to <url>, which is not a Git endpoint`. The URL it ends at, less the
    `/info/refs` suffix and query, is the base for every later request of the command, and it
@@ -883,13 +886,21 @@ over smart HTTPS with the trust roots and proxy settings used for archive URLs.
    read and not used; any other section, `packfile-uris` and `wanted-refs` included, refuses
    as `the server sent an unexpected <name> section`. The `packfile` section is read as Git's
    side band: band 1 is pack bytes, band 2 is progress and is discarded, and band 3, like an
-   `ERR` packet anywhere, refuses with the server's text. A text that contains `not our ref`
-   refuses as `the server would not send commit <rev>` (GIT-8). Band 1 bytes after the pack's
+   `ERR` packet anywhere, refuses. For anonymous requests the refusal includes the server's
+   text; `not our ref` instead refuses as `the server would not send commit <rev>` (GIT-8).
+   Band 1 bytes after the pack's
    trailing checksum refuse as `trailing bytes at <offset>`.
-4. The tool sends no credentials, reads no `.netrc`, cookie or credential helper, and refuses
-   a 401 or 403 as `the repository does not exist or requires authentication; hirsel fetches
-   public repositories only`. A host may answer 401 for a repository that does not exist, so
-   the text names both causes.
+4. Only a repository named in a local workspace binding or selection, or explicitly
+   passed to `hirsel add`, may use an [operator credential](hcfg.md#private-git-credentials).
+   Read the credential file only when starting an online acquisition for an exact route;
+   neither a cache hit nor `--offline` opens it. Use verified HTTPS and attach the
+   credential only to that repository's discovery and `git-upload-pack` requests. Refuse
+   all redirects on those requests and do not retry anonymously. An anonymous redirect
+   never selects a credential. The tool reads no `.netrc`, cookies or credential helper.
+   An anonymous 401 or 403 can mean the repository does not exist or requires authentication.
+   Authenticated errors identify the binding without printing credentials, response text,
+   protocol error text or redirect locations. Authorization does not enter the lock or
+   content identity.
 
 **Limits.** Count bytes as received. Refuse any `Content-Encoding`. Apply the
 advertisement limit to discovery, the reference listing limit to `ls-refs`, and
@@ -1180,7 +1191,7 @@ Roots are always written in full.
 | git package missing | `hirsel: <manifest>: dependencies.<alias>: <source> has no hirsel.hcfg`, or `<source> is a workspace root, not a package` |
 | reaches submodule | `hirsel: <snapshot manifest>: sources: "<path>" reaches submodule "<entry>", and hirsel does not fetch submodules` (and the `archive file` and member forms) |
 | bad pack | `hirsel: <id>: <source> sent a bad pack: <first failure>`, the failure one of `bad header`, `checksum mismatch`, `truncated at <offset>`, `trailing bytes at <offset>`, `object <oid> is a SHA-1 collision attack`, `delta base <oid> is not in the pack`, `delta base at <offset> is not an earlier entry`, `commit <rev> is not in the pack`, `object <oid> is not in the pack`, `object <oid> is a <type>, not a <type>`, `object <oid> is not a well-formed <type>`, `tree <oid> has mode <mode>`, `tree <oid> names "<entry>" twice`, `object at <offset> inflates to <n> bytes, not <m>`, `over the limit of <limit>` with `<limit>` one of `<archive byte limit> object`, `<object count limit> objects`, `<inflated pack limit> inflated` or `<delta depth limit> delta links` |
-| git protocol | `hirsel: <id>: fetching <source> failed: <cause>`, with the causes of GIT-7 and GIT-8 in their words: `the server does not speak Git protocol version 2`, `the server's object format is <f>, not <g>`, `the server would not send commit <rev>`, `redirected to <url>, which is not https`, `redirected to <url>, which is not a Git endpoint`, `too many redirects`, `the server answered <status>` (any status other than 200 on a request, 401 and 403 aside), `the repository does not exist or requires authentication; hirsel fetches public repositories only`, `the server answered with Content-Encoding <coding>`, `the server sent an unexpected <name> section`, `the server sent nothing for <read idle timeout>`, `the response is over the limit of <limit>` with `<limit>` `<advertisement limit>`, `<reference listing limit>`, or `<archive byte limit>; hirsel fetches the whole commit, so a repository whose commit is larger cannot be a git source` (GIT-7 step 2), `over the limit of <received byte limit> received` (GIT-6), `the server said: <text>` |
+| git protocol | `hirsel: <id>: fetching <source> failed: <cause>`, with the causes of GIT-7 and GIT-8 in their words: `the server does not speak Git protocol version 2`, `the server's object format is <f>, not <g>`, `the server would not send commit <rev>`, `redirected to <url>, which is not https`, `redirected to <url>, which is not a Git endpoint`, `too many redirects`, `the server answered <status>` (any status other than 200 on a request, 401 and 403 aside), `the repository does not exist or requires authentication; no Git credential was sent`, `the server answered with Content-Encoding <coding>`, `the server sent an unexpected <name> section`, `the server sent nothing for <read idle timeout>`, `the response is over the limit of <limit>` with `<limit>` `<advertisement limit>`, `<reference listing limit>`, or `<archive byte limit>; hirsel fetches the whole commit, so a repository whose commit is larger cannot be a git source` (GIT-7 step 2), `over the limit of <received byte limit> received` (GIT-6), `the server said: <text>` |
 | toolchain major | `hirsel: <manifest>: dependencies.std: the toolchain has std@1, not std@<n>` |
 | declared core | `hirsel: <manifest>: dependencies.core: core@1 is bound in every package and is not declared` |
 | path not a member | `hirsel: <manifest>: dependencies.<alias>: <path> is not a member of the workspace at <root manifest>` |

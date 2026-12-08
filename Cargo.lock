@@ -1441,6 +1441,7 @@ dependencies = [
  "hirsel-data",
  "hirsel-dirs",
  "hirsel-guard",
+ "http",
  "serde_json",
  "sha2 0.11.1",
 ]
@@ -2134,6 +2135,7 @@ dependencies = [
  "hirsel-reviewed-corpus",
  "miniz_oxide",
  "ring",
+ "rustix",
  "serde",
  "serde_json",
  "sha1-checked",

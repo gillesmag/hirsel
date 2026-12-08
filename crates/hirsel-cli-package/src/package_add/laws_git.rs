@@ -498,6 +498,7 @@ struct Request {
     path: String,
     command: Option<String>,
     args: Vec<String>,
+    authorization: Option<String>,
 }
 
 enum Reply {
@@ -672,6 +673,7 @@ fn read_request(stream: &mut impl BufRead, host: &str) -> Option<Request> {
     let target = words.next()?.to_owned();
     let mut length = 0;
     let mut chunked = false;
+    let mut authorization = None;
     loop {
         let mut header = String::new();
         stream.read_line(&mut header).ok()?;
@@ -679,6 +681,11 @@ fn read_request(stream: &mut impl BufRead, host: &str) -> Option<Request> {
             break;
         }
         let lower = header.to_ascii_lowercase();
+        if lower.starts_with("authorization:") {
+            authorization = header
+                .split_once(':')
+                .map(|(_, value)| value.trim().to_owned());
+        }
         if let Some(value) = lower.strip_prefix("content-length:") {
             length = value.trim().parse().ok()?;
         }
@@ -731,6 +738,7 @@ fn read_request(stream: &mut impl BufRead, host: &str) -> Option<Request> {
         path,
         command,
         args,
+        authorization,
     })
 }
 
@@ -821,7 +829,8 @@ impl GitServer {
                 let connect = headers(&mut socket);
                 let host = connect
                     .strip_prefix("CONNECT ")
-                    .and_then(|rest| rest.split_once(":443 "))
+                    .and_then(|rest| rest.split_once(' '))
+                    .and_then(|(authority, _)| authority.rsplit_once(':'))
                     .map(|(host, _)| host.to_owned());
                 let Some(config) = host.as_deref().and_then(|host| configs.get(host)) else {
                     state
@@ -938,3 +947,4 @@ impl Drop for GitServer {
 }
 
 include!("laws_git_workspace.rs");
+include!("laws_git_auth.rs");

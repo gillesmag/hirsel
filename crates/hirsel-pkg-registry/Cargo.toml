@@ -10,6 +10,7 @@ rust-version.workspace = true
 registry-test-clock = []
 
 [dependencies]
+base64 = "=0.23.1"
 hirsel-http = { path = "../hirsel-http" }
 bytes = "1"
 hirsel-config-schema = { path = "../hirsel-config-schema" }
@@ -28,6 +29,8 @@ tempfile = "3"
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider"] }
 hirsel-pkg = { path = "../hirsel-pkg" }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["fs", "process"] }
+
 [dev-dependencies]
-base64 = "=0.23.1"
 hirsel-reviewed-corpus = { path = "../hirsel-reviewed-corpus" }

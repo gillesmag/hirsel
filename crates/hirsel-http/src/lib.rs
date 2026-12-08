@@ -84,6 +84,16 @@ pub fn pinned_package_request<B>(
     config.build()
 }
 
+/// A secret is attached only to a pinned HTTPS request, with no automatic redirect.
+pub fn authenticated_package_request<B>(
+    request: RequestBuilder<B>,
+    authorization: &ureq::http::HeaderValue,
+) -> RequestBuilder<B> {
+    let mut authorization = authorization.clone();
+    authorization.set_sensitive(true);
+    pinned_package_request(request, None).header(ureq::http::header::AUTHORIZATION, authorization)
+}
+
 /// The release fetch pool uses host roots and the environment proxy.
 pub fn release_agent() -> Result<Agent, NoTrustRoots> {
     Ok(Agent::config_builder()

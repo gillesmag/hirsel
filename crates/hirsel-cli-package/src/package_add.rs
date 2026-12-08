@@ -121,16 +121,8 @@ pub(crate) fn acquire_any(
         Source::Git(request) => {
             let mut budget = Budget::new(String::new());
             let request = request.located(cwd)?;
-            let (git, remote, chose) = request.resolve(&store.transport, &mut budget)?;
-            let (_, acquired) = pack_listed(
-                store,
-                &store.session,
-                &mut budget,
-                None,
-                None,
-                &git,
-                remote.as_ref(),
-            )?;
+            let (git, remote, chose) = request.resolve(store, &mut budget)?;
+            let acquired = pack_listed(store, workspace, &mut budget, &git, remote.as_ref())?;
             let len = acquired
                 .archive
                 .entries

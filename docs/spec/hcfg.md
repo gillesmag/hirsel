@@ -129,7 +129,7 @@ by emitting an issue.
 value, and each list or payload slot. For a duplicate key, blame the later
 written key and relate the first, even when their escapes differ. An explicit
 `None` has its own written value span. An implicit `None` has origin
-`Omitted`. An absent scalar filled by a schema default has origin
+`Omitted`. An absent field filled by a schema default has origin
 `DeclaredDefault`, even if a written value could have the same bits. Anchor
 either missing occurrence at the start of the nearest written record's closing
 delimiter, with a zero-length span. A default may also refer to its schema site.
@@ -736,6 +736,35 @@ the [`pkg_v1.Lock` root][pkg-schema] ([Packages §8](packages.md#8-hirsellock)).
 The [user CLI configuration](cli.md) and [operator settings](settings.md) have
 their own field and validation rules. Store's workload tools read `workloads.hcfg`
 with the [`workloads_v1.Config` root][workloads-schema].
+
+### Private Git credentials
+
+Only the operator's `user_v1.Config` (`$XDG_CONFIG_HOME/hirsel/config.hcfg`,
+or `~/.config/hirsel/config.hcfg`) accepts `git_auth`. The list defaults to `[]`.
+For example:
+
+```hcfg
+user_v1.Config(
+    routes: [],
+    git_auth: [
+        GitAuth(repository: "https://git.example/owner/lib.git", credential: BearerFile("/run/secrets/git-bearer")),
+        GitAuth(repository: "https://git.example/owner/other.git", credential: BasicTokenFile(user: "ci", file: "/run/secrets/git-password")),
+    ],
+)
+```
+
+`BearerFile` supplies a Bearer token. `BasicTokenFile` uses the file's token as
+its password and a public username that is nonempty and contains no colon or
+control character. A path must be absolute. On use the file must open without
+following a final symlink, be a regular file owned by the operator with no
+group or other access, and be at most 16 KiB. After removing at most one final LF
+or CRLF, it must contain a nonempty printable ASCII token without whitespace.
+
+An entry matches the entire HTTPS repository path (including any `.git`),
+case-insensitive ASCII host and effective port. Duplicate routes are refused.
+The URL cannot contain user information, a query or fragment, percent escapes,
+backslashes, or empty, `.` or `..` path components. See
+[Git sources](packages.md#git-sources) for when a route can be used.
 
 [input]: ../../crates/hirsel-core-syntax/src/parser/borrowed.rs
 [data-parser]: ../../crates/hirsel-core-syntax/src/parser/document.rs

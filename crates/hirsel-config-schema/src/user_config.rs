@@ -21,7 +21,7 @@ fn decode_with_path(
         Some(path) => format!("{}: {e}", path.display()),
         None => e.to_string(),
     })?;
-    user_v1::Config::read(&bytes, Limits::default()).map_err(|mut report| {
+    let config = user_v1::Config::read(&bytes, Limits::default()).map_err(|mut report| {
         let schema = user_v1::Config::schema();
         let types = schema.types();
         let root = Shape::Named(0);
@@ -42,7 +42,99 @@ fn decode_with_path(
             }
         }
         report.render(path, &bytes)
-    })
+    })?;
+    validate_git_auth(&config.git_auth).map_err(|error| match path {
+        Some(path) => format!("{}: {error}", path.display()),
+        None => error,
+    })?;
+    Ok(config)
+}
+
+/// An exact HTTPS repository route, independent of the source spelling used in locks.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub struct GitRepository {
+    host: String,
+    port: u16,
+    path: String,
+}
+
+impl GitRepository {
+    pub fn parse(input: &str) -> Option<Self> {
+        // Check the original components: URI parsing must not hide a forbidden character
+        // or turn an alternate path spelling into an authorized repository.
+        let (scheme, rest) = input.split_once("://")?;
+        let (authority, path) = rest.split_once('/')?;
+        if !scheme.eq_ignore_ascii_case("https")
+            || authority.is_empty()
+            || authority.contains('@')
+            || path.split('/').any(|part| {
+                matches!(part, "" | "." | "..")
+                    || !part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@".contains(&b))
+            })
+        {
+            return None;
+        }
+        let uri: http::Uri = input.parse().ok()?;
+        let host = uri.host()?;
+        let (host, port) =
+            if let Some(ip) = host.strip_prefix('[').and_then(|ip| ip.strip_suffix(']')) {
+                let ip: std::net::Ipv6Addr = ip.parse().ok()?;
+                (ip.to_string(), authority.strip_prefix(host)?)
+            } else {
+                if host.is_empty()
+                    || !host
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+                {
+                    return None;
+                }
+                (host.to_ascii_lowercase(), authority.strip_prefix(host)?)
+            };
+        let port = if port.is_empty() {
+            443
+        } else {
+            uri.port_u16()?
+        };
+        Some(Self {
+            host,
+            port,
+            path: path.to_owned(),
+        })
+    }
+}
+
+fn validate_git_auth(bindings: &[user_v1::GitAuth]) -> Result<(), String> {
+    let mut routes = std::collections::BTreeSet::new();
+    for (index, binding) in bindings.iter().enumerate() {
+        let Some(route) = GitRepository::parse(&binding.repository) else {
+            // Do not repeat an invalid URL: it could contain user information.
+            return Err(format!(
+                "git_auth entry {}: expected an exact HTTPS repository URL",
+                index + 1
+            ));
+        };
+        let refuse = |cause| format!("git_auth for {}: {cause}", binding.repository);
+        if !routes.insert(route) {
+            return Err(refuse("duplicate repository"));
+        }
+        let file = match &binding.credential {
+            user_v1::GitCredential::BearerFile(file) => file,
+            user_v1::GitCredential::BasicTokenFile { user, file } => {
+                if user.is_empty() || user.contains(':') || user.chars().any(char::is_control) {
+                    return Err(refuse(
+                        "Basic username must be nonempty without colons or control characters",
+                    ));
+                }
+                file
+            }
+        };
+        if !Path::new(file).is_absolute() {
+            return Err(refuse("credential file path must be absolute"));
+        }
+    }
+    Ok(())
 }
 
 fn field_shape<'a>(shape: &'a Shape, path: &[String], types: &'a [Nominal]) -> Option<&'a Shape> {
@@ -220,6 +312,71 @@ pub fn compiler_store() -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_auth_default_validation_and_exact_route() {
+        let parse = |url| GitRepository::parse(url).unwrap();
+        let repo = parse("https://git.example/org/repo.git");
+        assert!(repo == parse("HTTPS://GIT.Example:443/org/repo.git"));
+        for other in [
+            "https://git.example:444/org/repo.git",
+            "https://git.example/org/repo",
+            "https://git.example/org/repo.git/sub",
+            "https://git.example/Org/repo.git",
+            "https://git.example.evil/org/repo.git",
+        ] {
+            assert!(repo != parse(other), "{other}");
+        }
+        for invalid in [
+            "http://git.example/org/repo.git",
+            "https://git.example/org/./repo.git",
+            "https://git.example/org/t/../repo.git",
+            "https://git.example/org/%2e/repo.git",
+            "https://git.example/org/rep%6f.git",
+            "https://git.example/org\\repo.git",
+            "https://git.example/org//repo.git",
+            "https://git.example/org/repo.git/",
+            "https://git.example/org/repo.git?",
+            "https://git.example/org/repo.git#",
+            "https://git.example/org/repo.git\n",
+            "https://sentinel@git.example/org/repo.git",
+            "https:///org/repo.git",
+            "https://git.example:/org/repo.git",
+            "https://git.example:70000/org/repo.git",
+        ] {
+            assert!(GitRepository::parse(invalid).is_none(), "{invalid:?}");
+        }
+        assert!(
+            decode(&b"user_v1.Config(routes: [])"[..])
+                .unwrap()
+                .git_auth
+                .is_empty()
+        );
+        let config = |entries: &str| format!("user_v1.Config(routes: [], git_auth: [{entries}])");
+        let good = r#"GitAuth(repository: "https://git.example/repo.git", credential: BearerFile("/not-read"))"#;
+        let duplicate = r#"GitAuth(repository: "https://GIT.example:443/repo.git", credential: BasicTokenFile(user: "git", file: "/not-read"))"#;
+        assert_eq!(decode(config(good).as_bytes()).unwrap().git_auth.len(), 1);
+        assert_eq!(
+            decode(config(duplicate).as_bytes()).unwrap().git_auth.len(),
+            1
+        );
+        for (input, fragment) in [
+            (format!("{good}, {duplicate}"), "duplicate repository"),
+            (good.replace("/not-read", "relative"), "must be absolute"),
+            (
+                duplicate.replace("\"git\"", "\"user:bad\""),
+                "Basic username",
+            ),
+            (
+                good.replace("git.example", "sentinel@git.example"),
+                "expected an exact HTTPS",
+            ),
+        ] {
+            let error = decode(config(&input).as_bytes()).unwrap_err();
+            assert!(error.contains(fragment), "{error}");
+            assert!(!error.contains("sentinel"), "{error}");
+        }
+    }
 
     #[test]
     fn user_config_schema_mismatch_names_expected_shape() {

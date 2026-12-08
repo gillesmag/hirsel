@@ -9,14 +9,14 @@ use crate::package_content::{
 use crate::package_dir::MANIFEST;
 use crate::package_git::Remote;
 use crate::package_git::snapshot::{Dir, Missed, Snapshot};
-use crate::package_git::{Budget, Failure, Session, commit_pack};
+use crate::package_git::{AcquisitionOrigin, Budget, CommitObjects, Failure, commit_pack};
 use crate::package_manifest::{
     Dependency, GitSource, Manifest, Package, Selections, SourceLocation,
 };
 use crate::package_resolve::{FetchRequest, Members, pack_members};
 use crate::package_sources::Libraries;
 use crate::package_sources::{PackageSources, decode, fetch_https};
-use crate::package_workspace::{Edge, Member, archive_path, cycles};
+use crate::package_workspace::{Edge, Member, Workspace, archive_path, cycles};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -31,32 +31,74 @@ pub struct Acquired {
 /// Nothing is kept: the caller admits the bundle once the outermost source has passed.
 pub(crate) fn pack_commit(
     store: &PackageSources,
-    session: &Session,
+    workspace: &Workspace,
     budget: &mut Budget,
-    id: &Id,
-    pin: Root,
+    binding: (&Id, Root),
     git: &GitSource,
+    origin: AcquisitionOrigin,
 ) -> Result<Acquired, String> {
-    let (_, acquired) = pack_listed(store, session, budget, Some(id), Some(pin), git, None)?;
-    Ok(acquired)
+    pack(store, workspace, budget, Some(binding), git, None, origin)
 }
 
-/// `pack_commit` for `hirsel add`: the id is the package's own when `expected` is `None`, the
-/// remote its reference listing opened is reused, and with no pin the head's own root is
-/// taken and returned.
+/// Pack the source selected by `hirsel add` or `hirsel update`, reusing its reference listing.
 pub fn pack_listed(
     store: &PackageSources,
-    session: &Session,
+    workspace: &Workspace,
     budget: &mut Budget,
-    expected: Option<&Id>,
-    pin: Option<Root>,
     git: &GitSource,
     remote: Option<&Remote>,
-) -> Result<(Root, Acquired), String> {
+) -> Result<Acquired, String> {
+    pack(
+        store,
+        workspace,
+        budget,
+        None,
+        git,
+        remote,
+        AcquisitionOrigin::Workspace,
+    )
+}
+
+fn pack(
+    store: &PackageSources,
+    workspace: &Workspace,
+    budget: &mut Budget,
+    binding: Option<(&Id, Root)>,
+    git: &GitSource,
+    remote: Option<&Remote>,
+    origin: AcquisitionOrigin,
+) -> Result<Acquired, String> {
+    let spelling = SourceLocation::Git(git.clone()).to_string();
+    let who = binding.map_or_else(String::new, |(id, _)| format!("{id}: "));
+    let commit = commit_pack(store, budget, git, remote, origin)
+        .map_err(|failure| failure.explain_after(&who, &spelling))?;
+    pack_snapshot(store, workspace, budget, binding, git, origin, &commit).map_err(|error| {
+        if commit
+            .auth
+            .as_ref()
+            .is_some_and(|auth| auth.echoed_in(&error))
+        {
+            format!("{who}{spelling}: authenticated Git snapshot refused")
+        } else {
+            error
+        }
+    })
+}
+
+fn pack_snapshot(
+    store: &PackageSources,
+    workspace: &Workspace,
+    budget: &mut Budget,
+    binding: Option<(&Id, Root)>,
+    git: &GitSource,
+    origin: AcquisitionOrigin,
+    commit: &CommitObjects,
+) -> Result<Acquired, String> {
+    let (expected, pin) = binding.unzip();
     let spelling = SourceLocation::Git(git.clone()).to_string();
     let who = expected.map_or_else(String::new, |id| format!("{id}: "));
     let explain = |failure: Failure| failure.explain_after(&who, &spelling);
-    let pack = commit_pack(store, session, budget, git, remote).map_err(explain)?;
+    let pack = &commit.objects;
     if let Some(named) = &git.reference
         && let Some((kind, _)) =
             pack.header(&crate::package_git::Oid::parse(&git.rev).expect("rev is a commit id"))
@@ -68,7 +110,7 @@ pub fn pack_listed(
             kind.name()
         ));
     }
-    let snapshot = Snapshot::open(pack, &git.rev).map_err(explain)?;
+    let snapshot = Snapshot::open(Arc::clone(pack), &git.rev).map_err(explain)?;
     let graph = Graph {
         snapshot: &snapshot,
         commit: git.commit(),
@@ -106,6 +148,15 @@ pub fn pack_listed(
             }
         };
         let source_text = source.to_string();
+        if commit
+            .auth
+            .as_ref()
+            .is_some_and(|auth| auth.echoed_in(&source_text))
+        {
+            return Err(
+                "authenticated Git snapshot contains a credential in a dependency locator".into(),
+            );
+        }
         let libraries: Libraries = match source {
             SourceLocation::Archive(path) => {
                 let bytes = snapshot
@@ -138,14 +189,21 @@ pub fn pack_listed(
             }
             SourceLocation::Registry(_) => unreachable!("registry frames are acquired separately"),
             SourceLocation::Git(nested) => {
-                // A commit from elsewhere never reads this machine's repositories (GIT-6).
-                if nested.local().is_some() && git.local().is_none() {
-                    return Err(format!(
-                        "{binder}: {spelling} binds {source_text}, a repository on this machine"
-                    )
-                    .into());
+                let mut origin = origin.nested(git);
+                // A downloaded locator cannot read a local repository. Only a matching pin
+                // in the consuming workspace may authorize a nested HTTPS acquisition.
+                if nested.local().is_some() {
+                    if matches!(origin, AcquisitionOrigin::DownloadedSnapshot) {
+                        return Err(format!(
+                            "{binder}: {spelling} binds {source_text}, a repository on this machine"
+                        )
+                        .into());
+                    }
+                } else if workspace.binds_git(binder, root, nested) {
+                    origin = AcquisitionOrigin::Workspace;
                 }
-                let acquired = pack_commit(store, session, budget, binder, root, nested)?;
+                let acquired =
+                    pack_commit(store, workspace, budget, (binder, root), nested, origin)?;
                 fetched.push(source_text.clone());
                 fetched.extend(acquired.fetched);
                 acquired.archive.entries
@@ -171,7 +229,7 @@ pub fn pack_listed(
     })?;
     let pin = pin.unwrap_or(archive.head);
     archive.expect_root(id, pin, &spelling)?;
-    Ok((pin, Acquired { archive, fetched }))
+    Ok(Acquired { archive, fetched })
 }
 
 fn graph_missed(
