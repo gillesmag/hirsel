@@ -1868,3 +1868,25 @@ fn law_seek(depth: u64) -> (PlaceSeek, Receiver[Bytes]) {
     let (asks, seek_rx): (Sender[Bytes], Receiver[Bytes]) = channel.new(depth)
     (PlaceSeek(asks: take asks, waiters: WAKE_WAITERS), take seek_rx)
 }
+
+// Burst one read credit per routed socket before the listening group next runs.
+@test
+fn supervised_front_holds_one_relay_order_per_socket() -> Result[(), String] {
+    let (take control, take commands) = ingress_group_control(1000u64)
+    for id in 1u64 .. 1001u64 {
+        let route = H1Read(id, 1u64, channel.sender(control.events))
+        if let Error(_) = send_read_order(route, ReadCredit(id)) {
+            return Error("an admitted socket lost its relay order")
+        }
+    }
+    if let Ok(()) = channel.try_send(control.events, LinkRoom) {
+        return Error("the mailbox exceeded its quoted capacity")
+    }
+    for id in 1u64 .. 1001u64 {
+        match channel.try_receive(commands.inbox) {
+            Ok(H1Order(conn, 1u64, ReadCredit(grant))) if conn == id && grant == id => {},
+            _ => return Error("the listening group lost or reordered a credit"),
+        }
+    }
+    Ok(())
+}

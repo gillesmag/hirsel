@@ -1950,6 +1950,8 @@ A cursor older than retained history receives the oldest available position and 
 The service uses `/var/lib/hirsel` as its state directory `S`. The launcher binds
 `S/launcher.sock` and `S/operator.sock` with mode 0600 and creates `S/catalog`. The released `hirsel` executable embeds the native
 `platform_main` image in an ELF section on Linux and a signed Mach-O section on macOS.
+Each attached Front debits its quoted grant from the ingress root for the lifetime of the
+attachment. The stock platform image's root allowance is set in the [toolchain product](../../tools/toolchain-dist/product.hcfg).
 The launcher stages that image in a private temporary directory for its lifetime and
 starts it with working directory S and the program-visible argv
 `platform_main ctl launcher.sock N M operator.sock` followed by the resolved operator, restart and collection bounds. Direct launcher invocations can

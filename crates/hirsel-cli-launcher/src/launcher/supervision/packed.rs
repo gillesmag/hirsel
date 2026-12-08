@@ -9,7 +9,7 @@
 //! differ from its head's is replaced cold: the head is stopped, and the new
 //! release starts under the child's identity once the head has ended.
 use super::super::pack_host::{Notice, Order, Stage, Start, Unstaged, WorkspaceSettings};
-use super::super::ready::WRITE;
+use super::super::ready::{READ, WRITE};
 use super::super::secret_rights::SecretDelivery;
 use super::super::store_open::ServingOpen;
 use super::super::telemetry::{self, Kind, Lease, Sinks};
@@ -18,14 +18,14 @@ use super::{
     Child, ChildNotice, ChildSupervisor, Conn, HostCommand, HostReply, Image, Launch, Mode,
     PlacesStream, PreparedChild, Readiness, ReadyEvent, Refusal, Status, Watch, WatchTarget, spawn,
 };
-use crate::fd_message::write_message;
+use crate::fd_message::write_part;
 use crate::launcher::session::Wire;
 use crate::launcher::spawn::layout::Pack;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
@@ -34,7 +34,70 @@ struct Running {
     process: spawn::Spawned,
     exit: Watch,
     orders: Conn,
+    pending: VecDeque<OrderFrame>,
     _telemetry: Option<Lease>,
+}
+
+/// A queued order owns its rights until the peer has received the first byte.
+struct OrderFrame {
+    bytes: Vec<u8>,
+    sent: usize,
+    rights: Vec<OwnedFd>,
+}
+
+impl OrderFrame {
+    fn new(body: Vec<u8>, rights: Vec<OwnedFd>) -> Self {
+        let mut bytes = (body.len() as u32).to_le_bytes().to_vec();
+        bytes.extend_from_slice(&body);
+        Self {
+            bytes,
+            sent: 0,
+            rights,
+        }
+    }
+}
+
+impl Running {
+    fn order(&mut self, order: &Order, rights: Vec<OwnedFd>) -> io::Result<()> {
+        if self.orders.closed {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        let was_empty = self.pending.is_empty();
+        self.pending
+            .push_back(OrderFrame::new(order.encode(), rights));
+        if !was_empty {
+            return Ok(());
+        }
+        if let Err(error) = Self::flush_orders(&mut self.orders, &mut self.pending) {
+            self.orders.closed = true;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn flush_orders(orders: &mut Conn, pending: &mut VecDeque<OrderFrame>) -> io::Result<()> {
+        while let Some(frame) = pending.front_mut() {
+            let rights: Vec<_> = frame.rights.iter().map(AsRawFd::as_raw_fd).collect();
+            match write_part(&mut orders.stream, &frame.bytes[frame.sent..], &rights) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(sent) => {
+                    frame.sent += sent;
+                    frame.rights.clear();
+                    if frame.sent == frame.bytes.len() {
+                        pending.pop_front();
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) => return Err(error),
+            }
+        }
+        orders.watch.set(if pending.is_empty() {
+            READ
+        } else {
+            READ | WRITE
+        })
+    }
 }
 
 /// The serving pack host, started with the first packed child.
@@ -212,8 +275,7 @@ impl PackHost {
     /// write marks the host lost for the launcher's next turn.
     fn tell(&mut self, order: &Order) {
         if let Some(running) = &mut self.running {
-            let sent = write_message(&mut running.orders.stream, &order.encode(), &[]);
-            running.orders.closed |= sent.is_err();
+            let _ = running.order(order, vec![]);
         }
     }
 
@@ -253,6 +315,7 @@ impl PackHost {
                 process,
                 exit,
                 orders,
+                pending: VecDeque::new(),
                 _telemetry: lease,
             }),
             Err(error) => {
@@ -265,16 +328,12 @@ impl PackHost {
 
     /// Send one order. A failed write leaves the stream unusable, so the host
     /// is treated as lost on the launcher's next turn.
-    fn order(&mut self, poll: &Readiness, order: &Order, rights: &[RawFd]) -> io::Result<()> {
+    fn order(&mut self, poll: &Readiness, order: &Order, rights: Vec<OwnedFd>) -> io::Result<()> {
         if self.running.is_none() {
             self.running = Some(self.start(poll)?);
         }
         let running = self.running.as_mut().expect("started above");
-        let sent = write_message(&mut running.orders.stream, &order.encode(), rights);
-        if sent.is_err() {
-            running.orders.closed = true;
-        }
-        sent
+        running.order(order, rights)
     }
 
     #[expect(clippy::too_many_arguments, reason = "packed start context")]
@@ -357,26 +416,6 @@ impl PackHost {
         let has_journal = journal.is_some();
         let (mut stderr_tail, stderr_write) = super::super::stderr_tail::StderrTail::pipe(poll)?;
         let stderr_token = stderr_tail.arm()?;
-        let rights: Vec<RawFd> = [
-            theirs.as_raw_fd(),
-            place.as_raw_fd(),
-            workdir.as_raw_fd(),
-            stderr_write.as_raw_fd(),
-        ]
-        .into_iter()
-        .chain(hub.iter().map(AsRawFd::as_raw_fd))
-        .chain(entry_pipe.iter().map(AsRawFd::as_raw_fd))
-        .chain(journal.iter().flat_map(|slot| {
-            [
-                slot.data.as_raw_fd(),
-                slot.control.as_raw_fd(),
-                slot.object.as_raw_fd(),
-            ]
-        }))
-        .chain(assets.iter().map(AsRawFd::as_raw_fd))
-        .chain(store.iter().map(AsRawFd::as_raw_fd))
-        .chain(resolver.iter().map(|(fd, _)| fd.as_raw_fd()))
-        .collect();
         let prepared = PreparedChild {
             opener: None,
             secret_delivery,
@@ -426,7 +465,16 @@ impl PackHost {
                 hirsel_rt_kernel::wake_phases::now_ns(),
             );
         }
-        self.order(poll, &order, &rights)?;
+        let mut rights = vec![theirs.into(), place.into(), workdir, stderr_write];
+        rights.extend(hub.map(OwnedFd::from));
+        rights.extend(entry_pipe);
+        if let Some(slot) = journal {
+            rights.extend([slot.data, slot.control, slot.object].map(OwnedFd::from));
+        }
+        rights.extend(assets);
+        rights.extend(store);
+        rights.extend(resolver.map(|(fd, _)| OwnedFd::from(fd)));
+        self.order(poll, &order, rights)?;
         self.launches.insert(child.clone(), kept);
         self.starting.insert(child, prepared);
         Ok(StartTokens {
@@ -679,8 +727,7 @@ impl ChildSupervisor {
             None => (Order::Publish(child.clone()), None),
         };
         let running = pack.running.as_mut().ok_or("the pack host was lost")?;
-        if let Err(error) = write_message(&mut running.orders.stream, &order.encode(), &[]) {
-            running.orders.closed = true;
+        if let Err(error) = running.order(&order, vec![]) {
             return Err(format!("the pack host was lost: {error}"));
         }
         pack.relays.push_back(Relay {
@@ -735,6 +782,13 @@ impl ChildSupervisor {
         let Some(running) = &mut pack.running else {
             return Ok(());
         };
+        if running.orders.watch.fired(events)
+            && !running.pending.is_empty()
+            && let Err(error) = Running::flush_orders(&mut running.orders, &mut running.pending)
+        {
+            eprintln!("hirsel launcher: pack host order stream: {error}");
+            running.orders.closed = true;
+        }
         running.orders.fill();
         let mut told = Vec::new();
         while let Some(frame) = running.orders.frame() {
@@ -749,8 +803,6 @@ impl ChildSupervisor {
             let _ = running.process.signal(libc::SIGKILL);
             let _ = wait_pid(running.process.pid());
             eprintln!("hirsel launcher: the pack host was lost");
-        } else {
-            running.orders.watch()?;
         }
         for notice in told {
             let pack = self.named_packs.get_mut(room).expect("checked above");
@@ -870,6 +922,7 @@ fn cold_launch(head: &Launch, command: &HostCommand, image: &Image) -> Launch {
         (&mut launch.mode, command)
     {
         serve.activation = *activation;
+        serve.recipe = image.recipe;
     }
     launch
 }
@@ -880,6 +933,8 @@ mod tests {
     use hirsel_guard::DEFAULT_LIMIT;
 
     const GIB: u64 = 1 << 30;
+
+    include!("packed_order_law.rs");
 
     /// Keep room for the counted mappings and default heaps at 1,000 Store-backed Places.
     #[test]

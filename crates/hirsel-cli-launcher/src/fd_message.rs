@@ -7,13 +7,28 @@ use std::os::unix::net::UnixStream;
 pub fn write_message(stream: &mut UnixStream, bytes: &[u8], fds: &[RawFd]) -> io::Result<()> {
     let mut framed = (bytes.len() as u32).to_le_bytes().to_vec();
     framed.extend_from_slice(bytes);
+    let sent = loop {
+        match write_part(stream, &framed, fds) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => break result?,
+        }
+    };
+    stream.write_all(&framed[sent..])
+}
+
+/// Send a prefix, attaching rights to its first byte. On WouldBlock nothing was transferred.
+pub(crate) fn write_part(
+    stream: &mut UnixStream,
+    framed: &[u8],
+    fds: &[RawFd],
+) -> io::Result<usize> {
     if fds.is_empty() {
-        return stream.write_all(&framed);
+        return stream.write(framed);
     }
     let space = unsafe { libc::CMSG_SPACE(std::mem::size_of_val(fds) as u32) } as usize;
     let mut control = vec![0u8; space];
     let mut iov = libc::iovec {
-        iov_base: framed.as_mut_ptr().cast(),
+        iov_base: framed.as_ptr().cast_mut().cast(),
         iov_len: framed.len(),
     };
     // SAFETY: the header points at `iov` and `control`, which outlive the
@@ -34,7 +49,7 @@ pub fn write_message(stream: &mut UnixStream, bytes: &[u8], fds: &[RawFd]) -> io
     if sent < 0 {
         return Err(io::Error::last_os_error());
     }
-    stream.write_all(&framed[sent as usize..])
+    Ok(sent as usize)
 }
 
 /// One message, with the descriptors that came with its first bytes.

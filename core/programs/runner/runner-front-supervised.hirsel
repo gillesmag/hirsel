@@ -224,8 +224,20 @@ fn ingress_notice(mut output: WriteHalf, kind: u8, transfer: u64) -> bool waits 
     send_frame(mut output, body, INGRESS_FRAME, Never)
 }
 
-fn ingress_group_charge(grant: u64) -> Option[u64] {
-    int.checked_add(charge.task(bytes[()], grant)?, charge.channel(bytes[FrontEvent], 8u64)?)
+// Every attached socket can return a relay order to the same listening group.
+fn ingress_mailbox_slots(sockets_max: u64) -> u64 noalloc {
+    order.max(8u64, sockets_max)
+}
+
+fn ingress_group_control(sockets_max: u64) -> (FrontControl, FrontMailbox) {
+    front_group_control(ingress_mailbox_slots(sockets_max))
+}
+
+fn ingress_group_charge(grant: u64, sockets_max: u64) -> Option[u64] {
+    int.checked_add(
+        charge.task(bytes[()], grant)?,
+        charge.channel(bytes[FrontEvent], ingress_mailbox_slots(sockets_max))?,
+    )
 }
 
 // A refused Attach has already closed its rights: the runtime gives a listener only for a
@@ -266,7 +278,7 @@ fn attach_ingress_group(
     let Some(take routing) = front_routing(directory, transfer, take key, HolderRoute) else {
         return Ok(INGRESS_REFUSED)
     }
-    let Some(debit) = ingress_group_charge(funding.group_bytes) else {
+    let Some(debit) = ingress_group_charge(funding.group_bytes, sockets_max) else {
         return Error(Capacity(requested: int.U64_MAX, available: 0u64))
     }
     let remaining = match groups.room {
@@ -274,7 +286,7 @@ fn attach_ingress_group(
         Some(available) => Some(available - debit),
         None => None,
     }
-    let (take control, take commands) = front_group_control(8u64)
+    let (take control, take commands) = ingress_group_control(sockets_max)
     let group = task.try_spawn(
         tasks,
         bytes funding.group_bytes,

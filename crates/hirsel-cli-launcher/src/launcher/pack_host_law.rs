@@ -28,11 +28,6 @@ def order():
     return struct.unpack("<I", body[:4])[0], body, fds
 def tell(body):
     orders.sendall(struct.pack("<I", len(body)) + body)
-tag, body, fds = order()
-assert tag == 1 and len(fds) == 5 and child[:-12] in body
-tell(struct.pack("<I", 1) + child)
-life = socket.socket(fileno=fds[0])
-life.sendall(open("opened", "rb").read())
 def quiet():
     life.setblocking(False)
     try:
@@ -41,36 +36,40 @@ def quiet():
         return True
     finally:
         life.setblocking(True)
-tag, body, _ = order()
-assert tag == 4 and body[4:4 + len(child)] == child and quiet()
-tell(struct.pack("<I", 4) + child)
-head = life.recv(4, socket.MSG_WAITALL)
-frame = head + life.recv(struct.unpack("<I", head)[0], socket.MSG_WAITALL)
-open("relayed.part", "wb").write(frame)
-os.rename("relayed.part", "relayed")
-life.sendall(open("refusal", "rb").read())
-tag, body, _ = order()
-assert tag == 6 and body[4:] == child
-tag, body, _ = order()
-assert tag == 5 and body[4:] == child
-why = b"no replacement is staged"
-tell(struct.pack("<I", 6) + child + struct.pack("<II", 1, len(why)) + why)
-tag, body, _ = order()
-assert tag == 4 and body[4:4 + len(child)] == child and quiet()
-tell(struct.pack("<I", 6) + child + struct.pack("<I", 0))
-tag, body, _ = order()
-assert tag == 2 and body[4:] == child and quiet()
-tell(struct.pack("<I", 3) + child + struct.pack("<Ii", 0, 0))
-tag, body, fds = order()
-assert tag == 1 and len(fds) == 5 and child[:-12] in body
-assert struct.pack("<I", 32) + bytes([2] * 32) in body
-tell(struct.pack("<I", 1) + child)
-life = socket.socket(fileno=fds[0])
-life.sendall(open("opened", "rb").read())
-tag, body, _ = order()
-assert tag == 2 and body[4:] == child and quiet()
-tell(struct.pack("<I", 3) + child + struct.pack("<Ii", 0, 0))
-order()
+# An empty Room can release its process between these Starts.
+while True:
+    tag, body, fds = order()
+    assert tag == 1 and len(fds) == 5 and child[:-12] in body
+    if os.path.exists("replacement-stopped"):
+        break
+    cold = os.path.exists("head-stopped")
+    if cold:
+        assert struct.pack("<I", 32) + bytes([2] * 32) in body
+    tell(struct.pack("<I", 1) + child)
+    life = socket.socket(fileno=fds[0])
+    life.sendall(open("opened", "rb").read())
+    if not cold:
+        tag, body, _ = order()
+        assert tag == 4 and body[4:4 + len(child)] == child and quiet()
+        tell(struct.pack("<I", 4) + child)
+        head = life.recv(4, socket.MSG_WAITALL)
+        frame = head + life.recv(struct.unpack("<I", head)[0], socket.MSG_WAITALL)
+        open("relayed.part", "wb").write(frame)
+        os.rename("relayed.part", "relayed")
+        life.sendall(open("refusal", "rb").read())
+        tag, body, _ = order()
+        assert tag == 6 and body[4:] == child
+        tag, body, _ = order()
+        assert tag == 5 and body[4:] == child
+        why = b"no replacement is staged"
+        tell(struct.pack("<I", 6) + child + struct.pack("<II", 1, len(why)) + why)
+        tag, body, _ = order()
+        assert tag == 4 and body[4:4 + len(child)] == child and quiet()
+        tell(struct.pack("<I", 6) + child + struct.pack("<I", 0))
+    tag, body, _ = order()
+    assert tag == 2 and body[4:] == child and quiet()
+    open("replacement-stopped" if cold else "head-stopped", "xb").close()
+    tell(struct.pack("<I", 3) + child + struct.pack("<Ii", 0, 0))
 "#;
 
 /// Images whose assemblies 0 and 2 have a Place module. Assembly 2 has no executable,

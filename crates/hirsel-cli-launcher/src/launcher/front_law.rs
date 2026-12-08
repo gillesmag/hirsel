@@ -222,12 +222,63 @@ while True:
     expect_session(&mut request("/overflow"), SOCKETS + 1);
     drop((held, active));
 
-    // The distributed host's 1 GiB root fits this declaration with compact idle seats.
+    // The distributed host's root fits this declaration with compact idle seats.
     declare(10_000);
     let Open::Ready(_large, _) = open() else {
         panic!("the 10,000-seat Front did not fit the host root")
     };
     expect_session(&mut request("/large"), 1);
+}
+
+/// Stock ingress admits independent class fronts under one Hub. Keep every Place
+/// stream open until the last attachment so all the grants coexist.
+#[test]
+fn stock_ingress_funds_a_thousand_class_fronts() {
+    use super::ingress::{Ingress, Notice, WAKE_WAITERS};
+    use super::ready::{Readiness, ReadyEvent};
+
+    let host = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(std::env::var_os("HIRSEL_PLACE_TEST_HOST").unwrap())
+        .join("platform_main")
+        .canonicalize()
+        .unwrap();
+    let work = tempfile::tempdir().unwrap();
+    fs::create_dir(work.path().join("catalog")).unwrap();
+    let poll = Readiness::new().unwrap();
+    let mut ingress = Ingress::new(host, work.path().into(), None, vec![], None, WAKE_WAITERS);
+    let mut events = [ReadyEvent::EMPTY; 8];
+    let mut advance = |ingress: &mut Ingress| {
+        let wait = ingress.timeout().unwrap_or(Duration::from_secs(5));
+        let n = poll.wait(Some(wait), &mut events).unwrap();
+        assert!(n > 0 || wait.is_zero(), "ingress did not answer");
+        let mut notices = Vec::new();
+        assert!(!ingress.turn(&poll, &events[..n], &mut notices).unwrap());
+        notices
+    };
+    while !ingress.ready() {
+        advance(&mut ingress);
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut places = Vec::new();
+    for i in 0..=1000 {
+        let (place, front) = UnixStream::pair().unwrap();
+        let key = format!("actor-{i}");
+        let transfer = if i == 0 {
+            ingress.attach(Some(&listener), &front, 1, 4101, None)
+        } else {
+            ingress.attach(None, &front, 1, 5, Some(&key))
+        }
+        .unwrap();
+        places.push(place);
+        loop {
+            let notices = advance(&mut ingress);
+            if !notices.is_empty() {
+                assert_eq!(notices, [Notice::Attached(transfer)], "group {i}");
+                break;
+            }
+        }
+    }
 }
 
 /// A stand-in ingress that takes one transfer of a group with no listener: the datagram

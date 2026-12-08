@@ -33,7 +33,7 @@ pub fn ingress_group_pool(sockets_max: u64, groups: u64) -> Result[u64, SizeErro
             path: "ingress.groups.sockets_max",
             reason: "\(shortage.requested) sockets exceed the supported group range up to \(shortage.available)",
         )
-    let Some(one) = ingress_group_charge(funding.group_bytes) else {
+    let Some(one) = ingress_group_charge(funding.group_bytes, sockets_max) else {
         return Error(SizeOverflow(path: "ingress.groups", operation: "group parent charge"))
     }
     size_product("ingress.groups", groups, one)

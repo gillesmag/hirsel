@@ -114,6 +114,7 @@ product_v1.Product(
             "platform_main",
             Helper(
                 entry: "platform_main/main",
+                root_limit: Some(5368709120),
                 embedded: true,
                 grants: [
                     Clock,
