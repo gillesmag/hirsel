@@ -7,7 +7,7 @@ padding certificates that make [alpha, pad] a Certificate message of exactly
 [alpha, pad-over] one byte more.
 
 Run from this directory: python3 -I generate.py
-(python3 -I generate.py pads remakes only the padding certificates.)
+(Use pads or client-identities to remake just those fixtures.)
 """
 import hashlib
 import subprocess
@@ -69,6 +69,7 @@ def main():
             (HERE / f'{name}.sha256').write_text(hashlib.sha256(leaf).hexdigest() + '\n')
         alpha = (HERE / 'alpha.der').read_bytes()
         pads(tmp, alpha)
+        client_identities(tmp)
 
 
 def pads(tmp: Path, alpha: bytes):
@@ -96,10 +97,46 @@ def pads(tmp: Path, alpha: bytes):
         (HERE / f'{name}.der').write_bytes(der(pem))
         assert 4 + sum(len(c) + 5 for c in (alpha, der(pem))) == message
 
+
+def client_identities(tmp: Path):
+    """Signed selection cases, all presenting the existing beta fixture key."""
+    ca = tmp / 'client-ca.key'
+    roots = HERE / 'client-ca.pem'
+    openssl('genpkey', *KEYS['ca'], '-out', str(ca))
+    openssl('req', '-x509', '-new', '-key', str(ca), '-days', DAYS,
+            '-subj', '/CN=Hirsel client identity test CA', '-addext', 'basicConstraints=critical,CA:TRUE',
+            '-addext', 'keyUsage=critical,keyCertSign', '-out', str(roots))
+    key = tmp / 'client.key'
+    openssl('pkcs8', '-inform', 'DER', '-in', str(HERE / 'beta.p8'), '-nocrypt', '-out', str(key))
+    csr = tmp / 'client.csr'
+    openssl('req', '-new', '-key', str(key), '-subj', '/CN=beta.test', '-out', str(csr))
+    for serial, (name, san, eku) in enumerate([
+        ('multi', 'DNS:alpha.test,DNS:beta.test,IP:192.0.2.7', 'clientAuth'),
+        ('reordered', 'IP:192.0.2.7,DNS:BETA.test.,DNS:alpha.test', 'clientAuth'),
+        ('duplicate', 'DNS:beta.test,DNS:BETA.test.', 'clientAuth'),
+        ('dns-ip', 'DNS:192.0.2.7', 'clientAuth'),
+        ('wildcard', 'DNS:*.test', 'clientAuth'),
+        ('cn', '', 'clientAuth'),
+        ('singleton', 'URI:https://alpha.test,email:a@alpha.test,DNS:beta.test', 'clientAuth'),
+        ('invalid-ip', 'DER:300F8209626574612E746573748702C000', 'clientAuth'),
+        ('server-eku', 'DNS:beta.test', 'serverAuth'),
+    ], start=1):
+        ext = tmp / 'client.ext'
+        extensions = f'basicConstraints=critical,CA:FALSE\nextendedKeyUsage={eku}\n'
+        if san:
+            extensions += f'subjectAltName={san}\n'
+        ext.write_text(extensions)
+        leaf = openssl('x509', '-req', '-in', str(csr), '-CA', str(roots), '-CAkey', str(ca),
+                       '-set_serial', str(serial), '-days', DAYS, '-extfile', str(ext), '-outform', 'der')
+        (HERE / f'client-{name}.der').write_bytes(leaf)
+
 if __name__ == '__main__':
     import sys
     if sys.argv[1:] == ['pads']:
         with tempfile.TemporaryDirectory() as scratch:
             pads(Path(scratch), (HERE / 'alpha.der').read_bytes())
+    elif sys.argv[1:] == ['client-identities']:
+        with tempfile.TemporaryDirectory() as scratch:
+            client_identities(Path(scratch))
     else:
         main()

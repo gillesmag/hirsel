@@ -16,6 +16,40 @@ pub fn verification_name(bytes: &[u8]) -> Option<Name> {
     Name::parse(std::str::from_utf8(bytes).ok()?)
 }
 
+#[derive(Debug)]
+pub enum ClientIdentity {
+    SingleSan,
+    Expected(Name),
+}
+
+impl ClientIdentity {
+    /// Decode the private operands of the verified accept entry points.
+    pub fn from_operands(mode: u8, text: &[u8]) -> Option<Self> {
+        match mode {
+            0 if text.is_empty() => Some(Self::SingleSan),
+            1 => verification_name(text).map(Self::Expected),
+            _ => None,
+        }
+    }
+
+    pub fn expected_text(&self) -> String {
+        match self {
+            Self::SingleSan => String::new(),
+            Self::Expected(name) => name.text(),
+        }
+    }
+
+    /// Validate the name delivered by a served provider or tape.
+    pub fn delivered_name(&self, bytes: &[u8]) -> Option<Name> {
+        let name = verification_name(bytes)?;
+        let matches = match self {
+            Self::SingleSan => true,
+            Self::Expected(expected) => expected == &name,
+        };
+        (matches && name.text().as_bytes() == bytes).then_some(name)
+    }
+}
+
 /// Whether `bytes` can be a `server_name` that `tls.hello` hands out
 /// (TLS-9): empty, or a name rustls reads as a DNS name (underscores
 /// allowed), already lowercase and without its trailing dot.

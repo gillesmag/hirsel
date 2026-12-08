@@ -174,6 +174,7 @@ impl Port {
                         accept.roots.len as u64,
                         253,
                     ]);
+                    w[7] = accept.expected.len as u64;
                 } else {
                     w[..4].copy_from_slice(&[
                         NET_SERVE,

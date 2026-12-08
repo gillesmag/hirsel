@@ -2571,7 +2571,8 @@ pub fn alpn_offers(h: Hello) -> View[List[Bytes]] in h
 pub fn accept(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
 pub type TicketKey: send { key: Secret, issued_at: u64 }
 pub fn accept_with_tickets(take h: Hello, chain: List[Bytes], key: Secret, alpn: List[String], keys: List[TicketKey], until: Until) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
-pub fn accept_verified(n: Net, take h: Hello, chain: List[Bytes], key: Secret, roots: Bytes, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
+pub type ClientIdentity: send = SingleSan | Expected(String)
+pub fn accept_verified(n: Net, take h: Hello, chain: List[Bytes], key: Secret, roots: Bytes, identity: ClientIdentity, alpn: List[String], until: Until) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
 pub fn verified_name(w: WriteHalf) -> View[String] in w
 ```
 
@@ -2772,6 +2773,8 @@ and 3. Each refuses as `accept`'s checks do:
 2. `roots` holds no certificate, or holds malformed PEM: `Tls(Roots)`.
 3. No `TlsClient` rule of `n` has a port range that holds the socket's local port and the
    digest of `roots`: `Denied`.
+4. An `Expected` name fails TLS-1's verification-name parser, including an empty
+   name or a wildcard: `Tls(Name)`.
 
 **The handshake.** The server sends a CertificateRequest (RFC 8446 §4.3.2) listing the
 signature schemes the provider verifies. It sends no `certificate_authorities` extension,
@@ -2785,11 +2788,13 @@ in this order:
   client sent. The host store is not used. Validity is checked at the provider's wall clock,
   and no revocation is checked, as in TLS-1. An extended key usage extension, when the leaf
   has one, must hold `id-kp-clientAuth` (RFC 5280 §4.2.1.12).
-- **Name.** The leaf's subject alternative name extension must hold exactly one entry of
-  type `dNSName` or `iPAddress`, and that `dNSName` must not be a wildcard. Entries of other
-  types are ignored, and so is the subject's common name. That one entry, normalised as in
-  TLS-1, is the client's name. A leaf with none or with two has no name: the
-  stream binds one name, and Hirsel does not choose among several.
+- **Name.** `SingleSan` requires exactly one `dNSName` or `iPAddress` entry in
+  the leaf's SAN extension. `Expected(name)` requires exactly one matching entry and
+  permits other well-formed SANs. DNS comparisons use TLS-1 normalisation. IP
+  comparisons use address bytes and family, so a DNS SAN spelling an address or an
+  IPv4-mapped IPv6 address cannot match the corresponding IPv4 expectation.
+  A wildcard cannot be selected. The subject's common name and other SAN types
+  supply no identity. Malformed SAN encodings make the certificate invalid.
 - **Coverage.** Some `TlsClient` rule of `n` must cover the name together with the socket's
   local port and the digest of `roots`, all in the same rule.
 
@@ -2808,11 +2813,14 @@ A failure sends a fatal alert chosen under RFC 8446 §6.2 and adds these results
 | the chain does not reach a certificate of `roots` | `Tls(Certificate(UnknownIssuer))` |
 | the leaf or chain is outside its validity at the provider's time | `Tls(Certificate(Expired))` or `Tls(Certificate(NotYetValid))` |
 | a malformed or unacceptable certificate, a bad signature, a disallowed key usage, a bad CertificateVerify or a Certificate message over the bound | `Tls(Certificate(Invalid))` |
-| the leaf has no single name, or no rule covers its name | `Tls(Certificate(NameMismatch))`, after `access_denied` |
+| the selector has no unique concrete match, or no rule covers the selected name | `Tls(Certificate(NameMismatch))`, after `access_denied` |
 
 A TLS 1.3 client finishes its handshake before the server has read its certificate, so a
 refused client learns of the refusal at its first receive. No application plaintext is
-read from or sent to a client before its certificate has passed all three checks.
+read from or sent to a client before the certificate checks, CertificateVerify and
+Finished succeed. One per-handshake proof supplies the name and leaf digest to the
+result. The profiled entry point takes the same selector and reports the negotiated
+profile with the verified client's evidence.
 
 **The result.** `Handshake.protocol` is the chosen index into `alpn`, as `accept`'s
 `Option[u64]` is. `Handshake.peer` is the SHA-256 of the client's leaf, as in TLS-1. The
@@ -2848,16 +2856,21 @@ The client side is `tls.connect_presenting` ([TLS-1](#tls-1-client-handshake), c
 certificates).
 
 **Recording, provider and scripted provider.** `accept_verified` is `TLS_ACCEPT` (tag 175).
-`TlsAcceptRequest` gains `roots`, a borrowed buffer that is empty for `accept`, `name_out`
-with capacity 253, and `peer_out` with 32 bytes; `hirsel_core_host_tls_accept` gains the
-`Net` designation and `roots`. The issue also records the SHA-256 of `roots`, and a
-successful delivery also records the name and the peer digest. Replay binds the recorded
-name without a handshake. On a socket of `provide.net` the runtime runs the checks before
-issue, then issues `Verify(socket, chain, alpn, roots, room)` with `room` 253. The server
-stages the client's name with `provide.fill` and answers `Secured(h)`, or `Failed(e)`. A
-staged name that is not a normalised TLS-1 name, or that no `TlsClient` rule of the
-virtual `Net` covers, fails the server. A name the server chose was verified by no granted
-rule, so TLS-5's virtual-stream rule holds: an opaque secret on that half is `Denied`.
+The native `hirsel_core_tls_accept_verified_v2` entry takes the identity mode and
+text carrier after `roots`. The issue records the roots' SHA-256 and, for
+`Expected`, the canonical expected name. A successful delivery records the selected
+name and actual leaf digest. Replay checks that the issue matches and validates the
+recorded name against the current selector and rule before binding it.
+
+On a socket of `provide.net` the runtime runs the checks before issue, then issues
+`Verify(socket, chain, alpn, roots, room, expected_len)` with `room` 253. Call word 6
+holds the requested profile, if any, and word 7 holds `expected_len`. Payload fields
+1 through 4 carry the chain, ALPN, roots and canonical expected name respectively.
+For `SingleSan` the expected name field is empty. The server stages the result
+name with `provide.fill` and answers `Secured(h)` or `Failed(e)`. A staged name
+must be canonical and covered by one `TlsClient` rule and must match `Expected`
+when supplied. An invalid name fails the server. A profiled success also requires a
+valid receipt. TLS-5's virtual-stream rule gives `Denied` for an opaque secret.
 
 Granting a serving key for a name the run's `Tls` rules trust makes the run that name: it
 can receive what the run may send there. `tls_serve` is authority to be the identity, not
@@ -2935,6 +2948,7 @@ serving key on replay has no bytes, like any granted secret.
 - `roots`, `name_out` and `peer_out`: `accept_verified`'s PEM roots, empty for `accept`; the
   client's verified name, capacity 253; and the 32 bytes of its leaf's SHA-256 (client
   certificates, below).
+- `expected`: the canonical `Expected` name, empty for plain accept or `SingleSan`.
 
 Callbacks, `Pending`, readiness, deadlines and aborts are `TLS_CONNECT`'s (TLS-4). The C
 entries are `hirsel_core_host_tls_hello` and `hirsel_core_host_tls_accept`. `IoError.code`

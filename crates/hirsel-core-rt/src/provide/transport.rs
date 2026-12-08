@@ -450,7 +450,10 @@ unsafe fn reply_live(
             } else {
                 &c.staged
             };
-            accept.deliver_client(name, &peer);
+            assert!(
+                accept.deliver_staged_client(name, peer),
+                "validated client name"
+            );
             let key = (*c.request).handle;
             if let Some(&h) = p.keys.get(&(key & !3)) {
                 p.handles

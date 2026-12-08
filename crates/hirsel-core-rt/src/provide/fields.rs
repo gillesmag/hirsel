@@ -118,6 +118,11 @@ pub(super) unsafe fn field_bytes(vocab: Vocab, call: &PortCall, field: u64) -> &
                     .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>())
                 .roots,
             ),
+            (Vocab::Net, NET_VERIFY, 4) => hirsel_rt_host::tls::view_bytes(
+                &(*r.path
+                    .cast::<hirsel_rt_host::tls_server::TlsAcceptRequest>())
+                .expected,
+            ),
             _ => &[],
         }
     }

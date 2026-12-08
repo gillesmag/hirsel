@@ -178,26 +178,18 @@ unsafe fn accept_step(request: *mut Request, token: u64, first: bool) -> Step {
                     Ok(finished) => finished,
                     Err(outcome) => return accept_finish(tls, key, outcome),
                 };
+                if let Err(code) = notsent_lowat(fd) {
+                    return accept_finish(tls, key, error(code));
+                }
+                if let Some(client) = finished.client
+                    && !tls.deliver_client(client)
+                {
+                    return accept_finish(tls, key, crate::net::tls_failure(0, 1));
+                }
                 *tls.protocol_out = finished
                     .protocol
                     .and_then(|chosen| tls.index_of(&chosen))
                     .unwrap_or(u64::MAX);
-                if state.verified {
-                    // The verifier passed this leaf, so it has its one name.
-                    let Some((leaf, name)) = finished.client_leaf.and_then(|leaf| {
-                        let name = server::client_name(leaf.as_ref())?;
-                        Some((leaf, name))
-                    }) else {
-                        return accept_finish(tls, key, crate::net::tls_failure(0, 1));
-                    };
-                    tls.deliver_client(
-                        name.text().as_bytes(),
-                        crate::os_tls::sha256(leaf.as_ref()).as_ref(),
-                    );
-                }
-                if let Err(code) = notsent_lowat(fd) {
-                    return accept_finish(tls, key, error(code));
-                }
                 tls.receipt = finished
                     .stream
                     .peer_evidence()

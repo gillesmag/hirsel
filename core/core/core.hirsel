@@ -462,7 +462,7 @@ pub type NetOp =
     | UdpLocal(socket: u64)
     | Hello(socket: u64, room: u64)
     | Serve(socket: u64, chain: u64, alpn: u64)
-    | Verify(socket: u64, chain: u64, alpn: u64, roots: u64, room: u64)
+    | Verify(socket: u64, chain: u64, alpn: u64, roots: u64, room: u64, expected_len: u64)
     | UdpTryRecv(socket: u64, room: u64, entries: u64)
     | Present(socket: u64, name: u64, alpn: u64, system: bool, chain: u64)
 

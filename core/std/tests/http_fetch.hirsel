@@ -1947,7 +1947,7 @@ fn tls_peer(take job: TlsPeer) -> Seen waits {
     let mut seen = Seen(conns: 0, read: 0, refused: None)
     let mut alpn: List[String] = list.new()
     list.push(mut alpn, string.from("http/1.1"))
-    let roots = client_ca_pem()
+    let (roots, until) = (client_ca_pem(), At(clock, deadline))
     loop {
         let wait = if seen.conns == 0 {
             deadline
@@ -1958,16 +1958,16 @@ fn tls_peer(take job: TlsPeer) -> Seen waits {
             return take seen
         }
         seen.conns += 1
-        let Ok(take hello) = tls.hello(take sock, At(clock, deadline)) else {
+        let Ok(take hello) = tls.hello(take sock, until) else {
             continue
         }
         let opened = if verify {
-            match tls.accept_verified(n, take hello, chain, key, roots, alpn, At(clock, deadline)) {
+            match tls.accept_verified(n, take hello, chain, key, roots, SingleSan, alpn, until) {
                 Ok((take r, take w, _)) => Ok((take r, take w)),
                 Error(e) => Error(e),
             }
         } else {
-            match tls.accept(take hello, chain, key, alpn, At(clock, deadline)) {
+            match tls.accept(take hello, chain, key, alpn, until) {
                 Ok((take r, take w, _)) => Ok((take r, take w)),
                 Error(e) => Error(e),
             }

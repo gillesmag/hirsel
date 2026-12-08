@@ -195,13 +195,15 @@ impl Machine<'_> {
                 .client_checks
                 .get(&call.caller)
                 .is_some_and(|check| {
-                    check.covers(if call.words[6] != 0 {
-                        call.staged
-                            .get(hirsel_core_net::tls::negotiation::Negotiation::SIZE..)
-                            .unwrap_or_default()
-                    } else {
-                        &call.staged
-                    })
+                    check
+                        .delivered_name(if call.words[6] != 0 {
+                            call.staged
+                                .get(hirsel_core_net::tls::negotiation::Negotiation::SIZE..)
+                                .unwrap_or_default()
+                        } else {
+                            &call.staged
+                        })
+                        .is_some()
                 })
         {
             // A staged name no TlsClient rule of the virtual Net covers.
@@ -572,10 +574,13 @@ impl Machine<'_> {
         if (vocab, op) == (Vocab::Net, NET_VERIFY) && answer[1] == 0 {
             // The client's name goes to the write half, never a carrier.
             let name = if profiled {
-                call.staged[hirsel_core_net::tls::negotiation::Negotiation::SIZE..].to_vec()
+                &call.staged[hirsel_core_net::tls::negotiation::Negotiation::SIZE..]
             } else {
-                call.staged.clone()
+                &call.staged
             };
+            let name = self.host.world.client_checks[&call.caller]
+                .delivered_name(name)
+                .expect("validated client name");
             self.host.world.verified_names.insert(call.caller, name);
         }
         let (calls, ..) = self.host.world.cells[c].port();

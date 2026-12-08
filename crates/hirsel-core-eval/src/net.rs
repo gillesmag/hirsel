@@ -56,18 +56,17 @@ pub(super) struct ClientCheck {
     rules: Vec<hirsel_core_net::TlsRule>,
     port: u16,
     pin: hirsel_core_net::TlsTrust,
+    identity: hirsel_core_net::tls::ClientIdentity,
 }
 
 impl ClientCheck {
     /// Whether a staged name is a normalised TLS-1 name one rule covers.
-    pub(super) fn covers(&self, name: &[u8]) -> bool {
-        hirsel_core_net::tls::verification_name(name).is_some_and(|parsed| {
-            parsed.text().as_bytes() == name
-                && self
-                    .rules
-                    .iter()
-                    .any(|rule| rule.permits(&parsed, self.port, self.pin))
-        })
+    pub(super) fn delivered_name(&self, name: &[u8]) -> Option<hirsel_core_net::Name> {
+        let name = self.identity.delivered_name(name)?;
+        self.rules
+            .iter()
+            .any(|rule| rule.permits(&name, self.port, self.pin))
+            .then_some(name)
     }
 }
 
@@ -438,7 +437,7 @@ impl Machine<'_> {
         let at = usize::from(verified);
         let (key, chain, secret) = (a[at], a[at + 1], a[at + 2]);
         let (alpn, until) = if verified {
-            (a[5], 6)
+            (a[7], 8)
         } else {
             (a[3], 4 + usize::from(tickets))
         };
@@ -502,7 +501,17 @@ impl Machine<'_> {
             if rules.is_empty() {
                 return failed(self, 1, 0);
             }
-            check = Some(ClientCheck { rules, port, pin });
+            let Some(identity) =
+                tls::ClientIdentity::from_operands(a[5] as u8, self.carrier_bytes(a[6]))
+            else {
+                return failed(self, 9, 1);
+            };
+            check = Some(ClientCheck {
+                rules,
+                port,
+                pin,
+                identity,
+            });
         }
         let list = |s: &Self, carrier: u64| -> Vec<Vec<u8>> {
             let (data, len) = (s.load(carrier, 8), s.load(carrier + 8, 8));
@@ -525,8 +534,9 @@ impl Machine<'_> {
             .collect();
         let mut w = [0; 9];
         let mut fields = vec![vec![], packed, wire];
-        if verified {
+        if let Some(check) = check {
             let roots = self.carrier_bytes(a[4]).to_vec();
+            let expected = check.identity.expected_text().into_bytes();
             w[..6].copy_from_slice(&[
                 NET_VERIFY,
                 id,
@@ -536,10 +546,9 @@ impl Machine<'_> {
                 253,
             ]);
             fields.push(roots);
-            self.host
-                .world
-                .client_checks
-                .insert(t.k, check.expect("checked"));
+            w[7] = expected.len() as u64;
+            fields.push(expected);
+            self.host.world.client_checks.insert(t.k, check);
         } else {
             w[..4].copy_from_slice(&[
                 NET_SERVE,
@@ -572,7 +581,6 @@ impl Machine<'_> {
         self.port_socket_part(key, true);
         // A half from `accept` has no verified name, so it authorizes no
         // secret; one from `accept_verified` binds the client's.
-        let name = name.map(|name| tls::verification_name(&name).expect("covered name"));
         self.host
             .world
             .tls_writes

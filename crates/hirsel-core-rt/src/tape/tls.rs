@@ -1,6 +1,10 @@
 //! The issue arguments of the TLS operations (recording.md, Sockets).
 use super::*;
 
+#[cfg(test)]
+#[path = "tls_accept_tests.rs"]
+mod accept_tests;
+
 /// `TLS_CONNECT`'s name, trust, ALPN list and, for `connect_presenting`, its
 /// chain and key designation and policy; `TLS_ACCEPT`'s chain, key
 /// designation and policy, and ALPN list. Other operations add nothing.
@@ -64,10 +68,16 @@ pub(super) unsafe fn args(request: &Request, args: &mut Vec<u8>) {
                     put_key(args, key);
                 }
             }
-            // `accept_verified` adds its roots' digest (TLS-9).
+            // `accept_verified` adds its roots' digest and, in Expected mode,
+            // the canonical expected identity (TLS-9).
             if tls.verifies() {
-                args.push(1);
+                let expected = hirsel_rt_host::tls::view_bytes(&tls.expected);
+                args.push(if expected.is_empty() { 1 } else { 3 });
                 args.extend_from_slice(&tls.roots_digest());
+                if !expected.is_empty() {
+                    put_varint(args, expected.len() as u64);
+                    args.extend_from_slice(expected);
+                }
             } else {
                 args.push(0);
             }
@@ -149,11 +159,9 @@ pub(super) unsafe fn deliver_accept(
         };
         match client {
             Some((name, peer)) if tls.verifies() => {
-                let printed = hirsel_core_net::tls::verification_name(name).map(|name| name.text());
-                if printed.as_deref().map(str::as_bytes) != Some(name) || !tls.client_covers(name) {
+                if !tls.deliver_staged_client(name, *peer) {
                     return Err(Fault::Corrupt);
                 }
-                tls.deliver_client(name, peer);
             }
             None if !tls.verifies() => {}
             _ => return Err(Fault::Corrupt),

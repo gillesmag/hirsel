@@ -94,7 +94,7 @@ impl Run {
         }
     }
     fn grant(&mut self, rule: &str) -> u64 {
-        let storage = RulesStorage::new([GrantRule::parse(rule).unwrap()]);
+        let storage = RulesStorage::new(rule.split(';').map(|s| GrantRule::parse(s).unwrap()));
         let handle = storage.handle();
         self.rules.push(storage);
         let provider = unsafe { *hirsel_core_capability_provider(&*self.context, self.net) };

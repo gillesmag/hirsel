@@ -393,7 +393,7 @@ macro_rules! native_imports {
             hirsel_core_test_inline_admission Launch,
             hirsel_core_test_probe_admission Launch,
             hirsel_core_tls_accept_v1 Provider,
-            hirsel_core_tls_accept_verified_v1 Provider,
+            hirsel_core_tls_accept_verified_v2 Provider,
             hirsel_core_tls_accept_with_tickets Provider,
             hirsel_core_tls_alpn_offers Provider,
             hirsel_core_tls_connect_presenting_v1 Provider,

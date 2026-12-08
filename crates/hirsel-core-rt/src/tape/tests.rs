@@ -18,18 +18,18 @@ mod sframe;
 mod sync;
 /// Counts every callback that reaches it. `inner: None` refuses everything:
 /// the refuse-all host of the bypass law.
-struct Counted {
+pub(super) struct Counted {
     inner: Option<Provider>,
-    calls: Shared<usize>,
+    pub(super) calls: Shared<usize>,
 }
 impl Counted {
-    fn new(inner: Option<Provider>) -> Box<Self> {
+    pub(super) fn new(inner: Option<Provider>) -> Box<Self> {
         Box::new(Self {
             inner,
             calls: Shared::new(0),
         })
     }
-    fn provider(&self) -> Provider {
+    pub(super) fn provider(&self) -> Provider {
         unsafe extern "C" fn wait(s: *mut u8, r: *mut Request, t: u64) -> Wait {
             let c = unsafe { &*s.cast::<Counted>() };
             c.calls.set(c.calls.get() + 1);
@@ -172,7 +172,7 @@ pub(super) struct Store {
     bytes_read: usize,
 }
 impl Store {
-    fn with(bytes: &[u8]) -> Box<Self> {
+    pub(super) fn with(bytes: &[u8]) -> Box<Self> {
         let mut s = Box::<Self>::default();
         s.files.insert(b"t".to_vec(), bytes.to_vec());
         s

@@ -247,17 +247,65 @@ pub fn accept_with_tickets(
     until: Until,
 ) -> Result[(ReadHalf, WriteHalf, Option[u64]), NetError] waits
 
+pub type ClientIdentity: send = SingleSan | Expected(String)
+
 fn accept_verified_raw(
     n: Net,
     take h: Hello,
     chain: List[Bytes],
     key: Secret,
     roots: Bytes,
+    identity_mode: u8,
+    identity_text: String,
     alpn: List[String],
     until: Until,
     requested: u16,
     mut receipt: u64,
 ) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits
+
+fn accept_verified_selected(
+    n: Net,
+    take h: Hello,
+    chain: List[Bytes],
+    key: Secret,
+    roots: Bytes,
+    identity: ClientIdentity,
+    alpn: List[String],
+    until: Until,
+    requested: u16,
+    mut receipt: u64,
+) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits {
+    match identity {
+        SingleSan => accept_verified_raw(
+            n,
+            take h,
+            chain,
+            key,
+            roots,
+            0,
+            "",
+            alpn,
+            until,
+            requested,
+            mut receipt,
+        ),
+        Expected(
+            name,
+        ) => accept_verified_raw(
+            n,
+            take h,
+            chain,
+            key,
+            roots,
+            1,
+            name,
+            alpn,
+            until,
+            requested,
+            mut receipt,
+        ),
+    }
+}
 
 pub fn accept_verified(
     n: Net,
@@ -265,11 +313,12 @@ pub fn accept_verified(
     chain: List[Bytes],
     key: Secret,
     roots: Bytes,
+    identity: ClientIdentity,
     alpn: List[String],
     until: Until,
 ) -> Result[(ReadHalf, WriteHalf, Handshake), NetError] waits {
     let mut receipt: u64 = 0
-    accept_verified_raw(n, take h, chain, key, roots, alpn, until, 0, mut receipt)
+    accept_verified_selected(n, take h, chain, key, roots, identity, alpn, until, 0, mut receipt)
 }
 
 pub fn accept_verified_profiled(
@@ -278,17 +327,19 @@ pub fn accept_verified_profiled(
     chain: List[Bytes],
     key: Secret,
     roots: Bytes,
+    identity: ClientIdentity,
     alpn: List[String],
     profile: TlsProfile,
     until: Until,
 ) -> Result[(ReadHalf, WriteHalf, PeerEvidence), NetError] waits {
     let mut receipt: u64 = 0
-    let stream = accept_verified_raw(
+    let stream = accept_verified_selected(
         n,
         take h,
         chain,
         key,
         roots,
+        identity,
         alpn,
         until,
         profile_code(profile),

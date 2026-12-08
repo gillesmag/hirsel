@@ -4,7 +4,9 @@
 //! parsed in place by ring behind the provider's own `SigningKey`, and
 //! application records are the provider's (`records::Records`).
 use super::*;
+use crate::tls_server::VerifiedClient;
 use hirsel_core_net::key_wrap::{self, TlsVerifyRole};
+use hirsel_core_net::tls::ClientIdentity;
 use rustls::{
     CertificateError, DigitallySignedStruct, DistinguishedName, Error, RootCertStore, ServerConfig,
     SignatureAlgorithm, SignatureScheme,
@@ -19,6 +21,7 @@ use rustls::{
     unbuffered::{ConnectionState, EncodeError, InsufficientSizeError},
 };
 use std::fmt;
+use std::sync::{OnceLock, Weak};
 
 /// A fatal `internal_error` alert record (RFC 8446 §6), sent in plaintext
 /// before any ServerHello: a refusal before issue and `Tls(Key)`.
@@ -97,8 +100,8 @@ pub(crate) fn read_hello(
 }
 
 /// A server-side rustls failure as a `TlsFailure`. A client certificate's
-/// failure is `Certificate(_)` (TLS-9): the client verifier reports a name
-/// that is not single or not covered as `ApplicationVerificationFailure`,
+/// failure is `Certificate(_)` (TLS-9): the client verifier reports a failed
+/// selection or rule check as `ApplicationVerificationFailure`,
 /// which rustls answers with `access_denied`.
 pub(crate) fn server_error(error: Error) -> Outcome {
     match error {
@@ -122,12 +125,22 @@ pub(crate) fn server_error(error: Error) -> Outcome {
 /// `tls.accept_verified`'s client check (TLS-9): the pinned roots and the
 /// `TlsClient` rules of the run's `Net` that hold the socket's local port and
 /// the roots' digest, of which one must cover the client's name.
+#[derive(Debug)]
 pub(crate) struct ClientCheck {
     pub(crate) roots: Arc<RootCertStore>,
     pub(crate) rules: Vec<hirsel_core_net::TlsRule>,
     /// The socket's local port and the roots' pin, which every rule holds.
     pub(crate) port: u16,
     pub(crate) pin: hirsel_core_net::TlsTrust,
+    pub(crate) identity: ClientIdentity,
+}
+
+impl ClientCheck {
+    pub(crate) fn permits(&self, name: &Name) -> bool {
+        self.rules
+            .iter()
+            .any(|rule| rule.permits(name, self.port, self.pin))
+    }
 }
 
 /// Mandatory client authentication over webpki's chain, validity and
@@ -136,9 +149,9 @@ pub(crate) struct ClientCheck {
 #[derive(Debug)]
 struct ClientVerifier {
     chain: Arc<dyn ClientCertVerifier>,
-    rules: Vec<hirsel_core_net::TlsRule>,
-    port: u16,
-    pin: hirsel_core_net::TlsTrust,
+    check: ClientCheck,
+    // The handshake owns the proof. The verifier fills it synchronously.
+    proof: Weak<OnceLock<VerifiedClient>>,
 }
 
 impl ClientCertVerifier for ClientVerifier {
@@ -158,16 +171,16 @@ impl ClientCertVerifier for ClientVerifier {
     ) -> Result<ClientCertVerified, Error> {
         self.chain
             .verify_client_cert(end_entity, intermediates, now)?;
-        let covered = client_name(end_entity.as_ref()).is_some_and(|name| {
-            self.rules
-                .iter()
-                .any(|rule| rule.permits(&name, self.port, self.pin))
-        });
-        if !covered {
-            return Err(Error::InvalidCertificate(
-                CertificateError::ApplicationVerificationFailure,
-            ));
-        }
+        let denied = Error::InvalidCertificate(CertificateError::ApplicationVerificationFailure);
+        let name = client_name(end_entity.as_ref(), &self.check.identity)?
+            .filter(|name| self.check.permits(name))
+            .ok_or(denied)?;
+        let proof = self.proof.upgrade().ok_or(Error::HandshakeNotComplete)?;
+        #[expect(clippy::unwrap_used, reason = "a SHA-256 digest is 32 bytes")]
+        let leaf_sha256 = sha256(end_entity.as_ref()).as_ref().try_into().unwrap();
+        proof
+            .set(VerifiedClient { name, leaf_sha256 })
+            .map_err(|_| Error::HandshakeNotComplete)?;
         Ok(ClientCertVerified::assertion())
     }
 
@@ -194,11 +207,8 @@ impl ClientCertVerifier for ClientVerifier {
     }
 }
 
-/// The client's name (TLS-9): the leaf's subject alternative name extension
-/// holds exactly one `dNSName` or `iPAddress` entry, and a `dNSName` is no
-/// wildcard; normalised as TLS-1 normalises a name. Other entry types and
-/// the subject's common name are ignored.
-pub(crate) fn client_name(leaf: &[u8]) -> Option<hirsel_core_net::Name> {
+/// The leaf's SAN sequence, if present. WebPKI has already checked the certificate.
+fn client_sans(leaf: &[u8]) -> Option<Option<&[u8]>> {
     const SAN: &[u8] = b"\x55\x1d\x11";
     let (0x30, _, certificate, []) = der_element(leaf)? else {
         return None;
@@ -214,14 +224,17 @@ pub(crate) fn client_name(leaf: &[u8]) -> Option<hirsel_core_net::Name> {
         tbs = der_element(tbs)?.3;
     }
     let extensions = loop {
+        if tbs.is_empty() {
+            return Some(None);
+        }
         let (tag, _, contents, rest) = der_element(tbs)?;
         match tag {
             0x81 | 0x82 => tbs = rest,
-            0xa3 => break contents,
+            0xa3 if rest.is_empty() => break contents,
             _ => return None,
         }
     };
-    let (0x30, _, mut extensions, _) = der_element(extensions)? else {
+    let (0x30, _, mut extensions, []) = der_element(extensions)? else {
         return None;
     };
     while !extensions.is_empty() {
@@ -238,38 +251,65 @@ pub(crate) fn client_name(leaf: &[u8]) -> Option<hirsel_core_net::Name> {
         if value.first() == Some(&0x01) {
             value = der_element(value)?.3;
         }
-        let (0x04, _, value, _) = der_element(value)? else {
+        let (0x04, _, value, []) = der_element(value)? else {
             return None;
         };
-        let (0x30, _, mut names, _) = der_element(value)? else {
+        let (0x30, _, names, []) = der_element(value)? else {
             return None;
         };
-        let mut found = None;
+        return (!names.is_empty()).then_some(Some(names));
+    }
+    Some(None)
+}
+
+/// Scan to the end even after a match or ambiguity. A malformed SAN makes
+/// the certificate unusable, and a wildcard is never the bound identity.
+fn client_name(leaf: &[u8], identity: &ClientIdentity) -> Result<Option<Name>, Error> {
+    let select = || {
+        let mut names = client_sans(leaf)?.unwrap_or_default();
+        let mut selected = None;
+        let mut matches = 0;
         while !names.is_empty() {
             let (tag, _, name, rest) = der_element(names)?;
             names = rest;
             let name = match tag {
                 0x82 => {
                     let name = std::str::from_utf8(name).ok()?;
-                    if name.contains('*') {
-                        return None;
+                    if let Some(suffix) = name.strip_prefix("*.") {
+                        let Name::Dns(_) = Name::parse(suffix)? else {
+                            return None;
+                        };
+                        None
+                    } else {
+                        match Name::parse(name)? {
+                            dns @ Name::Dns(_) => Some(dns),
+                            // A textual address in a dNSName is never an iPAddress.
+                            Name::Ip(_) => None,
+                        }
                     }
-                    hirsel_core_net::Name::parse(name)?
                 }
-                0x87 => hirsel_core_net::Name::Ip(if let Ok(v4) = <[u8; 4]>::try_from(name) {
-                    std::net::IpAddr::from(v4)
-                } else {
-                    std::net::IpAddr::from(<[u8; 16]>::try_from(name).ok()?)
-                }),
-                _ => continue,
+                0x87 => Some(Name::Ip(match <[u8; 4]>::try_from(name) {
+                    Ok(v4) => std::net::IpAddr::from(v4),
+                    Err(_) => std::net::IpAddr::from(<[u8; 16]>::try_from(name).ok()?),
+                })),
+                0x81 | 0x86 if name.is_ascii() => continue,
+                0xa0 | 0xa3 | 0xa4 | 0xa5 | 0x88 => continue,
+                _ => return None,
             };
-            if found.replace(name).is_some() {
-                return None;
+            let matched = match identity {
+                ClientIdentity::SingleSan => true,
+                ClientIdentity::Expected(expected) => name.as_ref() == Some(expected),
+            };
+            if matched {
+                matches += 1;
+                if matches == 1 {
+                    selected = name;
+                }
             }
         }
-        return found;
-    }
-    None
+        Some(selected.filter(|_| matches == 1))
+    };
+    select().ok_or(Error::InvalidCertificate(CertificateError::BadEncoding))
 }
 
 /// Best effort, nonblocking: whatever alert rustls queued.
@@ -541,30 +581,30 @@ fn leaf_spki(leaf: &[u8]) -> Option<&[u8]> {
 /// (TLS-9). The traffic secrets leave rustls only for the provider's own
 /// records once the handshake is done. A client certificate is requested
 /// only with `client`, and then required.
-pub(crate) fn config(
+fn config(
     profile: hirsel_tls::TlsProfile,
     resolver: Arc<dyn ResolvesServerCert>,
     alpn: Vec<Vec<u8>>,
     client: Option<ClientCheck>,
-) -> Result<Arc<ServerConfig>, Outcome> {
+) -> Result<(Arc<ServerConfig>, Option<Arc<OnceLock<VerifiedClient>>>), Outcome> {
     let provider = profile
         .owned()
         .map_or_else(provider, hirsel_tls::OwnedKex::provider);
-    let verifier: Arc<dyn ClientCertVerifier> = match client {
-        None => WebPkiClientVerifier::no_client_auth(),
-        Some(ClientCheck {
-            roots,
-            rules,
-            port,
-            pin,
-        }) => Arc::new(ClientVerifier {
-            chain: WebPkiClientVerifier::builder_with_provider(roots, provider.clone())
-                .build()
-                .map_err(|_| tls_failure(3, 0))?,
-            rules,
-            port,
-            pin,
-        }),
+    let (verifier, proof): (Arc<dyn ClientCertVerifier>, _) = match client {
+        None => (WebPkiClientVerifier::no_client_auth(), None),
+        Some(check) => {
+            let proof = Arc::new(OnceLock::new());
+            let chain =
+                WebPkiClientVerifier::builder_with_provider(check.roots.clone(), provider.clone())
+                    .build()
+                    .map_err(|_| tls_failure(3, 0))?;
+            let verifier = ClientVerifier {
+                chain,
+                check,
+                proof: Arc::downgrade(&proof),
+            };
+            (Arc::new(verifier), Some(proof))
+        }
     };
     let mut config = ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
@@ -576,7 +616,7 @@ pub(crate) fn config(
     config.max_early_data_size = 0;
     config.enable_secret_extraction = true;
     config.alpn_protocols = alpn;
-    Ok(Arc::new(config))
+    Ok((Arc::new(config), proof))
 }
 
 fn io_failure(error: io::Error) -> Outcome {
@@ -595,6 +635,7 @@ fn io_failure(error: io::Error) -> Outcome {
 pub(crate) struct Handshake {
     profile: hirsel_tls::TlsProfile,
     connection: UnbufferedServerConnection,
+    client_proof: Option<Arc<OnceLock<VerifiedClient>>>,
     rx: Slot,
     /// Bytes of `rx` offered to rustls: whole records only, so the call that
     /// processes the client's Finished never sees an application record.
@@ -608,11 +649,11 @@ pub(crate) struct Handshake {
     _certified: Arc<CertifiedKey>,
 }
 
-/// A finished handshake: the chosen protocol, the client's leaf (only after
+/// A finished handshake: the chosen protocol, the verified client (only after
 /// `accept_verified`) and the stream the halves share.
 pub(crate) struct Finished {
     pub(crate) protocol: Option<Vec<u8>>,
-    pub(crate) client_leaf: Option<CertificateDer<'static>>,
+    pub(crate) client: Option<VerifiedClient>,
     pub(crate) stream: Box<dyn SecureStream>,
 }
 
@@ -710,17 +751,20 @@ impl Handshake {
     /// The finished handshake's stream, sealing and opening in the provider's
     /// records with zero-copy sends where the socket's ring allows.
     pub(crate) fn finish(self, capacity: usize) -> Result<Finished, Outcome> {
+        if self.connection.is_handshaking() {
+            return Err(tls_failure(4, 0));
+        }
         let protocol = self.connection.alpn_protocol().map(<[u8]>::to_vec);
-        let client_leaf = self
-            .connection
-            .peer_certificates()
-            .and_then(|chain| chain.first())
-            .cloned();
-        let (auth, name) = match &client_leaf {
-            Some(leaf) => (
-                hirsel_tls::PeerAuth::PrivatePkix,
-                client_name(leaf.as_ref()).map(|name| name.text()),
-            ),
+        let client = self
+            .client_proof
+            .map(|proof| {
+                Arc::into_inner(proof)
+                    .and_then(OnceLock::into_inner)
+                    .ok_or_else(|| tls_failure(4, 0))
+            })
+            .transpose()?;
+        let (auth, name) = match &client {
+            Some(client) => (hirsel_tls::PeerAuth::PrivatePkix, Some(client.name.text())),
             None => (hirsel_tls::PeerAuth::NoClientCertificate, None),
         };
         let evidence =
@@ -732,7 +776,7 @@ impl Handshake {
             .map_err(protocol_error)?;
         Ok(Finished {
             protocol,
-            client_leaf,
+            client,
             stream: Box::new(super::records::Records::new(
                 secrets, kernel, self.rx, capacity, evidence,
             )?),
@@ -858,12 +902,12 @@ pub(crate) fn start(
             )
         }
     };
-    let mut server_config = match cached_config {
-        Some(server_config) => server_config,
+    let (mut server_config, client_proof) = match cached_config {
+        Some(server_config) => (server_config, None),
         None => {
             cache.record_server_config_build();
             let resolver = Arc::new(CachedCert(Arc::downgrade(&certified)));
-            let server_config = config(profile, resolver, alpn.clone(), client)?;
+            let (server_config, proof) = config(profile, resolver, alpn.clone(), client)?;
             if plain_accept {
                 cache.remember_server_config(
                     profile,
@@ -874,7 +918,7 @@ pub(crate) fn start(
                     server_config.clone(),
                 );
             }
-            server_config
+            (server_config, proof)
         }
     };
     if !tickets.is_empty() {
@@ -898,6 +942,7 @@ pub(crate) fn start(
     let mut handshake = Handshake {
         profile,
         connection,
+        client_proof,
         rx,
         offered: 0,
         tx: Vec::new(),

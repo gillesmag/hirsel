@@ -1,5 +1,5 @@
 /// The bytes of `frames` from a fresh encoder, as one block's payload.
-fn encoded(frames: &[Frame]) -> Vec<u8> {
+pub(super) fn encoded(frames: &[Frame]) -> Vec<u8> {
     let mut encoder = Encoder::default();
     frames
         .iter()

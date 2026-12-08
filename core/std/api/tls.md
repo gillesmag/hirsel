@@ -54,10 +54,12 @@ longer than 8 entries, malformed, or over a 65,535-byte Certificate message
 gives `Tls(Chain)`. A server half has no verified name, so `send_secret` and
 SCRAM on it give `Denied` ([server handshake](../../../docs/spec/tls.md#tls-9-server-handshake)).
 To require a client certificate, call `tls.accept_verified(n, h, chain, key,
-roots, alpn, until)` instead, with PEM `roots` and a `Net` granted a `TlsClient`
-rule for the listener's port and those roots. The client's name is then the
-stream's verified name, which `tls.verified_name(w)` returns, and `send_secret`
-sends a secret whose patterns cover it. A client that offers no certificate gets
+roots, identity, alpn, until)` with PEM `roots` and a `Net` granted a `TlsClient`
+rule for the listener's port and those roots. Use `SingleSan` for a leaf with
+exactly one concrete DNS or IP SAN, or `Expected(name)` to require one matching
+SAN on a leaf that may carry multiple names. The same rule must cover that name.
+`tls.verified_name(w)` returns the bound name and `send_secret` checks its
+patterns against that name. A client that offers no certificate gets
 `Tls(Certificate(Absent))`.
 
 The launcher can grant a `Secret` from the environment or a file. Use

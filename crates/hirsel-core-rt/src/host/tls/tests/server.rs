@@ -6,7 +6,7 @@ use super::*;
 use hirsel_rt_host::net::{DENIED, tls_failure};
 use hirsel_rt_host::provider::TLS_ACCEPT;
 use hirsel_rt_host::tls_server::{
-    hirsel_core_host_tls_hello, hirsel_core_tls_accept_v1, hirsel_core_tls_accept_verified_v1,
+    hirsel_core_host_tls_hello, hirsel_core_tls_accept_v1, hirsel_core_tls_accept_verified_v2,
     hirsel_core_tls_alpn_offers, hirsel_core_tls_server_name, hirsel_core_tls_verified_name,
 };
 use hirsel_rt_kernel::provider::Buffer;
@@ -16,6 +16,7 @@ use hirsel_rt_kernel::tasks::continuations::task_waits_for_provider;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, pki_types::ServerName};
 use std::ptr;
 
+mod identity;
 mod presenting;
 mod tickets;
 use presenting::{presenting_client, presenting_hellos};
@@ -49,7 +50,17 @@ fixtures!(
     "alpha-p384.der",
     "alpha-p384.p8",
     "alpha-rsa1024.der",
-    "alpha-rsa1024.p8"
+    "alpha-rsa1024.p8",
+    "client-ca.pem",
+    "client-multi.der",
+    "client-reordered.der",
+    "client-duplicate.der",
+    "client-dns-ip.der",
+    "client-wildcard.der",
+    "client-cn.der",
+    "client-singleton.der",
+    "client-invalid-ip.der",
+    "client-server-eku.der"
 );
 
 /// What the client saw: the handshake's failure, or its ALPN, the leaf the
@@ -152,24 +163,41 @@ impl Run {
         secret: u64,
         roots: &[u8],
     ) -> hirsel_rt_host::tls::ConnectOutcome {
+        self.serve_identity(n, hello, chain, secret, roots, (None, 0))
+            .0
+    }
+
+    fn serve_identity(
+        &mut self,
+        n: u64,
+        hello: u64,
+        chain: &[&[u8]],
+        secret: u64,
+        roots: &[u8],
+        (expected, profile): (Option<&[u8]>, u16),
+    ) -> (hirsel_rt_host::tls::ConnectOutcome, u64) {
         let chain: Vec<_> = chain.iter().map(|der| input(der)).collect();
-        unsafe {
-            hirsel_core_tls_accept_verified_v1(
+        let mut receipt = 0;
+        let result = unsafe {
+            hirsel_core_tls_accept_verified_v2(
                 &raw mut *self.context,
                 n,
                 hello,
                 &list(&chain),
                 secret,
                 &input(roots),
+                u8::from(expected.is_some()),
+                &input(expected.unwrap_or_default()),
                 &list(&[]),
                 0,
                 0,
                 0,
-                0,
-                &mut 0,
+                profile,
+                &mut receipt,
                 28,
             )
-        }
+        };
+        (result, receipt)
     }
 
     fn verified_name(&mut self, write: u64) -> Vec<u8> {
@@ -350,7 +378,15 @@ const SERVER_CA_PIN: &str = "924ed5617f2b56749a7b1f2174d95109b7d9bddea1711205557
 /// `send_secret` of `BCD` granted `tls_send(alpha.test)` at offset 1 of
 /// `AE`, with the probe's host calls.
 fn send_alpha_secret(run: &mut Run, key: u64) -> (Outcome, Vec<hirsel_rt_host::os::probe::Call>) {
-    let named = run.seal_secret(b"BCD", b"tls_send(alpha.test)");
+    send_named_secret(run, key, b"tls_send(alpha.test)")
+}
+
+fn send_named_secret(
+    run: &mut Run,
+    key: u64,
+    uses: &[u8],
+) -> (Outcome, Vec<hirsel_rt_host::os::probe::Call>) {
+    let named = run.seal_secret(b"BCD", uses);
     let (secrets, marks) = ([named], [1u64, 0, 0, 0]);
     let words = |words: &[u64]| Buffer {
         data: words.as_ptr().cast_mut().cast(),

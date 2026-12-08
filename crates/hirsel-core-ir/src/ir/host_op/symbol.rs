@@ -79,7 +79,7 @@ impl HostOp {
             Self::TlsAccept => native_import::hirsel_core_tls_accept_v1,
             Self::TlsServerName => native_import::hirsel_core_tls_server_name,
             Self::TlsAlpnOffers => native_import::hirsel_core_tls_alpn_offers,
-            Self::TlsAcceptVerified => native_import::hirsel_core_tls_accept_verified_v1,
+            Self::TlsAcceptVerified => native_import::hirsel_core_tls_accept_verified_v2,
             Self::TlsVerifiedName => native_import::hirsel_core_tls_verified_name,
             Self::SendSecret => native_import::hirsel_core_host_send_secret,
             Self::SecretSeal => native_import::hirsel_core_secret_seal,

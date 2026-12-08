@@ -14,9 +14,9 @@ fn rl4_rl5_replays_tls_without_secret_sources() {
 }
 
 #[test]
-fn profiled_served_tls_executes_checked_source_on_both_backends() {
+fn selected_client_identity_and_profiles_execute_checked_source_on_both_backends() {
     let source = include_str!("../../../../core/core/tests/tls_profiled.hirsel").to_owned()
-        + "\npub fn main(tasks: Tasks) -> Result[(), Exit] waits { assert(profiled_served(tasks)); Ok(()) }\n";
+        + "\npub fn main(tasks: Tasks) -> Result[(), Exit] waits { assert(profiled_served(tasks)); assert(selected_client_identity_served(tasks)); Ok(()) }\n";
     for backend in [Backend::Cranelift, Backend::Llvm] {
         let dir = tempfile::tempdir().unwrap();
         let mut request = source_request(&source, dir.path());

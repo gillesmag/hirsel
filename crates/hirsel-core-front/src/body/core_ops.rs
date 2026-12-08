@@ -2250,16 +2250,16 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     self.consume(vals[0], n);
                 }
                 HostOp::TlsAcceptVerified => {
-                    // The Net first, then the Hello, the chain, the key's
-                    // designation, the roots and the ALPN carriers.
                     operands.extend([
                         self.runtime_key(vals[1]?, n),
                         vals[2]?,
                         self.runtime_key(vals[3]?, n),
                         vals[4]?,
                         vals[5]?,
+                        vals[6]?,
+                        vals[7]?,
                     ]);
-                    operands.extend(self.net_until(self.p.fns[f].params[6].ty, vals[6]?, n)?);
+                    operands.extend(self.net_until(self.p.fns[f].params[8].ty, vals[8]?, n)?);
                     self.consume(vals[1], n);
                 }
                 HostOp::UnixConnect

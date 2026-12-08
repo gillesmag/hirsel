@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::mpsc::{self, Receiver, Sender};
 
 /// A rustls client trusting the server CA, sending `sni` (none when `None`)
 /// and offering `alpn`; it verifies the leaf for alpha.test without SNI.
@@ -19,7 +20,21 @@ pub(super) fn certified_client(
         alpn,
         certificate,
         rustls::crypto::ring::default_provider(),
+        None,
     )
+}
+
+pub(super) fn paused_client(port: u16) -> (Client, Sender<()>) {
+    let (release, gate) = mpsc::channel();
+    let client = configured_client(
+        port,
+        Some("alpha.test"),
+        &[],
+        Some("client-multi"),
+        rustls::crypto::ring::default_provider(),
+        Some(gate),
+    );
+    (client, release)
 }
 
 fn configured_client(
@@ -28,6 +43,7 @@ fn configured_client(
     alpn: &[&[u8]],
     certificate: Option<&str>,
     provider: rustls::crypto::CryptoProvider,
+    gate: Option<Receiver<()>>,
 ) -> Client {
     let mut roots = RootCertStore::empty();
     roots
@@ -42,7 +58,14 @@ fn configured_client(
         Some(name) => config
             .with_client_auth_cert(
                 vec![CertificateDer::from(fixture(&format!("{name}.der")))],
-                PrivateKeyDer::Pkcs8(fixture(&format!("{name}.p8")).into()),
+                PrivateKeyDer::Pkcs8(
+                    if name.starts_with("client-") {
+                        fixture("beta.p8")
+                    } else {
+                        fixture(&format!("{name}.p8"))
+                    }
+                    .into(),
+                ),
             )
             .unwrap(),
     };
@@ -54,6 +77,12 @@ fn configured_client(
     let peer = thread::spawn(move || {
         let connection = ClientConnection::new(Arc::new(config), name).unwrap();
         let mut stream = StreamOwned::new(connection, socket);
+        if let Some(gate) = gate {
+            while stream.conn.wants_write() {
+                stream.conn.write_tls(&mut stream.sock).unwrap();
+            }
+            gate.recv().unwrap();
+        }
         while stream.conn.is_handshaking() {
             if let Err(error) = stream.conn.complete_io(&mut stream.sock) {
                 let text = format!("{error:?}");
@@ -87,7 +116,7 @@ fn profiled_accept_binds_the_listener_policy_to_the_completed_session() {
     ] {
         let mut provider = default_provider();
         provider.kx_groups = vec![group];
-        let client = configured_client(server.port, Some("alpha.test"), &[], None, provider);
+        let client = configured_client(server.port, Some("alpha.test"), &[], None, provider, None);
         let key = run.take(&server, &client);
         let hello = run.hello(key);
         assert_eq!(hello.error, IoError::OK);

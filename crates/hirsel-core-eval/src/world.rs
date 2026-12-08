@@ -66,7 +66,7 @@ pub(super) struct World {
     /// until the reply; then the name the server staged, until the caller
     /// reads it (TLS-9).
     pub(super) client_checks: BTreeMap<usize, net::ClientCheck>,
-    pub(super) verified_names: BTreeMap<usize, Vec<u8>>,
+    pub(super) verified_names: BTreeMap<usize, hirsel_core_net::Name>,
     pub(super) next_scram: u64,
     pub(super) scrams: BTreeMap<u64, (Zeroizing<[u8; 32]>, Limit)>,
     pub(super) redactors: BTreeMap<u64, secret_redact::EvalRedactor>,

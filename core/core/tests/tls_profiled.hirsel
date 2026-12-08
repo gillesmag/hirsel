@@ -91,3 +91,182 @@ fn profiled_served(tasks: Tasks) -> bool waits {
     }
     result.unwrap(task.join(take child))
 }
+
+fn verified_roots() -> Bytes {
+    b"-----BEGIN CERTIFICATE-----\nMIIBpTCCAUugAwIBAgIUHZYd+5NrHiwQrK39joKl5rUskHswCgYIKoZIzj0EAwIw\nHzEdMBsGA1UEAwwUSGlyc2VsIFRMUy05IHRlc3QgQ0EwIBcNMjYxMTI1MTU1NjQ2\nWhgPMjEyNjExMDExNTU2NDZaMB8xHTAbBgNVBAMMFEhpcnNlbCBUTFMtOSB0ZXN0\nIENBMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE8WnsZUVCeHrJ6qVMuTE5tiiI\nPJCd3W0tGbFuyNLYW6O+E3sZZ5f5i421aGqFaeKGOyMYS4kf783rWcPh8vBf+aNj\nMGEwHQYDVR0OBBYEFESV92OXLnHrkMk25SyNgaHZJ31KMB8GA1UdIwQYMBaAFESV\n92OXLnHrkMk25SyNgaHZJ31KMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQD\nAgIEMAoGCCqGSM49BAMCA0gAMEUCIQDt9eA0bVqsjNJvuTH/wnlf8O8N6V42TrvQ\nTViB2FJ0GwIgVD+z5cylX32MAnPFdUXfAWualHdDnjkfNPWBjHWIxCU=\n-----END CERTIFICATE-----\n"
+}
+
+fn verified_script(take args: (Served[NetOp], u64)) -> bool waits {
+    let (take port, attempt) = take args
+    let mut server = take port
+    let addr = Addr(ip: V4(127, 0, 0, 1), port: 443)
+    let listen = option.unwrap(provide.next(mut server))
+    result.unwrap(provide.reply(mut server, take listen, provide.net_reply(Listener(1, addr))))
+    let accept = option.unwrap(provide.next(mut server))
+    result.unwrap(provide.reply(mut server, take accept, provide.net_reply(Socket(2, addr))))
+    let mut hello = option.unwrap(provide.next(mut server))
+    assert(provide.fill(mut server, mut hello, b"alpha.test") == 10)
+    result.unwrap(provide.reply(mut server, take hello, provide.net_reply(Count(10))))
+    let mut verify = option.unwrap(provide.next(mut server))
+    let expected_len = if attempt == 3 {
+        0u64
+    } else {
+        9u64
+    }
+    assert(
+        match provide.net_op(verify) {
+            Verify(
+                socket,
+                chain,
+                alpn,
+                roots,
+                room,
+                expected_len: len,
+            ) => socket == 2
+                && chain == 14
+                && alpn == 0
+                && roots == list.len(verified_roots())
+                && room == 253
+                && len == expected_len,
+            _ => false,
+        },
+    )
+    let profile: Option[tls.TlsProfile] = if attempt == 3 {
+        None
+    } else {
+        Some(BridgeHybrid1)
+    }
+    assert(provide.tls_profile(verify) == profile)
+    let mut expected: Bytes = list.with_capacity(253)
+    provide.payload(verify, 4, mut expected)
+    assert(list.len(expected) == expected_len)
+    if attempt != 3 {
+        let beta = b"beta.test"
+        for i in 0u64 .. expected_len {
+            assert(expected[i] == beta[i])
+        }
+        let receipt = if attempt == 2 {
+            b"\x01\x01\x04\x03\x1d\x00\x02\x13\x02\x00"
+        } else {
+            b"\x01\x01\x04\x03\xec\x11\x02\x13\x02\x00"
+        }
+        assert(provide.fill(mut server, mut verify, receipt) == list.len(receipt))
+    }
+    let staged = if attempt == 1 {
+        b"alpha.test"
+    } else {
+        b"beta.test"
+    }
+    assert(provide.fill(mut server, mut verify, staged) == list.len(staged))
+    let secured = Secured(Handshake(protocol: None, peer: (1, 2, 3, 4)))
+    result.unwrap(provide.reply(mut server, take verify, provide.net_reply(secured)))
+    let halves = attempt == 0 || attempt == 3
+    let count = if halves {
+        2u64
+    } else {
+        1u64
+    }
+    for i in 0u64 .. count {
+        let release = option.unwrap(provide.next(mut server))
+        assert(
+            match provide.net_op(release) {
+                Released(id, part) => id == 2
+                    && match part {
+                        Whole => !halves,
+                        Read => halves && i == 0,
+                        Write => halves && i == 1,
+                    },
+                _ => false,
+            },
+        )
+        result.unwrap(provide.reply(mut server, take release, provide.net_reply(Done)))
+    }
+    true
+}
+
+fn selected_client_identity_served(tasks: Tasks) -> bool waits {
+    for attempt in 0u64 .. 4 {
+        let (n, port) = provide.net(bytes 1024)
+        let script = task.spawn(tasks, bytes 65536, (take port, attempt), verified_script)
+        let addr = Addr(ip: V4(127, 0, 0, 1), port: 443)
+        let (take listener, _) = result.unwrap(host.listen(n, addr, 4))
+        let mut listening = take listener
+        let (socket, _) = result.unwrap(host.accept(mut listening, Never))
+        let hello = result.unwrap(tls.hello(take socket, Never))
+        let key = result.unwrap(secret.seal(string.into_bytes(string.from("key")), "tls_serve"))
+        let mut chain: List[Bytes] = list.with_capacity(1)
+        list.push(mut chain, b"\x30\x08\x30\x00\x30\x00\x03\x02\x00\x01")
+        let alpn: List[String] = list.new()
+        if attempt == 3 {
+            let (
+                take reader,
+                take writer,
+                handshake,
+            ) = result
+                .unwrap(tls.accept_verified(
+                n,
+                take hello,
+                chain,
+                key,
+                verified_roots(),
+                SingleSan,
+                alpn,
+                Never,
+            ))
+            assert(string.from(tls.verified_name(writer)) == "beta.test")
+            assert(handshake.protocol == None && handshake.peer == (1, 2, 3, 4))
+            let _ = take reader
+            let _ = take writer
+        } else {
+            match tls.accept_verified_profiled(
+                n,
+                take hello,
+                chain,
+                key,
+                verified_roots(),
+                Expected("BETA.TEST."),
+                alpn,
+                BridgeHybrid1,
+                Never,
+            ) {
+                Ok(take stream) => {
+                    let (take reader, take writer, receipt) = take stream
+                    assert(attempt == 0)
+                    assert(string.from(tls.verified_name(writer)) == "beta.test")
+                    assert(receipt.profile == BridgeHybrid1 && receipt.group == Some(0x11ecu16))
+                    assert(
+                        receipt.authentication == PrivatePkix && receipt.peer == Some((1, 2, 3, 4)),
+                    )
+                    let restricted = result
+                        .unwrap(secret.seal(
+                        string.into_bytes(string.from("secret")),
+                        "tls_send(alpha.test)",
+                    ))
+                    let mut secrets: List[Secret] = list.with_capacity(1)
+                    list.push(mut secrets, take restricted)
+                    let mut marks: List[u64] = list.with_capacity(4)
+                    for _ in 0u64 .. 4 {
+                        list.push(mut marks, 0)
+                    }
+                    let mut write = take writer
+                    assert(
+                        match tls.send_secret(mut write, b"prefix", secrets, marks, Never) {
+                            Error(Denied) => true,
+                            _ => false,
+                        },
+                    )
+                    let _ = take reader
+                    let _ = take write
+                },
+                Error(Reset) => assert(attempt == 1),
+                Error(Tls(UnsupportedProfile)) => assert(attempt == 2),
+                Error(_) => return false,
+            }
+        }
+        match task.join(take script) {
+            Ok(answer) => assert(attempt != 1 && answer),
+            Error(_) => assert(attempt == 1),
+        }
+    }
+    true
+}

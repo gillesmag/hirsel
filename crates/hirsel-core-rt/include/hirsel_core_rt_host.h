@@ -545,19 +545,22 @@ typedef struct {
     void *runtime_state;
     uint16_t profile;
     HirselCoreTlsNegotiation receipt;
+    HirselCoreView expected;
 } HirselCoreTlsAcceptRequest;
 #if UINTPTR_MAX == UINT64_MAX
 _Static_assert(offsetof(HirselCoreTlsAcceptRequest, profile) == 264, "HirselCoreTlsAcceptRequest.profile");
 _Static_assert(offsetof(HirselCoreTlsAcceptRequest, receipt) == 266, "HirselCoreTlsAcceptRequest.receipt");
+_Static_assert(offsetof(HirselCoreTlsAcceptRequest, expected) == 280, "HirselCoreTlsAcceptRequest.expected");
 #endif
 HirselCoreHostOutcome hirsel_core_host_tls_accept(HirselCoreContext *, uint64_t n, uint64_t, const HirselCoreView *, uint64_t, const HirselCoreView *roots, const HirselCoreView *, uint64_t *, HirselCoreBuffer *name_out, uint8_t *peer_out, uint8_t, uint64_t, uint64_t, uint64_t);
 /* FORM TLS accept: the chain is a List[Bytes] and alpn a List[String];
    on success written is the chosen index plus one, or 0. */
 HirselCoreHostOutcome hirsel_core_tls_accept_v1(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, uint64_t, const HirselCoreBuffer *, uint8_t, uint64_t, uint64_t, uint16_t profile, uint64_t *receipt, uint64_t);
 /* FORM TLS accept_verified: the Net, then tls_accept's operands with the
-   roots bundle after the key. The result is TLS connect's: written as in
+   roots bundle and identity selector after the key. Mode 0 takes empty text
+   for SingleSan; mode 1 takes the expected name. The result is TLS connect's: written as in
    tls_accept, and the client leaf's digest in peer. */
-HirselCoreTlsConnectOutcome hirsel_core_tls_accept_verified_v1(HirselCoreContext *, uint64_t n, uint64_t, const HirselCoreBuffer *, uint64_t, const HirselCoreBuffer *roots, const HirselCoreBuffer *, uint8_t, uint64_t, uint64_t, uint16_t profile, uint64_t *receipt, uint64_t);
+HirselCoreTlsConnectOutcome hirsel_core_tls_accept_verified_v2(HirselCoreContext *, uint64_t n, uint64_t, const HirselCoreBuffer *, uint64_t, const HirselCoreBuffer *roots, uint8_t identity_mode, const HirselCoreBuffer *identity_text, const HirselCoreBuffer *, uint8_t, uint64_t, uint64_t, uint16_t profile, uint64_t *receipt, uint64_t);
 /* server_name: value points to a buffer viewing the Hello's name. */
 HirselCoreHostOutcome hirsel_core_tls_server_name(HirselCoreContext *, uint64_t, uint64_t);
 /* alpn_offers: value points to a List[Bytes] carrier viewing the Hello's

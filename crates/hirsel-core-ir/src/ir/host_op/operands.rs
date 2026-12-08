@@ -192,7 +192,7 @@ impl HostOp {
                 ],
                 outcome,
             ),
-            // The Net, then `TlsAccept`'s operands with the roots carrier
+            // The Net, then `TlsAccept`'s operands with roots and client identity
             // after the key; the result carries the peer digest as
             // `TlsConnect`'s does.
             HostOp::TlsAcceptVerified => (
@@ -201,6 +201,8 @@ impl HostOp {
                     v(u64_),
                     v(bytes_list),
                     v(u64_),
+                    v(bytes),
+                    v(u8_),
                     v(bytes),
                     v(bytes_list),
                     v(u8_),
