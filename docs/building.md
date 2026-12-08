@@ -1,43 +1,17 @@
 # Building and running Hirsel programs
 
-Hirsel is a compiled language built to collapse backend services and durable storage into one fast, auditable executable. Its design rests on six goals:
-
-- Compile to native code through Cranelift in dev and LLVM in release.
-- Check each function locally against only the signatures it calls.
-- Offer one clear construct per job.
-- Pass every host authority explicitly as a parameter.
-- Use value semantics with optional reference counting and no lifetime annotations.
-- Keep execution deterministic outside host capabilities, with offline replay.
-
-The [specification](spec/index.md) defines the language, its tasks and its
-capabilities. The driver's internals are in
-[its README](../crates/hirsel-core-driver/README.md).
-
-## One program, several platforms
-
-Give callers one target-neutral interface. Inside the backend, `match target.os`
-**directly** to call the Linux or macOS implementation. Every arm is checked,
-including its types, but only the arm selected for the build target is retained.
-A match on a run-time value (even a sum variant created by the backend) does
-not prune the other platform's calls.
-
-For native code, declare the same foreign interface and give each target its own
-archive. A granted module needs no archive row on a target that reaches none of
-its functions. See [`target.os` and foreign reach](../core/std/api/target.md)
-for the branching rules and `target.unsupported`.
+Install a toolchain, build a program or target another platform. Development builds
+use Cranelift and release builds use LLVM. See the [language specification](spec/index.md)
+for language and capability rules.
 
 ## The installation
 
-Install the toolchain on Linux x86_64 or arm64 (glibc 2.28+) or macOS arm64 (Apple Silicon,
-macOS 26+) with `curl -fsSL https://hirsel.ai/install.sh | sh`.
-<!-- This command matches STANDALONE_INSTALLER in crates/hirsel-distribution/src/lib.rs. -->
-Re-run
-the installer to install a new release. Set `HIRSEL_VERSION` on the shell
-side of the pipe to pin the release.
+Choose a verified command for your platform and release in the [install selector](https://hirsel.ai/docs/install/).
+Open a new terminal and run `hirsel --version` to verify the version.
 
-```sh
-curl -fsSL https://hirsel.ai/install.sh | env HIRSEL_VERSION=v0.4.4-pre sh
-```
+Install from the default channel with `curl -fsSL https://hirsel.ai/install.sh | sh`.
+Re-run the standalone installer to install a new release. Set `HIRSEL_VERSION`
+on the shell side of the pipe to pin the release.
 
 The standalone installer exposes `~/.hirsel/bin/hirsel` by default. Set
 `HIRSEL_INSTALL_DIR` on the shell side of the pipe to install at a specific
@@ -204,6 +178,24 @@ signature hashes its pages, so both follow from the bytes.
 `hirsel help` lists the commands and `hirsel help <command>`, `COMMAND --help` or
 `COMMAND -h` prints one command's options. A command name that is not in that list
 exits 2 with `hirsel: unknown command`.
+
+## One program, several platforms
+
+Give callers one target-neutral interface. Inside the backend, `match target.os`
+**directly** to call the Linux or macOS implementation. Hirsel checks every arm
+and keeps only the arm for the build target.
+A match on a [run-time value](../core/std/api/target.md) (even a sum variant
+created by the backend) does not prune the other platform's calls.
+
+For native code, declare the same foreign interface and give each target its own
+archive. Run `hirsel inspect . --foreign-header MODULE` with the foreign module's
+full path. The current package must declare the foreign interface. Generate the C
+header before building the target archive. For a macOS SDK or system-library
+availability refusal, see [Foreign code](spec/foreign.md).
+
+A granted module needs no archive row on a target that reaches none of its
+functions. See [`target.os` and foreign reach](../core/std/api/target.md) for the
+branching rules and `target.unsupported`.
 
 ## Start a program
 

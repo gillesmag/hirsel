@@ -22,6 +22,12 @@ hirsel run
 
 You should see `Hello, Hirsel!`. Edit `main.hirsel` and run the same checks to try a change.
 
+### Grant a capability to a test
+
+If a test takes `out: Stdout`, change `grants: []` to `grants: [Stdout]` inside the existing `tests: Some(Tests(...))` in `hirsel.hcfg`. A named test can override those grants through [`tests.runs`](spec/hcfg.md#tests). Run `hirsel test` to confirm that the test starts and passes.
+
+With `v0.4.6-pre`, `hirsel check` reports CAP-4 when a declared test suite or per-test override lacks a required grant. It checks the manifest, while `hirsel test` verifies that the test can start and run. In `v0.4.5-pre`, a successful `hirsel check` can still be followed by a missing-grant error at test startup.
+
 ## Add a library
 
 From `hello`, add the decimal library and review the resulting authority.
@@ -33,6 +39,10 @@ hirsel test
 ```
 
 The built-in route resolves this package through the preview registry. An exact version takes a release before the registry's automatic-selection wait has passed. Commit both `hirsel.hcfg` and `hirsel.lock` with the change.
+
+### Add a test-only dependency
+
+With `v0.4.6-pre`, put a binding used only by tests in [`tests.dependencies`](spec/hcfg.md#tests). Inside `Tests(...)` use `dependencies: Some([("alias", dependency_binding)])` with the same binding syntax as production dependencies. Only the files listed in `tests.sources` can use its alias, even when they share a module with production files. Commit [`hirsel.test.lock`](spec/packages.md#8-hirsellock) with that change. Production builds and published libraries use the production closure.
 
 ## Develop a Place
 

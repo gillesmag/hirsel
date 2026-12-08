@@ -2,9 +2,9 @@
   <a href="https://hirsel.ai"><img src="docs/assets/banner.png" alt="Hirsel" width="720"></a>
 </p>
 
-**A compiled programming system with built-in durability, explicit capabilities, and deterministic testing — from a single binary to a distributed Fleet, with no GC and no cloud lock-in.**
+Hirsel compiles programs with explicit capabilities. A Place keeps its tables and live queries beside the code, and Fleet deploys Places across hosts.
 
-Hirsel unifies the language, database, actor runtime, deterministic simulator and deployment fleet under one compiler and one capability model. Good fences make fast systems.
+**Good fences make fast systems.**
 
 [Install](#install) · [Primer](docs/PRIMER.md) · [Cookbook](docs/COOKBOOK.md) · [Docs](docs/index.md) · [Spec](docs/spec/index.md)
 
@@ -202,11 +202,11 @@ fn power_cut(take d: Dir, take server: Task[std.sim.fs.Fs], seed: u64) -> std.si
 }
 ```
 
-The test saves a note and waits until it is on disk, cuts power to a simulated disk at a seeded point, reopens the store, then moves a simulated clock past the note’s expiry. Same seed, same result, every run.
+The test saves a note and waits until it is on disk, cuts power to a simulated disk at a seeded point, reopens the Store, then moves a simulated clock past the note’s expiry. With this build and these limits, the test repeats the same simulated disk failure for a given seed.
 
 ### Know what a dependency can reach
 
-`hirsel audit` reads the locked dependency graph and lists, for every function a package exports, the kinds of authority it can reach: files, network, clocks, processes. For `hirsel.ai/decimal@1.0.0` every list is empty, so the verdict is pure: it computes, and can do nothing else.
+`hirsel audit` lists the kinds of authority each non-toolchain dependency can reach. All reported kinds for `hirsel.ai/decimal@1.0.0` are empty, so this audit reports `pure`. Use the report to review dependency authority.
 
 ```text
   carried authority
@@ -215,14 +215,12 @@ The test saves a note and waits until it is on disk, cuts power to a simulated d
   verdict: pure
 ```
 
-The other 13 reached kinds are each `[]` as well. A reviewer, or an agent choosing a library, can accept a pure package without reading its source, and a package that reaches authority names exactly which. The answer comes from the compiled code, not from a description someone wrote.
-
 ### The Verification Loop
 
 1. `hirsel check` — 0.14 s for the CLI example, 0.60 s for the Place. Types, ownership and capabilities, checked before anything runs.
-2. `hirsel audit` — 0.25 s for the Decimal example. The authority each locked dependency can reach.
+2. `hirsel audit` — 0.25 s for the Decimal example. The authority each locked non-toolchain dependency can reach.
 3. `hirsel test` — 0.26 s for the CLI example, 4.7 s for the Place. Deterministic simulation: a seeded power cut, and a clock that moves only when the test moves it. The Place test itself runs in 0.06 s; the rest builds its test binary.
-4. `hirsel build` / `hirsel up` — 0.34 s for the CLI example. `hirsel build --release` gives a native binary to run anywhere. A Place ships through Fleet: `sudo hirsel up` installs and starts the host service on a systemd machine and founds a Fleet, `sudo hirsel up --join <hj1_…>` adds a host to an existing Fleet, and `hirsel deploy` rolls the release out to a pinned group.
+4. `hirsel build` — 0.34 s for the CLI example. `hirsel build --release` produces a binary for the selected target. To host a Place, install a compatible host with `sudo hirsel up` and follow [Deploy a Place for `v0.4.4-pre`](https://github.com/hirsel-lang/hirsel/blob/v0.4.4-pre/docs/DEPLOY.md) for its operator context and plan.
 
 > Wall time, median of 7 runs with a source edit before each, hirsel 0.4.4-pre on an AMD Ryzen 9 5950X (16 cores, Linux 7.0, load average about 7, warm shared Hirsel cache), 2026-12-04.
 
@@ -290,9 +288,10 @@ The toolchain ships a pinned Global route for the unwitnessed preview registry a
 
 ## For agents
 
-Always run `hirsel explain primer` from your installed binary as the authority for that version.
+Use the documentation from your installed binary as the authority for that version.
 
-- Read the language primer with `hirsel explain primer` or look up a rule with `hirsel explain RULE`.
+- On installations with the signed docs bundle, run `hirsel docs search OWN-7` to find the rule and related examples. Run `hirsel docs show guide/primer` to read the installed primer or `hirsel docs dump ./hirsel-docs` to export the bundle to a new directory. These commands work offline. Pass an ID from `search` to `show` to read a subsection.
+- On earlier releases, read the language primer offline with `hirsel explain primer` or look up a rule with `hirsel explain RULE`.
 - Read signatures and parameter modes with `hirsel inspect --core --interface` or `hirsel inspect --std --interface`.
 - Run `hirsel check --json` for machine-readable diagnostics, `hirsel fix` to apply safe fixes, and `hirsel fmt .` to format code.
 - Run `hirsel audit --json` for dependency authority and witness paths. Use `hirsel audit --since REV` to find gains since a revision. It exits 2 on a gain.

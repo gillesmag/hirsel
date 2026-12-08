@@ -754,7 +754,9 @@ outcome comparison.
 `hirsel check [package-dir]` checks a package and its tests and prints its
 diagnostics ([PROG-7](diagnostics.md#prog-7-one-rule-one-site)). It exits 0
 when the package is accepted, 1 when it has diagnostics, and 2 when the request
-is invalid or the compiler could not finish the check.
+is invalid or the compiler could not finish the check. See the
+[first-day test grant example](../FIRST-DAY.md#grant-a-capability-to-a-test) for
+suite grants and per-test overrides.
 
 At a workspace root, `hirsel check` checks every member in one session, including
 the root package if present. `hirsel check --workspace [DIR]` requires a workspace
@@ -861,6 +863,9 @@ build: the build accepts exactly the sources `check` accepts, apart from the
 package's tests, which only `check` and `test` read. `run`, `dev` and every
 other command that builds follow the same rule. It exits as `check` does, and
 2 when the build stopped after an accepted check.
+
+To build a target-specific C archive, generate the header with `hirsel inspect . --foreign-header MODULE`.
+See [One program, several platforms](../building.md#one-program-several-platforms) for the recipe.
 
 With `--json` it writes the [v2 envelope](#machine-output), with contract `execute`. The outcome kind is
 `Built`, with effect `committed` when the build delivered its output and `none`
@@ -2361,7 +2366,10 @@ whose effective root differs from the one its publisher tested, and its authorit
 carried authority, reached kinds and verdict. It exits 2 when a row's `authority` does not
 cover what its package reaches. For registry roots it checks both logs and reports retirement,
 takedown and active OSV advisories. Failure to verify a fresh complete status prefix refuses
-the audit. With `--json`, each card maps every reached kind to one witness call path, for the
+the audit. Toolchain bindings, including bundled `std`, contribute no dependency rows. An empty
+successful report is expected when the project only uses toolchain packages.
+
+With `--json`, each card maps every reached kind to one witness call path, for the
 package and for each export; the package's paths are the ones the `authority exceeded` refusal
 prints. [Registry verification](registry.md#3-the-two-logs) [Packages](packages.md#auditing-dependencies)
 
@@ -2483,9 +2491,12 @@ release tarballs, managed toolchain generations, and Homebrew keg installations
 
 ```sh
 hirsel docs search "OWN-7" --limit 10 --json
-hirsel docs show guide/primer#ownership
+hirsel docs show guide/primer
 hirsel docs dump ./hirsel-docs --json
 ```
+
+For a subsection, pass its `ID#anchor` from `hirsel docs search` to `hirsel docs show`.
+On earlier releases without `hirsel docs`, run `hirsel explain primer` offline.
 
 Before reading or decompressing any `.zst` bundle, `hirsel docs` verifies
 `share/hirsel/docs/manifest.v1` against the compiled-in release trust anchor
@@ -2513,8 +2524,8 @@ overlay public Hirsel declarations (`pub fn`, `pub type`, `pub const`) from dire
 dependencies read-only and offline: `hirsel.lock` is never modified and no network request
 is made. Missing local dependency bytes produce a non-fatal warning diagnostic while
 built-in documentation stays usable. Third-party prose files (`README.md`, `USAGE.md`,
-`AGENTS.md`) are never auto-loaded, and every overlaid dependency entry is labeled
-`untrusted_third_party` with its alias, package identity, version, and content root.
+`AGENTS.md`) are excluded from `search`, `show` and `dump`. Every overlaid dependency entry
+is labeled `untrusted_third_party` with its alias, package identity, version, and content root.
 
 With `--json`, all three commands emit the canonical `v: 2` envelope (`docs search` and
 `docs show` use contract `read`; `docs dump` uses contract `execute` with effect

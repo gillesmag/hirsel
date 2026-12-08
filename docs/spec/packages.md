@@ -677,8 +677,16 @@ in §7.
 The archive reader names a missing or extra root, a digest mismatch or a malformed
 entry. A stored size, expanded size or package count over its bound reports that
 bound. A verification refusal publishes no file and leaves an existing output
-intact. Give the prepared file's bytes to `compiler.closure` as
-described in [PACK-3](packing.md#guest-source).
+intact.
+
+On success the command exits 0 without printing a receipt. It verifies every
+packaged root and writes an exact copy of the input archive. Use `cmp ARCHIVE FILE`
+to confirm the two files match. A transport SHA-256 identifies the archive bytes;
+a package root identifies canonical package content. `hirsel inspect ARCHIVE --interface`
+prints public declarations rather than the roots. Give the prepared file's bytes
+to `compiler.closure` as described in [PACK-3](packing.md#guest-source). To export
+and import packages pinned by a workspace lock instead, use the separate
+[`hirsel vendor` flow](cli.md#vendoring-a-workspace).
 
 ### Git sources
 

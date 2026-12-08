@@ -284,9 +284,11 @@ calls was (held, truncated, vacuous, closed, to depth, …). A row never changes
 above, and no program reads it (R28).
 
 See [test configuration in HCFG](hcfg.md#tests) for suite grants and per-test
-overrides. The `test` command accepts `--grant` and `--dir` when the package
-has no manifest test configuration. A relative path passed to `--dir` resolves
-against the invoking process's current directory.
+overrides, or follow the first-day examples to [grant a test capability](../FIRST-DAY.md#grant-a-capability-to-a-test)
+and [add a test-only dependency](../FIRST-DAY.md#add-a-test-only-dependency).
+The `test` command accepts `--grant` and `--dir` when the package has no manifest
+test configuration. A relative path passed to `--dir` resolves against the
+invoking process's current directory.
 
 #### Refusal cases
 
