@@ -44,8 +44,13 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/s3",
                 major: 1,
-                root: "sha256:5ee77195717c1e92beee4ebc5e130ef7c2488ec2f906b2156f1e1b932eb1ec99",
-                locator: Registry("https://pkg.hirsel.ai"),
+                root: "sha256:a98655ac08bdbaf7da1541b7f02d8887cca31d1719fda0913e70ea6111b1c9b6",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/s3",
+                    rev: "48f2171e164792b6c84ac1ae9e59fd7a774932d1",
+                    reference: None,
+                    dir: None,
+                ),
                 authority: [Net, Clock, Random, Tasks, Secret, Cred],
             ),
         ),
@@ -68,10 +73,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/certs",
                 major: 1,
-                root: "sha256:06609593845919297a1e789e97a835bafb9eb7cb4555ebf3f65759409f5533e8",
+                root: "sha256:ed7317c802dd2d408db759c9ed12159a5095b205cdbe9b6ab648b31bcc804f42",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/certs",
-                    rev: "55883c560e97a6e5550bebcc6dcba48b056b1d62",
+                    rev: "1d4ecc83b4baaec0694c6794c5a60d0c3f2f7877",
                     reference: None,
                     dir: Some("certs"),
                 ),
@@ -97,7 +102,7 @@ pkg_v1.Package(
                 root: "sha256:8d8b17c87490f4e716a1c78eda4c62a394cea3d4d18a786191ce1709a78f5812",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/certs",
-                    rev: "55883c560e97a6e5550bebcc6dcba48b056b1d62",
+                    rev: "1d4ecc83b4baaec0694c6794c5a60d0c3f2f7877",
                     reference: None,
                     dir: Some("dns_cloudflare"),
                 ),
@@ -112,7 +117,7 @@ pkg_v1.Package(
                 root: "sha256:caf704109323ae334c4491818ada9a78c4258b04aee96b86042ed5cf24802aa7",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/certs",
-                    rev: "55883c560e97a6e5550bebcc6dcba48b056b1d62",
+                    rev: "1d4ecc83b4baaec0694c6794c5a60d0c3f2f7877",
                     reference: None,
                     dir: Some("dns_route53"),
                 ),

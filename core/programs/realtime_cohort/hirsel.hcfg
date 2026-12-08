@@ -17,7 +17,7 @@ pkg_v1.Package(
                 root: "sha256:b6d9b8cd3a43d672eeb417b08bca18468c2d232fb276e0856384d06b13d80e42",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "fc8edec953bae2321f47385223470565e089b1e6",
+                    rev: "b9408413fb95996eba11a1d90864df06c66f449b",
                     reference: None,
                     dir: Some("dtls"),
                 ),
@@ -32,7 +32,7 @@ pkg_v1.Package(
                 root: "sha256:6cbef8bf62ec33a61f10c47ff6af3cd7796ca5a40a4a02dcc47570ddceef705f",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "fc8edec953bae2321f47385223470565e089b1e6",
+                    rev: "b9408413fb95996eba11a1d90864df06c66f449b",
                     reference: None,
                     dir: Some("media_bits"),
                 ),
@@ -47,7 +47,7 @@ pkg_v1.Package(
                 root: "sha256:6e1e47db7b8fd43aa433d2be7a5cfc926d303a9b3b05a37fbaa9fd8f78b33a73",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "fc8edec953bae2321f47385223470565e089b1e6",
+                    rev: "b9408413fb95996eba11a1d90864df06c66f449b",
                     reference: None,
                     dir: Some("media_container"),
                 ),
@@ -62,7 +62,7 @@ pkg_v1.Package(
                 root: "sha256:faf22fb49c7b2903fb3be5c43dc4db235a93ff4968888e9aa2bea42d7ea60ae2",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "fc8edec953bae2321f47385223470565e089b1e6",
+                    rev: "b9408413fb95996eba11a1d90864df06c66f449b",
                     reference: None,
                     dir: Some("media_record"),
                 ),
@@ -77,7 +77,7 @@ pkg_v1.Package(
                 root: "sha256:70047ff03ea0dcc8e2ab5041e214aff5eb252a5a1459049fbca606095f6c5ff7",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "fc8edec953bae2321f47385223470565e089b1e6",
+                    rev: "b9408413fb95996eba11a1d90864df06c66f449b",
                     reference: None,
                     dir: Some("moq"),
                 ),
@@ -107,7 +107,7 @@ pkg_v1.Package(
                 root: "sha256:df577ce371935693904372a7874378bbc5b05f024e59376dde5ba4843c13c5c4",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "fc8edec953bae2321f47385223470565e089b1e6",
+                    rev: "b9408413fb95996eba11a1d90864df06c66f449b",
                     reference: None,
                     dir: Some("rtp"),
                 ),
@@ -122,7 +122,7 @@ pkg_v1.Package(
                 root: "sha256:93a216d94ed5520e8a34208febe50c48ea43e86928b5e147165787d2e37f05df",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "fc8edec953bae2321f47385223470565e089b1e6",
+                    rev: "b9408413fb95996eba11a1d90864df06c66f449b",
                     reference: None,
                     dir: Some("rtp_jitter"),
                 ),
@@ -137,7 +137,7 @@ pkg_v1.Package(
                 root: "sha256:e19dac13293a0faf5027c3cb19cf389719681af3fff084976723a82b0a6b1333",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "fc8edec953bae2321f47385223470565e089b1e6",
+                    rev: "b9408413fb95996eba11a1d90864df06c66f449b",
                     reference: None,
                     dir: Some("sframe"),
                 ),
@@ -152,7 +152,7 @@ pkg_v1.Package(
                 root: "sha256:501b04e439d0842ba2b68ec6ccaa26b4f14e3e5956ec796f2e8eac7efe8a0ede",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "fc8edec953bae2321f47385223470565e089b1e6",
+                    rev: "b9408413fb95996eba11a1d90864df06c66f449b",
                     reference: None,
                     dir: Some("srtp"),
                 ),
@@ -167,7 +167,7 @@ pkg_v1.Package(
                 root: "sha256:c76a3cda0c86478ba3f861ef22448910e2a9ede6ab4622271f86db9a3b15e6d1",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "fc8edec953bae2321f47385223470565e089b1e6",
+                    rev: "b9408413fb95996eba11a1d90864df06c66f449b",
                     reference: None,
                     dir: Some("stun_ice"),
                 ),
@@ -182,7 +182,7 @@ pkg_v1.Package(
                 root: "sha256:a28eea27f2383de07a04f71a83220c9e3d378064950d129960115267a0ef7a25",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "fc8edec953bae2321f47385223470565e089b1e6",
+                    rev: "b9408413fb95996eba11a1d90864df06c66f449b",
                     reference: None,
                     dir: Some("turn"),
                 ),
@@ -197,7 +197,7 @@ pkg_v1.Package(
                 root: "sha256:7a9d9ae9c91c8cbb61ea6d9db3cedb17fbb746d0c45ae6258c224aed1c4ac0a6",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "fc8edec953bae2321f47385223470565e089b1e6",
+                    rev: "b9408413fb95996eba11a1d90864df06c66f449b",
                     reference: None,
                     dir: Some("webrtc_sfu"),
                 ),
@@ -212,7 +212,7 @@ pkg_v1.Package(
                 root: "sha256:ab069b89fed635677f2aff32c62a94bfbd7dbc473ae9cbdbd62a8aeea707ebbb",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/realtime",
-                    rev: "fc8edec953bae2321f47385223470565e089b1e6",
+                    rev: "b9408413fb95996eba11a1d90864df06c66f449b",
                     reference: None,
                     dir: Some("webtransport"),
                 ),

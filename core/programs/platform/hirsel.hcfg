@@ -84,10 +84,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/analytics",
                 major: 1,
-                root: "sha256:23a250774ed2e7937da8f0dd3cfd8b0de03c53e6a178084a7ee2469e46c8824b",
+                root: "sha256:e6535be52a6cadd257830eed28206c8bd5ccbbb33b61c85588e00bacd2c0701e",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/analytics",
-                    rev: "48fd5c2a794c23c4a21df7b4c59fa79ec0ae8ae1",
+                    rev: "22d02d82c61090c5ffc116975e737d70a0c0958e",
                     reference: None,
                     dir: None,
                 ),
@@ -99,8 +99,13 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/s3",
                 major: 1,
-                root: "sha256:5ee77195717c1e92beee4ebc5e130ef7c2488ec2f906b2156f1e1b932eb1ec99",
-                locator: Registry("https://pkg.hirsel.ai"),
+                root: "sha256:a98655ac08bdbaf7da1541b7f02d8887cca31d1719fda0913e70ea6111b1c9b6",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/s3",
+                    rev: "48f2171e164792b6c84ac1ae9e59fd7a774932d1",
+                    reference: None,
+                    dir: None,
+                ),
                 authority: [Net, Clock, Random, Tasks, Secret, Cred],
             ),
         ),
