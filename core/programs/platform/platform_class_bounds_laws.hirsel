@@ -41,6 +41,7 @@ fn plant_bounds_class(mut r: Rig, hub: String, tagged: bool) waits {
                         image: None,
                         published: list.new(),
                         template_clock: 0u64,
+                        fork_withdrawal: 0,
                         pending: None,
                     ),
                 ))
@@ -355,8 +356,9 @@ fn fork_approval_checks_live_hub_and_current_class(c: Clock, rnd: Random) -> Res
     ) in [(clone(primary), 1u64, "alpha"), (clone(other), 2u64, "beta")] {
         let reply = option.unwrap(open_place_answer(r, child, request))
         assert(list.len(reply) > 1u64 && reply[0u64] == 0u8)
-        let co: std.codec.Codec[runner.ForkGrant] = std.codec.of()
-        let grant = result.unwrap(std.codec.decode(co, list.slice(reply, 1u64, list.len(reply))))
+        let co: std.codec.Codec[runner.ForkApproval] = std.codec.of()
+        let approval = result.unwrap(std.codec.decode(co, list.slice(reply, 1u64, list.len(reply))))
+        let grant = view approval.grant
         expect(
             grant.catalog == r.h.catalog_instance
                 && grant.tenant == tenant
@@ -434,5 +436,157 @@ fn enabling_fork_requires_a_class_decision(c: Clock, rnd: Random) -> Result[(), 
         )
         close_rig(take r)
     }
+    Ok(())
+}
+
+fn begin_fork_frame(work: runner.ForkHandoff, withdrawal: u64) -> Bytes {
+    let mut frame: Bytes = b"\x81"
+    put_place_bytes(mut frame, plan_bytes(work))
+    list.put_word_le(mut frame, withdrawal)
+    list.put_word_le(mut frame, 0u64)
+    list.put_word_le(mut frame, 0u64)
+    list.put_word_le(mut frame, 0u64)
+    take frame
+}
+
+fn fork_law_groups(mut r: Rig, tenant: String) -> u64 waits {
+    let QuotaAnswer(_, _, usage) = observe_answer(mut r, QuotaGetAsk(string.from(tenant))) else {
+        fail("missing tenant usage")
+    }
+    usage.groups
+}
+
+@test
+fn catalog_records_one_hidden_fork_after_repeated_handoff(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    let (take configured, take registry, hub) = lookup_rig(c, rnd)
+    let mut r = take configured
+    let mut db = take registry
+    let mut line = approved_line(repos_class())
+    line.fork = Some(true)
+    must(class_approve(mut r.h, repos(), line), "approve fork")
+    let _ = seek_via_hub(mut r, mut db, hub, PLACE_R1)
+    answer_opened(mut r, PLACE_R1, 1)
+    open_place_ask(mut r, hub, 40, fork_approval_frame("hub", 0))
+    let raw = option.unwrap(open_place_answer(r, hub, 40))
+    let co: std.codec.Codec[runner.ForkApproval] = std.codec.of()
+    let approval = result.unwrap(std.codec.decode(co, list.slice(raw, 1, list.len(raw))))
+    let grant = view approval.grant
+    let dest = runner.place_key_from(repos_tag(), fixed_test_secret(), 2, b"r-2")
+    let job = runner.ForkHandoff(
+        grant: clone(grant),
+        destination: string.from(dest),
+        birth: 2,
+        key: b"r-2",
+        seed: b"seed",
+        intent: runner.ForkIntent(
+            parent_key: b"r-1",
+            at: Latest,
+            seed_digest: digest_of(b"seed"),
+            requested_template: None,
+            source: PLACE_R1,
+            attempt: runner.fork_attempt(dest),
+        ),
+    )
+    let mut foreign = clone(job)
+    let (take configured_peer, take peer_registry, peer_hub) = lookup_rig(c, rnd)
+    let mut peer = take configured_peer
+    must(class_approve(mut peer.h, repos(), line), "approve peer")
+    open_place_ask(mut peer, peer_hub, 40, fork_approval_frame("hub", 0))
+    let peer_raw = option.unwrap(open_place_answer(peer, peer_hub, 40))
+    let peer_approval = result
+        .unwrap(std.codec.decode(co, list.slice(peer_raw, 1, list.len(peer_raw))))
+    foreign.grant = clone(peer_approval.grant)
+    expect(foreign.grant.catalog != job.grant.catalog, "the two Catalogs need distinct identities")
+    result.unwrap(store.close(take peer_registry))
+    close_rig(take peer)
+    let initial_groups = fork_law_groups(mut r, grant.tenant)
+    let before = catalog_version(r)
+    open_place_ask(mut r, hub, 41, begin_fork_frame(foreign, approval.withdrawal))
+    expect(
+        open_place_answer(r, hub, 41) == Some(b"\x04") && catalog_version(r) == before,
+        "an unapproved handoff changed the Catalog",
+    )
+    open_place_ask(mut r, hub, 42, begin_fork_frame(job, approval.withdrawal))
+    expect(
+        open_place_answer(r, hub, 42) == Some(b"\x0a") && catalog_version(r) > before,
+        "the handoff did not commit private work",
+    )
+    let mut reopened = restart(take r, 4)
+    expect(
+        fork_law_groups(mut reopened, grant.tenant) == initial_groups + 1,
+        "reopen lost the private group charge",
+    )
+    let Serving(gen) = hub.role else {
+        fail("missing serving generation")
+    }
+    idle_stop_child(mut reopened, "hub", gen)
+    op_wake(mut reopened, "hub")
+    answer_opened(mut reopened, "hub", 1)
+    let current_hub = last(reopened, "hub")
+    let charged = catalog_version(reopened)
+    open_place_ask(mut reopened, current_hub, 43, begin_fork_frame(job, approval.withdrawal))
+    expect(
+        open_place_answer(reopened, current_hub, 43) == Some(b"\x0a")
+            && catalog_version(reopened) == charged,
+        "a redelivered handoff charged again",
+    )
+    let mut collision = clone(job)
+    collision.intent.at = Version(1)
+    open_place_ask(mut reopened, current_hub, 44, begin_fork_frame(collision, approval.withdrawal))
+    expect(
+        open_place_answer(reopened, current_hub, 44) == Some(b"\x02")
+            && catalog_version(reopened) == charged,
+        "a conflicting handoff replaced the selected request",
+    )
+    expect(
+        !has_group(reopened, dest) && launches(reopened, dest) == 0,
+        "a queued fork started a child",
+    )
+    expect(
+        retire_child_on(mut reopened, dest, Some(clone(grant.catalog))) == Done,
+        "missing retirement ack",
+    )
+    expect(
+        fork_law_groups(mut reopened, grant.tenant) == initial_groups,
+        "retirement did not refund queued work",
+    )
+    let retired = catalog_version(reopened)
+    open_place_ask(mut reopened, current_hub, 45, begin_fork_frame(job, approval.withdrawal))
+    expect(
+        open_place_answer(reopened, current_hub, 45) == Some(b"\x03")
+            && catalog_version(reopened) == retired
+            && !has_group(reopened, dest),
+        "a delayed handoff resurrected a withdrawn birth",
+    )
+    open_place_ask(mut reopened, current_hub, 46, fork_approval_frame("hub", 0))
+    let raw_again = option.unwrap(open_place_answer(reopened, current_hub, 46))
+    let fresh = result.unwrap(std.codec.decode(co, list.slice(raw_again, 1, list.len(raw_again))))
+    let mut later = clone(job)
+    later.birth = 3
+    later
+        .destination = runner.place_key_from(
+        repos_tag(),
+        fixed_test_secret(),
+        later.birth,
+        later.key,
+    )
+    later.intent.attempt = runner.fork_attempt(later.destination)
+    open_place_ask(mut reopened, current_hub, 47, begin_fork_frame(later, fresh.withdrawal))
+    expect(
+        open_place_answer(reopened, current_hub, 47) == Some(b"\x0a"),
+        "a withdrawn birth blocked its successor",
+    )
+    let dropped = must(class_end(mut reopened.h, repos()), "drop class with a hidden job")
+    pump(mut reopened, take dropped)
+    expect(
+        fork_law_groups(mut reopened, grant.tenant) == initial_groups - 1
+            && !has_group(reopened, later.destination),
+        "class drop leaked a charged hidden job",
+    )
+    result.unwrap(store.close(take db))
+    close_rig(take reopened)
     Ok(())
 }

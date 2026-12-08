@@ -50,7 +50,7 @@ pub type ChildFound: codec + send = Empty | Fork(ForkIntent, ForkReceipt)
 
 pub type ChildFate: codec + send =
     Live(ChildFound)
-    | Pending(ForkIntent)
+    | Pending(ForkIntent, ForkGrant)
     | Failed(ForkIntent, places.ForkRefused)
 
 // One per class child, keyed by its PlaceKey. `class` is its class record's key. `handed` is
@@ -587,7 +587,7 @@ fn place_registry_ensure_for(
                         Error(EnsureDone(RegistryConflict))
                     },
                     Live(Fork(_, _))
-                        | Pending(_)
+                        | Pending(_, _)
                         | Failed(_, _) => Error(EnsureDone(RegistryConflict)),
                 }
             }
@@ -679,7 +679,7 @@ pub fn place_registry_remove(
             let name = (env.2, clone(env.4))
             match view child.fate {
                 Failed(_, _) => (),
-                Pending(_) | Live(_) => {
+                Pending(_, _) | Live(_) => {
                     rec.live -= 1u32
                 },
             }
@@ -853,7 +853,7 @@ pub fn place_registry_host_child(
                     Some(owner) if owner != env.2 => (),
                     _ => return Error(HostChildDone(ChildUnavailable)),
                 },
-                Pending(_) | Failed(_, _) => return Error(HostChildDone(ChildNone)),
+                Pending(_, _) | Failed(_, _) => return Error(HostChildDone(ChildNone)),
             }
             match view child.handed {
                 None => {
@@ -1048,8 +1048,9 @@ pub type PlaceRegistryOp: send =
         PlaceClassBound,
         ForkGrant,
         HubForkRequest,
-        Sender[Result[Bytes, store.Error]],
+        Sender[Result[ForkDecision, store.Error]],
     )
+    | RegistryNextForkOp(Option[String], Sender[Result[Option[ForkHandoff], store.Error]])
     | RegistryRemoveOp(PlaceClassBound, Bytes, String, Sender[Result[RegistryRemove, store.Error]])
     | RegistryListOp(
         PlaceClassBound,
@@ -1110,11 +1111,16 @@ fn handle_place_registry(
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take res)
         },
+        RegistryNextForkOp(take after, take reply) => {
+            let result = next_hub_fork(db, after)
+            // try_send-drop-ok: requester-owned reply
+            let _ = channel.try_send(reply, take result)
+        },
         RegistryForkRequestOp(take class, take grant, take request, take reply) => {
             let answer = if map.contains(fences, place_class_number(class.tag)) {
-                Ok(hub_place_tag_reply(10u8))
+                Ok(ForkAnswered(hub_place_tag_reply(10u8)))
             } else {
-                fork_request_in_registry(db, class, grant, request)
+                fork_request_in_registry(mut db, class, grant, request)
             }
             // try_send-drop-ok: requester-owned reply
             let _ = channel.try_send(reply, take answer)
@@ -1466,6 +1472,10 @@ fn serve_hub_places(take job: HubPlacesTask) -> () waits {
                 break
             }
         }
+    }
+    if !replay_hub_forks(head, classes, mut out_w, mut out_r) {
+        let _ = std.task.cancel_join(take local_reader)
+        return
     }
     while let Ok(take turn) = channel.receive(turns) {
         match take turn {

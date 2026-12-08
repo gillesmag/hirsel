@@ -884,22 +884,25 @@ fn exchange_fork_grant(
     owner: Bytes,
     template: Option[Bytes],
 ) -> Bytes {
-    let co: std.codec.Codec[ForkGrant] = std.codec.of()
+    let co: std.codec.Codec[ForkApproval] = std.codec.of()
     let mut reply: Bytes = b"\x00"
     result
         .unwrap(std.codec.encode(
         co,
         mut reply,
-        ForkGrant(
-            catalog: clone(owner),
-            hub_store: store.identity(db),
-            hub_incarnation: 1,
-            class_tag: clone(class.tag),
-            fence: clone(class.fence),
-            template: clone(template),
-            class_incarnation: 1,
-            revision: 1,
-            tenant: "alpha",
+        ForkApproval(
+            grant: ForkGrant(
+                catalog: clone(owner),
+                hub_store: store.identity(db),
+                hub_incarnation: 1,
+                class_tag: clone(class.tag),
+                fence: clone(class.fence),
+                template: clone(template),
+                class_incarnation: 1,
+                revision: 1,
+                tenant: "alpha",
+            ),
+            withdrawal: 0,
         ),
     ))
     take reply
@@ -1180,4 +1183,97 @@ fn fork_receipt_never_authorizes_an_empty_cache_fill(
     }
     assert(before == store.version(store.snapshot(db)))
     store.close(take db)
+}
+
+@test
+fn pending_fork_owns_one_birth_after_lost_handoff(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let opening = store.writer_opening(Directory, 268435456u64, store.default_settings())
+    let mut db = store.open(tasks, d, c, r, opening)?
+    let declared = store.declare(db, Migrate)?
+    let mut stage = store.finish_migration(db, take declared)?
+    stage_place_registry(mut stage)?
+    store.install_activation(mut db, take stage)?
+    let class = place_class(0u32, place_class_tag("hub", "repos"), 2u32)
+    reconcile_place_registry(mut db, r, [clone(class)])?
+    let RegistryCreated(
+        parent,
+    ) = place_registry_ensure(mut db, class, b"r-1", b"seed", None, 256, 1024)? else {
+        fail("missing source birth")
+    }
+    let owner = exchange_bytes(16, 1)
+    let ChildLive(ChildFill(handed: First, ..)) = exchange_host_child(mut db, parent, owner) else {
+        fail("could not hand the source to the Catalog")
+    }
+    let grant = exchange_fork_grant(db, class, owner, None)
+    let request = scoped_fork_request(b"r-2", b"r-1", 0)
+    let (
+        lost,
+        asks,
+    ) = exchange_registry_turn(mut db, n, tasks, class, [clone(request)], [clone(grant), b""])
+    assert(lost == [b"\x05"] && list.len(asks) == 2 && asks[1][0u64] == 129u8)
+    let mut offset = 1u64
+    let body = option.unwrap(hub_places_field(asks[1], mut offset))
+    let co: std.codec.Codec[ForkHandoff] = std.codec.of()
+    let handoff = result.unwrap(std.codec.decode(co, body))
+    assert(
+        handoff.intent.source == parent
+            && handoff.grant.catalog == owner
+            && handoff.grant.hub_store == store.identity(db)
+            && handoff.birth != 0u64,
+    )
+    store.close(take db)?
+    let mut again = store.open(tasks, d, c, r, opening)?
+    let rows = place_registry_list(again, class, None, 2u64, [], None)?
+    assert(list.len(rows) == 1 && rows[0u64].place == parent)
+    let ChildNone = exchange_host_child(mut again, handoff.destination, owner) else {
+        fail("the pending child became routable")
+    }
+    let RegistryConflict = place_registry_ensure(
+        mut again,
+        class,
+        b"r-2",
+        b"",
+        None,
+        256,
+        1024,
+    )? else {
+        fail("ordinary ensure claimed a pending fork")
+    }
+    let RegistryFull(
+        2,
+    ) = place_registry_ensure(mut again, class, b"r-3", b"", None, 256, 1024)? else {
+        fail("the pending fork did not charge its class slot")
+    }
+    let (
+        retry,
+        sent,
+    ) = exchange_registry_turn(
+        mut again,
+        n,
+        tasks,
+        class,
+        [take request],
+        [clone(grant), b"\x0a", take grant, b"\x0a"],
+    )
+    assert(retry == [b"\x0a"] && list.len(sent) == 4 && sent[1] == asks[1] && sent[3] == asks[1])
+    let RemovedChild(
+        _,
+        Some(inst),
+    ) = place_registry_remove(mut again, class, b"r-2", handoff.destination)? else {
+        fail("the hidden birth did not withdraw")
+    }
+    assert(inst == owner)
+    let RegistryCreated(
+        new_birth,
+    ) = place_registry_ensure(mut again, class, b"r-2", b"", None, 256, 1024)? else {
+        fail("removal kept the application key or its class slot")
+    }
+    assert(new_birth != handoff.destination)
+    store.close(take again)
 }

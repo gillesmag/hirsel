@@ -245,7 +245,20 @@ fn registry_open_restored(
             for i in 0u64 .. env.3 {
                 let fate: ChildFate = match i % 3u64 {
                     0u64 => Live(Empty),
-                    1u64 => Pending(registry_open_intent(i)),
+                    1u64 => Pending(
+                        registry_open_intent(i),
+                        ForkGrant(
+                            catalog: registry_open_bytes(16, 1),
+                            hub_store: env.2,
+                            hub_incarnation: 1,
+                            class_tag: place_class_tag("hub", "repos"),
+                            fence: b"",
+                            template: None,
+                            class_incarnation: 1,
+                            revision: 1,
+                            tenant: "tenant",
+                        ),
+                    ),
                     _ => Failed(registry_open_intent(i), Busy),
                 }
                 let key = clone(string.as_bytes("key-\(i)"))

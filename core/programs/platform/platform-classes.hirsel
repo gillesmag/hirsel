@@ -77,6 +77,7 @@ type ClassRow: codec + send {
     template_clock: u64,
     // The operator approved this replacement. The previous image stays rooted until
     // the replacement passes admission and describe.
+    fork_withdrawal: u64 = 0u64,
     pending: Option[(Bytes, ClassLine)]
 }
 
@@ -191,12 +192,14 @@ fn class_put(
         image: clone(built),
         published: list.new(),
         template_clock: 0u64,
+        fork_withdrawal: 0,
         pending: None,
     )
     if let Some(old) = st(store.fetch(tx, t.classes, class))? {
         if let Some(_) = old.ending {
             return Error(Retiring)
         }
+        row.fork_withdrawal = old.fork_withdrawal
         row.slot = old.slot
         row.retirement_revision = int.checked_add(old.retirement_revision, 1u64) ?=> |_| Busy(0u64)
         row.incarnation = old.incarnation
@@ -1161,6 +1164,9 @@ fn place_retire(
                 take own_instance,
             ),
             fn(mut tx, env) -> Result[(Retired, Option[(GroupRow, bool, bool)]), Refused] {
+                if env.3 == Some(clone(env.4)) {
+                    withdraw_catalog_fork(mut tx, env.0, env.1, env.2)?
+                }
                 if let Some(g) = st(store.fetch(tx, env.0.groups, env.2))? {
                     if option.is_some(g.retiring) {
                         return Ok((Done, None))
@@ -1416,7 +1422,8 @@ fn class_retire_batch(
         let (g, gone, due_reg) = retire_class_child(mut tx, t, class, place, mut c)?
         list.push(mut removed, (string.from(place), g, gone, due_reg))
     }
-    if list.len(places) == CLASS_RETIRE_BATCH {
+    let queued = retire_queued_forks(mut tx, t, class, CLASS_RETIRE_BATCH - list.len(places))?
+    if list.len(places) + queued == CLASS_RETIRE_BATCH {
         st(store.put(mut tx, t.classes, class, c))?
         return Ok((take removed, true))
     }

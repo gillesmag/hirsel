@@ -144,6 +144,12 @@ fn request_param(body: &[u8]) -> Option<Option<u64>> {
             field(&mut at)?;
         }
         2 | 5 => field(&mut at)?,
+        // A private BeginFork carries the Hub handoff and the withdrawal serial
+        // sampled before the Hub read its pending birth.
+        129 => {
+            field(&mut at)?;
+            word(&mut at)?;
+        }
         // Upgrade carries a key and fates. The Hub's private fork grant check carries
         // its class tag and drop fence. Application fork frames (8) end at the Hub.
         6 | 128 => {
@@ -306,7 +312,9 @@ mod tests {
         let grant =
             |param: &[u8]| frame(&[&[128], &tag_size, b"books", &word, param, &word, &word]);
         let bound_slot = frame(&[&[9], &slot, &0u32.to_le_bytes(), &word]);
-        for refused in [raw, bound_slot, grant(&missing)] {
+        let begin =
+            |param: &[u8]| frame(&[&[129], &tag_size, b"birth", &word, param, &word, &word]);
+        for refused in [raw, bound_slot, grant(&missing), begin(&missing)] {
             client
                 .write_all(&(refused.len() as u64).to_le_bytes())
                 .unwrap();
@@ -317,16 +325,20 @@ mod tests {
             assert_eq!(answer, [1, 0, 0, 0, 0, 0, 0, 0, 4]);
             assert!(events.is_empty());
         }
-        let approved = grant(&slot);
-        client
-            .write_all(&(approved.len() as u64).to_le_bytes())
-            .unwrap();
-        client.write_all(&approved).unwrap();
-        relay.read(&child, &mut events);
-        assert!(
-            matches!(events.as_slice(), [ChildNotice::Event(Event::PlacesAsked(c, 3, name, actual))]
-            if c == &child && name == "books" && actual == &approved)
-        );
+        for (i, approved) in [grant(&slot), begin(&slot)].into_iter().enumerate() {
+            client
+                .write_all(&(approved.len() as u64).to_le_bytes())
+                .unwrap();
+            client.write_all(&approved).unwrap();
+            relay.read(&child, &mut events);
+            let number = 4 + i as u64;
+            assert!(
+                matches!(events.as_slice(), [ChildNotice::Event(Event::PlacesAsked(c, n, name, actual))]
+            if c == &child && *n == number && name == "books" && actual == &approved)
+            );
+            events.clear();
+            relay.answered(&child, number, &[10], &mut events);
+        }
     }
 
     /// The launcher finds the position where the client's encoder put it, after a request

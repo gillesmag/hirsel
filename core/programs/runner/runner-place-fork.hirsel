@@ -1,6 +1,6 @@
 // The private application frame ends at the Hub. Its keys are application keys
 // within the parameter's class. Only a durable Hub handoff can start Catalog work.
-pub type ForkGrant: codec + send {
+pub type ForkGrant: codec + key + send {
     catalog: Bytes,
     hub_store: store.StoreId,
     hub_incarnation: u64,
@@ -10,6 +10,13 @@ pub type ForkGrant: codec + send {
     class_incarnation: u64,
     revision: u64,
     tenant: String,
+}
+
+// The withdrawal serial is sampled before the Hub reads its registry. A retirement
+// acknowledged by the Catalog fences every handoff in flight under the old serial.
+pub type ForkApproval: codec + send {
+    grant: ForkGrant,
+    withdrawal: u64,
 }
 
 type HubForkRequest: send {
@@ -50,6 +57,49 @@ fn hub_fork_request(frame: Bytes) -> Option[HubForkRequest] {
     ))
 }
 
+fn hub_fork_grant(
+    class: PlaceClassBound,
+    template_scope: Option[Bytes],
+    mut up_w: WriteHalf,
+    mut up_r: ReadHalf,
+) -> Result[ForkApproval, Bytes] waits {
+    let mut approval: Bytes = b"\x80"
+    hub_put_bytes(mut approval, class.tag)
+    hub_put_bytes(mut approval, class.fence)
+    list.put_word_le(mut approval, (int.widen(class.param) : u64))
+    list.put_word_le(mut approval, 0u64)
+    match view template_scope {
+        None => list.put_word_le(mut approval, 0u64),
+        Some(template) => {
+            list.put_word_le(mut approval, 1u64)
+            hub_put_bytes(mut approval, template)
+        },
+    }
+    let Some(answer) = hub_exchange_upstream(mut up_w, mut up_r, approval) else {
+        return Error(hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE))
+    }
+    if list.len(answer) == 0u64 || answer[0u64] != 0u8 {
+        if answer == b"\x03" || answer == b"\x04" || answer == b"\x06" {
+            return Error(take answer)
+        }
+        return Error(hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE))
+    }
+    let co: std.codec.Codec[ForkApproval] = std.codec.of()
+    let Ok(approval) = std.codec.decode(co, list.slice(answer, 1u64, list.len(answer))) else {
+        return Error(hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE))
+    }
+    if approval.grant.class_tag != class.tag
+        || approval.grant.fence != class.fence
+        || approval.grant.template != template_scope
+        || list.len(approval.grant.catalog) != 16u64
+        || approval.grant.hub_incarnation == 0u64
+        || approval.grant.class_incarnation == 0u64
+        || approval.grant.revision == 0u64 {
+        return Error(hub_place_tag_reply(PLACE_REPLY_DENIED))
+    }
+    Ok(take approval)
+}
+
 fn hub_fork_frame(
     head: Sender[HeadInput],
     frame: Bytes,
@@ -74,39 +124,9 @@ fn hub_fork_frame(
     if list.len(request.seed) > class.seed_bytes {
         return hub_place_full(3u8, class.seed_bytes)
     }
-    let mut approval: Bytes = b"\x80"
-    hub_put_bytes(mut approval, class.tag)
-    hub_put_bytes(mut approval, class.fence)
-    list.put_word_le(mut approval, request.param)
-    list.put_word_le(mut approval, 0u64)
-    match view request.template {
-        None => list.put_word_le(mut approval, 0u64),
-        Some(template) => {
-            list.put_word_le(mut approval, 1u64)
-            hub_put_bytes(mut approval, template)
-        },
-    }
-    let Some(answer) = hub_exchange_upstream(mut up_w, mut up_r, approval) else {
-        return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
-    }
-    if list.len(answer) == 0u64 || answer[0u64] != 0u8 {
-        if answer == b"\x03" || answer == b"\x04" || answer == b"\x06" {
-            return take answer
-        }
-        return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
-    }
-    let co: std.codec.Codec[ForkGrant] = std.codec.of()
-    let Ok(grant) = std.codec.decode(co, list.slice(answer, 1u64, list.len(answer))) else {
-        return hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE)
-    }
-    if grant.class_tag != class.tag
-        || grant.fence != class.fence
-        || grant.template != request.template
-        || list.len(grant.catalog) != 16u64
-        || grant.hub_incarnation == 0u64
-        || grant.class_incarnation == 0u64
-        || grant.revision == 0u64 {
-        return hub_place_tag_reply(PLACE_REPLY_DENIED)
+    let approval = match hub_fork_grant(class, request.template, mut up_w, mut up_r) {
+        Ok(take admitted) => take admitted,
+        Error(take why) => return take why,
     }
     if request.source == request.destination {
         return hub_place_tag_reply(PLACE_REPLY_CONFLICT)
@@ -114,18 +134,26 @@ fn hub_fork_frame(
     let mut args = Some(take request)
     let observed = host_head(
         head,
-        scoped fn(take done: Sender[Result[Bytes, store.Error]]) -> Result[HeadInput, Capacity] {
+        scoped fn(
+            take done: Sender[Result[ForkDecision, store.Error]],
+        ) -> Result[HeadInput, Capacity] {
             Ok(PlaceRegistryCommand(box
                 .new(RegistryForkRequestOp(
                 clone(class),
-                clone(grant),
+                clone(approval.grant),
                 option.unwrap(replace(mut args, None)),
                 take done,
             ))))
         },
     )
     match take observed {
-        Some(Ok(take reply)) => take reply,
+        Some(Ok(ForkAnswered(take reply))) => take reply,
+        Some(
+            Ok(BeginFork(take handoff)),
+        ) => match send_hub_fork(mut up_w, mut up_r, class.param, handoff, approval.withdrawal) {
+            Some(reply) if reply == b"\x0a" => take reply,
+            _ => hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE),
+        },
         _ => hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE),
     }
 }
@@ -144,78 +172,335 @@ fn same_fork_request(intent: ForkIntent, request: HubForkRequest) -> bool {
     }
 }
 
-fn fork_request_in_registry(
-    db: store.Db,
-    class: PlaceClassBound,
+pub type ForkHandoff: codec + send {
+    grant: ForkGrant,
+    destination: String,
+    birth: u64,
+    key: Bytes,
+    seed: Bytes,
+    intent: ForkIntent,
+}
+
+type ForkDecision: send = ForkAnswered(Bytes) | BeginFork(ForkHandoff)
+
+type ForkAbort: send = ReadFork(store.Error) | ForkDecided(ForkDecision)
+
+fn existing_fork(
+    row: ChildRecord,
     grant: ForkGrant,
     request: HubForkRequest,
-) -> Result[Bytes, store.Error] waits {
-    let (classes, children) = place_registry(db)?
-    let reader = store.reader(db)?
-    let snap = store.snapshot(db)
-    let number = place_class_number(class.tag)
-    let Some(record) = store.get(reader, snap, classes, number)? else {
-        return Ok(hub_place_tag_reply(PLACE_REPLY_DENIED))
+    dest: String,
+    birth: u64,
+    origin: String,
+) -> ForkDecision {
+    let intent = match view row.fate {
+        Live(Empty) => return ForkAnswered(hub_place_tag_reply(PLACE_REPLY_CONFLICT)),
+        Pending(i, _) | Live(Fork(i, _)) | Failed(i, _) => clone(i),
     }
-    if record.store != store.identity(db)
+    if row.handed != Some(clone(grant.catalog)) {
+        return ForkAnswered(hub_place_tag_reply(PLACE_REPLY_DENIED))
+    }
+    if !same_fork_request(intent, request) {
+        return ForkAnswered(hub_place_tag_reply(PLACE_REPLY_CONFLICT))
+    }
+    match view row.fate {
+        Live(Fork(_, _)) => {
+            if row.template != request.template {
+                return ForkAnswered(hub_place_tag_reply(PLACE_REPLY_DENIED))
+            }
+            let mut answer: Bytes = b"\x00\x00"
+            hub_put_reach(mut answer, dest, origin)
+            ForkAnswered(take answer)
+        },
+        Failed(_, why) => ForkAnswered(fork_refused_reply(why)),
+        Pending(
+            _,
+            scope,
+        ) if scope != grant => ForkAnswered(hub_place_tag_reply(PLACE_REPLY_DENIED)),
+        Pending(
+            saved,
+            scope,
+        ) => BeginFork(ForkHandoff(
+            grant: clone(scope),
+            destination: string.from(dest),
+            birth,
+            key: clone(row.key),
+            seed: clone(row.seed),
+            intent: clone(saved),
+        )),
+        _ => ForkAnswered(hub_place_tag_reply(PLACE_REPLY_CONFLICT)),
+    }
+}
+
+pub fn fork_attempt(destination: String) -> Inline[u8, 16] {
+    let nonce = std.sha256.hash(string.as_bytes(destination))
+    let mut attempt: Inline[u8, 16] = [0; 16]
+    for i in 0u64 .. 16 {
+        attempt[i] = nonce[i]
+    }
+    attempt
+}
+
+fn reserve_hub_fork(
+    mut tx: store.Tx,
+    tables: PlaceRegistry,
+    names: store.Table[(u32, Bytes), u64],
+    local_store: store.StoreId,
+    class: PlaceClassBound,
+    grant: ForkGrant,
+    req: HubForkRequest,
+) -> Result[ForkDecision, ForkAbort] {
+    let number = place_class_number(class.tag)
+    let Some(take found) = store.fetch(tx, tables.0, number) ?=> ReadFork else {
+        return Error(ForkDecided(ForkAnswered(hub_place_tag_reply(PLACE_REPLY_DENIED))))
+    }
+    let mut record = take found
+    if record.store != local_store
         || record.store != grant.hub_store
         || record.fence != class.fence {
-        return Ok(hub_place_tag_reply(PLACE_REPLY_DENIED))
+        return Error(ForkDecided(ForkAnswered(hub_place_tag_reply(PLACE_REPLY_DENIED))))
     }
-    let names = store.place_names(db)?
-    if let Some(birth) = store.get(reader, snap, names, (number, clone(request.destination)))? {
-        let dest = place_key_from(class.tag, record.secret, birth, request.destination)
-        let Some(row) = store.get(reader, snap, children, dest)? else {
-            return Error(Conflict("Place name has no child"))
+    let name = (number, clone(req.destination))
+    if let Some(birth) = store.fetch(tx, names, name) ?=> ReadFork {
+        let dest = place_key_from(class.tag, record.secret, birth, req.destination)
+        let Some(row) = store.fetch(tx, tables.1, dest) ?=> ReadFork else {
+            return Error(ReadFork(Conflict("Place name has no child")))
         }
-        match view row.fate {
-            Live(Empty) => (),
-            _ => if row.handed != Some(clone(grant.catalog)) {
-                return Ok(hub_place_tag_reply(PLACE_REPLY_DENIED))
-            },
-        }
-        return Ok(
-            match view row.fate {
-                Live(Fork(intent, _)) if same_fork_request(intent, request) => {
-                    if row.template != request.template {
-                        hub_place_tag_reply(PLACE_REPLY_DENIED)
-                    } else {
-                        let mut reply: Bytes = b"\x00\x00"
-                        hub_put_reach(mut reply, dest, class.front_origin)
-                        take reply
-                    }
-                },
-                Pending(intent) if same_fork_request(intent, request) => hub_place_tag_reply(10u8),
-                Failed(
-                    intent,
-                    why,
-                ) if same_fork_request(intent, request) => fork_refused_reply(why),
-                _ => hub_place_tag_reply(PLACE_REPLY_CONFLICT),
-            },
-        )
+        return Error(ForkDecided(existing_fork(row, grant, req, dest, birth, class.front_origin)))
     }
-    let Some(birth) = store.get(reader, snap, names, (number, clone(request.source)))? else {
-        return Ok(hub_place_tag_reply(13u8))
+    let Some(parent_birth) = store.fetch(tx, names, (number, clone(req.source))) ?=> ReadFork else {
+        return Error(ForkDecided(ForkAnswered(fork_refused_reply(SourceMissing))))
     }
-    let src = place_key_from(class.tag, record.secret, birth, request.source)
-    let Some(source) = store.get(reader, snap, children, src)? else {
-        return Error(Conflict("Place name has no child"))
-    }
-    if source.template != request.template {
-        return Ok(hub_place_tag_reply(13u8))
+    let src = place_key_from(class.tag, record.secret, parent_birth, req.source)
+    let Some(source) = store.fetch(tx, tables.1, src) ?=> ReadFork else {
+        return Error(ReadFork(Conflict("Place name has no child")))
     }
     let Live(found) = view source.fate else {
-        return Ok(hub_place_tag_reply(13u8))
+        return Error(ForkDecided(ForkAnswered(fork_refused_reply(SourceMissing))))
+    }
+    if source.template != req.template {
+        return Error(ForkDecided(ForkAnswered(fork_refused_reply(SourceMissing))))
     }
     match view source.handed {
-        Some(owner) if owner != grant.catalog => return Ok(hub_place_tag_reply(13u8)),
+        Some(
+            owner,
+        ) if owner
+            != grant
+                .catalog => return Error(ForkDecided(ForkAnswered(fork_refused_reply(
+            SourceMissing,
+        )))),
         None => match found {
-            Empty => return Ok(hub_place_tag_reply(14u8)),
-            Fork(_, _) => return Error(Conflict("seated fork has no Catalog")),
+            Empty => return Error(ForkDecided(ForkAnswered(fork_refused_reply(NoHistory)))),
+            Fork(_, _) => return Error(ReadFork(Conflict("seated fork has no Catalog"))),
         },
         _ => (),
     }
-    Ok(hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE))
+    if record.live >= class.bound {
+        return Error(ForkDecided(ForkAnswered(hub_place_full(0u8, int.widen(class.bound)))))
+    }
+    let birth = int.checked_add(record.incarnation, 1u64)
+        ?=> |_| ReadFork(Conflict("Place incarnation exhausted"))
+    let dest = place_key_from(class.tag, record.secret, birth, req.destination)
+    // Each destination birth is a fresh MAC under this Hub's private class secret.
+    let attempt = fork_attempt(dest)
+    let intent = ForkIntent(
+        parent_key: clone(req.source),
+        at: clone(req.at),
+        seed_digest: sha256_bytes(req.seed),
+        requested_template: clone(req.template),
+        source: take src,
+        attempt,
+    )
+    record.live += 1u32
+    record.incarnation = birth
+    store.put(mut tx, tables.0, number, take record) ?=> ReadFork
+    store.put(mut tx, names, name, birth) ?=> ReadFork
+    store.put(
+        mut tx,
+        tables.1,
+        dest,
+        ChildRecord(
+            class: number,
+            key: clone(req.destination),
+            seed: clone(req.seed),
+            digest: clone(intent.seed_digest),
+            template: clone(req.template),
+            fate: Pending(clone(intent), clone(grant)),
+            handed: Some(clone(grant.catalog)),
+        ),
+    )
+        ?=> ReadFork
+    Ok(BeginFork(ForkHandoff(
+        grant: clone(grant),
+        destination: take dest,
+        birth,
+        key: clone(req.destination),
+        seed: clone(req.seed),
+        intent: take intent,
+    )))
+}
+
+fn fork_request_in_registry(
+    mut db: store.Db,
+    class: PlaceClassBound,
+    grant: ForkGrant,
+    request: HubForkRequest,
+) -> Result[ForkDecision, store.Error] waits {
+    let context = (
+        place_registry(db)?,
+        store.place_names(db)?,
+        store.identity(db),
+        store.copy_env(class),
+        store.copy_env(grant),
+        store.copy_env(request),
+    )
+    let made = store.run(
+        mut db,
+        None,
+        take context,
+        fn(mut tx, e) -> Result[ForkDecision, ForkAbort] {
+            reserve_hub_fork(mut tx, e.0, e.1, e.2, e.3, e.4, e.5)
+        },
+    )?
+    match take made {
+        Committed(store.Done(value: take reply, ticket, ..)) => {
+            store.durable(mut db, ticket)?
+            Ok(take reply)
+        },
+        Aborted(store.Undone(value: ForkDecided(take ans), ..)) => Ok(take ans),
+        Aborted(store.Undone(value: ReadFork(take e), ..)) => Error(take e),
+        Refused(cap) => Error(Full(cap)),
+        Failed(Conflict(take name)) => Error(Conflict(take name)),
+        Failed(Drift(take name)) => Error(Drift(take name)),
+        _ => Error(Conflict("Place fork reservation")),
+    }
+}
+
+fn next_hub_fork(
+    db: store.Db,
+    after: Option[String],
+) -> Result[Option[ForkHandoff], store.Error] waits {
+    let (classes, kids) = place_registry(db)?
+    let names = store.place_names(db)?
+    let rd = store.reader(db)?
+    let snap = store.snapshot(db)
+    let from: store.Bound[String] = match after {
+        Some(a) => Excluded(string.from(a)),
+        None => Unbounded,
+    }
+    let mut rows = store.scan(rd, snap, kids, take from, Unbounded)?
+    while let Some((place, row)) = store.next(rd, mut rows)? {
+        let Pending(intent, grant) = view row.fate else {
+            continue
+        }
+        let Some(record) = store.get(rd, snap, classes, row.class)? else {
+            return Error(Conflict("unowned pending fork"))
+        }
+        let Some(birth) = store.get(rd, snap, names, (row.class, clone(row.key)))? else {
+            return Error(Conflict("pending fork has no birth"))
+        }
+        if grant.hub_store != store.identity(db)
+            || record.store != grant.hub_store
+            || grant.fence != record.fence
+            || row.handed != Some(clone(grant.catalog))
+            || place_key_from(grant.class_tag, record.secret, birth, row.key) != place {
+            return Error(Foreign)
+        }
+        return Ok(Some(ForkHandoff(
+            grant: clone(grant),
+            destination: take place,
+            birth,
+            key: clone(row.key),
+            seed: clone(row.seed),
+            intent: clone(intent),
+        )))
+    }
+    Ok(None)
+}
+
+fn pending_after(
+    head: Sender[HeadInput],
+    after: Option[String],
+) -> Option[Result[Option[ForkHandoff], store.Error]] waits {
+    host_head(
+        head,
+        scoped fn(
+            take done: Sender[Result[Option[ForkHandoff], store.Error]],
+        ) -> Result[HeadInput, Capacity] {
+            Ok(PlaceRegistryCommand(box.new(RegistryNextForkOp(clone(after), take done))))
+        },
+    )
+}
+
+fn replay_hub_forks(
+    head: Sender[HeadInput],
+    classes: List[PlaceClassBound],
+    mut w: WriteHalf,
+    mut r: ReadHalf,
+) -> bool waits {
+    let mut after: Option[String] = None
+    loop {
+        let looked = pending_after(head, after)
+        let Some(Ok(next)) = take looked else {
+            return false
+        }
+        let Some(take handoff) = take next else {
+            return true
+        }
+        let previous = replace(mut after, Some(string.from(handoff.destination)))
+        let Some(
+            param,
+        ) = hub_class_slot(classes, place_class_number(handoff.grant.class_tag)) else {
+            continue
+        }
+        let Some(class) = hub_find_class(classes, int.widen(param)) else {
+            continue
+        }
+        let serial = match hub_fork_grant(class, handoff.grant.template, mut w, mut r) {
+            Ok(current) if current.grant == handoff.grant => current.withdrawal,
+            _ => continue,
+        }
+        // A remove may have won while the Catalog answered the grant check.
+        let Some(Ok(next_row)) = pending_after(head, previous) else {
+            return false
+        }
+        let Some(current) = next_row else {
+            continue
+        }
+        if current.destination != handoff.destination || current.grant != handoff.grant {
+            continue
+        }
+        if let None = send_hub_fork(mut w, mut r, param, current, serial) {
+            return false
+        }
+    }
+}
+
+fn send_hub_fork(
+    mut w: WriteHalf,
+    mut r: ReadHalf,
+    param: u32,
+    work: ForkHandoff,
+    withdrawal: u64,
+) -> Option[Bytes] waits {
+    let codec: std.codec.Codec[ForkHandoff] = std.codec.of()
+    let mut body: Bytes = list.new()
+    if let Error(_) = std.codec.encode(codec, mut body, work) {
+        return None
+    }
+    let mut frame: Bytes = b"\x81"
+    hub_put_bytes(mut frame, body)
+    list.put_word_le(mut frame, withdrawal)
+    list.put_word_le(mut frame, (int.widen(param) : u64))
+    list.put_word_le(mut frame, 0u64)
+    match view work.grant.template {
+        None => list.put_word_le(mut frame, 0u64),
+        Some(template) => {
+            list.put_word_le(mut frame, 1u64)
+            hub_put_bytes(mut frame, template)
+        },
+    }
+    hub_exchange_upstream(mut w, mut r, frame)
 }
 
 fn fork_refused_reply(why: places.ForkRefused) -> Bytes {

@@ -1,0 +1,184 @@
+// A queued job owns a tenant group slot and a destination incarnation before
+// any capture or founder is dispatched. It has no group, wake row or route.
+type ForkJob: codec + send {
+    handoff: runner.ForkHandoff,
+    source_incarnation: u64,
+    source_store: store.StoreId,
+    incarnation: u64,
+}
+
+fn begin_catalog_fork(
+    mut h: Host,
+    child: launcher.Child,
+    hub: GroupRow,
+    class: ClassId,
+    frame: PlaceFrame,
+    field: PlaceField,
+    serial: u64,
+) -> Bytes waits {
+    let co: std.codec.Codec[runner.ForkHandoff] = std.codec.of()
+    let Ok(work) = std.codec.decode(co, field_bytes(frame.raw, field)) else {
+        return place_tag(PLACE_DENIED)
+    }
+    let grant = match current_fork_approval(
+        h,
+        child,
+        hub,
+        class,
+        frame,
+        work.grant.class_tag,
+        work.grant.fence,
+    ) {
+        Ok(take a) => take a,
+        Error(take why) => return take why,
+    }
+    if work.grant != grant.grant
+        || work.birth == 0
+        || work.intent.requested_template != work.grant.template
+        || runner.place_key_tag(work.destination) != Some(clone(work.grant.class_tag))
+        || runner.place_key_tag(work.intent.source) != Some(clone(work.grant.class_tag))
+        || work.intent.source == work.destination
+        || work.intent.parent_key == work.key
+        || work.intent.attempt != runner.fork_attempt(work.destination)
+        || work.intent.seed_digest != digest_of(work.seed)
+        || !in_scope(work.key, frame)
+        || !in_scope(work.intent.parent_key, frame) {
+        return place_tag(PLACE_DENIED)
+    }
+    if serial != grant.withdrawal {
+        return place_tag(PLACE_GONE)
+    }
+    let made = store.run(
+        mut h.db,
+        None,
+        (store.copy_env(h.t), store.copy_env(class), take work, serial),
+        fn(mut tx, e) -> Result[Bytes, Refused] {
+            let t = view e.0
+            let w = view e.2
+            let g = view w.grant
+            let Some(line) = st(store.fetch(tx, t.classes, e.1))? else {
+                return Error(Retiring)
+            }
+            if line.fork_withdrawal != e.3
+                || line.retirement_revision != g.revision
+                || line.incarnation != g.class_incarnation
+                || line.fork != Some(true)
+                || option.is_some(line.ending) {
+                return Error(Retiring)
+            }
+            if let Some(job) = st(store.fetch(tx, t.fork_jobs, w.destination))? {
+                if plan_bytes(job.handoff) != plan_bytes(w) {
+                    return Error(Exists)
+                }
+                return Ok(b"\x0a")
+            }
+            if option.is_some(st(store.fetch(tx, t.groups, w.destination))?)
+                || option.is_some(st(store.fetch(tx, t.deleting, w.destination))?) {
+                return Error(Exists)
+            }
+            let Some(source) = st(store.fetch(tx, t.groups, w.intent.source))? else {
+                return Error(Unknown)
+            }
+            let Some(owner) = view source.class else {
+                return Error(Unknown)
+            }
+            if !same_class(owner, e.1)
+                || source.tenant != g.tenant
+                || source.class_key != w.intent.parent_key
+                || source.class_template != g.template
+                || option.is_some(source.retiring) {
+                return Error(Unknown)
+            }
+            let Some((hi, lo)) = source.store_id else {
+                return Error(Missing("source Store"))
+            }
+            if source.activation == 0 {
+                return Error(Missing("source activation"))
+            }
+            let mut u = usage_of(tx, t, g.tenant)?
+            if let Some(q) = quota_of(tx, t, g.tenant)? {
+                if u.groups >= q.groups {
+                    return Error(Full(Groups(string.from(g.tenant), q.groups)))
+                }
+            }
+            let mut meta = meta_of(tx, t)?
+            let job = ForkJob(
+                handoff: clone(w),
+                source_incarnation: source.incarnation,
+                source_store: store.StoreId(hi, lo),
+                incarnation: meta.next_incarnation,
+            )
+            meta.next_incarnation = int.checked_add(meta.next_incarnation, 1u64) ?=> |_| Busy(0u64)
+            u.groups = int.checked_add(u.groups, 1u64) ?=> |_| Busy(0u64)
+            st(store.put(mut tx, t.meta, 0u64, take meta))?
+            st(store.put(mut tx, t.usage, g.tenant, take u))?
+            st(store.put(mut tx, t.fork_jobs, w.destination, take job))?
+            Ok(b"\x0a")
+        },
+    )
+    match decided(mut h, take made) {
+        Ok(take ans) => take ans,
+        Error(Unknown) => b"\x0d",
+        Error(Missing("source Store")) | Error(Missing("source activation")) => b"\x0e",
+        Error(Exists) => b"\x02",
+        Error(Retiring) => b"\x03",
+        Error(Full(Groups(_, maximum))) => publish_full(1u8, maximum),
+        _ => place_unavailable(),
+    }
+}
+
+fn withdraw_catalog_fork(
+    mut tx: store.Tx,
+    t: Tables,
+    class: ClassId,
+    place: String,
+) -> Result[(), Refused] {
+    let tag = runner.place_class_tag(class.hub, class.param)
+    if runner.place_key_tag(place) != Some(clone(tag)) {
+        return Ok(())
+    }
+    let Some(take approved) = st(store.fetch(tx, t.classes, class))? else {
+        return Ok(())
+    }
+    let mut line = take approved
+    // Also invalidate a Begin that was still in transit when this retire arrived.
+    line.fork_withdrawal = int.checked_add(line.fork_withdrawal, 1u64) ?=> |_| Busy(0u64)
+    st(store.put(mut tx, t.classes, class, take line))?
+    release_queued_fork(mut tx, t, place)
+}
+
+fn release_queued_fork(mut tx: store.Tx, t: Tables, place: String) -> Result[(), Refused] {
+    if let Some(job) = st(store.fetch(tx, t.fork_jobs, place))? {
+        let tenant = view job.handoff.grant.tenant
+        let mut u = usage_of(tx, t, tenant)?
+        u.groups -= 1u64
+        st(store.put(mut tx, t.usage, tenant, take u))?
+        let _ = st(store.delete(mut tx, t.fork_jobs, place))?
+    }
+    Ok(())
+}
+
+fn retire_queued_forks(
+    mut tx: store.Tx,
+    t: Tables,
+    class: ClassId,
+    limit: u64,
+) -> Result[u64, Refused] {
+    let tag = runner.place_class_tag(class.hub, class.param)
+    let mut keys: List[String] = list.new()
+    {
+        let mut jobs = store.range(tx, t.fork_jobs, Unbounded, Unbounded) ?=> |e| Store(take e)
+        while list.len(keys) < limit {
+            let Some((place, job)) = st(store.next_in(tx, mut jobs))? else {
+                break
+            }
+            if job.handoff.grant.class_tag == tag {
+                list.push(mut keys, take place)
+            }
+        }
+    }
+    for place in keys {
+        release_queued_fork(mut tx, t, place)?
+    }
+    Ok(list.len(keys))
+}

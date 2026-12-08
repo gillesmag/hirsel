@@ -36,6 +36,7 @@ pkg_v1.Package(
         ("platform-class-counts.hirsel", "platform"),
         ("platform-rollout.hirsel", "platform"),
         ("platform-places.hirsel", "platform"),
+        ("platform-fork-jobs.hirsel", "platform"),
         ("platform-upgrade.hirsel", "platform"),
         ("platform-front.hirsel", "platform"),
         ("platform-source.hirsel", "platform"),

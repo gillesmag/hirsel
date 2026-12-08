@@ -38,6 +38,7 @@ type PlaceAsk: send =
     | AskSeed
     | AskPublish(PlaceField)
     | CheckForkGrant(PlaceField, PlaceField)
+    | StartFork(PlaceField, u64)
     | AskUnknown
 
 pub opaque type PlaceFrame: send {
@@ -143,6 +144,7 @@ pub fn place_frame(take frame: Bytes) -> Option[PlaceFrame] noalloc {
             }
             AskKeyed(key, KeyRetire(handed))
         },
+        129u8 => StartFork(place_field(frame, mut at)?, place_word(frame, mut at)?),
         128u8 => CheckForkGrant(place_field(frame, mut at)?, place_field(frame, mut at)?),
         _ => AskUnknown,
     }
@@ -338,7 +340,22 @@ fn places_asked(
         (Some(take f), Ok(Some(take row))) if row.incarnation == c.group.incarnation => {
             let class = ClassId(hub: string.from(c.group.name), param: string.from(param))
             match f.ask {
-                CheckForkGrant(tag, fence) => fork_grant(h, c, row, class, f, tag, fence),
+                StartFork(
+                    field,
+                    serial,
+                ) => begin_catalog_fork(mut h, c, row, class, f, field, serial),
+                CheckForkGrant(
+                    tag,
+                    fence,
+                ) => fork_approval_reply(current_fork_approval(
+                    h,
+                    c,
+                    row,
+                    class,
+                    f,
+                    field_bytes(f.raw, tag),
+                    field_bytes(f.raw, fence),
+                )),
                 AskKeyed(key_field, KeyRetire(handed_field)) => {
                     let key_bytes = field_bytes(f.raw, key_field)
                     let Some(place_view) = string.view_utf8(key_bytes) else {
@@ -396,59 +413,59 @@ fn places_asked(
 }
 
 // A private Hub grant check carries the class tag and the launch's drop fence.
-fn fork_grant(
+fn current_fork_approval(
     h: Host,
     child: launcher.Child,
     hub: GroupRow,
     class: ClassId,
     f: PlaceFrame,
-    tag: PlaceField,
-    fence: PlaceField,
-) -> Bytes waits {
+    tag: Bytes,
+    fence: Bytes,
+) -> Result[runner.ForkApproval, Bytes] waits {
     let Serving(gen) = child.role else {
-        return place_tag(PLACE_DENIED)
+        return Error(place_tag(PLACE_DENIED))
     }
     if serving_ready(h, class.hub) != Some(gen)
         || option.is_some(hub.retiring)
         || option.is_some(hub.class)
         || option.is_some(hub.capture_gen) {
-        return place_tag(PLACE_DENIED)
+        return Error(place_tag(PLACE_DENIED))
     }
     let Ok(reader) = store.reader(h.db) else {
-        return place_unavailable()
+        return Error(place_unavailable())
     }
     let snap = store.snapshot(h.db)
     let key = runner.place_class_tag(class.hub, class.param)
-    if field_bytes(f.raw, tag) != key {
-        return place_tag(PLACE_DENIED)
+    if tag != key {
+        return Error(place_tag(PLACE_DENIED))
     }
     match store.get(reader, snap, h.t.class_tags, key) {
         Ok(Some(registered)) if same_class(registered, class) => (),
-        Error(_) => return place_unavailable(),
-        _ => return place_tag(PLACE_DENIED),
+        Error(_) => return Error(place_unavailable()),
+        _ => return Error(place_tag(PLACE_DENIED)),
     }
     let row = match store.get(reader, snap, h.t.classes, class) {
         Ok(Some(take found)) => take found,
-        Ok(None) => return place_tag(PLACE_DENIED),
-        Error(_) => return place_unavailable(),
+        Ok(None) => return Error(place_tag(PLACE_DENIED)),
+        Error(_) => return Error(place_unavailable()),
     }
     if row.fork != Some(true) || int.widen(row.slot) != f.param || option.is_some(row.ending) {
-        return place_tag(PLACE_DENIED)
+        return Error(place_tag(PLACE_DENIED))
     }
     let class_fence = match store.get(reader, snap, h.t.class_fences, key) {
         Ok(Some(take value)) => take value,
         Ok(None) => b"",
-        Error(_) => return place_unavailable(),
+        Error(_) => return Error(place_unavailable()),
     }
-    if class_fence != field_bytes(f.raw, fence) {
-        return place_tag(PLACE_DENIED)
+    if class_fence != fence {
+        return Error(place_tag(PLACE_DENIED))
     }
     let allowed = ensure_admission(h, class, f)
     if allowed != b"\x00" {
-        return take allowed
+        return Error(take allowed)
     }
     let Some((hi, lo)) = hub.store_id else {
-        return place_unavailable()
+        return Error(place_unavailable())
     }
     let grant = runner.ForkGrant(
         catalog: clone(h.catalog_instance),
@@ -464,9 +481,17 @@ fn fork_grant(
         revision: row.retirement_revision,
         tenant: string.from(hub.tenant),
     )
-    let co: std.codec.Codec[runner.ForkGrant] = std.codec.of()
-    let mut reply = take allowed
-    if let Error(_) = std.codec.encode(co, mut reply, grant) {
+    Ok(runner.ForkApproval(grant: take grant, withdrawal: row.fork_withdrawal))
+}
+
+fn fork_approval_reply(take checked: Result[runner.ForkApproval, Bytes]) -> Bytes {
+    let approval = match checked {
+        Ok(take value) => take value,
+        Error(take refused) => return take refused,
+    }
+    let co: std.codec.Codec[runner.ForkApproval] = std.codec.of()
+    let mut reply = place_tag(PLACE_OK)
+    if let Error(_) = std.codec.encode(co, mut reply, approval) {
         return place_unavailable()
     }
     take reply
