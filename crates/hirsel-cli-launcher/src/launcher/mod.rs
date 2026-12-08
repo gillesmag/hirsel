@@ -33,6 +33,7 @@ mod journal;
 mod laws;
 mod lifecycle;
 mod link;
+mod local_opener;
 pub(crate) mod loopback;
 pub mod objects;
 mod operator_remote;

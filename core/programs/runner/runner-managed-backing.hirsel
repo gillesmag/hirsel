@@ -341,14 +341,18 @@ fn open_seat(
                 seat_cache,
             ) = bucket_client(take bucket, options, tasks, clock, random, true)?
             let mut seat_client = take client
-            match probe_standalone_seat(mut seat_client, take place_prefix, random, op_ms) {
-                Ok(()) => (),
-                Error(Purges) => return Error(Start(Missing(PURGE_REFUSAL))),
-                Error(
-                    Unanswered,
-                ) => return Error(Start(Open(Store(Missing(
-                    "the bucket credential purge probe did not answer",
-                ))))),
+            // The local provider checked protection before issuing this Store-only grant.
+            // A standalone credential supplied directly by an operator still needs its probe.
+            if seat_text(5u64) != "1" {
+                match probe_standalone_seat(mut seat_client, take place_prefix, random, op_ms) {
+                    Ok(()) => (),
+                    Error(Purges) => return Error(Start(Missing(PURGE_REFUSAL))),
+                    Error(
+                        Unanswered,
+                    ) => return Error(Start(Open(Store(Missing(
+                        "the bucket credential purge probe did not answer",
+                    ))))),
+                }
             }
             let authority = seat_authority(take seat_client, take seat_level, op_ms, seat_cache)
             Ok((open_remote(take authority, opening, tasks, clock, random, op_ms)?, None))

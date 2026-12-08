@@ -40,7 +40,7 @@ pub enum JournalStream {
 /// Runner-private launch rights pinned by one Execution's OS provider.
 pub struct SeatRights {
     seat: Option<BucketRights>,
-    text: [String; 5],
+    text: [String; 6],
     journal_data: Mutex<Option<OwnedFd>>,
     journal_control: Mutex<Option<OwnedFd>>,
     journal_object: Mutex<Option<OwnedFd>>,
@@ -198,6 +198,7 @@ impl SeatRights {
                     String::new()
                 },
                 String::new(),
+                String::new(),
             ]
         } else {
             Default::default()
@@ -277,6 +278,13 @@ impl SeatRights {
         let seat = (has_seat && !streamed)
             .then(|| load(FLEET_SEAT))
             .transpose()?;
+        if let Some(protected) = get(FLEET_SEAT, SEAT_PROTECTED_OPENER) {
+            if seat.is_none() || protected.policy != "text" || protected.material.as_slice() != b"1"
+            {
+                return Err(refusal());
+            }
+            text[5] = String::from("1");
+        }
         if let Some(job) = get(FLEET_SEAT, SEAT_ERASE_JOB) {
             if allow_fd.is_none()
                 || streamed

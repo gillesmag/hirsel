@@ -612,6 +612,7 @@ mod restart_law;
 include!("collection_laws.rs");
 
 include!("child_mode_law.rs");
+include!("local_opener_law.rs");
 include!("class_binding_law.rs");
 include!("code_job_law.rs");
 include!("front_law.rs");

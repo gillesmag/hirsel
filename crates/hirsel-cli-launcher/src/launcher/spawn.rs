@@ -222,6 +222,7 @@ pub(super) fn front_session_pair<D: Destination>(
 
 /// Prepared resources for a child whose exec acknowledgement is pending or just completed.
 pub(super) struct PreparedChild {
+    pub(super) opener: Option<super::local_opener::Lease>,
     pub(super) secret_delivery: Option<SecretDelivery>,
     pub(super) opening: Option<super::store_open::ServingOpen>,
     pub(super) reattach_front: bool,
@@ -321,7 +322,15 @@ pub(super) fn spawn_store_control(
     let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
     command.arg(hex::encode(&selected.encode()));
     let mut resolver = hirsel_launch::resolver::Ceiling::default();
-    let mut rights = super::seat::rights(launch, bucket, &mut resolver, state, journal.is_some())?;
+    let mut opener = None;
+    let mut rights = super::seat::rights(
+        launch,
+        bucket,
+        &mut resolver,
+        state,
+        journal.is_some(),
+        &mut opener,
+    )?;
     if let Some(slot) = &journal {
         push_journal(
             slot,
@@ -366,6 +375,7 @@ pub(super) fn spawn_store_control(
         Ok(outcome) => Ok((
             outcome,
             PreparedChild {
+                opener,
                 secret_delivery,
                 reattach_front: false,
                 opening: Some(super::store_open::ServingOpen {
@@ -504,6 +514,7 @@ pub(super) fn spawn_child(
     let mut install_target = None;
     let mut input = None;
     let mut triggers = None;
+    let mut opener = None;
     let mut places = None;
     let mut secret_delivery = None;
     let host_pid = std::process::id();
@@ -625,6 +636,7 @@ pub(super) fn spawn_child(
                 &mut resolver,
                 state,
                 journal.is_some(),
+                &mut opener,
             )?);
             if let Some(slot) = &journal {
                 use hirsel_core_net::secret_rights::{
@@ -712,6 +724,7 @@ pub(super) fn spawn_child(
                 &mut resolver,
                 state,
                 journal.is_some(),
+                &mut opener,
             )?);
             if let Some(slot) = &journal {
                 push_journal(slot, APPLICATION_JOURNAL, &mut slots, &mut rights)?;
@@ -831,6 +844,7 @@ pub(super) fn spawn_child(
         Ok(outcome) => Ok((
             outcome,
             PreparedChild {
+                opener,
                 secret_delivery,
                 reattach_front,
                 opening: match &launch.mode {
@@ -938,6 +952,7 @@ fn spawn_packed_inspection(
         Ok(outcome) => Ok((
             outcome,
             PreparedChild {
+                opener: None,
                 secret_delivery: None,
                 reattach_front: false,
                 opening: None,

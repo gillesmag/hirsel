@@ -40,6 +40,14 @@ pub fn install_fork_grant(
     take role: ForkGrant,
     base: String,
 ) -> Result[(), EngineError] {
+    if let StoreOpener(_) = view role {
+        let Protected(days) = e.config.protection else {
+            return Error(InvalidConfig("Store opener requires a protected bucket"))
+        }
+        if days == 0 {
+            return Error(InvalidConfig("Store opener requires retention"))
+        }
+    }
     let now = host.mono_ns(e.clock)
     if string.byte_len(id) == 0
         || until <= now
@@ -104,7 +112,7 @@ pub fn install_fork_grant(
 
 pub fn revoke_fork_grant(mut e: Engine, id: String, attempt: Inline[u8, 16]) -> bool {
     let Some(idx) = find_principal(e.config.principals, id) else {
-        return false
+        return true
     }
     {
         let Some(lease) = map.get(e.fork_leases, e.config.principals[idx].access_key_id) else {

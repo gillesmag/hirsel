@@ -119,6 +119,8 @@ pub const SEAT_JOURNAL_OBJECT: u32 = 13;
 /// decimal text, or `u64::MAX` for a group that states none. Its own process funds the
 /// phases; a packed seat takes them from its pack host's pool instead.
 pub const SEAT_WORKSPACE_CEILING: u32 = 14;
+/// The local provider checked version protection and issued a Place-only opener.
+pub const SEAT_PROTECTED_OPENER: u32 = 15;
 pub const MAX_ERASE_JOB_BYTES: usize = 1024;
 /// Entry grant indices, counted separately for each grant kind.
 pub const ENTRY_SECRET: u32 = 4;

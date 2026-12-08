@@ -95,6 +95,7 @@ pub(super) fn spawn(
         Ok(outcome) => Ok((
             outcome,
             PreparedChild {
+                opener: None,
                 secret_delivery: None,
                 reattach_front: false,
                 opening: None,

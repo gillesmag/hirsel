@@ -97,12 +97,30 @@ fn fork_grants_isolate_reads_and_scratch(
     assert(!local_bucket.revoke_fork_grant(mut engine, "A", attempt_b))
     assert(fork_http(mut engine, "A", a, "GET", akey, false).status == 200u16)
     assert(local_bucket.revoke_fork_grant(mut engine, "A", attempt_a))
+    assert(local_bucket.revoke_fork_grant(mut engine, "A", attempt_a))
     assert(fork_http(mut engine, "A", a, "DELETE", akey, false).status == 403u16)
     for path in [source, code, akey, bkey] {
         let response = fork_http(mut engine, "CTRL", control, "GET", path, false)
         assert(response.status == 200u16 && body_text(engine, response) == "data")
     }
     let child = make_secret("child-opener-material")
+    local_bucket.set_protection(mut engine, VersioningSuspended)
+    assert(result
+        .is_err(local_bucket.install_fork_grant(
+        mut engine,
+        "CHILD",
+        secret.share(child),
+        "fleet",
+        until,
+        attempt_a,
+        StoreOpener(31),
+        "",
+    )))
+    assert(
+        fork_http(mut engine, "CHILD", child, "PUT", "/fleet/place/31/data", false).status
+            == 403u16,
+    )
+    local_bucket.set_protection(mut engine, Protected(7u32))
     let founder = make_secret("child-founder-material")
     result
         .unwrap(local_bucket.install_fork_grant(

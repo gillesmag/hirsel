@@ -411,6 +411,7 @@ impl ChildSupervisor {
                 .opening(control::Open::Expect(&child, expected));
         }
         let process = Process {
+            _opener: prepared.opener.take(),
             secret_delivery: prepared.secret_delivery.take(),
             watch,
             child: running,

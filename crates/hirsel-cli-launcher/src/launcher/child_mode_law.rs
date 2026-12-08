@@ -90,6 +90,7 @@ print("connected prepare endpoint")
         prefix: "place/41/".into(),
     };
     rig.launcher.supervisor.bucket = Some(super::seat::Credentials::Local {
+        broker: None,
         root: Seat {
             prefix: String::new(),
             ..seat.clone()

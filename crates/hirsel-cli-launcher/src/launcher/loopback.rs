@@ -18,7 +18,7 @@ type Error = Box<dyn std::error::Error>;
 
 pub(super) struct Bucket {
     watch: Watch,
-    _process: LocalBucketProcess,
+    _broker: super::local_opener::Broker,
     root: Seat,
     control: PrivateBytes,
 }
@@ -29,34 +29,47 @@ impl Bucket {
         state: &Path,
         profile: &LocalFleetProfile,
     ) -> Result<(Self, seat::Credentials), Error> {
+        Self::start_with(poll, state, profile, &find_local_bucket_binary()?)
+    }
+
+    pub(super) fn start_with(
+        poll: &Readiness,
+        state: &Path,
+        profile: &LocalFleetProfile,
+        bin: &Path,
+    ) -> Result<(Self, seat::Credentials), Error> {
         if state.join("store").try_exists()? {
             return Err("the existing controller Store cannot be opened on local_bucket".into());
         }
-        let (process, credentials) =
-            LocalBucketProcess::start(state, profile, &find_local_bucket_binary()?)?;
+        let (process, credentials) = LocalBucketProcess::start(state, profile, bin)?;
         let root = Seat {
             endpoint: process.endpoint.clone(),
             region: profile.aws_region.clone(),
             bucket: profile.bucket_name.clone(),
             prefix: String::new(),
         };
+        let watch = poll.watch(process.stdout_fd(), READ)?;
+        let broker = super::local_opener::Broker::new(process);
         let worker = seat::Credentials::Local {
+            broker: Some(broker.clone()),
             root: root.clone(),
             material: material(&credentials.worker)?,
         };
         let control = material(&credentials.control)?;
-        // No control commands are sent after READY. Activity on stdout means the
-        // control pipe was closed or the helper violated its startup protocol.
-        let watch = poll.watch(process.stdout_fd(), READ)?;
         Ok((
             Self {
                 watch,
-                _process: process,
+                _broker: broker,
                 root,
                 control,
             },
             worker,
         ))
+    }
+
+    #[cfg(test)]
+    pub(super) fn root(&self) -> &Seat {
+        &self.root
     }
 
     pub(super) fn control_rights(&self, resolver: &mut Ceiling) -> io::Result<Vec<SecretRight>> {

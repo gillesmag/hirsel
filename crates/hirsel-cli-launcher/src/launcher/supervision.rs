@@ -63,6 +63,7 @@ enum WatchTarget {
 }
 
 struct Process {
+    _opener: Option<super::local_opener::Lease>,
     secret_delivery: Option<SecretDelivery>,
     watch: Option<Watch>,
     child: Option<RunningChild>,

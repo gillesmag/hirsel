@@ -8,6 +8,7 @@ use std::{io, path::Path};
 pub(super) enum Credentials {
     Sealed(String),
     Local {
+        broker: Option<super::local_opener::Broker>,
         root: Seat,
         material: hirsel_core_net::host_envelope::PrivateBytes,
     },
@@ -70,6 +71,7 @@ pub(super) fn rights(
     resolver: &mut Ceiling,
     state: &std::path::Path,
     streamed: bool,
+    opener: &mut Option<super::local_opener::Lease>,
 ) -> io::Result<Vec<SecretRight>> {
     let Some(seat) = &launch.seat else {
         return Ok(Vec::new());
@@ -82,6 +84,23 @@ pub(super) fn rights(
         // traffic travels over its journal slot's third descriptor (the object link),
         // so the child receives no bucket credential, Net or resolver.
         Ok(streamed_rights(seat))
+    } else if let Some(Credentials::Local { root, broker, .. }) = credentials {
+        let broker = broker
+            .as_ref()
+            .ok_or_else(|| io::Error::other("local Store opener broker unavailable"))?;
+        let (place, _) = launch
+            .place
+            .ok_or_else(|| io::Error::other("standalone local seat requires a Place"))?;
+        let (material, lease) = broker.opener(root, seat, place)?;
+        let mut rights = seat_records(
+            [&seat.endpoint, &seat.region, &seat.bucket, &seat.prefix],
+            "local_store_opener",
+            material,
+            resolver,
+        )?;
+        rights.push(text(FLEET_SEAT, SEAT_PROTECTED_OPENER, "text", "1"));
+        *opener = Some(lease);
+        Ok(rights)
     } else {
         bucket_rights(seat, credentials, resolver, state)
     }
@@ -100,7 +119,7 @@ pub(super) fn bucket_rights(
     let credentials = credentials.ok_or_else(|| io::Error::other("NoCredentials"))?;
     let (name, material) = match credentials {
         Credentials::Sealed(name) => (name.as_str(), Vault::at(state).resolve(name)?),
-        Credentials::Local { root, material }
+        Credentials::Local { root, material, .. }
             if seat.endpoint == root.endpoint
                 && seat.bucket == root.bucket
                 && seat.region == root.region

@@ -360,8 +360,12 @@ pub fn main(
                 write_stdout_line(out, "ERR invalid key")?
                 continue
             }
+            let granted = match view request.role {
+                StoreOpener(_) => "OK PROTECTED",
+                _ => "OK",
+            }
             match local_bucket.server_fork_grant(server, id, take key, take request) {
-                Ok(()) => write_stdout_line(out, "OK")?,
+                Ok(()) => write_stdout_line(out, granted)?,
                 Error(_) => write_stdout_line(out, "ERR grant refused")?,
             }
         } else if cmd == "REVOKE_GRANT" {

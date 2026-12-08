@@ -28,10 +28,16 @@ pub(crate) struct LocalBucketProcess {
 
 struct BucketChild(Child);
 
-impl Drop for BucketChild {
-    fn drop(&mut self) {
+impl BucketChild {
+    fn stop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+    }
+}
+
+impl Drop for BucketChild {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -164,6 +170,11 @@ impl LocalBucketProcess {
             port,
             endpoint,
         })
+    }
+
+    /// Revoke all in-memory grants when the control pipe cannot confirm revocation.
+    pub(crate) fn fence_grants(&mut self) {
+        self.child.stop();
     }
 
     pub(crate) fn stdout_fd(&self) -> RawFd {

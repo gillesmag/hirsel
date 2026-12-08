@@ -944,6 +944,11 @@ post-send stall.
   `CodeMissing`, and no release is recorded. Hosts fetch missing objects by digest from the
   bucket and pass them through the launcher's `Admit`, `Need`, `AdmitData`, `AdmitEnd`
   exchange (RUNNER-SPEC §14.12.4). The launcher hashes each object it receives.
+- For a standalone seat on the launcher's local bucket, the provider checks version
+  protection and issues a process-specific Store credential confined to the assigned
+  `place/<P>/`. The launcher revokes it on process exit. If the provider cannot confirm
+  revocation, the launcher stops the local bucket to fence its in-memory grants. A
+  streamed process receives its object link and bucket coordinates without a credential.
 - **Bucket credential boundaries (L1 minimum):** (1) the bucket keeps every overwritten or
   deleted object as a noncurrent version for at least
   [`fleet.bucket.recover_days`](../operator-settings.md#fleet-bucket-recover-days), and the seat

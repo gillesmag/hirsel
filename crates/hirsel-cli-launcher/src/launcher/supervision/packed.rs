@@ -341,6 +341,7 @@ impl PackHost {
         .chain(store.iter().map(AsRawFd::as_raw_fd))
         .collect();
         let prepared = PreparedChild {
+            opener: None,
             secret_delivery,
             reattach_front: false,
             opening: Some(ServingOpen {

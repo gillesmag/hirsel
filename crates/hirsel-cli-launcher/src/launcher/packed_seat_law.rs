@@ -13,6 +13,7 @@ fn standalone_fleet_seat_is_refused_before_pack_dispatch() {
         prefix: "fleet/".into(),
     };
     rig.launcher.supervisor.bucket = Some(super::seat::Credentials::Local {
+        broker: None,
         root: seat.clone(),
         material: b"synthetic-worker-key".to_vec().into(),
     });
@@ -53,6 +54,7 @@ fn streamed_pack_start_delivers_only_seat_coordinates() {
         prefix: "fleet/".into(),
     };
     rig.launcher.supervisor.bucket = Some(super::seat::Credentials::Local {
+        broker: None,
         root: seat.clone(),
         material: b"synthetic-worker-key".to_vec().into(),
     });
