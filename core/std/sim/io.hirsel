@@ -15,7 +15,38 @@ pub fn capture_stderr(bytes n: u64, terminal: Option[TermSize]) -> (Stderr, Capt
     (err, Captured(port: take port))
 }
 
-/// Serves the stream until quiescence and appends its committed bytes to `out`.
+/// Starts serving stdout before returning it. Join the task after all writers
+/// finish to obtain its committed bytes. Collection ends at run quiescence.
+pub fn start_capture(
+    tasks: Tasks,
+    bytes collector_bytes: u64,
+    port_bytes: u64,
+    terminal: Option[TermSize],
+) -> (Stdout, Task[Bytes]) {
+    let (out, captured) = capture(bytes port_bytes, terminal)
+    (out, task.spawn(tasks, bytes collector_bytes, take captured, collect_bytes))
+}
+
+/// Like `start_capture`, for stderr.
+pub fn start_capture_stderr(
+    tasks: Tasks,
+    bytes collector_bytes: u64,
+    port_bytes: u64,
+    terminal: Option[TermSize],
+) -> (Stderr, Task[Bytes]) {
+    let (err, captured) = capture_stderr(bytes port_bytes, terminal)
+    (err, task.spawn(tasks, bytes collector_bytes, take captured, collect_bytes))
+}
+
+fn collect_bytes(take captured: Captured) -> Bytes waits {
+    let mut out: Bytes = list.new()
+    collect(take captured, mut out)
+    take out
+}
+
+/// Low-level server: appends committed bytes until run quiescence. Do not
+/// defer this call until after a synchronous write on the captured stream:
+/// that write cannot finish until a collector replies to it.
 pub fn collect(take captured: Captured, mut out: Bytes) waits {
     let Captured(port: take port) = take captured
     let mut s = take port

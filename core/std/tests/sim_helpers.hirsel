@@ -1,0 +1,44 @@
+@test
+fn power_cut_preserves_only_durable_bytes_with_a_zero_cut(tasks: Tasks) -> Result[(), ()] waits {
+    let (clock, take hand) = provide.clock(0, 0)
+    let (old, disk) = std.sim.fs.mount(tasks, clock, std.sim.fs.new(), 8192, bytes 1048576)
+    let mut file = result.unwrap(host.open(old, "note", CreateNew))
+    result.unwrap(host.write(mut file, b"saved"))
+    result.unwrap(host.sync(mut file))
+    result.unwrap(host.sync_dir(old))
+    result.unwrap(host.write_at(mut file, 0, b"later"))
+    result.unwrap(host.close(take file))
+    let mut before: Bytes = list.new()
+    result.unwrap(std.file.read(old, mut before, "note"))
+    assert(list.len(before) == 5 && list.starts_with(before, b"later"))
+
+    let script = std.sim.world.Script(tail: None, streams: list.new())
+    let image = result.unwrap(std.sim.fs.power_cut(take disk, std.sim.world.plan_from(script, 0)))
+    let (fresh, remounted) = std.sim.fs.mount(tasks, clock, take image, 8192, bytes 1048576)
+    assert(
+        match host.stat(old, "note") {
+            Error(Closed) => true,
+            _ => false,
+        },
+    )
+    let mut after: Bytes = list.new()
+    result.unwrap(std.file.read(fresh, mut after, "note"))
+    assert(list.len(after) == 5 && list.starts_with(after, b"saved"))
+    let _ = result.unwrap(task.join(take remounted))
+    drop(take hand)
+    Ok(())
+}
+
+@test
+fn capture_services_synchronous_writes_before_join(tasks: Tasks) -> Result[(), ()] waits {
+    let (out, output) = std.sim.io.start_capture(tasks, bytes 65536, 128, None)
+    let (err, errors) = std.sim.io.start_capture_stderr(tasks, bytes 65536, 128, None)
+    result.unwrap(stdout.write(out, "a"))
+    result.unwrap(stderr.write(err, "noise"))
+    result.unwrap(stdout.write(out, "β"))
+    let data = result.unwrap(task.join(take output))
+    let diagnostics = result.unwrap(task.join(take errors))
+    assert(list.len(data) == 3 && list.starts_with(data, string.as_bytes("aβ")))
+    assert(list.len(diagnostics) == 5 && list.starts_with(diagnostics, b"noise"))
+    Ok(())
+}
