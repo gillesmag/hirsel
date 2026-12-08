@@ -100,7 +100,10 @@ impl EdgeInputs<'_> {
                     let source = match source {
                         Some(SourceLocation::Archive(path)) => {
                             let path = archive_path(from, path).ok_or_else(|| format!(
-                                "{}: {field}.{name}: archive {path:?} is not inside the workspace root. To share an archive across packages, add a parent hirsel.hcfg with a pkg_v1.Workspace and members listing the package directories, then use a relative path within that workspace",
+                                "{}: {field}.{name}: archive {path:?} is not inside the workspace root. \
+                                 To distribute the archive with the workspace, use a relative path inside the workspace root. \
+                                 Otherwise, remove the invalid binding and run `hirsel add <external.hpkg> --as {name} --root {root}` from the owning package. \
+                                 Preserve the approved authority ceiling with `--allow` and make the package store available on build hosts.",
                                 manifest.display()
                             ))?;
                             Some(SourceLocation::Archive(path))

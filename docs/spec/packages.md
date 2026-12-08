@@ -1202,7 +1202,7 @@ Roots are always written in full.
 | inherit missing | `hirsel: <manifest>: dependencies.<alias>: the workspace declares no <alias>` |
 | no source | `hirsel: <id> sha256:<P> is not in the package store and its binding names no source` |
 | publish, unlogged dependency | `dependency <id> [version] has no authenticated release locator at <origin> for expected root sha256:<P>. Publish the dependency with this root to <origin> first.` |
-| archive outside | `hirsel: <manifest>: dependencies.<alias>: archive "<path>" is not inside the workspace root. To share an archive across packages, add a parent hirsel.hcfg with a pkg_v1.Workspace and members listing the package directories, then use a relative path within that workspace` |
+| archive outside | `hirsel: <manifest>: dependencies.<alias>: archive "<path>" is not inside the workspace root`, followed by the two recovery options under [Adding a dependency](#adding-a-dependency) |
 | archive incomplete | `hirsel: <id>: <source> is not a package archive: closure lacks sha256:<P>, which <binder> binds as <name>@<major>`, the first missing edge in the walk |
 | archive extra | `hirsel: <id>: <source> is not a package archive: closure holds sha256:<Q>, which nothing in it binds`, the least such root |
 | fetch mismatch | `hirsel: <id>: <source> holds sha256:<Q>, but the binding pins sha256:<P>` |
@@ -1572,6 +1572,13 @@ archive outside the workspace is verified, its entries put in the package store,
 head bound to the store (`locator: Store`), so `--package-store` must hold it for later
 commands. See [HCFG bindings](hcfg.md#dependency-bindings)
 and [Git sources](#git-sources).
+
+To distribute an archive with the workspace, keep the archive inside the
+workspace root and bind it with a relative path. For an external archive, the
+manifest author removes the invalid binding and runs
+`hirsel add <external.hpkg> --as <alias> --root <expected-root>` from the owning
+package. Pass any previously approved authority kinds with `--allow` to preserve
+the binding's ceiling. Make the verified package store available on build hosts.
 
 The package and major come from the fetched head, or the member's manifest. The alias is the
 last component of the package name (`json` for `acme.dev/json`) unless `--as ALIAS`
