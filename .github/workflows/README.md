@@ -12,16 +12,18 @@ NativeLink with #3159 in a clean runtime namespace, set `HIRSEL_TIER_N_RE_RUNNER
 to the JSON label array of the trusted, disposable Linux x86_64 runners
 provisioned for this workflow (for example `["self-hosted","linux","x64","hirsel-tier-n"]`).
 Provision the `prepare.py` remote configuration hook, scratch disk for a full
-shard, and the host packages `bubblewrap lld python3-venv strace zstd` before
+shard, and the host packages `bubblewrap jq lld python3-venv strace zstd` before
 enabling the runner. Shard laws need a regular executable `/bin/cat`,
 `kernel.perf_event_paranoid=-1`, and a cgroup v2 user manager delegated
 `memory` and `pids`. Run the listener as a user service under the runner
 account's lingering systemd user manager. The shard moves its shell inside
 that tree and runs user scopes without elevation. Apply host resource limits to
 the runner account's user slice so they also cover the shard and its scopes.
-Restrict the runner to trusted code. On `main`, Tier N then prepares its Buck
-jobs without `--local`; missing remote configuration fails instead of falling
-back.
+Restrict the runner group to `hirsel-lang/hirsel` and the `linux-full.yml` and
+`lean-extract.yml` workflows at `refs/heads/main`. The reusable Lean build
+accepts self-hosted labels only from Linux full's `main` dispatch. Tier N then
+prepares its Buck jobs without `--local`; missing remote configuration fails
+instead of falling back.
 Clear the variable to return to hosted local execution. Strict release calls,
 branch diagnostics, and jobs that don't run Buck are unaffected.
 

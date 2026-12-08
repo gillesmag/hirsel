@@ -32,7 +32,11 @@ jobs:
   build:
     # The path gate lives here so an unrelated landing pays no compile.
     name: Build the Lean extraction inputs
-    runs-on: ${{ fromJSON(inputs.remote_runner || '["ubuntu-latest"]') }}
+    # A caller can pass runner labels, but cannot make an untrusted ref use the pool.
+    runs-on: >-
+      ${{ fromJSON((github.event_name == 'workflow_dispatch' &&
+        github.workflow_ref == 'hirsel-lang/hirsel/.github/workflows/linux-full.yml@refs/heads/main' &&
+        inputs.remote_runner) || '["ubuntu-latest"]') }}
     timeout-minutes: 60
     defaults:
       run:
@@ -79,7 +83,7 @@ jobs:
         id: lean-build
         if: ${{ steps.lean.outputs.run == 'true' }}
         env:
-          TIER_N_RE: ${{ inputs.remote_runner != '' }}
+          TIER_N_RE: ${{ runner.environment == 'self-hosted' }}
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
