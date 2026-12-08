@@ -1576,6 +1576,8 @@ use tags 1–6 and 10 with their ordinary `ensure`/`Busy` payloads, then 13 `Sou
 `Unsupported`, and 19 `Full(ForkPhysicalBytes)`. Unknown selectors, truncation, oversize
 frames and trailing bytes cannot request work.
 
+A terminal post-pin refusal carries private tag 132, the handoff digest, the withdrawal serial and the encoded `ForkRefused`. The current Hub verifies the handoff, birth and class epoch before committing `Pending → Failed`. That transaction frees the class slot and records the Catalog retirement obligation. A matching retry returns the saved reason, a changed request returns `Conflict`, and removal frees the name. The class child bound also limits the combined number of pending and failed fork intents. Successful publication releases that receipt allowance. A failed intent releases it on removal.
+
 Before reading membership, the Hub asks the Catalog for the current fork approval on
 its launcher-attributed Places stream. This private request uses tag 128, the
 length-prefixed class tag and drop fence, the launch parameter, an empty prefix list

@@ -299,7 +299,7 @@ fn reserve_hub_fork(
         },
         _ => (),
     }
-    if record.live >= class.bound {
+    if record.live >= class.bound || record.unfinished_forks >= class.bound {
         return Error(ForkDecided(ForkAnswered(hub_place_full(0u8, int.widen(class.bound)))))
     }
     let birth = int.checked_add(record.incarnation, 1u64)
@@ -316,6 +316,7 @@ fn reserve_hub_fork(
         attempt,
     )
     record.live += 1u32
+    record.unfinished_forks += 1u32
     record.incarnation = birth
     store.put(mut tx, tables.0, number, take record) ?=> ReadFork
     store.put(mut tx, names, name, birth) ?=> ReadFork
@@ -525,20 +526,44 @@ fn send_hub_fork(
         || list.word_le(reply, 33) != withdrawal {
         return Some(b"\x05")
     }
-    if reply[0u64] == 131u8 {
-        let co: std.codec.Codec[ForkReceipt] = std.codec.of()
-        let Ok(receipt) = std.codec.decode(co, list.slice(reply, 41, list.len(reply))) else {
-            return Some(b"\x05")
+    if reply[0u64] == 131u8 || reply[0u64] == 132u8 {
+        let payload = list.slice(reply, 41, list.len(reply))
+        let outcome: ForkCompletion = if reply[0u64] == 131u8 {
+            let co: std.codec.Codec[ForkReceipt] = std.codec.of()
+            let Ok(take receipt) = std.codec.decode(co, payload) else {
+                return Some(b"\x05")
+            }
+            Seated(take receipt)
+        } else {
+            let co: std.codec.Codec[places.ForkRefused] = std.codec.of()
+            let Ok(take why) = std.codec.decode(co, payload) else {
+                return Some(b"\x05")
+            }
+            if !terminal_fork_refusal(why) {
+                return Some(b"\x05")
+            }
+            Unseated(take why)
         }
         let completed = host_head(
             head,
             scoped fn(take done: Sender[Result[bool, store.Error]]) -> Result[HeadInput, Capacity] {
                 Ok(PlaceRegistryCommand(box
-                    .new(RegistrySeatForkOp(clone(work), clone(receipt), epoch, take done))))
+                    .new(RegistryCompleteForkOp(clone(work), clone(outcome), epoch, take done))))
             },
         )
         let Some(Ok(true)) = completed else {
             return Some(b"\x05")
+        }
+        if let Unseated(why) = view outcome {
+            let _ = hub_retire_on_upstream(
+                head,
+                mut w,
+                mut r,
+                class.param,
+                string.from(work.destination),
+                Some(clone(work.grant.catalog)),
+            )
+            return Some(fork_refused_reply(why))
         }
         let mut created: Bytes = b"\x00\x01"
         hub_put_reach(mut created, work.destination, class.front_origin)
@@ -628,14 +653,22 @@ pub fn fork_refused_reply(why: places.ForkRefused) -> Bytes {
     }
 }
 
-fn publish_hub_fork(
-    mut db: store.Db,
-    work: ForkHandoff,
-    receipt: ForkReceipt,
-) -> Result[bool, store.Error] waits {
-    let grant = view work.grant
-    if grant.hub_store != store.identity(db)
-        || receipt.activation == 0
+type ForkCompletion: send = Seated(ForkReceipt) | Unseated(places.ForkRefused)
+
+pub fn terminal_fork_refusal(why: places.ForkRefused) -> bool noalloc {
+    match why {
+        Damaged
+            | Unsupported
+            | Unverified
+            | NoHistory
+            | Target(_)
+            | Full(ForkPhysicalBytes) => true,
+        _ => false,
+    }
+}
+
+fn verify_fork_receipt(work: ForkHandoff, receipt: ForkReceipt) -> Result[(), store.Error] {
+    if receipt.activation == 0
         || receipt.source_incarnation == 0
         || list.len(receipt.describe) != 32
         || list.len(receipt.seat) != 32 {
@@ -661,6 +694,21 @@ fn publish_hub_fork(
         At(t) if origin.at > t => return Error(Foreign),
         _ => (),
     }
+    Ok(())
+}
+
+fn complete_hub_fork(
+    mut db: store.Db,
+    work: ForkHandoff,
+    outcome: ForkCompletion,
+) -> Result[bool, store.Error] waits {
+    if work.grant.hub_store != store.identity(db) {
+        return Error(Foreign)
+    }
+    if let Seated(receipt) = view outcome {
+        verify_fork_receipt(work, receipt)?
+    }
+    let owed = store.place_retirements(db)?
     let tables = place_registry(db)?
     let names = store.place_names(db)?
     let made = store.run(
@@ -670,7 +718,8 @@ fn publish_hub_fork(
             store.copy_env(tables),
             store.copy_env(names),
             store.copy_env(work),
-            store.copy_env(receipt),
+            store.copy_env(outcome),
+            store.copy_env(owed),
         ),
         fn(mut tx, e) -> Result[bool, store.Error] {
             let w = view e.2
@@ -708,21 +757,35 @@ fn publish_hub_fork(
                     || !same_fork_selector(intent.at, w.intent.at) {
                     return Error(Foreign)
                 }
-                let Some(source) = store.fetch(tx, e.0.1, intent.source)? else {
-                    return Error(Foreign)
-                }
-                let Live(_) = view source.fate else {
-                    return Error(Foreign)
-                }
-                if source.class != id
-                    || source.key != intent.parent_key
-                    || source.template != grant.template
-                    || source.handed != Some(clone(grant.catalog)) {
-                    return Error(Foreign)
+                if let Seated(_) = view e.3 {
+                    let Some(source) = store.fetch(tx, e.0.1, intent.source)? else {
+                        return Error(Foreign)
+                    }
+                    let Live(_) = view source.fate else {
+                        return Error(Foreign)
+                    }
+                    if source.class != id
+                        || source.key != intent.parent_key
+                        || source.template != grant.template
+                        || source.handed != Some(clone(grant.catalog)) {
+                        return Error(Foreign)
+                    }
                 }
             }
             let mut child = take found
-            child.fate = Live(Fork(clone(w.intent), clone(e.3)))
+            let mut rec = take class
+            match view e.3 {
+                Seated(receipt) => {
+                    rec.unfinished_forks -= 1u32
+                    child.fate = Live(Fork(clone(w.intent), clone(receipt)))
+                },
+                Unseated(why) => {
+                    rec.live -= 1u32
+                    child.fate = Failed(clone(w.intent), clone(why))
+                    store.put(mut tx, e.4, w.destination, (id, clone(w.key), clone(child.handed)))?
+                },
+            }
+            store.put(mut tx, e.0.0, id, take rec)?
             store.put(mut tx, e.0.1, w.destination, take child)?
             Ok(true)
         },

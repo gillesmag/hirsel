@@ -601,6 +601,7 @@ fn class_registry_survives_the_loss_of_node_state(
                     store: env.1,
                     secret: clone(env.2),
                     live: 0u32,
+                    unfinished_forks: 0u32,
                     incarnation: 0u64,
                     fence: list.new(),
                 ),

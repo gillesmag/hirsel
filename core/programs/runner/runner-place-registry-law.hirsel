@@ -31,6 +31,7 @@ fn place_registry_round_trips_and_stays_reserved(
                     store: env.2,
                     secret: registry_bytes(32u64, 7u8),
                     live: 0u32,
+                    unfinished_forks: 0u32,
                     incarnation: 0u64,
                     fence: registry_bytes(16u64, 19u8),
                 ),

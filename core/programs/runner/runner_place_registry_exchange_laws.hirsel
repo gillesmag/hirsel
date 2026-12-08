@@ -1508,3 +1508,80 @@ fn seated_fork_becomes_visible_once_at_the_hub(
     assert(replay == [exists] && list.len(sent) == 1)
     store.close(take db)
 }
+
+@test
+fn pinned_failure_survives_lost_retire_and_releases_one_slot(
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let (take configured, class, source) = exchange_hub(c, r)
+    let mut db = take configured
+    let owner = exchange_bytes(16, 1)
+    let ChildLive(_) = exchange_host_child(mut db, source, owner) else {
+        fail("missing source")
+    }
+    let grant = exchange_fork_grant(db, class, owner, None)
+    let request = scoped_fork_request(b"r-2", b"r-1", 0)
+    let (
+        first,
+        asks,
+    ) = exchange_registry_turn(mut db, n, tasks, class, [clone(request)], [clone(grant), b"\x0a"])
+    assert(first == [b"\x0a"] && list.len(asks) == 2)
+    let mut offset = 1u64
+    let body = option.unwrap(hub_places_field(asks[1], mut offset))
+    let work_co: std.codec.Codec[ForkHandoff] = std.codec.of()
+    let work = result.unwrap(std.codec.decode(work_co, body))
+    let reason_co: std.codec.Codec[places.ForkRefused] = std.codec.of()
+    let mut failure: Bytes = b"\x84"
+    list.append(mut failure, sha256_bytes(body))
+    list.put_word_le(mut failure, 0u64)
+    result.unwrap(std.codec.encode(reason_co, mut failure, Damaged))
+    let (
+        _,
+        sent,
+    ) = exchange_registry_turn(
+        mut db,
+        n,
+        tasks,
+        class,
+        [clone(request)],
+        [clone(grant), b"\x0a", clone(grant), take failure, b""],
+    )
+    if list.len(sent) != 5 || sent[4][0u64] != 7u8 {
+        fail("pinned failure did not withdraw the handed Catalog job")
+    }
+    let debts = place_registry_retirements(db)?
+    assert(
+        list.len(debts) == 1 && debts[0].1 == work.destination && debts[0].2 == Some(clone(owner)),
+    )
+    let RegistryCreated(
+        _,
+    ) = place_registry_ensure(mut db, class, b"r-3", b"", None, 256, 1024)? else {
+        fail("pinned failure did not release its class slot")
+    }
+    let (
+        replay,
+        delivered,
+    ) = exchange_registry_turn(
+        mut db,
+        n,
+        tasks,
+        class,
+        [clone(request), scoped_fork_request(b"r-2", b"r-4", 0)],
+        [b"\x00\x00", clone(grant), clone(grant)],
+    )
+    assert(replay == [b"\x11", b"\x02"] && list.len(delivered) == 3 && delivered[0][0u64] == 7u8)
+    let ChildNone = exchange_host_child(mut db, work.destination, owner) else {
+        fail("failed child became routable")
+    }
+    assert(list.len(place_registry_retirements(db)?) == 0)
+    let RemovedChild(_, _) = place_registry_remove(mut db, class, b"r-2", work.destination)? else {
+        fail("could not remove the failed intent")
+    }
+    let RegistryFull(2) = place_registry_ensure(mut db, class, b"r-2", b"", None, 256, 1024)? else {
+        fail("removing a failed child released its slot twice")
+    }
+    store.close(take db)
+}

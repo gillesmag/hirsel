@@ -1625,6 +1625,7 @@ fn class_law_hub(clock: Clock, random: Random, seed: Bytes) -> store.Db waits {
                     store: e.1,
                     secret: clone(e.2),
                     live: 0,
+                    unfinished_forks: 0u32,
                     incarnation: 0,
                     fence: b"",
                 ),

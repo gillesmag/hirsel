@@ -7,6 +7,7 @@
 // identity, which neither a launch slot nor a redeploy changes. `store` is the serving Hub
 // StoreId: on restore, clear all copied child rows before deleting the class rows and
 // minting new secrets. `live` charges both routable children and hidden pending slots.
+// `unfinished_forks` bounds pending and failed receipts together by the class bound.
 //
 // `fence` is the Catalog's drop fence the class was minted under (empty for a class with no
 // drop history). A launch bound carrying another non-empty fence names a replacement for a
@@ -15,6 +16,7 @@ pub type ClassRecord: codec + send {
     store: store.StoreId,
     secret: Bytes,
     live: u32,
+    unfinished_forks: u32,
     incarnation: u64,
     fence: Bytes
 }
@@ -462,6 +464,7 @@ pub fn reconcile_place_registry(
                                 store: env.1,
                                 secret: clone(secret),
                                 live: 0u32,
+                                unfinished_forks: 0u32,
                                 incarnation: 0u64,
                                 fence: clone(fence),
                             ),
@@ -706,8 +709,14 @@ fn remove_registry_birth(
             }
             let name = (env.2, clone(env.4))
             match view child.fate {
-                Failed(_, _) => (),
-                Pending(_, _) | Live(_) => {
+                Failed(_, _) => {
+                    rec.unfinished_forks -= 1u32
+                },
+                Pending(_, _) => {
+                    rec.unfinished_forks -= 1u32
+                    rec.live -= 1u32
+                },
+                Live(_) => {
                     rec.live -= 1u32
                 },
             }
@@ -1087,7 +1096,7 @@ pub type PlaceRegistryOp: send =
     )
     | RegistryForkStatusOp(String, Bytes, store.StoreId, Sender[ChildAnswer])
     | RegistryForkEpochOp(u32, Sender[Option[u64]])
-    | RegistrySeatForkOp(ForkHandoff, ForkReceipt, u64, Sender[Result[bool, store.Error]])
+    | RegistryCompleteForkOp(ForkHandoff, ForkCompletion, u64, Sender[Result[bool, store.Error]])
     | RegistryNextForkOp(Option[String], Sender[Result[Option[ForkHandoff], store.Error]])
     | RegistryRemoveOp(
         PlaceClassBound,
@@ -1175,7 +1184,7 @@ fn handle_place_registry(
             // try_send-drop-ok: requester-owned reply
             let _ = channel.try_send(reply, take observed)
         },
-        RegistrySeatForkOp(take work, take receipt, epoch, take reply) => {
+        RegistryCompleteForkOp(take work, take result_fate, epoch, take reply) => {
             let result: Result[
                 bool,
                 store.Error,
@@ -1183,7 +1192,7 @@ fn handle_place_registry(
                 || map.contains(fences, place_class_number(work.grant.class_tag)) {
                 Error(Changed("class decision during fork publication"))
             } else {
-                publish_hub_fork(mut db, work, receipt)
+                complete_hub_fork(mut db, work, result_fate)
             }
             // try_send-drop-ok: requester-owned reply
             let _ = channel.try_send(reply, take result)

@@ -60,6 +60,7 @@ fn hub_registry_db(c: Clock, rnd: Random, secret: Bytes) -> store.Db waits {
                     store: env.1,
                     secret: clone(env.2),
                     live: 0u32,
+                    unfinished_forks: 0u32,
                     incarnation: 0u64,
                     fence: list.new(),
                 ),
