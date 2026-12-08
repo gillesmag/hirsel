@@ -1675,6 +1675,7 @@ fn launch_carries_the_launched_recipe(c: Clock, rnd: Random) -> Result[(), ()] w
                 horizon: list.new(),
                 recipe: None,
                 classes: list.new(),
+                hub_bindings: b"",
             ),
         ),
         recording: None,

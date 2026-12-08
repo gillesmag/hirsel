@@ -502,23 +502,31 @@ pub(crate) fn receive_store() -> Result<Option<OwnedFd>, StartupError> {
 
 pub(crate) fn receive_retention(opening: bool) -> Result<Vec<u8>, StartupError> {
     use hirsel_core_ids::launch::{MAX_RETENTION_DELIVERY, RETENTION_ENV, RETENTION_FD};
+    receive_file(opening, RETENTION_ENV, RETENTION_FD, MAX_RETENTION_DELIVERY)
+}
+
+pub(crate) fn receive_hub_bindings(serving: bool) -> Result<Vec<u8>, StartupError> {
+    use hirsel_core_ids::launch::{HUB_BINDINGS_ENV, HUB_BINDINGS_FD, MAX_HUB_BINDINGS};
+    receive_file(serving, HUB_BINDINGS_ENV, HUB_BINDINGS_FD, MAX_HUB_BINDINGS)
+}
+
+fn receive_file(opening: bool, name: &str, fd: i32, maximum: u64) -> Result<Vec<u8>, StartupError> {
     use std::io::Read;
-    let Some(value) = std::env::var_os(RETENTION_ENV) else {
+    let Some(value) = std::env::var_os(name) else {
         return Ok(Vec::new());
     };
-    if !opening || value != std::ffi::OsStr::new(&RETENTION_FD.to_string()) {
-        return Err(StartupError::Exec("invalid retention descriptor".into()));
+    if !opening || value != std::ffi::OsStr::new(&fd.to_string()) {
+        return Err(StartupError::Exec(format!("invalid {name} descriptor")));
     }
-    let file = std::fs::File::from(take_inherited(RETENTION_FD)?);
+    let file = std::fs::File::from(take_inherited(fd)?);
     let meta = file.metadata()?;
-    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_RETENTION_DELIVERY {
-        return Err(StartupError::Exec("invalid retention delivery size".into()));
+    if !meta.is_file() || meta.len() == 0 || meta.len() > maximum {
+        return Err(StartupError::Exec(format!("invalid {name} delivery size")));
     }
     let mut raw = Vec::new();
-    file.take(MAX_RETENTION_DELIVERY + 1)
-        .read_to_end(&mut raw)?;
+    file.take(maximum + 1).read_to_end(&mut raw)?;
     if raw.len() as u64 != meta.len() {
-        return Err(StartupError::Exec("changed retention delivery".into()));
+        return Err(StartupError::Exec(format!("changed {name} delivery")));
     }
     Ok(raw)
 }

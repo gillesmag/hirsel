@@ -140,6 +140,8 @@ pub(super) struct ChildSupervisor {
     children: FxHashMap<Child, Kept>,
     pending: FxHashMap<Child, PendingChild>,
     start_queue: FxHashMap<Child, QueuedStart>,
+    /// Catalog attachments can change while the execution that owns this table survives.
+    pub(super) hub_bindings: FxHashMap<Child, Vec<u8>>,
     /// The asset generation whose tree each started child was handed ([`Self::linked_generations`]).
     linked: FxHashMap<Child, [u8; 32]>,
     group_live: FxHashMap<Group, usize>,
@@ -210,6 +212,7 @@ impl ChildSupervisor {
             children: FxHashMap::default(),
             pending: FxHashMap::default(),
             start_queue: FxHashMap::default(),
+            hub_bindings: FxHashMap::default(),
             linked: FxHashMap::default(),
             group_live: FxHashMap::default(),
             group_serving: FxHashMap::default(),
@@ -340,6 +343,7 @@ impl ChildSupervisor {
     }
 
     fn dec_active(&mut self, child: &Child) -> io::Result<()> {
+        self.hub_bindings.remove(child);
         self.dec_place(child);
         if let Some(count) = self.group_live.get_mut(&child.group) {
             *count -= 1;
@@ -388,49 +392,6 @@ impl ChildSupervisor {
         if self.listener(group).is_some_and(|l| l.retiring) && self.group_live_count(group) == 0 {
             notices.push(ChildNotice::Event(Event::Retired(group.clone())));
         }
-    }
-
-    /// Reserve and launch (or enqueue when at the concurrent-start bound) a validated start
-    /// whose store-holder claim has already been acquired.
-    pub(super) fn start_reserved(
-        &mut self,
-        poll: &Readiness,
-        launch: Launch,
-        program: ChildProgram,
-        journal: Option<super::journal::SlotStreams>,
-        pending_signal: Option<i32>,
-        notices: &mut Vec<ChildNotice>,
-    ) {
-        let child = launch.child();
-        if let Err(error) = self.inc_active(&child, launch.place) {
-            let refusal = Refusal::Spawn(error.to_string());
-            Self::log_certs_refusal(&child, &refusal);
-            notices.push(ChildNotice::ClaimReleased(child.clone()));
-            notices.push(ChildNotice::Event(Event::Refused(child, refusal)));
-            return;
-        }
-        let activation = match &launch.mode {
-            Mode::Serving(_, serve) => Some(serve.activation),
-            Mode::StoreControl(_, selected) => Some(selected.activation),
-            _ => None,
-        };
-        let selection =
-            activation.map(|a| super::session::Selection::new(a, launch.assembly.clone()));
-        self.control
-            .record(control::Change::Reserved(&child, selection));
-        let signal = pending_signal.map_or(control::Signal::None, control::Signal::requested);
-        self.start_queue.insert(
-            child.clone(),
-            QueuedStart {
-                launch,
-                program,
-                journal,
-            },
-        );
-        let next = self
-            .control
-            .dispatch(0, control::Input::Schedule(&child, signal));
-        self.spawn_scheduled(poll, next, notices);
     }
 
     fn fail_active_start(

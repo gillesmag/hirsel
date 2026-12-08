@@ -182,7 +182,8 @@ impl OsProcess {
             .with_move_envelope(move_envelope)
             .with_classes(classes)
             .with_caller_birth(caller_birth)
-            .with_retention(startup::receive_retention(wake || installing)?);
+            .with_retention(startup::receive_retention(wake || installing)?)
+            .with_hub_binding_bytes(startup::receive_hub_bindings(wake && !installing)?);
             if let Some(generation) = options.generation {
                 launch = launch.with_serving_generation(generation);
             }

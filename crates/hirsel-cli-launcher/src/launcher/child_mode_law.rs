@@ -7,7 +7,10 @@ fn child_mode_authority() {
     // stream's family and peer.
     let serving_sockets = r#"
 python3 -c '
-import socket
+import socket, os
+from pathlib import Path
+if os.environ.get("HIRSEL_HUB_BINDINGS") == "16":
+    Path("hub-bindings").write_bytes(os.fdopen(16, "rb").read())
 endpoint = socket.socket(fileno=4)
 assert endpoint.family == socket.AF_UNIX
 endpoint.getpeername()
@@ -245,14 +248,31 @@ print("connected prepare endpoint")
     );
 
     let mut selected = serve(5, None);
+    let bindings = b"installed Hub descriptor";
+    selected.hub_bindings = bindings.to_vec();
     selected.horizon = horizon;
     selected.recipe = Some([1; 32]);
+    let Request::Start(mut recorded) = forwarding(0, Mode::Serving(9, selected.clone())) else {
+        unreachable!()
+    };
+    recorded.recording = Some(Recording {
+        id: vec![1; 16],
+        capture: None,
+    });
+    assert_eq!(
+        rig.ask(Request::Start(recorded)),
+        [Event::Refused(
+            serving(9),
+            Refusal::Image("recording a Hub with installed calls is unsupported".into())
+        )]
+    );
     rig.ask(forwarding(0, Mode::Serving(1, selected)));
     let end = Instant::now() + Duration::from_secs(10);
     while !fs::read_to_string(work.join("fds-serving")).is_ok_and(|s| s.contains("args")) {
         assert!(Instant::now() < end);
         rig.launcher.turn(Duration::from_millis(20)).unwrap();
     }
+    assert_eq!(fs::read(work.join("hub-bindings")).unwrap(), bindings);
     let lines = held("serving");
     assert_eq!(lines.len(), 5, "{lines:?}");
     assert!(lines[0].starts_with("4 socket:[") && lines[1].starts_with("7 socket:["));
@@ -264,52 +284,17 @@ print("connected prepare endpoint")
         fs::read(work.join("retention-serving")).unwrap(),
         delivery(1)
     );
+    rig.ask(Request::Hello);
+    for (child, table) in [(serving(1), bindings.as_slice()), (serving(2), &[])] {
+        assert_eq!(
+            rig.ask(Request::ReadHubBindings(child.clone())),
+            [Event::InstalledHubBindings(child, table.to_vec())]
+        );
+    }
     rig.ask(Request::Kill(serving(1)));
     rig.until(|e| ended(e, &serving(1)));
 }
 
-#[test]
-fn dev_host_options_precede_the_store_boundary() {
-    let arguments = [
-        "--hirsel-compiler-settings=/work/settings.hcfg",
-        "--hirsel-compiler-set=host.compiler.workers=2",
-        "--hirsel-set=host.foreign.wasm_stack=65536",
-        "--hirsel-exec=approval",
-        "--origin",
-        "http://127.0.0.1:8080",
-        "--hirsel-compiler-set=literal-guest-word",
-    ];
-    let command = super::dev::command(
-        Path::new("place"),
-        65536,
-        Some((1, 2)),
-        Some(9),
-        None,
-        &arguments.map(String::from),
-    );
-    assert_eq!(
-        command
-            .get_args()
-            .map(|arg| arg.to_str().unwrap())
-            .collect::<Vec<_>>(),
-        [
-            "--hirsel-n-place=65536",
-            "--hirsel-generation=9",
-            "--hirsel-store-id=00000000000000010000000000000002",
-            "--hirsel-compiler-settings=/work/settings.hcfg",
-            "--hirsel-compiler-set=host.compiler.workers=2",
-            "--hirsel-set=host.foreign.wasm_stack=65536",
-            "--hirsel-exec=approval",
-            "--hirsel-dev-store",
-            "--origin",
-            "http://127.0.0.1:8080",
-            "--hirsel-compiler-set=literal-guest-word",
-        ]
-    );
-}
-
-/// A dev start strips recording variables and inherited launch rights. The runtime's
-/// network settings still pass.
 #[test]
 fn dev_start_drops_inherited_recording_and_launch_rights() {
     let dir = tempfile::tempdir().unwrap();

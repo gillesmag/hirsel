@@ -368,6 +368,7 @@ pub enum Request {
     RunFork(Group, Group, Attempt, u64, Vec<u8>),
     ReapFork(Child, Group, Attempt, u64, u64, u64, bool),
     DevResult(u64, Option<Child>, String),
+    ReadHubBindings(Child),
 }
 
 /// What the host says of a key under which no Place is live.
@@ -473,6 +474,7 @@ pub enum Event {
     DevLaunch(u64, Vec<u8>, Vec<String>, Mode),
     DevAccept(u64, Child, PlaceReady),
     DevEdit(u64, Child, HostCommand),
+    InstalledHubBindings(Child, Vec<u8>),
 }
 
 /// A certificate row the ingress did not install: its name, the certificate Place snapshot
@@ -938,6 +940,7 @@ session_wire!(Request, "request tag", w, r;
         w.option(child, |w, child| child.put(w));
         w.bytes(error.as_bytes());
     } => Self::DevResult(r.u64()?, r.option(Child::get)?, r.string()?),
+    40 => ReadHubBindings(child) { child.put(w); } => Self::ReadHubBindings(Child::get(r)?),
 );
 
 #[path = "session_event_wire.rs"]

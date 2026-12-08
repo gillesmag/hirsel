@@ -204,6 +204,7 @@ pub struct Serve {
     pub horizon: Vec<SignedHorizonPolicy>,
     pub recipe: Option<[u8; 32]>,
     pub(crate) classes: Vec<ClassBound>,
+    pub(crate) hub_bindings: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -428,6 +429,7 @@ impl Wire for Mode {
                 for bound in &serve.classes {
                     bound.put(w);
                 }
+                w.bytes(&serve.hub_bindings);
             }
             Self::Describe(a) => (w.u32(2), a.put(w)).1,
             Self::Preview(a, old) => {
@@ -485,6 +487,7 @@ impl Wire for Mode {
                             .map(|_| ClassBound::get(r))
                             .collect::<io::Result<_>>()?
                     },
+                    hub_bindings: binding_bytes(r)?,
                 },
             ),
             2 => Self::Describe(Attempt::get(r)?),
@@ -621,4 +624,12 @@ impl Wire for Refusal {
             _ => return Err(malformed("refusal tag")),
         })
     }
+}
+
+pub(super) fn binding_bytes(r: &mut Reader<'_>) -> io::Result<Vec<u8>> {
+    let bytes = r.slice()?;
+    if bytes.len() as u64 > hirsel_core_ids::launch::MAX_HUB_BINDINGS {
+        return Err(malformed("Hub bindings limit"));
+    }
+    Ok(bytes.to_vec())
 }

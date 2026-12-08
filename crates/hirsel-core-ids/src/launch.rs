@@ -66,6 +66,9 @@ pub const RETENTION_ENV: &str = "HIRSEL_RETENTION";
 /// High bit of a Places requirement ordinal in the private launch ABI.
 pub const CALLED_PLACES: u64 = 1 << 63;
 pub const RETENTION_FD: i32 = 15;
+pub const HUB_BINDINGS_ENV: &str = "HIRSEL_HUB_BINDINGS";
+pub const HUB_BINDINGS_FD: i32 = 16;
+pub const MAX_HUB_BINDINGS: u64 = 1 << 20;
 pub const MAX_RETENTION_DELIVERY: u64 = 16 << 20;
 /// CAP-4 grant names in runtime ABI order.
 pub const GRANT_NAMES: [&str; 21] = [
@@ -431,7 +434,7 @@ pub struct Metadata {
     has_places: bool,
     /// Approved classes for a Hub serving launch (9424 §11.3).
     classes: Vec<LaunchClass>,
-    hub_bindings: Option<HubBindings>,
+    hub_bindings: Vec<u8>,
     caller_birth: Option<String>,
 }
 
@@ -487,7 +490,7 @@ impl Metadata {
             embedded: false,
             has_places: false,
             classes: Vec::new(),
-            hub_bindings: None,
+            hub_bindings: Vec::new(),
             caller_birth: None,
         }
     }
@@ -680,12 +683,6 @@ impl Metadata {
         self.caller_birth.as_deref()
     }
 
-    /// Install the effective incoming calls selected by the private serving assignment.
-    pub fn with_hub_bindings(mut self, bindings: HubBindings) -> Self {
-        self.hub_bindings = Some(bindings);
-        self
-    }
-
     /// Encode the fixed ServingFields value Runner reads when its factory starts.
     /// No environment or descriptor names enter the value.
     pub fn serving_fields(&self) -> Vec<u8> {
@@ -727,10 +724,8 @@ impl Metadata {
             class.encode_into(&mut out);
         }
         bytes(&mut out, &self.retention);
-        out.extend_from_slice(&u32::from(self.hub_bindings.is_some()).to_le_bytes());
-        if let Some(bindings) = &self.hub_bindings {
-            bindings.encode_into(&mut out);
-        }
+        out.extend_from_slice(&u32::from(!self.hub_bindings.is_empty()).to_le_bytes());
+        out.extend_from_slice(&self.hub_bindings);
         out
     }
 

@@ -655,6 +655,15 @@ impl<I: Images> Launcher<I> {
                     self.emit(reply);
                 }
             }
+            Request::ReadHubBindings(child) => {
+                let table = self
+                    .supervisor
+                    .hub_bindings
+                    .get(&child)
+                    .cloned()
+                    .unwrap_or_default();
+                self.emit(Event::InstalledHubBindings(child, table));
+            }
             Request::PlacesAnswered(child, n, reply) => {
                 let mut notices = Vec::new();
                 self.supervisor

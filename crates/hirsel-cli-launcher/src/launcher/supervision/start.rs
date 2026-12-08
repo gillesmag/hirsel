@@ -21,6 +21,55 @@ pub(in crate::launcher) enum StartCheck {
 }
 
 impl ChildSupervisor {
+    /// Reserve and launch (or enqueue when at the concurrent-start bound) a validated start
+    /// whose store-holder claim has already been acquired.
+    pub(in crate::launcher) fn start_reserved(
+        &mut self,
+        poll: &Readiness,
+        launch: Launch,
+        program: ChildProgram,
+        journal: Option<crate::launcher::journal::SlotStreams>,
+        pending_signal: Option<i32>,
+        notices: &mut Vec<ChildNotice>,
+    ) {
+        let child = launch.child();
+        if let Err(error) = self.inc_active(&child, launch.place) {
+            let refusal = Refusal::Spawn(error.to_string());
+            Self::log_certs_refusal(&child, &refusal);
+            notices.push(ChildNotice::ClaimReleased(child.clone()));
+            notices.push(ChildNotice::Event(Event::Refused(child, refusal)));
+            return;
+        }
+        if let Mode::Serving(_, serve) = &launch.mode
+            && !serve.hub_bindings.is_empty()
+        {
+            self.hub_bindings
+                .insert(child.clone(), serve.hub_bindings.clone());
+        }
+        let activation = match &launch.mode {
+            Mode::Serving(_, serve) => Some(serve.activation),
+            Mode::StoreControl(_, selected) => Some(selected.activation),
+            _ => None,
+        };
+        let selection = activation
+            .map(|a| crate::launcher::session::Selection::new(a, launch.assembly.clone()));
+        self.control
+            .record(control::Change::Reserved(&child, selection));
+        let signal = pending_signal.map_or(control::Signal::None, control::Signal::requested);
+        self.start_queue.insert(
+            child.clone(),
+            super::QueuedStart {
+                launch,
+                program,
+                journal,
+            },
+        );
+        let next = self
+            .control
+            .dispatch(0, control::Input::Schedule(&child, signal));
+        self.spawn_scheduled(poll, next, notices);
+    }
+
     pub(in crate::launcher) fn is_place_live(&self, place: u64, incarnation: u64) -> bool {
         self.place_live.contains_key(&(place, incarnation))
     }
@@ -102,6 +151,14 @@ impl ChildSupervisor {
                 }) =>
             {
                 Some(Refusal::Mismatch)
+            }
+            Some(_)
+                if launch.recording.is_some()
+                    && matches!(&launch.mode, Mode::Serving(_, serve) if !serve.hub_bindings.is_empty()) =>
+            {
+                Some(Refusal::Image(
+                    "recording a Hub with installed calls is unsupported".into(),
+                ))
             }
             Some(_) if matches!(launch.mode, Mode::Install(_, InstallKind::Standalone(0), _)) => {
                 Some(Refusal::Mismatch)

@@ -99,7 +99,8 @@ pub type Serve: codec + send {
     room: ServingRoom,
     horizon: List[store.format.SignedHorizonPolicy],
     recipe: Option[Bytes],
-    classes: List[ClassBound]
+    classes: List[ClassBound],
+    hub_bindings: Bytes,
 }
 
 // What the child runs, by mode (launch.md "Child modes"). Preview carries OLD's entry
@@ -537,6 +538,7 @@ pub type Request: codec + send =
     | RunFork(Group, Group, Attempt, u64, Bytes)
     | DevResult(u64, Option[Child], String)
     | ReapFork(Child, Group, Attempt, u64, u64, u64, bool)
+    | ReadHubBindings(Child)
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no
 // Place is registered under it (never registered, or removed), the Place is registered and
@@ -665,6 +667,7 @@ pub type Event: codec + send =
     | DevAccept(u64, Child, runner.PlaceReady)
     | DevEdit(u64, Child, runner.HostCommand)
     | ForkReaped(Child, Group, Attempt, u64)
+    | InstalledHubBindings(Child, Bytes)
 
 /// A certificate row the ingress did not install: its name, the certificate Place snapshot
 /// version whose answer carried it, and the reason.
@@ -761,6 +764,7 @@ pub opaque type Fake {
     image_places: Map[Bytes, u64],
     image_recipes: Map[Bytes, Option[Bytes]],
     envelopes: Map[Child, Bytes],
+    hub_bindings: Map[Child, Bytes],
     launched_recipes: Map[Child, Bytes],
     listeners: List[Listener],
     forwards: u64
@@ -773,6 +777,7 @@ pub fn fake() -> Fake {
         image_places: map.new(),
         image_recipes: map.new(),
         envelopes: map.new(),
+        hub_bindings: map.new(),
         launched_recipes: map.new(),
         listeners: list.new(),
         forwards: 0u64,
@@ -1141,6 +1146,11 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
                         )),
                         _ => None,
                     }
+                    if let ServingMode(_, serve) = view launch.mode {
+                        if list.len(serve.hub_bindings) != 0u64 {
+                            map.insert(mut f.hub_bindings, clone(child), clone(serve.hub_bindings))
+                        }
+                    }
                     prepare_open(mut f, child, launch)
                     let Launch(mode: take mode, ..) = take launch
                     let envelope = match take mode {
@@ -1241,6 +1251,13 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         JournalDecision(..) => (),
         RunFork(..) => (),
         DevResult(..) | ReapFork(..) => (),
+        ReadHubBindings(child) => {
+            let raw = match map.get(f.hub_bindings, child) {
+                Some(table) => clone(table),
+                None => b"",
+            }
+            push_event(mut out, InstalledHubBindings(clone(child), take raw))
+        },
         EraseSeat(..) => (),
         // A test answers `PlaceDropped` itself, as `StoreDeleted`.
         DropPlace(_, _) => (),
@@ -1289,6 +1306,7 @@ pub fn end(mut f: Fake, c: Child, status: Status, report: Option[Option[u64]]) -
     }
     let ended = End(status: status, report: report, readable: readable, oom_kills: None)
     supervision.release_claim(mut f.supervisor, c)
+    let _ = map.remove(mut f.hub_bindings, c)
     supervision.record(mut f.supervisor, EndedChild(clone(c), clone(ended)))
     push_event(mut out, Ended(clone(c), take ended))
     if let Report(take lost) = supervision.cutover(mut f.supervisor, Lost(clone(c))) {

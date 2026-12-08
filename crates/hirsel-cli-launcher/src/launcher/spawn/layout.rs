@@ -31,7 +31,7 @@ layout!(Application {
     Rights = 3, Control = resolver::SLOT, Telemetry = TELEMETRY_SINK_FD,
     Image = 6, Front = FRONT_SESSION_FD, Places = FIRST_INHERITED_FD,
     EdgeRights = FIRST_INHERITED_FD + 1, JournalData = 10, JournalControl = 11, Assets = 12, Store = 13,
-    JournalObject = 14, Retention = RETENTION_FD,
+    JournalObject = 14, Retention = RETENTION_FD, HubBindings = HUB_BINDINGS_FD,
 });
 layout!(Ingress {
     Rights = ingress::RIGHTS_FD, Control = ingress::CONTROL_FD,
@@ -67,18 +67,43 @@ impl Destination for RawFd {
     }
 }
 
-pub(super) fn designate_retention(
+pub(super) fn launch_files(
+    command: &mut Command,
+    slots: &mut Vec<(OwnedFd, Application)>,
+    mode: &crate::launcher::session::Mode,
+) -> io::Result<()> {
+    designate_file(
+        command,
+        slots,
+        &mode.retention_delivery(),
+        Application::Retention,
+        hirsel_core_ids::launch::RETENTION_ENV,
+    )?;
+    if let crate::launcher::session::Mode::Serving(_, serve) = mode {
+        designate_file(
+            command,
+            slots,
+            &serve.hub_bindings,
+            Application::HubBindings,
+            hirsel_core_ids::launch::HUB_BINDINGS_ENV,
+        )?;
+    }
+    Ok(())
+}
+
+fn designate_file(
     command: &mut Command,
     slots: &mut Vec<(OwnedFd, Application)>,
     delivery: &[u8],
+    slot: Application,
+    name: &str,
 ) -> io::Result<()> {
     if !delivery.is_empty() {
         let mut file = tempfile::tempfile()?;
         file.write_all(delivery)?;
         file.rewind()?;
-        let slot = Application::Retention;
         slots.push((crate::launcher::above_launch_slots(file.as_raw_fd())?, slot));
-        command.env(RETENTION_ENV, slot.number().to_string());
+        command.env(name, slot.number().to_string());
     }
     Ok(())
 }

@@ -283,4 +283,6 @@ session_wire!(Event, "event tag", w, r;
     45 => DevEdit(sequence, child, command) {
         w.u64(*sequence); child.put(w); command.put(w);
     } => Self::DevEdit(r.u64()?, Child::get(r)?, HostCommand::get(r)?),
+    47 => InstalledHubBindings(child, table) { child.put(w); w.bytes(table); }
+        => Self::InstalledHubBindings(Child::get(r)?, super::mode::binding_bytes(r)?),
 );

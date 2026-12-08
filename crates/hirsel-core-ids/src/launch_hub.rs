@@ -84,3 +84,19 @@ impl HubBindings {
         }
     }
 }
+
+impl super::Metadata {
+    /// Install the effective incoming calls selected by the private serving assignment.
+    pub fn with_hub_bindings(mut self, bindings: HubBindings) -> Self {
+        self.hub_bindings.clear();
+        bindings.encode_into(&mut self.hub_bindings);
+        self
+    }
+
+    /// The Catalog has encoded this exact activation table. Runner decodes and
+    /// validates it together with its class fences at serving startup.
+    pub fn with_hub_binding_bytes(mut self, bytes: Vec<u8>) -> Self {
+        self.hub_bindings = bytes;
+        self
+    }
+}

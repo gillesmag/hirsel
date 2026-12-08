@@ -1779,6 +1779,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         AssetsNeed(a, digests, done) => assets_needed(mut h, a, digests, done),
         AssetsStaged(a, digest) => assets_staged(mut h, a, digest, now, mut out),
         AssetsFailed(a, why) => assets_failed(mut h, a, why),
+        InstalledHubBindings(_, _) => (),
         OperatorOffer(_, _, _) => (), // platform_main opens the private handoff.
         WorkloadsSampled(conn, take samples) => workloads_sampled(mut h, conn, take samples),
         ForkReaped(

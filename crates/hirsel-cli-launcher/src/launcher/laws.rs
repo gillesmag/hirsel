@@ -639,6 +639,48 @@ mod restart_law;
 
 include!("collection_laws.rs");
 
+#[test]
+fn dev_host_options_precede_the_store_boundary() {
+    let arguments = [
+        "--hirsel-compiler-settings=/work/settings.hcfg",
+        "--hirsel-compiler-set=host.compiler.workers=2",
+        "--hirsel-set=host.foreign.wasm_stack=65536",
+        "--hirsel-exec=approval",
+        "--origin",
+        "http://127.0.0.1:8080",
+        "--hirsel-compiler-set=literal-guest-word",
+    ];
+    let command = super::dev::command(
+        Path::new("place"),
+        65536,
+        Some((1, 2)),
+        Some(9),
+        None,
+        &arguments.map(String::from),
+    );
+    assert_eq!(
+        command
+            .get_args()
+            .map(|arg| arg.to_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "--hirsel-n-place=65536",
+            "--hirsel-generation=9",
+            "--hirsel-store-id=00000000000000010000000000000002",
+            "--hirsel-compiler-settings=/work/settings.hcfg",
+            "--hirsel-compiler-set=host.compiler.workers=2",
+            "--hirsel-set=host.foreign.wasm_stack=65536",
+            "--hirsel-exec=approval",
+            "--hirsel-dev-store",
+            "--origin",
+            "http://127.0.0.1:8080",
+            "--hirsel-compiler-set=literal-guest-word",
+        ]
+    );
+}
+
+/// A dev start strips recording variables and inherited launch rights. The runtime's
+/// network settings still pass.
 include!("child_mode_law.rs");
 include!("local_opener_law.rs");
 include!("class_binding_law.rs");

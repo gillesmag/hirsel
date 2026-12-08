@@ -722,6 +722,7 @@ impl Packed {
                 }),
                 horizon: Vec::new(),
                 recipe: None,
+                hub_bindings: Vec::new(),
                 classes: Vec::new(),
             },
         );
