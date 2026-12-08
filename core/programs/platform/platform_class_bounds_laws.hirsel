@@ -377,3 +377,44 @@ fn fork_approval_checks_live_hub_and_current_class(c: Clock, rnd: Random) -> Res
     unplug(mut r)
     Ok(())
 }
+
+@test
+fn enabling_fork_requires_a_class_decision(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    for published in [false, true] {
+        let mut r = rig(c, rnd, 4u64)
+        let mut line = if published {
+            live_open_hub(mut r, "hub")
+            open_class(2000u32)
+        } else {
+            live_hub(mut r, "hub")
+            repos_class()
+        }
+        let before = admits(r)
+        line.fork = Some(true)
+        let id = request_id(71u64)
+        let _ = redeploy(mut r, id, hub_with_class("hub", [take line]))
+        let Some(AwaitDecision(held)) = status_of(mut r, id) else {
+            fail("enabling retained-state copying proceeded without a class decision")
+        }
+        let wording = "may copy retained state between children of this class"
+        let old = class_rows(r, "hub")
+        expect(
+            list.len(old) == 1u64
+                && old[0u64].1.fork == None
+                && admits(r) == before
+                && list.len(held.grants.added) == 1u64
+                && string.contains(held.grants.added[0u64], wording)
+                && list.len(held.grants.dropped) == 1u64
+                && !string.contains(held.grants.dropped[0u64], wording),
+            "the held class decision must show the new history authority before it is granted",
+        )
+        let _ = decide_with(mut r, id, take held, Approve(runner.fate.none()))
+        let approved = class_rows(r, "hub")
+        expect(
+            list.len(approved) == 1u64 && approved[0u64].1.fork == Some(true),
+            "the approved class did not acquire the displayed authority",
+        )
+        close_rig(take r)
+    }
+    Ok(())
+}
