@@ -1168,9 +1168,12 @@ fn record_erase_order(
     let Some((node, incarnation)) = eraser_node(c, d, db, hub, holder)? else {
         return Ok(None)
     }
-    let bound_store = match active {
-        Some(row) => row.head_store,
-        None => None
+    let bound_store = match store.get(reader, snap, c.tables.fork_orders, place) ?=> |_| Storage {
+        Some((verified, _)) => Some(verified.reservation.child),
+        None => match active {
+            Some(row) => row.head_store,
+            None => None,
+        },
     }
     let Some(take held) = take_turn_client(mut c, place) else {
         return Ok(None)

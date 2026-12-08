@@ -262,5 +262,25 @@ fn fleet_finishes_only_the_reserved_unclaimed_fork(
         }
         reopen_controller(mut cl, random)
     }
+    // The verified private order survives a later 404, even before a public Place row.
+    let saved_head = option.unwrap(law_fetch(mut dst, "head"))
+    result.unwrap(s3.erase(mut dst, "head", s3.deadline_after_ms(dst, 15000)))
+    let RemovalRecorded(_, ReadyToErase, _) = operator_ask(mut cl, RemovePlace(q.place)) else {
+        fail("private restored seat was not scheduled for retirement")
+    }
+    cl.control.erases_sent_ns = 0
+    result.unwrap(live.erase_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
+    assert(option
+        .is_none(result
+        .unwrap(store.get(
+        result.unwrap(store.reader(cl.db)),
+        store.snapshot(cl.db),
+        cl.control.tables.erase_orders,
+        q.place,
+    ))))
+    assert(held_count(cl) == 1 && retained_count(cl) == 0)
+    law_store(mut dst, "head", take saved_head)
+    let (_, detach, _, _) = erase_order_for(mut cl, clock, random, q.place, 1, 1)
+    assert(detach.store == Some(plan.child) && detach.auth.expect != None)
     move_done(take cl)
 }

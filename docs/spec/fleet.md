@@ -1276,7 +1276,10 @@ The Catalog signs `AbortFork` over the same reservation in its own domain and
 returns Fleet's reservation signature. Fleet signs
 `Aborted` over the reservation and the durable removal generation. An issued hold
 follows the terminal-head path even when founding never wrote a head. A bound head must
-match the child's StoreId and release binding. The pin transfers the live charge to
+match the child's StoreId and release binding. A committed restored order pins the child
+StoreId before a public Place row exists. If its head later returns 404, Fleet keeps the
+live charge and waits for that child's head before designating an eraser.
+The pin transfers the live charge to
 retained and deletes the hold. The reservation signature authenticates a later abort
 retry against the removal record. Even when the retention end equals the
 pin time, the retained charge lasts through stream clearance and verified `Removed`.
