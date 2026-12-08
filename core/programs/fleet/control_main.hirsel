@@ -13,7 +13,8 @@
 // The arguments, each in its place and empty when unset: LISTEN, the encoded
 // `STATE/identity/dns.hcfg` steering, the Fleet worker recovery recipient in hex, and for
 // the restricted controller `1` when it serves the founder, then its control Store
-// bootstrap (`shared_control`).
+// bootstrap (`shared_control`). The move outbox and history limits are the final two
+// arguments. An empty field leaves the move kernel's default in effect.
 //
 // `ask` is `hirsel fleet status`, `drain`, `remove` and `invite`. Every exchange is one
 // connection carrying one `live.OperatorAsk` frame and one `live.OperatorAnswer` frame.
@@ -450,8 +451,8 @@ pub fn main(
         ))
     }
     let founder = args.get(argv, 10u64)
-    let single = founder == Some("single") && args.len(argv) == 14u64
-    let shared = (founder == Some("0") || founder == Some("1")) && args.len(argv) == 17u64
+    let single = founder == Some("single") && args.len(argv) == 16u64
+    let shared = (founder == Some("0") || founder == Some("1")) && args.len(argv) == 19u64
     if !single && !shared {
         return Error(refuse(err, "control", "invalid controller bootstrap", 64u8))
     }
@@ -465,11 +466,29 @@ pub fn main(
     ) else {
         return Error(refuse(err, "control", "invalid fleet.bucket.recover_days", 64u8))
     }
-    let Some(score_max_ppm) = count_arg(argv, args.len(argv) - 1, 4294967295u64) else {
+    let Some(score_max_ppm) = count_arg(argv, args.len(argv) - 3, 4294967295u64) else {
         return Error(refuse(err, "control", "invalid fleet.place.score_max_ppm", 64u8))
     }
-    let Some(score_prefer_ppm) = zeroable_count_arg(argv, args.len(argv) - 2, score_max_ppm) else {
+    let Some(score_prefer_ppm) = zeroable_count_arg(argv, args.len(argv) - 4, score_max_ppm) else {
         return Error(refuse(err, "control", "invalid fleet.place.score_prefer_ppm", 64u8))
+    }
+    let max_outbox: Option[u64] = if let Some(text) = argument(argv, args.len(argv) - 2) {
+        let Some(
+            count,
+        ) = parse_bounded(text, fleet_kernel.move_kernel.MAX_OPEN_PERMITS, 4294967295u64) else {
+            return Error(refuse(err, "control", "invalid place.move.max_outbox", 64u8))
+        }
+        Some(count)
+    } else {
+        None
+    }
+    let max_history: Option[u64] = if let Some(text) = argument(argv, args.len(argv) - 1) {
+        let Some(count) = parse_bounded(text, 0u64, 4294967295u64) else {
+            return Error(refuse(err, "control", "invalid place.move.max_history", 64u8))
+        }
+        Some(count)
+    } else {
+        None
     }
     let guard = BucketGuard(
         bucket: clone(places.bucket.bucket),
@@ -576,11 +595,7 @@ pub fn main(
         db,
         node,
         take table,
-        fleet_kernel.move_kernel.Settings(
-            max_outbox: None,
-            max_history: None,
-            barrier_window_ms: None,
-        ),
+        fleet_kernel.move_kernel.Settings(max_outbox, max_history, barrier_window_ms: None),
         take places,
         tasks,
         c,
@@ -595,6 +610,7 @@ pub fn main(
                 69u8,
             ))
         },
+        Error(MoveSetting(name)) => return Error(refuse(err, "control", name, 64u8)),
         Error(_) => {
             return Error(refuse(err, "control", "cannot read the control table", 74u8))
         },
@@ -647,8 +663,10 @@ pub fn main(
         return Error(refuse(err, "control", "cannot read the delivery table", 74u8))
     }
     let mut deliveries = take opened_deliveries
-    if let Error(_) = live.places_open(mut control, mut deliveries, db) {
-        return Error(refuse(err, "control", "cannot read the control table", 74u8))
+    match live.places_open(mut control, mut deliveries, db) {
+        Ok(()) => (),
+        Error(MoveSetting(name)) => return Error(refuse(err, "control", name, 64u8)),
+        Error(_) => return Error(refuse(err, "control", "cannot read the control table", 74u8)),
     }
     if single || founder == Some("1") {
         deliveries.local_catalog_net = Some(n)

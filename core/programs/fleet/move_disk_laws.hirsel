@@ -210,3 +210,100 @@ fn continue_seat(
     )
     (take selected, take child)
 }
+
+/// bug: Opening a controller ignores its move limits or drops outstanding commands
+/// to make a smaller outbox fit.
+/// oracle: The same stored row has three commands and one settled ID. The default
+/// preserves both. A configured outbox of three and zero history keeps all three
+/// commands and no settled IDs. A bound of two refuses by key without altering the row.
+@test
+fn fleet_move_controller_open_binds_limits(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let disk = seat_disk(tasks, clock, std.sim.fs.new(), 1u64)
+    let mut db = seat_directory(tasks, disk.root, clock, 1u64, None)
+    let mut decl = result.unwrap(store.declare(db, Migrate))
+    let tables = result.unwrap(live.control_declare(mut decl))
+    let sent = result.unwrap(live.delivery_declare(mut decl, store.snapshot(db)))
+    let _ = result.unwrap(store.seal(mut db, take decl))
+    let id = fleet_kernel.move_kernel.id16_zero()
+    let head = fleet_kernel.move_kernel.HeadView(
+        pair: fleet_kernel.move_kernel.HeadPair(epoch: 1, holder: id),
+        origin: None,
+    )
+    let mut kernel = fleet_kernel.move_kernel.init_state(42, 1, 1, 1, head)
+    let expected: List[
+        fleet_kernel.move_kernel.OutboxEntry,
+    ] = [
+        fleet_kernel.move_kernel.OutboxEntry(id: 1, cmd: ReadHead(42)),
+        fleet_kernel.move_kernel.OutboxEntry(id: 2, cmd: ReadHead(42)),
+        fleet_kernel.move_kernel.OutboxEntry(id: 3, cmd: ReadHead(42)),
+    ]
+    kernel.outbox = clone(expected)
+    kernel.settled_attempts = [id]
+    let row = live.PlaceRow(kernel: take kernel, head_store: None, scope: None, room: Process)
+    let ran = result
+        .unwrap(store.run(
+        mut db,
+        None,
+        (store.copy_env(tables.places), store.copy_env(row)),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 42u64, clone(e.1))
+        },
+    ))
+    let Committed(done) = ran else {
+        fail("fixture: the pending move row did not commit")
+    }
+    result.unwrap(store.durable(mut db, done.ticket))
+
+    let cases: List[
+        (Option[u64], Option[u64], u64, u64),
+    ] = [
+        (None, None, 8u64, 16u64),
+        (Some(3u64), Some(0u64), 3u64, 0u64),
+        (Some(2u64), None, 2u64, 16u64),
+    ]
+    for (outbox, history, commands, settled) in cases {
+        let mut control = result
+            .unwrap(live.control_open(
+            db,
+            1u64,
+            clone(tables),
+            fleet_kernel.move_kernel.Settings(
+                max_outbox: outbox,
+                max_history: history,
+                barrier_window_ms: None,
+            ),
+            live.test_coordinates(),
+        ))
+        let mut deliveries = result
+            .unwrap(live.delivery_open(
+            db,
+            control.tables.removals,
+            clone(sent),
+            fleet_signer(random),
+        ))
+        assert(fleet_kernel.move_kernel.outbox_limit(control.policy) == commands)
+        assert(fleet_kernel.move_kernel.history_limit(control.policy) == settled)
+        let opened = live.places_open(mut control, mut deliveries, db)
+        if commands == 2u64 {
+            assert(opened == Error(MoveSetting("place.move.max_outbox")))
+        } else {
+            result.unwrap(take opened)
+            let Some(found) = map.get(control.hot, 42u64) else {
+                fail("the controller did not open the pending move")
+            }
+            assert(found.row.kernel.outbox == expected)
+            assert(list.len(found.row.kernel.settled_attempts) == order.min(settled, 1u64))
+        }
+    }
+    let reader = result.unwrap(store.reader(db))
+    let persisted = option
+        .unwrap(result.unwrap(store.get(reader, store.snapshot(db), tables.places, 42u64)))
+    assert(persisted.kernel.outbox == expected && persisted.kernel.settled_attempts == [id])
+    let _ = store.close(take db)
+    let _ = unmount_seat_disk(take disk)
+    Ok(())
+}

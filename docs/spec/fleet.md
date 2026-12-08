@@ -1061,7 +1061,15 @@ pub fn step(state: State, ev: Event) -> KernelOutput
 pub fn keys(ev: Event) -> List[Key]
 ```
 
-The Move controller binds [outbox capacity](../operator-settings.md#place-move-max-outbox), [settled history](../operator-settings.md#place-move-max-history) and the [timer duration](../operator-settings.md#place-move-barrier-window-ms) at open. Its row must fit the Store value limit. A reopen preserves outstanding commands and refuses a smaller outbox that cannot hold them. Only settled IDs may age out. Two parties contending for one head still require the durable head check.
+The Move controller binds [outbox capacity](../operator-settings.md#place-move-max-outbox)
+and [settled history](../operator-settings.md#place-move-max-history) at open. Its row must
+fit the Store value limit. A reopen preserves outstanding commands and refuses a smaller
+outbox that cannot hold them. Only settled IDs may age out. Two parties contending for one
+head still require the durable head check.
+
+The move kernel uses a 6 s default barrier window for its timer actions. The live controller
+reads heads on its own cadence and does not drive those actions, so the kernel window has
+no live operator setting.
 
 The shell owns capabilities, storage, sockets, clocks and step budgets (`bound steps N { step(s, ev) }`).
 

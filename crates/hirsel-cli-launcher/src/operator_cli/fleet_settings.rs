@@ -135,6 +135,38 @@ pub(crate) const SCORE_WINDOW_S: (&str, &str, &str) = (
     "Defaults to 3600 seconds. Accepts 60 through 86400; 0 and anything outside the range refuse the start. How long a cleanly parked Place's planned bytes keep counting in the node view's wanted_bytes after it stops, so a host whose Places go idle does not look empty to move scoring.",
 );
 
+pub(crate) const MOVE_MAX_OUTBOX: (&str, &str, &str) = (
+    "place.move.max_outbox",
+    "HIRSEL_PLACE_MOVE_MAX_OUTBOX",
+    "Defaults to 8 outstanding commands. At least two slots fund a primary claim and its recovery. The complete controller row must fit the Store value limit. An existing row with more outstanding commands refuses a smaller limit.",
+);
+
+pub(crate) const MOVE_MAX_HISTORY: (&str, &str, &str) = (
+    "place.move.max_history",
+    "HIRSEL_PLACE_MOVE_MAX_HISTORY",
+    "Defaults to 16 settled attempt IDs. Zero retains no settled IDs. The complete controller row must fit the Store value limit.",
+);
+
+pub(crate) fn move_limits() -> Result<[Option<u32>; 2], Error> {
+    fn read((key, name, _): (&str, &str, &str), min: u32) -> Result<Option<u32>, Error> {
+        match env::var(name) {
+            Ok(text) => parse_move_limit(key, &text, min).map(Some),
+            Err(env::VarError::NotPresent) => Ok(None),
+            Err(env::VarError::NotUnicode(_)) => {
+                Err(format!("{key} expects an unsigned count").into())
+            }
+        }
+    }
+    Ok([read(MOVE_MAX_OUTBOX, 2)?, read(MOVE_MAX_HISTORY, 0)?])
+}
+
+pub(crate) fn parse_move_limit(key: &str, text: &str, min: u32) -> Result<u32, Error> {
+    text.parse::<u32>()
+        .ok()
+        .filter(|&count| count >= min)
+        .ok_or_else(|| format!("{key} accepts {min} through {}", u32::MAX).into())
+}
+
 /// Parse one bounded unsigned count: `default` when unset/empty, else `min` through `max`.
 fn parse_bounded_count(
     key: &str,

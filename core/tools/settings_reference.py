@@ -24,7 +24,6 @@ PROBE = """pub fn main(out: Stdout) -> Result[(), Exit] waits {
 
 DECLARATIONS = (
     "core/programs/fleet/compute_links.hirsel", "core/programs/fleet/links.hirsel",
-    "core/programs/fleet_kernel/types.hirsel",
     "core/programs/platform/local-shards.hirsel", "core/programs/platform/local.hirsel",
     "core/programs/registry_policy/policy-schema.hirsel", "core/programs/runner/runner-place-http.hirsel",
     "core/programs/runner/runner-room-relay.hirsel", "core/programs/runner/runner-trigger-context.hirsel",
@@ -247,7 +246,6 @@ def place_references():
     return b"".join(declaration if isinstance(declaration, bytes) else record_reference(*declaration)
                     for declaration in (
         ("core/programs/runner/runner-place-http.hirsel", "HttpAllowances", "place", "Runner", "at Place open"),
-        ("core/programs/fleet_kernel/types.hirsel", "Settings", "place.move", "Fleet", "at controller open"),
         ("core/programs/runner/runner-room-relay.hirsel", "RoomRelaySettings", "place", "Runner", "at relay creation"),
         ("core/programs/platform/local-shards.hirsel", "ShardSettings", "host.shards", "Platform", "at in-process host startup"),
         setter_reference("core/programs/runner/runner-trigger-context.hirsel", "trigger_retry_delay", "u64",
@@ -326,11 +324,13 @@ def fleet_bucket_reference():
     source = declaration("crates/hirsel-cli-launcher/src/operator_cli/fleet_settings.rs")
     rows = []
     for key, name, prose in re.findall(
-            r'\(\s*"(fleet\.(?:bucket|place|control|horizon|score)\.\w+)",\s*"(\w*)",\s*"((?:[^"\\]|\\.)*)",\s*\)', source):
+            r'\(\s*"((?:fleet\.(?:bucket|place|control|horizon|score)|place\.move)\.\w+)",\s*"(\w*)",\s*"((?:[^"\\]|\\.)*)",\s*\)', source):
         owner = "The Fleet controller"
         kind, origin = ("String", f" The launcher reads it from its `{name}`.") if name else ("Secret", "")
         given = "from the bucket rights the launcher gives it"
-        if key == "fleet.score.window_s":
+        if key.startswith("place.move."):
+            kind, given = "u64", "from the argument the launcher gives it"
+        elif key == "fleet.score.window_s":
             owner, kind, given = "The platform host", "u64", "from the argument the launcher gives it"
         elif key == "fleet.bucket.recover_days" or key.startswith(("fleet.place.", "fleet.control.", "fleet.horizon.")):
             kind, given = "u32", "from the argument the launcher gives it"
@@ -338,10 +338,8 @@ def fleet_bucket_reference():
         rows.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
                     f'{owner} binds this `{kind}` at start, {given}. '
                     f'{prose.replace(chr(92) + chr(34), chr(34))}{origin}\n')
-    if len(rows) != 15:
-        raise ValueError(
-            "expected the five fleet.bucket, five fleet.place, three fleet.control, one fleet.horizon and one fleet.score settings in fleet_settings.rs"
-        )
+    if len(rows) != 17:
+        raise ValueError("expected 15 Fleet settings and two move limits in fleet_settings.rs")
     return "".join(rows).encode()
 
 

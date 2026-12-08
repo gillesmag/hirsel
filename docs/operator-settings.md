@@ -818,24 +818,6 @@ Runner binds this `u64` at Place open. Required positive maximum frame size in b
 
 Runner binds this `u64` at Place open. Required queued stream deliveries, from zero through four. A staged delivery keeps its charge through rendering and writing.
 
-<a id="place-move-max-outbox"></a>
-
-## `place.move.max_outbox`
-
-Fleet binds this `u64` at controller open. Defaults to 8 outstanding commands. At least two slots fund a primary claim and its recovery. The collection and the complete controller row must fit the Store value limit.
-
-<a id="place-move-max-history"></a>
-
-## `place.move.max_history`
-
-Fleet binds this `u64` at controller open. Defaults to 16 settled attempt IDs. Zero retains no settled IDs. The complete controller row must fit the Store value limit.
-
-<a id="place-move-barrier-window-ms"></a>
-
-## `place.move.barrier_window_ms`
-
-Fleet binds this `u64` at controller open. Defaults to 6000 milliseconds. A positive duration must convert to nanoseconds. A timeout requests a head read or clears its own probe barrier.
-
 <a id="place-room-msg-blocks"></a>
 
 ## `place.room_msg_blocks`
@@ -1267,6 +1249,18 @@ The Fleet controller binds this `u32` at start, from the argument the launcher g
 ## `fleet.score.window_s`
 
 The platform host binds this `u64` at start, from the argument the launcher gives it. Defaults to 3600 seconds. Accepts 60 through 86400; 0 and anything outside the range refuse the start. How long a cleanly parked Place's planned bytes keep counting in the node view's wanted_bytes after it stops, so a host whose Places go idle does not look empty to move scoring. The launcher reads it from its `HIRSEL_FLEET_SCORE_WINDOW_S`.
+
+<a id="place-move-max-outbox"></a>
+
+## `place.move.max_outbox`
+
+The Fleet controller binds this `u64` at start, from the argument the launcher gives it. Defaults to 8 outstanding commands. At least two slots fund a primary claim and its recovery. The complete controller row must fit the Store value limit. An existing row with more outstanding commands refuses a smaller limit. The launcher reads it from its `HIRSEL_PLACE_MOVE_MAX_OUTBOX`.
+
+<a id="place-move-max-history"></a>
+
+## `place.move.max_history`
+
+The Fleet controller binds this `u64` at start, from the argument the launcher gives it. Defaults to 16 settled attempt IDs. Zero retains no settled IDs. The complete controller row must fit the Store value limit. The launcher reads it from its `HIRSEL_PLACE_MOVE_MAX_HISTORY`.
 
 <a id="host-compute-transport-control-slack-ms"></a>
 

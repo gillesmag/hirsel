@@ -140,7 +140,8 @@ pub(super) struct Controller {
 /// `fleet.control.head_clients`, `fleet.control.background`,
 /// `fleet.control.cold_heads_per_s`, `fleet.horizon.time_reserve_ms`,
 /// `fleet.place.host_retained_max`, for the restricted controller (`shared`) whether it
-/// serves the founder and its control Store bootstrap, and `fleet.bucket.recover_days`.
+/// serves the founder and its control Store bootstrap, `fleet.bucket.recover_days`,
+/// the score thresholds and the two `place.move` limits.
 /// The Fleet bucket and every credential are rights.
 pub(super) fn command(
     helper: &Path,
@@ -149,6 +150,26 @@ pub(super) fn command(
     shared: Option<(&Bootstrap, bool)>,
     local: Option<&super::loopback::Bucket>,
     resolver: &mut hirsel_launch::resolver::Ceiling,
+) -> Result<(Command, Vec<SecretRight>), Error> {
+    command_with_move_limits(
+        helper,
+        state,
+        listen,
+        shared,
+        local,
+        resolver,
+        crate::operator_cli::fleet_settings::move_limits()?,
+    )
+}
+
+fn command_with_move_limits(
+    helper: &Path,
+    state: &Path,
+    listen: &str,
+    shared: Option<(&Bootstrap, bool)>,
+    local: Option<&super::loopback::Bucket>,
+    resolver: &mut hirsel_launch::resolver::Ceiling,
+    move_limits: [Option<u32>; 2],
 ) -> Result<(Command, Vec<SecretRight>), Error> {
     let mut cmd = crate::child_env::command(helper, crate::child_env::Kind::Helper);
     cmd.arg(listen);
@@ -183,6 +204,7 @@ pub(super) fn command(
     cmd.arg(crate::operator_cli::fleet_settings::recover_days()?.to_string());
     let (prefer, max) = crate::operator_cli::fleet_settings::score_thresholds()?;
     cmd.arg(prefer.to_string()).arg(max.to_string());
+    cmd.args(move_limits.map(|limit| limit.map_or_else(String::new, |n| n.to_string())));
     Ok((cmd, rights))
 }
 
