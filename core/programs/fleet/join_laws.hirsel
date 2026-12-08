@@ -19,10 +19,16 @@ fn fleet_join_token_admits_once(
     let listen = fleet_kernel.roster.listen_addr(at)
     let before = roster_image(cl)
     let expiry = host.wall_ms(clock) + 60000
-    let Invitation(first) = operator_ask(mut cl, MintInvite(Some(expiry))) else {
+    let Invitation(
+        first,
+        first_id,
+    ) = operator_ask(mut cl, MintInvite(Some(expiry), Some("west-a"))) else {
         fail("controller refused the first invitation")
     }
-    let Invitation(second) = operator_ask(mut cl, MintInvite(Some(expiry))) else {
+    let Invitation(
+        second,
+        _,
+    ) = operator_ask(mut cl, MintInvite(Some(expiry), Some("east-b"))) else {
         fail("controller refused the second invitation")
     }
     if before != roster_image(cl) || first == second {
@@ -61,6 +67,22 @@ fn fleet_join_token_admits_once(
     }
     let mut recipient: Bytes = list.with_capacity(32)
     host.random(random, mut recipient)
+    let Invitation(
+        discarded,
+        id,
+    ) = operator_ask(mut cl, MintInvite(Some(expiry), Some("third"))) else {
+        fail("third domain invitation")
+    }
+    for _ in 0u64 .. 2 {
+        let InvitationWithdrawn = operator_ask(mut cl, WithdrawInvite(clone(id))) else {
+            fail("withdrawal")
+        }
+    }
+    let proof = option.unwrap(live.join_request(discarded, key, listen, catalog, recipient, random))
+    let JoinDenied(Invalid) = redeem_request(mut cl, clock, random, proof) else {
+        fail("withdrawn bearer redeemed")
+    }
+    assert(before == roster_image(cl))
     let request = option.unwrap(live.join_request(first, key, listen, catalog, recipient, random))
     let admitted = redeem_request(mut cl, clock, random, request)
     let receipt = verdict_bytes(admitted)
@@ -97,6 +119,11 @@ fn fleet_join_token_admits_once(
     if saved != Some(clone(recipient)) {
         fail("controller did not retain the signed host sealing recipient")
     }
+    let member = option.unwrap(host_links.member(cl.root.hub, node))
+    assert(member.failure_domain == fleet_kernel.roster.parse_domain("west-a"))
+    let InviteDenied(Spent) = operator_ask(mut cl, WithdrawInvite(first_id)) else {
+        fail("withdrew a spent binding")
+    }
     let installed = roster_image(cl)
     let retry = option.unwrap(live.join_request(first, key, listen, catalog, recipient, random))
     if verdict_bytes(redeem_request(mut cl, clock, random, retry)) != receipt
@@ -130,7 +157,10 @@ fn fleet_join_token_admits_once(
     if roster_image(cl) != installed {
         fail("replay changed the durable roster")
     }
-    let Invitation(stale) = operator_ask(mut cl, MintInvite(Some(host.wall_ms(clock) + 100))) else {
+    let Invitation(
+        stale,
+        _,
+    ) = operator_ask(mut cl, MintInvite(Some(host.wall_ms(clock) + 100), None)) else {
         fail("mint refused an expiring token")
     }
     let stale_request = option
@@ -171,6 +201,22 @@ fn fleet_join_token_admits_once(
     let Joined(4, _, _, _) = redeem_request(mut cl, clock, random, distinct) else {
         fail("independent invitation did not allocate the next node")
     }
+    let saved_roster = result.unwrap(host_links.load(cl.db, cl.cell))
+    let installed_member = option.unwrap(fleet_kernel.roster.lookup(saved_roster, node))
+    assert(installed_member.failure_domain == fleet_kernel.roster.parse_domain("west-a"))
+    let mut reopened = host_links.reopen_controller_links(cl.root.hub, random, take saved_roster)
+    let version = store.version(store.snapshot(cl.db))
+    let replayed = option
+        .unwrap(live.redeem(
+        mut cl.db,
+        mut reopened,
+        cl.cell,
+        cl.deliveries,
+        request,
+        clock,
+        seal_fixture_recipient,
+    ))
+    assert(verdict_bytes(replayed) == receipt && store.version(store.snapshot(cl.db)) == version)
     move_done(take cl)
 }
 
@@ -194,7 +240,8 @@ fn fleet_revoke_invited_seat(
     let listen = fleet_kernel.roster.listen_addr(at)
     let Invitation(
         token,
-    ) = operator_ask(mut cl, MintInvite(Some(host.wall_ms(clock) + 60000))) else {
+        _,
+    ) = operator_ask(mut cl, MintInvite(Some(host.wall_ms(clock) + 60000), None)) else {
         fail("controller refused the invitation")
     }
     let mut catalog: Bytes = list.with_capacity(32)
@@ -329,4 +376,93 @@ fn redeem_request(
         }
         check_time(clock, start, "the pinned join endpoint did not reply")
     }
+}
+
+// Previous controller Store record shapes, including the two-state invitation.
+type PreviousMember: codec {
+    node: u64,
+    incarnation: u64,
+    pin: fleet_kernel.roster.Pin,
+    listen: fleet_kernel.roster.Listen,
+    revision: u64,
+    status: fleet_kernel.roster.Status,
+    compute_egress_bps: Option[u64],
+    compute_ingress_bps: Option[u64]
+}
+
+type PreviousInvite: codec {
+    expiry_ms: u64,
+    seed_digest: Bytes,
+    state: PreviousState
+}
+
+type PreviousState: codec = Open | Spent(live.JoinBinding, live.JoinReceipt)
+
+// Persist the former definitions at their production nominal paths.
+fn previous_record[T, U](old: std.codec.Codec[T], value: T, current: std.codec.Codec[U]) -> U {
+    let old_desc = result.unwrap(std.codec.describe(old))
+    let new_desc = result.unwrap(std.codec.describe(current))
+    let old_state: std.codec.Codec[PreviousState] = std.codec.of()
+    let current_state: std.codec.Codec[live.InviteState] = std.codec.of()
+    let before = result.unwrap(std.codec.describe(old_state))
+    let after = result.unwrap(std.codec.describe(current_state))
+    let mut schema: Bytes = [3u8]
+    std.codec.put_u32(mut schema, int.narrow(std.codec.schema_definitions(old_desc)))
+    for i in 0u64 .. std.codec.schema_definitions(old_desc) {
+        let def = std.codec.schema_nominal(old_desc, i)
+        let path = std.codec.schema_path(old_desc, i)
+        if i == 0 {
+            result.unwrap(std.codec.put_bytes(mut schema, std.codec.schema_path(new_desc, 0)))
+        } else if path == std.codec.schema_path(before, 0) {
+            result.unwrap(std.codec.put_bytes(mut schema, std.codec.schema_path(after, 0)))
+        } else {
+            list.append(mut schema, def)
+            continue
+        }
+        list.append(mut schema, list.slice(def, 4 + list.len(path), list.len(def)))
+    }
+    list.append(mut schema, std.codec.schema_root(old_desc))
+    let mut stored: Bytes = list.new()
+    result.unwrap(std.codec.encode(old, mut stored, value))
+    result.unwrap(std.codec.read(result.unwrap(std.codec.resolve(current, schema)), stored))
+}
+
+/// bug: A controller Store created before failure domains refuses an otherwise valid row.
+/// oracle: Resolve the old writer schema and read its bytes with the installed row codec.
+@test
+fn prior_enrollments_default_to_unlabelled() -> Result[(), ()] {
+    let old: std.codec.Codec[PreviousMember] = std.codec.of()
+    let current: std.codec.Codec[fleet_kernel.roster.Member] = std.codec.of()
+    let row = previous_record(
+        old,
+        PreviousMember(
+            node: 7,
+            incarnation: 9,
+            pin: fleet_kernel.roster.spki([1u8; 32]),
+            listen: fleet_kernel.roster.listen_addr(std.net.localhost(4380)),
+            revision: 3,
+            status: Draining,
+            compute_egress_bps: None,
+            compute_ingress_bps: Some(19),
+        ),
+        current,
+    )
+    assert(
+        row.failure_domain == None
+            && row.node == 7
+            && row.status == Draining
+            && row.compute_ingress_bps == Some(19),
+    )
+    let invites: std.codec.Codec[PreviousInvite] = std.codec.of()
+    let reader: std.codec.Codec[live.InviteRow] = std.codec.of()
+    let grant = previous_record(
+        invites,
+        PreviousInvite(expiry_ms: 131, seed_digest: b"old", state: Open),
+        reader,
+    )
+    let Open = view grant.state else {
+        fail("old open invitation changed state")
+    }
+    assert(grant.failure_domain == None && grant.expiry_ms == 131 && grant.seed_digest == b"old")
+    Ok(())
 }

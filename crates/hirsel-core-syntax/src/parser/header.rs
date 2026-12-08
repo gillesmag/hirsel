@@ -1,6 +1,42 @@
 use super::*;
 
 impl<const BORROWED: bool> Parser<'_, BORROWED> {
+    /// Field defaults admit scalar literals and the absent Option value.
+    pub(super) fn field_default(&mut self) -> Parsed<NodeId> {
+        let s = self.pos;
+        if self.at(sym::NONE_VARIANT) {
+            let t = self.bump();
+            return self.node(s, NodeKind::Literal, Some(t), &[]);
+        }
+        if self.at(sym::MINUS) {
+            let op = self.bump();
+            if self.token(0).kind != TokenKind::Integer {
+                return self.fail_expected(
+                    "LANG-5",
+                    "integer literal",
+                    "a negative field default is an integer literal",
+                );
+            }
+            let value = self.primary()?;
+            return self.node(s, NodeKind::Unary, Some(op), &[value]);
+        }
+        if matches!(
+            self.token(0).kind,
+            TokenKind::Integer
+                | TokenKind::Float
+                | TokenKind::Character
+                | TokenKind::Byte
+                | TokenKind::String
+                | TokenKind::Bytes
+                | TokenKind::KwTrue
+                | TokenKind::KwFalse
+        ) {
+            self.primary()
+        } else {
+            self.fail_expected("LANG-5", "literal", "a field default is a literal")
+        }
+    }
+
     pub(super) fn header(&mut self, kind: Header) -> Parsed<Nodes> {
         let mut c: Nodes = smallvec![];
         if kind == Header::Function && self.at(sym::LBRACKET) {

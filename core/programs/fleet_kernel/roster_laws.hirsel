@@ -5,12 +5,24 @@ fn roster_reordered_revocation() -> Result[(), ()] {
     let mut r = roster.empty()
     let a = roster.listen_addr(std.net.localhost(9101))
     let pin = roster.spki([1u8; 32])
+    let domain = roster.parse_domain("rack.0-west_a")
+    assert(domain != None)
+    for bad in ["", "-west", "0/WEST", "é", "west\x00"] {
+        assert(roster.parse_domain(bad) == None)
+    }
     let permitted = result
-        .unwrap(roster.enroll(mut r, 64, 1, pin, a, Some(1000000000), Some(2000000000)))
-    if let Ok(_) = roster.enroll(mut r, 64, 2, pin, a, None, None) {
+        .unwrap(roster.enroll(mut r, 64, 1, pin, a, Some(1000000000), Some(2000000000), domain))
+    if let Ok(_) = roster.enroll(mut r, 64, 2, pin, a, None, None, None) {
         fail("one pin enrolled under two node identities")
     }
     let joined = result.unwrap(roster.join(mut r, 1, 5, pin))
+    let mut relabel = joined
+    relabel.failure_domain = roster.parse_domain("another")
+    relabel.revision += 1
+    let Error(Conflict) = roster.apply(mut r, relabel) else {
+        fail("a higher revision changed an enrolled domain")
+    }
+    assert(roster.lookup(r, 1) == Some(joined))
     let draining = result.unwrap(roster.drain(mut r, 1, true))
     let revoked = result.unwrap(roster.revoke(mut r, 1))
     let codec: std.codec.Codec[roster.Member] = std.codec.of()
@@ -18,12 +30,13 @@ fn roster_reordered_revocation() -> Result[(), ()] {
         let mut wire: Bytes = list.new()
         result.unwrap(std.codec.encode(codec, mut wire, row))
         let decoded = result.unwrap(std.codec.decode(codec, wire))
-        if decoded.compute_egress_bps != Some(1000000000)
+        if decoded.failure_domain != domain
+            || decoded.compute_egress_bps != Some(1000000000)
             || decoded.compute_ingress_bps != Some(2000000000) {
             fail("membership edit or wire round trip changed the enrolled rates")
         }
-        // Omit the two new Option[u64] fields from the end of the row.
-        let short = list.len(wire) - 24
+        // Omit the optional domain tag and its 63 bytes, as on a v4 link.
+        let short = list.len(wire) - 67
         list.truncate(mut wire, short)
         if let Ok(_) = std.codec.decode(codec, wire) {
             fail("old enrollment row was accepted")
@@ -43,7 +56,7 @@ fn check_health_boundaries(addr: roster.Listen) {
     let mut members = roster.empty()
     for node in 1u64 .. 4 {
         let pin = roster.Pin(a: node, b: 0, c: 0, d: 0)
-        let _ = result.unwrap(roster.enroll(mut members, 64, node, pin, addr, None, None))
+        let _ = result.unwrap(roster.enroll(mut members, 64, node, pin, addr, None, None, None))
         let _ = result.unwrap(roster.join(mut members, node, 1, pin))
     }
     let controller = health.LocalHost(node: 1, incarnation: 1, controller: 1)
@@ -96,24 +109,33 @@ fn roster_enrolls_past_64_distinct_hosts() -> Result[(), ()] {
     let mut r = roster.empty()
     for node in 1u64 .. 101 {
         let pin = roster.Pin(a: node, b: 0, c: 0, d: 0)
-        let _ = result.unwrap(roster.enroll(mut r, 64, node, pin, a, None, None))
+        let _ = result.unwrap(roster.enroll(mut r, 64, node, pin, a, None, None, None))
         let _ = result.unwrap(roster.revoke(mut r, node))
     }
     if let Error(
         Removed,
-    ) = roster.enroll(mut r, 64, 1, roster.Pin(a: 1000, b: 0, c: 0, d: 0), a, None, None) {} else {
+    ) = roster.enroll(
+        mut r,
+        64,
+        1,
+        roster.Pin(a: 1000, b: 0, c: 0, d: 0),
+        a,
+        None,
+        None,
+        None,
+    ) {} else {
         fail("a revoked node must not enroll again")
     }
     for node in 200u64 .. 264 {
         let pin = roster.Pin(a: node, b: 0, c: 0, d: 0)
-        let _ = result.unwrap(roster.enroll(mut r, 64, node, pin, a, None, None))
+        let _ = result.unwrap(roster.enroll(mut r, 64, node, pin, a, None, None, None))
     }
     let late = roster.Pin(a: 264, b: 0, c: 0, d: 0)
-    if let Error(Full) = roster.enroll(mut r, 64, 264, late, a, None, None) {} else {
+    if let Error(Full) = roster.enroll(mut r, 64, 264, late, a, None, None, None) {} else {
         fail("a 65th live member must be refused")
     }
     let _ = result.unwrap(roster.revoke(mut r, 200))
-    let joined = result.unwrap(roster.enroll(mut r, 64, 264, late, a, None, None))
+    let joined = result.unwrap(roster.enroll(mut r, 64, 264, late, a, None, None, None))
     let Some(first) = roster.lookup(r, 200) else {
         fail("node 200 lost its row")
     }

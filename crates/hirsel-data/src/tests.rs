@@ -6,7 +6,7 @@ pub type Site: codec {
     banner: String,
     labels: Map[String, u64],
     attempts: u8 = 3,
-    credential: Option[String],
+    credential: Option[String] = None,
 }
 "#;
 

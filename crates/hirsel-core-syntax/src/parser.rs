@@ -505,37 +505,6 @@ impl<const BORROWED: bool> Parser<'_, BORROWED> {
 
         self.node(s, kind, Some(name), &c)
     }
-    /// SEM-10 uses the scalar grammar, not a constant expression.
-    fn field_default(&mut self) -> Parsed<NodeId> {
-        let s = self.pos;
-        if self.at(sym::MINUS) {
-            let op = self.bump();
-            if self.token(0).kind != TokenKind::Integer {
-                return self.fail_expected(
-                    "LANG-5",
-                    "integer literal",
-                    "a negative field default is an integer literal",
-                );
-            }
-            let value = self.primary()?;
-            return self.node(s, NodeKind::Unary, Some(op), &[value]);
-        }
-        if matches!(
-            self.token(0).kind,
-            TokenKind::Integer
-                | TokenKind::Float
-                | TokenKind::Character
-                | TokenKind::Byte
-                | TokenKind::String
-                | TokenKind::Bytes
-                | TokenKind::KwTrue
-                | TokenKind::KwFalse
-        ) {
-            self.primary()
-        } else {
-            self.fail_expected("LANG-5", "literal", "a field default is a literal")
-        }
-    }
     fn variant(&mut self) -> Parsed<NodeId> {
         let s = self.pos;
         let removed = self.at(sym::REMOVED) && self.token(1).kind == TokenKind::Ident;

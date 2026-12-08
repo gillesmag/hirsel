@@ -1,0 +1,82 @@
+fn save_latch(mut c: Control, mut db: store.Db) -> Result[(), MoveError] waits {
+    let trip = disruption.status(c.observer).trip
+    if trip == c.saved_trip {
+        return Ok(())
+    }
+    let ran = store.run(
+        mut db,
+        None,
+        (store.copy_env(c.tables.disruption_latch), trip),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            match e.1 {
+                Some(cause) => store.cell_set(mut tx, e.0, cause),
+                None => store.cell_clear(mut tx, e.0),
+            }
+        },
+    )
+        ?=> |_| Storage
+    let Committed(store.Done(ticket: ticket, ..)) = ran else {
+        return Error(Storage)
+    }
+    store.durable(mut db, ticket) ?=> |_| Storage
+    c.saved_trip = trip
+    Ok(())
+}
+
+fn observe_disruption(
+    mut c: Control,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+    tick: bool,
+) -> Result[List[disruption.Probe], MoveError] waits {
+    let now = host_links.boot_now(hub)
+    let epoch = host_links.local_incarnation(hub)
+    let (origin, revision, evidence) = host_links.observer_clock(hub)
+    let starting = disruption.status(c.observer).controller_incarnation != epoch
+    if starting {
+        c.observer = disruption.start(epoch, origin, revision, c.saved_trip)
+    }
+    let ready = disruption.due(c.observer, now, revision)
+    if tick && !starting && !ready && c.probe_evidence == evidence {
+        save_latch(mut c, mut db)?
+        return Ok(list.new())
+    }
+    let peers = host_links.electorate(hub, now)
+    let answers = host_links.probe_answers(hub)
+    let asks = disruption.sample(mut c.observer, now, revision, peers, answers, tick)
+    c.probe_evidence = evidence
+    save_latch(mut c, mut db)?
+    Ok(take asks)
+}
+
+fn permit_admission(
+    mut c: Control,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+) -> Result[(), MoveError] waits {
+    let _ = observe_disruption(mut c, mut db, hub, false)?
+    if disruption.check_lag(mut c.observer, host_links.boot_now(hub)) {
+        save_latch(mut c, mut db)?
+    }
+    if disruption.status(c.observer).trip != None {
+        return Error(DisruptionFrozen)
+    }
+    Ok(())
+}
+
+fn fleet_record(
+    mut c: Control,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+) -> OperatorAnswer waits {
+    let mut all: List[DrainStatus] = list.new()
+    for m in host_links.member_rows(hub) {
+        if let Some(take status) = drain_status(c, hub, m.node) {
+            list.push(mut all, take status)
+        }
+    }
+    if let Error(_) = observe_disruption(mut c, mut db, hub, false) {
+        return DeployRefused(Storage)
+    }
+    FleetRecord(clone(c.bucket), clone(c.unprotected), take all, disruption.status(c.observer))
+}

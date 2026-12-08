@@ -61,14 +61,15 @@ fn status_reports_the_effective_bucket() -> Result[(), ()] {
         name: "fleet-bucket",
         prefix: "fleet/",
     )
-    let json = status_text(clone(bucket), None, list.new(), true)
+    let breaker = disruption.status(disruption.start(1, 0, 0, None))
+    let json = status_text(clone(bucket), None, list.new(), breaker, true)
     if !std.string.contains(
         json,
         "\"bucket\":{\"endpoint\":\"https://s3.nl-ams.scw.cloud\",\"aws_region\":\"nl-ams\",\"name\":\"fleet-bucket\",\"prefix\":\"fleet/\"}",
     ) {
         fail(take json)
     }
-    let plain = status_text(take bucket, None, list.new(), false)
+    let plain = status_text(take bucket, None, list.new(), breaker, false)
     if !std.string.contains(
         plain,
         "bucket s3://fleet-bucket/fleet/  endpoint https://s3.nl-ams.scw.cloud  region nl-ams\n",

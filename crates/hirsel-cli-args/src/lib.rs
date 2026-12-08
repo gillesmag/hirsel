@@ -531,10 +531,10 @@ commands! {
     "fleet restore-source", "fleet restore-source --place P --state DIR [--json]", "Print what a restore of Place P reads: its prefix and the code prefix, the read-only policy to grant the restore principal, and for a retained Place the tombstone pair and receipt its removal recorded.";
         [FleetRead] Fleet(FleetOption), None: HELP, FleetState as Once, FleetPlace as Once, Json as Once;
         exits Finite [] forwards;
-    "fleet invite", "fleet invite --state DIR [--expires-at UNIX_MS] [--json]", "Mint a single-use Fleet join token. The controller allocates a node when the host joins.";
-        [FleetSubmit] Fleet(FleetOption), None: HELP, FleetState as Once, FleetExpiry as Once, Json as Once;
+    "fleet invite", "fleet invite --state DIR [--failure-domain LABEL] [--expires-at UNIX_MS] [--json]", "Mint a single-use Fleet join token. The controller allocates a node when the host joins.";
+        [FleetSubmit] Fleet(FleetOption), None: HELP, FleetState as Once, FleetFailureDomain as Once, FleetExpiry as Once, Json as Once;
         exits Finite [] forwards;
-    "fleet revoke", "fleet revoke NODE --state DIR [--json]", "Revoke the seat of an invited NODE that has not joined. Its token then answers no enrollment, and a revoked NODE never joins.";
+    "fleet revoke", "fleet revoke NODE|INVITATION_ID --state DIR [--json]", "Withdraw an unspent invitation or revoke an invited node before it joins.";
         [FleetSubmit] Fleet(FleetOption), One: HELP, FleetState as Once, Json as Once;
         exits Finite [] forwards;
     "fleet sim", "fleet sim [package-dir] [--hosts N] [--script SCRIPT] [--rounds R] [--places P] [--partitions K] [--json] [options]", "Run the installed Fleet simulator with scripted faults and check invariants and SM1 traces. Pass a package directory to build from source with build options.";

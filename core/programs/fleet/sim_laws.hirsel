@@ -21,6 +21,7 @@ fn compute_rate_refusal(network: Net, clock: Clock, random: Random) -> Result[()
         addr,
         Some(1000000000),
         Some(24192000),
+        None,
     ))
     let mut b = result
         .unwrap(fleet_kernel.roster.enroll(
@@ -31,6 +32,7 @@ fn compute_rate_refusal(network: Net, clock: Clock, random: Random) -> Result[()
         addr,
         Some(1000000000),
         Some(24192000),
+        None,
     ))
     let policy = result
         .unwrap(host_links.bind_compute_transport(host_links.compute_transport_defaults(), 64))

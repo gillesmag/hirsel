@@ -65,3 +65,208 @@ fn durable_bytes(
     }
     take out
 }
+
+fn domain_host_round(
+    mut hosts: List[TestHost],
+    real: Clock,
+    stopped: u64,
+    mut ctl: live.Control,
+    mut db: store.Db,
+    mut deliveries: live.Deliveries,
+) waits {
+    for i in 1u64 .. list.len(hosts) {
+        if i <= stopped {
+            continue
+        }
+        tick(mut hosts[i], real)
+    }
+    tick(mut hosts[0], real)
+    result
+        .unwrap(live.control_pump_at(mut ctl, mut deliveries, mut db, mut hosts[0].hub, real, None))
+}
+
+/// bug: Direct silence or one witness freezes the whole Fleet, or a majority of independent
+/// authenticated probe timeouts never reaches the permit gate.
+/// oracle: Seven pinned endpoints. Four members share a domain. Two independent outside
+/// witnesses remain reachable while first two, then three, target members stop driving IO.
+@test
+fn zone_majority_over_authenticated_links(
+    network: Net,
+    real: Clock,
+    random: Random,
+) -> Result[(), ()] waits {
+    let origin = host.mono_ns(real)
+    let (boot, take hand) = provide.clock(origin, host.wall_ms(real))
+    let mut time = take hand
+    let mut roster = fleet_kernel.roster.empty()
+    let mut seats: List[(quic.handshake.Identity, UdpSocket)] = list.new()
+    for i in 0u64 .. 7 {
+        let (take sock, addr) = bind_host(network, V4(127, 0, 0, int.narrow(i + 1)))
+        let key = cluster_key(random)
+        let pin = result.unwrap(host_links.identity_pin(key))
+        let domain = if i == 0 {
+            None
+        } else if i <= 4 {
+            fleet_kernel.roster.parse_domain("west")
+        } else if i == 5 {
+            fleet_kernel.roster.parse_domain("north")
+        } else {
+            fleet_kernel.roster.parse_domain("east")
+        }
+        let _ = result
+            .unwrap(fleet_kernel.roster.enroll(
+            mut roster,
+            7,
+            i,
+            pin,
+            fleet_kernel.roster.listen_addr(addr),
+            None,
+            None,
+            domain,
+        ))
+        let _ = result.unwrap(fleet_kernel.roster.join(mut roster, i, 1, pin))
+        list.push(mut seats, (take key, take sock))
+    }
+    let mut hosts: List[TestHost] = list.new()
+    while list.len(seats) != 0 {
+        let i = list.len(hosts)
+        let (take key, take sock) = list.remove(mut seats, 0)
+        list.push(mut hosts, test_host(boot, random, i, 1, take key, take sock, clone(roster)))
+    }
+    let mut db = result
+        .unwrap(store.memory(
+        real,
+        random,
+        store.writer_opening(Memory, 16777216, store.default_settings()),
+    ))
+    let mut decl = result.unwrap(store.declare(db, Migrate))
+    let tables = result.unwrap(live.control_declare(mut decl))
+    let dt = result.unwrap(live.delivery_declare(mut decl, store.snapshot(db)))
+    let _ = result.unwrap(store.seal(mut db, take decl))
+    let mut ctl = result
+        .unwrap(live.control_open(
+        db,
+        0,
+        take tables,
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+        live.test_coordinates(),
+    ))
+    let mut deliveries = result
+        .unwrap(live.delivery_open(db, ctl.tables.removals, take dt, fleet_signer(random)))
+    let started = host.mono_ns(real)
+    loop {
+        domain_host_round(mut hosts, real, 0, mut ctl, mut db, mut deliveries)
+        let mut ready = true
+        for i in 1u64 .. 7 {
+            if host_links.health(hosts[0].hub, i) != Healthy {
+                ready = false
+            }
+            for w in 5u64 .. 7 {
+                if i != w && !host_links.connected(hosts[w].hub, i) {
+                    ready = false
+                }
+            }
+        }
+        if ready {
+            break
+        }
+        check_time(real, started, "witness links did not authenticate")
+    }
+    for second in 1u64 .. 38 {
+        clock.advance_to_with_boot(mut time, host.mono_ns(real), origin + second * disruption.TICK)
+        let stopped = if second <= 9 {
+            2u64
+        } else if second <= 17 {
+            3u64
+        } else {
+            0u64
+        }
+        if second == 6 {
+            // The controller has issued its pair. The real witnesses have not run yet.
+            tick(mut hosts[0], real)
+            result
+                .unwrap(live.control_pump_at(
+                mut ctl,
+                mut deliveries,
+                mut db,
+                mut hosts[0].hub,
+                real,
+                None,
+            ))
+            let p = disruption.Probe(
+                epoch: 1,
+                window: 1,
+                target: disruption.Slot(node: 1, incarnation: 1, revision: 2),
+                witness: disruption.Slot(node: 5, incarnation: 1, revision: 2),
+            )
+            host_links.send_test_verdict(mut hosts[4].hub, p)
+            result.unwrap(host_links.rpc(mut hosts[4].hub, 0, 77, b"wrong witness sent"))
+            let start = host.mono_ns(real)
+            let mut arrived = false
+            while !arrived {
+                tick(mut hosts[4], real)
+                tick(mut hosts[0], real)
+                for msg in hosts[0].incoming {
+                    if let Message(node: 4, nonce: 77, ..) = msg {
+                        arrived = true
+                    }
+                }
+                check_time(real, start, "witness test frame not delivered")
+            }
+            assert(list.len(host_links.probe_answers(hosts[0].hub)) == 0)
+        }
+        // Roster polls run every 10 ms of transport time. Drive at least a full
+        // poll round while the boot-clock sample remains fixed.
+        let until = host.mono_ns(real) + 30000000u64
+        while host.mono_ns(real) < until {
+            domain_host_round(mut hosts, real, stopped, mut ctl, mut db, mut deliveries)
+        }
+        let status = disruption.status(ctl.observer)
+        if second == 9 && (status.trip != None || status.eligible != 4 || status.suspect != 2) {
+            let answers = host_links.probe_answers(hosts[0].hub)
+            let mut reason = string.from(
+                "2/4: eligible=\(status.eligible) suspect=\(status.suspect) unknown=\(status.unknown) answers=\(list.len(answers))",
+            )
+            for a in answers {
+                let v = match a.verdict {
+                    Reached => "reached",
+                    Unknown => "unknown",
+                    TimedOut => "timed_out"
+                }
+                string.push(mut reason, " \(a.probe.witness.node)->\(a.probe.target.node):\(v)")
+            }
+            fail(take reason)
+        }
+        if second == 17 {
+            let Some(ZoneMajority(domain)) = status.trip else {
+                fail("3/4 did not trip")
+            }
+            assert(fleet_kernel.roster.domain_text(domain) == "west" && status.suspect == 3)
+            let version = store.version(store.snapshot(db))
+            let Error(
+                DisruptionFrozen,
+            ) = live.request_move(mut ctl, mut deliveries, mut db, hosts[0].hub, 999, 4) else {
+                fail("cold Place issued a discretionary permit")
+            }
+            assert(store.version(store.snapshot(db)) == version)
+            assert(
+                result
+                    .unwrap(store.cell_get(
+                    result.unwrap(store.reader(db)),
+                    store.snapshot(db),
+                    ctl.tables.disruption_latch,
+                ))
+                    == status.trip,
+            )
+        }
+        if second == 24 {
+            assert(status.trip != None)
+        }
+    }
+    assert(disruption.status(ctl.observer).trip == None)
+    Ok(())
+}

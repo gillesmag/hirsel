@@ -368,6 +368,50 @@ fn host_boot_from_base(base_ns: u64, rate_ppm: i64) -> u64 {
     }
 }
 
+// Feed the same observer as the controller. An isolated host misses both the
+// direct heartbeat and witness pings. A ping reply arrives on the next tick.
+fn zone_sample(
+    mut observer: disruption.Observer,
+    hosts: List[SimHost],
+    second: u64,
+    replies: List[disruption.Answer],
+) -> List[disruption.Answer] {
+    let now = second * disruption.TICK
+    let mut peers: List[disruption.Peer] = list.with_capacity(list.len(hosts))
+    for i in 0u64 .. list.len(hosts) {
+        let domain = option.unwrap(fleet_kernel.roster.parse_domain("zone-\(hosts[i].zone)"))
+        list.push(
+            mut peers,
+            disruption.Peer(
+                slot: disruption.Slot(node: i + 1, incarnation: 1, revision: 1),
+                domain,
+                heard: Some(
+                    if hosts[i].isolated {
+                        0u64
+                    } else {
+                        now
+                    },
+                ),
+                fresh_since: 0,
+            ),
+        )
+    }
+    let pending = disruption.sample(mut observer, now, 1, peers, replies, true)
+    let mut incoming: List[disruption.Answer] = list.new()
+    for p in pending {
+        if hosts[p.witness.node - 1].isolated {
+            continue
+        }
+        let verdict: disruption.Verdict = if hosts[p.target.node - 1].isolated {
+            TimedOut
+        } else {
+            Reached
+        }
+        list.push(mut incoming, disruption.Answer(probe: p, verdict))
+    }
+    take incoming
+}
+
 /// Run a full deterministic scale simulation of `fleet@1` + partitioned `Directory[u64]` Places.
 pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] waits {
     if cfg.hosts < 5 || cfg.places == 0 || cfg.partitions == 0 || cfg.rounds == 0 {
@@ -377,7 +421,8 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     let (take world_in, clk_world) = std.sim.world.new(0, 0, 0)
     let mut world = take world_in
     let mut plan = std.sim.world.plan_from(cfg.script, SCALE_PROVIDER)
-    let isolated_zone = std.sim.world.pick(mut plan, NUM_ZONES)
+    let zones = order.min(NUM_ZONES, cfg.hosts / 2)
+    let isolated_zone = std.sim.world.pick(mut plan, zones)
     let mut script_text = string.new()
     std.sim.world.show_script(cfg.script, mut script_text)
     // SM1 rows carry the Script's tail seed, 0 for a quiet tail.
@@ -413,7 +458,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     let mut hosts: List[SimHost] = list.with_capacity(cfg.hosts)
     for i in 0 .. cfg.hosts {
         let node_id = i + 1u64
-        let zone = i % NUM_ZONES
+        let zone = i % zones
         let draw_ppm = std.sim.world.pick(mut plan, 401u64)
         let rate_ppm: i64 = if draw_ppm >= 200u64 {
             let d: u32 = int.truncate(draw_ppm - 200u64)
@@ -818,9 +863,17 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
             hosts[i].isolated = true
         }
     }
-    // Trip correlated-disruption circuit breaker across ALL Places!
+    let mut breaker = disruption.start(2, 0, 1, None)
+    let mut replies: List[disruption.Answer] = list.new()
+    for second in 0u64 .. 8 {
+        replies = zone_sample(mut breaker, hosts, second, replies)
+    }
+    let trip = disruption.status(breaker)
+    let Some(ZoneMajority(_)) = trip.trip else {
+        fail("isolated domain did not trip the observer")
+    }
     for idx in 0 .. cfg.places {
-        let acts_f = step_place(mut places[idx], DisruptionFreeze(true), mut checks)
+        let acts_f = step_place(mut places[idx], DisruptionFreeze(trip.trip != None), mut checks)
         if idx == 0 {
             record_sm1(mut capture, EvZoneFreeze(true), acts_f, places[idx], mut sm1_count)
         }
@@ -871,8 +924,13 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     for i in 0 .. cfg.hosts {
         hosts[i].isolated = false
     }
+    for second in 8u64 .. 25 {
+        replies = zone_sample(mut breaker, hosts, second, replies)
+    }
+    let healed = disruption.status(breaker)
+    assert(healed.trip == None && healed.healthy_windows == 2)
     for idx in 0 .. cfg.places {
-        let acts_u = step_place(mut places[idx], DisruptionFreeze(false), mut checks)
+        let acts_u = step_place(mut places[idx], DisruptionFreeze(healed.trip != None), mut checks)
         if idx == 0 {
             record_sm1(mut capture, EvZoneFreeze(false), acts_u, places[idx], mut sm1_count)
         }

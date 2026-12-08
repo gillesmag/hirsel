@@ -969,6 +969,17 @@ fn write_node_json(w: std.json.Writer, mut out: String, depth: u64, s: live.Drai
         scoped fn(w2, mut obj_out, mut items) {
             std.json.field_u64(w2, mut obj_out, mut items, "node", s.node)
             std.json.field_u64(w2, mut obj_out, mut items, "incarnation", s.incarnation)
+            std.json.write_member(w2, mut obj_out, mut items, "failure_domain")
+            match s.failure_domain {
+                Some(
+                    d,
+                ) => std.json.write_string_value(
+                    w2,
+                    mut obj_out,
+                    fleet_kernel.roster.domain_text(d),
+                ),
+                None => std.json.write_null(w2, mut obj_out),
+            }
             std.json.field_string(w2, mut obj_out, mut items, "state", state_word(s))
             std.json.field_string(w2, mut obj_out, mut items, "dns", dns_word(s.dns))
             std.json.field_bool(w2, mut obj_out, mut items, "accepted", s.accepted)
@@ -1098,11 +1109,59 @@ fn push_bucket_text(mut out: String, b: platform.operator.BucketCoordinates) {
     string.push(mut out, "\n")
 }
 
+fn write_disruption(
+    w: std.json.Writer,
+    mut out: String,
+    mut fields: std.json.Items,
+    s: disruption.Status,
+) {
+    std.json.write_member(w, mut out, mut fields, "disruption")
+    std.json.object(
+        w,
+        mut out,
+        fields.depth,
+        scoped fn(w2, mut obj, mut items) {
+            std.json.field_bool(w2, mut obj, mut items, "frozen", s.trip != None)
+            std.json.write_member(w2, mut obj, mut items, "reason")
+            match s.trip {
+                Some(ObserverLag) => std.json.write_string_value(w2, mut obj, "observer_lag"),
+                Some(ZoneMajority(_)) => std.json.write_string_value(w2, mut obj, "zone_majority"),
+                None if s
+                    .insufficient => std.json.write_string_value(
+                    w2,
+                    mut obj,
+                    "insufficient_witnesses",
+                ),
+                None => std.json.write_null(w2, mut obj),
+            }
+            std.json.write_member(w2, mut obj, mut items, "domain")
+            match s.domain {
+                Some(
+                    d,
+                ) => std.json.write_string_value(w2, mut obj, fleet_kernel.roster.domain_text(d)),
+                None => std.json.write_null(w2, mut obj),
+            }
+            std.json.field_u64(w2, mut obj, mut items, "eligible", s.eligible)
+            std.json.field_u64(w2, mut obj, mut items, "suspect", s.suspect)
+            std.json.field_u64(w2, mut obj, mut items, "unknown", s.unknown)
+            std.json.field_u64(w2, mut obj, mut items, "healthy_windows", s.healthy_windows)
+            std.json.field_u64(
+                w2,
+                mut obj,
+                mut items,
+                "controller_incarnation",
+                s.controller_incarnation,
+            )
+        },
+    )
+}
+
 // An Unprotected Fleet (G-82) leads with its bucket rule's text.
 fn status_text(
     bucket: platform.operator.BucketCoordinates,
     unprotected: Option[String],
     all: List[live.DrainStatus],
+    breaker: disruption.Status,
     json: bool,
 ) -> String {
     let mut out = string.from("")
@@ -1116,6 +1175,7 @@ fn status_text(
                     mut root_out,
                     0u64,
                     scoped fn(w2, mut obj_out, mut items) {
+                        write_disruption(w2, mut obj_out, mut items, breaker)
                         std.json.write_member(w2, mut obj_out, mut items, "unprotected")
                         match unprotected {
                             Some(why) => std.json.write_string_value(w2, mut obj_out, why),
@@ -1494,14 +1554,19 @@ fn ask_invite(
     err: Stderr,
 ) -> Result[(), Exit] waits {
     let expiry = match args.get(argv, 2u64) {
+        Some("") => None,
         Some(text) => match int.parse_uint(text, 10u32) {
             Ok(ms) => Some(ms),
             Error(_) => return Error(refuse(err, "invite", "invalid expiration", 64u8)),
         },
         None => None,
     }
-    match exchange(n, c, MintInvite(expiry)) {
-        Some(Invitation(token)) => {
+    let label = match args.get(argv, 3u64) {
+        Some(text) => Some(string.from(text)),
+        None => None,
+    }
+    match exchange(n, c, MintInvite(expiry, take label)) {
+        Some(Invitation(token, key)) => {
             let mut line = string.new()
             if json {
                 std.json.write(
@@ -1513,6 +1578,15 @@ fn ask_invite(
                             mut root_out,
                             0u64,
                             scoped fn(w2, mut obj_out, mut items) {
+                                let mut id = string.from("hi1_")
+                                std.hex.encode(mut id, key)
+                                std.json.field_string(
+                                    w2,
+                                    mut obj_out,
+                                    mut items,
+                                    "invitation_id",
+                                    id,
+                                )
                                 std.json.field_string(w2, mut obj_out, mut items, "token", token)
                             },
                         )
@@ -1544,6 +1618,33 @@ fn ask_revoke(
 ) -> Result[(), Exit] waits {
     let Some(number) = args.get(argv, 2u64) else {
         return Error(refuse(err, "revoke", "expected NODE", 64u8))
+    }
+    if std.string.starts_with(number, "hi1_") {
+        let raw = string.as_bytes(number)
+        let mut key: Bytes = list.new()
+        if list.len(raw) != 68 || !std.hex.decode(mut key, list.slice(raw, 4, 68)) {
+            return Error(refuse(err, "revoke", "invalid invitation ID", 64u8))
+        }
+        return match exchange(n, c, WithdrawInvite(take key)) {
+            Some(InvitationWithdrawn) => {
+                let line = if json {
+                    "{\"status\":\"revoked\"}\n"
+                } else {
+                    "invitation revoked\n"
+                }
+                let _ = stdout.write(out, line)
+                Ok(())
+            },
+            Some(
+                InviteDenied(Spent),
+            ) => Error(refuse(err, "revoke", "invitation already spent", 1u8)),
+            Some(InviteDenied(Invalid)) => Error(refuse(err, "revoke", "unknown invitation", 1u8)),
+            Some(
+                InviteDenied(StoreFailure),
+            ) => Error(refuse(err, "revoke", "cannot persist revocation", 74u8)),
+            Some(other) => Error(refuse(err, "revoke", refusal(other), 1u8)),
+            None => Error(refuse(err, "revoke", "no controller answers on STATE/fleet.sock", 75u8)),
+        }
     }
     let Ok(node) = int.parse_uint(number, 10u32) else {
         return Error(refuse(err, "revoke", "NODE expects an unsigned integer", 64u8))
@@ -1604,8 +1705,8 @@ pub fn ask(n: Net, c: Clock, argv: Args, out: Stdout, err: Stderr) -> Result[(),
     let json = format == "json"
     if verb == "status" {
         return match exchange(n, c, FleetStatus) {
-            Some(FleetRecord(bucket, unprotected, all)) => {
-                let _ = stdout.write(out, status_text(bucket, unprotected, all, json))
+            Some(FleetRecord(bucket, unprotected, all, breaker)) => {
+                let _ = stdout.write(out, status_text(bucket, unprotected, all, breaker, json))
                 Ok(())
             },
             Some(other) => Error(refuse(err, verb, refusal(other), 1u8)),

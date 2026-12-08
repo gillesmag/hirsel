@@ -31,7 +31,7 @@ fn stage(
 
 // Whether the controller's status lists `place` on any node.
 fn status_lists(mut cl: MoveCluster, place: u64) -> bool waits {
-    let FleetRecord(_, _, nodes) = operator_ask(mut cl, FleetStatus) else {
+    let FleetRecord(_, _, nodes, _) = operator_ask(mut cl, FleetStatus) else {
         fail("the controller did not answer its status")
     }
     for s in nodes {
@@ -45,7 +45,7 @@ fn status_lists(mut cl: MoveCluster, place: u64) -> bool waits {
 }
 
 fn fleet_status_owed(mut cl: MoveCluster, node: u64) -> u64 waits {
-    let FleetRecord(_, _, nodes) = operator_ask(mut cl, FleetStatus) else {
+    let FleetRecord(_, _, nodes, _) = operator_ask(mut cl, FleetStatus) else {
         fail("the controller did not answer its status")
     }
     for status in nodes {

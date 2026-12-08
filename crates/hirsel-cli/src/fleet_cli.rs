@@ -103,6 +103,39 @@ pub(crate) fn prepare(
     Ok(None)
 }
 
+fn valid_domain(label: &str) -> bool {
+    let alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    let bytes = label.as_bytes();
+    (1..=63).contains(&bytes.len())
+        && alnum(bytes[0])
+        && bytes
+            .iter()
+            .all(|&b| alnum(b) || matches!(b, b'.' | b'_' | b'-'))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn fleet_invite_domain_bytes() {
+        for label in ["a", "0", "0a-._z", &"z".repeat(63)] {
+            assert!(super::valid_domain(label));
+        }
+        for label in [
+            "",
+            "-a",
+            ".a",
+            "_a",
+            "A",
+            "a/b",
+            "é",
+            "a\0b",
+            &"z".repeat(64),
+        ] {
+            assert!(!super::valid_domain(label));
+        }
+    }
+}
+
 /// `fleet control`, `status`, `drain`, `invite` and `revoke`: enter the state
 /// directory, which the installed helpers' grants name as their working directory, and
 /// run the helper.
@@ -120,6 +153,7 @@ pub(crate) fn controller(
     let (mut state, mut listen, mut wait, mut json) = (None, None, None, false);
     let mut founder = false;
     let mut expiry = None;
+    let mut failure_domain = None;
     let mut place = None;
     for option in invocation.options {
         match option {
@@ -127,6 +161,12 @@ pub(crate) fn controller(
             FleetOption::FleetListen(addr) => listen = Some(addr),
             FleetOption::FleetFounder => founder = true,
             FleetOption::FleetPlace(id) => place = Some(id),
+            FleetOption::FleetFailureDomain(label) => {
+                if !valid_domain(&label) {
+                    return Err("--failure-domain expects [a-z0-9][a-z0-9._-]{0,62}".into());
+                }
+                failure_domain = Some(label);
+            }
             FleetOption::FleetExpiry(ms) => expiry = Some(ms),
             FleetOption::Wait(limit) => wait = Some(Some(limit)),
             FleetOption::WaitErased => wait = Some(None),
@@ -171,9 +211,17 @@ pub(crate) fn controller(
             )
         }
         "fleet revoke" => {
-            let node = invocation.positional.ok_or("fleet revoke requires NODE")?;
-            node.parse::<u64>()
-                .map_err(|_| "NODE expects an unsigned integer")?;
+            let node = invocation
+                .positional
+                .ok_or("fleet revoke requires a node number or invitation ID")?;
+            if let Some(key) = node.strip_prefix("hi1_") {
+                if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err("invalid invitation ID".into());
+                }
+            } else {
+                node.parse::<u64>()
+                    .map_err(|_| "expected a node number or invitation ID")?;
+            }
             let format = if json { "json" } else { "text" };
             (
                 "fleet_ask",
@@ -188,7 +236,10 @@ pub(crate) fn controller(
                 ms.parse::<u64>()
                     .map_err(|_| "--expires-at expects Unix milliseconds")?;
                 args.push(ms);
+            } else if failure_domain.is_some() {
+                args.push(String::new());
             }
+            args.extend(failure_domain);
             ("fleet_ask", "fleet operator client", args)
         }
         _ => {

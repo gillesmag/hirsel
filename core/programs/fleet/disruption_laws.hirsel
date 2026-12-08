@@ -1,0 +1,123 @@
+fn observer_peer(node: u64, domain: String, heard: Option[u64]) -> disruption.Peer {
+    disruption.Peer(
+        slot: disruption.Slot(node, incarnation: 2, revision: 1),
+        domain: option.unwrap(fleet_kernel.roster.parse_domain(domain)),
+        heard,
+        fresh_since: 0,
+    )
+}
+
+/// bug: Replayed, misaddressed or duplicate timeouts can manufacture a zone vote.
+/// oracle: Exactly the two requested current slots can confirm direct silence.
+@test
+fn disruption_witness_identity_and_freshness() -> Result[(), ()] {
+    let now = disruption.WINDOW
+    let mut peers: List[
+        disruption.Peer,
+    ] = [
+        observer_peer(1, "west", Some(0)),
+        observer_peer(2, "west", None),
+        observer_peer(3, "a", Some(now)),
+        observer_peer(4, "a", Some(now)),
+        observer_peer(5, "b", Some(now)),
+    ]
+    let mut o = disruption.start(9, now, 1, None)
+    let asks = disruption.sample(mut o, now, 1, peers, [], true)
+    assert(list.len(asks) == 2 && asks[0].witness.node == 3 && asks[1].witness.node == 5)
+    let a = disruption.Answer(probe: asks[0], verdict: TimedOut)
+    let b = disruption.Answer(probe: asks[1], verdict: TimedOut)
+    let mut stale = b
+    stale.probe.epoch -= 1
+    let mut replay = b
+    replay.probe.window += 1
+    let mut wrong = b
+    wrong.probe.witness.incarnation += 1
+    let mut old_target = b
+    old_target.probe.target.incarnation -= 1
+    let mut own = b
+    own.probe.witness = own.probe.target
+    let sent = disruption.sample(
+        mut o,
+        now,
+        1,
+        peers,
+        [a, a, stale, replay, wrong, old_target, own],
+        true,
+    )
+    assert(
+        list.len(sent) == 0
+            && disruption.status(o).suspect == 0
+            && disruption.status(o).unknown == 2,
+    )
+    let mut reached = clone(o)
+    let _ = disruption.sample(
+        mut reached,
+        now,
+        1,
+        peers,
+        [disruption.Answer(probe: asks[1], verdict: Reached)],
+        false,
+    )
+    assert(disruption.status(reached).unknown == 1 && disruption.status(reached).suspect == 0)
+    // An unrelated roster change preserves valid in-flight witness slots.
+    let _ = disruption.sample(mut o, now, 2, peers, [b], false)
+    assert(disruption.status(o).suspect == 1 && disruption.status(o).trip == None)
+    let mut revised = clone(o)
+    peers[2].slot.revision += 1
+    let issued = disruption.sample(mut revised, now, 3, peers, [a, b], true)
+    assert(list.len(issued) == 0 && disruption.status(revised).suspect == 0)
+    peers[2].slot.revision -= 1
+    peers[0].heard = Some(now)
+    let _ = disruption.sample(mut o, now, 1, peers, [a, b], false)
+    assert(disruption.status(o).suspect == 0 && disruption.status(o).unknown == 1)
+    let mut next = disruption.start(10, now, 1, None)
+    peers[0].heard = Some(0)
+    let _ = disruption.sample(mut next, now, 1, peers, [], true)
+    let _ = disruption.sample(mut next, now, 1, peers, [a, b], true)
+    assert(disruption.status(next).suspect == 0 && disruption.status(next).unknown == 2)
+    Ok(())
+}
+
+/// bug: A missing witness or stale observation supplies a healthy window after a trip.
+/// oracle: Singleton silence does not count. A change of roster or an unknown in
+/// a participating domain resets the streak, requiring two new complete windows.
+@test
+fn disruption_thaw_requires_complete_evidence() -> Result[(), ()] {
+    let mut o = disruption.start(7, 0, 0, Some(ObserverLag))
+    for sec in 0u64 .. 37 {
+        let now = sec * disruption.TICK
+        let mut peers: List[
+            disruption.Peer,
+        ] = [
+            observer_peer(1, "west", Some(now)),
+            observer_peer(2, "west", Some(now)),
+            observer_peer(3, "singleton", None),
+        ]
+        if sec == 7 {
+            peers[0].heard = Some(0)
+        }
+        let rev = if sec >= 20 {
+            1u64
+        } else {
+            0u64
+        }
+        let asks = disruption.sample(mut o, now, rev, peers, [], true)
+        let s = disruption.status(o)
+        assert(list.len(asks) == 0 && s.insufficient && s.eligible == 2)
+        if sec == 7 {
+            assert(s.suspect == 0 && s.unknown == 1 && s.healthy_windows == 0)
+        }
+        if sec == 6 || sec == 18 || sec == 30 {
+            assert(s.healthy_windows == 1)
+        }
+        if sec == 20 {
+            assert(s.healthy_windows == 0)
+        }
+        if sec < 36 {
+            assert(s.trip == Some(ObserverLag))
+        } else {
+            assert(s.trip == None)
+        }
+    }
+    Ok(())
+}

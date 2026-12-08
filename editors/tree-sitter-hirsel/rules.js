@@ -160,7 +160,8 @@ module.exports = (name, entry, data = false) => grammar({
     field_definition: $ => seq(
       optional('removed'), field('name', choice($._member_name, alias('removed', $.identifier))),
       ':', field('type', $.type),
-      repeat(alias($._field_earlier_name, $.earlier_name)), optional(seq('=', field('default', $._scalar))),
+      repeat(alias($._field_earlier_name, $.earlier_name)),
+      optional(seq('=', field('default', choice($._scalar, alias('None', $.identifier))))),
     ),
     variants: $ => choice(
       seq($.variant, repeat1(seq('|', $.variant))),

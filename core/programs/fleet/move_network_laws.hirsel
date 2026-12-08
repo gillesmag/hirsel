@@ -394,6 +394,7 @@ fn drive_seat_clocks(take job: (std.sim.world.Clocks, Tasks, Latest[SeatProgress
 fn move_by_link(
     mut f: SeatFleet,
     mut b: platform.Host,
+    pause_after_permit: bool,
 ) -> (List[platform.launcher.Request], Bytes) waits {
     let mut bind_bound = std.sim.world.liveness(10000)
     std.sim.world.progress(mut bind_bound, "waiting for controller to bind genesis head")
@@ -417,6 +418,21 @@ fn move_by_link(
         placement(2, CLAIM_PLACE, Some(2), "moving", true),
     ))
     assert(ordered == (2, platform.host_incarnation(b)))
+    if pause_after_permit {
+        host.sleep_until(f.time, std.clock.deadline_after_ms(host.mono_ns(f.time), 2100))
+        let Error(
+            DisruptionFrozen,
+        ) = live.request_move(
+            mut f.control,
+            mut f.deliveries,
+            mut f.catalog,
+            f.root.hub,
+            CLAIM_PLACE,
+            2,
+        ) else {
+            fail("new move bypassed paused controller")
+        }
+    }
     let mut bound = std.sim.world.liveness(10000)
     std.sim.world.progress(mut bound, "waiting for signed move on B")
     loop {

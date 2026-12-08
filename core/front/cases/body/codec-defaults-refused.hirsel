@@ -9,6 +9,8 @@ type Number: codec { n: bool = 1 }
 type NegativeUnsigned: codec { n: u8 = -1 }
 type Row: codec { id: u64, pinned: bool = false }
 fn omitted() -> Row { Row(id: 7u64) }
+type NotOptional: codec { value: u64 = None }
+// expect: refuse LANG-11 at 12:40
 // expect: refuse SEM-10 at 1:26
 // expect: refuse LANG-11 at 2:30
 // expect: refuse LANG-3 at 3:29

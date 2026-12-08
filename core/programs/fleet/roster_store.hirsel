@@ -49,7 +49,7 @@ fn edit(
             listen: at,
             compute_egress_bps: egress,
             compute_ingress_bps: ingress,
-        ) => fleet_kernel.roster.enroll(mut r, members, node, pin, at, egress, ingress),
+        ) => fleet_kernel.roster.enroll(mut r, members, node, pin, at, egress, ingress, None),
         Admit(req) => fleet_kernel.roster.join(mut r, req.node, req.incarnation, req.pin),
         SetDrain(node, value) => fleet_kernel.roster.drain(mut r, node, value),
         Revoke(node) => fleet_kernel.roster.revoke(mut r, node),

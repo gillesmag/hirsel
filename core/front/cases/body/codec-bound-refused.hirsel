@@ -68,3 +68,5 @@ type Denied = Restricted[HostFile]
 // expect: cause OWN-4 at 7:27 from 7:6 7:19 7:27 5:15
 // expect: cause OWN-4 at 8:31 from 8:6 8:16 8:23 8:31 6:20
 // expect: cause OWN-4 at 17:24 from 17:6 17:40 17:47 17:16 17:24 20:6
+// expect: cause LANG-12 at 22:45 from 21:4
+// expect: cause LANG-12 at 23:63 from 21:4

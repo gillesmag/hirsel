@@ -214,12 +214,12 @@ fn control_test_signer(random: Random) -> live.Signer {
 @test
 fn control_closes_round_before_non_place_ask(
     network: Net,
-    clock: Clock,
+    real: Clock,
     random: Random,
 ) -> Result[(), ()] waits {
     let mut db = result
         .unwrap(store.memory(
-        clock,
+        real,
         random,
         store.writer_opening(Memory, 16777216u64, store.default_settings()),
     ))
@@ -239,9 +239,11 @@ fn control_closes_round_before_non_place_ask(
             compute_ingress_bps: None,
         ),
     ))
+    let (observed_clock, take hand) = provide.clock(1, 0)
+    let mut ticks = take hand
     let mut hub = result
         .unwrap(host_links.open_links(
-        clock,
+        observed_clock,
         random,
         0,
         5,
@@ -297,11 +299,14 @@ fn control_closes_round_before_non_place_ask(
         room: Process,
         scope: g1_scope(),
     )
+    let mut moving = clone(cmd)
+    moving.move_existing = true
+    moving.request[0] = 2u8
     let (to, from): (Sender[Request], Receiver[Request]) = channel.new(4u64)
     let _ = channel.send(to, Request(ask: PlaceCommand(take cmd), output: take w1_half))
     let _ = channel.send(to, Request(ask: DeployRecord(1u64), output: take w2_half))
-    result.unwrap(service_requests(from, mut control, mut deliveries, mut db, mut hub, cell, clock))
-    let Some(raw1) = runner.read_frame(mut r1, FRAME, within(clock, EXCHANGE_MS)) else {
+    result.unwrap(service_requests(from, mut control, mut deliveries, mut db, mut hub, cell, real))
+    let Some(raw1) = runner.read_frame(mut r1, FRAME, within(real, EXCHANGE_MS)) else {
         fail("PlaceCommand received no answer")
     }
     let ans_co: std.codec.Codec[platform.operator.Answer] = std.codec.of()
@@ -310,7 +315,7 @@ fn control_closes_round_before_non_place_ask(
     ) = std.codec.decode(ans_co, raw1) else {
         fail("PlaceCommand was not accepted on node 0 at incarnation 5")
     }
-    let Some(raw2) = runner.read_frame(mut r2, FRAME, within(clock, EXCHANGE_MS)) else {
+    let Some(raw2) = runner.read_frame(mut r2, FRAME, within(real, EXCHANGE_MS)) else {
         fail("DeployRecord received no answer")
     }
     let co: std.codec.Codec[live.OperatorAnswer] = std.codec.of()
@@ -327,6 +332,73 @@ fn control_closes_round_before_non_place_ask(
                 generation: 1,
                 scope: g1_scope(),
             ),
+    )
+    // Suspend the controller before its next pump. Its next request is the first
+    // observer of the gap. A previously unknown Place must consult the same latch.
+    clock.advance_to_with_boot(mut ticks, 1, 2 * disruption.TICK + 2)
+    let Error(
+        DisruptionFrozen,
+    ) = live.place_command(mut control, mut deliveries, mut db, hub, moving) else {
+        fail("operator move bypassed a stalled observer")
+    }
+    let FleetRecord(
+        bucket,
+        protection,
+        nodes,
+        breaker,
+    ) = live.operator(mut control, mut deliveries, mut db, mut hub, cell, FleetStatus) else {
+        fail("missing breaker status")
+    }
+    let status_json = status_text(clone(bucket), clone(protection), clone(nodes), breaker, true)
+    assert(std.string.contains(
+        status_json,
+        "\"disruption\":{\"frozen\":true,\"reason\":\"observer_lag\",\"domain\":null,\"eligible\":0,\"suspect\":0,\"unknown\":0,\"healthy_windows\":0,\"controller_incarnation\":5}",
+    ))
+    assert(std.string.contains(status_json, "\"failure_domain\":null"))
+    let snapshot = store.snapshot(db)
+    let reader = result.unwrap(store.reader(db))
+    assert(
+        !option
+            .is_some(result
+            .unwrap(store.get(reader, snapshot, deliveries.tables.placements, moving.request))),
+    )
+    assert(
+        result.unwrap(store.cell_get(reader, snapshot, control.tables.disruption_latch))
+            == Some(ObserverLag),
+    )
+    let Error(
+        DisruptionFrozen,
+    ) = live.request_move(mut control, mut deliveries, mut db, hub, 999, 1) else {
+        fail("a cold Place bypassed the disruption latch")
+    }
+    assert(store.version(store.snapshot(db)) == store.version(snapshot))
+    let mut resumed = result
+        .unwrap(live.control_open(
+        db,
+        0,
+        store.copy_env(control.tables),
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+        live.test_coordinates(),
+    ))
+    assert(
+        resumed.saved_trip == Some(ObserverLag)
+            && disruption.status(resumed.observer).healthy_windows == 0,
+    )
+    for i in 3u64 .. 19 {
+        clock.advance_to_with_boot(mut ticks, 1, i * disruption.TICK + 2)
+        result
+            .unwrap(live.control_pump_at(mut resumed, mut deliveries, mut db, mut hub, real, None))
+        if i == 12 {
+            assert(disruption.status(resumed.observer).healthy_windows == 1)
+        }
+    }
+    assert(
+        result.unwrap(store.cell_get(reader, store.snapshot(db), resumed.tables.disruption_latch))
+            == None,
     )
     Ok(())
 }

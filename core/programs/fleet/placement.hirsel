@@ -284,6 +284,20 @@ fn placement_commit(
             want: None,
         ))
     }
+    if command.move_existing {
+        if let Error(reason) = permit_admission(mut c, mut db, hub) {
+            if let Storage = reason {
+                return Error(Storage)
+            }
+            return Ok(Placed(
+                ticket: None,
+                place: command.place,
+                edit: None,
+                verdict: Error(reason),
+                want: None,
+            ))
+        }
+    }
     if store.get(reader, store.snapshot(db), d.tables.catalog_keys, c.me) ?=> |_| Storage != None {
         let _ = founder_enroll(mut c, d, mut db, hub)
     }
@@ -297,6 +311,15 @@ fn placement_commit(
             (Some(take plan), Ok(target))
         },
         Error(Storage) => return Error(Storage),
+        Error(
+            DisruptionFrozen,
+        ) => return Ok(Placed(
+            ticket: None,
+            place: command.place,
+            edit: None,
+            verdict: Error(DisruptionFrozen),
+            want: None,
+        )),
         Error(e) => (None, Error(clone(e))),
     }
     let receipt = PlacementReceipt(command: clone(command), verdict: clone(verdict))
@@ -529,6 +552,7 @@ fn placement_result(verdict: Result[(u64, u64), MoveError]) -> platform.operator
         Error(TargetUnhealthy) => PlacementDenied(BusyClass, "TargetUnhealthy"),
         Error(TargetFull) => PlacementDenied(FullClass, "TargetFull"),
         Error(Busy) => PlacementDenied(BusyClass, "Busy"),
+        Error(DisruptionFrozen) => PlacementDenied(BusyClass, "DisruptionFrozen"),
         Error(NoHead) => PlacementDenied(BusyClass, "NoHead"),
         Error(GroupName) => PlacementDenied(InvalidClass, "GroupName"),
         Error(InvalidRequest) => PlacementDenied(InvalidClass, "InvalidRequest"),

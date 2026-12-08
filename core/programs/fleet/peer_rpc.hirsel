@@ -32,6 +32,10 @@ type Body: codec + send =
     | Rpc(nonce: u64, data: Bytes)
     | PlaceFrame(u64, u64, Bytes)
     | Bind
+    | WitnessAsk(disruption.Probe)
+    | WitnessPing(disruption.Probe)
+    | WitnessPong(disruption.Probe)
+    | WitnessResult(disruption.Probe, disruption.Verdict)
 
 type Envelope: codec + send {
     node: u64,
@@ -210,10 +214,21 @@ fn receive_frame(
         return
     }
     let heard_at = std.clock.boot_ns(h.clock)
-    fleet_kernel.health.heard(mut h.health, m.node, heard_at)
+    remember_peer(mut h, m, heard_at)
     let Envelope(body: take body, ..) = take msg
     match take body {
         Row(_, _) => (),
+        WitnessAsk(p) => witness_ask(mut h, m.node, p),
+        WitnessPing(p) => {
+            if m.node == p.witness.node
+                && p.target.node == h.local.node
+                && p.target.incarnation == h.local.incarnation
+                && probe_current(h, p) {
+                let _ = transmit(mut h, m.node, WitnessPong(p))
+            }
+        },
+        WitnessPong(p) => witness_pong(mut h, m.node, p),
+        WitnessResult(p, v) => record_verdict(mut h, m.node, p, v),
         Fetch(after) => {
             if h.local.node == h.local.controller {
                 if let Some(row) = row_after(h, after) {
@@ -270,7 +285,7 @@ pub fn admit(
 ) -> Result[fleet_kernel.roster.Member, fleet_kernel.roster.RosterError] waits {
     let row = configure(mut h, mut db, cell, Admit(req))?
     let heard_at = std.clock.boot_ns(h.clock)
-    fleet_kernel.health.heard(mut h.health, row.node, heard_at)
+    remember_peer(mut h, row, heard_at)
     if row.node != h.local.node {
         send_row(mut h, row.node, row)
     }
@@ -399,6 +414,7 @@ pub fn drive(
             _ => (),
         }
     }
+    witness_timeouts(mut h)
     for event in events {
         compute_event(mut h, event, at)
     }

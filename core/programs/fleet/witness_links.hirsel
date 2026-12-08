@@ -1,0 +1,231 @@
+// Outstanding controller requests and witness-side target probes are both bounded
+// by membership. The envelope supplies the identity of every sender.
+type WitnessSlot {
+    probe: disruption.Probe,
+    deadline: u64,
+    waiting: bool
+}
+
+type Asked {
+    probe: disruption.Probe,
+    reply: Option[disruption.Verdict]
+}
+
+type ProbeLinks {
+    asked: Map[(u64, u64), Asked],
+    probing: Map[u64, WitnessSlot],
+    revision: u64,
+    evidence: u64,
+    observed: Map[u64, u64],
+    asked_window: Option[u64],
+    started: u64
+}
+
+fn probe_links(now: u64) -> ProbeLinks {
+    ProbeLinks(
+        asked: map.new(),
+        probing: map.new(),
+        revision: 0,
+        evidence: 0,
+        observed: map.new(),
+        asked_window: None,
+        started: now,
+    )
+}
+
+pub fn observer_clock(h: HostLinks) -> (u64, u64, u64) {
+    (h.probes.started, h.probes.revision, h.probes.evidence)
+}
+
+pub fn electorate(h: HostLinks, now: u64) -> List[disruption.Peer] {
+    let mut peers: List[disruption.Peer] = list.new()
+    for m in member_rows(h) {
+        let Some(domain) = m.failure_domain else {
+            continue
+        }
+        if m.status != Serving && m.status != Draining {
+            continue
+        }
+        let heard = if m.node == h.local.node && m.incarnation == h.local.incarnation {
+            Some(now)
+        } else if map.get_or(h.probes.observed, m.node, 0u64) == m.revision {
+            fleet_kernel.health.last_heard(h.health, m.node)
+        } else {
+            None
+        }
+        list.push(
+            mut peers,
+            disruption.Peer(
+                slot: disruption.Slot(
+                    node: m.node,
+                    incarnation: m.incarnation,
+                    revision: m.revision,
+                ),
+                domain,
+                heard,
+                fresh_since: if m.node == h.local.node {
+                    h.probes.started
+                } else {
+                    fleet_kernel.health.fresh_since(h.health, m.node)
+                },
+            ),
+        )
+    }
+    take peers
+}
+
+pub fn probe_answers(h: HostLinks) -> List[disruption.Answer] {
+    let mut replies: List[disruption.Answer] = list.new()
+    for (_, a) in h.probes.asked {
+        if let Some(verdict) = a.reply {
+            list.push(mut replies, disruption.Answer(probe: a.probe, verdict))
+        }
+    }
+    take replies
+}
+
+fn slot_matches(h: HostLinks, slot: disruption.Slot) -> bool {
+    let Some(m) = member(h, slot.node) else {
+        return false
+    }
+    m.incarnation == slot.incarnation
+        && m.revision == slot.revision
+        && (m.status == Serving || m.status == Draining)
+}
+
+fn probe_current(h: HostLinks, p: disruption.Probe) -> bool {
+    let Some(controller) = member(h, h.local.controller) else {
+        return false
+    }
+    let Some(w) = member(h, p.witness.node) else {
+        return false
+    }
+    let Some(t) = member(h, p.target.node) else {
+        return false
+    }
+    controller.incarnation == p.epoch
+        && slot_matches(h, p.target)
+        && slot_matches(h, p.witness)
+        && t.failure_domain != None
+        && w.failure_domain != None
+        && t.failure_domain != w.failure_domain
+}
+
+fn record_verdict(mut h: HostLinks, from: u64, p: disruption.Probe, v: disruption.Verdict) {
+    if h.local.node != h.local.controller || from != p.witness.node || !probe_current(h, p) {
+        return
+    }
+    let key = (p.target.node, from)
+    let Some(asked) = option.copied(map.get(h.probes.asked, key)) else {
+        return
+    }
+    if asked.probe != p || asked.reply != None {
+        return
+    }
+    map.insert(mut h.probes.asked, key, Asked(probe: p, reply: Some(v)))
+    h.probes.evidence += 1
+}
+
+fn witness_reply(mut h: HostLinks, p: disruption.Probe, v: disruption.Verdict) {
+    if h.local.node == h.local.controller {
+        let own = h.local.node
+        record_verdict(mut h, own, p, v)
+    } else {
+        let controller = h.local.controller
+        let _ = transmit(mut h, controller, WitnessResult(p, v))
+    }
+}
+
+fn witness_ask(mut h: HostLinks, from: u64, p: disruption.Probe) {
+    if from != h.local.controller
+        || p.witness.node != h.local.node
+        || p.witness.incarnation != h.local.incarnation
+        || !probe_current(h, p) {
+        return
+    }
+    if let Some(old) = map.get(h.probes.probing, p.target.node) {
+        if old.probe.epoch == p.epoch && old.probe.window >= p.window {
+            return
+        }
+    }
+    let now = boot_now(h)
+    let sent = match transmit(mut h, p.target.node, WitnessPing(p)) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+    map.insert(
+        mut h.probes.probing,
+        p.target.node,
+        WitnessSlot(probe: p, deadline: int.saturating_add(now, disruption.TICK), waiting: sent),
+    )
+    if !sent {
+        witness_reply(mut h, p, Unknown)
+    }
+}
+
+pub fn send_probes(mut h: HostLinks, requests: List[disruption.Probe]) {
+    if h.local.node != h.local.controller {
+        return
+    }
+    for p in requests {
+        if h.probes.asked_window != Some(p.window) {
+            h.probes.asked = map.new()
+            h.probes.asked_window = Some(p.window)
+        }
+        let key = (p.target.node, p.witness.node)
+        map.insert(mut h.probes.asked, key, Asked(probe: p, reply: None))
+        if p.witness.node == h.local.node {
+            let from = h.local.node
+            witness_ask(mut h, from, p)
+        } else {
+            let _ = transmit(mut h, p.witness.node, WitnessAsk(p))
+        }
+    }
+}
+
+fn witness_pong(mut h: HostLinks, from: u64, p: disruption.Probe) {
+    if from != p.target.node || p.witness.node != h.local.node || !probe_current(h, p) {
+        return
+    }
+    let Some(old) = option.copied(map.get(h.probes.probing, from)) else {
+        return
+    }
+    if !old.waiting || old.probe != p || boot_now(h) >= old.deadline {
+        return
+    }
+    map.insert(
+        mut h.probes.probing,
+        from,
+        WitnessSlot(probe: p, deadline: old.deadline, waiting: false),
+    )
+    witness_reply(mut h, p, Reached)
+}
+
+fn witness_timeouts(mut h: HostLinks) {
+    let now = boot_now(h)
+    let mut expired: List[WitnessSlot] = list.new()
+    for (_, slot) in h.probes.probing {
+        if slot.waiting && now >= slot.deadline {
+            list.push(mut expired, slot)
+        }
+    }
+    for slot in expired {
+        let p = slot.probe
+        map.insert(
+            mut h.probes.probing,
+            p.target.node,
+            WitnessSlot(probe: p, deadline: slot.deadline, waiting: false),
+        )
+        if probe_current(h, p) {
+            let v: disruption.Verdict = match fleet_kernel.health.last_heard(
+                h.health,
+                p.target.node,
+            ) {
+                Some(at) if at > slot.deadline - disruption.TICK => Reached,
+                _ if now - slot.deadline < disruption.TICK => TimedOut,
+                _ => Unknown,
+            }
+            witness_reply(mut h, p, v)
+        }
+    }
+}

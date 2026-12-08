@@ -1685,9 +1685,12 @@ length, taken from the removal row. With `--json`, `result.source` is the Place
 configuration a restore reads, without the checkpoint key. A Place with no row, a removal
 not yet pinned, an erased Place and a Place retired with no receipt exit 1.
 
-`hirsel fleet invite --state DIR [--expires-at UNIX_MS] [--json]`
+`hirsel fleet invite --state DIR [--failure-domain LABEL] [--expires-at UNIX_MS] [--json]`
 prints a single-use `hj1_` bearer or a JSON envelope with `result.token`. Expiry
-defaults to 15 minutes from minting. The controller allocates the node when a
+defaults to 15 minutes from minting. An optional failure domain must match
+`[a-z0-9][a-z0-9._-]{0,62}`. The domain is fixed for that enrollment. Omission
+appears as `null` in the member's status row. The JSON mint reply also supplies the public
+`invitation_id` for `hirsel fleet revoke INVITATION_ID --state DIR` before redemption. The controller allocates the node when a
 host redeems the token. Placement plans use the controlling catalog's
 `PlacementAsk` with a 16-byte request ID, a group, a Place number, an optional set of
 eligible nodes and the assignment or move action. The returned verdict identifies

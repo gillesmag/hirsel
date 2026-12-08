@@ -1,0 +1,356 @@
+// Controller-local evidence. The only durable value is the trip latch.
+pub const TICK: u64 = 1000000000
+
+pub const WINDOW: u64 = 6000000000
+
+pub type Slot: codec + key + send {
+    node: u64,
+    incarnation: u64,
+    revision: u64
+}
+
+pub type Probe: codec + key + send {
+    epoch: u64,
+    window: u64,
+    target: Slot,
+    witness: Slot
+}
+
+pub type Verdict: codec + key + send = Reached | TimedOut | Unknown
+
+pub type Answer: key {
+    probe: Probe,
+    verdict: Verdict
+}
+
+pub type Peer {
+    slot: Slot,
+    domain: fleet_kernel.roster.Domain,
+    heard: Option[u64],
+    fresh_since: u64
+}
+
+pub type Cause: codec + key + send = ObserverLag | ZoneMajority(fleet_kernel.roster.Domain)
+
+pub type Status: codec + send {
+    trip: Option[Cause],
+    domain: Option[fleet_kernel.roster.Domain],
+    eligible: u64,
+    suspect: u64,
+    unknown: u64,
+    insufficient: bool,
+    healthy_windows: u64,
+    controller_incarnation: u64
+}
+
+type Vote {
+    witness: Slot,
+    reply: Option[Verdict]
+}
+
+type Pair {
+    target: Slot,
+    heard: u64,
+    first: Vote,
+    second: Vote
+}
+
+type Counts {
+    eligible: u64,
+    suspect: u64,
+    unknown: u64,
+    insufficient: bool,
+    interrupted: bool,
+    fresh: u64
+}
+
+pub opaque type Observer {
+    origin: u64,
+    last_tick: u64,
+    last_sample: u64,
+    block_probes: bool,
+    window: u64,
+    revision: u64,
+    clean: bool,
+    pairs: Map[u64, Pair],
+    status: Status
+}
+
+pub fn start(epoch: u64, now: u64, revision: u64, latch: Option[Cause]) -> Observer {
+    Observer(
+        origin: now,
+        last_tick: now,
+        last_sample: now,
+        block_probes: false,
+        window: 0,
+        revision,
+        clean: true,
+        pairs: map.new(),
+        status: Status(
+            trip: latch,
+            domain: None,
+            eligible: 0,
+            suspect: 0,
+            unknown: 0,
+            insufficient: false,
+            healthy_windows: 0,
+            controller_incarnation: epoch,
+        ),
+    )
+}
+
+pub fn status(o: Observer) -> Status {
+    o.status
+}
+
+pub fn due(o: Observer, now: u64, revision: u64) -> bool {
+    now - o.last_tick >= TICK || o.revision != revision
+}
+
+fn fresh(p: Peer, now: u64) -> bool {
+    match p.heard {
+        Some(at) => now >= at && now - at < fleet_kernel.health.DIRECT_NS,
+        None => false,
+    }
+}
+
+// Peers are in node order. Prefer two different witness domains before using
+// two independently authenticated members of the same external domain.
+fn select_pair(target: Peer, peers: List[Peer], now: u64) -> Option[Pair] {
+    let at = target.heard?
+    let mut first: Option[Peer] = None
+    let mut second: Option[Slot] = None
+    for p in peers {
+        if p.domain == target.domain || !fresh(p, now) {
+            continue
+        }
+        if let Some(a) = first {
+            if a.domain != p.domain {
+                second = Some(p.slot)
+                break
+            }
+            if second == None {
+                second = Some(p.slot)
+            }
+        } else {
+            first = Some(p)
+        }
+    }
+    let a = first?
+    Some(Pair(
+        target: target.slot,
+        heard: at,
+        first: Vote(witness: a.slot, reply: None),
+        second: Vote(witness: second?, reply: None),
+    ))
+}
+
+fn accept(mut o: Observer, answer: Answer) {
+    let p = answer.probe
+    if p.epoch != o.status.controller_incarnation || p.window != o.window {
+        return
+    }
+    let Some(existing) = option.copied(map.get(o.pairs, p.target.node)) else {
+        return
+    }
+    let mut pair = existing
+    if pair.target != p.target || p.target.node == p.witness.node {
+        return
+    }
+    if pair.first.witness == p.witness && pair.first.reply == None {
+        pair.first.reply = Some(answer.verdict)
+    }
+    if pair.second.witness == p.witness && pair.second.reply == None {
+        pair.second.reply = Some(answer.verdict)
+    }
+    map.insert(mut o.pairs, p.target.node, pair)
+}
+
+// A permit request may discover a stalled observer before its next scheduled tick.
+pub fn check_lag(mut o: Observer, now: u64) -> bool {
+    if now - o.last_tick <= 2 * TICK {
+        return false
+    }
+    if o.status.trip == None {
+        o.status.trip = Some(ObserverLag)
+    }
+    o.status.healthy_windows = 0
+    o.clean = false
+    true
+}
+
+pub fn sample(
+    mut o: Observer,
+    now: u64,
+    revision: u64,
+    peers: List[Peer],
+    answers: List[Answer],
+    tick: bool,
+) -> List[Probe] {
+    let mut requests: List[Probe] = list.new()
+    let lag = check_lag(mut o, now)
+    let changed = revision != o.revision
+    let window = (now - o.origin) / WINDOW
+    let crossed = window != o.window
+    let complete = crossed && window == o.window + 1 && o.clean && !lag && !changed
+    if crossed {
+        o.block_probes = false
+    }
+    if lag {
+        o.block_probes = true
+    }
+    if crossed || lag {
+        o.pairs = map.new()
+        o.window = window
+    }
+    o.revision = revision
+    if tick && now - o.last_tick >= TICK {
+        o.last_tick = now
+    }
+    for a in answers {
+        accept(mut o, a)
+    }
+    let mut domains: Map[fleet_kernel.roster.Domain, Counts] = map.new()
+    let mut positive: Map[Slot, bool] = map.new()
+    for p in peers {
+        if fresh(p, now) {
+            map.insert(mut positive, p.slot, true)
+        }
+    }
+    let fresh_total = map.len(positive)
+    for p in peers {
+        let mut count = map.get_or(
+            domains,
+            p.domain,
+            Counts(
+                eligible: 0,
+                suspect: 0,
+                unknown: 0,
+                insufficient: false,
+                interrupted: false,
+                fresh: 0,
+            ),
+        )
+        count.eligible += 1
+        if fresh(p, now) {
+            count.fresh += 1
+            if p.fresh_since > o.last_sample {
+                count.interrupted = true
+            }
+        } else {
+            if let Some(at) = p.heard {
+                if !map.contains(o.pairs, p.slot.node) && tick && !o.block_probes {
+                    if let Some(pair) = select_pair(p, peers, now) {
+                        for v in [pair.first, pair.second] {
+                            list.push(
+                                mut requests,
+                                Probe(
+                                    epoch: o.status.controller_incarnation,
+                                    window,
+                                    target: p.slot,
+                                    witness: v.witness,
+                                ),
+                            )
+                        }
+                        map.insert(mut o.pairs, p.slot.node, pair)
+                    }
+                }
+                if let Some(pair) = map.get(o.pairs, p.slot.node) {
+                    if pair.target == p.slot && pair.heard == at {
+                        let first = map.contains(positive, pair.first.witness)
+                        let second = map.contains(positive, pair.second.witness)
+                        if (first && pair.first.reply == Some(Reached))
+                            || (second && pair.second.reply == Some(Reached)) {
+                            map.insert(mut domains, p.domain, count)
+                            continue
+                        }
+                        if first
+                            && second
+                            && pair.first.reply == Some(TimedOut)
+                            && pair.second.reply == Some(TimedOut) {
+                            count.suspect += 1
+                            map.insert(mut domains, p.domain, count)
+                            continue
+                        }
+                    }
+                }
+            }
+            count.unknown += 1
+        }
+        map.insert(mut domains, p.domain, count)
+    }
+    let mut healthy = true
+    let mut rank = 0u64
+    o.status.domain = None
+    o.status.eligible = 0
+    o.status.suspect = 0
+    o.status.unknown = 0
+    o.status.insufficient = false
+    // Visit domains in stable order of their first member.
+    for p in peers {
+        let Some(value) = map.remove(mut domains, p.domain) else {
+            continue
+        }
+        let mut count = value
+        count.insufficient = count.eligible > 1 && fresh_total - count.fresh < 2
+        let mut priority = 1u64
+        if count.eligible > 1 {
+            priority = 2
+            if count.unknown != 0 || count.suspect != 0 || count.interrupted {
+                healthy = false
+            }
+            if count.insufficient {
+                priority = 3
+            }
+            if count.unknown != 0 || count.suspect != 0 {
+                priority = 4
+            }
+            if count.suspect > count.eligible / 2 {
+                priority = 5
+                if o.status.trip == None {
+                    o.status.trip = Some(ZoneMajority(p.domain))
+                }
+            }
+        }
+        if let Some(ZoneMajority(domain)) = o.status.trip {
+            if domain == p.domain {
+                priority = 6
+            }
+        }
+        if priority > rank {
+            rank = priority
+            o.status.domain = Some(p.domain)
+            o.status.eligible = count.eligible
+            o.status.suspect = count.suspect
+            o.status.unknown = count.unknown
+            o.status.insufficient = count.insufficient
+        }
+    }
+    if let Some(ZoneMajority(domain)) = o.status.trip {
+        if o.status.domain != Some(domain) {
+            o.status.domain = Some(domain)
+            o.status.eligible = 0
+            o.status.suspect = 0
+            o.status.unknown = 0
+            o.status.insufficient = false
+        }
+    }
+    if crossed {
+        o.clean = true
+    }
+    if changed || lag || !healthy {
+        o.clean = false
+        o.status.healthy_windows = 0
+    } else if crossed {
+        if complete {
+            o.status.healthy_windows = order.min(2u64, o.status.healthy_windows + 1)
+            if o.status.healthy_windows == 2 {
+                o.status.trip = None
+            }
+        } else {
+            o.status.healthy_windows = 0
+        }
+    }
+    o.last_sample = now
+    take requests
+}

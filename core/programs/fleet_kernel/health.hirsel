@@ -1,5 +1,7 @@
 // Heartbeats and suspicions are volatile controller observations (FLT-3/4).
 // They never grant membership, change a lease or commit a store transaction.
+pub const DIRECT_NS: u64 = 6000000000
+
 pub const SESSION_NS: u64 = 30000000000
 
 pub type Health: codec + key + send = UnknownHealth | Healthy | Suspect
@@ -18,7 +20,8 @@ pub type LocalHost {
 
 type Seen {
     fresh_until: u64,
-    last_heard: u64,
+    last_heard: Option[u64],
+    fresh_since: u64,
     observation: Option[Observation]
 }
 
@@ -31,22 +34,41 @@ pub fn empty() -> Freshness {
 }
 
 fn seen(state: Freshness, node: u64) -> Seen {
-    map.get_or(state.nodes, node, Seen(fresh_until: 0, last_heard: 0, observation: None))
+    map.get_or(
+        state.nodes,
+        node,
+        Seen(fresh_until: 0, last_heard: None, fresh_since: 0, observation: None),
+    )
 }
 
 fn fresh_until(state: Freshness, node: u64) -> u64 {
     seen(state, node).fresh_until
 }
 
+pub fn last_heard(state: Freshness, node: u64) -> Option[u64] {
+    seen(state, node).last_heard
+}
+
+pub fn fresh_since(state: Freshness, node: u64) -> u64 {
+    seen(state, node).fresh_since
+}
+
 pub fn heard(mut state: Freshness, node: u64, now: u64) {
     let mut s = seen(state, node)
-    s.last_heard = now
+    if let Some(at) = s.last_heard {
+        if now - at >= DIRECT_NS {
+            s.fresh_since = now
+        }
+    } else {
+        s.fresh_since = now
+    }
+    s.last_heard = Some(now)
     map.insert(mut state.nodes, node, s)
 }
 
 pub fn reset_observation(mut state: Freshness, node: u64) {
     let mut s = seen(state, node)
-    s.last_heard = 0
+    s.last_heard = None
     s.observation = None
     map.insert(mut state.nodes, node, s)
 }
@@ -100,10 +122,10 @@ pub fn health(
         if node == local.node {
             return Healthy
         }
-        if s.last_heard == 0 {
+        let Some(at) = s.last_heard else {
             return UnknownHealth
         }
-        if now >= int.saturating_add(s.last_heard, 6000000000) {
+        if now >= int.saturating_add(at, DIRECT_NS) {
             return Suspect
         }
         return Healthy

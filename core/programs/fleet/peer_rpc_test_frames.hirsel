@@ -28,3 +28,27 @@ pub fn send_test_place_frame(
     result.unwrap(std.codec.encode(encoder, mut raw, frame))
     send_raw_fleet_datagram(mut h, take raw)
 }
+
+pub fn reopen_controller_links(
+    h: HostLinks,
+    random: Random,
+    take roster: fleet_kernel.roster.Roster,
+) -> HostLinks {
+    result
+        .unwrap(open_links(
+        h.clock,
+        random,
+        h.local.node,
+        h.local.incarnation + 1,
+        h.local.controller,
+        identity_copy(h.identity),
+        take roster,
+        transport_defaults(),
+        compute_transport_defaults(),
+    ))
+}
+
+pub fn send_test_verdict(mut h: HostLinks, probe: disruption.Probe) {
+    let dst = h.local.controller
+    result.unwrap(transmit(mut h, dst, WitnessResult(probe, TimedOut)))
+}

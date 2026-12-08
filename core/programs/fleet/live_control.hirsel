@@ -83,7 +83,8 @@ pub type DrainStatus: codec + send {
     awake: List[(runner.AwakeWhy, u64)],
     // The current incarnation's last total; zero until its first report.
     owed_count: u64,
-    as_of_ns: u64
+    as_of_ns: u64,
+    failure_domain: Option[fleet_kernel.roster.Domain]
 }
 
 // Where a started controller opens head-read clients on the Fleet bucket root.
@@ -216,6 +217,9 @@ pub type HotPlace {
 /// The controller's Place state, keyed by Place number (fleet.md FLT-10): a Place number is
 /// never reused, and `hot` holds only the Places the controller currently owes work.
 pub type Control {
+    observer: disruption.Observer,
+    saved_trip: Option[disruption.Cause],
+    probe_evidence: u64,
     dns: Option[steering.State],
     founder: Option[(u64, u64)],
     policy: fleet_kernel.move_kernel.Policy,
@@ -550,6 +554,7 @@ fn set_sent_at(mut c: Control, place: u64, at: u64) {
 }
 
 pub type ControlTables {
+    disruption_latch: store.Cell[disruption.Cause],
     places: store.Table[u64, PlaceRow],
     incumbent_generations: store.Table[u64, u64],
     removals: store.Table[u64, Removal],
@@ -682,6 +687,8 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         take removal_due_key,
         std.codec.of_u8(),
     )?
+    let cause: std.codec.Codec[disruption.Cause] = std.codec.of()
+    let disruption_latch = store.declare_cell(mut d, "fleet.disruption_latch", cause)?
     let horizon_clock = store.declare_cell(mut d, "fleet.horizon_clock", std.codec.of_u64())?
     let sweep_cursor = store.declare_cell(mut d, "fleet.sweep_cursor", std.codec.of_u64())?
     let horizon_rev_key: std.codec.Key[(Bytes, u64)] = std.codec.key_of()
@@ -700,6 +707,7 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         std.codec.of_u64(),
     )?
     Ok(ControlTables(
+        disruption_latch,
         places,
         incumbent_generations: store.finish(mut d, take generations)?,
         removals: store.finish(mut d, take removals)?,
@@ -783,6 +791,7 @@ pub fn control_open(
             Removed => (),
         }
     }
+    let saved_trip = store.cell_get(reader, snap, tables.disruption_latch) ?=> |_| Storage
     let reserved_ms = store.cell_get(reader, snap, tables.horizon_clock) ?=> |_| Storage
     let mut horizon_scopes: Map[Bytes, HorizonScopeState] = map.new()
     let mut revs = store.scan(reader, snap, tables.horizon_revisions, Unbounded, Unbounded)
@@ -806,6 +815,9 @@ pub fn control_open(
     }
     let (results_tx, results_rx): (Sender[HeadResult], Receiver[HeadResult]) = channel.new(256u64)
     Ok(Control(
+        observer: disruption.start(0, 0, 0, saved_trip),
+        saved_trip,
+        probe_evidence: 0,
         dns: None,
         founder: None,
         policy,
@@ -1242,6 +1254,7 @@ fn prepare_move(
     place: u64,
     target: u64,
 ) -> Result[PlaceRow, MoveError] waits {
+    permit_admission(mut c, mut db, hub)?
     if !load_place(mut c, mut d, db, place)? {
         return Error(UnknownPlace)
     }
@@ -1269,12 +1282,15 @@ fn prepare_move(
     if row.head_store == None {
         return Error(NoHead)
     }
+    permit_admission(mut c, mut db, hub)?
+    let mut admitted = clone(row.kernel)
+    admitted.frozen = false
     let (
         take kernel,
         _,
     ) = fleet_kernel.move_kernel.step_with(
         c.policy,
-        row.kernel,
+        take admitted,
         RequestMove(target, m.incarnation, row.kernel.desired_generation + 1, 0),
     )
     if list.len(kernel.open_permits) != 1 || list.len(row.kernel.open_permits) != 0 {
@@ -1473,6 +1489,7 @@ pub fn drain_status(c: Control, hub: host_links.HostLinks, node: u64) -> Option[
         awake: take awake,
         owed_count,
         as_of_ns: host_links.boot_now(hub),
+        failure_domain: m.failure_domain,
     ))
 }
 
@@ -1491,7 +1508,7 @@ pub type OperatorAsk: codec + send =
     | DrainRecord(DrainReceipt)
     | PlaceCommand(platform.operator.Placement)
     | DeployRecord(u64)
-    | MintInvite(Option[u64])
+    | MintInvite(Option[u64], Option[String])
     | Registered(u64, platform.operator.RegistrationKey)
     | RemovePlace(u64)
     | ConfirmBucketRevoked(u64)
@@ -1499,11 +1516,17 @@ pub type OperatorAsk: codec + send =
     | DecideHorizonPolicy(Bytes, Option[u32], u64)
     | RestoreFrom(u64)
     | RevokeInvited(u64)
+    | WithdrawInvite(Bytes)
 
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
 pub type OperatorAnswer: codec + send =
-    FleetRecord(platform.operator.BucketCoordinates, Option[String], List[DrainStatus])
+    FleetRecord(
+        platform.operator.BucketCoordinates,
+        Option[String],
+        List[DrainStatus],
+        disruption.Status,
+    )
     | DrainAccepted(DrainReceipt, DrainStatus)
     | DrainRecorded(DrainStatus)
     | StaleController(u64, u64)
@@ -1515,7 +1538,7 @@ pub type OperatorAnswer: codec + send =
     | DeployRefused(MoveError)
     | DeployRecorded(Order, Option[Outcome])
     | NoDeploy(u64)
-    | Invitation(String)
+    | Invitation(String, Bytes)
     | InviteDenied(JoinError)
     | RegisteredRecord(Option[platform.operator.RegistrationFacts])
     | RegistryUnavailable
@@ -1528,6 +1551,7 @@ pub type OperatorAnswer: codec + send =
     | HorizonPolicyRefused(HorizonPolicyError)
     | RestoreSourceRecord(RestoreSource)
     | NoRestoreSource(NoSource)
+    | InvitationWithdrawn
     | InviteRevoked(u64)
     | NotInvited(u64)
 
@@ -1617,15 +1641,7 @@ pub fn operator(
             }
         },
         RestoreFrom(place) => restore_answer(c, db, hub, place),
-        FleetStatus => {
-            let mut all: List[DrainStatus] = list.new()
-            for m in host_links.member_rows(hub) {
-                if let Some(take status) = drain_status(c, hub, m.node) {
-                    list.push(mut all, take status)
-                }
-            }
-            FleetRecord(clone(c.bucket), clone(c.unprotected), take all)
-        },
+        FleetStatus => fleet_record(mut c, mut db, hub),
         DrainNode(node) => {
             if !host_links.can_configure(hub) {
                 return NotController
@@ -1666,6 +1682,12 @@ pub fn operator(
                 Error(_) => NotDrainable(node),
             }
         },
+        WithdrawInvite(key) => {
+            if !host_links.can_configure(hub) {
+                return NotController
+            }
+            withdraw_invitation(mut db, d.tables.invitations, key)
+        },
         RevokeInvited(node) => revoke_invited(mut hub, mut db, cell, node),
         DrainRecord(receipt) => {
             if receipt.controller != me || receipt.controller_incarnation != incarnation {
@@ -1684,22 +1706,7 @@ pub fn operator(
             Some(take row) => DeployRecorded(clone(row.order), clone(row.outcome)),
             None => NoDeploy(place),
         },
-        MintInvite(expiry) => {
-            let Some(own) = host_links.member(hub, me) else {
-                return NotController
-            }
-            if host_links.controller_member_bound(hub) == 0 {
-                return NotController
-            }
-            mint_invite(
-                mut db,
-                d.tables.invitations,
-                join_seed(c, d, own),
-                expiry,
-                host_links.wall_clock(hub),
-                d.signer.random,
-            )
-        },
+        MintInvite(expiry, label) => operator_invite(c, d, mut db, hub, expiry, label),
     }
 }
 
@@ -1721,6 +1728,8 @@ pub fn control_pump_at(
     clock: Clock,
     now_ms: Option[u64],
 ) -> Result[(), MoveError] waits {
+    let probes = observe_disruption(mut c, mut db, hub, true)?
+    host_links.send_probes(mut hub, probes)
     class_removal_step(mut c, mut d, mut db)?
     let now = host.mono_ns(clock)
     // 1. Roster: detect nodes entering `Draining` and trigger the paged drain pass.

@@ -12,10 +12,11 @@ pub type JoinToken: codec + send {
 pub type InviteRow: codec + send {
     expiry_ms: u64,
     seed_digest: Bytes,
-    state: InviteState
+    state: InviteState,
+    failure_domain: Option[fleet_kernel.roster.Domain] = None
 }
 
-pub type InviteState: codec + send = Open | Spent(JoinBinding, JoinReceipt)
+pub type InviteState: codec + send = Open | Spent(JoinBinding, JoinReceipt) | Withdrawn
 
 // Every field the bearer and host signatures cover besides the invitation itself.
 pub type JoinBinding: codec + key + send {
@@ -102,6 +103,7 @@ fn mint_invite(
     invites: store.Table[Bytes, InviteRow],
     take seed: platform.operator.Seed,
     expiry: Option[u64],
+    failure_domain: Option[fleet_kernel.roster.Domain],
     clock: Clock,
     random: Random,
 ) -> OperatorAnswer waits {
@@ -127,6 +129,7 @@ fn mint_invite(
     }
     let mut text = string.from("hj1_")
     std.base64.encode_url(mut text, body, false)
+    let invitation_id: Bytes = clone(public)
     let ran = store.run(
         mut db,
         None,
@@ -135,6 +138,7 @@ fn mint_invite(
             take public,
             expiry_ms,
             platform.operator.seed_digest(token.seed),
+            failure_domain,
         ),
         fn(mut tx, e) -> Result[bool, store.Error] {
             if let Some(_) = store.fetch(tx, e.0, e.1)? {
@@ -144,7 +148,12 @@ fn mint_invite(
                 mut tx,
                 e.0,
                 e.1,
-                InviteRow(expiry_ms: e.2, seed_digest: clone(e.3), state: Open),
+                InviteRow(
+                    expiry_ms: e.2,
+                    seed_digest: clone(e.3),
+                    state: Open,
+                    failure_domain: e.4,
+                ),
             )?
             Ok(true)
         },
@@ -152,7 +161,7 @@ fn mint_invite(
     if let Ok(Committed(take done)) = take ran {
         if done.value {
             if let Ok(()) = store.durable(mut db, done.ticket) {
-                return Invitation(take text)
+                return Invitation(take text, take invitation_id)
             }
         }
     }
@@ -225,6 +234,51 @@ pub fn join_request(
     }
 }
 
+// A public invitation key can withdraw only an open bearer. A retry of a
+// committed withdrawal reads its tombstone; a spent seat retains its receipt.
+fn withdraw_invitation(
+    mut db: store.Db,
+    table: store.Table[Bytes, InviteRow],
+    key: Bytes,
+) -> OperatorAnswer waits {
+    if list.len(key) != 32 {
+        return InviteDenied(Invalid)
+    }
+    let ran = store.run(
+        mut db,
+        None,
+        (store.copy_env(table), clone(key)),
+        fn(
+            mut tx: store.Tx,
+            e: (store.Table[Bytes, InviteRow], Bytes),
+        ) -> Result[Result[(), JoinError], store.Error] {
+            let Some(take row) = store.fetch(tx, e.0, e.1)? else {
+                return Ok(Error(Invalid))
+            }
+            match row.state {
+                Spent(..) => Ok(Error(Spent)),
+                Withdrawn => Ok(Ok(())),
+                Open => {
+                    let mut revoked = take row
+                    revoked.state = Withdrawn
+                    store.put(mut tx, e.0, e.1, take revoked)?
+                    Ok(Ok(()))
+                },
+            }
+        },
+    )
+    let Ok(Committed(take done)) = take ran else {
+        return InviteDenied(StoreFailure)
+    }
+    if let Error(_) = store.durable(mut db, done.ticket) {
+        return InviteDenied(StoreFailure)
+    }
+    match done.value {
+        Ok(()) => InvitationWithdrawn,
+        Error(e) => InviteDenied(clone(e)),
+    }
+}
+
 // Commit the revocation before acknowledging it. A revoked seat returns the same
 // answer on retry, and a seat that has joined is refused.
 fn revoke_invited(
@@ -286,6 +340,9 @@ pub fn redeem(
         Ok(None) => return Some(JoinDenied(Invalid)),
         Error(_) => return None,
     }
+    if let Withdrawn = invitation_row.state {
+        return Some(JoinDenied(Invalid))
+    }
     if let Spent(bound, receipt) = invitation_row.state {
         if bound != binding {
             return Some(JoinDenied(Spent))
@@ -337,6 +394,9 @@ pub fn redeem(
             let Some(grant) = store.fetch(tx, e.0.1, e.1.0)? else {
                 return Ok(Error(Invalid))
             }
+            if let Withdrawn = grant.state {
+                return Ok(Error(Invalid))
+            }
             if let Spent(bound, receipt) = grant.state {
                 if bound != e.1.1 {
                     return Ok(Error(Spent))
@@ -369,6 +429,7 @@ pub fn redeem(
                 bound.listen,
                 None,
                 None,
+                grant.failure_domain,
             )
             let member = match row {
                 Ok(m) => m,
@@ -388,6 +449,7 @@ pub fn redeem(
                     expiry_ms: grant.expiry_ms,
                     seed_digest: clone(grant.seed_digest),
                     state: Spent(clone(bound), clone(receipt)),
+                    failure_domain: grant.failure_domain,
                 ),
             )?
             Ok(Ok((Some(member), receipt, clone(grant.seed_digest))))
@@ -564,4 +626,38 @@ pub fn serve_join_with(
         },
     }
     Ok(())
+}
+
+fn operator_invite(
+    c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+    expiry: Option[u64],
+    label: Option[String],
+) -> OperatorAnswer waits {
+    let domain = match label {
+        Some(text) => {
+            let Some(parsed) = fleet_kernel.roster.parse_domain(text) else {
+                return InviteDenied(Invalid)
+            }
+            Some(parsed)
+        },
+        None => None,
+    }
+    let Some(own) = host_links.member(hub, host_links.local_node(hub)) else {
+        return NotController
+    }
+    if host_links.controller_member_bound(hub) == 0 {
+        return NotController
+    }
+    mint_invite(
+        mut db,
+        d.tables.invitations,
+        join_seed(c, d, own),
+        expiry,
+        domain,
+        host_links.wall_clock(hub),
+        d.signer.random,
+    )
 }

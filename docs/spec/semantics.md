@@ -424,7 +424,7 @@ among its declaration's variants, removed ones included, counting from 0, encode
 tag, and the bytes that carry it, unchanged.
 
 **Defaults.** A field of a record whose definition declares `codec` may give a **default**
-after its type, `pinned: bool = false`: a literal, or `-` and an integer literal
+after its type, such as `pinned: bool = false`. It can be `None` for an `Option[T]`, a literal, or `-` and an integer literal
 ([LANG-3](syntax.md#lang-3-literals)), typed by the field's type as the initializer of a
 `let` with that type is, so `n: u8 = 300` is refused at the literal. A default on a field
 of a definition that does not declare `codec` is refused, at the default. Construction

@@ -573,11 +573,20 @@ can request local founder placement, which also verifies its Catalog attestation
   healthy-observer window (default `6 s` with `1 s` jittered beats) measured inside the new
   controller's own incarnation. The barrier is scoped **per affected Place or incumbent node**:
   one slow or silent host never stalls unrelated Places or healthy hosts.
-- **Membership and correlated-disruption breaker.** Star-shaped volatile authenticated
-  heartbeats (`1 Hz` jittered) with controller self-health inflation (Lifeguard principle) and
-  two cross-domain witness probes before suspicion. If a majority of a zone turns suspect or
-  the controller's own observer loop lags, a day-1 correlated-disruption circuit breaker freezes
-  discretionary moves and thaws only after two consecutive healthy windows.
+- **Membership and correlated-disruption breaker.** The active controller observes its
+  suspend-inclusive clock every second. A gap over two seconds trips the breaker, including
+  a gap discovered at admission. Six-second windows begin at controller startup. Each labelled,
+  serving or draining node contributes once to its domain. Direct silence after a previous
+  authenticated observation requires two independent timeouts from fresh enrolled witnesses
+  outside that domain. Each witness probes the current target incarnation on a pinned link.
+  Replies name both incarnations, the controller epoch and window. A fresh positive observation
+  cancels suspicion. A missing reply or a never-heard member counts as unknown.
+  A strict majority of suspects in a domain of at least two members freezes new discretionary
+  moves, including operator moves and drain permits. The durable latch survives takeover.
+  Initial assignment, issued permits, recovery, removal and settlement proceed. Two consecutive
+  complete windows with positive evidence throughout every participating domain clear the latch.
+  A roster change restarts the streak. With only singleton or unlabelled members, two on-time
+  windows suffice. Status reports the latch, reason, domain counts, healthy windows and epoch.
 - **Destination reservation and phased drain.** Destinations independently enforce
   `(incarnation, generation, capacity)` reservations and cordon checks before consuming a
   permit. On a host, reservations hold place slots in the host's own capacity ledger, one row
@@ -697,10 +706,15 @@ can request local founder placement, which also verifies its Catalog attestation
   The optional node list restricts eligibility. A move excludes the current holder and
   the controller's local node before ranking, and follows the fenced head protocol.
   Automatic selection follows FLT-4 "Destination choice".
-- **Minting a token.** `hirsel fleet invite --state DIR [--expires-at UNIX_MS]
+- **Minting a token.** `hirsel fleet invite --state DIR [--failure-domain LABEL] [--expires-at UNIX_MS]
   [--json]` prints a single-use token: it admits one binding, and presenting that
   binding again reads back the same enrollment while its seat is live. Minting leaves the
-  roster unchanged.
+  roster unchanged. The controller stores the optional domain under the invitation's
+  bearer public key and copies it into the enrolled row when it spends that invitation.
+  Domain labels match `[a-z0-9][a-z0-9._-]{0,62}`. Omitting the flag leaves the member
+  unlabelled. A new enrollment is required to change domains. The JSON mint reply includes
+  a public `invitation_id`. Pass that ID to `fleet revoke` to withdraw the bearer before
+  redemption. A repeated withdrawal succeeds. A spent invitation retains its enrollment.
 - **Revoking an invited seat.** `hirsel fleet revoke NODE --state DIR [--json]`
   commits the redeemed seat as `Revoked` while it is still `Invited`. Repeating the
   command for a revoked node succeeds without changing the roster. A serving or
@@ -989,8 +1003,8 @@ revocations. Fleet's `host_links` module persists those changes in the control P
 `fleet.roster` cell. Token redemption assigns the NodeId to the verified SHA-256 SPKI pin and IPv4 or IPv6
 listen address. The joining host starts with the controller's enrolled
 row and its own private key. It dials the controller and presents its catalog incarnation
-over mutually pinned QUIC with ALPN `hirsel-fleet-4`. The roster row includes the optional
-Compute ingress and egress rates from enrollment (COMP-10); earlier row formats are not
+over mutually pinned QUIC with ALPN `hirsel-fleet-5`. The roster row includes the optional
+domain and Compute ingress and egress rates from enrollment (COMP-10); earlier wire rows are not
 accepted. The controller compares the NodeId
 in the request with the enrollment for the authenticated connection pin. It acknowledges
 the join after the Store durability barrier. Retrying the same incarnation returns the same

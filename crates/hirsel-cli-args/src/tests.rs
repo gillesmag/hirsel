@@ -480,33 +480,26 @@ fn fleet_remove_waits_for_retained_or_erased() {
 
 #[test]
 fn fleet_invite_uses_controller_allocated_identity() {
-    let parse = |args: &[&str]| crate::parse(args.iter().map(|word| (*word).to_owned()));
-    let Ok(Action::Invoke(crate::Invocation::Fleet(request))) = parse(&[
-        "fleet",
-        "invite",
-        "--state",
-        "ctl",
-        "--expires-at",
-        "123",
-        "--json",
-    ]) else {
+    let parse = |args: &str| crate::parse(args.split_whitespace().map(str::to_owned));
+    let invitation =
+        "fleet invite --state ctl --failure-domain eu-west.1_a --expires-at 123 --json";
+    let Ok(Action::Invoke(crate::Invocation::Fleet(request))) = parse(invitation) else {
         panic!("fleet invite did not select the Fleet controller");
     };
     assert_eq!(request.command.name, "fleet invite");
     assert!(request.positional.is_none());
+    assert!(
+        request
+            .options
+            .contains(&crate::FleetOption::FleetFailureDomain(
+                "eu-west.1_a".into()
+            ))
+    );
     for args in [
-        &[
-            "fleet",
-            "invite",
-            "8",
-            "--pin",
-            "abcd",
-            "--listen",
-            "127.0.0.1:99",
-        ][..],
-        &["fleet", "control", "--node", "8"],
-        &["host", "enroll", "8", "--seed", "abcd"],
-        &["fleet", "deploy", "group", "--place", "1", "--host", "8"],
+        "fleet invite 8 --pin abcd --listen 127.0.0.1:99",
+        "fleet control --node 8",
+        "host enroll 8 --seed abcd",
+        "fleet deploy group --place 1 --host 8",
     ] {
         assert!(parse(args).is_err(), "accepted retired arguments {args:?}");
     }

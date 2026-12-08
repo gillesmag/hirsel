@@ -1,6 +1,7 @@
 // Defaults are decode-only. Every constructor supplies its own values.
 type Row: codec {
     id: u64,
+    label: Option[String] = None,
     pinned: bool = false
 }
 
@@ -15,7 +16,7 @@ type Defaults: codec {
 }
 
 pub fn ignores_default() -> u64 {
-    let row = Row(id: 7u64, pinned: true)
+    let row = Row(id: 7u64, label: None, pinned: true)
     if row.pinned {
         row.id
     } else {

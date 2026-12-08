@@ -565,6 +565,7 @@ fn check_roster(r: fleet_kernel.roster.Roster) {
         status: Invited,
         compute_egress_bps: None,
         compute_ingress_bps: None,
+        failure_domain: None,
     )
     let revoked = fleet_kernel.roster.Member(
         node: 3,
@@ -575,6 +576,7 @@ fn check_roster(r: fleet_kernel.roster.Roster) {
         status: Revoked,
         compute_egress_bps: None,
         compute_ingress_bps: None,
+        failure_domain: None,
     )
     assert(fleet_kernel.roster.lookup(r, 2) == Some(invited))
     assert(fleet_kernel.roster.lookup(r, 3) == Some(revoked))

@@ -291,6 +291,7 @@ pub enum FleetOption {
     FleetListen(String),
     FleetFounder,
     FleetExpiry(String),
+    FleetFailureDomain(String),
     FleetPlace(String),
     FleetNodes(String),
     FleetStoreShareBytes(String),

@@ -26,6 +26,17 @@ impl Program<'_> {
             .expect("a parsed field default is a literal");
         let text = item.tree.token_text(item.text, token);
         let kind = item.tree.tokens[token.0 as usize].kind;
+        if kind == TokenKind::Ident && text == "None" {
+            let option = self.core_decl("Option");
+            if !matches!(self.types.kind(want), TyKind::Adt(d, _) if Some(*d) == option) {
+                self.refusals.push(refusal(
+                    "LANG-11",
+                    self.site(at, expr),
+                    "the None field default requires Option",
+                ));
+            }
+            return;
+        }
         let found = match kind {
             TokenKind::KwTrue | TokenKind::KwFalse => scalar(Scalar::Bool),
             TokenKind::Byte => scalar(Scalar::U8),

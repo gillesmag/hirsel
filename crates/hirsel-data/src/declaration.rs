@@ -305,21 +305,23 @@ impl<'a, D: Copy> Lower<'a, '_, D> {
             }
             let mut kids = field.kids();
             let shape = self.shape(owner, kids.next().unwrap(), params, depth)?;
-            let default = kids
-                .find(|n| n.kind() != NodeKind::Was)
-                .map(|n| {
-                    if !codec {
-                        return Err(n.error("field default requires codec"));
-                    }
-                    if let Shape::Scalar(s) = shape {
+            let default = match kids.find(|n| n.kind() != NodeKind::Was) {
+                None => None,
+                Some(n) if !codec => return Err(n.error("field default requires codec")),
+                // Omitted Option fields already decode to None in a data document.
+                Some(n) if matches!(shape, Shape::Option(_)) && n.token() == Some("None") => None,
+                Some(n) => {
+                    let Shape::Scalar(s) = shape else {
+                        return Err(n.error("non-scalar default"));
+                    };
+                    Some(
                         s.literal(n)?
-                            .map(|(v, _)| v.projection())
-                            .ok_or_else(|| n.error("invalid scalar default"))
-                    } else {
-                        Err(n.error("non-scalar default"))
-                    }
-                })
-                .transpose()?;
+                            .ok_or_else(|| n.error("invalid scalar default"))?
+                            .0
+                            .projection(),
+                    )
+                }
+            };
             fields.push(Field {
                 name: field.token().unwrap().into(),
                 shape,

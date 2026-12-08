@@ -619,9 +619,19 @@ fn select_seat(mut h: SeatHost, take starting: OpeningSeat, world: SeatWorld) ->
     }
     assert(platform.launcher.routes_to(h.launcher, child))
     send_seat_command(mut writer, HostSnapshot)
-    let later = option.unwrap(platform.launcher.read_frame(mut reader, Never))
-    let PlaceSnapshot(snapshot) = result.unwrap(std.codec.decode(codec, later)) else {
-        fail("accepted Runner did not return its catalog snapshot")
+    let mut snapshot: Bytes = list.new()
+    loop {
+        let later = option.unwrap(platform.launcher.read_frame(mut reader, Never))
+        match result.unwrap(std.codec.decode(codec, later)) {
+            PlaceSnapshot(take data) => {
+                snapshot = take data
+                break
+            },
+            // Runner also publishes mailbox depth on this lifecycle stream.
+            PlaceMailboxDepth(_, _) => continue,
+            PlaceRefused(reason) => fail("accepted Runner refused snapshot: \(reason)"),
+            _ => fail("expected snapshot, got lifecycle reply tag \(later[0])"),
+        }
     }
     let snapshot_codec: std.codec.Codec[store.CatalogSnapshot] = std.codec.of()
     let catalog_snapshot = result.unwrap(std.codec.decode(snapshot_codec, snapshot))
@@ -790,7 +800,7 @@ fn run_move_seats(
         impair_seat_move(fleet)
     }
     partition_phase(mut fleet, 1, SEAT_MOVE_PARTITION_NS)
-    let (take m, raw_order) = move_by_link(mut fleet, mut b.catalog)
+    let (take m, raw_order) = move_by_link(mut fleet, mut b.catalog, option.is_some(udp_stats))
     heal_phase(mut fleet, "a seeded partition cut a host link during the move")
     if let Some(stats) = udp_stats {
         witness_seat_udp(mut fleet, stats, out)
@@ -1039,6 +1049,47 @@ fn run_move_seats(
         (take new_head, take applied_head)
     }
     assert(actual.pair.epoch == prior.epoch + 1 && actual.pair.holder != prior.holder)
+    if option.is_some(udp_stats) {
+        let mut bound = std.sim.world.liveness(10000)
+        std.sim.world.progress(
+            mut bound,
+            "waiting for the frozen controller to settle the durable move head",
+        )
+        while !live.settled(fleet.control, fleet.catalog, CLAIM_PLACE) {
+            result
+                .unwrap(live.control_pump(
+                mut fleet.control,
+                mut fleet.deliveries,
+                mut fleet.catalog,
+                mut fleet.root.hub,
+                fleet.time,
+            ))
+            seat_link_tick(mut fleet, mut bound)
+        }
+        let reader = result.unwrap(store.reader(fleet.catalog))
+        let saved = option
+            .unwrap(result
+            .unwrap(store.get(
+            reader,
+            store.snapshot(fleet.catalog),
+            fleet.control.tables.places,
+            CLAIM_PLACE,
+        )))
+        let (_, settled_head) = result.unwrap(live.place_head(mut observer, Some(id), CLAIM_MS))
+        assert(
+            saved.kernel.known_head.pair == settled_head.pair
+                && list.len(saved.kernel.open_permits) == 0,
+        )
+        assert(
+            result
+                .unwrap(store.cell_get(
+                reader,
+                store.snapshot(fleet.catalog),
+                fleet.control.tables.disruption_latch,
+            ))
+                == Some(ObserverLag),
+        )
+    }
     drop(take observer)
     let SeatFleet(catalog: take fleet_db, provider: take udp, ..) = take fleet
     let _ = task.cancel_join(take udp)

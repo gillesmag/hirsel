@@ -13,6 +13,7 @@ fn decode_fixture_member(
         status: Serving,
         compute_egress_bps: None,
         compute_ingress_bps: None,
+        failure_domain: None,
     )
 }
 

@@ -55,6 +55,61 @@ pub fn socket_addr(a: Listen) -> Addr {
     )
 }
 
+/// A canonical ASCII enrollment label, zero-padded so roster rows remain copyable.
+pub opaque type Domain: codec + key + send via Inline[
+    u8,
+    63,
+] (to: domain_wire, from: domain_from_wire) {
+    octets: Inline[u8, 63]
+}
+
+fn domain_wire(d: Domain) -> View[Inline[u8, 63]] in d {
+    view d.octets
+}
+
+fn domain_from_wire(take raw: Inline[u8, 63]) -> Result[Domain, ()] {
+    let mut ended = false
+    for i in 0u64 .. 63 {
+        let b = raw[i]
+        if b == 0 && i != 0 {
+            ended = true
+            continue
+        }
+        let alnum = (b >= b'a' && b <= b'z') || std.int.is_ascii_digit(b)
+        if ended || !(alnum || (i != 0 && (b == b'-' || b == b'.' || b == b'_'))) {
+            return Error(())
+        }
+    }
+    Ok(Domain(octets: raw))
+}
+
+pub fn parse_domain(label: String) -> Option[Domain] {
+    let octets = string.as_bytes(label)
+    let n = list.len(octets)
+    if n == 0 || n > 63 {
+        return None
+    }
+    let mut raw: Inline[u8, 63] = [0; 63]
+    for i in 0u64 .. n {
+        if octets[i] == 0 {
+            return None
+        }
+        raw[i] = octets[i]
+    }
+    match domain_from_wire(raw) {
+        Ok(d) => Some(d),
+        Error(_) => None,
+    }
+}
+
+pub fn domain_text(d: Domain) -> String {
+    let mut n = 0u64
+    while n < 63 && d.octets[n] != 0 {
+        n += 1
+    }
+    result.unwrap(string.from_utf8(clone(bytebuf.view_inline(d.octets, 0, n))))
+}
+
 pub type Member: codec + key + send {
     node: u64,
     incarnation: u64,
@@ -64,6 +119,7 @@ pub type Member: codec + key + send {
     status: Status,
     compute_egress_bps: Option[u64],
     compute_ingress_bps: Option[u64],
+    failure_domain: Option[Domain] = None,
 }
 
 pub type Roster: codec + send {
@@ -106,7 +162,7 @@ pub fn apply(mut r: Roster, m: Member) -> Result[(), RosterError] {
         return Error(Conflict)
     }
     if let Some(old) = lookup(r, m.node) {
-        if old.pin != m.pin {
+        if old.pin != m.pin || old.failure_domain != m.failure_domain {
             return Error(Conflict)
         }
         if old.revision > m.revision || old == m {
@@ -136,6 +192,7 @@ pub fn enroll(
     listen: Listen,
     compute_egress_bps: Option[u64],
     compute_ingress_bps: Option[u64],
+    failure_domain: Option[Domain],
 ) -> Result[Member, RosterError] {
     if let Some(old) = lookup(r, node) {
         if old.status == Revoked {
@@ -155,6 +212,7 @@ pub fn enroll(
         status: Invited,
         compute_egress_bps,
         compute_ingress_bps,
+        failure_domain,
     )
     apply(mut r, m)?
     Ok(m)

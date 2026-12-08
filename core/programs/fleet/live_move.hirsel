@@ -35,6 +35,7 @@ pub type MoveError: codec + key + send =
     | GroupName
     | PlacementConflict
     | InvalidRequest
+    | DisruptionFrozen
 
 /// What a host's node view says about the Places it runs, carried by its `MoveReport`: per
 /// reason, the Places that stayed awake past their idle deadline (SPEC 9424 §11.9), and the

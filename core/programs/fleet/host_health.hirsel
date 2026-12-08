@@ -29,3 +29,12 @@ fn send_row(mut h: HostLinks, dst: u64, m: fleet_kernel.roster.Member) {
     let sample = fleet_kernel.health.observation(h.members, h.health, h.local, m.node, now)
     let _ = transmit(mut h, dst, Row(m, sample))
 }
+
+fn remember_peer(mut h: HostLinks, m: fleet_kernel.roster.Member, now: u64) {
+    fleet_kernel.health.heard(mut h.health, m.node, now)
+    if m.failure_domain != None && h.local.node == h.local.controller {
+        if map.get_or(h.probes.observed, m.node, 0u64) != m.revision {
+            map.insert(mut h.probes.observed, m.node, m.revision)
+        }
+    }
+}
