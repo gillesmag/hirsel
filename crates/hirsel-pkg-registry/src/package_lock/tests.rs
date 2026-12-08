@@ -1,7 +1,8 @@
 use super::*;
 use crate::origin::Origin;
 use crate::package_content::Root;
-use hirsel_pkg::package_lock::{parse_rows, pinned_roots, published_roots};
+use hirsel_pkg::package_lock::{LockSource, parse_rows, pinned_roots, published_roots};
+use hirsel_pkg::package_manifest::name::Version;
 
 fn id(name: &str, major: u32) -> Id {
     Id {
