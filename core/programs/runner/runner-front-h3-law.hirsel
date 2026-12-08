@@ -648,13 +648,6 @@ fn h3_law_hello_api(
     Ok(Reply(take r))
 }
 
-fn h3_map_u64(m: Map[u64, u64], k: u64) -> Option[u64] {
-    match map.get(m, k) {
-        Some(v) => Some(v + 0u64),
-        None => None,
-    }
-}
-
 type H3LawPlace {
     stop_tx: Sender[u64],
     group_task: Task[Result[(), NetError]],
@@ -1877,7 +1870,11 @@ fn front_h3_a4_credit_follows_work_under_reset_adversary(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------
+@test
+fn front_h3_direct_reply_drops_place_opening(r: Random, tasks: Tasks) -> Result[(), String] waits {
+    h3_direct_reply_law(r, tasks)
+}
+
 // Law 4: RFC 9218 `PRIORITY_UPDATE` ordering and preservation of early `PRIORITY_UPDATE`.
 /// bug: H3 route defaults invert scripts/images, an early `PRIORITY_UPDATE` sent before
 /// `HEADERS` is clobbered by the route default, or higher-urgency streams fail to complete

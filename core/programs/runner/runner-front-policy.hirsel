@@ -551,17 +551,21 @@ fn edge_response_headers(
 
 fn edge_front_target(policy: Option[EdgeRequestPolicy], uri: Bytes) -> FrontTarget {
     match policy {
-        Some(p) => match p.target {
-            EdgeDirectoryPath(default) => match place_target(uri) {
-                OwnTarget => match default {
-                    Some(group) => PlaceTarget(clone(group), 0u64),
-                    None => OwnTarget,
-                },
-                take target => take target,
-            },
-            EdgeOwn => OwnTarget,
-            EdgePlace(group) => PlaceTarget(clone(group), 0u64),
-        },
+        Some(p) => edge_policy_target(p.target, uri),
         None => place_target(uri),
+    }
+}
+
+fn edge_policy_target(target: EdgeTarget, uri: Bytes) -> FrontTarget {
+    match target {
+        EdgeDirectoryPath(default) => match place_target(uri) {
+            OwnTarget => match default {
+                Some(group) => PlaceTarget(clone(group), 0u64),
+                None => OwnTarget,
+            },
+            take target => take target,
+        },
+        EdgeOwn => OwnTarget,
+        EdgePlace(group) => PlaceTarget(clone(group), 0u64),
     }
 }

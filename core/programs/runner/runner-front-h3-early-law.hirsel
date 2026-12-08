@@ -147,3 +147,237 @@ fn front_h3_edge_accepts_safe_early_data(
     h3_sim_env_stop(take env)
     Ok(())
 }
+
+fn h3_map_u64(m: Map[u64, u64], k: u64) -> Option[u64] {
+    match map.get(m, k) {
+        Some(v) => Some(v + 0u64),
+        None => None,
+    }
+}
+
+type H3DirectLawJob: send {
+    socket: UdpSocket,
+    edge: Edge,
+    stop: Receiver[()],
+    random: Random,
+    clock: Clock,
+    deadline: u64,
+}
+
+fn h3_direct_law_server(take job: H3DirectLawJob) -> (u64, u64) waits {
+    let H3DirectLawJob(
+        socket: take socket,
+        edge: take edge,
+        stop: take stop,
+        random,
+        clock,
+        deadline,
+    ) = take job
+    let mut socket = take socket
+    let mut limits = edge_h3_limits()
+    limits.max_streams_bidi = 1u64
+    let cfg = quic.EndpointConfig(
+        member: 0u16,
+        members: 1u16,
+        cid: quic.cid_defaults(),
+        max_mtu: limits.max_mtu,
+        retry: quic.retry_defaults(Never),
+        ack: quic.ack_defaults(),
+        path: quic.path_defaults(),
+        reset_key: result.unwrap(secret.seal(b"h3-direct-reset", "mac")),
+        token_key: result.unwrap(secret.seal(b"h3-direct-token", "kdf")),
+        limits: quic.EndpointLimits(connections: 1u32, unvalidated: 1u32, datagram_bytes: 0u32),
+    )
+    let profiles: List[
+        quic.ListenerProfile,
+    ] = [quic.ListenerProfile(identity: None, transport: h3_transport_config(limits))]
+    let mut ep = result.unwrap(quic.endpoint(random, take cfg, take profiles))
+    let mut ids = std.https.serving_identities(edge.certs)
+    let std.https.Identity(
+        names: _,
+        chain: take chain,
+        key: take key,
+    ) = option.unwrap(list.pop(mut ids))
+    let identity: quic.handshake.Identity = Identity(chain: take chain, key: take key, alg: P256)
+    result.unwrap(quic.set_sni_identity(mut ep, "h3", "web.test", Some(take identity)))
+    let route = edge_routes_snapshot(edge)
+    let (to, _events): (Sender[H3FrontInbox], Receiver[H3FrontInbox]) = channel.new(1u64)
+    let mut conn: Option[H3Conn] = None
+    let mut seen = 0u64
+    let mut retained = 0u64
+    while host.mono_ns(clock) < deadline {
+        if let Ok(()) = channel.try_receive(stop) {
+            break
+        }
+        let until = order.min(deadline, host.mono_ns(clock) + 5000000u64)
+        let mut raw: List[quic.Event] = list.new()
+        result.unwrap(quic.drive(mut ep, clock, mut socket, mut raw, until))
+        for ev in raw {
+            if let Connected(c: handle, alpn: alpn) = ev {
+                assert(alpn == "h3")
+                let h = result.unwrap(h3.start(mut ep, handle, false, h3_front_limits()))
+                conn = Some(H3Conn(
+                    handle,
+                    id: h3_conn_key(handle),
+                    conn_idx: 0u32,
+                    active_gzip: 0u32,
+                    peer: std.net.localhost(12345u16),
+                    default_key: b"web",
+                    binding: EdgeBinding(
+                        routes: arc.share(route.items),
+                        sni: Some("web.test"),
+                        owner: b"web",
+                        attached: true,
+                    ),
+                    h3: take h,
+                    streams: map.new(),
+                    stream_ids: list.new(),
+                    early_requests: std.set.new(),
+                    stop_phase: H3NotStopping,
+                ))
+            }
+        }
+        if let Some(mut connected) = conn {
+            let mut events: List[h3.Event] = list.new()
+            result.unwrap(h3.receive(mut connected.h3, mut ep, raw, mut events))
+            for event in events {
+                if let Requested(id, req) = event {
+                    seen += 1u64
+                    if h3_direct_law_request(mut connected, mut ep, to, id, req) {
+                        retained += 1u64
+                    }
+                }
+            }
+        }
+    }
+    (seen, retained)
+}
+
+fn h3_direct_law_request(
+    mut conn: H3Conn,
+    mut ep: quic.Endpoint,
+    to: Sender[H3FrontInbox],
+    id: quic.StreamId,
+    req: h3.message.Request,
+) -> bool waits {
+    let sid = h3_stream_key(id)
+    let parsed = result.unwrap(h3_build_http1_request(req, true))
+    let dispatch = parsed.path == b"/failed-open"
+    let MuxParsedRequest(
+        method: take method,
+        path: take path,
+        http1_head: take head,
+        ..,
+    ) = take parsed
+    let opening = front_mux_opening(conn.peer, take method, take path, 0u64, None)
+    let request = H3PlaceRequest(
+        body_max: None,
+        response: EdgeResponsePolicy(fields: list.new(), no_store: false, strip_cookie: false),
+        received: 0u64,
+        is_head: false,
+        req: H3ReqEnded,
+        req_head: take head,
+        req_body: list.new(),
+        gzip_wanted: false,
+    )
+    let pending = H3PendingPlace(serial: sid, opening: take opening, request: take request)
+    let stream = h3_new_stream(id, H3StreamResolving(take pending), None)
+    h3_insert_stream(mut conn, take stream)
+    let answer: PlaceAnswer = if dispatch {
+        let (port, events): (Sender[FrontEvent], Receiver[FrontEvent]) = channel.new(1u64)
+        drop(take events)
+        PlaceLive(take port, None)
+    } else {
+        PlaceUnknown
+    }
+    assert(h3_finish_lookup(mut conn, mut ep, to, sid, 1u64, take answer))
+    let retained = match map.get(conn.streams, sid) {
+        Some(H3Stream(state: H3StreamDirect, credit_held: false, send_buf: output, ..)) => {
+            assert(list.len(output) != 0u64)
+            false
+        },
+        Some(_) => true,
+        None => fail("direct response vanished before the first pump"),
+    }
+    if let Error(StreamState) = quic.release_bidi_credit(mut ep, conn.handle, id) {} else {
+        fail("queued direct response still held QUIC work credit")
+    }
+    h3_pump_stream(mut conn, mut ep, sid)
+    retained
+}
+
+fn h3_direct_reply_law(r: Random, tasks: Tasks) -> Result[(), String] waits {
+    let env = h3_sim_env(tasks, 301451u64, 1000000u64)
+    let clock = env.clock
+    let n = env.udp_net
+    let rows: List[
+        EdgeFeedRow,
+    ] = [
+        EdgeFeedRow(
+            group: "web",
+            incarnation: 1u64,
+            names: [EdgeFeedName(name: "web.test", challenge: TlsAlpn01)],
+            forward: EdgeFeedHttp("web", edge_default_routes()),
+        ),
+    ]
+    let names: List[String] = ["web.test"]
+    let (take edge, _, pins) = h3_law_multi_sni_setup(r, names, rows)
+    let (
+        take socket,
+        address,
+    ) = result.unwrap(host.udp_bind(n, std.net.localhost(443u16), h3_law_udp_opts()))
+    let deadline = host.mono_ns(clock) + 5000000000u64
+    let (stop, stop_rx): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let server = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        H3DirectLawJob(
+            socket: take socket,
+            edge: take edge,
+            stop: take stop_rx,
+            random: r,
+            clock,
+            deadline,
+        ),
+        h3_direct_law_server,
+    )
+    let pin = option.unwrap(map.get(pins, "web.test"))
+    let mut client = h3_law_connect(n, clock, r, address, "web.test", pin, 1u64, deadline)
+        ?=> |_| "cannot open direct-reply H3 connection"
+    for (
+        uri,
+        code,
+        body,
+    ) in [
+        (b"/unknown", 404u16, b"{\"refused\":\"place_unknown\"}"),
+        (b"/failed-open", 503u16, b"{\"refused\":\"place_stopped\"}"),
+        (b"/unknown", 404u16, b"{\"refused\":\"place_unknown\"}"),
+    ] {
+        let id = loop {
+            match h3.request(
+                mut client.h,
+                mut client.ep,
+                h3_law_req_fields(b"GET", b"web.test", uri, list.new()),
+                true,
+            ) {
+                Ok(id) => break id,
+                Error(Transport(Limit)) if host.mono_ns(clock) < deadline => {
+                    h3_law_drive_step(mut client, clock, 5000000u64)?
+                },
+                Error(_) => return Error("direct response did not return the only H3 credit"),
+            }
+        }
+        let (status, _, reply) = h3_law_response(mut client, clock, id, deadline)?
+        if status != code || reply != body {
+            return Error("wrong H3 direct status or body")
+        }
+    }
+    let _ = result.unwrap(channel.send(stop, ()))
+    let (seen, retained) = result.unwrap(task.join(take server))
+    let _ = take client
+    h3_sim_env_stop(take env)
+    if seen != 3u64 || retained != 0u64 {
+        return Error("queued H3 direct reply retained Place data")
+    }
+    Ok(())
+}

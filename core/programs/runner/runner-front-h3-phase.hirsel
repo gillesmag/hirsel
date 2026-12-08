@@ -59,14 +59,168 @@ fn h3_request_readable(mut req: H3RequestBodyPhase) noalloc {
 }
 
 // FIN or trailers end the body; an open chunked body gets its last chunk.
-fn h3_end_request(mut s: H3Stream) {
-    let chunked = match s.req {
+fn h3_end_request(mut request: H3PlaceRequest) {
+    let chunked = match request.req {
         H3ReqWaiting(framing) => framing == H3ReqChunked,
         H3ReqReadable(framing) => framing == H3ReqChunked,
         H3ReqEnded => false,
     }
     if chunked {
-        list.append(mut s.req_body, b"0\r\n\r\n")
+        list.append(mut request.req_body, b"0\r\n\r\n")
     }
-    s.req = H3ReqEnded
+    request.req = H3ReqEnded
+}
+
+fn h3_stream_aborted(state: H3StreamState) -> bool noalloc {
+    if let H3StreamAborted = state {
+        return true
+    }
+    false
+}
+
+fn h3_place_done(state: H3StreamState) -> bool noalloc {
+    match state {
+        H3StreamDirect => true,
+        H3StreamDraining(..) => true,
+        _ => false,
+    }
+}
+
+fn h3_notify_written(state: H3StreamState, session: u64, count: u64) waits {
+    match state {
+        H3StreamActive(leg, _) => {
+            let _ = channel.send(leg.port, ToPlace(Written(session, count)))
+        },
+        H3StreamDraining(_, port) => {
+            let _ = channel.send(port, ToPlace(Written(session, count)))
+        },
+        _ => {},
+    }
+}
+
+fn h3_request_can_read(state: H3StreamState) -> bool noalloc {
+    if let H3StreamActive(leg, request) = state {
+        return leg.read_credit > 0u64 && request.req != H3ReqEnded
+    }
+    false
+}
+
+fn h3_note_request(mut state: H3StreamState, ended: bool) {
+    match state {
+        H3StreamResolving(mut pending) => h3_mark_request_body(mut pending.request, ended),
+        H3StreamActive(_, mut request) => h3_mark_request_body(mut request, ended),
+        _ => {},
+    }
+}
+
+fn h3_mark_request_body(mut request: H3PlaceRequest, ended: bool) {
+    if ended {
+        h3_end_request(mut request)
+    } else {
+        h3_request_readable(mut request.req)
+    }
+}
+
+fn h3_on_request_body(
+    mut m: H3FrontMachine,
+    mut conn: H3Conn,
+    id: quic.StreamId,
+    ended: bool,
+    mut queue: List[h3.Event],
+) waits {
+    let sid = h3_stream_key(id)
+    let Some(take held) = map.remove(mut conn.streams, sid) else {
+        return
+    }
+    let mut s = take held
+    h3_note_request(mut s.state, ended)
+    let mut more: List[h3.Event] = list.new()
+    let ok = h3_flush_req_bytes(mut conn, mut m.ep, mut s, mut more)
+    map.insert(mut conn.streams, sid, take s)
+    if !ok {
+        h3_refuse_body(mut m, mut conn, id, 413u16)
+    } else {
+        for event in more {
+            list.push(mut queue, clone(event))
+        }
+    }
+}
+
+fn h3_finish_lookup(
+    mut conn: H3Conn,
+    mut ep: quic.Endpoint,
+    inbox: Sender[H3FrontInbox],
+    sid: u64,
+    origin: u64,
+    take answer: PlaceAnswer,
+) -> bool waits {
+    let Some(take held) = map.remove(mut conn.streams, sid) else {
+        return false
+    }
+    let mut s = take held
+    if h3_stream_aborted(s.state) {
+        h3_drop_stream(mut conn, mut ep, take s)
+        return false
+    }
+    match take answer {
+        PlaceLive(take port, _) => {
+            let previous = replace(mut s.state, H3StreamDirect)
+            let H3StreamResolving(take pending) = take previous else {
+                h3_drop_stream(mut conn, mut ep, take s)
+                return false
+            }
+            let H3PendingPlace(serial, opening: take opening, request: take request) = take pending
+            let leg_id: LegId = (origin, int.widen(conn.id), serial)
+            let leg = H3PlaceLeg(
+                id: leg_id,
+                session: None,
+                read_credit: 0u64,
+                port: channel.sender(port),
+            )
+            s.state = H3StreamActive(take leg, take request)
+            map.insert(mut conn.streams, sid, take s)
+            let leg = MuxRouteLeg(
+                id: leg_id,
+                opening: take opening,
+                peer: MuxH3Peer(conn.id, sid, channel.sender(inbox)),
+            )
+            if let Error(_) = channel.send(port, MuxLegOpen(take leg)) {
+                h3_queue_direct_reply(
+                    mut conn,
+                    mut ep,
+                    sid,
+                    503u16,
+                    Some(b"application/json"),
+                    b"{\"refused\":\"place_stopped\"}",
+                    Some(b"1"),
+                )
+            } else {
+                false
+            }
+        },
+        PlaceStopped => {
+            map.insert(mut conn.streams, sid, take s)
+            h3_queue_direct_reply(
+                mut conn,
+                mut ep,
+                sid,
+                503u16,
+                Some(b"application/json"),
+                b"{\"refused\":\"place_stopped\"}",
+                Some(b"1"),
+            )
+        },
+        PlaceUnknown => {
+            map.insert(mut conn.streams, sid, take s)
+            h3_queue_direct_reply(
+                mut conn,
+                mut ep,
+                sid,
+                404u16,
+                Some(b"application/json"),
+                b"{\"refused\":\"place_unknown\"}",
+                None,
+            )
+        },
+    }
 }
