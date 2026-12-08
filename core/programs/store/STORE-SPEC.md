@@ -570,6 +570,7 @@ pub type PrefixDeleted: codec + key + shareable + cross { deleted: u64, complete
 pub fn put[K, V](mut tx: Tx, t: Table[K, V], k: K, v: V) -> Result[(), Error]
 pub fn delete[K, V](mut tx: Tx, t: Table[K, V], k: K) -> Result[bool, Error]
 pub fn delete_prefix[K, V, Q](mut tx: Tx, t: Table[K, V], q: Q, take key: std.codec.Key[Q], limit: u64) -> Result[PrefixDeleted, Error]
+pub fn mark_version[K](mut tx: Tx, labels: Table[K, Position], key: K) -> Result[(), Error]
 pub fn put_next[V](mut tx: Tx, t: SeqTable[V], v: V) -> Result[u64, Error]
 pub fn seq_fetch[V](tx: Tx, t: SeqTable[V], id: u64) -> Result[Option[V], Error]
 pub fn seq_get[V](r: Reader, s: Snapshot, t: SeqTable[V], id: u64) -> Result[Option[V], Error] waits
@@ -872,6 +873,8 @@ pub type CallInfo { id: CallId, at: u64, seed: u64, trace: Option[std.telemetry.
   - `seed = sm(sm(sm(sm(store.hi) ^ store.lo) ^ branch) ^ version)`, where `sm` is the splitmix64 output function: `z += 0x9E3779B97F4A7C15; z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9; z = (z ^ (z >> 27)) * 0x94D049BB133111EB; z ^ (z >> 31)`, all wrapping.
   - Check value: `sm(0) = 0xE220A8397B1DCDAF`, the published first output of splitmix64 seeded with 0. With `store = {1, 2}`, branch 0 and version 1, `seed = 0xC817A9BF84F9A191` (RUN, by a separate Python implementation; L18 uses both values).
 - The caller needs no frame kind. Its key is the prefix of the stream key, so the stream key names it.
+- A main-branch application transaction can name its commit with `mark_version(mut tx, labels, key)`. This writes the issuing StoreId, branch zero and the commit version as a `Position` at `key`. A side branch gets `Foreign`. The table's normal write checks apply. The label and the application's edits commit together. Aborting discards both. After a successful `position(mut db, done.ticket)`, the label names the acknowledged position.
+- A query can `fetch(tx, labels, key)`, and a snapshot reader can `get(r, s, labels, key)`. These reads retain their ordinary visibility and read-set rules. A later commit changes the label only if it edits that key. The label identifies an exact cut in the source Store. History retention still determines whether the fork planner can serve it.
 - Calling `info(mut tx)` exposes a CallId. A successful body that requested one advances the version even with no staged edits (§1.3). A skipped commit returns `Done.info = None`.
 
 ### 1.8 Call streams

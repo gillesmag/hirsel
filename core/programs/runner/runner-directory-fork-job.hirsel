@@ -43,6 +43,14 @@ fn directory_fork_refusal(take e: store.DeployError) -> places.ForkRefused {
     }
 }
 
+fn main_restore_target(at: places.ForkAt) -> store.RestoreTarget {
+    match at {
+        Latest => Latest,
+        Version(v) => Version(0, v),
+        At(t) => At(0, t),
+    }
+}
+
 fn directory_fork_step(
     capture: Dir,
     target: Dir,
@@ -54,11 +62,6 @@ fn directory_fork_step(
     let mut options = store.writer_opening(Directory, job.resident, store.default_settings())
     options.settings.create = Some(false)
     if let SelectFork(parent, at, attempt) = view job.step {
-        let selector: store.RestoreTarget = match at {
-            Latest => Latest,
-            Version(v) => Version(0, v),
-            At(t) => At(0, t),
-        }
         let mut nonce: Bytes = list.with_capacity(16)
         for i in 0u64 .. 16 {
             list.push(mut nonce, attempt[i])
@@ -70,7 +73,7 @@ fn directory_fork_step(
             c,
             options,
             (parent, take nonce),
-            selector,
+            main_restore_target(at),
             job.capture,
             verified_fork_release,
         )

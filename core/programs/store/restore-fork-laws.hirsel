@@ -12,8 +12,57 @@ fn test_fork_directory_founder_refuses_successor(
     let opening = writer_opening(Directory, 268435456, default_settings())
     let budget = ForkRestoreBytes(capture: 268435456, reseal: 268435456)
     let mut source_db = deploy_result(open(tasks, parent, c, r, opening))?
-    let rows = deploy_result(bucket_law_rows_table(mut source_db))?
-    deploy_result(b6_put_at(mut source_db, rows, 1, b"pinned", B6_T0 + 1000))?
+    let (
+        rows,
+        labels,
+    ) = deploy_result(law_pair(
+        mut source_db,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+        "labels",
+        std.codec.key_u64(),
+        (std.codec.of() : std.codec.Codec[Position]),
+    ))?
+    let Committed(
+        done,
+    ) = deploy_result(run(
+        mut source_db,
+        None,
+        (copy_env(rows), copy_env(labels)),
+        fn(mut tx, e) -> Result[(), Error] {
+            put(mut tx, e.0, 1u64, b"pinned")?
+            mark_version(mut tx, e.1, 1u64)
+        },
+    ))? else {
+        fail("mark and row did not commit")
+    }
+    let acknowledged = deploy_result(position(mut source_db, done.ticket))?
+    assert(acknowledged.branch == 0)
+    let Aborted(
+        Undone(value: Missing("abort label"), ..),
+    ) = deploy_result(run(
+        mut source_db,
+        None,
+        copy_env(labels),
+        fn(mut tx, marks) -> Result[(), Error] {
+            mark_version(mut tx, marks, 1u64)?
+            Error(Missing("abort label"))
+        },
+    ))? else {
+        fail("aborted label committed")
+    }
+    let selected = snapshot(source_db)
+    deploy_result(b6_put_at(mut source_db, rows, 2, b"later", B6_T0 + 2000))?
+    let rd = app_reader(deploy_result(reader(source_db))?)
+    let Some(label) = deploy_result(get(rd, snapshot(source_db), labels, 1u64))? else {
+        fail("application label disappeared after a later write")
+    }
+    let marked = label.version
+    assert(label.store == acknowledged.store && label.branch == acknowledged.branch)
+    assert(marked == acknowledged.version && marked == version(selected))
+    assert(deploy_result(get(rd, snapshot(source_db), rows, 2u64))? == Some(b"later"))
+    drop(take rd)
     let id = identity(source_db)
     let nonce = b"fork-journal-001"
     let capture = begin_fork_directory_capture(
@@ -36,6 +85,29 @@ fn test_fork_directory_founder_refuses_successor(
     )?
     let _ = export_fork_directory(take other, budget.capture)?
     release_export(mut source_db, other_nonce)
+    let main = snapshot(source_db)
+    let (side, _) = deploy_result(fork(mut source_db, "side", main))?
+    let Aborted(
+        Undone(value: Foreign, ..),
+    ) = deploy_result(run_on(
+        mut source_db,
+        side,
+        None,
+        copy_env(labels),
+        fn(mut tx, marks) -> Result[(), Error] {
+            mark_version(mut tx, marks, 3u64)
+        },
+    ))? else {
+        fail("a side branch issued a main-branch fork label")
+    }
+    let None = deploy_result(get(
+        deploy_result(reader(source_db))?,
+        deploy_result(snapshot_of(source_db, side))?,
+        labels,
+        3u64,
+    ))? else {
+        fail("refused side-branch write left a label")
+    }
     deploy_result(close(take source_db))?
     let future = Version(0, 0xffffffffffffffffu64)
     let Future(
@@ -79,7 +151,7 @@ fn test_fork_directory_founder_refuses_successor(
         c,
         opening,
         (id, nonce),
-        Latest,
+        Version(0, marked),
         budget.capture,
         plain_restore_release,
     )? else {
@@ -116,7 +188,18 @@ fn test_fork_directory_founder_refuses_successor(
     // An ordinary open starts the successor and writes a real commit there.
     let mut advancing = deploy_result(open(tasks, child, c, r, opening))?
     assert(version(snapshot(advancing)) == point.main_version)
-    let child_rows = deploy_result(bucket_law_rows_table(mut advancing))?
+    let child_rows = deploy_result(table(
+        mut advancing,
+        "rows",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    ))?
+    let child_reader = app_reader(deploy_result(reader(advancing))?)
+    assert(
+        deploy_result(get(child_reader, snapshot(advancing), child_rows, 1u64))? == Some(b"pinned"),
+    )
+    assert(deploy_result(get(child_reader, snapshot(advancing), child_rows, 2u64))? == None)
+    drop(take child_reader)
     deploy_result(b6_put_at(mut advancing, child_rows, 2, b"successor", B6_T0 + 2000))?
     let advanced = version(snapshot(advancing))
     assert(advanced > point.main_version)

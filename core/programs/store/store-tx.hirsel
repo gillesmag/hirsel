@@ -27,6 +27,19 @@ pub fn app_tx[A, R](mut tx: Tx, take arg: A, body: scoped[view] fn(mut Tx, take 
     take result
 }
 
+/// Label this main-branch commit in an application table. The label commits or
+/// rolls back with the other edits. Readers get its Position from the committed row.
+pub fn mark_version[K](mut tx: Tx, labels: Table[K, Position], key: K) -> Result[(), Error] {
+    let id = tx.info.id
+    if id.branch != 0 {
+        return Error(Foreign)
+    }
+    put(mut tx, labels, key, Position(store: id.store, branch: id.branch, version: id.version))?
+    // The body can fetch the position before a nested draft rolls its writes back.
+    let _ = info(mut tx)
+    Ok(())
+}
+
 /// Attach the caller's encoded result allowance to a transaction before invoking its body.
 /// Nested drafts inherit the allowance.
 pub fn bind_reply_room(mut tx: Tx, room: u64) {

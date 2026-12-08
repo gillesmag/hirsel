@@ -215,8 +215,16 @@ single run this retry caused if the call never committed. `Refused(HistoryUnavai
 the place no longer retains the stream, and the outcome stays unknown. `Error(Unsettled(pending))`
 hands the same handle back when this attempt was cut too. `settle` refuses locally with
 `CallerChanged` when the client's Caller is not the pending one, and with `Protocol` when `e`
-is not the pending entry. A body that wants its caller to learn the commit version returns
-`info(mut tx).id.version` in its reply; `Replied.version` is the delivery version.
+is not the pending entry. An entry can return `store.info(mut tx).id.version` in its successful reply.
+`Replied.version` is the delivery version and can advance between the call and a retry.
+
+To read the cut later, write the record and call `store.mark_version(mut tx, labels, id)?`
+in the same entry. A query can read the stored position with `store.fetch(tx, labels, id)?`.
+Given a Reader and Snapshot from `runner.trigger_snapshot(ctx)?`, call
+`runner.fork_at(r, s, labels, id)?`. Pass the returned `Some(at)`'s selector to
+`places.ensure_from` for the source Place. An unknown ID gives `None`. A restored
+child reading a label issued by its parent gets `Foreign`. A later write to another key
+leaves this cut unchanged.
 
 `client.start(mut c, e, a, deadline_ms, tag) -> Result[(), CallError]` starts a recovered
 `client.transact_entry` call and returns without waiting

@@ -1,3 +1,22 @@
+/// Read an application commit label at this snapshot and select that cut of its source Place.
+pub fn fork_at[K](
+    r: store.Reader,
+    s: store.Snapshot,
+    labels: store.Table[K, store.Position],
+    key: K,
+) -> Result[Option[places.ForkAt], store.Error] waits {
+    let Some(p) = store.get(r, s, labels, key)? else {
+        return Ok(None)
+    }
+    if p.store != store.snapshot_identity(s) || p.branch != 0 {
+        return Error(Foreign)
+    }
+    if p.version > store.version(s) {
+        return Error(NotCurrent(p.version))
+    }
+    Ok(Some(Version(p.version)))
+}
+
 // The private application frame ends at the Hub. Its keys are application keys
 // within the parameter's class. Only a durable Hub handoff can start Catalog work.
 pub type ForkGrant: codec + key + send {

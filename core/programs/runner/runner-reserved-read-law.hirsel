@@ -126,11 +126,19 @@ fn reserved_read_law(
         take grants,
     ) = trigger_law_head(take db, c, tasks, take to, take allowed, trace_sink)
     let mut head = take built
+    let labels = store.bind_declaration(
+        mut head.db,
+        Migrate,
+        fn(mut d) -> Result[store.Table[u64, store.Position], store.Error] {
+            let _ = trigger_law_schema(mut d)?
+            declare_fork_labels(mut d)
+        },
+    )?
     result
         .unwrap(register_attempt(
         mut head.r,
         code.describe(reserved_write_probe),
-        (store.copy_env(classes), store.copy_env(children)),
+        ((store.copy_env(classes), store.copy_env(children)), store.copy_env(labels)),
         reserved_write_probe,
         131072u64,
         DEFAULT_STEPS,
@@ -145,7 +153,22 @@ fn reserved_read_law(
     let Boundary(attempt, _) = view request.action else {
         fail("reserved read law: the granted run's first request is not its boundary")
     }
-    check_reserved_write(mut head, attempt)?
+    let marked = check_reserved_write(mut head, attempt)?
+    let Committed(
+        maintenance,
+    ) = store.run(
+        mut head.db,
+        None,
+        store.copy_env(classes),
+        fn(mut tx, registry) -> Result[(), store.Error] {
+            let mut row = option.unwrap(store.fetch(tx, registry, 3u32)?)
+            row.incarnation += 1
+            store.put(mut tx, registry, 3u32, row)
+        },
+    )? else {
+        fail("reserved-only update did not commit")
+    }
+    store.durable(mut head.db, maintenance.ticket)?
     let Ok((take app, pinned)) = trigger_law_snap(mut head, attempt) else {
         fail("reserved read law: a live attempt's snapshot was refused")
     }
@@ -157,6 +180,31 @@ fn reserved_read_law(
     } else {
         pinned
     }
+    assert(store.version(seen) > marked)
+    let Some(at) = fork_at(app, seen, labels, 10u64)? else {
+        fail("granted snapshot lost the fenced entry's label")
+    }
+    let Version(v) = at else {
+        fail("label returned an inexact selector")
+    }
+    assert(v == marked)
+    if !tiered {
+        let captured = triggers.law_directory(d)
+        let nonce = backup_law_attempt(1)
+        let job = result.unwrap(store.begin_backup(mut head.db, captured, clone(nonce)))
+        let _ = result.unwrap(store.export_copy(take job))
+        store.release_export(mut head.db, nonce)
+        let RestorePresent(
+            point,
+        ) = result.unwrap(store.plan_backup_restore(captured, main_restore_target(at))) else {
+            fail("the stamped capture did not cover the labelled entry")
+        }
+        assert(point.token.parent == hub && point.branch == 0 && point.version == marked)
+    }
+    let None = fork_at(app, seen, labels, 11u64)? else {
+        fail("unmarked key named a fork cut")
+    }
+    check_copied_fork_label(c, r, option.unwrap(store.get(app, seen, labels, 10u64)?))?
     let whole = store.reader(head.db)?
     let (_, effects_id) = store.table_identity(head.h.effects)
     let hidden: List[u32] = [classes_id, children_id]
@@ -239,28 +287,29 @@ fn reserved_write_probe(
     h: TriggerLawTables,
     _attempt: triggers.Attempt,
     take _arg: (),
-    tables: PlaceRegistry,
+    env: (PlaceRegistry, store.Table[u64, store.Position]),
 ) -> Result[u64, store.Error] {
     assert(
-        match store.fetch(tx, tables.0, 3u32) {
+        match store.fetch(tx, env.0.0, 3u32) {
             Error(Undeclared(_)) => true,
             _ => false,
         },
     )
     assert(
-        match store.fetch(tx, tables.1, "creserved") {
+        match store.fetch(tx, env.0.1, "creserved") {
             Error(Undeclared(_)) => true,
             _ => false,
         },
     )
     store.put(mut tx, h.effects, 10u64, 4343u64)?
-    Ok(4343u64)
+    store.mark_version(mut tx, env.1, 10u64)?
+    Ok(store.info(mut tx).id.version)
 }
 
 fn check_reserved_write(
     mut head: Head[TriggerContext, TriggerLawTables],
     attempt: triggers.Attempt,
-) -> Result[(), store.Error] waits {
+) -> Result[u64, store.Error] waits {
     let args: std.codec.Codec[()] = std.codec.of()
     let reply: std.codec.Codec[u64] = std.codec.of()
     let key = result.unwrap(attempt_key(code.describe(reserved_write_probe), args, reply))
@@ -276,14 +325,13 @@ fn check_reserved_write(
     let Ok(Returned(raw)) = result.unwrap(channel.receive(from)) else {
         fail("reserved read law: the fenced write did not return")
     }
-    if result.unwrap(std.codec.decode(reply, raw)) != 4343u64 {
-        fail("reserved read law: the fenced write returned a different value")
-    }
-    if store.get(store.reader(head.db)?, store.snapshot(head.db), head.h.effects, 10u64)?
-        != Some(4343u64) {
-        fail("reserved read law: the fenced write did not commit the application row")
-    }
-    Ok(())
+    let marked = result.unwrap(std.codec.decode(reply, raw))
+    assert(
+        store.get(store.reader(head.db)?, store.snapshot(head.db), head.h.effects, 10u64)?
+            == Some(4343u64),
+    )
+    assert(marked == store.version(store.snapshot(head.db)))
+    Ok(marked)
 }
 
 fn check_reserved_cursors(
@@ -358,8 +406,54 @@ fn replace_effect(mut _look: store.Lookup, _env: (), take value: u64) -> Result[
     Ok((value, value))
 }
 
+fn check_copied_fork_label(
+    c: Clock,
+    r: Random,
+    parent: store.Position,
+) -> Result[(), store.Error] waits {
+    let mut child = store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 67108864, store.default_settings()),
+    )?
+    let labels = store.bind_declaration(mut child, Migrate, declare_fork_labels)?
+    let Committed(
+        done,
+    ) = store.run(
+        mut child,
+        None,
+        (store.copy_env(labels), parent),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 0u64, e.1)?
+            store.mark_version(mut tx, e.0, 1u64)
+        },
+    )? else {
+        fail("could not write copied and local labels")
+    }
+    let acknowledged = store.position(mut child, done.ticket)?
+    let app = store.app_reader(store.reader(child)?)
+    let seen = store.snapshot(child)
+    let Error(Foreign) = fork_at(app, seen, labels, 0u64) else {
+        fail("copied parent label selected a cut in a different Store")
+    }
+    let Some(Version(v)) = fork_at(app, seen, labels, 1u64)? else {
+        fail("local label failed to name its cut")
+    }
+    assert(v == acknowledged.version)
+    store.close(take child)
+}
+
+fn declare_fork_labels(
+    mut d: store.Declare,
+) -> Result[store.Table[u64, store.Position], store.Error] {
+    let codec: std.codec.Codec[store.Position] = std.codec.of()
+    let labels = store.declare_table(mut d, "fork-labels", std.codec.key_u64(), codec)?
+    store.finish(mut d, take labels)
+}
+
 fn replaced_effects(mut d: store.Declare) -> Result[store.Table[u64, (u64, u64)], store.Error] {
     let _ = triggers.declare_tables(mut d)?
+    let _ = declare_fork_labels(mut d)?
     let name = "trigger-law-effects"
     store.evolve(mut d, name, store.read_list(0u64, list.new()), (), code.describe(replace_effect))?
     let codec: std.codec.Codec[(u64, u64)] = std.codec.of()

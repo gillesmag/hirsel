@@ -104,6 +104,10 @@ two rows' unique keys, delete one and put both. The probe records a `Point` on
 A `Migrate` backfill checks uniqueness per J as it merges its sorted runs, and a
 duplicate is `Conflict(name)` with the old catalog and rows unchanged.
 
+For the exact durable commit version, use `store.position(mut db, done.ticket)?.version`. For the version of a captured main-branch snapshot, use `store.version(s)`.
+
+To label an application commit for a later Place fork, declare an application table of `store.Position` keyed by your record ID. In the main-branch transaction that writes the record, call `store.mark_version(mut tx, labels, id)?`. It stages the position in the same transaction. An abort rolls the label back. A query reads the saved position with `store.fetch(tx, labels, id)?`, and a snapshot reader uses `store.get(r, s, labels, id)?`. The position keeps the source StoreId across backup and restore.
+
 `look(snapshot, body)` runs a view-Tx query under `isolate`, returning
 `Seen { value, version, reads }`, `Failed` or `Refused`. It publishes nothing and
 runs on a reader task without a Db. The checker refuses a write or `info(mut tx)`
