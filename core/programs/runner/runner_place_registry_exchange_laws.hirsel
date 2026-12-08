@@ -52,6 +52,7 @@ fn exchange_host_child(mut db: store.Db, place: String, instance: Bytes) -> Chil
         mut db,
         mut fences,
         mut epoch,
+        None,
         RegistryHostChildOp(string.from(place), clone(instance), take reply),
     ))
     result.unwrap(channel.receive(answer))
@@ -200,7 +201,14 @@ fn unreceived_retire_is_not_a_completed_withdrawal(
         let PlaceRegistryCommand(take command) = take input else {
             fail("the remove law sent the head a non-registry command")
         }
-        result.unwrap(handle_place_registry(mut db, mut fences, mut epoch, box.unbox(take command)))
+        result
+            .unwrap(handle_place_registry(
+            mut db,
+            mut fences,
+            mut epoch,
+            None,
+            box.unbox(take command),
+        ))
     }
     result.unwrap(task.join(take running))
     Ok(())
@@ -376,7 +384,14 @@ fn hub_registry_follows_the_template_authority(
         let PlaceRegistryCommand(take command) = take input else {
             fail("the template law sent the head a non-registry command")
         }
-        result.unwrap(handle_place_registry(mut db, mut fences, mut epoch, box.unbox(take command)))
+        result
+            .unwrap(handle_place_registry(
+            mut db,
+            mut fences,
+            mut epoch,
+            None,
+            box.unbox(take command),
+        ))
     }
     match task.join(take running) {
         Ok(()) => (),
@@ -435,7 +450,7 @@ fn exchange_registry_turn_with_read_failure(
                 result.unwrap(channel.send(reply, Error(take problem)))
             },
             take live => result
-                .unwrap(handle_place_registry(mut db, mut fences, mut epoch, take live)),
+                .unwrap(handle_place_registry(mut db, mut fences, mut epoch, None, take live)),
         }
     }
     if option.is_some(next_read) {
@@ -1249,6 +1264,44 @@ fn pending_fork_owns_one_birth_after_lost_handoff(
     let ChildNone = exchange_host_child(mut again, handoff.destination, owner) else {
         fail("the pending child became routable")
     }
+    for (
+        instance,
+        expected,
+        valid,
+    ) in [
+        (exchange_bytes(16, 2), store.identity(again), false),
+        (clone(owner), store.StoreId(hi: 72, lo: 91), false),
+        (clone(owner), store.identity(again), true),
+    ] {
+        let (to, turns): (Sender[HubPlacesTurn], Receiver[HubPlacesTurn]) = channel.new(1)
+        let (reply, answers): (Sender[ChildAnswer], Receiver[ChildAnswer]) = channel.new(1)
+        let mut fences: Map[u32, Bytes] = map.new()
+        let mut epoch = 0u64
+        handle_place_registry(
+            mut again,
+            mut fences,
+            mut epoch,
+            Some(channel.sender(to)),
+            RegistryForkStatusOp(
+                string.from(handoff.destination),
+                clone(instance),
+                expected,
+                take reply,
+            ),
+        )?
+        if let ChildSeated(_) = result.unwrap(channel.receive(answers)) {
+            fail("a pending birth answered Live")
+        }
+        match channel.try_receive(turns) {
+            Ok(ResumeFork(take work)) => {
+                let mut encoded: Bytes = b""
+                std.codec.encode(co, mut encoded, box.unbox(take work)) ?=> |_| Foreign
+                assert(valid && encoded == body)
+            },
+            Error(Empty) => assert(!valid),
+            _ => fail("unexpected broker turn for a disposition probe"),
+        }
+    }
     let RegistryConflict = place_registry_ensure(
         mut again,
         class,
@@ -1482,6 +1535,7 @@ fn seated_fork_becomes_visible_once_at_the_hub(
             mut db,
             mut fences,
             mut epoch,
+            None,
             RegistryForkStatusOp(
                 string.from(work.destination),
                 clone(instance),

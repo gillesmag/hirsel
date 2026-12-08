@@ -1097,7 +1097,7 @@ pub type PlaceRegistryOp: send =
     | RegistryForkStatusOp(String, Bytes, store.StoreId, Sender[ChildAnswer])
     | RegistryForkEpochOp(u32, Sender[Option[u64]])
     | RegistryCompleteForkOp(ForkHandoff, ForkCompletion, u64, Sender[Result[bool, store.Error]])
-    | RegistryNextForkOp(Option[String], Sender[Result[Option[ForkHandoff], store.Error]])
+    | RegistryNextForkOp(ForkLookup, Sender[Result[Option[ForkHandoff], store.Error]])
     | RegistryRemoveOp(
         PlaceClassBound,
         Bytes,
@@ -1134,15 +1134,36 @@ fn handle_place_registry(
     mut db: store.Db,
     mut fences: Map[u32, Bytes],
     mut class_epoch: u64,
+    broker: Option[Sender[HubPlacesTurn]],
     take op: PlaceRegistryOp,
 ) -> Result[(), store.Error] waits {
     match take op {
         RegistryForkStatusOp(take place, take instance, expected, take reply) => {
-            let answer = match fork_child_status(db, expected, place, instance) {
+            let mut answer = match fork_child_status(db, expected, place, instance) {
                 Ok(take a) => take a,
                 Error(Poisoned(e)) => return Error(Poisoned(e)),
                 Error(Fenced(e)) => return Error(Fenced(e)),
                 Error(_) => ChildUnavailable,
+            }
+            if let Some(to) = view broker {
+                if let ChildNone = view answer {
+                    match next_hub_fork(db, NamedFork(string.from(place))) {
+                        Ok(Some(take work)) => {
+                            if work.grant.hub_store == expected && work.grant.catalog == instance {
+                                // try_send-drop-ok: the Catalog repeats until the Hub publishes.
+                                let _ = channel.try_send(to, ResumeFork(box.new(take work)))
+                            } else {
+                                answer = ChildUnavailable
+                            }
+                        },
+                        Ok(None) => (),
+                        Error(Poisoned(e)) => return Error(Poisoned(e)),
+                        Error(Fenced(e)) => return Error(Fenced(e)),
+                        Error(_) => {
+                            answer = ChildUnavailable
+                        },
+                    }
+                }
             }
             // try_send-drop-ok: a lost status reply leaves the Catalog's private seat charged.
             let _ = channel.try_send(reply, take answer)
@@ -1432,7 +1453,10 @@ fn hub_parse_tail(frame: Bytes, mut at: u64) -> Option[(u64, List[Bytes], Option
     Some((param, take prefixes, take template))
 }
 
-type HubPlacesTurn: send = ManagerFrame(Bytes, Sender[Bytes]) | DelegateFrame(Box[HubDelegateTurn])
+type HubPlacesTurn: send =
+    ManagerFrame(Bytes, Sender[Bytes])
+    | DelegateFrame(Box[HubDelegateTurn])
+    | ResumeFork(Box[ForkHandoff])
 
 type HubPlacesTask: send {
     tasks: Tasks,
@@ -1574,6 +1598,11 @@ fn serve_hub_places(take job: HubPlacesTask) -> () waits {
             ManagerFrame(take frame, take answer) => {
                 let result = hub_handle_frame(head, classes, mut out_w, mut out_r, frame)
                 let _ = channel.send(answer, take result)
+            },
+            ResumeFork(take work) => {
+                if !retry_hub_fork(head, classes, box.unbox(take work), mut out_w, mut out_r) {
+                    break
+                }
             },
             DelegateFrame(take ask) => {
                 if !serve_delegated_turn(mut out_w, mut out_r, box.unbox(take ask)) {

@@ -381,19 +381,26 @@ fn fork_request_in_registry(
     }
 }
 
+type ForkLookup: send = AfterFork(Option[String]) | NamedFork(String)
+
 fn next_hub_fork(
     db: store.Db,
-    after: Option[String],
+    lookup: ForkLookup,
 ) -> Result[Option[ForkHandoff], store.Error] waits {
     let (classes, kids) = place_registry(db)?
     let names = store.place_names(db)?
     let rd = store.reader(db)?
     let snap = store.snapshot(db)
-    let from: store.Bound[String] = match after {
-        Some(a) => Excluded(string.from(a)),
-        None => Unbounded,
+    let from: store.Bound[String] = match lookup {
+        AfterFork(Some(a)) => Excluded(string.from(a)),
+        NamedFork(name) => Included(string.from(name)),
+        AfterFork(None) => Unbounded,
     }
-    let mut rows = store.scan(rd, snap, kids, take from, Unbounded)?
+    let end: store.Bound[String] = match lookup {
+        NamedFork(name) => Included(string.from(name)),
+        _ => Unbounded,
+    }
+    let mut rows = store.scan(rd, snap, kids, take from, take end)?
     while let Some((place, row)) = store.next(rd, mut rows)? {
         let Pending(intent, grant) = view row.fate else {
             continue
@@ -423,16 +430,16 @@ fn next_hub_fork(
     Ok(None)
 }
 
-fn pending_after(
+fn pending_fork(
     head: Sender[HeadInput],
-    after: Option[String],
+    lookup: ForkLookup,
 ) -> Option[Result[Option[ForkHandoff], store.Error]] waits {
     host_head(
         head,
         scoped fn(
             take done: Sender[Result[Option[ForkHandoff], store.Error]],
         ) -> Result[HeadInput, Capacity] {
-            Ok(PlaceRegistryCommand(box.new(RegistryNextForkOp(clone(after), take done))))
+            Ok(PlaceRegistryCommand(box.new(RegistryNextForkOp(clone(lookup), take done))))
         },
     )
 }
@@ -445,40 +452,48 @@ fn replay_hub_forks(
 ) -> bool waits {
     let mut after: Option[String] = None
     loop {
-        let looked = pending_after(head, after)
+        let looked = pending_fork(head, AfterFork(clone(after)))
         let Some(Ok(next)) = take looked else {
             return false
         }
         let Some(take handoff) = take next else {
             return true
         }
-        let previous = replace(mut after, Some(string.from(handoff.destination)))
-        let Some(
-            param,
-        ) = hub_class_slot(classes, place_class_number(handoff.grant.class_tag)) else {
-            continue
-        }
-        let Some(class) = hub_find_class(classes, int.widen(param)) else {
-            continue
-        }
-        let serial = match hub_fork_grant(class, handoff.grant.template, mut w, mut r) {
-            Ok(current) if current.grant == handoff.grant => current.withdrawal,
-            _ => continue,
-        }
-        // A remove may have won while the Catalog answered the grant check.
-        let Some(Ok(next_row)) = pending_after(head, previous) else {
-            return false
-        }
-        let Some(current) = next_row else {
-            continue
-        }
-        if current.destination != handoff.destination || current.grant != handoff.grant {
-            continue
-        }
-        if let None = send_hub_fork(head, mut w, mut r, class, current, serial) {
+        after = Some(string.from(handoff.destination))
+        if !retry_hub_fork(head, classes, handoff, mut w, mut r) {
             return false
         }
     }
+}
+
+fn retry_hub_fork(
+    head: Sender[HeadInput],
+    classes: List[PlaceClassBound],
+    handoff: ForkHandoff,
+    mut w: WriteHalf,
+    mut r: ReadHalf,
+) -> bool waits {
+    let Some(param) = hub_class_slot(classes, place_class_number(handoff.grant.class_tag)) else {
+        return true
+    }
+    let Some(class) = hub_find_class(classes, int.widen(param)) else {
+        return true
+    }
+    let serial = match hub_fork_grant(class, handoff.grant.template, mut w, mut r) {
+        Ok(current) if current.grant == handoff.grant => current.withdrawal,
+        _ => return true,
+    }
+    // A remove may have won while the Catalog answered the grant check.
+    let Some(Ok(next)) = pending_fork(head, NamedFork(string.from(handoff.destination))) else {
+        return false
+    }
+    let Some(current) = next else {
+        return true
+    }
+    if current.grant != handoff.grant || current.birth != handoff.birth {
+        return true
+    }
+    option.is_some(send_hub_fork(head, mut w, mut r, class, current, serial))
 }
 
 fn send_hub_fork(

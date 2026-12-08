@@ -640,6 +640,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     mut head.db,
                     mut state.class_decisions,
                     mut state.class_decision_epoch,
+                    head.ports.hub_catalog,
                     box.unbox(take op),
                 )?
                 continue

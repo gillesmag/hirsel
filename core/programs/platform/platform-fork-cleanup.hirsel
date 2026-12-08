@@ -206,7 +206,7 @@ fn probe_fork_disposition(mut h: Host, now: Now, mut out: List[launcher.Request]
             take work
         },
     }
-    if option.is_none(work.verified) || map.contains(h.sought_lookups, work.target.name) {
+    if map.contains(h.sought_lookups, work.target.name) {
         return
     }
     let Ok(reader) = store.reader(h.db) else {
