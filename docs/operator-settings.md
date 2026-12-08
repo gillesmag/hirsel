@@ -22,6 +22,14 @@ Runner binds this setting at Place activation. The Place owner can override the 
 
 Commits the reserved terminal reply on this refusal. Changing the count leaves each claim's terminal reservation intact. Refuses zero and values outside the input type.
 
+<a id="place-ws-assembly-ms"></a>
+
+## `place.ws_assembly_ms`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in milliseconds. The default is 30000 and the range is 1 through 18446744073709.
+
+Bounds the time from the first incomplete WebSocket message until it completes. Bytes and control frames leave that deadline fixed. Refuses zero or a duration that cannot be represented in nanoseconds.
+
 <a id="place-call-window-calls"></a>
 
 ## `place.call_window.calls`

@@ -539,6 +539,7 @@ pub fn apply_place[G: send, H: shareable + inert + send, S: send, A: send](
     session.socket.upgrade_ms = expanded.session.socket.upgrade_ms
     session.socket.hello_ms = expanded.session.socket.hello_ms
     session.socket.close_ms = expanded.session.socket.close_ms
+    session.socket.assembly_ms = expanded.session.socket.assembly_ms
     session.socket.idle_ms = expanded.session.socket.idle_ms
     expanded.session = take session
     expanded.max_sessions = selected.wire.sessions

@@ -13,6 +13,7 @@ pub type Place {
     subscription_read_bytes: Option[u64],
     frame_bytes: Option[u64],
     stream_queue: Option[u64],
+    ws_assembly_ms: Option[u64],
     room_msg_blocks: Option[u64],
     room_ring_bytes: Option[u64],
     upkeep: Option[Upkeep],
@@ -99,6 +100,7 @@ pub opaque type BoundPlace: shareable + send {
     room: Option[(runner.RoomPolicy, Source, String)],
     upkeep: UpkeepPolicy,
     http: HttpPolicy,
+    ws_assembly_ms: Option[u64],
     recovery_ns: u64,
     max_refusals: u8,
     first_tick: Option[u64],
@@ -319,6 +321,24 @@ pub fn http_policy(settings: BoundPlace) -> HttpPolicy {
     clone(settings.http)
 }
 
+fn ws_assembly_setting() -> Setting {
+    Setting(
+        key: "place.ws_assembly_ms",
+        anchor: "place-ws-assembly-ms",
+        value_type: "u64",
+        unit: "milliseconds",
+        default_value: std.wsock.DEFAULT_ASSEMBLY_MS,
+        min: 1u64,
+        max: std.wsock.MAX_ASSEMBLY_MS,
+        effect: "Bounds the time from the first incomplete WebSocket message until it completes. Bytes and control frames leave that deadline fixed.",
+        refusal: "Refuses zero or a duration that cannot be represented in nanoseconds.",
+    )
+}
+
+pub fn ws_assembly_ms(settings: BoundPlace, supplied: u64) -> u64 noalloc {
+    option.unwrap_or(settings.ws_assembly_ms, supplied)
+}
+
 pub fn defaults() -> BoundPlace {
     BoundPlace(
         template_funds: runner.publisher_allowance(None),
@@ -326,6 +346,7 @@ pub fn defaults() -> BoundPlace {
         room: None,
         upkeep: upkeep_defaults(),
         http: http_defaults(),
+        ws_assembly_ms: None,
         recovery_ns: recover_ms().default_value * NS_PER_MS,
         max_refusals: int.narrow(recover_max().default_value),
         first_tick: None,
@@ -483,6 +504,7 @@ pub fn resolve(
         subscription_read_bytes: None,
         frame_bytes: None,
         stream_queue: None,
+        ws_assembly_ms: None,
         room_msg_blocks: None,
         room_ring_bytes: None,
         upkeep: None,
@@ -580,12 +602,26 @@ pub fn resolve(
         place,
     )?
     let desk = resolve_desk(instance.desk, template.desk, document, place)?
+    let assembly = ws_assembly_setting()
+    let (
+        ms,
+        source,
+    ) = selected(instance.ws_assembly_ms, template.ws_assembly_ms, assembly.default_value)
+    if ms < assembly.min || ms > assembly.max {
+        return Error(range(assembly, ms, source, document, place))
+    }
+    let assembly_override = if let Default = source {
+        None
+    } else {
+        Some(ms)
+    }
     Ok(BoundPlace(
         template_funds: funds_of(template),
         instance_funds: funds_of(instance),
         room,
         upkeep: take upkeep,
         http,
+        ws_assembly_ms: assembly_override,
         recovery_ns: period_ns,
         max_refusals: count,
         first_tick: Some(first_tick),
@@ -831,6 +867,7 @@ pub fn reference() -> String {
     for setting in [
         recover_ms(),
         recover_max(),
+        ws_assembly_setting(),
         window_calls(),
         window_bytes(),
         reclaim_delay(),

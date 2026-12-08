@@ -224,6 +224,9 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let mut local_handles = take granted_members
     let mut wire_config = take supplied_config
     wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
+    wire_config
+        .socket
+        .assembly_ms = operator.ws_assembly_ms(settings, wire_config.socket.assembly_ms)
     let idle = if fields.idle_ms == 0u64 {
         configured_idle
     } else {

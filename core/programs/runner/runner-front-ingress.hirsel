@@ -195,6 +195,7 @@ pub type FrontChargeSample: send {
     connections: u64,
     sessions: u64,
     rows: u64,
+    row_deadlines: u64,
     h1_readers: u64,
     h1_writers: u64,
     local_inputs: u64,
@@ -476,8 +477,8 @@ type FrontRow {
     scratch: bool,
     shared: bool,
     shared_key: u64,
-    assembling: bool,
-    serial: u64,
+    assembly_ns: u64,
+    timer: Option[u64],
     state: RowState,
     told: bool,
     // The peer's end of input has arrived.
@@ -512,8 +513,7 @@ type FrontGroup {
     scratch_left: u64,
     spans: List[(u64, u64)],
     batch: Bytes,
-    closing: Deque[(u64, u64)],
-    slow: Deque[(u64, u64, u64)],
+    deadlines: List[FrontDeadline],
     last_connection: u64,
     last_session: u64,
     cfg: std.http.Config,
@@ -909,7 +909,8 @@ fn stop_front_client_notify(
             drop(take input)
         }
         if let Some(take row_box) = map.remove(mut group.rows, s) {
-            let row = box.unbox(take row_box)
+            let mut row = box.unbox(take row_box)
+            front_set_deadline(mut group, s, mut row, None)
             if row.shared && (row.shared_key == s || h1_is_shared_key(row.shared_key)) {
                 if let Some(mut shared) = group.shared {
                     let _ = host.shared_remove(mut shared, row.shared_key)
@@ -1224,8 +1225,8 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
             }
             switch_front_leg(mut group, session, out)
         },
-        Framed(session, maximum, close_ms) => {
-            if !front_framed(mut group, session, maximum, close_ms, out) {
+        Framed(session, maximum, close_ms, assembly_ms) => {
+            if !front_framed(mut group, session, maximum, close_ms, assembly_ms, out) {
                 return false
             }
             switch_front_leg(mut group, session, out)
@@ -1236,6 +1237,9 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
             byte_count,
         ) => front_bound(mut group, session, calls, byte_count, out),
         Reusable(session) => {
+            if map.contains(group.rows, session) {
+                return false
+            }
             if let Some(take work) = map.remove(mut group.draining_work, session) {
                 mux_peer_send_work_done(mut group, take work)
             }
@@ -1659,7 +1663,7 @@ fn run_front_group(
             && group.refusing == 0u64 {
             break
         }
-        let arrived = if wake == 18446744073709551615u64 {
+        let arrived = if wake == 18446744073709551615u64 && list.len(group.deadlines) == 0u64 {
             match channel.receive(inbox) {
                 Ok(take item) => Some(take item),
                 Error(_) => break,
@@ -1831,6 +1835,7 @@ fn run_front_group(
                     connections: map.len(group.connections),
                     sessions: map.len(group.sessions),
                     rows: map.len(group.rows),
+                    row_deadlines: list.len(group.deadlines),
                     h1_readers: map.len(group.h1_readers),
                     h1_writers: map.len(group.h1_writers),
                     local_inputs: map.len(group.local_inputs),

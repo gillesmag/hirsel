@@ -69,7 +69,7 @@ fn framed_law(n: Net, c: Clock, tasks: Tasks) -> FramedLaw waits {
 // Place's listener orders them.
 fn framed_law_open(mut law: FramedLaw, n: Net, maximum: u64) -> (u64, ReadHalf, WriteHalf) waits {
     let address = law.address
-    framed_law_open_at(mut law, n, maximum, address, false)
+    framed_law_open_at(mut law, n, maximum, address, false, std.wsock.DEFAULT_ASSEMBLY_MS)
 }
 
 fn framed_law_open_at(
@@ -78,6 +78,7 @@ fn framed_law_open_at(
     maximum: u64,
     address: Addr,
     routed: bool,
+    assembly_ms: u64,
 ) -> (u64, ReadHalf, WriteHalf) waits {
     let client = result.unwrap(host.connect(n, address, Never))
     let (take from_front, take to_front) = net.split(take client)
@@ -114,7 +115,7 @@ fn framed_law_open_at(
     if !read_exact(mut reader, mut echoed, list.len(reply), Never) {
         fail("no 101")
     }
-    framed_law_send(mut law, Framed(session, maximum, 1000u64))
+    framed_law_send(mut law, Framed(session, maximum, 1000u64, assembly_ms))
     (session, take reader, take writer)
 }
 
@@ -443,7 +444,14 @@ fn row_law_guard_case(
         session,
         take input,
         _output,
-    ) = framed_law_open_at(mut law, network, 1024u64, address, routed)
+    ) = framed_law_open_at(
+        mut law,
+        network,
+        1024u64,
+        address,
+        routed,
+        std.wsock.DEFAULT_ASSEMBLY_MS,
+    )
     let mut client = take input
     let mut other_client = take other_input
     let until = At(watchdog, std.clock.deadline_after_ms(host.mono_ns(watchdog), 5000u64))
@@ -972,6 +980,7 @@ fn local_write_law_framed(
     take to_place: FrontOutput,
     take from_front: FrontInput,
     until: Until,
+    assembly_ms: u64,
 ) -> Result[(Inbox[Bytes], u64, FrontOutput, FrontInput, core.Client[Bytes]), String] waits {
     let (
         take back,
@@ -992,7 +1001,7 @@ fn local_write_law_framed(
     let Some(Open(session, ..)) = local_guard_receive_until(input, until) else {
         return Error("the Front failed to announce the dial")
     }
-    let framed = option.unwrap(encode_front_output(Framed(session, 1024u64, 1000u64)))
+    let framed = option.unwrap(encode_front_output(Framed(session, 1024u64, 1000u64, assembly_ms)))
     if !write_front_frame(mut output, framed, 4096u64) {
         return Error("the Front dropped Framed")
     }
@@ -1062,14 +1071,26 @@ fn front_local_guard_revokes_blocked_write_with_4402(
         take to_second,
         take after_first,
         take slow_to,
-    ) = local_write_law_framed(dialer, take output, take from_front, until)?
+    ) = local_write_law_framed(
+        dialer,
+        take output,
+        take from_front,
+        until,
+        std.wsock.DEFAULT_ASSEMBLY_MS,
+    )?
     let (
         take fast,
         fast_session,
         take after_dials,
         take reports_in,
         take fast_to,
-    ) = local_write_law_framed(dialer, take to_second, take after_first, until)?
+    ) = local_write_law_framed(
+        dialer,
+        take to_second,
+        take after_first,
+        until,
+        std.wsock.DEFAULT_ASSEMBLY_MS,
+    )?
     let mut to = take after_dials
     let mut reports = take reports_in
     let send_out = fn(mut link: FrontOutput, take msg: FrontOut) waits {
@@ -1208,7 +1229,7 @@ fn framed_owner_law_open(
         || answer != accepted {
         return Error("the peer did not receive the 101 response")
     }
-    framed_law_send(mut law, Framed(session, 1024u64, 1000u64))
+    framed_law_send(mut law, Framed(session, 1024u64, 1000u64, std.wsock.DEFAULT_ASSEMBLY_MS))
     Ok((session, take reader, take writer))
 }
 
@@ -1518,5 +1539,250 @@ fn front_watermark_gate_orders_and_discards(
         Error(Reset) => (),
         _ => return Error("uncovered staged unit leaked to client on Place disconnect"),
     }
+    Ok(())
+}
+
+// The private link's old payload cannot create a framed row. The oracle fixes
+// its exact tag, widths and order independently of the link codec.
+@test
+fn front_assembly_wire_layout() -> Result[(), ()] {
+    let old =
+        b"\x07\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\xe8\x03\x00\x00\x00\x00\x00\x00"
+    let mut expected = clone(old)
+    list.append(mut expected, b"\x0a\x00\x00\x00\x00\x00\x00\x00")
+    assert(option.unwrap(encode_front_output(Framed(1u64, 1024u64, 1000u64, 10u64))) == expected)
+    assert(option.is_none(decode_front_output(old)))
+    let mut invalid = clone(old)
+    list.append(mut invalid, b"\x00\x00\x00\x00\x00\x00\x00\x00")
+    assert(option.is_none(decode_front_output(invalid)))
+    Ok(())
+}
+
+fn front_assembly_fragment() -> Bytes {
+    let mut frame = framed_law_frame(2u8, b"\x00\x00\x00\x00a")
+    list.append(mut frame, framed_law_frame(137u8, b"p"))
+    take frame
+}
+
+@test
+fn front_assembly_orders_and_cancels(watchdog: Clock, tasks: Tasks) -> Result[(), String] waits {
+    let (clock, take handle) = provide.clock(0u64, 0u64)
+    let mut time = take handle
+    let (n, take port) = provide.net(bytes 65536u64)
+    let serving_net = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take port, clock, tasks, n),
+        event_law_net,
+    )
+    let mut law = framed_law(n, clock, tasks)
+    let addr = law.address
+    let until = At(watchdog, std.clock.deadline_after_ms(host.mono_ns(watchdog), 5000u64))
+    let (long, _, take long_out) = framed_law_open_at(mut law, n, 1024u64, addr, false, 90000u64)
+    let mut long_writer = take long_out
+    framed_law_send(mut law, Credit(long, 2u64))
+    assert(edge_law_send_all(mut long_writer, front_assembly_fragment(), until))
+    let Some(Control(long_ping, 9u8, _)) = row_law_receive_until(mut law, until) else {
+        return Error("long row did not receive Ping")
+    }
+    assert(long_ping == long)
+    let (
+        short,
+        take short_in,
+        take short_out,
+    ) = framed_law_open_at(mut law, n, 1024u64, addr, false, 10u64)
+    let mut short_reader = take short_in
+    let mut short_writer = take short_out
+    framed_law_send(mut law, Credit(short, 1u64))
+    assert(edge_law_send_all(mut short_writer, front_assembly_fragment(), until))
+    let Some(Control(short_ping, 9u8, _)) = row_law_receive_until(mut law, until) else {
+        return Error("short row did not receive Ping")
+    }
+    assert(short_ping == short)
+    let (
+        renewed,
+        take renew_in,
+        take renew_out,
+    ) = framed_law_open_at(mut law, n, 1024u64, addr, false, 10u64)
+    let mut renew_reader = take renew_in
+    let mut renew_writer = take renew_out
+    framed_law_send(mut law, Credit(renewed, 3u64))
+    assert(edge_law_send_all(mut renew_writer, front_assembly_fragment(), until))
+    let Some(Control(renew_ping, 9u8, _)) = row_law_receive_until(mut law, until) else {
+        return Error("renewed row did not receive its first Ping")
+    }
+    assert(renew_ping == renewed)
+
+    core.clock.advance_to(mut time, 9999999u64)
+    let mut next = framed_law_frame(128u8, b"b")
+    list.append(mut next, front_assembly_fragment())
+    assert(edge_law_send_all(mut renew_writer, next, until))
+    let Some(Messages(spans, data)) = row_law_receive_until(mut law, until) else {
+        return Error("the final byte before expiry did not complete the message")
+    }
+    assert(list.len(spans) == 1u64 && spans[0u64].0 == renewed && data == b"\x00\x00\x00\x00ab")
+    let Some(Control(next_ping, 9u8, _)) = row_law_receive_until(mut law, until) else {
+        return Error("the second fragment did not reach the renewed row")
+    }
+    assert(next_ping == renewed)
+
+    core.clock.advance_to(mut time, 10000000u64)
+    let Some(Closed(first, Slow)) = row_law_receive_until(mut law, until) else {
+        return Error("the shortest deadline did not wake the Front")
+    }
+    assert(first == short)
+    let mut drain: Bytes = list.with_capacity(4u64)
+    assert(result.unwrap(host.recv_bounded(mut short_reader, mut drain, 4u64, until)) == 0u64)
+
+    assert(edge_law_send_all(mut long_writer, framed_law_frame(128u8, b"c"), until))
+    let Some(Messages(long_spans, long_data)) = row_law_receive_until(mut law, until) else {
+        return Error("a stale wake closed a later row")
+    }
+    assert(
+        list.len(long_spans) == 1u64
+            && long_spans[0u64].0 == long
+            && long_data == b"\x00\x00\x00\x00ac",
+    )
+
+    core.clock.advance_to(mut time, 19999999u64)
+    let Some(Closed(last, Slow)) = row_law_receive_until(mut law, until) else {
+        return Error("the next partial message did not get its own deadline")
+    }
+    assert(last == renewed)
+    assert(result.unwrap(host.recv_bounded(mut renew_reader, mut drain, 4u64, until)) == 0u64)
+    let FramedLaw(group: take group, ..) = take law
+    let _ = task.cancel_join(take group)
+    let _ = task.cancel_join(take serving_net)
+    Ok(())
+}
+
+@test
+fn front_assembly_local_storage(watchdog: Clock, tasks: Tasks) -> Result[(), String] waits {
+    let (clock, take handle) = provide.clock(0u64, 0u64)
+    let mut time = take handle
+    let (take dialer, take dials) = result.unwrap(std.wsock.dials(2u64))
+    let (take host_link, take place_link) = local_front_link()
+    let (control, take mail) = front_group_control(8u64)
+    let group = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take dials, take host_link, tasks, clock, take mail),
+        fn(take job) waits {
+            let (take arrivals, take link, workers, front_clock, take commands) = take job
+            let mut cfg = std.http.defaults()
+            cfg.sockets_max = 2u64
+            let _ = run_front_group(
+                LocalDials(take arrivals, std.wsock.defaults(std.http_origin.native_origin())),
+                take link,
+                workers,
+                front_clock,
+                take cfg,
+                GroupLimits(
+                    generation: 1u64,
+                    frame: 4096u64,
+                    reader_bytes: 262144u64,
+                    writer_bytes: 131072u64,
+                    scratch: 4096u64,
+                ),
+                Some(take commands),
+                None,
+            )
+        },
+    )
+    let (take input, take initial_output) = split_front_link(take place_link)
+    let mut opening = take initial_output
+    let routes: List[(String, String)] = [("GET", "/hirsel")]
+    assert(write_front_frame(
+        mut opening,
+        option.unwrap(encode_front_output(Routes(take routes))),
+        4096u64,
+    ))
+    let until = At(watchdog, std.clock.deadline_after_ms(host.mono_ns(watchdog), 5000u64))
+    let (
+        take holder,
+        first,
+        take first_link,
+        take first_reports,
+        take holding,
+    ) = local_write_law_framed(dialer, take opening, take input, until, 10u64)?
+    let (
+        take receiver,
+        cycling,
+        take link,
+        take reports,
+        take sending,
+    ) = local_write_law_framed(dialer, take first_link, take first_reports, until, 90000u64)?
+    let mut sent = take link
+    for (id, credit) in [(first, 1u64), (cycling, 4096u64)] {
+        assert(write_front_frame(
+            mut sent,
+            option.unwrap(encode_front_output(Credit(id, credit))),
+            4096u64,
+        ))
+    }
+    result.unwrap(conn.send(holding, front_assembly_fragment()))
+    let Some(Control(held, 9u8, _)) = local_guard_receive_until(reports, until) else {
+        return Error("the holding dial's partial message never armed")
+    }
+    assert(held == first)
+    for _ in 0u64 .. 2048u64 {
+        result.unwrap(conn.send(sending, front_assembly_fragment()))
+        let Some(Control(id, 9u8, _)) = local_guard_receive_until(reports, until) else {
+            return Error("the cycling dial did not get its Ping")
+        }
+        assert(id == cycling)
+        result.unwrap(conn.send(sending, framed_law_frame(128u8, b"b")))
+        let Some(Messages(spans, data)) = local_guard_receive_until(reports, until) else {
+            return Error("the cycling dial did not complete its message")
+        }
+        assert(list.len(spans) == 1u64 && spans[0u64].0 == cycling && data == b"\x00\x00\x00\x00ab")
+    }
+    let sample = result.unwrap(front_group_measure(control, until))
+    assert(sample.rows == 2u64 && sample.row_deadlines == 1u64)
+    core.clock.advance_to(mut time, 10000000u64)
+    let Some(Closed(id, Slow)) = local_guard_receive_until(reports, until) else {
+        return Error("the silent local dial did not wake at its deadline")
+    }
+    assert(id == first)
+    let Error(Closed) = conn.receive_until(holder, until) else {
+        return Error("the timed-out dial transport stayed open")
+    }
+    let after = result.unwrap(front_group_measure(control, until))
+    assert(after.rows == 1u64 && after.row_deadlines == 0u64)
+    let _ = take receiver
+    let _ = task.cancel_join(take group)
+    Ok(())
+}
+
+@test
+fn front_assembly_place_resolution() -> Result[(), ()] {
+    let defaults = result.unwrap(window_settings(b"operator.Settings()", 0u64))
+    let cfg = std.wsock.defaults(std.http_origin.native_origin())
+    assert(operator.ws_assembly_ms(defaults, cfg.assembly_ms) == 30000u64)
+    assert(operator.ws_assembly_ms(defaults, 90000u64) == 90000u64)
+    let template = result
+        .unwrap(window_settings(
+        b"operator.Settings(place_template: Some(Place(ws_assembly_ms: Some(90000))))",
+        0u64,
+    ))
+    assert(operator.ws_assembly_ms(template, cfg.assembly_ms) == 90000u64)
+    let instance = result
+        .unwrap(window_settings(
+        b"operator.Settings(place_template: Some(Place(ws_assembly_ms: Some(90000))), places: Some([(\"wire\", Place(ws_assembly_ms: Some(10)))]))",
+        0u64,
+    ))
+    assert(operator.ws_assembly_ms(instance, cfg.assembly_ms) == 10u64)
+    let Some(
+        refusal,
+    ) = window_range(
+        b"operator.Settings(places: Some([(\"wire\", Place(ws_assembly_ms: Some(0)))]))",
+        0u64,
+    ) else {
+        return Error(())
+    }
+    let PlaceInstance = refusal.source else {
+        return Error(())
+    }
+    assert(refusal.key == "place.ws_assembly_ms" && refusal.value == 0u64)
     Ok(())
 }

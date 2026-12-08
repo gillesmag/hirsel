@@ -73,9 +73,13 @@ pool. A receive that times out before the deadline is stale readiness: the
 loan returns and the reader waits again. A refused loan is `Allocation`.
 `settle` trades a loan that still holds unread read-ahead for storage of only
 the unread tail, for an owner about to park the reader.
-An incomplete message has a 30-second deadline from its first partial frame.
-Arriving bytes and interleaved controls leave that deadline fixed. Expiry
-returns `Protocol(1001)`.
+The first incomplete message starts an absolute deadline of `Config.assembly_ms`
+milliseconds. The default is 30,000 and the accepted range is 1 through
+18,446,744,073,709. Arriving bytes and interleaved controls leave that deadline
+fixed. Completion clears it, and any subsequent incomplete message starts its
+own deadline. A socket wait uses the earlier of the caller and assembly
+deadlines. Assembly expiry returns `Protocol(1001)` before accepting more
+bytes. A local reader checks expiry when it regains control from its inbox.
 `awaiting_message` is true on a live reader when the input is exhausted at a
 message boundary. The reader can refill immediately there. Read-ahead and
 incomplete messages go through the decoder first.

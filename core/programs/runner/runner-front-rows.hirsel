@@ -2,6 +2,104 @@
 // frames against the Place's grant, carries the close handshake both ways, and keeps the
 // group's close and slow deadlines.
 //
+// Assembly belongs to a Live row. Close wait belongs to a row leaving Live,
+// so the two kinds share one reserved heap slot per socket.
+type FrontDeadline {
+    at: u64,
+    session: u64,
+}
+
+fn front_row_deadline(group: FrontGroup, row: FrontRow) -> Option[u64] noalloc {
+    match row.timer {
+        Some(i) => Some(group.deadlines[i].at),
+        None => None,
+    }
+}
+
+fn front_start_close_wait(mut group: FrontGroup, session: u64, mut row: FrontRow) {
+    if row.timer == None {
+        let end = std.clock.deadline_after_ms(host.mono_ns(group.clock), row.close_ms)
+        front_set_deadline(mut group, session, mut row, Some(end))
+    }
+}
+
+fn front_deadline_less(a: FrontDeadline, b: FrontDeadline) -> bool noalloc {
+    a.at < b.at || a.at == b.at && a.session < b.session
+}
+
+fn front_reindex(mut group: FrontGroup, at: u64) {
+    let session = group.deadlines[at].session
+    let changed = map.update(
+        mut group.rows,
+        session,
+        scoped fn(mut row: Box[FrontRow]) {
+            row.timer = Some(at)
+        },
+    )
+    assert(option.is_some(changed))
+}
+
+// The node at start may move in either direction. Other nodes pass through
+// their final positions one at a time, and only their row indices change.
+fn front_fix_deadline(mut group: FrontGroup, initial: u64) -> u64 {
+    let mut at = initial
+    while at > 0u64 {
+        let parent = (at - 1u64) / 2u64
+        if !front_deadline_less(group.deadlines[at], group.deadlines[parent]) {
+            break
+        }
+        list.swap(mut group.deadlines, at, parent)
+        front_reindex(mut group, at)
+        at = parent
+    }
+    if at != initial {
+        return at
+    }
+    let count = list.len(group.deadlines)
+    while at < count / 2u64 {
+        let left = at * 2u64 + 1u64
+        let right = left + 1u64
+        let child = if right < count
+            && front_deadline_less(group.deadlines[right], group.deadlines[left]) {
+            right
+        } else {
+            left
+        }
+        if !front_deadline_less(group.deadlines[child], group.deadlines[at]) {
+            break
+        }
+        list.swap(mut group.deadlines, at, child)
+        front_reindex(mut group, at)
+        at = child
+    }
+    at
+}
+
+// Callers have taken row out of the map. A sift updates the rows it passes
+// and returns the final index of the moving node to its owner.
+fn front_set_deadline(mut group: FrontGroup, session: u64, mut row: FrontRow, at: Option[u64]) {
+    match (row.timer, at) {
+        (None, None) => (),
+        (None, Some(end)) => {
+            let i = list.len(group.deadlines)
+            list.push(mut group.deadlines, FrontDeadline(at: end, session))
+            row.timer = Some(front_fix_deadline(mut group, i))
+        },
+        (Some(i), Some(end)) => {
+            let _ = list.set(mut group.deadlines, i, FrontDeadline(at: end, session))
+            row.timer = Some(front_fix_deadline(mut group, i))
+        },
+        (Some(i), None) => {
+            let _ = list.swap_remove(mut group.deadlines, i)
+            row.timer = None
+            if i < list.len(group.deadlines) {
+                let moved = front_fix_deadline(mut group, i)
+                front_reindex(mut group, moved)
+            }
+        },
+    }
+}
+
 // Tell the Place the session ended and send the peer the Close frame. With `last`
 // the writer ends the connection after the frame; otherwise the row waits for the
 // peer's end or its close deadline. False when the connection has to go now.
@@ -15,6 +113,7 @@ fn front_dismiss(
     out: Sender[FrontIn],
 ) -> Option[bool] {
     if row.state == Live {
+        front_set_deadline(mut group, session, mut row, None)
         row.state = Dismissed
         row.told = true
         row.backlog = deque.new()
@@ -32,10 +131,7 @@ fn front_dismiss(
         CloseFrame(front_close_frame(sent), last),
     )
     if queued && !last {
-        deque.push_back(
-            mut group.closing,
-            (std.clock.deadline_after_ms(host.mono_ns(group.clock), row.close_ms), session),
-        )
+        front_start_close_wait(mut group, session, mut row)
     }
     Some(queued)
 }
@@ -74,14 +170,12 @@ fn front_echoing(
     row.told = true
     row.backlog = deque.new()
     row.uncovered = 0u64
-    row.assembling = false
     if !front_send(mut group, out, Closed(session, PeerClose(code))) {
+        front_set_deadline(mut group, session, mut row, None)
         return None
     }
-    deque.push_back(
-        mut group.closing,
-        (std.clock.deadline_after_ms(host.mono_ns(group.clock), row.close_ms), session),
-    )
+    let end = std.clock.deadline_after_ms(host.mono_ns(group.clock), row.close_ms)
+    front_set_deadline(mut group, session, mut row, Some(end))
     Some(true)
 }
 
@@ -209,6 +303,13 @@ fn front_row_decode(
                 _ => continue,
             }
         }
+        let now = host.mono_ns(group.clock)
+        let assembly = front_row_deadline(group, row)
+        if let Some(end) = assembly {
+            if now >= end {
+                return front_dismiss(mut group, session, mut row, Slow, None, false, out)
+            }
+        }
         // A Call sent behind the Hello is judged against the grant its Welcome issues.
         // Until then it may fill no more than the fixed loan.
         let stated = row.stated
@@ -254,6 +355,14 @@ fn front_row_decode(
             row.scratch = true
             group.scratch_left -= maximum
         }
+        if std.websocket.incomplete(row.decoder) {
+            if assembly == None {
+                let end = int.saturating_add(now, row.assembly_ns)
+                front_set_deadline(mut group, session, mut row, Some(end))
+            }
+        } else {
+            front_set_deadline(mut group, session, mut row, None)
+        }
         let refusal: u16 = match take decoded {
             Need => break,
             Ended => break,
@@ -277,7 +386,6 @@ fn front_row_decode(
                 0u16
             },
             Message(take payload) => {
-                row.assembling = false
                 if list.len(payload) < 4u64 {
                     1007u16
                 } else {
@@ -341,22 +449,6 @@ fn front_row_decode(
         if !front_row_flush(mut group, session, mut row, out) {
             return None
         }
-    }
-    if std.websocket.incomplete(row.decoder) {
-        if !row.assembling {
-            row.assembling = true
-            row.serial += 1u64
-            deque.push_back(
-                mut group.slow,
-                (
-                    int.saturating_add(host.mono_ns(group.clock), std.wsock.MESSAGE_NS),
-                    session,
-                    row.serial,
-                ),
-            )
-        }
-    } else {
-        row.assembling = false
     }
     Some(true)
 }
@@ -449,13 +541,13 @@ fn front_close_flushed(mut group: FrontGroup, id: u64, out: Option[Sender[FrontI
     }
     let draining = match map.get(group.rows, session) {
         Some(row) => if stream && row.state == Dismissed && row.told && !row.ended && row.shared {
-            Some((row.shared_key, row.close_ms))
+            Some(row.shared_key)
         } else {
             None
         },
         None => None,
     }
-    let Some((key, close_ms)) = draining else {
+    let Some(key) = draining else {
         return h1_finish(mut group, id, out)
     }
     front_writer_remove(mut group, id, true)
@@ -463,10 +555,10 @@ fn front_close_flushed(mut group: FrontGroup, id: u64, out: Option[Sender[FrontI
         let _ = std.net.shared_credit(mut shared, key, std.wsock.RECEIVE_LOAN_BYTES)
     }
     // An Echoing row's wait already stands; this bounds a row told without one.
-    deque.push_back(
-        mut group.closing,
-        (std.clock.deadline_after_ms(host.mono_ns(group.clock), close_ms), session),
-    )
+    let held = option.unwrap(map.remove(mut group.rows, session))
+    let mut row = box.unbox(take held)
+    front_start_close_wait(mut group, session, mut row)
+    map.insert(mut group.rows, session, box.new(take row))
     true
 }
 
@@ -640,16 +732,19 @@ fn front_local_ready(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) 
     armed || front_row_end(mut group, session, out)
 }
 
-// Framed(session, frame maximum, close wait): the Place wrote the 101 and from
+// Framed(session, frame maximum, close wait, assembly interval): the Place wrote the 101 and from
 // here the Front owns this session's WebSocket decoding.
 fn front_framed(
     mut group: FrontGroup,
     session: u64,
     maximum: u64,
     close_ms: u64,
+    assembly_ms: u64,
     out: Sender[FrontIn],
 ) -> bool waits {
-    if session == 0u64
+    if assembly_ms == 0u64
+        || assembly_ms > std.wsock.MAX_ASSEMBLY_MS
+        || session == 0u64
         || session > group.last_session
         || maximum < 125u64
         || maximum > group.limits.frame - 128u64 {
@@ -678,8 +773,8 @@ fn front_framed(
             scratch: false,
             shared: false,
             shared_key: 0u64,
-            assembling: false,
-            serial: 0u64,
+            assembly_ns: assembly_ms * 1000000u64,
+            timer: None,
             state: Live,
             told: false,
             ended: false,
@@ -813,7 +908,9 @@ fn front_place_close(
                 row.state = Dismissed
                 row.backlog = deque.new()
                 row.uncovered = 0u64
-                row.assembling = false
+                if !last {
+                    front_set_deadline(mut group, session, mut row, None)
+                }
                 kept = match front_dismiss(
                     mut group,
                     session,
@@ -877,65 +974,36 @@ fn front_place_close(
 fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] waits {
     let now = host.mono_ns(group.clock)
     let mut earliest = H1_NEVER_NS
-    loop {
-        let (at, session) = match deque.front(group.closing) {
-            Some(entry) => (entry.0, entry.1),
-            None => break,
-        }
-        if at > now && option.is_some(front_row_state(group, session)) {
-            earliest = at
+    while list.len(group.deadlines) != 0u64 {
+        let FrontDeadline(at, session) = group.deadlines[0u64]
+        if at > now {
             break
         }
-        let _ = deque.pop_front(mut group.closing)
-        if deque.len(group.closing) == 0u64 {
-            group.closing = deque.new()
-        }
-        if at <= now {
-            if let Some(id) = front_connection_of(group, session) {
-                if let Some(take held) = map.remove(mut group.rows, session) {
-                    let mut row = box.unbox(take held)
-                    if option.is_none(row.cause) {
-                        row.cause = Some(Slow)
-                    }
-                    map.insert(mut group.rows, session, box.new(take row))
-                }
-                if !finish_front_client(mut group, id, out) {
-                    return None
-                }
+        // Session ids never repeat. Each wake takes the current heap root and
+        // checks its owning row before reporting expiry.
+        let held = option.unwrap(map.remove(mut group.rows, session))
+        let mut row = box.unbox(take held)
+        assert(front_row_deadline(group, row) == Some(at))
+        let id = row.connection
+        let live = row.state == Live
+        let mut healthy = true
+        if live {
+            healthy = option
+                .is_some(front_dismiss(mut group, session, mut row, Slow, None, false, out))
+        } else {
+            front_set_deadline(mut group, session, mut row, None)
+            if option.is_none(row.cause) {
+                row.cause = Some(Slow)
             }
         }
-    }
-    loop {
-        let (at, session, serial) = match deque.front(group.slow) {
-            Some(entry) => (entry.0, entry.1, entry.2),
-            None => break,
-        }
-        let current = match map.get(group.rows, session) {
-            Some(row) => row.assembling && row.serial == serial && row.state == Live,
-            None => false,
-        }
-        if at > now && current {
-            earliest = order.min(earliest, at)
-            break
-        }
-        let _ = deque.pop_front(mut group.slow)
-        if deque.len(group.slow) == 0u64 {
-            group.slow = deque.new()
-        }
-        if current {
-            let Some(id) = front_connection_of(group, session) else {
-                continue
-            }
-            let Some(take held) = map.remove(mut group.rows, session) else {
-                continue
-            }
-            let mut row = box.unbox(take held)
-            let told = front_dismiss(mut group, session, mut row, Slow, None, false, out)
-            map.insert(mut group.rows, session, box.new(take row))
+        map.insert(mut group.rows, session, box.new(take row))
+        if live {
             let _ = stop_front_client(mut group, id)
-            if option.is_none(told) {
-                return None
-            }
+        } else {
+            healthy = finish_front_client(mut group, id, out)
+        }
+        if !healthy {
+            return None
         }
     }
     if group.active_writers != 0u64 {
@@ -953,6 +1021,9 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
     let send_due = front_drain_pending_sends(mut group)
     if send_due != H2_NEVER_NS {
         earliest = order.min(earliest, send_due)
+    }
+    if list.len(group.deadlines) != 0u64 {
+        earliest = order.min(earliest, group.deadlines[0u64].at)
     }
     Some(earliest)
 }
@@ -1065,8 +1136,7 @@ fn new_front_group(
         scratch_left: limits.scratch,
         spans: list.new(),
         batch: list.new(),
-        closing: deque.new(),
-        slow: deque.new(),
+        deadlines: list.with_capacity(cfg.sockets_max),
         last_connection: 0u64,
         last_session: 0u64,
         cfg: take cfg,

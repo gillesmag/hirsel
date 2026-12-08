@@ -698,12 +698,10 @@ fn seat_wire_row[C: send, S: send](
         ..,
     ) = take handshake
     let output = channel.sender(front_fence.responses)
+    let ws = view config.socket
+    let framed = Framed(front, ws.max_frame, ws.close_ms, ws.assembly_ms)
     deadline_remove(mut due, id)
-    if closing_now
-        || !queue_front_output(
-            output,
-            Framed(front, config.socket.max_frame, config.socket.close_ms),
-        ) {
+    if closing_now || !queue_front_output(output, framed) {
         deque.push_back(mut effects, RowEnded(id, 0u64))
         return
     }

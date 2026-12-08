@@ -495,8 +495,11 @@ type ServedReader: send {
 }
 
 fn served_upgraded(take a: ServedReader) -> wsock.Upgraded waits {
+    served_upgraded_with(take a, wsock.defaults(http_origin.native_origin()))
+}
+
+fn served_upgraded_with(take a: ServedReader, config: wsock.Config) -> wsock.Upgraded waits {
     let ServedReader(n: take n, c: c) = take a
-    let config = wsock.defaults(http_origin.native_origin())
     let pool = result.unwrap(wsock.pending(config))
     let slot = option.unwrap(result.unwrap(wsock.acquire(pool)))
     let socket = result.unwrap(host.connect(n, net.localhost(80), Never))
@@ -1085,7 +1088,15 @@ pub fn websocket_over_tls(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] wa
         writer: take sw,
         pending: take lease,
         ..,
-    ) = wsock.local_upgrade(Stream(take reader), Stream(take writer), take slot, cfg, c, None)
+    ) = result
+        .unwrap(wsock.local_upgrade(
+        Stream(take reader),
+        Stream(take writer),
+        take slot,
+        cfg,
+        c,
+        None,
+    ))
     wsock.hello_accepted(take lease)
     let mut server_reader = take sr
     let mut server_writer = take sw
@@ -1106,4 +1117,106 @@ pub fn websocket_over_tls(n: Net, c: Clock, tasks: Tasks) -> Result[(), Exit] wa
         },
         _ => Error(Exit(status: 6)),
     }
+}
+
+// A local inbox supplies the bytes, and the admitted reader is the observer.
+// Receiving Ping and a continuation at end - 1 does not save the final byte.
+// expect: run wsock_assembly_deadline(random) = true
+fn wsock_assembly_deadline(random: Random) -> bool waits {
+    for (
+        setting,
+        end,
+    ) in [
+        ((None : Option[u64]), 30000000000u64),
+        (Some(10u64), 10000000u64),
+        (Some(90000u64), 90000000000u64),
+    ] {
+        let mut cfg = wsock.defaults(http_origin.native_origin())
+        if let Some(ms) = setting {
+            cfg.assembly_ms = ms
+        }
+        let (c, take hand) = provide.clock(0u64, 0u64)
+        let mut time = take hand
+        let (take peer, take incoming) = result.unwrap(wsock.local_conn(cfg))
+        let (take output, outgoing) = result.unwrap(wsock.local_conn(cfg))
+        let wsock.Connected(
+            reader: take opened,
+            ..,
+        ) = result
+            .unwrap(wsock.admitted_client(Local(take incoming), Local(take output), cfg, c, random))
+        let mut reader = take opened
+        result.unwrap(conn.send(peer, b"\x82\x01z\x02\x01a\x89\x00"))
+        let Ok(Message(payload)) = wsock.read(mut reader, Never) else {
+            return false
+        }
+        assert(payload == b"z")
+        let Ok(Ping(_)) = wsock.read(mut reader, Never) else {
+            return false
+        }
+        core.clock.advance_to(mut time, end - 1u64)
+        result.unwrap(conn.send(peer, b"\x00\x01b\x8a\x00"))
+        let Ok(Pong(_)) = wsock.read(mut reader, Never) else {
+            return false
+        }
+        core.clock.advance_to(mut time, end)
+        result.unwrap(conn.send(peer, b"\x80\x01c"))
+        let Error(Protocol(1001u16)) = wsock.read(mut reader, Never) else {
+            return false
+        }
+        let _ = outgoing
+    }
+    let mut invalid = wsock.defaults(http_origin.native_origin())
+    for ms in [0u64, 18446744073710u64] {
+        invalid.assembly_ms = ms
+        let Error(Configuration) = wsock.pending(invalid) else {
+            return false
+        }
+    }
+    true
+}
+
+fn wsock_wait_for_assembly(take job: (Net, Clock, u64)) -> bool waits {
+    let (n, c, caller_end) = take job
+    let mut cfg = wsock.defaults(http_origin.native_origin())
+    cfg.assembly_ms = 10u64
+    let mut socket = served_upgraded_with(ServedReader(n: n, c: c), cfg)
+    let until = At(c, caller_end)
+    let Ok(Need) = wsock.read(mut socket.reader, until) else {
+        return false
+    }
+    match wsock.read(mut socket.reader, until) {
+        Error(Network(TimedOut)) => caller_end == 5000000u64 && host.mono_ns(c) == caller_end,
+        Error(Protocol(1001u16)) => caller_end == 20000000u64 && host.mono_ns(c) == 10000000u64,
+        _ => false,
+    }
+}
+
+// A socket wait arms for the earlier deadline and reports which one fired.
+// expect: run wsock_assembly_socket_wait(tasks) = true
+fn wsock_assembly_socket_wait(tasks: Tasks) -> bool waits {
+    for (caller_end, expected) in [(5000000u64, 5000000u64), (20000000u64, 10000000u64)] {
+        let (c, take hand) = provide.clock(0u64, 0u64)
+        let mut time = take hand
+        let (n, take served) = provide.net(bytes 256u64)
+        let mut s = take served
+        let child = task.spawn(tasks, bytes 65536u64, (n, c, caller_end), wsock_wait_for_assembly)
+        if !served_upgrade(mut s)
+            || !served_ready(mut s, Done)
+            || !served_recv(mut s, b"\x02\x81\x00\x00\x00\x00a", Count(7u64)) {
+            return false
+        }
+        let Some(take wait) = provide.next(mut s) else {
+            return false
+        }
+        if !matches_ready(wait) || core.clock.idle(mut time) != Some(expected) {
+            return false
+        }
+        core.clock.advance_to(mut time, expected)
+        let passed = result.unwrap(task.join(take child))
+        let _ = take wait
+        if !passed || !served_drain(mut s) {
+            return false
+        }
+    }
+    true
 }

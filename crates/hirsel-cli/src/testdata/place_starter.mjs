@@ -279,8 +279,8 @@ if (linkOrigin) {
         assert.deepEqual(afterReset.payload, lastEdit);
         assert(afterReset.version > version);
         if (heldMs >= 30_000 && socket.readyState !== NativeSocket.OPEN) {
-          // RUNNER-SPEC §3.1 allows Close 1001 after a blocked write passes
-          // std.wsock.MESSAGE_NS. The Reset above still came from this socket.
+          // RUNNER-SPEC §3.1 allows Close 1001 when a blocked write times out.
+          // The Reset above still came from this socket.
           const closed = await within(socketClosed.promise, 'held event feed socket close');
           assert.equal(closed.code, 1001, 'the blocked writer closed with Going Away');
           assert(closed.wasClean, 'the blocked writer sent a complete Close frame');

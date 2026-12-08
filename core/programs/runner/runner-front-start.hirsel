@@ -58,6 +58,7 @@ type LocalSocket: cross {
     hello_ms: u64,
     pending_max: u64,
     close_ms: u64,
+    assembly_ms: u64,
     idle_ms: u64,
 }
 
@@ -68,6 +69,7 @@ fn local_socket(c: std.wsock.Config) -> LocalSocket {
         hello_ms: c.hello_ms,
         pending_max: c.pending_max,
         close_ms: c.close_ms,
+        assembly_ms: c.assembly_ms,
         idle_ms: c.idle_ms,
     )
 }
@@ -151,6 +153,7 @@ fn local_front_dials(take dials: Inbox[std.wsock.Dial], socket: LocalSocket) -> 
     local.hello_ms = socket.hello_ms
     local.pending_max = socket.pending_max
     local.close_ms = socket.close_ms
+    local.assembly_ms = socket.assembly_ms
     local.idle_ms = socket.idle_ms
     LocalDials(take dials, take local)
 }
@@ -555,7 +558,7 @@ fn front_idle_group_bytes(connections: u64, h2_task: u64) -> u64 {
             option.unwrap(charge.boxed(bytes[FrontRow]))
                 + order.max(std.wsock.local_session_bytes(), h2_task)
         )
-    maps + rows
+    maps + rows + option.unwrap(charge.seq(bytes[FrontDeadline], connections))
 }
 
 // What a group can owe its Place while it serves no socket readiness and grants no accept

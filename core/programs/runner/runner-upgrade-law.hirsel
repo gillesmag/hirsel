@@ -103,6 +103,7 @@ fn pending_handshakes_leave_seated_rows_runnable(tasks: Tasks) -> Result[(), Str
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
     config.socket.max_frame = 65536u64
     config.socket.pending_max = 4u64
+    config.socket.assembly_ms = 10u64
     config.n_pool = 8388608u64
     let limit = config.socket.pending_max + 2u64
     let (take guest, take link) = local_front_link()
@@ -148,8 +149,8 @@ fn pending_handshakes_leave_seated_rows_runnable(tasks: Tasks) -> Result[(), Str
             credential: b"Bearer opening-law",
         ),
     )
-    let Framed(1u64, ..) = opening_law_next(mut input) else {
-        return Error("dial did not upgrade")
+    let Framed(1u64, 65536u64, _, 10u64) = opening_law_next(mut input) else {
+        return Error("dial did not carry its assembly deadline")
     }
     loop {
         if let Credit(1u64, _) = opening_law_next(mut input) {

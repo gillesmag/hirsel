@@ -2076,20 +2076,20 @@ fn tls_peer(take job: TlsPeer) waits {
         }
         let _ = channel.send(server.seen, take offered)
         result.unwrap(std.wsock_site.send_response(mut writer, head, b"", until))
-        let slot = option.unwrap(result.unwrap(std.wsock.acquire(pool)))
         let std.wsock.Upgraded(
             reader: take sr,
             writer: take sw,
             pending: take opening,
             ..,
-        ) = std.wsock.local_upgrade(
+        ) = result
+            .unwrap(std.wsock.local_upgrade(
             Stream(take reader),
             Stream(take writer),
-            take slot,
+            option.unwrap(result.unwrap(std.wsock.acquire(pool))),
             config,
             server.clock,
             None,
-        )
+        ))
         let mut r = take sr
         let mut w = take sw
         let mut out = result.unwrap(std.wsock.outbound(Server, config, None))

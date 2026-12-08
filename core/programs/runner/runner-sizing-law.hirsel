@@ -914,9 +914,11 @@ fn sizing_room_stack(
     if let Ok(_) = fit_declared_sizing(decoded, target, root - 1u64) {
         return Error(27u64)
     }
+    config.session.socket.assembly_ms = 10u64
     let configured = apply_place(take config, plan) ?=> |_| 7u64
     let measured = operate_task_bytes(configured) ?=> |_| 8u64
-    if measured != place.grant
+    if configured.session.socket.assembly_ms != 10u64
+        || measured != place.grant
         || place.wire.sessions != sessions
         || report.root.total
             != held + option.unwrap(charge.task(bytes[Result[Ended, StartError]], measured))

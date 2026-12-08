@@ -874,7 +874,7 @@ fn route_law_write_leg(n: Net, c: Clock, tasks: Tasks, role: RouteRole) -> Resul
     if !stamped || target != b"/hirsel" || credential != b"Bearer client-credential" {
         return Error(2u64)
     }
-    swap_law_send(mut holder.output, Framed(id, 1024u64, 1000u64))
+    swap_law_send(mut holder.output, Framed(id, 1024u64, 1000u64, std.wsock.DEFAULT_ASSEMBLY_MS))
     swap_law_send(mut holder.output, Credit(id, 1u64))
     let Messages(spans, data) = swap_law_receive(mut holder.input) else {
         return Error(3u64)

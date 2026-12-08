@@ -8,10 +8,16 @@ pub type Config: send {
     pending_max: u64,
     /// Time allowed for the close handshake. The Place sends it with the framed upgrade and the Front schedules the transport linger.
     close_ms: u64,
+    /// Absolute interval for an incomplete message, including intervening control frames.
+    assembly_ms: u64,
     /// Idle interval for a WebSocket. The serving session task schedules the idle probe and subsequent timeout for that session.
     idle_ms: u64,
     origin: http_origin.OriginPolicy,
 }
+
+pub const DEFAULT_ASSEMBLY_MS: u64 = 30000u64
+
+pub const MAX_ASSEMBLY_MS: u64 = 18446744073709u64
 
 /// WIRE 2.3 defaults. Limits are validated before any connection allocation.
 pub fn defaults(take origin: http_origin.OriginPolicy) -> Config noalloc {
@@ -21,6 +27,7 @@ pub fn defaults(take origin: http_origin.OriginPolicy) -> Config noalloc {
         hello_ms: 10000,
         pending_max: 1024,
         close_ms: 5000,
+        assembly_ms: DEFAULT_ASSEMBLY_MS,
         idle_ms: 30000,
         origin: take origin,
     )
@@ -43,6 +50,8 @@ fn valid(config: Config) -> bool noalloc {
         && config.upgrade_ms <= 18446744073709
         && config.hello_ms <= 18446744073709
         && config.close_ms <= 18446744073709
+        && config.assembly_ms != 0u64
+        && config.assembly_ms <= MAX_ASSEMBLY_MS
         && config.idle_ms != 0
         && config.idle_ms <= 18446744073709
 }
@@ -220,6 +229,7 @@ pub opaque type Reader: send {
     cursor: u64,
     decoder: websocket.Decoder,
     clock: Clock,
+    assembly_ns: u64,
     message_end: Option[u64]
 }
 
@@ -434,8 +444,6 @@ pub fn owe_pong(mut w: WriteBuffer, control: websocket.Control) {
     w.pong = Some(box.new(control))
 }
 
-pub const MESSAGE_NS: u64 = 30000000000
-
 fn message_expired(r: Reader, now: u64) -> bool noalloc {
     match r.message_end {
         Some(end) => now >= end,
@@ -484,7 +492,7 @@ fn decode_available(
     }
     if websocket.incomplete(r.decoder) {
         if let None = r.message_end {
-            r.message_end = Some(int.saturating_add(now, MESSAGE_NS))
+            r.message_end = Some(int.saturating_add(now, r.assembly_ns))
         }
     } else {
         r.message_end = None
@@ -535,30 +543,23 @@ pub fn settle(mut r: Reader) -> Result[(), Error] {
 /// times out before the deadline is stale readiness: its loan returns and the
 /// reader waits again.
 pub fn refill(mut r: Reader, deadline: Until) -> Result[(), Error] waits {
-    let read_until = match r.message_end {
+    let (read_until, assembly_wait) = match r.message_end {
         Some(end) => match deadline {
-            At(_, earlier) => if earlier < end {
-                deadline
-            } else {
-                At(r.clock, end)
-            },
-            Never => At(r.clock, end)
+            At(_, earlier) if earlier < end => (deadline, false),
+            _ => (At(r.clock, end), true),
         },
-        None => deadline
+        None => (deadline, false),
+    }
+    if assembly_wait && expired(read_until) {
+        return Error(Protocol(1001u16))
     }
     r.input = list.new()
     r.cursor = 0
-    let late = match r.message_end {
-        Some(end) => end,
-        None => 0xffffffffffffffff
-    }
-    let clock = r.clock
-    match r.half {
+    let received = match r.half {
         // An in-process peer that ends cleans its client, which this receive sees as
-        // Closed. `deadline` bounds socket reads only: CONC-17 has no timed receive,
-        // so idle probing and the message deadline are TCP liveness checks. Hello,
-        // auth expiry and close are the owner's own alarms on both transports, and the
-        // owner ends a session by cancelling this read (RUNNER-SPEC §14.11).
+        // Closed. CONC-17 has no timed receive, so the bare local reader checks
+        // the assembly deadline when control returns from the inbox. Deployed
+        // Front rows wake independently of peer traffic (RUNNER-SPEC §14.11).
         Local(inbox) => match conn.receive(inbox) {
             Ok(take item) => {
                 r.input = take item
@@ -567,16 +568,18 @@ pub fn refill(mut r: Reader, deadline: Until) -> Result[(), Error] waits {
             Error(Closed) => Error(Eof),
             Error(Capacity(c)) => Error(Allocation(c)),
         },
-        Stream(mut half) => refill_socket(mut half, mut r.input, read_until, clock, late),
+        Stream(mut half) => refill_socket(mut half, mut r.input, read_until),
     }
+    if assembly_wait && expired(read_until) {
+        return Error(Protocol(1001u16))
+    }
+    received
 }
 
 fn refill_socket(
     mut half: ReadHalf,
     mut input: Bytes,
     read_until: Until,
-    clock: Clock,
-    late: u64,
 ) -> Result[(), Error] waits {
     loop {
         input = list.new()
@@ -602,11 +605,7 @@ fn refill_socket(
             }
         }
         input = list.new()
-        return if host.mono_ns(clock) >= late {
-            Error(Protocol(1001u16))
-        } else {
-            Error(Network(TimedOut))
-        }
+        return Error(Network(TimedOut))
     }
 }
 
@@ -619,9 +618,6 @@ pub fn read(mut r: Reader, deadline: Until) -> Result[websocket.Event, Error] wa
         }
         refill(mut r, deadline)?
         if expired(deadline) {
-            if message_expired(r, host.mono_ns(r.clock)) {
-                return Error(Protocol(1001u16))
-            }
             return Error(Network(TimedOut))
         }
     }
@@ -992,6 +988,7 @@ fn upgrade_request(
             cursor: 0,
             decoder: websocket.decoder(Server, config.max_frame),
             clock,
+            assembly_ns: config.assembly_ms * 1000000u64,
             message_end: None,
         ),
         writer: Writer(half: Stream(take writer), buffer: write_buffer()),
@@ -1129,6 +1126,7 @@ fn client_opened(
             cursor: 0,
             decoder: websocket.decoder(Client, config.max_frame),
             clock,
+            assembly_ns: config.assembly_ms * 1000000u64,
             message_end: None,
         ),
         writer: Writer(half: Stream(take output_half), buffer: write_buffer()),
@@ -1304,14 +1302,14 @@ pub fn local_server(
     if let Error(_) = conn.send(accept, Accepted(code: 101, to: take to)) {
         return Error(Eof)
     }
-    Ok(local_upgrade(
+    local_upgrade(
         Local(take inbox),
         Local(take back),
         take slot,
         config,
         clock,
         dial_credential(take credential),
-    ))
+    )
 }
 
 /// A dial's credential as an upgrade's: none when empty.
@@ -1332,8 +1330,11 @@ pub fn local_upgrade(
     config: Config,
     clock: Clock,
     take credential: Option[Bytes],
-) -> Upgraded {
-    Upgraded(
+) -> Result[Upgraded, Error] {
+    if !valid(config) {
+        return Error(Configuration)
+    }
+    Ok(Upgraded(
         credential: take credential,
         read_ahead: 0,
         reader: Reader(
@@ -1342,13 +1343,14 @@ pub fn local_upgrade(
             cursor: 0,
             decoder: websocket.decoder(Server, config.max_frame),
             clock,
+            assembly_ns: config.assembly_ms * 1000000u64,
             message_end: None,
         ),
         writer: Writer(half: take output, buffer: write_buffer()),
         source: net.LOCALHOST_V4,
         timers: timers(config, host.mono_ns(clock)),
         pending: take slot,
-    )
+    ))
 }
 
 /// Refuses a dial with `code`, as a TCP upgrade refusal does.
@@ -1460,6 +1462,7 @@ pub fn admitted_client(
             cursor: 0,
             decoder: websocket.decoder(Client, config.max_frame),
             clock,
+            assembly_ns: config.assembly_ms * 1000000u64,
             message_end: None,
         ),
         writer: Writer(half: take output, buffer: write_buffer()),

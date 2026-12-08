@@ -452,6 +452,9 @@ fn shaped_wire_bytes[G: send, H: shareable + inert + send, S: send, A: send](
     let (n_publisher, app_bytes) = place_app_reservation(settings, p.publisher_bytes, p.http)?
     let mut wire_config: WireConfig = clone(session)
     wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
+    wire_config
+        .socket
+        .assembly_ms = operator.ws_assembly_ms(settings, wire_config.socket.assembly_ms)
     let (claims, rooms) = place_reservations(made, n_place, wire_config) ?=> hosting_shortage
     check_room_shortage(rooms, wire_config, p.max_sessions)?
     let transfer_bytes = host_transfer_bytes(p.backing, p.sizes) ?=> hosting_shortage
@@ -778,6 +781,9 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
     let (n_publisher, app_bytes) = place_app_reservation(settings, publisher_bytes, http)?
     let mut wire_config: WireConfig = clone(session)
     wire_config.room_policy = operator.room_at_open(settings, wire_config.room_policy)?
+    wire_config
+        .socket
+        .assembly_ms = operator.ws_assembly_ms(settings, wire_config.socket.assembly_ms)
     let (claims, rooms) = place_reservations(made, n_place, wire_config) ?=> hosting_shortage
     check_room_shortage(rooms, wire_config, max_sessions)?
     let transfer_bytes = host_transfer_bytes(backing, sizes) ?=> hosting_shortage

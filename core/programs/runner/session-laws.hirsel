@@ -1568,7 +1568,7 @@ fn reclaim_law_drive(take job: ReclaimLawDrive) -> () waits {
         fail("B's oldest legal head must start with no room")
     }
     // With the reclaim write blocked, its timer must not have started.
-    if clock.idle(mut timer) != Some(std.wsock.MESSAGE_NS) {
+    if clock.idle(mut timer) != Some(30000000000u64) {
         fail("a staged reclaim armed an alarm before the writer completed")
     }
     if ending == Leaves {

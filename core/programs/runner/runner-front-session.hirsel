@@ -146,7 +146,7 @@ type FrontOut: codec + send =
     | Close(u64, u16)
     | Reusable(u64)
     | Upgraded(u64)
-    | Framed(u64, u64, u64)
+    | Framed(u64, u64, u64, u64)
     | ParkAccept(u64)
     | ResumeAccept(u64)
     | Unit(u64, FrontRelease, Bytes)
@@ -184,6 +184,7 @@ fn encode_front_output(value: FrontOut) -> Option[Bytes] {
 fn decode_front_output(data: Bytes) -> Option[FrontOut] {
     let codec: std.codec.Codec[FrontOut] = std.codec.of()
     match std.codec.decode(codec, data) {
+        Ok(Framed(_, _, _, ms)) if ms == 0u64 || ms > std.wsock.MAX_ASSEMBLY_MS => None,
         Ok(take msg) => Some(take msg),
         Error(_) => None,
     }

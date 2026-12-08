@@ -627,6 +627,12 @@ fn wire_problem(c: WireConfig, target_size: u64) -> Option[StartError] {
     if c.socket.max_frame > WIRE_FRAME_MAX {
         return exceeds("socket.max_frame", c.socket.max_frame, WIRE_FRAME_MAX)
     }
+    if c.socket.assembly_ms == 0u64 {
+        return Some(Missing("socket.assembly_ms"))
+    }
+    if c.socket.assembly_ms > std.wsock.MAX_ASSEMBLY_MS {
+        return exceeds("socket.assembly_ms", c.socket.assembly_ms, std.wsock.MAX_ASSEMBLY_MS)
+    }
     if c.socket.pending_max > 1024u64 {
         return exceeds("socket.pending_max", c.socket.pending_max, 1024u64)
     }
