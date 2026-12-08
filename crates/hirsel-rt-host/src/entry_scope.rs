@@ -134,6 +134,7 @@ impl OsProcess {
                 store_id,
                 witness,
                 classes,
+                caller_birth,
                 exec_approvals,
                 ..
             } = options;
@@ -180,6 +181,7 @@ impl OsProcess {
             .with_store_id(store_id)
             .with_move_envelope(move_envelope)
             .with_classes(classes)
+            .with_caller_birth(caller_birth)
             .with_retention(startup::receive_retention(wake || installing)?);
             if let Some(generation) = options.generation {
                 launch = launch.with_serving_generation(generation);

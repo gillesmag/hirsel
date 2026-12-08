@@ -148,7 +148,7 @@ pub(super) fn write(
     let mut requirements = Vec::new();
     for p in plan.parameters {
         requirements.extend_from_slice(&u64::from(p.kind() as u8).to_le_bytes());
-        requirements.extend_from_slice(&p.index.to_le_bytes());
+        requirements.extend_from_slice(&p.requirement_index().to_le_bytes());
     }
     let parameters = bytes(object, None, requirements, 8)?;
     let loader_pools: Vec<&str> = hirsel_core_net::bound_loader_pools(plan.parameters).collect();

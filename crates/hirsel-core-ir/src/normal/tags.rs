@@ -798,6 +798,7 @@ tags!(HostOp {
     247 => Hse1OpenChunk,
     248 => Hse1Seal,
     249 => Hse1SealChunk,
+    250 => PlacesScope,
 });
 
 tags!(RaiseCause {

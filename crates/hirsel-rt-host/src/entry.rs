@@ -343,7 +343,7 @@ impl OsProcess {
             let program_args = &args[skip..];
             let requirements = startup::requirements(input, describe_mode)?;
             let grant_scope = (entries.as_mut(), workdir.as_ref().map(AsFd::as_fd));
-            launch.set_has_places(requirements.iter().any(|r| r.is(Places)));
+            launch.set_has_places(requirements.iter().any(Requirement::manager_places));
             let net_ops = ops.socket_activation.as_ref();
             let rows = if ops.net_rules_len == 0 {
                 &[][..]
@@ -451,7 +451,7 @@ impl OsProcess {
             // Only the installed places operations receive a stream.
             let places = app_places
                 .map(|stream| match ops.places_ops.as_ref() {
-                    Some(places_ops) => (places_ops.start)(stream, requirements),
+                    Some(places_ops) => (places_ops.start)(stream, requirements, &launch),
                     None => Err("a places stream, but no places operations"),
                 })
                 .transpose()

@@ -515,6 +515,7 @@ impl Host<'_> {
         }
         let head = place.head_checkout();
         let launch = serving_launch(&recipe, start.digest, &plan.target, start.n_place)
+            .with_caller_birth(Some(child.group.name.clone()))
             .with_wake(serve.idle)
             .with_serving_generation(*generation)
             .with_store_id(serve.store_id)

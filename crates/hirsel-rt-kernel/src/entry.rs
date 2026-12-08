@@ -22,6 +22,23 @@ pub struct Requirement {
     pub index: usize,
 }
 impl Requirement {
+    pub fn called_places(&self) -> bool {
+        self.is(hirsel_core_ids::launch::GrantKind::Places)
+            && self.index as u64 & hirsel_core_ids::launch::CALLED_PLACES != 0
+    }
+
+    pub fn manager_places(&self) -> bool {
+        self.is(hirsel_core_ids::launch::GrantKind::Places) && !self.called_places()
+    }
+
+    pub fn ordinal(&self) -> usize {
+        if self.called_places() {
+            self.index & !(hirsel_core_ids::launch::CALLED_PLACES as usize)
+        } else {
+            self.index
+        }
+    }
+
     /// The kind this requirement names, or `None` for a byte no kind holds.
     pub fn grant(&self) -> Option<hirsel_core_ids::launch::GrantKind> {
         hirsel_core_ids::launch::GrantKind::from_tag(self.kind)

@@ -144,6 +144,15 @@ pub struct LaunchParameter {
 }
 
 impl LaunchParameter {
+    /// Preserve the source ordinal and the kind of Places binding in the image.
+    pub fn requirement_index(&self) -> u64 {
+        if matches!(self.binding, LaunchBinding::DelegatedPlaces(_)) {
+            self.index | hirsel_core_ids::launch::CALLED_PLACES
+        } else {
+            self.index
+        }
+    }
+
     pub const fn kind(&self) -> GrantKind {
         self.binding.kind()
     }

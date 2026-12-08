@@ -189,6 +189,7 @@ pub(super) struct LaunchOptions<'a> {
     pub(super) idle_ms: Option<u64>,
     pub(super) store_id: Option<(u64, u64)>,
     pub(super) witness: Option<u64>,
+    pub(super) caller_birth: Option<String>,
     pub(super) classes: Vec<hirsel_core_ids::launch::LaunchClass>,
     pub(super) prefix: usize,
     pub(super) exec_approvals: Vec<&'a [u8]>,
@@ -295,6 +296,7 @@ pub(super) unsafe fn parse<'a, const OUTPUT_ONLY: bool>(
     let mut store_id = None;
     let mut witness = None;
     let mut classes = Vec::new();
+    let mut caller_birth = None;
     let mut prefix = 0;
     use hirsel_core_ids::foreign_settings::{ForeignSettings, HELPER_STACK, WASM_STACK, WIDTH};
     let mut foreign = [None; 3];
@@ -450,6 +452,11 @@ pub(super) unsafe fn parse<'a, const OUTPUT_ONLY: bool>(
                     .filter(|version| *version != 0)
                     .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?,
             );
+        } else if let Some(value) = argument.strip_prefix(b"--hirsel-caller=") {
+            let birth = std::str::from_utf8(value).map_err(io::Error::other)?;
+            if caller_birth.replace(birth.to_owned()).is_some() {
+                return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
+            }
         } else if let Some(value) = argument.strip_prefix(b"--hirsel-class=") {
             let text = std::str::from_utf8(value)
                 .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
@@ -541,6 +548,7 @@ pub(super) unsafe fn parse<'a, const OUTPUT_ONLY: bool>(
         store_id,
         witness,
         classes,
+        caller_birth,
         prefix,
         exec_approvals,
     })

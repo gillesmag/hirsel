@@ -63,6 +63,8 @@ pub const ASSETS_ENV: &str = "HIRSEL_ASSETS";
 pub const STORE_ENV: &str = "HIRSEL_STORE";
 /// Read-only startup data for the selected Bucket release and its current class scope.
 pub const RETENTION_ENV: &str = "HIRSEL_RETENTION";
+/// High bit of a Places requirement ordinal in the private launch ABI.
+pub const CALLED_PLACES: u64 = 1 << 63;
 pub const RETENTION_FD: i32 = 15;
 pub const MAX_RETENTION_DELIVERY: u64 = 16 << 20;
 /// CAP-4 grant names in runtime ABI order.
@@ -430,6 +432,7 @@ pub struct Metadata {
     /// Approved classes for a Hub serving launch (9424 §11.3).
     classes: Vec<LaunchClass>,
     hub_bindings: Option<HubBindings>,
+    caller_birth: Option<String>,
 }
 
 #[path = "launch_class.rs"]
@@ -485,6 +488,7 @@ impl Metadata {
             has_places: false,
             classes: Vec::new(),
             hub_bindings: None,
+            caller_birth: None,
         }
     }
 
@@ -665,6 +669,15 @@ impl Metadata {
 
     pub fn classes(&self) -> &[LaunchClass] {
         &self.classes
+    }
+
+    pub fn with_caller_birth(mut self, birth: Option<String>) -> Self {
+        self.caller_birth = birth;
+        self
+    }
+
+    pub fn caller_birth(&self) -> Option<&str> {
+        self.caller_birth.as_deref()
     }
 
     /// Install the effective incoming calls selected by the private serving assignment.

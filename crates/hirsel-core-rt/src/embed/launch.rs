@@ -556,7 +556,7 @@ fn build_embed_process(
     for req in program.parameters {
         // SAFETY: `state.config` has pinned `capabilities`.
         let h = unsafe {
-            hirsel_rt_host::entry::hirsel_core_entry_grant(&state.config, req.kind, req.index)
+            hirsel_rt_host::entry::hirsel_core_entry_grant(&state.config, req.kind, req.ordinal())
         };
         if h == 0 {
             return Err(format!(

@@ -43,38 +43,60 @@ const NARROW_ENSURE_ONLY: u64 = 1;
 const NARROW_TEMPLATE: u64 = 2;
 const NARROW_WITHOUT_FORK: u64 = 3;
 
+mod bound;
+mod delegate;
+
 type Answer = (u8, Vec<u8>);
 
 /// The stream and its one helper. Frames are answered in order, so a cancelled
 /// call's reply is still read and dropped.
 pub(crate) struct Service {
-    jobs: Mutex<mpsc::Sender<Job>>,
+    jobs: Jobs,
+}
+
+enum Jobs {
+    Manager(mpsc::Sender<Job>),
+    Bound(mpsc::SyncSender<Job>, Arc<std::sync::atomic::AtomicBool>),
 }
 
 struct Job {
     frame: Vec<u8>,
     token: u64,
     completion: Arc<Completion>,
+    end: Option<std::time::Instant>,
 }
 
 pub struct Completion(Mutex<(Option<Outside>, Option<Answer>)>);
 
 impl Service {
-    fn start(stream: UnixStream) -> std::io::Result<Arc<Self>> {
-        let (jobs, queue) = mpsc::channel::<Job>();
+    fn start(stream: UnixStream, called: bool) -> std::io::Result<Arc<Self>> {
+        let (jobs, queue, held) = if called {
+            let (send, receive) = mpsc::sync_channel::<Job>(1);
+            let held = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            (Jobs::Bound(send, held.clone()), receive, Some(held))
+        } else {
+            let (send, receive) = mpsc::channel();
+            (Jobs::Manager(send), receive, None)
+        };
         std::thread::Builder::new()
             .name("hirsel-places".into())
             .spawn(move || {
                 let mut stream = Some(stream);
                 for job in queue {
-                    let answer = match stream.as_mut().map(|s| exchange(s, &job.frame)) {
+                    let answer = match stream.as_mut().map(|s| match job.end {
+                        Some(end) => bound::exchange(s, &job.frame, end),
+                        None => exchange(s, &job.frame),
+                    }) {
                         Some(Ok(answer)) => answer,
                         Some(Err(_)) => {
                             stream = None;
-                            (UNAVAILABLE, Vec::new())
+                            (if job.end.is_some() { 24 } else { UNAVAILABLE }, Vec::new())
                         }
                         None => (UNAVAILABLE, Vec::new()),
                     };
+                    if let Some(held) = &held {
+                        held.store(false, std::sync::atomic::Ordering::Release);
+                    }
                     let mut state = job
                         .completion
                         .0
@@ -86,9 +108,7 @@ impl Service {
                     }
                 }
             })?;
-        Ok(Arc::new(Self {
-            jobs: Mutex::new(jobs),
-        }))
+        Ok(Arc::new(Self { jobs }))
     }
 }
 
@@ -164,10 +184,17 @@ fn fork_keys(mut body: &[u8]) -> Option<(&[u8], &[u8])> {
 pub(crate) struct Designation {
     service: Arc<Service>,
     param: u64,
+    slot: Slot,
     removes: bool,
     forks: bool,
     prefixes: Vec<Vec<u8>>,
     templates: Vec<Vec<u8>>,
+}
+
+#[derive(Clone)]
+enum Slot {
+    Manager,
+    Called(Option<Arc<[u8]>>),
 }
 
 impl Designation {
@@ -230,7 +257,7 @@ impl Designation {
             .chain(&self.templates)
             .map(|p| 24 + p.len() as u64)
             .sum();
-        (88 + bytes + 7) & !7
+        (std::mem::size_of::<Designation>() as u64 + 24 + bytes + 7) & !7
     }
 }
 
@@ -262,12 +289,38 @@ pub(crate) struct Started {
 pub(crate) fn start(
     stream: std::os::fd::OwnedFd,
     requirements: &[hirsel_rt_kernel::entry::Requirement],
+    launch: &hirsel_core_ids::launch::Metadata,
 ) -> Result<Started, &'static str> {
     let params = (0..requirements.len() as u64)
         .filter(|&n| requirements[n as usize].kind == GrantKind::Places as u8)
         .collect();
     let seed = requirements.iter().any(|r| r.is(GrantKind::Seed));
-    let binding = Binding::start(stream.into(), params, seed)?;
+    let called: Vec<u64> = requirements
+        .iter()
+        .enumerate()
+        .filter(|(_, req)| req.called_places())
+        .map(|(i, _)| i as u64)
+        .collect();
+    let partition = if called.is_empty() {
+        None
+    } else if let Some(name) = launch.caller_birth() {
+        let raw = name.as_bytes();
+        if raw.len() != 41
+            || raw[0] != b'c'
+            || !raw[1..]
+                .iter()
+                .all(|c| c.is_ascii_lowercase() || (b'2'..=b'7').contains(c))
+        {
+            return Err("invalid calling PlaceKey");
+        }
+        let mut prefix = Vec::with_capacity(42);
+        prefix.push(41);
+        prefix.extend_from_slice(raw);
+        Some(Arc::from(prefix))
+    } else {
+        None
+    };
+    let binding = Binding::start(stream.into(), params, seed, &called, partition)?;
     let mut roots = binding.places.iter();
     #[expect(
         clippy::unwrap_used,
@@ -297,7 +350,13 @@ struct Binding {
 impl Binding {
     /// Take the launcher's stream. A run with a `Seed` grant reads its seed before
     /// `main`; a refused or broken fetch is a startup error.
-    fn start(stream: UnixStream, params: Vec<u64>, seed: bool) -> Result<Self, &'static str> {
+    fn start(
+        stream: UnixStream,
+        params: Vec<u64>,
+        seed: bool,
+        called: &[u64],
+        partition: Option<Arc<[u8]>>,
+    ) -> Result<Self, &'static str> {
         let mut stream = stream;
         let seed = if seed {
             let mut request = [0; 17];
@@ -334,13 +393,19 @@ impl Binding {
         let places = if params.is_empty() {
             Vec::new()
         } else {
-            let service = Service::start(stream).map_err(|_| "the places helper did not start")?;
+            let service = Service::start(stream, !called.is_empty())
+                .map_err(|_| "the places helper did not start")?;
             params
                 .into_iter()
                 .map(|param| {
                     Box::new(Designation {
                         service: service.clone(),
                         param,
+                        slot: if called.contains(&param) {
+                            Slot::Called(partition.clone())
+                        } else {
+                            Slot::Manager
+                        },
                         removes: true,
                         forks: true,
                         prefixes: Vec::new(),
@@ -418,6 +483,7 @@ pub(crate) unsafe fn abort(row: &mut Request) -> Outcome {
 struct Call {
     operations: &'static Operations,
     frame: Vec<u8>,
+    end: Option<std::time::Instant>,
     pub reply: Vec<u8>,
     pub pending: Option<Arc<Completion>>,
 }
@@ -444,15 +510,31 @@ pub unsafe extern "C" fn hirsel_core_places_call(
         } else {
             std::slice::from_raw_parts(input.data, input.len)
         };
-        if !designation.admits(request) {
+        let called = matches!(designation.slot, Slot::Called(_));
+        if !called && !designation.admits(request) {
             return Outcome {
                 value: DENIED,
                 ..Outcome::default()
             };
         }
+        let end = called.then(|| std::time::Instant::now() + std::time::Duration::from_secs(10));
+        let frame = if called {
+            match delegate::frame(designation, request) {
+                Ok(frame) => frame,
+                Err(tag) => {
+                    return Outcome {
+                        value: u64::from(tag),
+                        ..Outcome::default()
+                    };
+                }
+            }
+        } else {
+            designation.frame(request)
+        };
         let mut call = Call {
             operations: &OPERATIONS,
-            frame: designation.frame(request),
+            frame,
+            end,
             reply: Vec::new(),
             pending: None,
         };
@@ -476,11 +558,66 @@ pub unsafe extern "C" fn hirsel_core_places_call(
         }
         if outcome.error != IoError::OK {
             return Outcome {
-                value: u64::from(UNAVAILABLE),
+                value: if called { 24 } else { u64::from(UNAVAILABLE) },
                 ..Outcome::default()
             };
         }
+        if called && outcome.value == 0 {
+            let Some((tag, payload)) = delegate::answer(request[0], &call.reply) else {
+                return Outcome {
+                    value: 24,
+                    ..Outcome::default()
+                };
+            };
+            return crate::host_ops::install_reply(
+                context,
+                &payload,
+                output,
+                Outcome {
+                    value: u64::from(tag),
+                    ..outcome
+                },
+            );
+        }
         crate::host_ops::install_reply(context, &call.reply, output, outcome)
+    }
+}
+
+/// Reads the birth partition. A manager root supplies no partition.
+///
+/// # Safety
+/// The execution owns the Places designation and lends a fresh Bytes carrier.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_places_scope(
+    context: *mut Context,
+    grant: u64,
+    part: u64,
+    output: *mut Buffer,
+    _site: u64,
+) -> Outcome {
+    let d = unsafe { designation(context, grant) };
+    let Slot::Called(ref birth) = d.slot else {
+        return Outcome::default();
+    };
+    let denied = Outcome {
+        value: DENIED,
+        ..Outcome::default()
+    };
+    let Some(birth) = birth else { return denied };
+    if part != 0 {
+        return denied;
+    }
+    let value = birth.as_ref();
+    unsafe {
+        crate::host_ops::install_reply(
+            context,
+            value,
+            output,
+            Outcome {
+                value: 1,
+                ..Outcome::default()
+            },
+        )
     }
 }
 
@@ -516,6 +653,7 @@ pub unsafe extern "C" fn hirsel_core_places_narrow(
         let narrowed = Box::new(Designation {
             service: parent.service.clone(),
             param: parent.param,
+            slot: parent.slot.clone(),
             removes: parent.removes && how != NARROW_ENSURE_ONLY,
             forks: parent.forks && !matches!(how, NARROW_ENSURE_ONLY | NARROW_WITHOUT_FORK),
             prefixes,
@@ -593,15 +731,25 @@ unsafe fn step_call(row: &mut Request, token: u64, first: bool) -> Step {
             frame: std::mem::take(&mut call.frame),
             token,
             completion: completion.clone(),
+            end: call.end,
         };
-        if designation
-            .service
-            .jobs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .send(job)
-            .is_ok()
-        {
+        let refusal = match &designation.service.jobs {
+            Jobs::Manager(queue) => queue.send(job).err().map(|_| UNAVAILABLE),
+            Jobs::Bound(queue, held) => {
+                if held.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                    Some(10)
+                } else if let Err(e) = queue.try_send(job) {
+                    held.store(false, std::sync::atomic::Ordering::Release);
+                    Some(match e {
+                        mpsc::TrySendError::Disconnected(_) => UNAVAILABLE,
+                        mpsc::TrySendError::Full(_) => 10,
+                    })
+                } else {
+                    None
+                }
+            }
+        };
+        if refusal.is_none() {
             call.pending = Some(completion);
             None
         } else {
@@ -611,7 +759,7 @@ unsafe fn step_call(row: &mut Request, token: u64, first: bool) -> Step {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .0
                 .take();
-            Some((UNAVAILABLE, Vec::new()))
+            refusal.map(|tag| (tag, Vec::new()))
         }
     } else {
         #[expect(

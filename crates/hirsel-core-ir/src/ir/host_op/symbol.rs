@@ -38,6 +38,7 @@ impl HostOp {
             Self::PlacesCall => native_import::hirsel_core_places_call,
             Self::PlacesNarrow => native_import::hirsel_core_places_narrow,
             Self::SeedRead => native_import::hirsel_core_seed_read,
+            Self::PlacesScope => native_import::hirsel_core_places_scope,
             Self::CompilerEvaluate => native_import::hirsel_core_compiler_evaluate,
             Self::CompilerReadSource => native_import::hirsel_core_compiler_read_source,
             Self::CredFetch => native_import::hirsel_core_cred_fetch,

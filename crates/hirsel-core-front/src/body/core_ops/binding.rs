@@ -633,6 +633,7 @@ operations! {
     ("places", "call", Lane::Runtime(Kernel::Service(HostOp::PlacesCall)), "B", "place-class-service-3960", true),
     ("places", "narrow", Lane::Runtime(Kernel::Service(HostOp::PlacesNarrow)), "B", "place-class-service-3960", true),
     ("places", "seed_read", Lane::Runtime(Kernel::Service(HostOp::SeedRead)), "B", "place-class-service-3960", true),
+    ("places", "scope", Lane::Runtime(Kernel::Service(HostOp::PlacesScope)), "B", "place-class-service-3960", true),
 }
 
 const FIRST_RUNNER_CALL: u16 = u16::MAX - 10;

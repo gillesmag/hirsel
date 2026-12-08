@@ -154,7 +154,7 @@ unsafe fn record_grants(
         for i in 0..run.requirements_len {
             let req = &*run.requirements.add(i);
             if matches!(req.grant(), Some(GrantKind::Secret | GrantKind::Cred)) {
-                let source = entry::hirsel_core_entry_grant(config, req.kind, req.index);
+                let source = entry::hirsel_core_entry_grant(config, req.kind, req.ordinal());
                 let handle = entry::hirsel_core_capability_handle(context, source);
                 if req.is(GrantKind::Secret) {
                     grants.secret_grants.push(

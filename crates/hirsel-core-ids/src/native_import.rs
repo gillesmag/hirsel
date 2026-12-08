@@ -238,6 +238,7 @@ macro_rules! native_imports {
             hirsel_core_packet_seal_into Provider,
             hirsel_core_places_call Provider,
             hirsel_core_places_narrow Provider,
+            hirsel_core_places_scope Provider,
             hirsel_core_port_fill Provider,
             hirsel_core_port_next Provider,
             hirsel_core_port_reply Provider,

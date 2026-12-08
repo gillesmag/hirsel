@@ -224,7 +224,7 @@ impl ExecutionGrants {
                 .iter()
                 .map(|parameter| Requirement {
                     kind: parameter.kind() as u8,
-                    index: parameter.index as usize,
+                    index: parameter.requirement_index() as usize,
                 })
                 .collect(),
             names: plan.parameters.iter().map(|p| view(&p.name)).collect(),

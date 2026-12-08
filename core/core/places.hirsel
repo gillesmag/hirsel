@@ -182,6 +182,17 @@ fn call(p: Places, request: Bytes, mut reply: Bytes) -> u64 waits
 // is `with`, and 3 drops only `ensure_from`.
 fn narrow(p: Places, with: Bytes, how: u64) -> Places
 
+fn scope(p: Places, part: u64, mut out: Bytes) -> u64
+
+pub fn delegated_prefix(p: Places) -> Option[Bytes] {
+    let mut prefix: Bytes = list.new()
+    if scope(p, 0, mut prefix) == 1 {
+        Some(take prefix)
+    } else {
+        None
+    }
+}
+
 // Part 0 is the seed bytes, 1 the application key and 2 the PlaceKey text, written to
 // the empty `out`.
 fn seed_read(s: Seed, part: u64, mut out: Bytes) -> u64

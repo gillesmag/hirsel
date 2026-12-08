@@ -127,6 +127,7 @@ impl HostOp {
             | Self::CompilerReadSource => &[GrantKind::Compiler],
             Self::PlacesCall | Self::PlacesNarrow => &[GrantKind::Places],
             Self::SeedRead => &[GrantKind::Seed],
+            Self::PlacesScope => &[GrantKind::Places],
             Self::CredFetch => &[GrantKind::Cred],
             Self::Stopped | Self::ProvideProcess | Self::ProcessTrigger => &[GrantKind::Process],
             Self::EnvGet | Self::EnvLen | Self::EnvName | Self::EnvNarrow => &[GrantKind::Env],

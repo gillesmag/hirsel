@@ -428,7 +428,11 @@ pub unsafe fn report_startup(error: StartupError, stderr: i32, names: *const Vie
 pub struct PlacesOperations {
     pub(crate) receive: fn(&[Requirement]) -> Result<Option<OwnedFd>, StartupError>,
     /// Starts the client over the received stream.
-    pub(crate) start: fn(OwnedFd, &[Requirement]) -> Result<crate::places::Started, &'static str>,
+    pub(crate) start: fn(
+        OwnedFd,
+        &[Requirement],
+        &hirsel_core_ids::launch::Metadata,
+    ) -> Result<crate::places::Started, &'static str>,
 }
 
 #[unsafe(no_mangle)]
@@ -773,7 +777,11 @@ impl super::OsProcess {
             }
             // SAFETY: the process owns the live capability table in its config.
             match unsafe {
-                super::hirsel_core_entry_grant(&self.config, requirement.kind, requirement.index)
+                super::hirsel_core_entry_grant(
+                    &self.config,
+                    requirement.kind,
+                    requirement.ordinal(),
+                )
             } {
                 // A previous unread record can shift a later Cred or Secret's ordinal.
                 0 if !describe_mode

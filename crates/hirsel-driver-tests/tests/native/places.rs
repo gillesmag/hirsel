@@ -331,3 +331,110 @@ pub fn main(hub: places.Places) -> Result[(), Exit] waits {
     ));
     assert_eq!(service.join().unwrap(), expected);
 }
+
+#[test]
+fn delegated_stream_checks_the_partition_and_keeps_reply_loss_ambiguous() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+pub fn main(sessions: places.Places) -> Result[(), Exit] waits {
+    let Some(partition) = places.delegated_prefix(sessions) else {
+        let Error(Denied) = places.list(sessions, None, 1u32) else { return Error(Exit(status: 1)) }
+        return Ok(())
+    }
+    let mut key = clone(partition)
+    list.append(mut key, b"\x02s1")
+    let mut broken = clone(partition)
+    list.append(mut broken, b"\x82\x00s1")
+    let selected = places.within(sessions, key)
+    let Error(Denied) = places.ensure(sessions, broken, b"") else { return Error(Exit(status: 2)) }
+    let Error(Denied) = places.ensure(sessions, partition, b"") else { return Error(Exit(status: 3)) }
+    let Error(Denied) = places.list(places.within(selected, b"outside"), None, 1u32)
+        else { return Error(Exit(status: 4)) }
+    let Ok(Created(reach)) = places.ensure(selected, key, b"seed") else { return Error(Exit(status: 5)) }
+    let Error(Denied) = places.remove(selected, key, reach.place) else { return Error(Exit(status: 6)) }
+    let Error(InDoubt) = places.ensure(selected, key, b"seed") else { return Error(Exit(status: 7)) }
+    Ok(())
+}
+"#;
+    let mut request = source_request(source, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
+    let mut options = native_options(Backend::Cranelift, dir.path());
+    options
+        .delegated_places
+        .insert("sessions".into(), "session_pool".into());
+    let built = product
+        .build(&DefPath::from_full("app@1/main/main").unwrap(), &options)
+        .unwrap();
+    // A helper gets its compiled delegated position but no calling birth.
+    let (mut helper_host, helper) = UnixStream::pair().unwrap();
+    let helper_child = Command::new(&built.executable)
+        .env_clear()
+        .env(hirsel_core_ids::launch::PLACES_ENV, "0")
+        .stdin(std::os::fd::OwnedFd::from(helper))
+        .spawn()
+        .unwrap();
+    helper_host
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .unwrap();
+    assert_eq!(helper_host.read(&mut [0]).unwrap(), 0);
+    assert!(helper_child.wait_with_output().unwrap().status.success());
+    let birth = format!("c{}", "a".repeat(40));
+    let mut key = vec![41];
+    key.extend_from_slice(birth.as_bytes());
+    key.extend_from_slice(b"\x02s1");
+    let (mut host, child) = UnixStream::pair().unwrap();
+    let observer = std::thread::spawn(move || {
+        let field = |out: &mut Vec<u8>, value: &[u8]| {
+            out.extend_from_slice(&(value.len() as u32).to_le_bytes());
+            out.extend_from_slice(value);
+        };
+        let mut arg = Vec::new();
+        field(&mut arg, &key);
+        arg.extend_from_slice(&[0; 8]); // no template, Ensure
+        field(&mut arg, &key);
+        field(&mut arg, b"seed");
+        let mut expected = vec![9];
+        expected.extend_from_slice(&0u64.to_le_bytes());
+        expected.extend_from_slice(&10_000u32.to_le_bytes());
+        expected.extend_from_slice(&(arg.len() as u64).to_le_bytes());
+        expected.extend_from_slice(&arg);
+        for attempt in 0..2 {
+            let mut size = [0; 8];
+            host.read_exact(&mut size).unwrap();
+            assert_eq!(u64::from_le_bytes(size), expected.len() as u64);
+            let mut body = vec![0; expected.len()];
+            host.read_exact(&mut body).unwrap();
+            assert_eq!(body, expected);
+            if attempt == 0 {
+                let mut reply = vec![0; 13]; // success, EnsuredResult, Ok, Created
+                field(&mut reply, b"cbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+                field(&mut reply, b"/place/session/hirsel");
+                host.write_all(&(reply.len() as u64).to_le_bytes()).unwrap();
+                host.write_all(&reply).unwrap();
+            }
+        }
+        // Lose the answer after consuming the second request.
+    });
+    let output = Command::new(&built.executable)
+        .env_clear()
+        .env(hirsel_core_ids::launch::PLACES_ENV, "0")
+        .arg(format!("--hirsel-caller={birth}"))
+        .stdin(std::os::fd::OwnedFd::from(child))
+        .output()
+        .unwrap();
+    observer.join().unwrap();
+    assert!(output.status.success(), "{output:?}");
+}

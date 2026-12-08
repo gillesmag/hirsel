@@ -42,6 +42,7 @@ impl HostOp {
             | HostOp::PlacesCall => (vec![v(u64_), v(bytes), v(bytes)], outcome),
             HostOp::PlacesNarrow => (vec![v(u64_), v(bytes), v(u64_)], outcome),
             HostOp::SeedRead => (vec![v(u64_), v(u64_), v(bytes)], outcome),
+            HostOp::PlacesScope => (vec![v(u64_), v(u64_), v(bytes)], outcome),
             HostOp::CompilerReadSource => (
                 vec![v(u64_), v(bytes), v(bytes), v(u64_), v(bytes)],
                 outcome,

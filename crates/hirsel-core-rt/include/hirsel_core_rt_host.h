@@ -142,6 +142,8 @@ HirselCoreHostOutcome hirsel_core_places_call(HirselCoreContext *, uint64_t plac
     const HirselCoreView *input, HirselCoreBuffer *output, uint64_t site);
 HirselCoreHostOutcome hirsel_core_places_narrow(HirselCoreContext *, uint64_t places,
     const HirselCoreView *prefix, uint64_t drop_remove, uint64_t site);
+HirselCoreHostOutcome hirsel_core_places_scope(HirselCoreContext *, uint64_t places, uint64_t part,
+    HirselCoreBuffer *output, uint64_t site);
 HirselCoreHostOutcome hirsel_core_seed_read(HirselCoreContext *, uint64_t seed, uint64_t part,
     HirselCoreBuffer *output, uint64_t site);
 /* text/text_len: PROG-3's text of a non-Exit error, set by hirsel_core_main_error

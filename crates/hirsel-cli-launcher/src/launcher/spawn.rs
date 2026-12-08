@@ -507,6 +507,11 @@ pub(super) fn spawn_child(
         && launch.assembly == super::CERTS_ASSEMBLY
         && launch.recording.is_none();
     image.services.designate(&mut command)?;
+    if let Some(service) = &image.services.places {
+        if !service.called.is_empty() && matches!(launch.mode, Mode::Serving(..)) {
+            command.arg(format!("--hirsel-caller={}", launch.group.name));
+        }
+    }
     move_envelope(&mut command, launch.mode.move_envelope());
     layout::designate_retention(&mut command, &mut slots, &launch.mode.retention_delivery())?;
     // Every child that binds the program's grants (install, prepare and serving; launch.md

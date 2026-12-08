@@ -105,6 +105,7 @@ impl HostOp {
                     | HostOp::SharedForget
                     | HostOp::PlacesNarrow
                     | HostOp::SeedRead
+                    | HostOp::PlacesScope
             )
     }
 }

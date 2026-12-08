@@ -225,6 +225,7 @@ host_ops! {
     CLOCK_IDLE_ARMED = 219,
     TLS_CONNECT_PROFILED = 220,
     TLS_ACCEPT_PROFILED = 221,
+    PLACES_SCOPE = 222,
 }
 
 // OpenMode's appended case numbers. Existing cases and tape records keep

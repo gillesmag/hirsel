@@ -70,6 +70,7 @@ impl HostOp {
             HostOp::PlacesCall => "places_call",
             HostOp::PlacesNarrow => "places_narrow",
             HostOp::SeedRead => "seed_read",
+            HostOp::PlacesScope => "places_scope",
             HostOp::CompilerEvaluate => "compiler_evaluate",
             HostOp::CompilerReadSource => "compiler_read_source",
             HostOp::CredFetch => "cred_fetch",
