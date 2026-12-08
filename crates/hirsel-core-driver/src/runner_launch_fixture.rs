@@ -190,37 +190,38 @@ fn runner_describe_capture_matches_reply_schema() {
     let [compute, transact] = describe.exported.as_slice() else {
         panic!("expected a compute and a transact export");
     };
-    assert_eq!(compute.kind, hirsel_sdk::EntryKind::Compute);
+    assert_eq!(compute.kind(), hirsel_sdk::EntryKind::Compute);
     assert!(
         compute
             .identity
             .starts_with(b"\x03runner@1/runner_launch/echo(")
     );
-    assert!(compute.recovery.is_none());
-    assert_eq!(transact.kind, hirsel_sdk::EntryKind::Transact);
+    assert!(compute.recovery().is_none());
+    assert_eq!(transact.kind(), hirsel_sdk::EntryKind::Transact);
     assert!(
         transact
             .identity
             .starts_with(b"\x03runner@1/runner_launch/transaction(")
     );
     assert!(matches!(
-        transact.recovery,
+        transact.recovery(),
         Some(hirsel_sdk::Recovery::Recovered)
     ));
 
-    const U64_SCHEMA: [u8; 6] = [3, 0, 0, 0, 0, 6];
     const U64_FP: u64 = 0x8dbfb7fd6918702c;
     for export in &describe.exported {
-        assert_eq!(export.args, U64_SCHEMA);
-        assert_eq!(export.args_fp, U64_FP);
+        assert_eq!(export.args().root(), &serde_json::json!([6]));
+        assert_eq!(export.args_fp(), U64_FP);
         assert!(export.revision.is_empty());
-        assert!(export.slots.is_empty());
-        assert!(export.value.is_empty());
+        assert!(export.binding().slots().is_empty());
     }
-    assert_eq!(compute.result, U64_SCHEMA);
-    assert_eq!(compute.result_fp, U64_FP);
-    assert_eq!(transact.result, [3, 0, 0, 0, 0, 17, 6, 1]); // Result[u64, bool].
-    assert_eq!(transact.result_fp, 0xebc2239a2dc21ea8);
+    assert_eq!(compute.binding().result().root(), &serde_json::json!([6]));
+    assert_eq!(compute.result_fp(), U64_FP);
+    assert_eq!(
+        transact.binding().result().root(),
+        &serde_json::json!([17, [6], [1]])
+    );
+    assert_eq!(transact.result_fp(), 0xebc2239a2dc21ea8);
 
     let projections = run_runner_launch(&product, "law_projections", 4 * 1024 * 1024, true);
     assert_eq!(projections.outcome, eval::Outcome::Returned(vec![0]));
@@ -232,19 +233,34 @@ fn runner_describe_capture_matches_reply_schema() {
     let [query, event, room] = projected.exported.as_slice() else {
         panic!("expected Query, Event and Room exports");
     };
-    assert_eq!(query.kind, hirsel_sdk::EntryKind::Query);
+    assert_eq!(query.kind(), hirsel_sdk::EntryKind::Query);
     assert_eq!(query.reads, Some(hirsel_sdk::Reads::Follower(250)));
     assert_eq!(event.reads, None);
     assert_eq!(room.reads, None);
-    assert_eq!(event.kind, hirsel_sdk::EntryKind::Event);
-    assert_eq!(room.kind, hirsel_sdk::EntryKind::Room);
-    let (event_query, payload) = event.event_schemas().unwrap();
-    let (room_query, room_binding) = room.room_schemas().unwrap();
+    assert_eq!(event.kind(), hirsel_sdk::EntryKind::Event);
+    assert_eq!(room.kind(), hirsel_sdk::EntryKind::Room);
+    use hirsel_sdk::binding::EntryBinding;
+    let EntryBinding::Event {
+        query: event_query,
+        payload,
+    } = event.binding()
+    else {
+        panic!("expected Event binding");
+    };
+    let EntryBinding::Room {
+        query: room_query,
+        room: room_binding,
+    } = room.binding()
+    else {
+        panic!("expected Room binding");
+    };
     assert_eq!(payload.root(), &serde_json::json!([6])); // u64
     assert_eq!(room_binding.state.root(), &serde_json::json!([4])); // u16
     assert_eq!(room_binding.message.root(), &serde_json::json!([5])); // u32
     assert_eq!(room_binding.peers, 3);
-    let query_binding = query.query_schemas().unwrap();
+    let EntryBinding::Query(query_binding) = query.binding() else {
+        panic!("expected Query binding");
+    };
     assert_eq!(query_binding.value.root(), &serde_json::json!([4])); // u16
     assert_eq!(event_query.value.root(), &serde_json::json!([1])); // bool
     assert!(room_query.value.declarations("Grant").contains("\"Join\""));

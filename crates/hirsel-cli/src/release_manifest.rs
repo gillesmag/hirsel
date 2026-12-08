@@ -127,6 +127,7 @@ fn render(bytes: &[u8]) -> Result<String, Error> {
             .strip_prefix(&[hirsel_core_ids::CODE_IDENTITY_VERSION])
             .ok_or("manifest entry identity version")?;
         let name = std::str::from_utf8(identity)?;
+        let (kind, args_fp, result_fp) = (entry.kind(), entry.args_fp(), entry.result_fp());
         let revision = if entry.revision.is_empty() {
             "unavailable".to_owned()
         } else {
@@ -135,9 +136,9 @@ fn render(bytes: &[u8]) -> Result<String, Error> {
         writeln!(
             out,
             "entry {} {name} {:x} {:x} {revision}",
-            entry.kind.name(),
-            entry.args_fp,
-            entry.result_fp
+            kind.name(),
+            args_fp,
+            result_fp
         )?;
     }
     for hook in description.hooks {

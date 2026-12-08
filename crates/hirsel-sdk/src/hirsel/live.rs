@@ -9,7 +9,7 @@ pub(super) fn render_live(ir: &BindingIr<'_>, planned: &[PlannedEntry]) -> Resul
     let mut sub_entries: Vec<(usize, &PlannedEntry)> = Vec::new();
     let mut has_calls = false;
     for (i, (entry, plan)) in ir.entries.iter().zip(planned).enumerate() {
-        match &entry.binding {
+        match entry.binding {
             EntryBinding::Query(_) | EntryBinding::Event { .. } | EntryBinding::Room { .. } => {
                 sub_entries.push((i, plan));
             }
@@ -78,7 +78,7 @@ pub(super) fn render_live(ir: &BindingIr<'_>, planned: &[PlannedEntry]) -> Resul
     )?;
     for (entry, plan) in ir.entries.iter().zip(planned) {
         let f = &plan.fn_name;
-        match &entry.binding {
+        match entry.binding {
             EntryBinding::Compute { .. } => {
                 writeln!(
                     out,
@@ -464,7 +464,7 @@ pub(super) fn render_live(ir: &BindingIr<'_>, planned: &[PlannedEntry]) -> Resul
         let arg_param = param_mode("arg", &args_ty, args_moving);
         let arg_fwd = if args_moving { "take arg" } else { "arg" };
 
-        match &entry.binding {
+        match entry.binding {
             EntryBinding::Compute { .. } | EntryBinding::Granted { .. } => {
                 let res_ty = format!("place.{p}Result");
                 writeln!(

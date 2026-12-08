@@ -73,8 +73,13 @@ fn sdk_ts_describes_a_library_place() {
     let package: Value =
         serde_json::from_slice(&std::fs::read(bindings.join("package.json")).unwrap()).unwrap();
     assert_eq!(package, json!({"type": "module"}));
-    let bytes = std::fs::read(bindings.join("manifest.json")).unwrap();
-    assert_eq!(run(&mut sdk("json")), bytes);
+    let manifest_json = |command: &mut Command| -> Value {
+        let mut envelope: Value = serde_json::from_slice(&run(command)).unwrap();
+        envelope["result"].take()
+    };
+    let generated: Value =
+        serde_json::from_slice(&std::fs::read(bindings.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest_json(&mut sdk("json")), generated);
     let out = work.path().join("hirsel_place");
     run(sdk("hirsel").arg("-o").arg(&out));
     assert!(out.join("place.hirsel").is_file());
@@ -131,26 +136,28 @@ pub fn another(mut _registry: runner.Registry[(), Handles]) -> Result[(), runner
         "{stderr}"
     );
     assert!(!refused.exists());
-    let selected = run(sdk("json").args(["--entry", "local/sdk_test@1/packed_consumer/another"]));
-    let selected: Value = serde_json::from_slice(&selected).unwrap();
+    let selected =
+        manifest_json(sdk("json").args(["--entry", "local/sdk_test@1/packed_consumer/another"]));
     assert_eq!(selected["entries"], json!([]));
     assert_eq!(selected["tables"], direct["tables"]);
 
     std::fs::write(&config, program("place")).unwrap();
     lock();
-    let named = run(&mut sdk("json"));
-    let named: Value = serde_json::from_slice(&named).unwrap();
+    let named = manifest_json(&mut sdk("json"));
     assert_eq!(named["entries"], direct["entries"]);
 
     std::fs::write(&place, library.replace("pub fn place(", "fn place(")).unwrap();
     std::fs::write(&config, &manifest).unwrap();
     lock();
     let result = sdk("json").output().unwrap();
-    let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(!result.status.success());
+    let envelope: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert!(
-        stderr.contains("has no executable entry or public Runner Place registration"),
-        "{stderr}"
+        envelope["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message
+                .contains("has no executable entry or public Runner Place registration")),
+        "{envelope}"
     );
 }
 

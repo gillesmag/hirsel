@@ -104,22 +104,11 @@ impl CallTracker {
                 let path = entry_path(&entry.identity)
                     .map(|p| p.to_owned())
                     .unwrap_or_else(|_| format!("slot:{idx}"));
-                let args_schema = (!entry.args.is_empty())
-                    .then(|| Schema::read(&entry.args).ok())
-                    .flatten();
-                let res_bytes = if entry.kind == EntryKind::Query && !entry.value.is_empty() {
-                    &entry.value
-                } else {
-                    &entry.result
-                };
-                let result_schema = (!res_bytes.is_empty())
-                    .then(|| Schema::read(res_bytes).ok())
-                    .flatten();
                 SlotMeta {
                     entry_path: path,
-                    entry_kind: entry_kind_label(entry.kind).to_owned(),
-                    args_schema,
-                    result_schema,
+                    entry_kind: entry_kind_label(entry.kind()).to_owned(),
+                    args_schema: Some(entry.args().clone()),
+                    result_schema: Some(entry.binding().result().clone()),
                 }
             } else {
                 let path = entry_path(&id_bytes)

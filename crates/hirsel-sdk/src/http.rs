@@ -157,7 +157,7 @@ pub(super) fn generate(
         let &(index, entry) = entries
             .get(&binding.entry)
             .ok_or("Malformed: HTTP binding references an unknown entry")?;
-        let event = match &entry.binding {
+        let event = match entry.binding {
             EntryBinding::Room { .. } => {
                 return Err("Malformed: an HTTP binding names a room entry".into());
             }
@@ -168,7 +168,7 @@ pub(super) fn generate(
             _ => None,
         };
         let is_query = matches!(entry.binding, EntryBinding::Query(_));
-        let args = &entry.args;
+        let args = entry.args;
         let result = entry.result();
         let projections: Vec<_> = entry
             .slots()

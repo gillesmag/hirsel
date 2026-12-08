@@ -61,7 +61,7 @@ fn entry_json(entry: &BindingEntry<'_>) -> Value {
         "result": entry.result(),
         "slots": entry.slots(),
     });
-    match &entry.binding {
+    match entry.binding {
         EntryBinding::Room { room, .. } => value["room"] = json!(room),
         EntryBinding::Event { payload, .. } => value["event"] = json!({"payload":payload}),
         _ => {}

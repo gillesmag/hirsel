@@ -1,56 +1,169 @@
 use super::{
-    CollectionKind, DeclaredCollection, Describe, EntryKind, Error, Exported, ExportedSlot, Hook,
-    HookRole, HttpBinding, Reader, Reads, Recovery, SlotKind,
+    CollectionKind, DeclaredCollection, Describe, EntryKind, Error, Exported, Hook, HookRole,
+    HttpBinding, QuerySlot, Reader, Reads, Recovery, Schema, SlotKind,
+    binding::{EntryBinding, QueryBinding, RoomBinding},
+    codec_fingerprint,
 };
 use hirsel_core_ids::launch::{MAX_SIZING_DECLARATION, SIZING_DECLARATION_VERSION};
 use sha2::{Digest, Sha256};
 
 const DESCRIBE_MAGIC: usize = u32::MAX as usize;
 
-pub(super) fn read_slots(r: &mut Reader<'_>) -> Result<Vec<ExportedSlot>, Error> {
+impl Exported {
+    pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
+        let kind = EntryKind::try_from(r.count()? as u32)?;
+        let identity_bytes = r.bytes()?;
+        let args = r.blob()?;
+        let result = r.blob()?;
+        let recovery = match (kind, r.count()?) {
+            (EntryKind::Transact, 1) => Some(match r.count()? {
+                0 => Recovery::Recovered,
+                1 => Recovery::Unrecovered,
+                2 => Recovery::Participating,
+                _ => return Err("Malformed: reply recovery".into()),
+            }),
+            (EntryKind::Transact, _) | (_, 1..) => {
+                return Err("Malformed: entry recovery option".into());
+            }
+            (_, 0) => None,
+        };
+        let reply_max = r.word()?;
+        let reads = match (kind, r.count()?) {
+            (EntryKind::Query, 1) => Some(match r.count()? {
+                0 => Reads::Primary,
+                1 => Reads::Follower(r.word()?),
+                _ => return Err("Malformed: query reads".into()),
+            }),
+            (EntryKind::Query, _) | (_, 1..) => {
+                return Err("Malformed: entry reads option".into());
+            }
+            (_, 0) => None,
+        };
+        let args_fp = r.word()?;
+        let result_fp = r.word()?;
+        let revision = r.bytes()?;
+        if kind == EntryKind::Event
+            && (args_fp != codec_fingerprint(args) || result_fp != codec_fingerprint(result))
+        {
+            return Err("Malformed: event schema fingerprint".into());
+        }
+        let binding = read_result(kind, recovery, result)?;
+        let args = Schema::read(args)?;
+        if args.is_key() || binding.result().is_key() {
+            return Err("Malformed: entry needs value schemas".into());
+        }
+        Ok(Self {
+            identity: identity_bytes,
+            reply_max,
+            reads,
+            revision,
+            args_fp,
+            result_fp,
+            args,
+            binding,
+        })
+    }
+}
+
+fn read_result(
+    kind: EntryKind,
+    recovery: Option<Recovery>,
+    bytes: &[u8],
+) -> Result<EntryBinding, Error> {
+    let mut r = Reader::new(bytes);
+    let binding = match kind {
+        EntryKind::Compute => {
+            return Ok(EntryBinding::Compute {
+                result: Schema::read(bytes)?,
+            });
+        }
+        EntryKind::Granted => {
+            return Ok(EntryBinding::Granted {
+                result: Schema::read(bytes)?,
+            });
+        }
+        EntryKind::Transact => {
+            return Ok(EntryBinding::Transact {
+                result: Schema::read(bytes)?,
+                recovery: recovery.ok_or("Malformed: entry recovery option")?,
+            });
+        }
+        EntryKind::Query => {
+            let value = Schema::read(r.blob()?)?;
+            EntryBinding::Query(QueryBinding {
+                value,
+                slots: read_slots(&mut r)?,
+            })
+        }
+        EntryKind::Room => {
+            let value = Schema::read(r.blob()?)?;
+            let mut slots = Reader::new(r.blob()?);
+            let rows = read_slots(&mut slots)?;
+            slots.done()?;
+            let state = Schema::read(r.blob()?)?;
+            let message = Schema::read(r.blob()?)?;
+            if state.is_key() || message.is_key() {
+                return Err("Malformed: room state and message need value schemas".into());
+            }
+            EntryBinding::Room {
+                query: QueryBinding { value, slots: rows },
+                room: RoomBinding {
+                    state,
+                    message,
+                    peers: r.count()? as u32,
+                    spokes: r.count()? as u32,
+                    state_max: r.count()? as u32,
+                    message_max: r.count()? as u32,
+                },
+            }
+        }
+        EntryKind::Event => {
+            if r.blob()? != b"hirsel.event.v1" {
+                return Err("Malformed: event domain".into());
+            }
+            let value = Schema::read(r.blob()?)?;
+            let slots = read_slots(&mut r)?;
+            let payload = Schema::read(r.blob()?)?;
+            if payload.is_key() {
+                return Err("Malformed: event payload needs a value schema".into());
+            }
+            EntryBinding::Event {
+                query: QueryBinding { value, slots },
+                payload,
+            }
+        }
+    };
+    r.done()?;
+    Ok(binding)
+}
+
+fn read_slots(r: &mut Reader<'_>) -> Result<Vec<QuerySlot>, Error> {
     let mut slots = Vec::new();
     for _ in 0..r.count()? {
-        slots.push(ExportedSlot {
-            name: r.name()?,
-            kind: SlotKind::try_from(r.count()? as u32)?,
-            key: r.bytes()?,
-            key_json: r.bytes()?,
-            value: r.bytes()?,
+        let name = r.name()?;
+        let kind = SlotKind::try_from(r.count()? as u32)?;
+        let key_bytes = r.blob()?;
+        let key = match kind {
+            SlotKind::Cell if key_bytes.is_empty() => Schema::read(&[4, 0, 0, 0, 0, 0])?,
+            SlotKind::Cell => return Err("Malformed: cell slot carries a key schema".into()),
+            SlotKind::Table | SlotKind::Log | SlotKind::Groups | SlotKind::SeqTable => {
+                Schema::read(key_bytes)?
+            }
+        };
+        let key_json = Schema::read(r.blob()?)?;
+        let row = Schema::read(r.blob()?)?;
+        if !key.is_key() || row.is_key() || key_json.is_key() {
+            return Err("Malformed: slot needs an ordered key schema and a value schema".into());
+        }
+        slots.push(QuerySlot {
+            kind,
+            key_json,
+            name,
+            key,
+            row,
         });
     }
     Ok(slots)
-}
-
-impl Exported {
-    fn read_projection(&mut self) -> Result<(), Error> {
-        match self.kind {
-            EntryKind::Query => {
-                let mut result = Reader::new(&self.result);
-                self.value = result.bytes()?;
-                self.slots = read_slots(&mut result)?;
-                result.done()?;
-            }
-            EntryKind::Room => {
-                let mut result = Reader::new(&self.result);
-                self.value = result.bytes()?;
-                let slots = result.bytes()?;
-                let mut slots = Reader::new(&slots);
-                self.slots = read_slots(&mut slots)?;
-                slots.done()?;
-            }
-            EntryKind::Event => {
-                let mut result = self.event_schema_reader()?;
-                let value = result.bytes()?;
-                let slots = read_slots(&mut result)?;
-                self.event_payload(result)?;
-                self.value = value;
-                self.slots = slots;
-                self.query_schemas()?;
-            }
-            EntryKind::Compute | EntryKind::Transact | EntryKind::Granted => {}
-        }
-        Ok(())
-    }
 }
 
 fn check_describe_layout(r: &mut Reader<'_>) -> Result<(), Error> {
@@ -104,50 +217,7 @@ impl Describe {
         }
         let mut exported = Vec::new();
         for _ in 0..n {
-            let kind = EntryKind::try_from(r.count()? as u32)?;
-            let identity_bytes = r.bytes()?;
-            let args = r.bytes()?;
-            let result = r.bytes()?;
-            let recovery = match (kind, r.count()?) {
-                (EntryKind::Transact, 1) => Some(match r.count()? {
-                    0 => Recovery::Recovered,
-                    1 => Recovery::Unrecovered,
-                    2 => Recovery::Participating,
-                    _ => return Err("Malformed: reply recovery".into()),
-                }),
-                (EntryKind::Transact, _) | (_, 1..) => {
-                    return Err("Malformed: entry recovery option".into());
-                }
-                (_, 0) => None,
-            };
-            let reply_max = r.word()?;
-            let reads = match (kind, r.count()?) {
-                (EntryKind::Query, 1) => Some(match r.count()? {
-                    0 => Reads::Primary,
-                    1 => Reads::Follower(r.word()?),
-                    _ => return Err("Malformed: query reads".into()),
-                }),
-                (EntryKind::Query, _) | (_, 1..) => {
-                    return Err("Malformed: entry reads option".into());
-                }
-                (_, 0) => None,
-            };
-            let mut entry = Exported {
-                kind,
-                identity: identity_bytes,
-                args,
-                result,
-                recovery,
-                reply_max,
-                reads,
-                args_fp: r.word()?,
-                result_fp: r.word()?,
-                revision: r.bytes()?,
-                slots: Vec::new(),
-                value: Vec::new(),
-            };
-            entry.read_projection()?;
-            exported.push(entry);
+            exported.push(Exported::read(r)?);
         }
         if let Some(hash) = identity.as_mut() {
             hash.update(&r.bytes[exports_start..r.at]);

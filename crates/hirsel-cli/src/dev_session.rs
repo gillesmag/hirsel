@@ -38,10 +38,10 @@ pub(super) fn schema_changed(old: &Describe, new: &Describe) -> bool {
     old.exported.iter().any(|prev| {
         !new.exported.iter().any(|next| {
             next.identity == prev.identity
-                && next.args_fp == prev.args_fp
-                && next.result_fp == prev.result_fp
-                && next.recovery.map(hirsel_sdk::Recovery::wire_name)
-                    == prev.recovery.map(hirsel_sdk::Recovery::wire_name)
+                && next.args_fp() == prev.args_fp()
+                && next.result_fp() == prev.result_fp()
+                && next.recovery().map(hirsel_sdk::Recovery::wire_name)
+                    == prev.recovery().map(hirsel_sdk::Recovery::wire_name)
         })
     })
 }
@@ -431,23 +431,23 @@ impl Session {
                 .ok_or("missing result fingerprint")?;
             if describe.exported.iter().any(|entry| {
                 entry.identity == old
-                    && entry.args_fp == args_fp
-                    && entry.result_fp == result_fp
-                    && recovery_matches(entry.recovery, &want["recovery"])
+                    && entry.args_fp() == args_fp
+                    && entry.result_fp() == result_fp
+                    && recovery_matches(entry.recovery(), &want["recovery"])
             }) {
                 continue;
             }
             let Ok(path) = entry_path(&old) else { continue };
             let mut candidates = describe.exported.iter().filter(|entry| {
                 matches!(
-                    entry.kind,
+                    entry.kind(),
                     hirsel_sdk::EntryKind::Query
                         | hirsel_sdk::EntryKind::Room
                         | hirsel_sdk::EntryKind::Transact
                         | hirsel_sdk::EntryKind::Compute
-                ) && entry.args_fp == args_fp
-                    && entry.result_fp == result_fp
-                    && recovery_matches(entry.recovery, &want["recovery"])
+                ) && entry.args_fp() == args_fp
+                    && entry.result_fp() == result_fp
+                    && recovery_matches(entry.recovery(), &want["recovery"])
                     && entry_path(&entry.identity).ok() == Some(path)
             });
             if let Some(entry) = candidates.next()

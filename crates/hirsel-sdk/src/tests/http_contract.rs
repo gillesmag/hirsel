@@ -1,4 +1,4 @@
-use super::{Describe, EntryKind, HttpMethod, HttpMode, Recovery, blob, entry, scalar};
+use super::{Describe, EntryKind, HttpMethod, HttpMode, Recovery, blob, exported, scalar};
 use crate::http::{HttpBinding, HttpField, HttpSource};
 
 pub(super) fn assert_form_with_host_entry(prefix: &[u8], entry: &[u8]) {
@@ -63,12 +63,11 @@ pub(super) fn add_http_form(description: &mut Describe) {
         args.extend(ty);
     }
     args.extend([19, 0, 0, 0, 0]);
-    let mut form = entry("main", "form");
-    form.args = args;
+    let mut form = exported("main", "form", EntryKind::Compute, &args, &scalar(6), None);
     form.identity = b"\x03app@1/main/form(take Form)->u64".to_vec();
     let mut key = form.identity.clone();
-    key.extend(form.args_fp.to_le_bytes());
-    key.extend(form.result_fp.to_le_bytes());
+    key.extend(form.args_fp().to_le_bytes());
+    key.extend(form.result_fp().to_le_bytes());
     key.push(0); // recovery: None
     description.bindings.push(HttpBinding {
         op: "form".into(),
@@ -110,16 +109,19 @@ pub(super) fn add_http_transactions(description: &mut Describe) {
         ("fail500", 500, ["stream500", "keyed500"]),
         ("fail503", 503, ["stream503", "keyed503"]),
     ] {
-        let mut tx = entry("main", name);
-        tx.kind = EntryKind::Transact;
-        tx.recovery = Some(Recovery::Recovered);
-        tx.args = scalar(0);
-        tx.result = error_result.clone();
+        let mut tx = exported(
+            "main",
+            name,
+            EntryKind::Transact,
+            &scalar(0),
+            &error_result,
+            Some(Recovery::Recovered),
+        );
         tx.identity =
             format!("\x03app@1/main/{name}(take ())->Result[u64,StatusError]").into_bytes();
         let mut key = tx.identity.clone();
-        key.extend(tx.args_fp.to_le_bytes());
-        key.extend(tx.result_fp.to_le_bytes());
+        key.extend(tx.args_fp().to_le_bytes());
+        key.extend(tx.result_fp().to_le_bytes());
         key.push(1); // Recovered
         for (op, mode) in ops.into_iter().zip([HttpMode::Stream, HttpMode::Keyed]) {
             description.bindings.push(HttpBinding {

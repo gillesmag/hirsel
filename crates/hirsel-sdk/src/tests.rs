@@ -2,7 +2,10 @@ use super::stubs::stub_path;
 use super::*;
 use hirsel_core_syntax::{ParseMode, format_generated};
 
+mod describe_wire;
 mod http_contract;
+
+use describe_wire::{blob, entry, exported, query_result, room_result, scalar, slot};
 
 /// Whitespace-insensitive containment: line breaks belong to the printer, so
 /// generated declarations are matched over their token text.
@@ -26,11 +29,6 @@ impl Has for str {
     }
 }
 
-fn blob(out: &mut Vec<u8>, value: &[u8]) {
-    out.extend_from_slice(&(value.len() as u32).to_le_bytes());
-    out.extend_from_slice(value);
-}
-
 fn tool(name: &str) -> Option<std::path::PathBuf> {
     std::env::var_os(name).map(|path| {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -41,25 +39,6 @@ fn tool(name: &str) -> Option<std::path::PathBuf> {
     })
 }
 
-fn scalar(op: u8) -> Vec<u8> {
-    vec![3, 0, 0, 0, 0, op]
-}
-fn entry(module: &str, name: &str) -> Exported {
-    Exported {
-        kind: EntryKind::Compute,
-        identity: format!("\x03app@1/{module}/{name}(take u64)->u64").into_bytes(),
-        args: scalar(6),
-        result: scalar(6),
-        recovery: None,
-        reply_max: 8192,
-        reads: None,
-        args_fp: u64::MAX,
-        result_fp: 7,
-        revision: vec![1; 32],
-        slots: vec![],
-        value: vec![],
-    }
-}
 #[test]
 fn sdk_schema_opcodes_and_shapes() {
     for op in 0..=13 {
@@ -197,28 +176,25 @@ assert.deepEqual(call.x.y.get(42n), ['\x03app@1/x/y/get(take u64)->u64', 42n]);
 }
 #[test]
 fn sdk_generation_preserves_identity_fingerprints_and_entry_kinds() {
-    let mut query = entry("m", "rows");
-    query.kind = EntryKind::Query;
-    query.value = scalar(0);
-    query.slots = vec![
-        ExportedSlot {
-            name: "data".into(),
-            kind: SlotKind::Table,
-            key: vec![4, 0, 0, 0, 0, 6],
-            key_json: scalar(6),
-            value: scalar(13),
-        },
-        ExportedSlot {
-            name: "other".into(),
-            kind: SlotKind::Cell,
-            key: vec![],
-            key_json: scalar(0),
-            value: scalar(5),
-        },
-    ];
-    let mut computed = entry("m", "total");
-    computed.kind = EntryKind::Query;
-    computed.value = scalar(6);
+    let mut result = query_result(0, 2);
+    slot(
+        &mut result,
+        "data",
+        0,
+        &[4, 0, 0, 0, 0, 6],
+        &scalar(6),
+        &scalar(13),
+    );
+    slot(&mut result, "other", 1, &[], &scalar(0), &scalar(5));
+    let query = exported("m", "rows", EntryKind::Query, &scalar(6), &result, None);
+    let computed = exported(
+        "m",
+        "total",
+        EntryKind::Query,
+        &scalar(6),
+        &query_result(6, 0),
+        None,
+    );
     let d = Describe {
         digest: vec![1, 2],
         target: "x86_64-unknown-linux-gnu".into(),
@@ -253,21 +229,22 @@ fn sdk_generation_preserves_identity_fingerprints_and_entry_kinds() {
 
 #[test]
 fn sdk_open_place_exposes_every_bound_namespace() {
-    let mut query = entry("berths", "current");
-    query.kind = EntryKind::Query;
-    query.value = scalar(0);
-
-    let mut room = entry("berths", "admit");
-    room.kind = EntryKind::Room;
-    room.value = scalar(0);
-    room.result.clear();
-    blob(&mut room.result, &room.value);
-    blob(&mut room.result, &0u32.to_le_bytes());
-    blob(&mut room.result, &scalar(3));
-    blob(&mut room.result, &scalar(13));
-    for limit in [2u32, 0, 8192, 32768] {
-        room.result.extend_from_slice(&limit.to_le_bytes());
-    }
+    let query = exported(
+        "berths",
+        "current",
+        EntryKind::Query,
+        &scalar(6),
+        &query_result(0, 0),
+        None,
+    );
+    let room = exported(
+        "berths",
+        "admit",
+        EntryKind::Room,
+        &scalar(6),
+        &room_result(2, 8192, 32768),
+        None,
+    );
 
     let description = Describe {
         digest: vec![1, 2],
@@ -435,14 +412,14 @@ fn sdk_describe_result_is_the_complete_returned_codec() {
     bytes.extend_from_slice(&1u32.to_le_bytes());
     bytes.extend_from_slice(&1u32.to_le_bytes());
     blob(&mut bytes, &e.identity);
-    blob(&mut bytes, &e.args);
+    blob(&mut bytes, &scalar(6));
     blob(&mut bytes, &[3, 0, 0, 0, 0, 17, 6, 13]);
     bytes.extend_from_slice(&1u32.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&e.reply_max.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&e.args_fp.to_le_bytes());
-    bytes.extend_from_slice(&e.result_fp.to_le_bytes());
+    bytes.extend_from_slice(&e.args_fp().to_le_bytes());
+    bytes.extend_from_slice(&e.result_fp().to_le_bytes());
     blob(&mut bytes, &e.revision);
     bytes.extend_from_slice(&0u32.to_le_bytes());
     let bindings_start = bytes.len();
@@ -461,11 +438,11 @@ fn sdk_describe_result_is_the_complete_returned_codec() {
     assert_eq!(description.revision, [42; 32]);
     assert!(description.sizing.is_none());
     assert!(matches!(
-        description.exported[0].recovery,
+        description.exported[0].recovery(),
         Some(Recovery::Recovered)
     ));
-    assert_eq!(description.exported[0].args_fp, u64::MAX);
-    assert_eq!(description.exported[0].result_fp, 7);
+    assert_eq!(description.exported[0].args_fp(), u64::MAX);
+    assert_eq!(description.exported[0].result_fp(), 7);
     assert_eq!(description.exported[0].revision, e.revision);
     let files = generate(&description).unwrap();
     assert!(files["codec.d.ts"].contains("export type Result0 = Result<bigint, string>"));
@@ -758,83 +735,67 @@ fn sdk_compute_loader_fits_release_ceiling() {
 
 #[test]
 fn sdk_hirsel_generates_typed_bindings_without_server_bodies() {
-    let mut tx = entry("main", "write_note");
-    tx.kind = EntryKind::Transact;
-    tx.recovery = Some(Recovery::Recovered);
-    tx.args = scalar(13);
-    tx.result = vec![3, 0, 0, 0, 0, 17, 5, 13];
+    let tx = exported(
+        "main",
+        "write_note",
+        EntryKind::Transact,
+        &scalar(13),
+        &[3, 0, 0, 0, 0, 17, 5, 13],
+        Some(Recovery::Recovered),
+    );
+    let granted = exported(
+        "main",
+        "secret_ping",
+        EntryKind::Granted,
+        &scalar(0),
+        &scalar(6),
+        None,
+    );
 
-    let mut granted = entry("main", "secret_ping");
-    granted.kind = EntryKind::Granted;
-    granted.args = scalar(0);
-    granted.result = scalar(6);
+    // Query with a typed descending key, an encoded suffix, and a Cell.
+    let mut result = query_result(0, 3);
+    slot(
+        &mut result,
+        "ranked",
+        0,
+        &[4, 0, 0, 0, 0, 18, 2, 0, 0, 0, 5, 21, 13],
+        &[3, 0, 0, 0, 0, 18, 2, 0, 0, 0, 5, 13],
+        &scalar(13),
+    );
+    slot(
+        &mut result,
+        "scores",
+        0,
+        &[4, 0, 0, 0, 0, 18, 2, 0, 0, 0, 13, 12],
+        &[3, 0, 0, 0, 0, 18, 2, 0, 0, 0, 13, 12],
+        &scalar(6),
+    );
+    slot(&mut result, "counter", 1, &[], &scalar(0), &scalar(6));
+    let query = exported("main", "board", EntryKind::Query, &scalar(0), &result, None);
 
-    // Query with:
-    //  slot 0: composite ordered Desc key `(u32, Desc[String])` (Hirsel `key` + `key_of`)
-    //  slot 1: non-key composite ordered suffix `(String, f64)` (NO Hirsel `key` bound -> SuffixSlot!)
-    //  slot 2: Cell[u64]
-    let mut desc_key = vec![4, 0, 0, 0, 0, 18, 2, 0, 0, 0, 5, 21, 13];
-    let mut desc_key_json = vec![3, 0, 0, 0, 0, 18, 2, 0, 0, 0, 5, 13];
-    let mut non_key = vec![4, 0, 0, 0, 0, 18, 2, 0, 0, 0, 13, 12];
-    let mut non_key_json = vec![3, 0, 0, 0, 0, 18, 2, 0, 0, 0, 13, 12];
-    let mut query = entry("main", "board");
-    query.kind = EntryKind::Query;
-    query.args = scalar(0);
-    query.value = scalar(0);
-    query.slots = vec![
-        ExportedSlot {
-            name: "ranked".into(),
-            kind: SlotKind::Table,
-            key: std::mem::take(&mut desc_key),
-            key_json: std::mem::take(&mut desc_key_json),
-            value: scalar(13),
-        },
-        ExportedSlot {
-            name: "scores".into(),
-            kind: SlotKind::Table,
-            key: std::mem::take(&mut non_key),
-            key_json: std::mem::take(&mut non_key_json),
-            value: scalar(6),
-        },
-        ExportedSlot {
-            name: "counter".into(),
-            kind: SlotKind::Cell,
-            key: vec![],
-            key_json: scalar(0),
-            value: scalar(6),
-        },
-    ];
-
-    // Event feed
     let mut ev_result = Vec::new();
     blob(&mut ev_result, b"hirsel.event.v1");
-    blob(&mut ev_result, &scalar(0));
-    ev_result.extend_from_slice(&0u32.to_le_bytes());
+    ev_result.extend(query_result(0, 0));
     blob(&mut ev_result, &scalar(13));
-    let mut event = entry("main", "updates");
-    event.kind = EntryKind::Event;
-    event.args = scalar(0);
-    event.args_fp = codec_fingerprint(&event.args);
-    event.result = ev_result;
-    event.result_fp = codec_fingerprint(&event.result);
-    event.value = scalar(0);
+    let event = exported(
+        "main",
+        "updates",
+        EntryKind::Event,
+        &scalar(0),
+        &ev_result,
+        None,
+    );
 
-    // Second module entry sharing leaf name `board` to test collision-free disambiguation
+    // Second module entry sharing leaf name `board` to test collision-free disambiguation.
     let other_compute = entry("extra", "board");
-
-    // Room entry to prove `live.hirsel` maps every entry kind in slot order (including Room).
-    let mut room = entry("main", "lounge");
-    room.kind = EntryKind::Room;
-    room.args = scalar(0);
-    room.value = scalar(0);
-    room.result.clear();
-    blob(&mut room.result, &room.value);
-    blob(&mut room.result, &0u32.to_le_bytes());
-    blob(&mut room.result, &scalar(3));
-    blob(&mut room.result, &scalar(13));
-    for limit in [4u32, 0, 16, 64] {
-        room.result.extend_from_slice(&limit.to_le_bytes());
-    }
+    let room = exported(
+        "main",
+        "lounge",
+        EntryKind::Room,
+        &scalar(0),
+        &room_result(4, 16, 64),
+        None,
+    );
 
     let description = Describe {
         digest: vec![1, 2, 3],

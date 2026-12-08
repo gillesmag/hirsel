@@ -132,14 +132,55 @@ pub enum EntryBinding {
     },
 }
 
+impl EntryBinding {
+    pub fn kind(&self) -> EntryKind {
+        match self {
+            EntryBinding::Compute { .. } => EntryKind::Compute,
+            EntryBinding::Transact { .. } => EntryKind::Transact,
+            EntryBinding::Granted { .. } => EntryKind::Granted,
+            EntryBinding::Query(_) => EntryKind::Query,
+            EntryBinding::Room { .. } => EntryKind::Room,
+            EntryBinding::Event { .. } => EntryKind::Event,
+        }
+    }
+
+    /// A call's result, or a subscribable entry's value.
+    pub fn result(&self) -> &Schema {
+        match self {
+            EntryBinding::Compute { result }
+            | EntryBinding::Transact { result, .. }
+            | EntryBinding::Granted { result } => result,
+            EntryBinding::Query(query)
+            | EntryBinding::Room { query, .. }
+            | EntryBinding::Event { query, .. } => &query.value,
+        }
+    }
+
+    pub fn recovery(&self) -> Option<Recovery> {
+        match self {
+            EntryBinding::Transact { recovery, .. } => Some(*recovery),
+            _ => None,
+        }
+    }
+
+    pub fn slots(&self) -> &[QuerySlot] {
+        match self {
+            EntryBinding::Query(query)
+            | EntryBinding::Room { query, .. }
+            | EntryBinding::Event { query, .. } => &query.slots,
+            _ => &[],
+        }
+    }
+}
+
 pub struct BindingEntry<'a> {
     pub path: Vec<String>,
     pub identity: &'a [u8],
     pub revision: &'a [u8],
     pub args_fp: u64,
     pub result_fp: u64,
-    pub args: Schema,
-    pub binding: EntryBinding,
+    pub args: &'a Schema,
+    pub binding: &'a EntryBinding,
 }
 
 /// How a native Hirsel decoded slot indexes its rows.
@@ -348,78 +389,32 @@ impl<'a> BindingEntry<'a> {
             .unwrap_or(&[])
     }
 
-    fn new(entry: &'a Exported, path: Vec<String>) -> Result<Self, Error> {
-        let result = || Schema::read(&entry.result);
-        let binding = match (entry.kind, entry.recovery) {
-            (EntryKind::Compute, None) => EntryBinding::Compute { result: result()? },
-            (EntryKind::Granted, None) => EntryBinding::Granted { result: result()? },
-            (EntryKind::Transact, Some(recovery)) => EntryBinding::Transact {
-                result: result()?,
-                recovery,
-            },
-            (EntryKind::Query, None) => EntryBinding::Query(entry.query_schemas()?),
-            (EntryKind::Room, None) => {
-                let (query, room) = entry.room_schemas()?;
-                EntryBinding::Room { query, room }
-            }
-            (EntryKind::Event, None) => {
-                let (query, payload) = entry.event_schemas()?;
-                EntryBinding::Event { query, payload }
-            }
-            _ => return Err("Malformed: entry recovery option".into()),
-        };
-        let entry = Self {
+    fn new(entry: &'a Exported, path: Vec<String>) -> Self {
+        Self {
             path,
             identity: &entry.identity,
             revision: &entry.revision,
             args_fp: entry.args_fp,
             result_fp: entry.result_fp,
-            args: Schema::read(&entry.args)?,
-            binding,
-        };
-        if entry.args.is_key() || entry.result().is_key() {
-            return Err("Malformed: entry needs value schemas".into());
+            args: &entry.args,
+            binding: &entry.binding,
         }
-        Ok(entry)
     }
 
     pub fn kind(&self) -> EntryKind {
-        match self.binding {
-            EntryBinding::Compute { .. } => EntryKind::Compute,
-            EntryBinding::Transact { .. } => EntryKind::Transact,
-            EntryBinding::Granted { .. } => EntryKind::Granted,
-            EntryBinding::Query(_) => EntryKind::Query,
-            EntryBinding::Room { .. } => EntryKind::Room,
-            EntryBinding::Event { .. } => EntryKind::Event,
-        }
+        self.binding.kind()
     }
 
-    /// A call's result, or a subscribable entry's value.
     pub fn result(&self) -> &Schema {
-        match &self.binding {
-            EntryBinding::Compute { result }
-            | EntryBinding::Transact { result, .. }
-            | EntryBinding::Granted { result } => result,
-            EntryBinding::Query(query)
-            | EntryBinding::Room { query, .. }
-            | EntryBinding::Event { query, .. } => &query.value,
-        }
+        self.binding.result()
     }
 
     pub fn recovery(&self) -> Option<Recovery> {
-        match self.binding {
-            EntryBinding::Transact { recovery, .. } => Some(recovery),
-            _ => None,
-        }
+        self.binding.recovery()
     }
 
     pub fn slots(&self) -> &[QuerySlot] {
-        match &self.binding {
-            EntryBinding::Query(query)
-            | EntryBinding::Room { query, .. }
-            | EntryBinding::Event { query, .. } => &query.slots,
-            _ => &[],
-        }
+        self.binding.slots()
     }
 
     /// Runner entry_key, used by HTTP route descriptions.
@@ -455,7 +450,7 @@ impl<'a> BindingIr<'a> {
             .iter()
             .zip(stub_paths(describe)?)
             .map(|(entry, path)| BindingEntry::new(entry, path))
-            .collect::<Result<_, _>>()?;
+            .collect();
         Ok(Self {
             entries,
             digest: &describe.digest,

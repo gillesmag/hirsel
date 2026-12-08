@@ -35,6 +35,47 @@ fn entry_id(sig: &str) -> Vec<u8> {
     out
 }
 
+const UNIT_SCHEMA: &[u8] = &[3, 0, 0, 0, 0, 0];
+
+fn blob(wire: &mut Vec<u8>, bytes: &[u8]) {
+    wire.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    wire.extend_from_slice(bytes);
+}
+
+fn describe_one(
+    kind: EntryKind,
+    sig: &str,
+    args_fp: u64,
+    result_fp: u64,
+    recovery: Option<hirsel_sdk::Recovery>,
+    result: &[u8],
+) -> Result<Describe, Box<dyn std::error::Error>> {
+    let mut wire = vec![255, 255, 255, 255, 12, 0, 0, 0];
+    blob(&mut wire, &[1; 32]);
+    blob(&mut wire, b"x86_64-unknown-linux-gnu");
+    wire.extend_from_slice(&1024u64.to_le_bytes());
+    blob(&mut wire, &[2; 32]);
+    wire.extend_from_slice(&1u32.to_le_bytes());
+    wire.extend_from_slice(&(kind as u32).to_le_bytes());
+    blob(&mut wire, &entry_id(sig));
+    blob(&mut wire, UNIT_SCHEMA);
+    blob(&mut wire, result);
+    wire.extend_from_slice(&u32::from(recovery.is_some()).to_le_bytes());
+    if let Some(recovery) = recovery {
+        wire.extend_from_slice(&(recovery as u32).to_le_bytes());
+    }
+    wire.extend_from_slice(&0u64.to_le_bytes());
+    wire.extend_from_slice(&u32::from(kind == EntryKind::Query).to_le_bytes());
+    if kind == EntryKind::Query {
+        wire.extend_from_slice(&0u32.to_le_bytes()); // Reads::Primary
+    }
+    wire.extend_from_slice(&args_fp.to_le_bytes());
+    wire.extend_from_slice(&result_fp.to_le_bytes());
+    blob(&mut wire, &[1; 32]);
+    wire.extend_from_slice(&[0; 20]); // tables, bindings, hooks, host entries, sizing
+    Describe::read(&wire)
+}
+
 fn exported(
     kind: EntryKind,
     sig: &str,
@@ -42,20 +83,25 @@ fn exported(
     result_fp: u64,
     recovery: Option<hirsel_sdk::Recovery>,
 ) -> Exported {
-    Exported {
-        kind,
-        identity: entry_id(sig),
-        args: Vec::new(),
-        result: Vec::new(),
-        recovery,
-        reply_max: 0,
-        reads: None,
-        args_fp,
-        result_fp,
-        revision: vec![1; 32],
-        slots: Vec::new(),
-        value: Vec::new(),
+    let mut result = Vec::new();
+    match kind {
+        EntryKind::Query => {
+            blob(&mut result, UNIT_SCHEMA);
+            result.extend_from_slice(&0u32.to_le_bytes());
+        }
+        EntryKind::Room => {
+            for bytes in [UNIT_SCHEMA, &[0; 4], UNIT_SCHEMA, UNIT_SCHEMA] {
+                blob(&mut result, bytes);
+            }
+            result.extend_from_slice(&[0; 16]);
+        }
+        _ => result.extend_from_slice(UNIT_SCHEMA),
     }
+    describe_one(kind, sig, args_fp, result_fp, recovery, &result)
+        .unwrap()
+        .exported
+        .pop()
+        .unwrap()
 }
 
 fn describe_with(exported: Vec<Exported>) -> Arc<Describe> {
@@ -169,6 +215,141 @@ fn room_admission(peer: u32, incarnation: (u64, u64)) -> Frame {
         gap: 0,
         lost: 0,
     }])
+}
+
+#[test]
+fn describe_projection_has_one_source() {
+    use serde_json::{Value, json};
+
+    let describe = |result: &[u8], fp| {
+        describe_one(
+            EntryKind::Query,
+            "pkg/main/board(())->()",
+            0x679b0e2adaf39430,
+            fp,
+            None,
+            result,
+        )
+    };
+    let output = tempfile::tempdir().unwrap();
+    let bindings = output.path().join("bindings");
+    assert_eq!(
+        describe(UNIT_SCHEMA, 0x679b0e2adaf39430)
+            .err()
+            .unwrap()
+            .to_string(),
+        "Malformed: truncated"
+    );
+
+    // Describe v12: unit value followed by a Table[u64, Text] and then a Cell.
+    let mut result = Vec::new();
+    blob(&mut result, UNIT_SCHEMA);
+    result.extend_from_slice(&2u32.to_le_bytes());
+    blob(&mut result, b"rows");
+    result.extend_from_slice(&0u32.to_le_bytes());
+    for schema in [
+        &[4, 0, 0, 0, 0, 6],
+        &[3, 0, 0, 0, 0, 6],
+        &[3, 0, 0, 0, 0, 13],
+    ] {
+        blob(&mut result, schema);
+    }
+    blob(&mut result, b"count");
+    result.extend_from_slice(&1u32.to_le_bytes());
+    blob(&mut result, &[]);
+    blob(&mut result, UNIT_SCHEMA);
+    blob(&mut result, &[3, 0, 0, 0, 0, 5]);
+
+    let current = Releases::for_member("app");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA).unwrap());
+    let schema = |op, key| json!({"root": [op], "definitions": [], "key": key});
+    for (row_op, fp) in [(5, 0xae8bd5fe0607a0d1u64), (1, 0x1d4cfb64db4ae739)] {
+        *result.last_mut().unwrap() = row_op;
+        let description = describe(&result, fp).unwrap();
+        hirsel_sdk::write_with_frame(&description, hirsel_bundled::FRAME_SCHEMA, &bindings)
+            .unwrap();
+        let cli = std::fs::read(bindings.join("manifest.json")).unwrap();
+        let manifest: Value = serde_json::from_slice(&cli).unwrap();
+        let entry = &manifest["entries"][0];
+        assert_eq!(entry["result_fp"], fp.to_string());
+        assert_eq!(entry["result"], schema(0, false));
+        assert_eq!(
+            entry["slots"],
+            json!([
+                {"name": "rows", "kind": "table", "key": schema(6, true), "key_json": schema(6, false), "value": schema(13, false)},
+                {"name": "count", "kind": "cell", "key": schema(0, true), "key_json": schema(0, false), "value": schema(row_op, false)}
+            ])
+        );
+        current
+            .lock()
+            .unwrap()
+            .publish(Some(Release::Place(Arc::new(description))));
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        client
+            .write_all(b"GET /hirsel/manifest.json HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let (relay, _) = listener.accept().unwrap();
+        session::serve(relay, addr, Arc::clone(&current), None, Arc::clone(&codec)).unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        let (head, body) = response.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert_eq!(body.as_bytes(), cli);
+    }
+
+    let manifest_entry = |kind: EntryKind, result: &[u8], fp| {
+        let description = describe_one(
+            kind,
+            "pkg/main/control(())->()",
+            0x679b0e2adaf39430,
+            fp,
+            None,
+            result,
+        )
+        .unwrap();
+        let files = hirsel_sdk::generate(&description).unwrap();
+        let manifest: Value = serde_json::from_str(&files["manifest.json"]).unwrap();
+        manifest["entries"][0].clone()
+    };
+    let compute = manifest_entry(EntryKind::Compute, &[3, 0, 0, 0, 0, 6], 1);
+    assert_eq!(compute["result"], schema(6, false));
+    assert_eq!(compute["slots"], json!([]));
+
+    let mut room = Vec::new();
+    for bytes in [
+        UNIT_SCHEMA,
+        &[0; 4],
+        &[3, 0, 0, 0, 0, 3],
+        &[3, 0, 0, 0, 0, 13],
+    ] {
+        blob(&mut room, bytes);
+    }
+    for bound in [2u32, 3, 8, 32] {
+        room.extend_from_slice(&bound.to_le_bytes());
+    }
+    let room = manifest_entry(EntryKind::Room, &room, 2);
+    assert_eq!(room["result"], schema(0, false));
+    assert_eq!(
+        room["room"],
+        json!({
+            "state": schema(3, false), "message": schema(13, false),
+            "peers": 2, "spokes": 3, "state_max": 8, "message_max": 32,
+        })
+    );
+
+    let mut event = Vec::new();
+    blob(&mut event, b"hirsel.event.v1");
+    blob(&mut event, UNIT_SCHEMA);
+    event.extend_from_slice(&0u32.to_le_bytes());
+    blob(&mut event, &[3, 0, 0, 0, 0, 3]);
+    let event = manifest_entry(EntryKind::Event, &event, 0xcb169ffb36dbd486);
+    assert_eq!(event["result"], schema(0, false));
+    assert_eq!(event["event"]["payload"], schema(3, false));
 }
 
 #[test]

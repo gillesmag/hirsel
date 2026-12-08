@@ -119,10 +119,10 @@ fn render_place(ir: &BindingIr<'_>, planned: &[PlannedEntry]) -> Result<String, 
         let p = &plan.type_prefix;
         let f = &plan.fn_name;
         let args_ty = format!("{p}Args");
-        pool.emit_schema(&entry.args, &args_ty)?;
+        pool.emit_schema(entry.args, &args_ty)?;
         let identity_lit = hirsel_bytes_literal(entry.identity);
 
-        match &entry.binding {
+        match entry.binding {
             EntryBinding::Compute { result } => {
                 let res_ty = format!("{p}Result");
                 pool.emit_schema(result, &res_ty)?;

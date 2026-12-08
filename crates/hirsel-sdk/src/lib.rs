@@ -19,7 +19,7 @@ pub mod hirsel;
 mod protocol;
 mod publish;
 mod rust;
-use binding::{BindingIr, EntryBinding, QueryBinding, RoomBinding};
+use binding::{BindingIr, EntryBinding};
 pub use binding::{CollectionKind, EntryKind, HookRole, SlotKind};
 mod describe;
 mod http;
@@ -93,9 +93,12 @@ impl<'a> Reader<'a> {
     pub fn word(&mut self) -> Result<u64, Error> {
         Ok(u64::from_le_bytes(self.take(8)?.try_into()?))
     }
-    pub fn bytes(&mut self) -> Result<Vec<u8>, Error> {
+    fn blob(&mut self) -> Result<&'a [u8], Error> {
         let n = self.count()?;
-        Ok(self.take(n)?.to_vec())
+        self.take(n)
+    }
+    pub fn bytes(&mut self) -> Result<Vec<u8>, Error> {
+        Ok(self.blob()?.to_vec())
     }
     pub fn name(&mut self) -> Result<String, Error> {
         Ok(String::from_utf8(self.bytes()?)?)
@@ -330,19 +333,42 @@ impl Schema {
     }
 }
 
+/// An export checked against the entry kind and result descriptor in Describe.
 pub struct Exported {
-    pub kind: EntryKind,
     pub identity: Vec<u8>,
-    pub args: Vec<u8>,
-    pub result: Vec<u8>,
-    pub recovery: Option<Recovery>,
     pub reply_max: u64,
     pub reads: Option<Reads>,
-    pub args_fp: u64,
-    pub result_fp: u64,
     pub revision: Vec<u8>,
-    pub slots: Vec<ExportedSlot>,
-    pub value: Vec<u8>,
+    args_fp: u64,
+    result_fp: u64,
+    args: Schema,
+    binding: EntryBinding,
+}
+
+impl Exported {
+    pub fn kind(&self) -> EntryKind {
+        self.binding.kind()
+    }
+
+    pub fn recovery(&self) -> Option<Recovery> {
+        self.binding.recovery()
+    }
+
+    pub fn args_fp(&self) -> u64 {
+        self.args_fp
+    }
+
+    pub fn result_fp(&self) -> u64 {
+        self.result_fp
+    }
+
+    pub fn args(&self) -> &Schema {
+        &self.args
+    }
+
+    pub fn binding(&self) -> &EntryBinding {
+        &self.binding
+    }
 }
 
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -378,14 +404,6 @@ pub struct DeclaredCollection {
     pub kind: CollectionKind,
 }
 
-pub struct ExportedSlot {
-    pub name: String,
-    pub kind: SlotKind,
-    pub key: Vec<u8>,
-    pub key_json: Vec<u8>,
-    pub value: Vec<u8>,
-}
-
 #[derive(serde::Serialize)]
 pub struct QuerySlot {
     pub kind: SlotKind,
@@ -394,104 +412,6 @@ pub struct QuerySlot {
     pub key: Schema,
     #[serde(rename = "value")]
     pub row: Schema,
-}
-
-impl Exported {
-    /// The Event `Described.result`: the codec of (domain, value, slots,
-    /// payload schema). Describe derives `value` and `slots` from this tuple.
-    pub fn event_schemas(&self) -> Result<(QueryBinding, Schema), Error> {
-        let mut r = self.event_schema_reader()?;
-        r.bytes()?;
-        describe::read_slots(&mut r)?;
-        Ok((self.query_schemas()?, self.event_payload(r)?))
-    }
-
-    fn event_schema_reader(&self) -> Result<Reader<'_>, Error> {
-        if self.args_fp != codec_fingerprint(&self.args)
-            || self.result_fp != codec_fingerprint(&self.result)
-        {
-            return Err("Malformed: event schema fingerprint".into());
-        }
-        let mut r = Reader::new(&self.result);
-        if r.name()? != "hirsel.event.v1" {
-            return Err("Malformed: event domain".into());
-        }
-        Ok(r)
-    }
-
-    fn event_payload(&self, mut r: Reader<'_>) -> Result<Schema, Error> {
-        let payload = Schema::read(&r.bytes()?)?;
-        r.done()?;
-        if payload.key {
-            return Err("Malformed: event payload needs a value schema".into());
-        }
-        if Schema::read(&self.args)?.key {
-            return Err("Malformed: event topic needs a value schema".into());
-        }
-        Ok(payload)
-    }
-
-    pub fn query_schemas(&self) -> Result<QueryBinding, Error> {
-        let value = Schema::read(&self.value)?;
-        if value.key {
-            return Err("Malformed: query result needs a value schema".into());
-        }
-        let mut slots = Vec::new();
-        for slot in &self.slots {
-            let key = match slot.kind {
-                SlotKind::Table | SlotKind::Log | SlotKind::Groups | SlotKind::SeqTable => {
-                    Schema::read(&slot.key)?
-                }
-                SlotKind::Cell if slot.key.is_empty() => Schema::read(&[4, 0, 0, 0, 0, 0])?,
-                SlotKind::Cell => return Err("Malformed: cell slot carries a key schema".into()),
-            };
-            let row = Schema::read(&slot.value)?;
-            let key_json = Schema::read(&slot.key_json)?;
-            if !key.key || row.key || key_json.key {
-                return Err(
-                    "Malformed: slot needs an ordered key schema and a value schema".into(),
-                );
-            }
-            slots.push(QuerySlot {
-                kind: slot.kind,
-                key_json,
-                name: slot.name.clone(),
-                key,
-                row,
-            });
-        }
-        Ok(QueryBinding { value, slots })
-    }
-
-    /// The Room `Described.result`: the codec of (value, slots, state schema,
-    /// message schema, peers, spokes, state bound, message bound). Describe derives
-    /// `value` and `slots` from this tuple.
-    pub fn room_schemas(&self) -> Result<(QueryBinding, RoomBinding), Error> {
-        let mut r = Reader::new(&self.result);
-        r.bytes()?;
-        r.bytes()?;
-        let state = Schema::read(&r.bytes()?)?;
-        let message = Schema::read(&r.bytes()?)?;
-        let (peers, spokes, state_max, message_max) = (
-            r.count()? as u32,
-            r.count()? as u32,
-            r.count()? as u32,
-            r.count()? as u32,
-        );
-        r.done()?;
-        if state.key || message.key {
-            return Err("Malformed: room state and message need value schemas".into());
-        }
-        let room = RoomBinding {
-            state,
-            message,
-            peers,
-            spokes,
-            state_max,
-            message_max,
-        };
-        Ok((self.query_schemas()?, room))
-    }
 }
 
 // std.codec.fingerprint_of uses the reflected CRC-64-AVRO polynomial.
@@ -626,14 +546,14 @@ fn generate_with_frame(
     let mut decoded = StubTypes::default();
     let mut rooms = StubTypes::default();
     for (i, entry) in ir.entries.iter().enumerate() {
-        let args = &entry.args;
+        let args = entry.args;
         let arg_name = format!("Args{i}");
         js.push_str(&args.javascript(&arg_name));
         dts.push_str(&args.declarations(&arg_name));
         let path = &entry.path;
         let (name, module) = path.split_last().expect("stub path has a module");
         let at = |root: &str| format!("ns({root},{})[{}]", json!(module), json!(name));
-        let query = match &entry.binding {
+        let query = match entry.binding {
             EntryBinding::Compute { result }
             | EntryBinding::Transact { result, .. }
             | EntryBinding::Granted { result } => {
@@ -691,7 +611,7 @@ fn generate_with_frame(
             );
             let slots = format!("{{ {} }}", slot_types.join("; "));
             let keys = format!("{{ {} }}", slot_keys.join("; "));
-            if let EntryBinding::Event { payload, .. } = &entry.binding {
+            if let EntryBinding::Event { payload, .. } = entry.binding {
                 let payload_name = format!("Payload{i}");
                 js.push_str(&payload.javascript(&payload_name));
                 dts.push_str(&payload.declarations(&payload_name));
@@ -712,7 +632,7 @@ fn generate_with_frame(
                 );
                 continue;
             }
-            if let EntryBinding::Room { room: live, .. } = &entry.binding {
+            if let EntryBinding::Room { room: live, .. } = entry.binding {
                 let (state, message) = (format!("State{i}"), format!("Message{i}"));
                 js.push_str(&live.state.javascript(&state));
                 js.push_str(&live.message.javascript(&message));
