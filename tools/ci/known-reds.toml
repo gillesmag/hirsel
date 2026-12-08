@@ -130,11 +130,6 @@
 "law:hirsel.ai/wasm_" = "Compiler"
 "shard:" = "Verification"
 
-[reds."//:core-deploy-e2e-golden-path"]
-ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
-owner = "Runtime"
-first_red = "1b42855da54f"
-
 [reds."//:core-llvm-aarch64-std"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
