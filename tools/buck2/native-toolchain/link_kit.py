@@ -74,10 +74,21 @@ TARGETS = {
 # stopped exporting `__libc_memalign` from the loader.
 REMOVED = {("ld", "__libc_memalign")}
 
-def darwin_libraries(registry):
-    return {name: row["install_name"] for name, row in (registry["darwin"] | registry["darwin_runtime_only"]).items()}
-
-
+# The native runtime also uses CoreFoundation and Security for Trust.System.
+APPLE_RUNTIME_LIBRARIES = ("libSystem", "CoreFoundation", "Security")
+DARWIN_LIBRARIES = {
+    "libSystem": "/usr/lib/libSystem.B.dylib",
+    "objc": "/usr/lib/libobjc.A.dylib",
+    **{
+        name: f"/System/Library/Frameworks/{name}.framework/Versions/{letter}/{name}"
+        for letter, names in (
+            ("A", ("AudioToolbox", "CoreAudio", "CoreFoundation", "CoreGraphics",
+                   "CoreVideo", "GameController", "IOKit", "Metal", "QuartzCore", "Security")),
+            ("C", ("AppKit", "Foundation")),
+        )
+        for name in names
+    },
+}
 LINUX_LIBRARIES = {
     "vulkan": "libvulkan.so.1",
     "wayland-client": "libwayland-client.so.0",
@@ -343,13 +354,6 @@ def cross_check(abilists, zig, index, ours, name):
 
 def tbd_exports(text, platform):
     """Every symbol a TBD v4 file exports for the arm64 or arm64e platform."""
-    # The kit emits one target and one JSON array per export group. The Zig
-    # input below is LLVM's multi-document YAML, with multiline flow lists.
-    marker = f"\nexports:\n  - targets: [ arm64-{platform} ]\n    symbols: "
-    if marker in text:
-        groups = text.split(marker, 1)[1].splitlines()
-        return set(json.loads(groups[0])).union(*(json.loads(line.split(": ", 1)[1])
-               for line in groups[1:] if line.startswith("    ")))
     found = set()
     item = re.compile(r"-\s*targets:\s*\[([^\]]*)\]((?:\s*[a-z-]+:\s*\[[^\]]*\])*)")
     for targets, lists in item.findall(text.partition("\nexports:")[2]):
@@ -366,6 +370,54 @@ def tbd_exports(text, platform):
     return found
 
 
+def sdk_exports(sdk, install_name, pending, seen=None):
+    """Public symbols from this install name and its private reexports."""
+    seen = set() if seen is None else seen
+    if install_name in seen:
+        return set()
+    seen.add(install_name)
+    path = (sdk / install_name.lstrip("/")).with_suffix(".tbd")
+    if not path.is_file():
+        return set()
+    text = path.read_text().split("\n--- ", 1)[0]
+    exports = tbd_exports(text, "macos")
+    pending = pending - exports
+    if not pending:
+        return exports
+    reexports = text.partition("\nreexported-libraries:")[2].split("\nexports:", 1)[0]
+    for names in re.findall(r"libraries:\s*\[([^\]]*)\]", reexports):
+        for name in names.split(","):
+            name = name.strip().strip("'\"")
+            if name.startswith("/System/Library/PrivateFrameworks/"):
+                exports.update(sdk_exports(sdk, name, pending, seen))
+                pending -= exports
+                if not pending:
+                    return exports
+    return exports
+
+
+def darwin_sdk_check(argv):
+    parser = argparse.ArgumentParser(description="Check desktop symbols against a macOS floor SDK.")
+    parser.add_argument("--sdk", type=Path, required=True)
+    parser.add_argument("--lists", type=Path, required=True)
+    args = parser.parse_args(argv)
+    for library, install_name in DARWIN_LIBRARIES.items():
+        if library in ("libSystem", "Security"):
+            continue
+        path = args.lists / f"{library}.symbols"
+        row = json.loads(path.read_text())
+        names = set(row["symbols"])
+        missing = names - sdk_exports(args.sdk, install_name, names)
+        if missing:
+            raise SystemExit(f"{path}: absent from the SDK install name and private reexports: {sorted(missing)}")
+    audio = "_AudioUnitRender"
+    run_loop = "_NSRunLoopCommonModes"
+    if (audio not in sdk_exports(args.sdk, DARWIN_LIBRARIES["AudioToolbox"], {audio})
+            or run_loop in sdk_exports(args.sdk, DARWIN_LIBRARIES["Foundation"], {run_loop})):
+        raise SystemExit("SDK ownership differs for AudioToolbox or Foundation")
+    print("macOS floor SDK: desktop symbols resolve through their public install names")
+
+
 def symbol_names(path):
     return [line for line in map(str.strip, Path(path).read_text().splitlines())
             if line and not line.startswith("#")]
@@ -378,50 +430,40 @@ def system_list(path, library, identity, floor=None):
     return row
 
 
-def refused_darwin_symbol(name):
-    # FFI-3 reserves loading, runtime hooks, and macOS durability operations.
-    c_name = name.removeprefix('_')
-    return (name.startswith('$ld$') or name in DARWIN_BANNED or c_name in LOADER_NAMES
-            or c_name.startswith('objc_setHook_') or c_name in {
-                'method_exchangeImplementations', 'method_setImplementation', 'class_replaceMethod', 'objc_addLoadImageFunc'})
-
-
-def darwin_library(library, names, zig_tbd, platform, install_name, weak=(), tls=()):
+def darwin_library(library, names, zig_tbd, platform, install_name, weak=()):
     """Generate a stub from a sorted allowlist of unique Mach-O names."""
     problems = [f"{name}: never importable on Darwin; use {use}" for name, use in DARWIN_BANNED.items() if name in names]
     if names != sorted(set(names)):
         problems.append(f"{library}.symbols is not sorted and unique")
-    all_names = names + list(weak) + list(tls)
-    if any(list(group) != sorted(set(group)) for group in (weak, tls)) or len(set(all_names)) != len(all_names):
-        problems.append(f"{library}.symbols has unordered or duplicated exports")
+    if list(weak) != sorted(set(weak)) or set(names) & set(weak):
+        problems.append(f"{library}.symbols has unordered or duplicated weak exports")
     if library == "libSystem" and zig_tbd is not None:
         exported = tbd_exports(zig_tbd, platform)
         problems += [f"{name}: not exported by libSystem for arm64 macOS (Zig's libSystem.tbd)"
                      for name in names if name not in exported]
     if problems:
         raise SystemExit("\n".join(problems))
-    # JSON flow arrays are YAML too. Preserve punctuation (including commas,
-    # quotes and brackets in real export names) without tokenising a C name.
+    listed = ", ".join(f"'{name}'" for name in names)
     text = (f"--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-{platform} ]\n"
             f"install-name: '{install_name}'\ncurrent-version: 1\nexports:\n"
-            f"  - targets: [ arm64-{platform} ]\n")
-    for group, key in ((names, "symbols"), (weak, "weak-symbols"), (tls, "thread-local-symbols")):
-        if group or key == "symbols":
-            text += f"    {key}: {json.dumps(group)}\n"
+            f"  - targets: [ arm64-{platform} ]\n    symbols: [ {listed} ]\n")
+    if weak:
+        listed_weak = ", ".join(f"'{name}'" for name in weak)
+        text += f"    weak-symbols: [ {listed_weak} ]\n"
     text += "...\n"
-    if tbd_exports(text, platform) != set(all_names):
+    if tbd_exports(text, platform) != set(names) | set(weak):
         raise SystemExit(f"{library}: TBD exports differ from its symbol list")
     return text
 
 
-def darwin_compiler_stubs(output, base, zig, system, cxx, registry):
+def darwin_compiler_stubs(output, base, zig, system, cxx):
     """The host compiler's sysroot adds LLVM imports to the runtime kit."""
     output = Path(output)
     output.mkdir()
     platform = "macos"
     system_names = sorted(tbd_exports(Path(base).read_text(), platform) | set(symbol_names(system)))
     (output / "libSystem.tbd").write_text(darwin_library(
-        "libSystem", system_names, Path(zig).read_text(), platform, darwin_libraries(json.loads(Path(registry).read_text()))["libSystem"]))
+        "libSystem", system_names, Path(zig).read_text(), platform, DARWIN_LIBRARIES["libSystem"]))
     cxx_names = symbol_names(cxx)
     strong = [name for name in cxx_names if not name.startswith("weak ")]
     weak = [name.removeprefix("weak ") for name in cxx_names if name.startswith("weak ")]
@@ -429,44 +471,37 @@ def darwin_compiler_stubs(output, base, zig, system, cxx, registry):
         "libc++", strong, None, platform, "/usr/lib/libc++.1.dylib", weak=weak))
 
 
-def check_darwin_owner(owners, library, symbol, entry):
-    previous, other = owners.setdefault(symbol, (library, entry))
-    # Independently emitted weak definitions may link through either owner.
-    if previous != library and (entry != other or entry.get('binding') != 'weak'):
-        raise ValueError(f'{symbol}: conflicting Darwin owners {previous} and {library}')
-
-
-def darwin_kit(output, allowlists, zig_tbd, apple, registry):
+def darwin_kit(output, allowlists, zig_tbd, apple):
     """Write one Apple target's stubs under `output` and return its manifest row."""
     ios = apple["family"] == "ios"
     lists = "ios" if ios else "darwin"
     if ios:
         zig_tbd = None  # Zig has no iOS exports to check against.
-    darwin = darwin_libraries(registry)
-    libraries = registry["apple_runtime"] if ios else darwin
+    libraries = APPLE_RUNTIME_LIBRARIES if ios else DARWIN_LIBRARIES
     if set(allowlists) != set(libraries):
         raise SystemExit(f"{lists} symbol lists must name exactly {sorted(libraries)}")
     target = output / apple["triple"]
     target.mkdir()
     platform = apple["platform_version_name"]
-    files, owners = {}, {}
+    files = {}
+    audited = {}
     for library in libraries:
-        install_name = darwin[library]
+        install_name = DARWIN_LIBRARIES[library]
         path = allowlists[library]
-        weak, tls = [], []
         if ios or library == "Security":
             names = symbol_names(path)
             if ios and library == "libSystem":
                 names = sorted([*names, *IOS_RUNTIME_EXPORTS])
         else:
             row = system_list(path, library, install_name, apple["floor"])
-            names = []
-            for name, entry in sorted(row["symbols"].items()):
-                if (not name or any(ord(char) < 32 for char in name) or refused_darwin_symbol(name)
-                        or entry["kind"] not in ("function", "object", None)):
-                    raise SystemExit(f"{path}: invalid Darwin import {name}")
-                check_darwin_owner(owners, library, name, entry)
-                {"strong": names, "weak": weak, "thread_local": tls}[entry.get("binding", "strong")].append(name)
+            names = sorted(row["symbols"])
+            for name in names:
+                if (not re.fullmatch(r"_[a-zA-Z_0-9$]+", name)
+                        or name[1:] in LOADER_NAMES
+                        or row["symbols"][name]["kind"] not in ("function", "object")
+                        or name in audited):
+                    raise SystemExit(f"{path}: invalid or duplicated Darwin import {name}")
+                audited[name] = library
             if library == "libSystem":
                 names = sorted([*names, *DARWIN_RUNTIME_EXPORTS])
         stub = target / f"{library}.tbd"
@@ -478,9 +513,9 @@ def darwin_kit(output, allowlists, zig_tbd, apple, registry):
             checked = "exported for arm64 macOS by Zig's libSystem.tbd; no fsync or fdatasync"
         else:
             checked = "no Zig stub; checked on the Mac day"
-        stub.write_text(darwin_library(library, names, zig_tbd, platform, install_name, weak, tls))
+        stub.write_text(darwin_library(library, names, zig_tbd, platform, install_name))
         files[stub.name] = {
-            "sha256": sha256(stub), "symbols": len(names) + len(weak) + len(tls),
+            "sha256": sha256(stub), "symbols": len(names),
             "source": f"tools/native-toolchain/{lists}/{library}.symbols",
             "checked": checked,
         }
@@ -488,9 +523,9 @@ def darwin_kit(output, allowlists, zig_tbd, apple, registry):
         "floor": apple["floor"],
         "llvm_triple": apple["llvm_triple"],
         "platform_version_name": platform,
-        "libraries": [f"{library}.tbd" for library in registry["apple_runtime"]],
+        "libraries": [f"{library}.tbd" for library in APPLE_RUNTIME_LIBRARIES],
         "system": {} if ios else {
-            library: f"{library}.tbd" for library in libraries if library in registry["darwin"]
+            library: f"{library}.tbd" for library in libraries if library not in ("libSystem", "Security")
         },
         "files": files,
     }
@@ -540,13 +575,12 @@ def main():
     parser.add_argument("--libunwind", type=Path, required=True)
     parser.add_argument("--compiler-rt", type=Path, required=True)
     parser.add_argument("--darwin-symbols", action="append", type=str, required=True,
-                        help="<library>=<allowlist>, once for each Darwin install name")
+                        help="<library>=<allowlist>, once for each of DARWIN_LIBRARIES")
     parser.add_argument("--ios-symbols", action="append", required=True,
-                        help="<library>=<exports>, once for each Apple runtime library")
+                        help="<library>=<exports>, once for each of APPLE_RUNTIME_LIBRARIES")
     parser.add_argument("--linux-symbols", action="append", required=True,
                         help="<library>=<allowlist>, including the glibc base list")
     parser.add_argument("--zig-libsystem", type=Path, required=True, help="Zig's libSystem.tbd")
-    parser.add_argument("--registry", type=Path, required=True)
     parser.add_argument("--apple-targets", type=Path, required=True)
     parser.add_argument("--deb", action="append", default=[], help="<role>:<arch>=<deb>")
     parser.add_argument("--pins", type=Path, required=True, help="the lock naming each input's URL")
@@ -755,15 +789,16 @@ def main():
         for family, rows in (("macos", args.darwin_symbols), ("ios", args.ios_symbols))
     }
     zig_tbd = args.zig_libsystem.read_text()
-    registry = json.loads(args.registry.read_text())
     for apple in json.loads(args.apple_targets.read_text()).values():
-        manifest["targets"][apple["triple"]] = darwin_kit(output, allowlists[apple["family"]], zig_tbd, apple, registry)
+        manifest["targets"][apple["triple"]] = darwin_kit(output, allowlists[apple["family"]], zig_tbd, apple)
     write_manifest(output, manifest)
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["symbol-fixture"]:
         fixture_main(sys.argv[2:])
+    elif sys.argv[1:2] == ["darwin-sdk-check"]:
+        darwin_sdk_check(sys.argv[2:])
     elif sys.argv[1:2] == ["darwin-compiler-stubs"]:
         darwin_compiler_stubs(*sys.argv[2:])
     else:

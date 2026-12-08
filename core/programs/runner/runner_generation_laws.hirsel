@@ -420,7 +420,6 @@ fn generation_law_switch(
         (),
         (),
     ] = ManagedHead(
-        places: None,
         recorder: None,
         backing: disk_backing(dir),
         options: clone(options),
@@ -807,7 +806,6 @@ fn resident_head_refuses_candidate_its_http_routes_cannot_bind(
         (),
         (),
     ] = ManagedHead(
-        places: None,
         recorder: None,
         backing: disk_backing(dir),
         options: clone(options),
@@ -1002,7 +1000,6 @@ fn resident_head_runs_released_trigger(
         (),
         (),
     ] = ManagedHead(
-        places: None,
         recorder: None,
         backing: disk_backing(dir),
         options: clone(options),
@@ -1610,7 +1607,6 @@ fn runner_host_writer_streams_large_describe(
     fields.n_place = n_place
     fields.n_place_explicit = true
     let startup = ServingStartup(
-        places: None,
         front: take front_end,
         lifecycle: LifecycleStartup(
             stream: take ctrl_place,

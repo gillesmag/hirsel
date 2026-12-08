@@ -21,6 +21,9 @@ pub(super) fn field_ty(f: &FieldTy) -> String {
         FieldTy::Dest => "dest".into(),
         FieldTy::Writer => "writer".into(),
         FieldTy::Code(s) => format!("code g{}", s.0),
+        FieldTy::Ptr(p) => format!("ptr p{}", p.0),
+        FieldTy::Descriptor(s) => format!("descriptor g{}", s.0),
+        FieldTy::CodeSlot(s) => format!("codeslot g{}", s.0),
         FieldTy::View(e) => format!("view {}", field_ty(e)),
         FieldTy::Handle(handle) => HANDLE_NAMES
             .iter()

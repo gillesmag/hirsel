@@ -192,7 +192,7 @@ fn execute_replay(state: &State, req: &ReplayWireRequest) -> ReplayWireReply {
             record.pre_call_version,
             old_outcome,
             format!(
-                "{} entries require a recorded run and hirsel tape replay",
+                "{} entries cannot be speculatively replayed; use hirsel dev --record and tape replay",
                 record.entry_kind
             ),
         );

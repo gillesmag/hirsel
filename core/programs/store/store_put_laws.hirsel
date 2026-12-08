@@ -75,6 +75,18 @@ fn put_bytes(mut tx: Tx, id: u32, key: Bytes, val: Bytes) -> Result[(), Error] {
     Ok(())
 }
 
+fn put_logical_key(mut tx: Tx, take p: Bytes, take val: Bytes) -> Result[(), Error] {
+    let frame = failure_result_from_rep(txn.put_frame(
+        tx.inner,
+        p,
+        val,
+        txn.tx_frame_bytes(tx.inner),
+    ))?
+    failure_result_from_rep(txn.apply_put(mut tx.inner, take p, take val, false))?
+    txn.set_tx_frame_bytes(mut tx.inner, frame)
+    Ok(())
+}
+
 fn delete_bytes(mut tx: Tx, id: u32, key: Bytes) -> Result[bool, Error] {
     let p = failure_result_from_rep(catalog.logical_key(id, key))?
     let Some(refund) = failure_result_from_rep(txn.delete_refund(tx.inner, p))? else {

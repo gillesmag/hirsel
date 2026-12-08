@@ -129,7 +129,8 @@ impl Cx<'_, '_, '_> {
         if !self.live() {
             return None;
         }
-        let blob = self.read_sequence_word(header, 0, Ty::Ptr, n);
+        let blob_ty = self.e.byte_storage_ptr();
+        let blob = self.read_sequence_word(header, 0, blob_ty, n);
         let at = self.read_sequence_word(header, 8, Ty::Scalar(Scalar::U64), n);
         let w = self.read_sequence_word(blob, 8, Ty::Scalar(Scalar::U64), n);
         let count = self.packed_count(blob, at, w, n)?;

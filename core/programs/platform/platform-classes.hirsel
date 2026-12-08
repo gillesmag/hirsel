@@ -274,7 +274,6 @@ fn hub_class_bounds(h: Host, hub: String) -> Result[List[launcher.ClassBound], R
         Unbounded,
     ))?
     let mut out: List[launcher.ClassBound] = list.new()
-    let mut front_origin: Option[String] = None
     while let Some((k, c)) = st(store.next(reader, mut rows))? {
         if k.hub != hub {
             break
@@ -296,21 +295,9 @@ fn hub_class_bounds(h: Host, hub: String) -> Result[List[launcher.ClassBound], R
             Some(take found) => take found,
             None => list.new(),
         }
-        if option.is_none(front_origin) {
-            let group = st(store.get(reader, snap, h.t.groups, hub))? ?=> |_| Unknown
-            front_origin = Some(place_front_origin(group.fronts))
-        }
         list.push(
             mut out,
-            launcher.ClassBound(
-                param: c.slot,
-                tag: take tag,
-                bound: c.children,
-                fence: take fence,
-                key_bytes: h.policy.place_key_bytes,
-                seed_bytes: h.policy.place_seed_bytes,
-                front_origin: option.unwrap(clone(front_origin)),
-            ),
+            launcher.ClassBound(param: c.slot, tag: take tag, bound: c.children, fence: take fence),
         )
     }
     Ok(take out)

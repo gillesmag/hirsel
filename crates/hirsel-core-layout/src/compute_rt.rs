@@ -153,8 +153,18 @@ pub const ENTRIES: &[Entry] = &[
         true,
     ),
     entry("hirsel_rt_glue_mark", &[], &[I64], true),
-    entry("hirsel_rt_glue_push", &[I64, I64, I64, I64], &[], true),
-    entry("hirsel_rt_glue_pop", &[I64], &[I32], true),
+    entry(
+        "hirsel_rt_glue_push",
+        &[I32, I32, I64, I64, I64, I64],
+        &[],
+        true,
+    ),
+    entry(
+        "hirsel_rt_glue_pop",
+        &[I64, I32, I32, I64, I64, I64, I64],
+        &[I32],
+        true,
+    ),
     entry("hirsel_rt_glue_cut", &[I64], &[], true),
     // Map hashing under the invocation's keys. A stream is `MAP_STREAM_BYTES` of
     // guest memory at its address.
@@ -174,6 +184,15 @@ pub const ENTRIES: &[Entry] = &[
     entry("hirsel_rt_sha512_blocks", &[I32, I32, I64], &[], true),
     entry("hirsel_rt_sha1_blocks", &[I32, I32, I64], &[], true),
     entry("hirsel_rt_sha1_compress", &[I32, I32, I64], &[], true),
+    entry("hirsel_rt_crc32c", &[I32, I32, I64], &[I32], true),
+    entry("hirsel_rt_crc64nvme", &[I64, I32, I64], &[I64], true),
+    entry("hirsel_rt_crc32c_combine", &[I32, I32, I64], &[I32], true),
+    entry(
+        "hirsel_rt_crc64nvme_combine",
+        &[I64, I64, I64],
+        &[I64],
+        true,
+    ),
     entry("hirsel_rt_xxh3_short", &[I32, I64], &[I64], true),
     entry("hirsel_rt_xxh3_stripes", &[I32, I32, I32, I64], &[], true),
     // Returns 0 after a stop; otherwise 1 with the outcome in `result[0..3]`.
@@ -321,7 +340,6 @@ pub fn present(handle: Handle, packet_fixture: bool) -> bool {
         | Handle::HostFile
         | Handle::Socket
         | Handle::Flow
-        | Handle::CodeSlot
         | Handle::Held => false,
     }
 }

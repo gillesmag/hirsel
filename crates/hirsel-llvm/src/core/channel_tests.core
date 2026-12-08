@@ -3,11 +3,11 @@ type t0 = own "Word" { value: u64 }
 type t1 = own "Sender" { value: sender }
 type t2 = own "Receiver" { value: receiver }
 sig g0 = () -> (u64, u64, bool, u8)
-sig g1 = (u64) -> (ptr, ptr, u64)
-sig g2 = (ptr) -> (ptr)
-sig g3 = (ptr, &take t0) -> (bool)
-sig g4 = (ptr, &take t0) -> (u8)
-sig g5 = (ptr, &mut t0) -> (bool)
+sig g1 = (u64) -> (ptr(token sender), ptr(token receiver), u64)
+sig g2 = (ptr(token sender)) -> (ptr(token sender))
+sig g3 = (ptr(token sender), &take t0) -> (bool)
+sig g4 = (ptr(token sender), &take t0) -> (u8)
+sig g5 = (ptr(token receiver), &mut t0) -> (bool)
 inst n0 = tests@0/channel/fifo [] []
 fn f0 = n0 g0 {
  slot s0 = t0
@@ -19,20 +19,20 @@ fn f0 = n0 g0 {
  addr a1 = s0 : t0
  addr a2 = s1 field 0 : u64
  addr a3 = s1 : t0
- addr a4 = s2 field 0 : ptr
+ addr a4 = s2 field 0 : ptr(token sender)
  addr a5 = s2 : t1
- addr a6 = s3 field 0 : ptr
+ addr a6 = s3 field 0 : ptr(token sender)
  addr a7 = s3 : t1
- addr a8 = s4 field 0 : ptr
+ addr a8 = s4 field 0 : ptr(token receiver)
  addr a9 = s4 : t2
 b0:
  v0: u64 = const 2
- v1: ptr, v2: ptr, v3: u64 = call rt.channel_new[t0] g1 (v0)
- v4: ptr = const 0x0
+ v1: ptr(token sender), v2: ptr(token receiver), v3: u64 = call rt.channel_new[t0] g1 (v0)
+ v4: ptr(token sender) = const 0x0
  v5: bool = ne v1, v4
  branch v5, b1, b2
 b1:
- v6: ptr = call rt.channel_sender g2 (v1)
+ v6: ptr(token sender) = call rt.channel_sender g2 (v1)
  address a0
  address a1
  address a2

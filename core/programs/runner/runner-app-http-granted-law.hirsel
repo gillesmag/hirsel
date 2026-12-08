@@ -898,7 +898,6 @@ fn app_http_granted_calls_follow_the_cut(
         (),
         Sender[()],
     ] = ManagedHead(
-        places: None,
         recorder: None,
         backing: disk_backing(dir),
         options: clone(options),

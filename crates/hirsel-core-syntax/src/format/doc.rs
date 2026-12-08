@@ -25,9 +25,9 @@ impl LineHead {
     }
 
     fn text(text: &str) -> Self {
-        let (head, stops) = text.split_once('\n').map_or((text, false), |(head, _)| {
-            (head.strip_suffix('\r').unwrap_or(head), true)
-        });
+        let (head, stops) = text
+            .split_once('\n')
+            .map_or((text, false), |(head, _)| (head, true));
         Self {
             width: head.chars().take(OVERFLOW as usize).count() as u8,
             stops,
@@ -236,41 +236,6 @@ impl<'a> Arena<'a> {
     }
 
     fn render_with_budget(&self, root: Doc, anchors: bool, budget: usize) -> (Formatted, Work) {
-        self.render_pending([(root, 0)], anchors, budget, true)
-    }
-
-    #[cfg(feature = "formatter")]
-    pub(super) fn render_range(&mut self, root: Doc, span: Span) -> Formatted {
-        let start = span.start as usize;
-        let line = self.source[..start].rsplit('\n').next().unwrap();
-        let indent = line
-            .bytes()
-            .take_while(|b| matches!(b, b' ' | b'\t'))
-            .count();
-        let before = self.source(Span {
-            start: 0,
-            end: span.start,
-        });
-        let after = self.source(Span {
-            start: span.end,
-            end: self.source.len() as u32,
-        });
-        self.render_pending(
-            [(after, 0), (root, indent), (before, 0)],
-            true,
-            self.entries.len().saturating_mul(2),
-            false,
-        )
-        .0
-    }
-
-    fn render_pending(
-        &self,
-        tasks: impl IntoIterator<Item = (Doc, usize)>,
-        anchors: bool,
-        budget: usize,
-        final_newline: bool,
-    ) -> (Formatted, Work) {
         let mut renderer = Renderer {
             arena: self,
             stack: Vec::new(),
@@ -286,13 +251,8 @@ impl<'a> Arena<'a> {
             budget,
             work: Work::default(),
         };
-        for (doc, indent) in tasks {
-            renderer.push(doc, indent, false);
-        }
+        renderer.push(root, 0, false);
         renderer.run();
-        if final_newline && !renderer.output.text.is_empty() {
-            renderer.output.text.push('\n');
-        }
         (renderer.output, renderer.work)
     }
 }
@@ -444,6 +404,9 @@ impl Renderer<'_> {
             }
         }
         self.break_line(1);
+        if !self.output.text.is_empty() {
+            self.output.text.push('\n');
+        }
     }
 
     fn break_line(&mut self, lines: u8) {

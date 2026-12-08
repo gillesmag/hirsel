@@ -739,10 +739,20 @@ impl Section {
         }
     }
 
-    pub(super) fn band_len(&self, band: Band) -> u64 {
-        match &self.data {
-            Ok(range) if band == Band::Text || !range.is_empty() => range.len() as u64,
-            _ => self.size,
+    pub(super) fn data_len(&self) -> usize {
+        self.data.as_ref().map_or(self.size as usize, |r| r.len())
+    }
+
+    pub(super) fn band_len(&self, band: Band) -> usize {
+        match band {
+            Band::Text => self.data_len(),
+            Band::Data => self.data.as_ref().map_or(self.size as usize, |r| {
+                if r.is_empty() {
+                    self.size as usize
+                } else {
+                    r.len()
+                }
+            }),
         }
     }
 

@@ -1,6 +1,5 @@
 use super::{
-    Client, capture, cli, driver, file_uri, formatting_tests, has_rule, manifest, point,
-    source_manifest, write,
+    Client, capture, cli, driver, file_uri, has_rule, manifest, point, source_manifest, write,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -51,34 +50,18 @@ fn hcfg_queries_use_the_schema_and_unsaved_data_formatter() {
     let result = client.response(4);
     assert_eq!(result["result"][0]["label"], "ChargeV1", "{result}");
 
-    let unformatted = "user_v1.Config(  )";
-    client.change(&path, 4, json!([{"text": unformatted}]));
+    client.change(&path, 4, json!([{"text": "user_v1.Config(  )"}]));
     client.request(
         5,
         "textDocument/formatting",
         json!({"textDocument": {"uri": file_uri(&path)}}),
     );
     let result = client.response(5);
-    let canonical = formatting_tests::apply_edits(unformatted, &result["result"], "utf-16");
-    assert_eq!(canonical, "user_v1.Config()\n", "{result}");
-    let range = json!({
-        "textDocument": {"uri": file_uri(&path)},
-        "range": {
-            "start": {"line": 0, "character": 0},
-            "end": point(unformatted, unformatted.len(), 0, "utf-16"),
-        },
-    });
-    client.request(6, "textDocument/rangeFormatting", range.clone());
-    let result = client.response(6);
     assert_eq!(
-        formatting_tests::apply_edits(unformatted, &result["result"], "utf-16"),
-        canonical,
+        result["result"][0]["newText"], "user_v1.Config()\n",
         "{result}"
     );
-    client.change(&path, 5, json!([{"text": canonical}]));
-    client.request(7, "textDocument/rangeFormatting", range);
-    assert_eq!(client.response(7)["result"], json!([]));
-    client.shutdown(8);
+    client.shutdown(6);
 }
 
 #[test]

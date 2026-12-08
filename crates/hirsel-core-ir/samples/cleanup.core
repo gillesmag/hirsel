@@ -70,13 +70,17 @@ type t3 = own "Opened" { f: hostfile, r: t0 }
 type t4 = own "Table" { m: map u64 t0 }
 type t5 = own "Unit" { }
 type t6 = own "Units" { l: seq seq t5 }
-sig g0 = (u64) -> (ptr)
+sig g0 = (u64) -> (ptr p0)
 sig g1 = (u64, u64) -> ()
 sig g2 = (bool) -> ()
-sig g3 = (ptr) -> ()
+sig g3 = (ptr p0) -> ()
 sig g4 = (u64, u64, u64) -> ()
 sig g5 = (u64) -> ()
 sig g6 = () -> ()
+pointee p0 = node t0
+pointee p1 = node box t2
+pointee p2 = storage map u64 t0
+pointee p3 = storage seq seq t5
 inst n0 = samples@0/cleanup/mk [] []
 inst n1 = samples@0/cleanup/pair [] []
 inst n2 = samples@0/cleanup/flags [] []
@@ -92,8 +96,8 @@ fn f0 = n0 g0 {
 b0(v0: u64):
   v1: u64 = const 40
   v4: u64 = const 8
-  v2: ptr, v3: u64 = alloc resource t0 grant 0 v4 align 8 charge v1
-  v5: ptr = const 0x0
+  v2: ptr p0, v3: u64 = alloc resource t0 grant 0 v4 align 8 charge v1
+  v5: ptr p0 = const 0x0
   v6: bool = ne v2, v5
   branch v6, b1, b2
 b1:
@@ -106,8 +110,8 @@ b2:
 }
 fn f1 = n1 g1 {
   slot s0 = t1                         ; p
-  addr a0 = s0 field 0 : ptr
-  addr a1 = s0 field 1 : ptr
+  addr a0 = s0 field 0 : ptr p0
+  addr a1 = s0 field 1 : ptr p0
   addr a2 = s0 : t1
   addr a3 = s0 field 0 : t0
 b0(v0: u64, v1: u64):
@@ -116,9 +120,9 @@ b0(v0: u64, v1: u64):
   address a1
   address a2
   address a3
-  v2: ptr = call f0 g0 (v0)
+  v2: ptr p0 = call f0 g0 (v0)
   store a0, v2
-  v3: ptr = call f0 g0 (v1) fail b1
+  v3: ptr p0 = call f0 g0 (v1) fail b1
   store a1, v3
   drop a2 t1
   dead s0
@@ -130,8 +134,8 @@ b1:
 fn f2 = n2 g2 {
   slot s0 = t0                         ; a
   slot s1 = t0                         ; b
-  addr a0 = s0 : ptr
-  addr a1 = s1 : ptr
+  addr a0 = s0 : ptr p0
+  addr a1 = s1 : ptr p0
   addr a2 = s0 : t0
   addr a3 = s1 : t0
 b0(v0: bool):
@@ -142,17 +146,17 @@ b0(v0: bool):
   address a2
   address a3
   v1: u64 = const 1
-  v2: ptr = call f0 g0 (v1)
+  v2: ptr p0 = call f0 g0 (v1)
   store a0, v2
   v3: u8 = const 0
   v4: u8 = set_mask v3, 0              ; bit 0: a live
   v5: u64 = const 2
-  v6: ptr = call f0 g0 (v5) fail b5
+  v6: ptr p0 = call f0 g0 (v5) fail b5
   store a1, v6
   v7: u8 = set_mask v4, 1              ; bit 1: b live
   branch v0, b1, b2(v7)
 b1:
-  v8: ptr = read a0                    ; move a out: consume owns it now
+  v8: ptr p0 = read a0                 ; move a out: consume owns it now
   v9: u8 = clear_mask v7, 0
   call f3 g3 (v8) fail b6
   jump b2(v9)
@@ -179,9 +183,9 @@ b6:
 }
 fn f3 = n3 g3 {
   slot s0 = t0
-  addr a0 = s0 : ptr
+  addr a0 = s0 : ptr p0
   addr a1 = s0 : t0
-b0(v0: ptr):
+b0(v0: ptr p0):
   live s0
   address a0
   address a1
@@ -193,8 +197,8 @@ b0(v0: ptr):
 fn f4 = n4 g4 {
   slot s0 = t1                         ; p
   slot s1 = t0                         ; the displaced p.a
-  addr a0 = s0 field 0 : ptr
-  addr a1 = s0 field 1 : ptr
+  addr a0 = s0 field 0 : ptr p0
+  addr a1 = s0 field 1 : ptr p0
   addr a2 = s0 : t1
   addr a3 = s0 field 0 : t0
   addr a4 = s1 : t0
@@ -206,11 +210,11 @@ b0(v0: u64, v1: u64, v2: u64):
   address a2
   address a3
   address a4
-  v3: ptr = call f0 g0 (v0)
+  v3: ptr p0 = call f0 g0 (v0)
   store a0, v3
-  v4: ptr = call f0 g0 (v1) fail b1
+  v4: ptr p0 = call f0 g0 (v1) fail b1
   store a1, v4
-  v5: ptr = call f0 g0 (v2) fail b2    ; prepare the new owner first
+  v5: ptr p0 = call f0 g0 (v2) fail b2 ; prepare the new owner first
   v6: u64 = const 8
   copy a4, a3, v6                      ; take the old owner out
   store a0, v5                         ; install the new one
@@ -229,11 +233,11 @@ b2:
 fn f5 = n5 g5 {
   slot s0 = t2                         ; l
   slot s1 = t0                         ; resource prepared before a box admission
-  addr a0 = s0 case 1 0 : ptr          ; Cons.r
-  addr a1 = s0 case 1 1 : ptr          ; Cons.next
+  addr a0 = s0 case 1 0 : ptr p0       ; Cons.r
+  addr a1 = s0 case 1 1 : ptr p1       ; Cons.next
   addr a2 = s0 : t2
   addr a3 = v6 : t2                    ; the new box's payload
-  addr a4 = s1 : ptr
+  addr a4 = s1 : ptr p0
   addr a5 = s1 : t0
 b0(v0: u64):
   live s0
@@ -247,11 +251,11 @@ b1(v2: u64):
   v3: bool = gt v2, v0
   branch v3, b4, b2
 b2:
-  v4: ptr = call f0 g0 (v2) fail b5
+  v4: ptr p0 = call f0 g0 (v2) fail b5
   v5: u64 = const 24                   ; charge: 8 plus Cons's 16 (MEM-24)
   v9: u64 = const 16                   ; size: Cons's payload, Nil the null next (niche)
-  v6: ptr, v7: u64 = alloc for box t2 v9 align 8 charge v5
-  v10: ptr = const 0x0
+  v6: ptr p1, v7: u64 = alloc for box t2 v9 align 8 charge v5
+  v10: ptr p1 = const 0x0
   v11: bool = ne v6, v10
   branch v11, b3, b7
 b3:
@@ -286,7 +290,7 @@ b8:
 fn f6 = n6 g1 {
   slot s0 = t3                         ; o
   addr a0 = s0 field 0 : u64
-  addr a1 = s0 field 1 : ptr
+  addr a1 = s0 field 1 : ptr p0
   addr a2 = s0 : t3
 b0(v0: u64, v1: u64):
   live s0
@@ -294,7 +298,7 @@ b0(v0: u64, v1: u64):
   address a1
   address a2
   store a0, v0                         ; f
-  v2: ptr = call f0 g0 (v1)
+  v2: ptr p0 = call f0 g0 (v1)
   store a1, v2
   drop a2 t3
   dead s0
@@ -303,20 +307,20 @@ b0(v0: u64, v1: u64):
 fn f7 = n7 g2 {
   slot s0 = t4                         ; t
   slot s1 = t0                         ; mk(10), cleaned when mk(30) fails
-  addr a0 = s0 field 0 byte v1 : ptr   ; entries
+  addr a0 = s0 field 0 byte v1 : ptr p2 ; entries
   addr a1 = s0 field 0 byte v2 : u64   ; slots
   addr a2 = s0 field 0 byte v3 : u64   ; capacity
   addr a3 = s0 : t4
   addr a4 = v6 byte v9 : u64           ; entry i's state
   addr a5 = v6 byte v10 : u64          ; entry i's key
-  addr a6 = v6 byte v11 : ptr          ; entry i's value
+  addr a6 = v6 byte v11 : ptr p0       ; entry i's value
   addr a7 = v6 byte v14 : u64
   addr a8 = v6 byte v15 : u64
   addr a9 = v6 byte v16 : u64
   addr a10 = v6 byte v20 : u64
   addr a11 = v6 byte v21 : u64
-  addr a12 = v6 byte v22 : ptr
-  addr a13 = s1 : ptr
+  addr a12 = v6 byte v22 : ptr p0
+  addr a13 = s1 : ptr p0
   addr a14 = s1 : t0
 b0(v0: bool):
   live s0
@@ -332,14 +336,14 @@ b1:
   v4: u64 = const 96
   v5: u64 = const 3
   v26: u64 = const 184
-  v6: ptr, v7: u64 = alloc for map u64 t0 capacity v5 align 8 charge v4
-  v24: ptr = const 0x0
+  v6: ptr p2, v7: u64 = alloc for map u64 t0 capacity v5 align 8 charge v4
+  v24: ptr p2 = const 0x0
   v25: bool = ne v6, v24
   branch v25, b2, b3                   ; refused: t stays an empty map
 b2:
   v8: u64 = const 1
   v12: u64 = const 10
-  v13: ptr = call f0 g0 (v12) fail b5
+  v13: ptr p0 = call f0 g0 (v12) fail b5
   v27: u64 = const 72057594037927936
   v9: u64 = const 0                    ; entry 0: live, key 1, mk(10)
   v10: u64 = const 8
@@ -361,7 +365,7 @@ b2:
   store a8, v17
   store a9, v1
   v18: u64 = const 30
-  v19: ptr = call f0 g0 (v18) fail b6
+  v19: ptr p0 = call f0 g0 (v18) fail b6
   v20: u64 = const 48                  ; entry 2: live, key 3, mk(30)
   v21: u64 = const 56
   v22: u64 = const 64
@@ -376,7 +380,7 @@ b2:
   store a2, v5
   jump b4
 b3:
-  v23: ptr = const 0x0
+  v23: ptr p2 = const 0x0
   store a0, v23
   store a1, v1
   store a2, v1
@@ -402,7 +406,7 @@ fn f8 = n8 g6 {
   slot s0 = t6                         ; l
   slot s1 = t5                         ; a unit element read out
   slot s2 = t5                         ; element 0: a unit element is never stored
-  addr a0 = s0 field 0 byte v0 : ptr   ; outer data
+  addr a0 = s0 field 0 byte v0 : ptr p3 ; outer data
   addr a1 = s0 field 0 byte v1 : u64   ; outer length
   addr a2 = s0 field 0 byte v2 : u64   ; outer capacity
   addr a3 = s0 : t6
@@ -420,8 +424,8 @@ b0:
   v2: u64 = const 16
   v3: u64 = const 24
   v11: u64 = const 1
-  v4: ptr, v5: u64 = alloc for seq seq t5 capacity v11 align 8 charge v3
-  v6: ptr = const 0x0
+  v4: ptr p3, v5: u64 = alloc for seq seq t5 capacity v11 align 8 charge v3
+  v6: ptr p3 = const 0x0
   v7: bool = ne v4, v6
   branch v7, b1, b2
 b1:

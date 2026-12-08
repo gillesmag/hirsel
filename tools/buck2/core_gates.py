@@ -108,10 +108,6 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
         selection=["--include-ignored", "--exact", "archive::embedded_archive_laws"],
         driver_companion="native::archive::tests::audit_only_exempts_optional_imports_from_the_runtime",
         x86_64_floor=True, data=archive_data, harness="hirsel-check-tests-test-link", cwd="crates/hirsel-check-tests"))
-    out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-embed-lifecycle-law",
-        selection=["--include-ignored", "--exact", "archive::embedded_linux_runtime_lifecycle"],
-        x86_64_floor=True, linux_embed=True, data=archive_data,
-        harness="hirsel-check-tests-test-link", cwd="crates/hirsel-check-tests"))
     out.append("\n" + call("hirsel_driver_archive_test", name="core-driver-installed-exec-laws",
         installed_case="archive::embedded_exec_laws", selection=["--include-ignored"],
         data=archive_data, harness="hirsel-check-tests-test-link", cwd="crates/hirsel-check-tests"))

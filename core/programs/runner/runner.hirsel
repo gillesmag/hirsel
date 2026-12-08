@@ -343,7 +343,9 @@ pub fn compute[G: send, H: shareable + inert + send, A: codec, R: codec](
     let made = fn(arg: Bytes) -> Outcome {
         adapt_compute(f, ca, cr, arg, n, s, reply_max)
     }
-    let adapter: StaticFn[fn(BoundCompute[A, R], Bytes) -> Outcome] = bound_adapter(bound_compute)
+    let adapter: BoundAdapter[
+        fn(BoundCompute[A, R], Bytes) -> Outcome,
+    ] = bound_adapter(bound_compute)
     let row = packed_row(
         ComputeAdapter(descriptor_word(adapter)),
         BoundCompute(f: f, ca: ca, cr: cr, reply_max, n: n, s: s),

@@ -123,14 +123,16 @@ pub(super) fn measure<'r>(
                 "a locator names compact data: Text, a span or a compact type",
             ));
         }
-        FieldTy::Fn(_) => (pointer, pointer, 8),
-        FieldTy::ScopedFn(_) | FieldTy::Dest | FieldTy::Writer if holder != Repr::Scoped => {
+        FieldTy::Fn(_) | FieldTy::Descriptor(_) => (pointer, pointer, 8),
+        FieldTy::ScopedFn(_) | FieldTy::Dest | FieldTy::Writer | FieldTy::Ptr(_)
+            if holder != Repr::Scoped =>
+        {
             return Err(MeasureError::Field(
                 "views and scoped callables live only in scoped types",
             ));
         }
         FieldTy::ScopedFn(_) => (2 * pointer, pointer, 16),
-        FieldTy::Dest | FieldTy::Writer => (pointer, pointer, 8),
+        FieldTy::Dest | FieldTy::Writer | FieldTy::Ptr(_) => (pointer, pointer, 8),
         FieldTy::View(_) if holder != Repr::Scoped => {
             return Err(MeasureError::Field(
                 "views and scoped callables live only in scoped types",
@@ -154,6 +156,7 @@ pub(super) fn measure<'r>(
         | FieldTy::Arc(_)
         | FieldTy::Shared(_)
         | FieldTy::Code(_)
+        | FieldTy::CodeSlot(_)
         | FieldTy::Handle(_) => (pointer, pointer, 8),
         FieldTy::Seq(_) | FieldTy::Columns(_) | FieldTy::Map(..) | FieldTy::FrozenBytes => {
             (SEQ_CARRIER, 8, 24)
@@ -180,8 +183,10 @@ fn array_element(shapes: &[Row], ty: &FieldTy) -> bool {
         FieldTy::ScopedFn(_)
         | FieldTy::Dest
         | FieldTy::Writer
+        | FieldTy::Ptr(_)
         | FieldTy::View(_)
         | FieldTy::Code(_)
+        | FieldTy::CodeSlot(_)
         | FieldTy::Handle(_) => false,
         _ => true,
     }

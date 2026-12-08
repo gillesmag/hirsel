@@ -321,41 +321,6 @@ to take it, run: hirsel update wrap",
 }
 
 #[test]
-fn repinning_git_keeps_the_rest_of_the_manifest_byte_identical() {
-    let law = PackageLaw::new();
-    let server = GitServer::start(&law);
-    server.serve("github.com/o/r", Repo::r1());
-    law.app("app", "");
-    let old = format!("github:o/r/wrap@{C1}");
-    PackageLaw::pass(server.add(&law, "app", &[&old, "--allow", "Foreign,Net"]));
-    let before = format!(
-        r#"// Keep this layout.
-pkg_v1.Package(
-  version: "1.0.0", name: "local/app",
-  min_hirsel: "0.4.4", charge: ChargeV1,
-  dependencies: [
-    // Keep this binding comment.
-    ("wrap", Published(major: 1, package: "fixture.test/wrap", root: "{PACKAGE_W}",
-        locator: Git(rev: "{C1}", url: "https://github.com/o/r", dir: Some("wrap"), reference: None),
-        authority: [Foreign,  Net])),
-    ("std", Toolchain(package: "std", major: 1, authority: [])),
-  ],
-  sources: [("main.hirsel", "main")],
-)
-"#
-    );
-    law.write("app/hirsel.hcfg", &before);
-    let pin = format!("github:o/r/wrap@{C2}");
-    PackageLaw::pass(server.add(&law, "app", &[&pin, "--allow", "Net,Foreign"]));
-    let expected = before.replace(PACKAGE_W, PACKAGE_W2).replace(C1, C2);
-    assert_eq!(manifest_text(&law, "app"), expected);
-    let lock = fs::read(law.path("app/hirsel.lock")).unwrap();
-    PackageLaw::pass(server.add(&law, "app", &[&pin, "--allow", "Foreign,Net"]));
-    assert_eq!(manifest_text(&law, "app"), expected);
-    assert_eq!(fs::read(law.path("app/hirsel.lock")).unwrap(), lock);
-}
-
-#[test]
 fn batch_add_resolves_linked_git_sources_before_publishing() {
     let law = PackageLaw::new();
     let server = GitServer::start(&law);

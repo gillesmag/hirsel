@@ -10,11 +10,11 @@ pub struct IdentityRecipes {
     pub type_texts: Vec<TypeTextSite>,
 }
 
-/// A `code.type_text` site: the static read at `data` and the length constant at
-/// `length` hold its instance's text.
+/// A `code.type_text` site: the `CarrierKind::Static` at `carrier` and the
+/// length constant at `length` hold its instance's text.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct TypeTextSite {
-    pub data: ValueId,
+    pub carrier: AddressId,
     pub length: ValueId,
     pub recipe: crate::identity::DescriptorRecipe,
 }
@@ -30,7 +30,7 @@ pub struct TypeRecipe {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct GenericTemplate {
     pub signatures: BTreeMap<SigId, scalar_abi::SignatureAbi>,
-    pub code_param_sigs: BTreeMap<SigId, TypeId>,
+    pub code_param_sigs: BTreeMap<SigId, crate::layout::ParamSigKind>,
     pub parameters: Vec<Option<TypeId>>,
     pub(in crate::body) admits_arguments: bool,
     pub copies: Vec<CopySize>,
@@ -70,10 +70,14 @@ impl Cx<'_, '_, '_> {
             fn sig(&mut self, s: hirsel_core_layout::SigRef) {
                 self.0.push(SigId(s.0));
             }
+            fn pointee(&mut self, _: hirsel_core_layout::PtRef) {}
         }
         let mut collect = CollectSigs(&mut ids);
         for row in &self.e.module.types {
             row.for_each_ref(&mut collect);
+        }
+        for pt in &self.e.module.pointees {
+            pt.for_each_ref(&mut collect);
         }
         for inst in &body.insts {
             match inst {

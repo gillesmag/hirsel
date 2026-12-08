@@ -121,12 +121,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         ));
         let row = self.place_row(storage, "frame String backing without a place", n)?;
         let slot = self.entry_slot(PlaceTy::Declared(row), n);
-        let frame = self.pointer(slot, n);
         let u = Ty::Scalar(Scalar::U64);
         let length = self.konst(u, len, n)?;
         let charge = self.konst(u, len.next_multiple_of(8), n)?;
-        let null = self.konst(Ty::Ptr, 0, n)?;
-        let block = self.value(Ty::Ptr);
+        let storage_ty = self.e.byte_storage_ptr();
+        let null = self.konst(storage_ty, 0, n)?;
+        let block = self.value(storage_ty);
         let available = self.value(u);
         self.inst(
             Inst::Alloc {
@@ -134,7 +134,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 available,
                 region_entry: None,
                 kind: AllocKind::own(FieldTy::Seq(Box::new(FieldTy::Scalar(Scalar::U8)))),
-                place: AllocPlace::LentFrame(frame),
+                place: AllocPlace::LentFrame(slot),
                 charge,
                 overflow: None,
                 size: AllocSize::Capacity(length),
@@ -145,8 +145,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let admitted = self.list_compare(CompareOp::Ne, block, null, n);
         self.raise_unless(admitted, charge, available, n);
 
-        let data = self.byte_word(AddressBase::Value(source), 0, Ty::Ptr, n)?;
-        let data = self.read_bits(data, Ty::Ptr, n);
+        let data = self.byte_word(AddressBase::Value(source), 0, storage_ty, n)?;
+        let data = self.read_bits(data, storage_ty, n);
         let byte = PlaceTy::Value(Ty::Scalar(Scalar::U8));
         let from = self.address(AddressBase::Value(data), &[], byte, n);
         let dst = self.address(AddressBase::Value(block), &[], byte, n);
@@ -158,10 +158,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             },
             n,
         );
-        for (index, ty, value) in [(0, Ty::Ptr, block), (1, u, length), (2, u, length)] {
-            let address = self.byte_word(AddressBase::Address(to), index, ty, n)?;
-            self.inst(Inst::Store { address, value }, n);
-        }
+        self.inst(
+            Inst::Carrier {
+                to,
+                kind: hirsel_core_ir::CarrierKind::Block {
+                    block,
+                    len: length,
+                    capacity: length,
+                },
+            },
+            n,
+        );
         let value = self.pointer(to, n);
         self.temp(ty, Some(value));
         Some(value)

@@ -9,8 +9,9 @@
 # `<path>.md#<heading slug>` under the operations checkout: the fix lane's brief or the triage
 # section that owns the red. The lint (tools/check_ci_reach.py) checks the ticket's form only;
 # close a ticket only once its reds are deleted. A `-pre` release ships only reds listed here, each
-# named in its notes (tools/toolchain-dist/pre_evidence.py). gate:evaluator-probe runs
-# //:core-evaluator-1's native-only probe, so it carries the probe's known red.
+# named in its notes (tools/toolchain-dist/pre_evidence.py). gate:edge-prep runs
+# //:core-qns-prep (intermittent red) and gate:evaluator-probe runs //:core-evaluator-1's
+# native-only probe, so each carries its leaf's known red.
 # The workspace law board (tier N's law-board job, core/tools/law_board.py) names one label per red
 # law: `law:<package>@<major>/<module>/<law>`, the law's definition path in the hcfg TestRun and
 # `hirsel test --exact` (e.g. `law:runner@1/runner/http_stream_route_round_trip`), and
@@ -130,6 +131,72 @@
 "law:hirsel.ai/wasm_" = "Compiler"
 "shard:" = "Verification"
 
+[reds."//:cli-native-openat2.native.tests.desk_replays_retained_http_release"]
+# Was //:cli-native-openat2-1.
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
+owner = "Compiler"
+first_red = "f177cd1f6de0"
+
+[reds."//:cli-native-openat2.native.tests.dev_laws.commit_law.dev_save_pack_commit_budget"]
+# Was //:cli-native-openat2-4.
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
+owner = "Compiler"
+first_red = "c5bf3828"
+
+[reds."//:cli-native-openat2.native.tests.dev_laws.package_dev_public_identity_vectors"]
+# Was //:cli-native-openat2-9, which ran this case at its red SHA 8685c9c5.
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
+owner = "Compiler"
+first_red = "8685c9c52d58"
+
+[reds."//:cli-native-openat2.native.tests.dev_laws.place_starter.dev_compiles_guest_after_dependency_edit"]
+# Was //:cli-native-openat2-5 at its last red SHA 9c6fa987.
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
+owner = "Compiler"
+first_red = "9c6fa987"
+
+[reds."//:cli-native-openat2.native.tests.dev_laws.place_starter.dev_serves_new_mapped_asset_after_edit"]
+# Red as //:cli-native-openat2-6 in the main sentinel at dc06ab82, after that label had moved onto
+# this case; the -6 entry was for nested_exec_dies_with_its_caller, so b18f2924 left it unlisted.
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
+owner = "Compiler"
+first_red = "dc06ab82"
+
+[reds."//:cli-native-openat2.native.tests.dev_laws.place_starter.generated_place_serves_authenticated_rows"]
+# Was //:cli-native-openat2-5 at its first red SHA 225e1472.
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
+owner = "Compiler"
+first_red = "225e14729784"
+
+[reds."//:cli-native-openat2.native.tests.dev_laws.place_starter.nested_exec_dies_with_its_caller"]
+# Was //:cli-native-openat2-6, which ran this case at its red SHA 96bfa904.
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
+owner = "Compiler"
+first_red = "96bfa904e944"
+
+[reds."//:cli-native-openat2.native.tests.exec_child_records_its_own_replayable_output"]
+# Was //:cli-native-openat2-20 (at bdacbc48) and -25 (at 34214e1c).
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
+owner = "Compiler"
+first_red = "bdacbc48d97e"
+
+[reds."//:cli-native-openat2.native.tests.telemetry_replay_regenerates_live_records"]
+# Was //:cli-native-openat2-2.
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
+owner = "Compiler"
+first_red = "8685c9c5"
+
+[reds."//:core-deploy-e2e-golden-path"]
+ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
+owner = "Runtime"
+first_red = "1b42855da54f"
+
+[reds."//:core-driver-native-openat2.native.tests.tls_serve_laws.tl3_server_authority_before_effect"]
+# Was //:core-driver-native-openat2-10.
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
+owner = "Compiler"
+first_red = "225e14729784"
+
 [reds."//:core-llvm-aarch64-std"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
@@ -139,6 +206,22 @@ first_red = "585c2a940f3a"
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "585c2a940f3a"
+
+[reds."//:core-qns-prep"]
+ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
+owner = "Runtime"
+first_red = "585c2a94"
+
+[reds."//:fleet-host-seat"]
+ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
+owner = "Runtime"
+first_red = "7a57467ded51"
+
+[reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.place_starter.generated_place_serves_authenticated_rows"]
+# Was //:hirsel-cli-unittest-openat2-11, which ran this case at 41e2cba6.
+ticket = "orchestrators/compiler/briefs/cli-openat2-11-23.md"
+owner = "Compiler"
+first_red = "41e2cba6"
 
 [reds."//:hirsel-cli-unittest-shard-1"]
 # Reds in run 47573347536 (base 98a873ee): launcher::ingress::tests::
@@ -161,6 +244,16 @@ first_red = "f177cd1f6de0"
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "f27d4d58"
+
+[reds."gate:edge-prep"]
+ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
+owner = "Runtime"
+first_red = "585c2a94"
+
+[reds."gate:fmt-full-tree"]
+ticket = "orchestrators/compiler/briefs/hcfg-fulltree-residue.md"
+owner = "Compiler"
+first_red = "41e2cba6"
 
 [reds."//:core-driver-archive-laws-embed"]
 ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"

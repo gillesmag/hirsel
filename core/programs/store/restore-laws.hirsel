@@ -1840,15 +1840,15 @@ fn test_place_restore_no_code_access(
         _ => fail("B6: obsolete recipe version was not refused Unsupported(11)"),
     }
 
-    // Current v12 recipe frame over the previous normal form (6, with its
-    // `hirsel.code-body.v6` members all present) -> Unsupported(6); the v7
+    // Current v13 recipe frame over the previous normal form (7, with its
+    // `hirsel.code-body.v7` members all present) -> Unsupported(7); the v8
     // closure above restored.
-    let fx_v6 = b6_build_code_fixture_at(6, "hirsel.code-body.v6")
-    let v6_recipe = fx_v6.recipe_hash
-    deploy_result(b6_upload_code_fixture(mut code_admin, fx_v6))?
-    match verify_place_code(mut code_admin, 1, v6_recipe, DF_OP_MS) {
-        Error(Store(Unsupported(6))) => (),
-        _ => fail("B6: normal form 6 recipe was not refused Unsupported(6)"),
+    let fx_v7 = b6_build_code_fixture_at(7, "hirsel.code-body.v7")
+    let v7_recipe = fx_v7.recipe_hash
+    deploy_result(b6_upload_code_fixture(mut code_admin, fx_v7))?
+    match verify_place_code(mut code_admin, 1, v7_recipe, DF_OP_MS) {
+        Error(Store(Unsupported(7))) => (),
+        _ => fail("B6: normal form 7 recipe was not refused Unsupported(7)"),
     }
     drop(take code_admin)
     drop(take obs)

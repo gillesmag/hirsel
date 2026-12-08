@@ -336,7 +336,7 @@ fn desk_replays_retained_http_release() {
     std::fs::write(work.join("damaged"), damaged).unwrap();
     assert_eq!(
         invoke(&["tape", "replay", "damaged"], 1)["error"]["code"],
-        "tape_unreadable"
+        "TapeUnreadable"
     );
 }
 

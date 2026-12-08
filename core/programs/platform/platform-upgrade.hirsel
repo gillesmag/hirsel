@@ -135,7 +135,6 @@ fn upgrade_begin(
     class: ClassId,
     key: Bytes,
     recipe: Bytes,
-    registered_template: Option[Bytes],
     fates: places.Fates,
 ) -> Result[UpgradeStart, UpgradeStop] {
     let row = (st(store.fetch(tx, t.classes, class)) ?=> |_| MoveStore) ?=> |_| MoveDenied
@@ -146,28 +145,14 @@ fn upgrade_begin(
         return Error(MoveGone)
     }
     let name = string.from(name_view)
-    if option.is_some(row.ending) {
-        return Error(MoveGone)
-    }
-    let Some(g) = st(store.fetch(tx, t.groups, name)) ?=> |_| MoveStore else {
-        let Some(previous) = view registered_template else {
-            return Error(MoveGone)
-        }
-        if option.is_none(held_template(row, previous)) {
-            return Error(MoveDenied)
-        }
-        if option.is_none(held_template(row, recipe)) {
-            return Error(MoveUnpublished)
-        }
-        return Error(MoveBusy)
-    }
+    let g = (st(store.fetch(tx, t.groups, name)) ?=> |_| MoveStore) ?=> |_| MoveGone
     let Some(owner) = view g.class else {
         return Error(MoveGone)
     }
     let Some(previous) = view g.class_template else {
         return Error(MoveGone)
     }
-    if option.is_some(g.retiring) || !same_class(owner, class) {
+    if option.is_some(g.retiring) || option.is_some(row.ending) || !same_class(owner, class) {
         return Error(MoveGone)
     }
     let Some(i) = held_template(row, recipe) else {
@@ -271,10 +256,6 @@ fn upgrade_asked(
         return Some(place_tag(PLACE_GONE))
     }
     let recipe = field_bytes(f.raw, template)
-    let registered_template: Option[Bytes] = match f.upgrade_previous {
-        Some(previous) => Some(clone(field_bytes(f.raw, previous))),
-        None => None,
-    }
     let Some(fates) = upgrade_fates(raw) else {
         return Some(publish_text(12u8, "invalid trigger fates"))
     }
@@ -291,11 +272,10 @@ fn upgrade_asked(
                 store.copy_env(class),
                 store.copy_env(key),
                 store.copy_env(recipe),
-                store.copy_env(registered_template),
                 store.copy_env(fates),
             ),
             fn(mut tx, env) -> Result[UpgradeStart, UpgradeStop] {
-                upgrade_begin(mut tx, env.0, env.1, env.2, env.3, env.4, env.5)
+                upgrade_begin(mut tx, env.0, env.1, env.2, env.3, env.4)
             },
         )
     }

@@ -10,7 +10,7 @@ use hirsel_pkg_registry::package_lock::{Lock, make_rows};
 use hirsel_pkg_registry::package_resolve::Resolution;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::graph_delta::GraphDelta;
 use super::report::Diff;
@@ -344,6 +344,10 @@ impl Plan {
         if let (Some(member), Some(delta)) = (&self.member, &self.graph_delta) {
             delta.print(member);
         }
+    }
+
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.files.iter().map(|change| change.path.as_path())
     }
 }
 

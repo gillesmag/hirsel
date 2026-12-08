@@ -3,7 +3,7 @@ use super::abi::Return;
 use super::storage::zeroext;
 use super::*;
 
-const P: Ty = Ty::Ptr;
+const P: Ty = RAW_PTR;
 const U: Ty = Ty::Scalar(Scalar::U64);
 const K: Ty = Ty::Scalar(Scalar::U8);
 

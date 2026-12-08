@@ -226,8 +226,6 @@ pub mod code {
     pub const COPY: u64 = 5;
     pub const UTF8_ASCII: u64 = 6;
     pub const BANK_KEY: u64 = 7;
-    pub const CRC32C: u64 = 8;
-    pub const CRC64: u64 = 9;
 
     /// The table row a core-source code names.
     pub fn work(code: u64) -> Option<Work> {
@@ -240,8 +238,6 @@ pub mod code {
             COPY => table::COPY,
             UTF8_ASCII => table::UTF8_ASCII,
             BANK_KEY => table::BANK_KEY,
-            CRC32C => table::CRC32C,
-            CRC64 => table::CRC64,
             _ => return None,
         })
     }

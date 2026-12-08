@@ -206,6 +206,19 @@ pub fn share_slots(b: &mut Body, signatures: &[Signature]) {
             escapes[slot.index()] = true;
         }
     }
+    for inst in &b.insts {
+        if let Inst::Carrier {
+            to,
+            kind: CarrierKind::Slice { .. },
+        } = *inst
+        {
+            for &slot in &from[b.values.len() + to.index()] {
+                if (slot as usize) < k {
+                    escapes[slot as usize] = true;
+                }
+            }
+        }
+    }
     // Candidates: slots that keep no address past the body and have a partner of
     // their type. Only they are tracked; every other slot keeps its home.
     let mut count: HashMap<PlaceTy, u32> = HashMap::new();
@@ -335,8 +348,10 @@ fn escaping(
             Inst::Address { .. } | Inst::Pointer { .. } => {}
             Inst::Call { call } => {
                 let site = &b.calls[call.index()];
-                if let Callee::Indirect(x) | Callee::PackExport(x) = site.callee {
-                    mark(x.index());
+                match site.callee {
+                    Callee::Indirect(x) | Callee::PackExport(x) => mark(x.index()),
+                    Callee::Closure(a) => mark(n + a.index()),
+                    Callee::Direct(_) | Callee::Runtime(_) => {}
                 }
                 let sig = signatures.get(site.signature.index());
                 let dest = sig.is_some_and(|g| g.dest.is_some());
@@ -351,11 +366,13 @@ fn escaping(
                     );
                 let lent = received
                     || loans != Loans::Escape && matches!(site.callee, Callee::Direct(_))
-                    || loans == Loans::Typed && matches!(site.callee, Callee::Indirect(_));
+                    || loans == Loans::Typed
+                        && matches!(site.callee, Callee::Indirect(_) | Callee::Closure(_));
                 // A `mut` loan to a call with results may leave a result
                 // anchored to the place (crate docs, "Loans", Ruling 7).
                 let anchored =
                     !received && sig.is_some_and(|g| g.dest.is_some() || !g.results.is_empty());
+                let skip = usize::from(matches!(site.callee, Callee::Closure(_)));
                 for (i, arg) in site
                     .args
                     .get(&b.pools.args)
@@ -367,7 +384,7 @@ fn escaping(
                         continue;
                     }
                     if lent && matches!(arg, Arg::Address(_)) {
-                        let param = sig.and_then(|g| g.params.get(i - usize::from(dest)));
+                        let param = sig.and_then(|g| g.params.get(i - usize::from(dest) + skip));
                         let held = matches!(
                             param,
                             Some(Param::Address {
@@ -376,8 +393,8 @@ fn escaping(
                             })
                         ) && if loans == Loans::Typed {
                             sig.is_some_and(|g| {
-                                g.results.contains(&Ty::Ptr)
-                                    || g.anchors.contains(&((i - usize::from(dest)) as u32))
+                                g.results.iter().any(|t| matches!(t, Ty::Ptr(_)))
+                                    || g.anchors.contains(&((i - usize::from(dest) + skip) as u32))
                             })
                         } else {
                             anchored
@@ -390,6 +407,35 @@ fn escaping(
                         Arg::Value(x) => x.index(),
                         Arg::Address(x) => n + x.index(),
                     });
+                }
+            }
+            Inst::Alloc {
+                place: AllocPlace::LentFrame(storage),
+                ..
+            } => {
+                mark(n + storage.index());
+                for name in operands(b, inst).0 {
+                    if name < n {
+                        mark(name);
+                    }
+                }
+            }
+            Inst::Carrier { kind, .. } => {
+                match kind {
+                    CarrierKind::Frame { storage, .. } => mark(n + storage.index()),
+                    CarrierKind::Slice { from, .. } => mark(n + from.index()),
+                    CarrierKind::Empty
+                    | CarrierKind::Static { .. }
+                    | CarrierKind::StaticComputed { .. }
+                    | CarrierKind::Block { .. }
+                    | CarrierKind::Column { .. }
+                    | CarrierKind::DescriptorIdentity { .. }
+                    | CarrierKind::DescriptorRevision { .. } => {}
+                }
+                for name in operands(b, inst).0 {
+                    if name < n {
+                        mark(name);
+                    }
                 }
             }
             _ => {

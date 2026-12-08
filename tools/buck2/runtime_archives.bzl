@@ -90,9 +90,9 @@ def hirsel_pic_staticlib(name, library):
 def hirsel_core_runtime_archives(name, library, archive_name, role, shipped = True, embed = False, host_bundle = False, darwin_program = None):
     """The Core runtime, in its own archive namespace on every runtime target.
 
-    `role` is "program" for a runtime included in Hirsel executables or embed
-    archives, which may carry no Mach-O initializers, or "host" for the main of
-    a standalone host tool, which may carry them.
+    `role` is "program" for a runtime the program link kit links into Hirsel
+    images, which may carry no Mach-O initializers, or "host" for the main of a
+    standalone host tool, which a host linker links and whose initializers run.
 
     Use the library's Cargo-resolved dependencies. A test fixture's archives
     (`shipped = False`) link only into tests, so the Darwin import law, which

@@ -1,9 +1,6 @@
 //! PROG-4 refusal cases. A case is the one module of a dependent of the package under
 //! test, checked as that dependent; its refusals are decided by the corpus's matcher.
-use hirsel_core_driver::checked::Checked;
-use hirsel_core_driver::diagnostics::Diagnostic;
-use hirsel_core_driver::request_record::RefusalCaseRecord;
-use hirsel_core_driver::{CheckRequest, Driver, Meter, package};
+use hirsel_core_driver::{CheckProduct, CheckRequest, package};
 use hirsel_core_ids::PackageId;
 use hirsel_core_resolve::{CapturedSource, ModuleSource, PackageManifest};
 use hirsel_pkg::package_workspace::RefusalCase;
@@ -19,9 +16,11 @@ mod refusal_match;
 /// a manifest declares can take its name.
 pub const CASE_PACKAGE: &str = "app";
 
-/// Remove the owner's test-only sources and return the dependencies visible to
-/// each refusal case. All cases share this input to library preparation.
-pub fn dependencies(request: &mut CheckRequest, owner: &PackageId) -> Vec<PackageId> {
+/// `base` with the package under test's test sources removed and the case added as module
+/// `main` of a package that depends on core, the package under test, and std when the
+/// package under test does.
+pub fn request(base: &CheckRequest, owner: &PackageId, case: &RefusalCase) -> CheckRequest {
+    let mut request = base.clone();
     request.entry = None;
     let mut dependencies = vec![package("core")];
     for row in &mut request.inputs.packages {
@@ -34,16 +33,6 @@ pub fn dependencies(request: &mut CheckRequest, owner: &PackageId) -> Vec<Packag
         }
     }
     dependencies.push(owner.clone());
-    dependencies
-}
-
-/// Check just this case as the dependent's main module.
-pub fn request(
-    base: &CheckRequest,
-    dependencies: &[PackageId],
-    case: &RefusalCase,
-) -> CheckRequest {
-    let mut request = base.clone();
     let file = request
         .manifest
         .as_deref()
@@ -51,7 +40,7 @@ pub fn request(
     request.inputs.packages.push(PackageManifest {
         namespace: None,
         package: package(CASE_PACKAGE),
-        dependencies: dependencies.to_vec(),
+        dependencies,
         sources: vec![ModuleSource {
             package_path: None,
             foreign: None,
@@ -70,48 +59,16 @@ pub fn request(
     request
 }
 
-/// Check the dependent and compare its diagnostics with this case's expectations.
-pub fn check(
-    driver: &mut Driver,
-    request: CheckRequest,
-    record: Option<&RefusalCaseRecord>,
-    case: &RefusalCase,
-) -> std::io::Result<serde_json::Value> {
-    let checked = driver.check_recorded(
-        request,
-        &mut Meter::new(false),
-        record.map(RefusalCaseRecord::request),
-    )?;
-    let (product, key) = match checked {
-        Checked::Hit(hit) => return Ok(row(case, &hit.render().diagnostics, Vec::new())),
-        Checked::Product(product, key) => (product, key),
-        Checked::DevInputMatch(_) => unreachable!("ordinary check has no dev candidate"),
-    };
-    let diagnostics = product.machine_diagnostics()?;
-    let problems: Vec<_> = product
-        .incomplete
-        .iter()
-        .map(|gap| format!("unbuilt: {}", gap.message))
-        .chain(
-            product
-                .resources
-                .iter()
-                .map(|r| format!("resource refusal: {}", r.message)),
-        )
-        .collect();
-    if let (Some(key), Some(record)) = (key, record) {
-        record.publish(key, &product, &diagnostics)?;
-    }
-    Ok(row(case, &diagnostics, problems))
-}
-
-fn row(case: &RefusalCase, diagnostics: &[Diagnostic], problems: Vec<String>) -> serde_json::Value {
+/// The case's report row: it passes when its refusals are exactly its `refuse` lines and
+/// its other diagnostic lines hold, and it states nothing but diagnostics.
+pub fn row(product: &CheckProduct, case: &RefusalCase) -> std::io::Result<serde_json::Value> {
     let source = String::from_utf8_lossy(&case.bytes);
     let here = |site: &hirsel_core_driver::diagnostics::SourceSite| match (site.line, site.column) {
         (Some(line), Some(column)) if site.module == case.path => format!("{line}:{column}"),
         _ => site.module.clone(),
     };
-    let found: Vec<_> = diagnostics
+    let found: Vec<_> = product
+        .machine_diagnostics()?
         .iter()
         .map(|d| refusal_match::Found {
             rule: d.rule.clone().unwrap_or_default(),
@@ -131,12 +88,17 @@ fn row(case: &RefusalCase, diagnostics: &[Diagnostic], problems: Vec<String>) ->
     if compared.refusals == 0 {
         failures.push("a refusal case expects at least one refusal".into());
     }
-    failures.extend(problems);
-    serde_json::json!({
+    for gap in &product.incomplete {
+        failures.push(format!("unbuilt: {}", gap.message));
+    }
+    for resource in &product.resources {
+        failures.push(format!("resource refusal: {}", resource.message));
+    }
+    Ok(serde_json::json!({
         "definition": case.path,
         "refusal": true,
         "passed": failures.is_empty(),
         "source": "checked",
         "failures": failures,
-    })
+    }))
 }

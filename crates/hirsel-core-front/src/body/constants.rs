@@ -24,8 +24,13 @@ impl Cx<'_, '_, '_> {
             crate::ConstData::Unit => None,
             crate::ConstData::StaticString(_) => unreachable!("strings use their literal carrier"),
             crate::ConstData::Fields { .. } => {
-                let data = if let Some(&id) = self.e.constant_statics.get(&value) {
-                    id
+                let (data, ty) = if let Some(&data) = self.e.constant_statics.get(&value) {
+                    let hirsel_core_ir::Static::Aggregate { ty, .. } =
+                        self.e.module.statics[data.index()]
+                    else {
+                        unreachable!("constant static is an aggregate")
+                    };
+                    (data, ty)
                 } else {
                     let id = match self.rep_at(value.ty, n)? {
                         Rep::Place(id) => id,
@@ -46,11 +51,13 @@ impl Cx<'_, '_, '_> {
                             value: value_data,
                         });
                     self.e.constant_statics.insert(value, data);
-                    data
+                    (data, id)
                 };
-                let result = self.value(Ty::Ptr);
-                self.inst(Inst::ReadStatic { result, data }, n);
-                Some(result)
+                let static_ty = self.e.static_ptr(data);
+                let raw = self.value(static_ty);
+                self.inst(Inst::ReadStatic { result: raw, data }, n);
+                let addr = self.address(AddressBase::Value(raw), &[], PlaceTy::Declared(ty), n);
+                Some(self.pointer(addr, n))
             }
         }
     }
@@ -71,7 +78,6 @@ impl Cx<'_, '_, '_> {
             self.refused_constant();
             return (ERROR, None);
         }
-        let mut value = self.computed_slot(constant, n);
         let role = match self.t.kind(ty) {
             TyKind::Adt(d, _) => p.decls[d.index()].role,
             _ => None,
@@ -81,17 +87,19 @@ impl Cx<'_, '_, '_> {
             Some(Role::FrozenBytes) => Some(true),
             _ => None,
         } {
+            let static_id = self.computed_static_id(constant, n);
             // A static value reads as its literal does: a String literal is the
             // view of its slot where a view is expected.
             let viewed = !frozen
                 && want.is_some_and(|w| matches!(self.t.kind(w.ty), TyKind::View(x) if *x == ty));
-            let v = value.and_then(|slot| self.computed_bytes(slot, ty, frozen, !viewed, n));
+            let v = static_id.and_then(|id| self.computed_bytes(id, ty, frozen, !viewed, n));
             if viewed {
                 return (self.t.mk(TyKind::View(ty)), v);
             }
             self.temp(ty, v);
             return (ty, v);
         }
+        let mut value = self.computed_slot(constant, n);
         for token_id in u.projections.start..u.projections.end {
             let token_id = hirsel_core_syntax::TokenId(token_id);
             let token = &self.item.tree.tokens[token_id.0 as usize];
@@ -135,7 +143,10 @@ impl Cx<'_, '_, '_> {
                 let address =
                     self.address(AddressBase::Address(at), &[Step::Field(i as u32)], place, n);
                 match self.rep_at(field, n)? {
-                    r @ Rep::Scalar(_) => Some(self.read_bits(address, r.ty()?, n)),
+                    r @ Rep::Scalar(_) => {
+                        let ty = r.ty(self.e)?;
+                        Some(self.read_bits(address, ty, n))
+                    }
                     Rep::Place(_) => Some(self.pointer(address, n)),
                     Rep::None => None,
                 }
@@ -144,9 +155,7 @@ impl Cx<'_, '_, '_> {
         }
         (ty, value)
     }
-    /// The value of computed constant `constant`, read from its slot: a scalar is
-    /// loaded, an aggregate is the slot's read-only block.
-    fn computed_slot(&mut self, constant: u32, n: NodeId) -> Option<ValueId> {
+    fn computed_static_id(&mut self, constant: u32, n: NodeId) -> Option<hirsel_core_ir::StaticId> {
         if !self.live() {
             return None;
         }
@@ -158,38 +167,45 @@ impl Cx<'_, '_, '_> {
         if matches!(rep, Rep::None) {
             return None;
         }
-        let data = if let Some(&id) = self.e.computed_statics.get(&constant) {
-            id
-        } else {
-            // The slot holds the value as the reader's representation does: a
-            // declared row by value, or a scalar.
-            let field = match rep {
-                Rep::Place(id) => {
-                    hirsel_core_layout::FieldTy::Inline(hirsel_core_layout::TypeRef(id.0))
-                }
-                Rep::Scalar(hirsel_core_layout::Ty::Scalar(s)) => {
-                    hirsel_core_layout::FieldTy::Scalar(s)
-                }
-                Rep::Scalar(hirsel_core_layout::Ty::Vector(v)) => {
-                    hirsel_core_layout::FieldTy::Vector(v)
-                }
-                _ => {
-                    self.gap(n, "a computed constant of this representation is not built");
-                    return None;
-                }
-            };
-            let data = hirsel_core_ir::StaticId(self.e.module.statics.len() as u32);
-            self.e
-                .module
-                .statics
-                .push(hirsel_core_ir::Static::Computed {
-                    ty: field,
-                    constant: self.p.constants[constant as usize].path.clone(),
-                });
-            self.e.computed_statics.insert(constant, data);
-            data
+        if let Some(&id) = self.e.computed_statics.get(&constant) {
+            return Some(id);
+        }
+        // The slot holds the value as the reader's representation does: a
+        // declared row by value, or a scalar.
+        let field = match rep {
+            Rep::Place(id) => {
+                hirsel_core_layout::FieldTy::Inline(hirsel_core_layout::TypeRef(id.0))
+            }
+            Rep::Scalar(hirsel_core_layout::Ty::Scalar(s)) => {
+                hirsel_core_layout::FieldTy::Scalar(s)
+            }
+            Rep::Scalar(hirsel_core_layout::Ty::Vector(v)) => {
+                hirsel_core_layout::FieldTy::Vector(v)
+            }
+            _ => {
+                self.gap(n, "a computed constant of this representation is not built");
+                return None;
+            }
         };
-        let pointer = self.value(Ty::Ptr);
+        let data = hirsel_core_ir::StaticId(self.e.module.statics.len() as u32);
+        self.e
+            .module
+            .statics
+            .push(hirsel_core_ir::Static::Computed {
+                ty: field,
+                constant: self.p.constants[constant as usize].path.clone(),
+            });
+        self.e.computed_statics.insert(constant, data);
+        Some(data)
+    }
+    /// The value of computed constant `constant`, read from its slot: a scalar is
+    /// loaded, an aggregate is the slot's read-only block.
+    fn computed_slot(&mut self, constant: u32, n: NodeId) -> Option<ValueId> {
+        let data = self.computed_static_id(constant, n)?;
+        let ty = self.p.constants[constant as usize].ty;
+        let rep = self.rep_at(ty, n)?;
+        let static_ty = self.e.static_ptr(data);
+        let pointer = self.value(static_ty);
         self.inst(
             Inst::ReadStatic {
                 result: pointer,
@@ -199,10 +215,21 @@ impl Cx<'_, '_, '_> {
         );
         match rep {
             Rep::Scalar(s) => {
-                let address = self.address(AddressBase::Value(pointer), &[], PlaceTy::Value(s), n);
+                let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
+                let address = self.address(
+                    AddressBase::Value(pointer),
+                    &[Step::Byte(zero)],
+                    PlaceTy::Value(s),
+                    n,
+                );
                 Some(self.read_bits(address, s, n))
             }
-            _ => Some(pointer),
+            Rep::Place(id) => {
+                let address =
+                    self.address(AddressBase::Value(pointer), &[], PlaceTy::Declared(id), n);
+                Some(self.pointer(address, n))
+            }
+            Rep::None => None,
         }
     }
     fn static_value(&self, value: crate::ConstValue) -> hirsel_core_ir::StaticValue {

@@ -72,7 +72,6 @@ pub(super) struct Options {
     pub(super) sources: Vec<Source>,
     pub(super) expected: Option<Root>,
     pub(super) store: PackageSources,
-    pub(super) libraries: Option<PathBuf>,
     pub(super) alias: Option<String>,
     pub(super) workspace: bool,
     pub(super) plan: bool,
@@ -92,11 +91,10 @@ pub(crate) fn allow_text(mask: u32) -> String {
 }
 
 impl Options {
-    pub(super) fn read(invocation: Request<Opt>, json: bool) -> Result<Self, Failure> {
+    pub(super) fn read(invocation: Request<Opt>) -> Result<Self, Failure> {
         let mut settings = hirsel_config_schema::launch::Assignments::default();
         let mut expected = None;
         let mut store = None;
-        let mut libraries = None;
         let mut alias = None;
         let mut workspace = false;
         let mut plan = false;
@@ -133,7 +131,6 @@ impl Options {
                 Opt::Offline => offline = true,
                 Opt::Json => {}
                 Opt::PackageStore(value) => store = Some(PathBuf::from(value)),
-                Opt::Libraries(value) => libraries = Some(PathBuf::from(value)),
             }
         }
         let first = invocation.positional.ok_or("add requires SOURCE")?;
@@ -170,17 +167,13 @@ impl Options {
             expected,
             store: PackageSources::with_transport(
                 store,
-                crate::progress::transport(
-                    "add",
-                    hirsel_pkg::package_lock::Mode {
-                        locked: false,
-                        offline,
-                    },
-                    json,
-                ),
+                hirsel_pkg::package_lock::Mode {
+                    locked: false,
+                    offline,
+                }
+                .transport(),
             )?
             .bind_registry(settings)?,
-            libraries,
             alias,
             workspace,
             plan,

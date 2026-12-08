@@ -416,6 +416,14 @@ fn hot_row(c: Control, place: u64) -> Option[PlaceRow] {
     }
 }
 
+fn hot_places(c: Control) -> List[u64] {
+    let mut out: List[u64] = list.new()
+    for (place, _) in c.hot {
+        list.push(mut out, place)
+    }
+    out
+}
+
 // Validate and trim one persisted Place row identically for `places_open` and `load_place`.
 fn open_row(
     policy: fleet_kernel.move_kernel.Policy,

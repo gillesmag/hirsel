@@ -482,11 +482,13 @@
 //!
 //! # CRC
 //!
-//! `rt.crc32c` and `rt.crc64nvme` accelerate native updates of finalized
-//! checksums over readable spans. Zero length returns the incoming checksum.
-//! Lowering charges one step per started 4 KiB or 2 KiB respectively before
-//! calling the row. The rows admit no memory, never fail and take no step
-//! themselves. Wasm32 updates and both targets' combine operations use Hirsel.
+//! `rt.crc32c` and `rt.crc64nvme` extend finalized checksums over readable
+//! spans. Zero length returns the incoming checksum without reading data.
+//! Lowering their update operations emits a step before each nonempty chunk
+//! of up to 16 KiB. The combine rows shift the first checksum through the
+//! second range's byte length and XOR the second checksum. Both inputs must
+//! have been computed from the standard seed. The rows admit no memory, never
+//! fail and take no step themselves.
 //!
 //! # Zero fill
 //!

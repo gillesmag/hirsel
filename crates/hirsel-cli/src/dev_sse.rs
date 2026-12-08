@@ -95,7 +95,7 @@ fn write_all_checked(stream: &mut TcpStream, mut bytes: &[u8]) -> io::Result<()>
     Ok(())
 }
 
-fn close_delimited_head(head: &[u8]) -> Result<Vec<u8>, Error> {
+fn strip_chunked_headers(head: &[u8]) -> Result<Vec<u8>, Error> {
     let head_text = std::str::from_utf8(head)?;
     let mut out = Vec::with_capacity(head.len() + 32);
     for (i, line) in head_text
@@ -118,57 +118,6 @@ fn close_delimited_head(head: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-struct Events {
-    pending: Vec<u8>,
-    line_start: usize,
-    after_cr: bool,
-    first_line: bool,
-}
-
-impl Events {
-    fn new() -> Self {
-        Self {
-            pending: Vec::new(),
-            line_start: 0,
-            after_cr: false,
-            first_line: true,
-        }
-    }
-
-    fn forward(&mut self, client: &mut TcpStream, bytes: &[u8]) -> io::Result<()> {
-        let start = self.pending.len();
-        self.pending.extend_from_slice(bytes);
-        let mut complete = 0;
-        for (i, &byte) in (start..).zip(bytes) {
-            // CR already ended the line. An LF after it belongs to that same
-            // terminator, even when it arrives in another read or HTTP chunk.
-            let after_cr = std::mem::replace(&mut self.after_cr, byte == b'\r');
-            if after_cr && byte == b'\n' {
-                if complete == i {
-                    complete = i + 1;
-                }
-                self.line_start = i + 1;
-                continue;
-            }
-            if matches!(byte, b'\r' | b'\n') {
-                if self.line_start == i || self.first_line && self.pending[..i] == *b"\xef\xbb\xbf"
-                {
-                    complete = i + 1;
-                }
-                self.line_start = i + 1;
-                self.first_line = false;
-            }
-        }
-        if complete > 0 {
-            write_all_checked(client, &self.pending[..complete])?;
-            client.flush()?;
-            self.pending.drain(..complete);
-            self.line_start -= complete;
-        }
-        Ok(())
-    }
-}
-
 /// Streams a `text/event-stream` response for as long as the Place keeps it:
 /// a resident switch decides which reads survive. When the stream ends, the
 /// client is held until a generation serves, then told `retry: 50` and closed,
@@ -178,7 +127,7 @@ pub(super) fn relay_sse(
     mut server: TcpStream,
     head: &[u8],
     rest: &[u8],
-    mut body: Body,
+    chunked: bool,
     current: &Current,
 ) -> Result<(), Error> {
     let (bell_tx, wait) = mpsc::sync_channel(1);
@@ -188,24 +137,40 @@ pub(super) fn relay_sse(
     hirsel_host_tools::socket_option(server.set_read_timeout(Some(SSE_POLL)))?;
     hirsel_host_tools::socket_option(client.stream.set_write_timeout(Some(CONTROL_POLL)))?;
 
-    let head = close_delimited_head(head)?;
+    let mut decoder = chunked.then(ChunkDecoder::default);
+    let head = if chunked {
+        strip_chunked_headers(head)?
+    } else {
+        head.to_vec()
+    };
     write_all_checked(&mut client.stream, &head)?;
-    let mut events = Events::new();
-    if body.forward(&mut client.stream, &mut events, rest).is_err() {
+    let mut ended_with_newline = true;
+    if forward(
+        &mut client.stream,
+        &mut decoder,
+        &mut ended_with_newline,
+        rest,
+    )
+    .is_err()
+    {
         return Ok(());
     }
 
     let mut buf = [0u8; 8192];
-    while !stopped() && !body.done() {
+    while !stopped() && !decoder.as_ref().is_some_and(|decoder| decoder.done) {
         if channel::peer_closed(&client.stream) {
             return Ok(());
         }
         match server.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
-                if body
-                    .forward(&mut client.stream, &mut events, &buf[..n])
-                    .is_err()
+                if forward(
+                    &mut client.stream,
+                    &mut decoder,
+                    &mut ended_with_newline,
+                    &buf[..n],
+                )
+                .is_err()
                 {
                     return Ok(());
                 }
@@ -215,9 +180,11 @@ pub(super) fn relay_sse(
         }
     }
     drop(server);
-    drop(events);
     wait_until_ready(current, &wait, &client.stream);
     if !stopped() && !channel::peer_closed(&client.stream) {
+        if !ended_with_newline {
+            let _ = write_all_checked(&mut client.stream, b"\n");
+        }
         let _ = write_all_checked(&mut client.stream, RETRY_HINT);
         let _ = client.stream.flush();
     }
@@ -225,38 +192,23 @@ pub(super) fn relay_sse(
     Ok(())
 }
 
-pub(super) struct Body {
-    chunked: Option<ChunkDecoder>,
-    remaining: Option<usize>,
-}
-
-impl Body {
-    pub(super) fn new(chunked: bool, length: Option<usize>) -> Self {
-        Self {
-            chunked: chunked.then(ChunkDecoder::default),
-            remaining: length.filter(|_| !chunked),
-        }
+/// Writes the event bytes in `bytes`, de-chunked when the Place chunked them.
+fn forward(
+    client: &mut TcpStream,
+    decoder: &mut Option<ChunkDecoder>,
+    ended_with_newline: &mut bool,
+    bytes: &[u8],
+) -> io::Result<()> {
+    let payload = match decoder {
+        Some(decoder) => decoder.feed(bytes),
+        None => bytes.to_vec(),
+    };
+    if !payload.is_empty() {
+        *ended_with_newline = payload.ends_with(b"\n");
+        write_all_checked(client, &payload)?;
+        client.flush()?;
     }
-
-    fn done(&self) -> bool {
-        self.remaining == Some(0) || self.chunked.as_ref().is_some_and(|decoder| decoder.done)
-    }
-
-    fn forward(
-        &mut self,
-        client: &mut TcpStream,
-        events: &mut Events,
-        mut bytes: &[u8],
-    ) -> io::Result<()> {
-        if let Some(decoder) = &mut self.chunked {
-            return events.forward(client, &decoder.feed(bytes));
-        }
-        if let Some(remaining) = &mut self.remaining {
-            bytes = &bytes[..bytes.len().min(*remaining)];
-            *remaining -= bytes.len();
-        }
-        events.forward(client, bytes)
-    }
+    Ok(())
 }
 
 fn wait_until_ready(current: &Current, wait: &mpsc::Receiver<()>, client: &TcpStream) {

@@ -29,8 +29,7 @@ from std_contracts import (Contract, NativeOnly, discover, evaluator_meter, host
                            native_meter, reached_sites, test_module, contract_dir_fixture, native_compiler_contract)
 from case_progress import Case
 # library_sources and wait_load are re-exported for the bench scripts.
-from contract_exec import (Evaluator, build_result, command_envelope, first_stop, library_sources,
-                           native_build, source_manifest, wait_load)  # noqa: F401
+from contract_exec import Evaluator, build_result, first_stop, library_sources, native_build, source_manifest, wait_load  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -282,30 +281,17 @@ def https_observation(case, result, guest_output, tape, raw, token, peer):
 
 def entry_observation(case, result, guest_output):
     try:
-        envelope = command_envelope(result, 'run')
-    except ValueError as error:
-        return False, str(error)
-    reply = envelope.get('result') or {}
+        contract = json.loads(result.stdout)
+    except ValueError:
+        return False, f'run did not report JSON: {result.stdout!r} {result.stderr!r}'
+    reply = contract.get('result') or {}
     product = reply.get('build') or {}
-    refusal = (envelope.get('error') or {}).get('message')
-    if not isinstance(product, dict):
-        return False, f'run reported an invalid build result: {product!r}'
-    if not product.get('native'):
-        return False, refusal or first_stop(product)
+    if not product.get('native') or contract.get('diagnostics'):
+        return False, (contract.get('error') or {}).get('message') or first_stop(contract)
     guest = reply.get('guest')
-    if guest is None:
-        return False, refusal or 'guest did not run'
-    if not isinstance(guest, dict) or not {'exit', 'signal'} <= guest.keys():
-        return False, f'run reported an invalid guest outcome: {guest!r}'
-    exit_code, signal = guest['exit'], guest['signal']
-    # A forwarded guest failure has a top-level refusal and diagnostics, but
-    # still supplies a real guest status and streams to compare to the oracle.
-    if type(exit_code) is int and 0 <= exit_code <= 255 and signal is None:
-        status = exit_code
-    elif exit_code is None and type(signal) is int and signal > 0:
-        status = 128 + signal
-    else:
-        return False, f'run reported an invalid guest outcome: {guest!r}'
+    if not guest:
+        return False, (contract.get('error') or {}).get('message') or 'guest did not run'
+    status = guest['exit'] if guest['signal'] is None else 128 + guest['signal']
     if status != result.returncode:
         return True, f'run exited {result.returncode} but reported guest exit {status}'
     return True, observation(case, subprocess.CompletedProcess([], status, *guest_output))
@@ -423,15 +409,12 @@ def observation(case, result, *, engine=None):
 
 def test_observation(case, result, entry, outputs, *, engine, replay=False):
     try:
-        envelope = command_envelope(result, 'test')
-    except ValueError as error:
-        return False, str(error)
-    product = envelope.get('result') or {}
-    tests = product.get('tests')
-    if (not isinstance(tests, list) or len(tests) != 1
-            or not isinstance(tests[0], dict) or tests[0].get('definition') != entry):
-        refusal = (envelope.get('error') or {}).get('message')
-        return False, refusal or f'test discovery must execute exactly {entry}: {product!r}'
+        product = json.loads(result.stdout)
+    except ValueError:
+        return False, f'test command exited {result.returncode}: {result.stdout!r} {result.stderr!r}'
+    tests = (product.get('result') or {}).get('tests', [])
+    if len(tests) != 1 or tests[0].get('definition') != entry:
+        return False, f'test discovery must execute exactly {entry}: {product!r}'
     test = tests[0]
     if test.get('engine') != engine:
         return False, f"{entry}: expected {engine} execution, reported {test.get('engine')!r}"

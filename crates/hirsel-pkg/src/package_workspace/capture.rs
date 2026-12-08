@@ -118,30 +118,20 @@ pub fn cycles(edges: &BTreeMap<Id, BTreeMap<Id, Edge>>) -> Result<(), String> {
 }
 
 #[derive(Default)]
-pub(super) enum CaptureBudget {
-    #[default]
-    Full,
-    ForeignHeader,
-    Bounded {
-        files: usize,
-        bytes: usize,
-    },
-}
+pub(super) struct CaptureBudget(Option<(usize, usize)>);
 
 impl CaptureBudget {
-    pub(super) fn bounded(files: usize, bytes: usize) -> Self {
-        Self::Bounded { files, bytes }
+    pub(super) fn bounded(max_files: usize, max_bytes: usize) -> Self {
+        Self(Some((max_files, max_bytes)))
     }
 
     pub(super) fn limit(&self) -> usize {
-        match self {
-            Self::Bounded { bytes, .. } => (*bytes).min(ARCHIVE_LIMIT),
-            Self::Full | Self::ForeignHeader => ARCHIVE_LIMIT,
-        }
+        self.0
+            .map_or(ARCHIVE_LIMIT, |(_, bytes)| bytes.min(ARCHIVE_LIMIT))
     }
 
     pub(super) fn debit(&mut self, length: usize) -> Result<(), String> {
-        if let Self::Bounded { files, bytes } = self {
+        if let Some((files, bytes)) = &mut self.0 {
             *files = files
                 .checked_sub(1)
                 .ok_or("too many remote test workspace files")?;
@@ -169,17 +159,14 @@ pub(super) fn capture_member(
     budget: &mut CaptureBudget,
 ) -> Result<(Content, BTreeMap<String, Source>, Vec<RefusalCase>), String> {
     let id = &package.id;
-    let header = matches!(budget, CaptureBudget::ForeignHeader);
-    let mut capture =
-        |opened: Result<crate::package_files::Walked, WalkError>, file: &str, field: &str| {
-            let result = opened
-                .and_then(|file| file.read(budget.limit()))
-                .map_err(|error| file_error(manifest_path, field, file, &error))?;
-            budget.debit(result.bytes.len())?;
-            inputs.insert(result.identity);
-            Ok::<_, String>(result.bytes)
-        };
-    let mut read = |file: &str, field: &str| capture(walk(dir, Path::new(file)), file, field);
+    let mut read = |file: &str, field: &str| {
+        let result = walk(dir, Path::new(file))
+            .and_then(|file| file.read(budget.limit()))
+            .map_err(|error| file_error(manifest_path, field, file, &error))?;
+        budget.debit(result.bytes.len())?;
+        inputs.insert(result.identity);
+        Ok::<_, String>(result.bytes)
+    };
     let mut sources = |listed: &BTreeMap<String, Vec<String>>, field| {
         listed
             .iter()
@@ -209,31 +196,24 @@ pub(super) fn capture_member(
     let mut foreign = BTreeMap::new();
     for (module, spec) in &package.foreign {
         let field = format!("foreign.{}", module.join("."));
-        let mut row = |row: &crate::package_manifest::Archive, what: &str, opened| {
+        let mut row = |row: &crate::package_manifest::Archive, what: &str| {
             Ok::<_, String>(ArchiveRow {
                 path: row.file.clone(),
                 pin: row.pin,
                 system: row.system.clone(),
-                bytes: capture(opened, &row.file, &format!("{field}: {what}"))?,
+                bytes: read(&row.file, &format!("{field}: {what}"))?,
             })
         };
         let code = match &spec.code {
-            crate::package_manifest::Code::Native { thread, archives } => {
-                let mut captured = BTreeMap::new();
-                for (target, archive) in archives {
-                    let opened = walk(dir, Path::new(&archive.file));
-                    if header && matches!(opened, Err(WalkError::Missing)) {
-                        continue;
-                    }
-                    captured.insert(target.clone(), row(archive, "archive", opened)?);
-                }
-                ForeignCode::Native {
-                    thread: *thread,
-                    archives: captured,
-                }
-            }
+            crate::package_manifest::Code::Native { thread, archives } => ForeignCode::Native {
+                thread: *thread,
+                archives: archives
+                    .iter()
+                    .map(|(target, archive)| Ok((target.clone(), row(archive, "archive")?)))
+                    .collect::<Result<_, String>>()?,
+            },
             crate::package_manifest::Code::Wasm(module) => {
-                ForeignCode::Wasm(row(module, "module", walk(dir, Path::new(&module.file)))?)
+                ForeignCode::Wasm(row(module, "module")?)
             }
         };
         foreign.insert(

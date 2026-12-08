@@ -439,7 +439,7 @@ fn stage(path: &Path, bytes: &[u8], mode: u32) -> Result<tempfile::NamedTempFile
 
 fn persist(file: tempfile::NamedTempFile, path: &Path) -> Result<()> {
     let (_, staged) = file.into_parts();
-    hirsel_durable_publish::durable_publish_new(&staged, path)
+    hirsel_host_tools::durable_publish_new(&staged, path)
         .map_err(|error| Refusal::internal(format!("{}: {}", path.display(), error)))?;
     staged
         .keep()

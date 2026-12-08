@@ -10,9 +10,6 @@ use std::{fs, path::Path, sync::Arc, thread, time::Duration};
 
 hirsel_guard::install!();
 
-#[path = "remote_test/drain.rs"]
-mod drain;
-
 const AUTHORIZATION: &str = "Bearer remote-test-law";
 const CA: &[u8] = include_bytes!("../../hirsel-core-rt/testdata/tls/sts-ca.pem");
 const LEAF: &[u8] = include_bytes!("../../hirsel-core-rt/testdata/tls/sts.pem");

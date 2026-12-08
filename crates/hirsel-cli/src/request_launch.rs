@@ -216,14 +216,11 @@ fn conclude_observed(
             .as_ref()
             .and(remote)
             .map(|_| std::time::Instant::now());
-        let drained = remote.is_none_or(|remote| remote.finish_uploads());
-        if !drained {
-            eprintln!("hirsel: remote cache uploads did not drain");
+        if let Some(remote) = remote {
+            remote.finish_uploads();
         }
         if let Some(boundary) = &boundary {
-            let mode = if !drained {
-                "foreground_incomplete"
-            } else if remote.is_some() {
+            let mode = if remote.is_some() {
                 "foreground"
             } else {
                 "none"

@@ -234,7 +234,7 @@ fn stage_product<'a>(
         let mut file = tempfile::NamedTempFile::new_in(parent)?;
         file.write_all(bytes)?;
         let (_, staged) = file.into_parts();
-        hirsel_durable_publish::durable_publish(&staged, &path)?;
+        hirsel_host_tools::durable_publish(&staged, &path)?;
         staged.keep()?;
         registration
             .runtimes

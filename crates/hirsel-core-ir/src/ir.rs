@@ -26,9 +26,10 @@ pub use compact_encode::{write_compact_debug_rows, write_compact_module};
 mod host_op;
 mod intern;
 mod marks;
+mod pointee;
 mod stack;
 pub use stack::{STACK_LEAF_SLOT_BYTES, frame_slot_bytes, specialize_stack_leaves};
-mod runtime_types;
+pub(crate) mod runtime_types;
 mod simd;
 pub use crate::step_contexts::StepFree;
 pub use allocation::*;
@@ -36,12 +37,13 @@ pub use body::{Body, Pools};
 pub use closed::CLOSED;
 pub use host_op::{HostOp, host_drop_symbol};
 pub use marks::without_marks;
-pub use runtime_types::{RtOp, Wait};
+pub use pointee::{CarrierKind, Pointee, PtId, TokenKind};
+pub use runtime_types::{RtOp, RtParam, RtPtr, RtSig, RtTy, Wait};
 pub use simd::{LaneMap, SimdOp, SimdTernaryOp};
 
 use crate::decode::{Debit, DecodeResult};
 use hirsel_core_ids::{ContentHash, DefPath};
-pub use hirsel_core_layout::{Carried, Row, Scalar, Shape, Ty, Vector};
+pub use hirsel_core_layout::{Carried, PtRef, Row, Scalar, Shape, Ty, Vector};
 use hirsel_core_layout::{FieldTy, FuncRef, TypeRef};
 use std::collections::HashMap;
 
@@ -140,9 +142,9 @@ impl SeqWord {
             Self::Cap => 16,
         }
     }
-    pub const fn ty(self) -> Ty {
+    pub const fn ty(self, data: PtId) -> Ty {
         match self {
-            Self::Data => Ty::Ptr,
+            Self::Data => Ty::Ptr(data),
             Self::Len | Self::Cap => Ty::Scalar(Scalar::U64),
         }
     }
@@ -562,6 +564,19 @@ pub enum Inst {
     StackCheck {
         fail: Option<BlockId>,
     },
+    /// Construct a `fn(A) -> B` closure slot `{ code, env }` from a function pointer
+    /// and a scoped or owned environment pointer (COREIR-POINTER-PROVENANCE §3.3).
+    Closure {
+        to: AddressId,
+        code: ValueId,
+        env: ValueId,
+    },
+    /// Construct a carrier place (`Seq` / `Map` / `String` / `Bytes` / `FrozenBytes`)
+    /// from one of the closed [`CarrierKind`] forms (COREIR-POINTER-PROVENANCE §5.1).
+    Carrier {
+        to: AddressId,
+        kind: CarrierKind,
+    },
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq, Hash)]
@@ -596,6 +611,8 @@ pub enum Callee {
     PackExport(ValueId),
     /// An engine operation.
     Runtime(RtOp),
+    /// Call a constructed closure place (`own fn` / `scoped fn`), passing its environment word.
+    Closure(AddressId),
 }
 
 /// A call argument: a value, or the address of a place passed by address.
@@ -897,6 +914,7 @@ pub struct Module {
     pub types: Vec<Row>,
     pub statics: Vec<Static>,
     pub signatures: Vec<Signature>,
+    pub pointees: Vec<Pointee>,
     pub instances: Vec<InstanceKey>,
     pub functions: Vec<Function>,
     /// Source instances reached by PACK-17 adapters published as separate members.

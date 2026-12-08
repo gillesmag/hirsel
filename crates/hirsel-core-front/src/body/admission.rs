@@ -20,13 +20,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn layout_size(&mut self, ty: TyId, logical: bool, n: NodeId) -> Option<ValueId> {
         let (id, bits) = match self.rep(ty) {
             Ok(Rep::Scalar(Ty::Scalar(s))) => (None, s.size()),
-            Ok(Rep::Scalar(Ty::Ptr)) if !logical => {
+            Ok(Rep::Scalar(Ty::Ptr(_))) if !logical => {
                 return Some(self.layout_word(
                     LayoutQuery::FieldSize(FieldTy::Handle(hirsel_core_layout::Handle::Causes)),
                     n,
                 ));
             }
-            Ok(Rep::Scalar(Ty::Ptr)) => (None, hirsel_core_layout::POINTER),
+            Ok(Rep::Scalar(Ty::Ptr(_))) => (None, hirsel_core_layout::POINTER),
             Ok(Rep::Scalar(Ty::Vector(v))) => (None, v.size()),
             Ok(Rep::None) => (None, 0),
             Ok(Rep::Place(id)) => {
@@ -162,7 +162,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             },
             n,
         );
-        let block = self.value(Ty::Ptr);
+        let block_ty = self.e.alloc_ptr(&allocation.kind, Some(allocation.row));
+        let block = self.value(block_ty);
         let available = self.value(Ty::Scalar(Scalar::U64));
         self.inst(
             Inst::Alloc {
@@ -178,7 +179,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             },
             n,
         );
-        let null = self.konst(Ty::Ptr, 0, n)?;
+        let null = self.konst(block_ty, 0, n)?;
         let admitted = self.test(CompareOp::Ne, block, null, n);
         self.raise_unless(admitted, c, available, n);
         Some(block)
@@ -206,7 +207,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             },
             n,
         );
-        let block = self.value(Ty::Ptr);
+        let block_ty = self.e.alloc_ptr(&allocation.kind, Some(allocation.row));
+        let block = self.value(block_ty);
         let available = self.value(Ty::Scalar(Scalar::U64));
         let overflow = if matches!(allocation.kind, AllocKind::Resource { .. }) {
             self.allocation_layout(allocation.row, block, n)
@@ -227,7 +229,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             },
             n,
         );
-        let null = self.konst(Ty::Ptr, 0, n)?;
+        let null = self.konst(block_ty, 0, n)?;
         let admitted = self.value(Ty::Scalar(Scalar::Bool));
         self.inst(
             Inst::Compare {

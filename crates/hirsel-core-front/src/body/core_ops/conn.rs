@@ -26,7 +26,8 @@ impl Cx<'_, '_, '_> {
             &[Arg::Value(cap), Arg::Value(b)],
             n,
         )?;
-        let ok = self.runtime_nonzero(Ty::Ptr, client, n)?;
+        let client_ty = self.b.values[client.index()];
+        let ok = self.runtime_nonzero(client_ty, client, n)?;
         self.runtime_result(
             result,
             ok,
@@ -40,7 +41,8 @@ impl Cx<'_, '_, '_> {
                 {
                     for (i, (ty, handle)) in types.into_iter().zip([client, inbox]).enumerate() {
                         if let Some(field) = cx.runtime_field(to, &[Step::Field(i as u32)], ty, n) {
-                            cx.runtime_store(field, &[Step::Field(0)], Ty::Ptr, handle, n);
+                            let hty = cx.b.values[handle.index()];
+                            cx.runtime_store(field, &[Step::Field(0)], hty, handle, n);
                         }
                     }
                 }
@@ -218,7 +220,8 @@ impl Cx<'_, '_, '_> {
             n,
         )?;
         self.consume(value, n);
-        let ok = self.runtime_nonzero(Ty::Ptr, task, n)?;
+        let task_ty = self.b.values[task.index()];
+        let ok = self.runtime_nonzero(task_ty, task, n)?;
         self.runtime_result(
             result,
             ok,
@@ -227,7 +230,7 @@ impl Cx<'_, '_, '_> {
                 if let Some(at) =
                     cx.runtime_field(to, &[Step::CaseField { case: 0, field: 0 }], ty, n)
                 {
-                    cx.runtime_store(at, &[Step::Field(0)], Ty::Ptr, task, n);
+                    cx.runtime_store(at, &[Step::Field(0)], task_ty, task, n);
                 }
             },
             |cx, to, pair| {

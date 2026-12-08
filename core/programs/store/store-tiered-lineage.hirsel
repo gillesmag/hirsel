@@ -282,6 +282,24 @@ fn lineage_interval(
     preceding
 }
 
+fn lineage_cell_valid(
+    forks: Map[u32, LineageFork],
+    holders: LineageHolders,
+    cell: LineageCell,
+) -> bool {
+    if cell.side == 0 {
+        return cell.interval == 0 && lineage_origin(forks, cell.branch) == Some(cell.boundary)
+    }
+    let Some(watermarks) = map.get(holders.watermarks, cell.branch) else {
+        return false
+    }
+    let Ok(_) = list.binary_search(watermarks, cell.boundary) else {
+        return false
+    }
+    cell.interval < cell.boundary
+        && lineage_interval(forks, watermarks, cell.branch, cell.interval) == cell.interval
+}
+
 fn lineage_kill_cell(
     forks: Map[u32, LineageFork],
     holders: LineageHolders,

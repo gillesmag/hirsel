@@ -11,7 +11,7 @@ mod signature;
 
 use super::{abi::op_signature, function::Function, *};
 use cranelift_codegen::ir::{MemFlagsData, Value};
-const P: Ty = Ty::Ptr;
+const P: Ty = RAW_PTR;
 const U: Ty = Ty::Scalar(Scalar::U64);
 const W: Ty = Ty::Scalar(Scalar::U32);
 const K: Ty = Ty::Scalar(Scalar::U8);
@@ -461,7 +461,7 @@ impl Function<'_, '_, '_> {
                 self.c_call(hirsel_core_zero_bytes, &[P, P, U], &[], &args[..3])?;
                 0
             }
-            RtOp::GlueMark | RtOp::GluePush | RtOp::GluePop | RtOp::GlueCut => {
+            RtOp::GlueMark | RtOp::GluePush { .. } | RtOp::GluePop { .. } | RtOp::GlueCut => {
                 self.glue_worklist(op, &args, &mut outputs)?
             }
             RtOp::Crc32c => {
@@ -470,6 +470,11 @@ impl Function<'_, '_, '_> {
             }
             RtOp::Crc64Nvme => {
                 outputs[0] = self.c_call(hirsel_core_crc64nvme, &[U, P, U], &[U], &args[..3])?[0];
+                1
+            }
+            RtOp::Crc32cCombine => {
+                outputs[0] =
+                    self.c_call(hirsel_core_crc32c_combine, &[W, W, U], &[W], &args[..3])?[0];
                 1
             }
             RtOp::TelemetryEmit => {
@@ -496,6 +501,11 @@ impl Function<'_, '_, '_> {
             RtOp::TelemetryCell => {
                 outputs[0] =
                     self.c_call(hirsel_core_telemetry_cell, &[U, U, U], &[U], &args[..3])?[0];
+                1
+            }
+            RtOp::Crc64NvmeCombine => {
+                outputs[0] =
+                    self.c_call(hirsel_core_crc64nvme_combine, &[U, U, U], &[U], &args[..3])?[0];
                 1
             }
             RtOp::Ed25519Verify
@@ -748,7 +758,7 @@ impl Function<'_, '_, '_> {
                 outputs[1] = values[1];
                 2
             }
-            RtOp::SharedShare => {
+            RtOp::SharedShare { .. } => {
                 outputs[0] = self.c_call(hirsel_core_shared_share, &[P], &[P], &[args[0]])?[0];
                 1
             }
@@ -761,7 +771,7 @@ impl Function<'_, '_, '_> {
                 )?;
                 0
             }
-            RtOp::LatestHandle | RtOp::LatestRead => {
+            RtOp::LatestHandle | RtOp::LatestRead { .. } => {
                 let name = if op == RtOp::LatestHandle {
                     hirsel_core_latest_handle
                 } else {
@@ -770,7 +780,7 @@ impl Function<'_, '_, '_> {
                 outputs[0] = self.c_call(name, &[P], &[P], &[args[0]])?[0];
                 1
             }
-            RtOp::LatestPublish => {
+            RtOp::LatestPublish { .. } => {
                 self.c_call(
                     hirsel_core_latest_publish,
                     &[P, P, P],

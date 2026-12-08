@@ -74,8 +74,7 @@ Each type declaration publishes one **summary**. This is its whole content:
 - its logical size ([MEM-24](budgets.md#mem-24-logical-charges)), its layout obligations
   ([MEM-9](memory.md#mem-9-compact-types)), whether it is `packed` and `streamable`
   ([MEM-12](memory.md#mem-12-region-sequences));
-- its **holds** set: which of communication resource (`Sender`, `Receiver`, `Latest`),
-  other resource, capability, scoped value, region reference,
+- its **holds** set: which of resource, capability, scoped value, region reference,
   **opaque owner** (a builder, `Causes` or an owning closure: an owner with no copy
   contract) and **raw handle** (`foreign.Ptr[K]`,
   [FFI-6](foreign.md#ffi-6-handles)) it contains at any depth.

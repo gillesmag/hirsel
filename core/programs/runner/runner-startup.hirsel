@@ -76,7 +76,6 @@ type LifecycleStartup: send {
 }
 
 pub opaque type ServingStartup: send {
-    places: Option[(Socket, Socket)],
     front: Socket,
     lifecycle: LifecycleStartup,
     fields: ServingFields,
@@ -99,7 +98,6 @@ fn serving_startup(a: Args, read: HostControlRead) -> Result[Option[ServingStart
         return Error(Missing("scratch"))
     }
     Ok(Some(ServingStartup(
-        places: None,
         front: take front,
         lifecycle: LifecycleStartup(stream: take control, scratch, read_control: read),
         fields: take fields,
@@ -196,7 +194,7 @@ fn serving_shape[G: send, H: shareable + inert + send](a: ServingActivation[G, H
 }
 
 fn installed_bindings[G: send, H: shareable + inert + send](
-    _transfer: StaticFn[fn(mut BoundTable[G, H], u64) -> ServingActivation[G, H]],
+    _transfer: u64,
 ) -> ServingActivation[G, H] {
     fail("NoEntry")
 }
@@ -204,10 +202,10 @@ fn installed_bindings[G: send, H: shareable + inert + send](
 // The one owner of the handoff adapter. A factory links one handoff identity, so
 // the serving start and a later stage both take their registration here.
 fn installed_activation[G: send, H: shareable + inert + send]() -> ServingActivation[G, H] {
-    let transfer: StaticFn[
+    let transfer: BoundAdapter[
         fn(mut BoundTable[G, H], u64) -> ServingActivation[G, H],
     ] = bound_adapter(bound_handoff)
-    installed_bindings(transfer)
+    installed_bindings(descriptor_word(transfer))
 }
 
 pub fn serve_installed[G: send, H: shareable + inert + send, S: send, A: send](

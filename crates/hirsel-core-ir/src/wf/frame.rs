@@ -15,6 +15,18 @@ pub(super) fn obligations(
     scratch.check()?;
     let frames = b.frame_obligations();
     if frames.is_empty() {
+        for inst in &b.insts {
+            if let Inst::Carrier {
+                kind: CarrierKind::Frame { storage, .. },
+                ..
+            } = *inst
+            {
+                return Err(Error::Invalid(format!(
+                    "carrier frame requires an active frame obligation on a{}",
+                    storage.0
+                )));
+            }
+        }
         return Ok(());
     }
     let mut indices = Vec::new();
@@ -154,6 +166,25 @@ pub(super) fn obligations(
                 }
                 Inst::FrameActive { storage, result } => {
                     branch = Some((addresses[storage.index()], result, LIVE, EMPTY));
+                }
+                Inst::Carrier {
+                    kind: CarrierKind::Frame { storage, .. },
+                    ..
+                } => {
+                    let info = &b.addresses[storage.index()];
+                    let active = match info.base {
+                        AddressBase::Slot(slot) if info.steps.len == 0 => {
+                            indices[slot.index()].is_some_and(|i| now[i] == LIVE)
+                        }
+                        _ => false,
+                    };
+                    need(active, || {
+                        format!(
+                            "b{bi}: carrier frame requires an active frame obligation on a{}",
+                            storage.0
+                        )
+                    })
+                    .map_err(Error::Invalid)?;
                 }
                 _ => {}
             }

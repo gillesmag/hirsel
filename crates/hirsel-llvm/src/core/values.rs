@@ -175,14 +175,41 @@ pub(super) fn slots(body: &Body, flow: &flow::Flow<'_>) -> Vec<bool> {
                     if let Some(v) = overflow {
                         read(v);
                     }
-                    if let AllocPlace::Region(v)
-                    | AllocPlace::Like(v)
-                    | AllocPlace::LentFrame(v)
-                    | AllocPlace::ByteTail(v) = place
+                    if let AllocPlace::Region(v) | AllocPlace::Like(v) | AllocPlace::ByteTail(v) =
+                        place
                     {
                         read(v);
                     }
                 }
+                Inst::Closure { code, env, .. } => {
+                    read(code);
+                    read(env);
+                }
+                Inst::Carrier { kind, .. } => match kind {
+                    CarrierKind::Block {
+                        block,
+                        len,
+                        capacity,
+                    } => {
+                        read(block);
+                        read(len);
+                        read(capacity);
+                    }
+                    CarrierKind::Slice { lo, hi, .. } => {
+                        read(lo);
+                        read(hi);
+                    }
+                    CarrierKind::DescriptorIdentity { descriptor }
+                    | CarrierKind::DescriptorRevision { descriptor } => read(descriptor),
+                    CarrierKind::Frame { len, capacity, .. } => {
+                        read(len);
+                        read(capacity);
+                    }
+                    CarrierKind::Empty
+                    | CarrierKind::Column { .. }
+                    | CarrierKind::Static { .. }
+                    | CarrierKind::StaticComputed { .. } => {}
+                },
                 Inst::Free { block, charge } => {
                     read(block);
                     read(charge);
@@ -384,15 +411,34 @@ pub(super) fn address_slots(body: &Body, flow: &flow::Flow<'_>) -> Vec<bool> {
                 | Inst::Case { address, .. }
                 | Inst::SetCase { address, .. }
                 | Inst::Drop { address, .. }
+                | Inst::Closure { to: address, .. }
                 | Inst::Mark { address, .. }
                 | Inst::Unmark { address, .. } => read(address),
+                Inst::Alloc {
+                    place: AllocPlace::LentFrame(address),
+                    ..
+                } => read(address),
+                Inst::Carrier { to, kind } => {
+                    read(to);
+                    match kind {
+                        CarrierKind::Slice { from, .. } | CarrierKind::Column { from, .. } => {
+                            read(from);
+                        }
+                        CarrierKind::Frame { storage, .. } => read(storage),
+                        _ => {}
+                    }
+                }
                 Inst::Copy { to, from, .. } | Inst::Move { to, from, .. } => {
                     read(to);
                     read(from);
                 }
                 Inst::Grow { carrier, .. } | Inst::PromoteFrame { carrier } => read(carrier),
                 Inst::Call { call } => {
-                    for arg in body.calls[call.index()].args.get(&body.pools.args).unwrap() {
+                    let site = &body.calls[call.index()];
+                    if let Callee::Closure(addr) = site.callee {
+                        read(addr);
+                    }
+                    for arg in site.args.get(&body.pools.args).unwrap() {
                         if let Arg::Address(address) = *arg {
                             read(address);
                         }
@@ -478,7 +524,7 @@ pub(super) fn address_slots(body: &Body, flow: &flow::Flow<'_>) -> Vec<bool> {
 
 pub(super) fn ty(t: Ty) -> Type {
     match t {
-        Ty::Ptr => Type::Ptr,
+        Ty::Ptr(_) => Type::Ptr,
         Ty::Scalar(Scalar::F32) => Type::Float,
         Ty::Scalar(Scalar::F64) => Type::Double,
         Ty::Scalar(s) => Type::Int(s.size() as u32 * 8),
@@ -490,7 +536,7 @@ pub(super) fn bits_ty(t: Ty) -> Type {
 }
 pub(super) fn size(t: Ty) -> u64 {
     match t {
-        Ty::Ptr => 8,
+        Ty::Ptr(_) => 8,
         Ty::Scalar(s) => s.size(),
         Ty::Vector(v) => v.size(),
     }

@@ -14,7 +14,7 @@ fn forward(i: usize, callee: usize, ground: bool) -> String {
   addr a1 = v1 : t0
   addr a2 = s0 : t0
   addr a3 = v4 : t0
-b0(v0: ptr, v1: ptr, v2: bool):
+b0(v0: ptr(place t0), v1: ptr(place t0), v2: bool):
   address a0
   address a1
   v3: u64 = held_size t0
@@ -24,7 +24,7 @@ b{continuation}:
   address a2
   step
   call f{callee} g0 (&a2, &a1, v2)
-  v4: ptr = pointer a2
+  v4: ptr(place t0) = pointer a2
   address a3
   copy a0, a3, v3
   dead s0
@@ -57,7 +57,7 @@ sig g3 = (&view t0) -> () dest t0
         r#"fn f5 = n5 g1 {
   addr a0 = v0 : t0
   addr a1 = v2 : t0
-b0(v0: ptr, v1: ptr, v2: ptr):
+b0(v0: ptr(place t0), v1: ptr(place t0), v2: ptr(place t0)):
   address a0
   address a1
   v3: u64 = held_size t0
@@ -72,7 +72,7 @@ fn f6 = n6 g0 extern
         r#"fn f8 = n8 g2 {
   addr a0 = v0 : t0
   addr a1 = v1 : t0
-b0(v0: ptr, v1: ptr):
+b0(v0: ptr(place t0), v1: ptr(place t0)):
   address a0
   address a1
   v2: u64 = held_size t0
@@ -86,7 +86,7 @@ fn f9 = n9 g3 {
   addr a1 = v1 : t0
   addr a2 = s0 : t0
   addr a3 = s1 : t0
-b0(v0: ptr, v1: ptr):
+b0(v0: ptr(place t0), v1: ptr(place t0)):
   address a0
   address a1
   live s0

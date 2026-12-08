@@ -454,7 +454,7 @@ fn f0 = n0 g0 {
   addr a0 = v0 : t0
   addr a1 = v1 : t1
   addr a2 = a1 field 1 : t0
-b0(v0: ptr, v1: ptr):
+b0(v0: ptr(place t0), v1: ptr(place t1)):
   address a0
   address a1
   address a2

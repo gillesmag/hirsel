@@ -88,14 +88,14 @@ impl Remote {
         }))
     }
 
-    /// Publish `offer`'s pages as a new image directory, if every page checks.
-    /// An existing directory is left alone; the caller still has to open it.
+    /// Write `offer`'s pages from `store` into a new image directory at
+    /// `image`, each checked against its digest; whether every page checked.
     pub(crate) fn receive_image(
         &self,
         store: &Store,
         offer: &ImageOffer,
         image: &Path,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         let parent = image.parent().expect("an image directory has a parent");
         fs::create_dir_all(parent)?;
         let staging = tempfile::tempdir_in(parent)?;
@@ -106,21 +106,21 @@ impl Remote {
                 fs::create_dir_all(dir)?;
             }
             let Some(bytes) = store.entry(kind::BLOB, *address)? else {
-                return Ok(());
+                return Ok(false);
             };
             if Bare::of(&bytes).address != *address {
-                return Ok(());
+                return Ok(false);
             }
             fs::write(&target, &*bytes)?;
         }
-        match hirsel_durable_publish::durable_publish_new(staging.path(), image) {
+        match hirsel_host_tools::durable_publish(staging.path(), image) {
             Ok(()) => {
                 let _pin = crate::store::collect::pin(image)?;
-                crate::store::collect::commit_entry(image)
+                crate::store::collect::commit_entry(image)?;
+                Ok(true)
             }
-            // A receiver or local producer already occupies the key. Don't
-            // swallow other errors, including a sync failure after rename.
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            // Another request received the same image first.
+            Err(_) if image.is_dir() => Ok(true),
             Err(error) => Err(error),
         }
     }

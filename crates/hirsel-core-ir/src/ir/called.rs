@@ -65,7 +65,7 @@ pub fn retain(module: &mut Module, mut roots: Vec<FuncId>) {
                     let call = &body.calls[call.index()];
                     match call.callee {
                         Callee::Direct(g) => roots.push(g),
-                        Callee::Indirect(_) => {
+                        Callee::Indirect(_) | Callee::Closure(_) => {
                             let key = convention(call.signature);
                             if used.insert(key)
                                 && let Some(functions) = waiting.remove(&key)
@@ -92,10 +92,9 @@ pub fn retain(module: &mut Module, mut roots: Vec<FuncId>) {
             // in their body before we remove it.
             let revision = module.revision_root(f);
             module.descriptor_revisions.insert(f, revision);
-            let values = wf::entry_params(
-                module,
-                &module.signatures[module.functions[i].signature.index()],
-            );
+            let sig_id = module.functions[i].signature;
+            let sig = module.signatures[sig_id.index()].clone();
+            let values = wf::entry_params_mut(module, &sig);
             let mut body = Body {
                 values,
                 ..Body::default()
@@ -143,6 +142,8 @@ fn no_callback(op: RtOp) -> bool {
             | Xxh3Stripes
             | Crc32c
             | Crc64Nvme
+            | Crc32cCombine
+            | Crc64NvmeCombine
             | TelemetryEmit
             | TelemetryOpen
             | TelemetryClose
@@ -162,8 +163,8 @@ fn no_callback(op: RtOp) -> bool {
             | StepCatch
             | WorkSteps
             | GlueMark
-            | GluePush
-            | GluePop
+            | GluePush { .. }
+            | GluePop { .. }
             | GlueCut
             | ResourceOrigin { .. }
             | StaticString

@@ -25,14 +25,12 @@ import hcfg
 import link_kit
 
 TARGET = 'aarch64-apple-darwin'
-REGISTRY = json.loads((ROOT / 'tools/native-toolchain/system-libraries.json').read_text())
-DARWIN = link_kit.darwin_libraries(REGISTRY)
 
 
 def synthetic_zig_libsystem_tbd():
     """Minimal TBD v4 exporting every symbol in Darwin's libSystem allowlist."""
     apple = apple_records.AppleRecords((ROOT / apple_records.SOURCE).read_text()).rows['macos']
-    install_name = DARWIN['libSystem']
+    install_name = link_kit.DARWIN_LIBRARIES['libSystem']
     row = link_kit.system_list(
         ROOT / 'tools/native-toolchain/darwin/libSystem.symbols', 'libSystem', install_name, apple['floor']
     )
@@ -209,9 +207,9 @@ class InstallCargoToolchainDarwin(unittest.TestCase):
             apple = apple_records.AppleRecords((ROOT / apple_records.SOURCE).read_text()).rows['macos']
             allowlists = {
                 library: ROOT / f'tools/native-toolchain/darwin/{library}.symbols'
-                for library in DARWIN
+                for library in link_kit.DARWIN_LIBRARIES
             }
-            row = link_kit.darwin_kit(ref_link_kit, allowlists, tbd_text, apple, REGISTRY)
+            row = link_kit.darwin_kit(ref_link_kit, allowlists, tbd_text, apple)
             link_kit.write_manifest(ref_link_kit, {'targets': {TARGET: row}})
 
             ref_foreign = tmp / 'ref-foreign'

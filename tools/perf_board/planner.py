@@ -17,7 +17,7 @@ import tempfile
 from uuid import uuid4
 
 from lib.atomic import atomic_write_json
-from perf_board import controller, wire
+from perf_board import wire
 from perf_board.nightly import (COUNT, PAIR_COUNT, QUALIFY_COUNT, admit, anchor, control_spreads, eligibility,
                                 i9_host, pair_receipt, read_json, row_metrics, summarize, windows)
 
@@ -76,14 +76,14 @@ def bounds(row):
 
 @contextmanager
 def runner_lock(root):
-    """Yields the locked descriptor, or None if another runner holds it."""
+    """Yields whether this process holds `runner.lock`; never waits."""
     with (root / "runner.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            yield None
+            yield False
             return
-        yield lock.fileno()
+        yield True
 
 
 def _one_line(error):
@@ -186,32 +186,23 @@ class Box:
         path = f"{STAGE}/nights/{name}" if name else f"{STAGE}/nights"
         self._ssh(f"if [ -e {path} ]; then chmod -R u+w {path} && rm -rf {path}; fi", check=True, timeout=300)
 
-    @staticmethod
-    def tools_path(name, commit):
-        return f"{STAGE}/nights/{name}/tools-{commit}"
-
-    def stage_tools(self, name, commit):
-        tools = self.tools_path(name, commit)
-        with subprocess.Popen(["git", "-C", ROOT, "archive", commit, "bench", "core/tools", "tools"],
-                              stdout=subprocess.PIPE) as archive:
-            try:
-                unpack = self._ssh(f"mkdir -p {tools} && tar -x -C {tools}", stdin=archive.stdout, timeout=600)
-            finally:
-                archive.stdout.close()
-            wire.require(archive.wait() == 0 and unpack.returncode == 0, "staging the tools on the box failed")
-
-    def stage(self, name, plans, commit):
+    def stage(self, name, plans):
         """The controller's tools (git archive) and the night's plans, kits read-only (rsync -a)."""
-        self.stage_tools(name, commit)
+        archive = subprocess.Popen(["git", "-C", ROOT, "archive", "HEAD", "bench", "core/tools", "tools"],
+                                   stdout=subprocess.PIPE)
+        unpack = self._ssh(f"if [ -e {STAGE}/tools ]; then chmod -R u+w {STAGE}/tools && rm -rf {STAGE}/tools; fi"
+                           f" && mkdir -p {STAGE}/tools {STAGE}/nights/{name} && tar -x -C {STAGE}/tools",
+                           stdin=archive.stdout, timeout=600)
+        archive.stdout.close()
+        wire.require(archive.wait() == 0 and unpack.returncode == 0, "staging the tools on the box failed")
         subprocess.run(["rsync", "-a", f"{plans}/", f"{self.target}:{BOX_STAGE}/nights/{name}/plans/"],
                        check=True, timeout=1800)
 
-    def preflight(self, name, plans, commit):
-        tools = self.tools_path(name, commit)
+    def preflight(self, name, plans):
         results = []
         for plan in plans:
             remote = f"{STAGE}/nights/{name}/plans/{plan.name}"
-            status = self._ssh(f"{self._env()} python3 {tools}/bench/awfy/perf_pair.py pair {remote} "
+            status = self._ssh(f"{self._env()} python3 {STAGE}/tools/bench/awfy/perf_pair.py pair {remote} "
                                f"{STAGE}/nights/{name}/unused --preflight "
                                f"--plan-sha256 {sha256(plan.read_bytes()).hexdigest()}",
                                capture_output=True, text=True, timeout=600)
@@ -220,9 +211,8 @@ class Box:
             results.append(wire.decode(status.stdout.encode()))
         return results
 
-    def drive(self, name, plans, commit, last_start, environments, log):
-        tools = self.tools_path(name, commit)
-        command = [f"{self._env()} {tools}/tools/perf-i9-lease windows {STAGE}/nights/{name}/evidence",
+    def drive(self, name, plans, last_start, environments, log):
+        command = [f"{self._env()} {STAGE}/tools/tools/perf-i9-lease windows {STAGE}/nights/{name}/evidence",
                    f"--last-start {last_start}", *(f"--environment {e}" for e in sorted(environments)),
                    *(f"{STAGE}/nights/{name}/plans/{plan.name}" for plan in plans)]
         with log.open("ab") as output:
@@ -382,12 +372,9 @@ class Planner:
 
     def stage(self, name, plans, local):
         """Stages the plans and requires the box to preflight them exactly as the controller did."""
-        controller.require_clean()
-        commit = controller.revision()
-        self.box.stage(name, plans[0].parent, commit)
-        if self.box.preflight(name, plans, commit) != local:
+        self.box.stage(name, plans[0].parent)
+        if self.box.preflight(name, plans) != local:
             raise Ended("invalid-input", "the box preflight differs from the controller's")
-        return commit
 
     def finish(self, name, evidence):
         """Fetches the box evidence, retrying until acquired.json arrives; cleans the box when it may."""
@@ -403,8 +390,8 @@ class Planner:
         """Plans, measures and records today's night. Returns the record, or None when it is not this run's."""
         now = self.clock.now()
         night = now.date().isoformat()
-        with runner_lock(self.root) as lock:
-            if lock is None or (self.root / "nights" / f"{night}.json").exists():
+        with runner_lock(self.root) as held:
+            if not held or (self.root / "nights" / f"{night}.json").exists():
                 print(f"perf-nightly: {night} is recorded or another run holds the runner lock", flush=True)
                 return None
             head = self.kiln.head()
@@ -444,15 +431,14 @@ class Planner:
                 except ValueError as error:
                     # HEAD is sound against itself, so BASE cannot be compared under today's rules.
                     raise Ended("rebased", error) from None
-                staged = self.stage(night, plans, results)
+                self.stage(night, plans, results)
                 deadline = datetime.combine(now.date(), PREP_DEADLINE, timezone.utc)
                 if self.clock.now() > deadline:
                     raise Ended("deferred-capacity", "prep-late")
                 self.clock.sleep((deadline - self.clock.now()).total_seconds())
                 environments = {rules["environment"] for rules in eligible.values()}
-                controller.dispatch(lock, name=night, plans=plans, expected=results, staged=staged,
-                                    last_start=f"{night}T{LAST_START:%H:%M}:00Z", environments=environments,
-                                    log=evidence / "session.log")
+                self.box.drive(night, plans, f"{night}T{LAST_START:%H:%M}:00Z", environments,
+                               evidence / "session.log")
                 return record_night(self.state, night, base, head, self.finish(night, evidence), kits=kits)
             except Ended as end:
                 return summarize(self.state, night, base, head, end.outcome, [], reason=end.reason, kits=kits)
@@ -473,8 +459,8 @@ class Planner:
         last = datetime.combine(now.date(), LAST_START, timezone.utc)
         wire.require(now < last, "qualify starts before 23:35 UTC")
         stamp = now.strftime("%Y-%m-%dT%H%M%SZ")
-        with runner_lock(self.root) as lock:
-            wire.require(lock is not None, "a nightly run or qualify holds the runner lock")
+        with runner_lock(self.root) as held:
+            wire.require(held, "a nightly run or qualify holds the runner lock")
             head = self.kiln.head()
             evidence = self.root / "evidence" / f"{stamp}-qualify"
             evidence.mkdir(parents=True)
@@ -493,11 +479,9 @@ class Planner:
                 except ValueError as error:
                     raise Ended("invalid-input", error) from None
                 name = f"{stamp}-qualify"
-                staged = self.stage(name, plans, local)
+                self.stage(name, plans, local)
                 last_start = min(self.clock.now() + timedelta(hours=QUALIFY_HOURS), last)
-                controller.dispatch(lock, name=name, plans=plans, expected=local, staged=staged,
-                                    last_start=last_start.strftime("%Y-%m-%dT%H:%M:%SZ"), environments=(),
-                                    log=evidence / "session.log")
+                self.box.drive(name, plans, last_start.strftime("%Y-%m-%dT%H:%M:%SZ"), (), evidence / "session.log")
                 fetched = self.finish(name, evidence)
                 acquired = read_json(fetched / "acquired.json", {"outcome": "infrastructure",
                                                                   "reason": "box session lost"})

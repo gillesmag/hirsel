@@ -1,7 +1,5 @@
-use super::report::Report;
 use super::*;
-use hirsel_host_tools::fd_path;
-use hirsel_pkg::{package_content::Id, package_files::open_directory};
+use hirsel_pkg::package_content::Id;
 
 pub(super) struct Prepared {
     pub id: Id,
@@ -163,15 +161,6 @@ pub(super) fn binding(
     // Every add writes the binding's ceiling as exactly the `--allow` set; a toolchain
     // binding has none.
     let ceiling = (!matches!(edge, Edge::Toolchain)).then_some(options.allow);
-    let edit_ceiling = |previous: Option<&Dependency>| {
-        ceiling.filter(|mask| {
-            !matches!(
-                (previous, &edge),
-                (Some(Dependency::Published(_, _, _, old)), Edge::Published(..))
-                    | (Some(Dependency::Member(_, _, old)), Edge::Member) if old == mask
-            )
-        })
-    };
     let mut writes = Vec::new();
     let (updated, previous_root, needs_package);
     if let Some(shared) = &shared {
@@ -244,7 +233,7 @@ pub(super) fn binding(
                     alias,
                     &id,
                     &edit::form(path.as_deref(), root, locator.as_ref()),
-                    edit_ceiling(entry),
+                    ceiling,
                     root_package,
                 )?
                 .into_bytes()
@@ -328,7 +317,7 @@ pub(super) fn binding(
                     alias,
                     &id,
                     &edit::form(path.as_deref(), root, declared.as_ref()),
-                    edit_ceiling(prior),
+                    ceiling,
                 )?
                 .into_bytes()
                 .into(),
@@ -367,6 +356,8 @@ pub(super) fn binding(
             }
             (None, None) => "store".into(),
         },
+        committed: Vec::new(),
+        pending: Vec::new(),
         previous_root: previous_root.map(|root| root.to_string()),
         registry: BTreeMap::new(),
         cache: "complete",

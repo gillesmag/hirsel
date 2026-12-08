@@ -223,14 +223,8 @@ BASE kit that no longer matches its pins records `rebased`: HEAD becomes the
 next BASE and nothing is compared. Five plans alternate AB and BA order and
 use the `kiln-language` CPU 4 reservation from `STATE/deployment.json`.
 
-The planner stages the tools and plans on the box over ssh and preflights
-every plan there. Immediately before dispatch, it fetches `origin/main`
-and fast-forwards the controller checkout. A dirty checkout or a checkout
-that cannot fast-forward stops dispatch. A fresh Python process loads the
-controller at the fetched commit under the same runner lock. If the commit
-changed since staging, the process stages that commit's tools in a separate
-directory and repeats the box preflight before running `tools/perf-i9-lease
-windows`. Each window takes the
+The planner stages the tools and plans on the box over ssh, preflights every
+plan there, and runs `tools/perf-i9-lease windows`. Each window takes the
 shared box lock, checks the local executor registration, and asks NativeLink
 to stop assigning new actions to that worker. Running actions finish.
 Measurement starts only at zero actions and load1 below 1. The drain wait

@@ -261,12 +261,6 @@ fn unix_reply(
     _state: (),
 ) -> Result[http.Outcome, http.ResponseError] {
     assert(http.transport_peer(req) == UnixPeer)
-    let expected = match http.query(req) {
-        b"second" => V4(192, 0, 2, 2),
-        b"moved" => V4(192, 0, 2, 3),
-        _ => V4(192, 0, 2, 1),
-    }
-    assert(http.source_ip(req) == Some(expected))
     http.empty_reply(204, false)
 }
 
@@ -321,8 +315,7 @@ fn unix_http_admission_and_stop(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut right = take second_in
     let mut to_right = take second_out
     let a = b"GET /origin HTTP/1.1\r\nHost: a\r\nX-Test-Client: 192.0.2.1\r\n\r\n"
-    let b = b"GET /origin?second HTTP/1.1\r\nHost: a\r\nX-Test-Client: 192.0.2.2\r\n\r\n"
-    let moved = b"GET /origin?moved HTTP/1.1\r\nHost: a\r\nX-Test-Client: 192.0.2.3\r\n\r\n"
+    let b = b"GET /origin HTTP/1.1\r\nHost: a\r\nX-Test-Client: 192.0.2.2\r\n\r\n"
     send_request(mut to_left, a, until)
     assert(status(mut left, until) == 204)
     send_request(
@@ -331,13 +324,9 @@ fn unix_http_admission_and_stop(n: Net, c: Clock, tasks: Tasks) -> bool waits {
         until,
     )
     assert(status(mut left, until) == 404)
-    // A successful re-attribution on this socket changes the handler's IP
-    // and charges the new source, not the source of the first request.
-    send_request(mut to_left, moved, until)
-    assert(status(mut left, until) == 204)
     send_request(mut to_right, b, until)
     assert(status(mut right, until) == 204)
-    send_request(mut to_right, moved, until)
+    send_request(mut to_right, a, until)
     assert(status(mut right, until) == 503)
     let (
         take fresh_in,

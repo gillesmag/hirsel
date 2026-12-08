@@ -56,13 +56,17 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::ZeroBytes
         | RtOp::ByteCapacity { .. }
         | RtOp::GlueMark
-        | RtOp::GluePush
-        | RtOp::GluePop
+        | RtOp::GluePush { .. }
+        | RtOp::GluePop { .. }
         | RtOp::GlueCut
         | RtOp::Sha256Blocks
         | RtOp::Sha512Blocks
         | RtOp::Sha1Blocks
         | RtOp::Sha1Compress
+        | RtOp::Crc32c
+        | RtOp::Crc64Nvme
+        | RtOp::Crc32cCombine
+        | RtOp::Crc64NvmeCombine
         | RtOp::Xxh3Short
         | RtOp::Xxh3Stripes
         | RtOp::DestId
@@ -125,10 +129,10 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::ConnTryReceive { .. }
         | RtOp::ConnReceiveUntil { .. }
         | RtOp::SpawnUnit { .. }
-        | RtOp::LatestPublish
-        | RtOp::LatestRead
+        | RtOp::LatestPublish { .. }
+        | RtOp::LatestRead { .. }
         | RtOp::SharedNew { .. }
-        | RtOp::SharedShare
+        | RtOp::SharedShare { .. }
         | RtOp::SharedRelease { .. }
         | RtOp::ArgsLen
         | RtOp::ArgsGet
@@ -181,8 +185,6 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::DataDecode { .. }
         | RtOp::CodeIdentity
         | RtOp::CodeRevision
-        | RtOp::Crc32c
-        | RtOp::Crc64Nvme
         | RtOp::Mldsa65Verify => Err(format!("unavailable runtime operation {op:?}")),
     }
 }
@@ -190,28 +192,17 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
 #[cfg(test)]
 mod tests;
 
-pub fn instruction(
-    inst: &Inst,
-    body: &Body,
-    target: hirsel_core_layout::BuildTarget,
-    packet_fixture: bool,
-) -> Result<(), String> {
+pub fn instruction(inst: &Inst, body: &Body, packet_fixture: bool) -> Result<(), String> {
     match inst {
         Inst::Call { call } => match body.calls[call.index()].callee {
             Callee::Direct(_) => Ok(()),
-            // These pure accelerators exist only in the native compute image.
-            Callee::Runtime(RtOp::Crc32c | RtOp::Crc64Nvme)
-                if matches!(target, hirsel_core_layout::BuildTarget::Native(_)) =>
-            {
-                Ok(())
-            }
             Callee::Runtime(RtOp::Host(op)) if packet_fixture && packet_symbol(op).is_some() => {
                 Ok(())
             }
             Callee::Runtime(op) => runtime(op).map(|_| ()),
             Callee::PackExport(_) => Err("dynamic pack export".into()),
             // calls::Calls resolves the operands of executable indirect calls.
-            Callee::Indirect(_) => Ok(()),
+            Callee::Indirect(_) | Callee::Closure(_) => Ok(()),
         },
         Inst::Alloc { place, .. } => match place {
             AllocPlace::FileBuffer | AllocPlace::FilePartner(_) => {
@@ -277,6 +268,8 @@ pub fn instruction(
         | Inst::LoopIteration
         | Inst::Move { .. }
         | Inst::Prefetch { .. }
+        | Inst::Closure { .. }
+        | Inst::Carrier { .. }
         | Inst::StackCheck { .. } => Ok(()),
     }
 }

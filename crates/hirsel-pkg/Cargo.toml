@@ -16,7 +16,6 @@ hirsel-data = { path = "../hirsel-data" }
 hirsel-core-eval = { path = "../hirsel-core-eval" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-ir = { path = "../hirsel-core-ir" }
-hirsel-core-layout = { path = "../hirsel-core-layout" }
 hirsel-core-net = { path = "../hirsel-core-net" }
 hirsel-core-resolve = { path = "../hirsel-core-resolve" }
 hirsel-core-syntax = { path = "../hirsel-core-syntax" }

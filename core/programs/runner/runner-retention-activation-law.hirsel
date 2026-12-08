@@ -598,7 +598,6 @@ fn serving_bucket_cutover_under_horizon(
     let mut old_out = take wr
     let scratch = triggers.law_directory(d)
     let startup = ServingStartup(
-        places: None,
         front: take front,
         lifecycle: LifecycleStartup(
             stream: take stream,

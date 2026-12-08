@@ -11,7 +11,6 @@ import io
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import sys
@@ -31,7 +30,7 @@ import awfy_measure  # noqa: E402
 from perf_board import nightly  # noqa: E402
 from perf_language import PINS, cases_for  # noqa: E402
 import perf_pair  # noqa: E402
-from perf_board import controller, planner, wire  # noqa: E402
+from perf_board import planner, wire  # noqa: E402
 
 loader = SourceFileLoader("perf_i9_lease", str(ROOT / "tools/perf-i9-lease"))
 lease_tool = module_from_spec(spec_from_loader(loader.name, loader))
@@ -698,127 +697,6 @@ class PlannerTest(unittest.TestCase):
         record = planner.record_night(night.state, NIGHT, BASE, HEAD, fetched)
         self.assertEqual((record["outcome"], record["pairs"]), ("infrastructure", expected))
         self.assertIn("host epochs", record["reason"])
-
-
-class ControllerDispatchTest(unittest.TestCase):
-    def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        if git := os.environ.get("HIRSEL_PERF_TEST_GIT"):
-            tree = Path(git).resolve()
-            path = os.pathsep.join((str(tree / "bin"), os.environ.get("PATH", os.defpath)))
-            self.enterContext(mock.patch.dict(os.environ, {"PATH": path, "GIT_EXEC_PATH": str(tree / "libexec/git-core")}))
-        self.remote, self.checkout = self.root / "upstream", self.root / "controller"
-        self.git(self.root, "init", "-q", "--template=", "-b", "main", self.remote)
-        for path in ("bench/fixture", "core/tools/fixture", "tools/perf-i9-lease"):
-            target = self.remote / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text("stale\n")
-        for path in ("perf_board/controller.py", "perf_board/planner.py", "perf_board/nightly.py", "perf_board/output.py",
-                     "perf_board/wire.py", "lib/__init__.py", "lib/atomic.py"):
-            target = self.remote / "tools" / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / "tools" / path, target)
-        self.staged = self.commit(self.remote)
-        self.git(self.root, "clone", "-q", "--template=", self.remote, self.checkout)
-        self.enterContext(mock.patch.object(controller, "ROOT", self.checkout))
-        self.enterContext(mock.patch.dict(os.environ, {"NIGHTLY_FIXTURE": str(self.root),
-                                                       "HIRSEL_I9_SCHEDULER_ADDRESS": "192.0.2.9",
-                                                       "HIRSEL_I9_LOCK": str(self.root / "unused-box.lock")}))
-        self.plans = [self.root / f"plan-{index}.json" for index in range(1, nightly.PAIR_COUNT + 1)]
-        for plan in self.plans:
-            plan.write_text("{}\n")
-        self.log = self.root / "session.log"
-
-    def git(self, root, *args, **kwargs):
-        result = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, **kwargs)
-        self.assertEqual(result.returncode, 0, f"git {args[0]}: {result.stderr}")
-        return result.stdout.strip()
-
-    def commit(self, root):
-        self.git(root, "add", ".")
-        tree = self.git(root, "write-tree")
-        prior = subprocess.run(["git", "-C", root, "rev-parse", "--verify", "HEAD"],
-                               capture_output=True, text=True)
-        parent = f"parent {prior.stdout.strip()}\n" if prior.returncode == 0 else ""
-        # These are disposable Git objects for the local remote, with no user config or hooks.
-        actor = "Fixture <fixture@example.invalid> 1700000000 +0000"
-        commit = self.git(root, "hash-object", "-t", "commit", "-w", "--stdin",
-                          input=f"tree {tree}\n{parent}author {actor}\ncommitter {actor}\n\nNightly fixture\n")
-        self.git(root, "update-ref", "HEAD", commit)
-        return commit
-
-    def dispatch(self):
-        with planner.runner_lock(self.root) as lock:
-            self.assertIsNotNone(lock)
-            controller.dispatch(lock, name=NIGHT, plans=self.plans, expected=[{}] * len(self.plans),
-                                staged=self.staged, last_start=f"{NIGHT}T23:35:00Z", environments={E1},
-                                log=self.log)
-
-    def test_idle_controller_fast_forwards_and_loads_new_dispatch_before_leasing(self):
-        shutil.copy2(ROOT / "tools/perf-i9-lease", self.remote / "tools/perf-i9-lease")
-        # The refreshed process imports this box transport. No ssh or box lock exists in the fixture.
-        with (self.remote / "tools/perf_board/planner.py").open("a") as source:
-            source.write("""
-def fixture_ssh(box, command, **options):
-    import tarfile
-    root = Path(os.environ["NIGHTLY_FIXTURE"])
-    commit = controller.revision()
-    if "tar -x" in command:
-        assert f"tools-{commit}" in command, command
-        with tarfile.open(fileobj=options["stdin"], mode="r|") as archive:
-            for entry in archive:
-                if entry.name == "tools/perf-i9-lease":
-                    assert entry.mode & 0o111
-                    (root / "staged-lease").write_bytes(archive.extractfile(entry).read())
-        return subprocess.CompletedProcess(command, 0)
-    if " --preflight " in command:
-        assert f"tools-{commit}/bench/awfy/perf_pair.py" in command, command
-        assert (root / "staged-lease").exists()
-        with (root / "preflights").open("a") as preflights:
-            preflights.write(command + "\\n")
-        return subprocess.CompletedProcess(command, 0, stdout="{}")
-    assert f"tools-{commit}/tools/perf-i9-lease windows " in command, command
-    assert all(f"/plans/plan-{index}.json" in command for index in range(1, 6)), command
-    assert len((root / "preflights").read_text().splitlines()) == 5
-    with runner_lock(root) as lock:
-        assert lock is None
-    options["stdout"].write((command + "\\n").encode())
-    return subprocess.CompletedProcess(command, 0)
-
-Box._ssh = fixture_ssh
-""")
-        target = self.commit(self.remote)
-        self.assertEqual(controller.revision(), self.staged)
-        self.dispatch()
-        self.assertEqual(controller.revision(), target)
-        self.assertIn(f"tools-{target}/tools/perf-i9-lease windows", self.log.read_text())
-        self.assertEqual((self.root / "staged-lease").read_bytes(), (ROOT / "tools/perf-i9-lease").read_bytes())
-
-    def test_dirty_controller_refuses_dispatch_and_keeps_edits(self):
-        dirty = self.checkout / "bench/fixture"
-        dirty.write_text("local edits\n")
-        with self.assertRaisesRegex(ValueError, "controller checkout is dirty"):
-            self.dispatch()
-        self.assertEqual((controller.revision(), dirty.read_text()), (self.staged, "local edits\n"))
-        self.assertFalse(self.log.exists())
-
-    def test_diverged_controller_refuses_dispatch_and_keeps_local_commit(self):
-        (self.checkout / "bench/fixture").write_text("local commit\n")
-        local = self.commit(self.checkout)
-        (self.remote / "bench/fixture").write_text("upstream commit\n")
-        self.commit(self.remote)
-        with self.assertRaisesRegex(ValueError, "cannot fast-forward to origin/main"):
-            self.dispatch()
-        self.assertEqual(controller.revision(), local)
-        self.assertFalse(self.log.exists())
-
-    def test_contending_nightly_does_not_refresh_or_restart_an_active_run(self):
-        runner = planner.Planner(self.root, box=ShutBox(),
-                                 clock=Clock(datetime(2026, 12, 8, 20, 1, tzinfo=timezone.utc)))
-        with planner.runner_lock(runner.root) as active, mock.patch.object(controller, "git") as git:
-            self.assertIsNotNone(active)
-            self.assertIsNone(runner.run())
-            git.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -8,14 +8,14 @@ use super::*;
 fn loans_stop_producer_aliasing() {
     let module = |main: &str, callee: &str| {
         format!(
-            "core v1\ntype t0 = own \"P\" {{ a: u64 }}\nsig g0 = () -> ()\nsig g1 = (&view t0, &mut t0) -> ()\nsig g2 = (&view t0, ptr) -> ()\nsig g3 = (&take t0, &mut t0) -> ()\nsig g4 = (&view t0, &take t0) -> ()\nsig g5 = (&take t0, ptr) -> ()\ninst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\nfn f0 = n0 g0 {{\n  slot s0 = t0\n  slot s1 = t0\n  addr a0 = s0 : t0\n  addr a1 = s1 : t0\n  addr a2 = s0 field 0 : u64\n  addr a3 = s1 field 0 : u64\nb0:\n  live s0\n  live s1\n  address a0\n  address a1\n  address a2\n  address a3\n  v0: u64 = const 0\n  store a2, v0\n  store a3, v0\n{main}  return\n}}\n{callee}",
+            "core v1\ntype t0 = own \"P\" {{ a: u64 }}\nsig g0 = () -> ()\nsig g1 = (&view t0, &mut t0) -> ()\nsig g2 = (&view t0, ptr(place t0)) -> ()\nsig g3 = (&take t0, &mut t0) -> ()\nsig g4 = (&view t0, &take t0) -> ()\nsig g5 = (&take t0, ptr(place t0)) -> ()\ninst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\nfn f0 = n0 g0 {{\n  slot s0 = t0\n  slot s1 = t0\n  addr a0 = s0 : t0\n  addr a1 = s1 : t0\n  addr a2 = s0 field 0 : u64\n  addr a3 = s1 field 0 : u64\nb0:\n  live s0\n  live s1\n  address a0\n  address a1\n  address a2\n  address a3\n  v0: u64 = const 0\n  store a2, v0\n  store a3, v0\n{main}  return\n}}\n{callee}",
             main = main.replace("v0", "v1")
         )
     };
     // the callee writes its `mut` place, or a place it was handed as a pointer
     let write = |sig: &str, base: &str| {
         format!(
-            "fn f1 = n1 {sig} {{\n  addr a0 = {base} : t0\n  addr a1 = a0 field 0 : u64\nb0(v0: ptr, v1: ptr):\n  address a0\n  address a1\n  v2: u64 = const 1\n  store a1, v2\n  return\n}}\n"
+            "fn f1 = n1 {sig} {{\n  addr a0 = {base} : t0\n  addr a1 = a0 field 0 : u64\nb0(v0: ptr(place t0), v1: ptr(place t0)):\n  address a0\n  address a1\n  v2: u64 = const 1\n  store a1, v2\n  return\n}}\n"
         )
     };
     let (mutate, poke) = (write("g1", "v1"), write("g2", "v1"));
@@ -65,10 +65,10 @@ fn loans_stop_producer_aliasing() {
         );
     }
     // a take lent from a place another argument views: nothing writes it
-    let reader = "fn f1 = n1 g4 {\n  addr a0 = v0 : t0\n  addr a1 = a0 field 0 : u64\n  addr a2 = v1 : t0\n  addr a3 = a2 field 0 : u64\nb0(v0: ptr, v1: ptr):\n  address a0\n  address a1\n  address a2\n  address a3\n  v2: u64 = read a1\n  v3: u64 = read a3\n  return\n}\n";
+    let reader = "fn f1 = n1 g4 {\n  addr a0 = v0 : t0\n  addr a1 = a0 field 0 : u64\n  addr a2 = v1 : t0\n  addr a3 = a2 field 0 : u64\nb0(v0: ptr(place t0), v1: ptr(place t0)):\n  address a0\n  address a1\n  address a2\n  address a3\n  v2: u64 = read a1\n  v3: u64 = read a3\n  return\n}\n";
     assert_eq!(run(&module("  call f1 g4 (&a0, &a0)\n", reader)), Ok(2));
     let poked = run(&module(
-        "  v0: ptr = pointer a0\n  call f1 g2 (&a0, v0)\n",
+        "  v0: ptr(place t0) = pointer a0\n  call f1 g2 (&a0, v0)\n",
         &poke,
     ))
     .unwrap_err();
@@ -77,7 +77,7 @@ fn loans_stop_producer_aliasing() {
         "got `{poked}`"
     );
     let taken = run(&module(
-        "  v0: ptr = pointer a0\n  call f1 g5 (&a0, v0)\n",
+        "  v0: ptr(place t0) = pointer a0\n  call f1 g5 (&a0, v0)\n",
         &write("g5", "v1"),
     ))
     .unwrap_err();
@@ -90,7 +90,7 @@ fn loans_stop_producer_aliasing() {
     // checked; the callee's write is the caller's (5 becomes 7).
     let cell = |call: &str| {
         format!(
-            "core v1\nsig g0 = () -> (u64)\nsig g1 = (&mut u64, &mut u64) -> ()\ninst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\nfn f0 = n0 g0 {{\n  slot s0 = u64\n  slot s1 = u64\n  addr a0 = s0 : u64\n  addr a1 = s1 : u64\nb0:\n  live s0\n  live s1\n  address a0\n  address a1\n  v0: u64 = const 5\n  store a0, v0\n  store a1, v0\n  call f1 g1 ({call})\n  v1: u64 = read a0\n  dead s1\n  dead s0\n  return v1\n}}\nfn f1 = n1 g1 {{\n  addr a0 = v0 : u64\nb0(v0: ptr, v1: ptr):\n  address a0\n  v2: u64 = const 7\n  store a0, v2\n  return\n}}\n"
+            "core v1\nsig g0 = () -> (u64)\nsig g1 = (&mut u64, &mut u64) -> ()\ninst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\nfn f0 = n0 g0 {{\n  slot s0 = u64\n  slot s1 = u64\n  addr a0 = s0 : u64\n  addr a1 = s1 : u64\nb0:\n  live s0\n  live s1\n  address a0\n  address a1\n  v0: u64 = const 5\n  store a0, v0\n  store a1, v0\n  call f1 g1 ({call})\n  v1: u64 = read a0\n  dead s1\n  dead s0\n  return v1\n}}\nfn f1 = n1 g1 {{\n  addr a0 = v0 : u64\nb0(v0: ptr(place u64), v1: ptr(place u64)):\n  address a0\n  v2: u64 = const 7\n  store a0, v2\n  return\n}}\n"
         )
     };
     let m = parse(&cell("&a0, &a1")).unwrap();
@@ -117,7 +117,7 @@ fn loans_stop_producer_aliasing() {
     // wf: a body writes its own view parameter, directly or through `pointer`
     for callee in [
         write("g2", "v0"),
-        "fn f1 = n1 g2 {\n  addr a0 = v0 : t0\n  addr a1 = v2 : t0\n  addr a2 = a1 field 0 : u64\nb0(v0: ptr, v1: ptr):\n  address a0\n  v2: ptr = pointer a0\n  address a1\n  address a2\n  v3: u64 = const 1\n  store a2, v3\n  return\n}\n".into(),
+        "fn f1 = n1 g2 {\n  addr a0 = v0 : t0\n  addr a1 = v2 : t0\n  addr a2 = a1 field 0 : u64\nb0(v0: ptr(place t0), v1: ptr(place t0)):\n  address a0\n  v2: ptr(place t0) = pointer a0\n  address a1\n  address a2\n  v3: u64 = const 1\n  store a2, v3\n  return\n}\n".into(),
     ] {
         let m = parse(&module("", &callee)).unwrap();
         let err = wf::module(&m).expect_err("a write into a view parameter");
@@ -130,23 +130,23 @@ fn loans_stop_producer_aliasing() {
     for (holder, body) in [
         (
             "box",
-            "  addr a1 = a0 field 0 : ptr\n  addr a2 = a0 field 0 deref : t0\n  addr a3 = v2 : t0\nb0(v0: ptr, v1: ptr):\n  address a0\n  address a1\n  v2: ptr = read a1\n",
+            "  addr a1 = a0 field 0 : ptr(node box t0)\n  addr a2 = a0 field 0 deref : t0\n  addr a3 = v2 : t0\nb0(v0: ptr(place t1), v1: ptr(place t1)):\n  address a0\n  address a1\n  v2: ptr(node box t0) = read a1\n",
         ),
         (
             "rc",
-            "  addr a1 = v1 : t1\n  addr a2 = a0 field 0 deref : t0\n  addr a3 = a1 field 0 deref : t0\nb0(v0: ptr, v1: ptr):\n  address a0\n  address a1\n",
+            "  addr a1 = v1 : t1\n  addr a2 = a0 field 0 deref : t0\n  addr a3 = a1 field 0 deref : t0\nb0(v0: ptr(place t1), v1: ptr(place t1)):\n  address a0\n  address a1\n",
         ),
         (
             "box",
-            "  addr a1 = a0 field 0 : ptr\n  addr a2 = a0 field 0 deref byte v3 : t0\n  addr a3 = v2 byte v4 : t0\nb0(v0: ptr, v1: ptr):\n  address a0\n  address a1\n  v2: ptr = read a1\n  v3: u64 = const 0\n  v4: u64 = const 0\n",
+            "  addr a1 = a0 field 0 : ptr(node box t0)\n  addr a2 = a0 field 0 deref byte v3 : t0\n  addr a3 = v2 byte v4 : t0\nb0(v0: ptr(place t1), v1: ptr(place t1)):\n  address a0\n  address a1\n  v2: ptr(node box t0) = read a1\n  v3: u64 = const 0\n  v4: u64 = const 0\n",
         ),
         (
             "rc",
-            "  addr a1 = a0 field 1 : u64\n  addr a2 = a0 field 0 deref : t0\n  addr a3 = a0 field 2 deref : t0\nb0(v0: ptr, v1: ptr):\n  address a0\n  address a1\n",
+            "  addr a1 = a0 field 1 : u64\n  addr a2 = a0 field 0 deref : t0\n  addr a3 = a0 field 2 deref : t0\nb0(v0: ptr(place t1), v1: ptr(place t1)):\n  address a0\n  address a1\n",
         ),
     ] {
         let text = format!(
-            "core v1\ntype t0 = own \"P\" {{ a: u64 }}\ntype t1 = own \"Holder\" {{ root: {holder} t0, n: u64, other: {holder} t0 }}\nsig g0 = (&mut t1, &mut t1) -> ()\nsig g1 = (&mut t0, &mut t0) -> ()\ninst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\nfn f0 = n0 g0 {{\n  addr a0 = v0 : t1\n{body}  address a2\n  address a3\n  call f1 g1 (&a2, &a3)\n  return\n}}\nfn f1 = n1 g1 {{\nb0(v0: ptr, v1: ptr):\n  return\n}}\n"
+            "core v1\ntype t0 = own \"P\" {{ a: u64 }}\ntype t1 = own \"Holder\" {{ root: {holder} t0, n: u64, other: {holder} t0 }}\nsig g0 = (&mut t1, &mut t1) -> ()\nsig g1 = (&mut t0, &mut t0) -> ()\ninst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\nfn f0 = n0 g0 {{\n  addr a0 = v0 : t1\n{body}  address a2\n  address a3\n  call f1 g1 (&a2, &a3)\n  return\n}}\nfn f1 = n1 g1 {{\nb0(v0: ptr(place t0), v1: ptr(place t0)):\n  return\n}}\n"
         );
         let err = wf_err(&text);
         assert!(err.contains("a mut place overlaps argument"), "got `{err}`");
@@ -155,7 +155,7 @@ fn loans_stop_producer_aliasing() {
     // spelling (crate docs, "Loans"): f0 holds `&mut t1` whose box holds a t0.
     let lend = |sigs: &str, body: &str| {
         format!(
-            "core v1\ntype t0 = own \"P\" {{ a: u64 }}\ntype t1 = own \"Holder\" {{ root: box t0 }}\ntype t2 = own \"Two\" {{ x: t0, y: t0 }}\nsig g0 = (&mut t1) -> ()\n{sigs}inst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\ninst n2 = p@0/m/make [] []\nfn f0 = n0 g0 {{\n  addr a0 = v0 : t1\n  addr a1 = a0 field 0 : ptr\n  addr a2 = a0 field 0 deref : t0\n{body}  return\n}}\nfn f1 = n1 g1 extern\nfn f2 = n2 g2 extern\n"
+            "core v1\ntype t0 = own \"P\" {{ a: u64 }}\ntype t1 = own \"Holder\" {{ root: box t0 }}\ntype t2 = own \"Two\" {{ x: t0, y: t0 }}\nsig g0 = (&mut t1) -> ()\n{sigs}inst n0 = p@0/m/main [] []\ninst n1 = p@0/m/callee [] []\ninst n2 = p@0/m/make [] []\nfn f0 = n0 g0 {{\n  addr a0 = v0 : t1\n  addr a1 = a0 field 0 : ptr(node box t0)\n  addr a2 = a0 field 0 deref : t0\n{body}  return\n}}\nfn f1 = n1 g1 extern\nfn f2 = n2 g2 extern\n"
         )
     };
     for (sigs, body) in [
@@ -164,19 +164,19 @@ fn loans_stop_producer_aliasing() {
         // two roots
         (
             "sig g1 = (&mut t0, &mut t0) -> ()\nsig g2 = () -> ()\n",
-            "  addr a3 = v2 : t0\nb0(v0: ptr):\n  address a0\n  address a2\n  v1: ptr = pointer a2\n  jump b1(v1)\nb1(v2: ptr):\n  address a3\n  call f1 g1 (&a3, &a2)\n",
+            "  addr a3 = v2 : t0\nb0(v0: ptr(place t1)):\n  address a0\n  address a2\n  v1: ptr(place t0) = pointer a2\n  jump b1(v1)\nb1(v2: ptr(place t0)):\n  address a3\n  call f1 g1 (&a3, &a2)\n",
         ),
         // Bug (provenance 3r): the pointer read out of the box word reaches the
         // payload lent `mut` beside it
         (
-            "sig g1 = (&mut t0, ptr) -> ()\nsig g2 = () -> ()\n",
-            "b0(v0: ptr):\n  address a0\n  address a1\n  address a2\n  v1: ptr = read a1\n  call f1 g1 (&a2, v1)\n",
+            "sig g1 = (&mut t0, ptr(node box t0)) -> ()\nsig g2 = () -> ()\n",
+            "b0(v0: ptr(place t1)):\n  address a0\n  address a1\n  address a2\n  v1: ptr(node box t0) = read a1\n  call f1 g1 (&a2, v1)\n",
         ),
         // Bug (provenance 3r): one call result, a pointer of no stated origin, lent
         // `mut` twice through two addresses
         (
-            "sig g1 = (&mut t0, &mut t0) -> ()\nsig g2 = () -> (ptr)\n",
-            "  addr a3 = v1 : t2\n  addr a4 = a3 field 0 : t0\n  addr a5 = v1 : t2\n  addr a6 = a5 field 0 : t0\nb0(v0: ptr):\n  v1: ptr = call f2 g2 ()\n  address a3\n  address a4\n  address a5\n  address a6\n  call f1 g1 (&a4, &a6)\n",
+            "sig g1 = (&mut t0, &mut t0) -> ()\nsig g2 = () -> (ptr(place t2))\n",
+            "  addr a3 = v1 : t2\n  addr a4 = a3 field 0 : t0\n  addr a5 = v1 : t2\n  addr a6 = a5 field 0 : t0\nb0(v0: ptr(place t1)):\n  v1: ptr(place t2) = call f2 g2 ()\n  address a3\n  address a4\n  address a5\n  address a6\n  call f1 g1 (&a4, &a6)\n",
         ),
     ] {
         let err = wf_err(&lend(sigs, body));
@@ -204,24 +204,23 @@ fn roles_hold_or_stop_the_run() {
     // Bug: a kernel points one carrier's data word at another carrier's place, so a
     // buffer store rewrites that carrier's length behind LLVM's alias scopes. The
     // store lands at s0 + 8, the bytes s0's length store touched first.
-    let aliased = run(
-        "sig g0 = () -> ()\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {\n  slot s0 = t0\n  slot s1 = t0\n  addr a0 = s0 byte v0 : u64\n  addr a1 = s0 : t0\n  addr a2 = s1 byte v1 : ptr\n  addr a3 = v3 index v0 : u8\nb0:\n  live s0\n  live s1\n  v0: u64 = const 8\n  v1: u64 = const 0\n  address a0\n  store a0, v0\n  address a1\n  v2: ptr = pointer a1\n  address a2\n  store a2, v2\n  v3: ptr = read a2\n  v4: u8 = const 1\n  address a3\n  store a3, v4\n  dead s1\n  dead s0\n  return\n}\n",
-        0,
-        &[],
+    let aliased_src = format!(
+        "{list}sig g0 = () -> ()\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {{\n  slot s0 = t0\n  slot s1 = t0\n  addr a0 = s0 field 0 seq len : u64\n  addr a1 = s0 : t0\n  addr a2 = s1 field 0 seq data : ptr(storage seq u8)\n  addr a3 = v3 index v0 : u8\nb0:\n  live s0\n  live s1\n  v0: u64 = const 8\n  v1: u64 = const 0\n  address a0\n  store a0, v0\n  address a1\n  v2: ptr(place t0) = pointer a1\n  address a2\n  store a2, v2\n  v3: ptr(storage seq u8) = read a2\n  v4: u8 = const 1\n  address a3\n  store a3, v4\n  dead s1\n  dead s0\n  return\n}}\n"
     );
+    let aliased = run_eval(&parse(&aliased_src).unwrap(), 0, &[]);
     let stop = aliased.expect_err("a buffer store over a carrier ran to its end");
     assert!(stop.contains("Buffers touches +8..+9"), "{stop}");
     // A caller with one carrier of length 3 in s0, lent as `&a0` to f0.
     let caller = |sig: &str, call: &str| {
         format!(
-            "sig g0 = {sig} -> (u64)\nsig g1 = () -> (u64)\ninst n0 = core@1/m/f [] []\ninst n1 = core@1/m/main [] []\n{{f0}}fn f1 = n1 g1 {{\n  slot s0 = t0\n  addr a0 = s0 : t0\n  addr a1 = s0 byte v0 : ptr\n  addr a2 = s0 byte v1 : u64\n  addr a3 = s0 byte v2 : u64\nb0:\n  live s0\n  v0: u64 = const 0\n  v1: u64 = const 8\n  v2: u64 = const 16\n  v3: ptr = const 0x0\n  v4: u64 = const 3\n  address a0\n  address a1\n  address a2\n  address a3\n  store a1, v3\n  store a2, v4\n  store a3, v0\n  v5: u64 = {call}\n  dead s0\n  return v5\n}}\n"
+            "sig g0 = {sig} -> (u64)\nsig g1 = () -> (u64)\ninst n0 = core@1/m/f [] []\ninst n1 = core@1/m/main [] []\n{{f0}}fn f1 = n1 g1 {{\n  slot s0 = t0\n  addr a0 = s0 : t0\n  addr a1 = s0 field 0 seq data : ptr(storage seq u8)\n  addr a2 = s0 field 0 seq len : u64\n  addr a3 = s0 field 0 seq cap : u64\nb0:\n  live s0\n  v0: u64 = const 0\n  v1: u64 = const 8\n  v2: u64 = const 16\n  v3: ptr(storage seq u8) = const 0x0\n  v4: u64 = const 3\n  address a0\n  address a1\n  address a2\n  address a3\n  store a1, v3\n  store a2, v4\n  store a3, v0\n  v5: u64 = {call}\n  dead s0\n  return v5\n}}\n"
         )
     };
     // Bug: a `view` parameter gets a carrier role. Two views of one place may be
     // passed together (OWN-8), so reading both is valid: 3 + 3.
     let views = caller("(&view t0, &view t0)", "call f0 g0 (&a0, &a0)").replace(
         "{f0}",
-        "fn f0 = n0 g0 {\n  addr a0 = v0 byte v2 : u64\n  addr a1 = v1 byte v2 : u64\nb0(v0: ptr, v1: ptr):\n  v2: u64 = const 8\n  address a0\n  address a1\n  v3: u64 = read a0\n  v4: u64 = read a1\n  v5: u64 = add v3, v4\n  return v5\n}\n",
+        "fn f0 = n0 g0 {\n  addr a0 = v0 field 0 seq len : u64\n  addr a1 = v1 field 0 seq len : u64\nb0(v0: ptr(place t0), v1: ptr(place t0)):\n  address a0\n  address a1\n  v2: u64 = read a0\n  v3: u64 = read a1\n  v4: u64 = add v2, v3\n  return v4\n}\n",
     );
     assert_eq!(run(&views, 1, &[]), Ok(eval::Outcome::Returned(vec![6])));
     // Bug: the entry block's parameter keeps its parameter's role after an edge
@@ -230,12 +229,12 @@ fn roles_hold_or_stop_the_run() {
     // address: the parameter role would name the slot's bytes.
     let reentry = caller("(&mut t0)", "call f0 g0 (&a0)").replace(
         "{f0}",
-        "fn f0 = n0 g0 {\n  slot s0 = t0\n  addr a0 = v0 byte v1 : u64\n  addr a1 = s0 byte v1 : u64\n  addr a2 = s0 : t0\nb0(v0: ptr):\n  v1: u64 = const 8\n  v3: u64 = const 7\n  address a0\n  v2: u64 = read a0\n  v4: bool = eq v2, v3\n  branch v4, b2, b1\nb1:\n  live s0\n  address a1\n  store a1, v3\n  address a2\n  v5: ptr = pointer a2\n  jump b0(v5)\nb2:\n  return v2\n}\n",
+        "fn f0 = n0 g0 {\n  slot s0 = t0\n  addr a0 = v0 field 0 seq len : u64\n  addr a1 = s0 field 0 seq len : u64\n  addr a2 = s0 : t0\nb0(v0: ptr(place t0)):\n  v1: u64 = const 7\n  address a0\n  v2: u64 = read a0\n  v3: bool = eq v2, v1\n  branch v3, b2, b1\nb1:\n  live s0\n  address a1\n  store a1, v1\n  address a2\n  v4: ptr(place t0) = pointer a2\n  jump b0(v4)\nb2:\n  return v2\n}\n",
     );
     let reentry = parse(&format!("{list}{reentry}")).unwrap();
     let err = wf::module(&reentry).expect_err("an entry back edge cannot rebind a pointer");
     assert!(
-        err.contains("an edge into b0 gives pointer parameter v0 v5"),
+        err.contains("an edge into b0 gives pointer parameter v0 v4"),
         "{err}"
     );
     assert_eq!(
@@ -246,7 +245,7 @@ fn roles_hold_or_stop_the_run() {
     // another carrier: element 0 is written through s0's data and read back (5)
     // through s1's, the same bytes under two carriers.
     let moved = run(
-        "sig g0 = () -> (u8)\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {\n  slot s0 = t0\n  slot s1 = t0\n  addr a0 = s0 byte v0 : ptr\n  addr a1 = s0 byte v1 : u64\n  addr a2 = s0 byte v2 : u64\n  addr a3 = v6 index v0 : u8\n  addr a4 = s1 : t0\n  addr a5 = s0 : t0\n  addr a6 = s1 byte v0 : ptr\n  addr a7 = v9 index v0 : u8\nb0:\n  live s0\n  live s1\n  v0: u64 = const 0\n  v1: u64 = const 8\n  v2: u64 = const 16\n  v3: u64 = const 1\n  v4: ptr, v5: u64 = alloc for seq u8 capacity v1 align 8 charge v1\n  address a0\n  address a1\n  address a2\n  store a0, v4\n  store a1, v3\n  store a2, v1\n  v6: ptr = read a0\n  v7: u8 = const 5\n  address a3\n  store a3, v7\n  v8: u64 = const 24\n  address a4\n  address a5\n  copy a4, a5, v8\n  address a6\n  v9: ptr = read a6\n  address a7\n  v10: u8 = read a7\n  free v4 charge v1\n  dead s1\n  dead s0\n  return v10\n}\n",
+        "sig g0 = () -> (u8)\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {\n  slot s0 = t0\n  slot s1 = t0\n  addr a0 = s0 field 0 seq data : ptr(storage seq u8)\n  addr a1 = s0 field 0 seq len : u64\n  addr a2 = s0 field 0 seq cap : u64\n  addr a3 = v6 index v0 : u8\n  addr a4 = s1 : t0\n  addr a5 = s0 : t0\n  addr a6 = s1 field 0 seq data : ptr(storage seq u8)\n  addr a7 = v9 index v0 : u8\nb0:\n  live s0\n  live s1\n  v0: u64 = const 0\n  v1: u64 = const 8\n  v2: u64 = const 16\n  v3: u64 = const 1\n  v4: ptr(storage seq u8), v5: u64 = alloc for seq u8 capacity v1 align 8 charge v1\n  address a0\n  address a1\n  address a2\n  store a0, v4\n  store a1, v3\n  store a2, v1\n  v6: ptr(storage seq u8) = read a0\n  v7: u8 = const 5\n  address a3\n  store a3, v7\n  v8: u64 = const 24\n  address a4\n  address a5\n  copy a4, a5, v8\n  address a6\n  v9: ptr(storage seq u8) = read a6\n  address a7\n  v10: u8 = read a7\n  free v4 charge v1\n  dead s1\n  dead s0\n  return v10\n}\n",
         0,
         &[],
     );
@@ -258,20 +257,26 @@ fn roles_hold_or_stop_the_run() {
     let two = |head: &str, mid: &str, tail: &str, stat: bool| {
         let (setup, fini) = if stat {
             (
-                "  v4: ptr = static d0\n  v5: u64 = const 0\n  v6: ptr = static d0\n  v7: u64 = const 0\n  v8: u8 = const 0\n  v9: u8 = const 0\n  v10: u64 = const 0\n",
+                "  carrier a0 static d0 len 1\n  carrier a4 static d0 len 1\n",
                 "",
             )
         } else {
             (
-                "  v4: ptr, v5: u64 = alloc for seq u8 capacity v1 align 8 charge v1\n  v6: ptr, v7: u64 = alloc for seq u8 capacity v1 align 8 charge v1\n  v8: u8 = const 5\n  v9: u8 = const 6\n  address a8\n  store a8, v8\n  address a9\n  store a9, v9\n  v10: u64 = const 8\n",
+                "  v4: ptr(storage seq u8), v5: u64 = alloc for seq u8 capacity v1 align 8 charge v1\n  v6: ptr(storage seq u8), v7: u64 = alloc for seq u8 capacity v1 align 8 charge v1\n  v8: u8 = const 5\n  v9: u8 = const 6\n  address a8\n  store a8, v8\n  address a9\n  store a9, v9\n  v10: u64 = const 8\n  store a1, v4\n  store a2, v3\n  store a3, v10\n  store a5, v6\n  store a6, v3\n  store a7, v10\n",
                 "  free v4 charge v1\n  free v6 charge v1\n",
             )
         };
+        let extra_addrs = if stat {
+            ""
+        } else {
+            "  addr a8 = v4 index v0 : u8\n  addr a9 = v6 index v0 : u8\n"
+        };
+        let res = if stat { "v4" } else { "v11" };
         let text = format!(
             "static d0 = align 1 hex 05\nsig g0 = (&mut t0, &mut t0) -> (u8)\nsig g1 = () -> (u8)\nsig g2 = (&mut t0, &mut t0) -> ()\ninst n0 = core@1/m/f [] []\ninst n1 = core@1/m/main [] []\ninst n2 = core@1/m/swap [] []\n\
-             fn f0 = n0 g0 {{\n  addr a0 = v0 byte v2 : ptr\n  addr a1 = v1 byte v2 : ptr\n  addr a2 = v3 index v2 : u8\n{head}b0(v0: ptr, v1: ptr):\n  v2: u64 = const 0\n  address a0\n  address a1\n  v3: ptr = read a0\n  address a2\n  v4: u8 = read a2\n{mid}{tail}}}\n\
-             fn f1 = n1 g1 {{\n  slot s0 = t0\n  slot s1 = t0\n  addr a0 = s0 : t0\n  addr a1 = s0 byte v0 : ptr\n  addr a2 = s0 byte v1 : u64\n  addr a3 = s0 byte v2 : u64\n  addr a4 = s1 : t0\n  addr a5 = s1 byte v0 : ptr\n  addr a6 = s1 byte v1 : u64\n  addr a7 = s1 byte v2 : u64\n  addr a8 = v4 index v0 : u8\n  addr a9 = v6 index v0 : u8\nb0:\n  live s0\n  live s1\n  v0: u64 = const 0\n  v1: u64 = const 8\n  v2: u64 = const 16\n  v3: u64 = const 1\n{setup}  address a0\n  address a1\n  address a2\n  address a3\n  address a4\n  address a5\n  address a6\n  address a7\n  store a1, v4\n  store a2, v3\n  store a3, v10\n  store a5, v6\n  store a6, v3\n  store a7, v10\n  v11: u8 = call f0 g0 (&a0, &a4)\n{fini}  dead s1\n  dead s0\n  return v11\n}}\n\
-             fn f2 = n2 g2 {{\n  slot s0 = t0\n  addr a0 = s0 : t0\n  addr a1 = v0 : t0\n  addr a2 = v1 : t0\nb0(v0: ptr, v1: ptr):\n  live s0\n  v2: u64 = const 24\n  address a0\n  address a1\n  address a2\n  copy a0, a1, v2\n  copy a1, a2, v2\n  copy a2, a0, v2\n  dead s0\n  return\n}}\n"
+             fn f0 = n0 g0 {{\n  addr a0 = v0 field 0 seq data : ptr(storage seq u8)\n  addr a1 = v1 field 0 seq data : ptr(storage seq u8)\n  addr a2 = v3 index v2 : u8\n{head}b0(v0: ptr(place t0), v1: ptr(place t0)):\n  v2: u64 = const 0\n  address a0\n  address a1\n  v3: ptr(storage seq u8) = read a0\n  address a2\n  v4: u8 = read a2\n{mid}{tail}}}\n\
+             fn f1 = n1 g1 {{\n  slot s0 = t0\n  slot s1 = t0\n  addr a0 = s0 : t0\n  addr a1 = s0 field 0 seq data : ptr(storage seq u8)\n  addr a2 = s0 field 0 seq len : u64\n  addr a3 = s0 field 0 seq cap : u64\n  addr a4 = s1 : t0\n  addr a5 = s1 field 0 seq data : ptr(storage seq u8)\n  addr a6 = s1 field 0 seq len : u64\n  addr a7 = s1 field 0 seq cap : u64\n{extra_addrs}b0:\n  live s0\n  live s1\n  v0: u64 = const 0\n  v1: u64 = const 8\n  v2: u64 = const 16\n  v3: u64 = const 1\n  address a0\n  address a1\n  address a2\n  address a3\n  address a4\n  address a5\n  address a6\n  address a7\n{setup}  {res}: u8 = call f0 g0 (&a0, &a4)\n{fini}  dead s1\n  dead s0\n  return {res}\n}}\n\
+             fn f2 = n2 g2 {{\n  slot s0 = t0\n  addr a0 = s0 : t0\n  addr a1 = v0 : t0\n  addr a2 = v1 : t0\nb0(v0: ptr(place t0), v1: ptr(place t0)):\n  live s0\n  v2: u64 = const 24\n  address a0\n  address a1\n  address a2\n  copy a0, a1, v2\n  copy a1, a2, v2\n  copy a2, a0, v2\n  dead s0\n  return\n}}\n"
         );
         let r = run(&text, 1, &[]);
         (text, r)
@@ -279,7 +284,7 @@ fn roles_hold_or_stop_the_run() {
     let sum = |v: u32| {
         let (y, z) = (v + 1, v + 2);
         format!(
-            "  v{v}: ptr = read a1\n  address a3\n  v{y}: u8 = read a3\n  v{z}: u8 = add v4, v{y}\n  return v{z}\n"
+            "  v{v}: ptr(storage seq u8) = read a1\n  address a3\n  v{y}: u8 = read a3\n  v{z}: u8 = add v4, v{y}\n  return v{z}\n"
         )
     };
     let read_b = |v: u32| format!("  addr a3 = v{v} index v2 : u8\n");
@@ -350,7 +355,7 @@ fn roles_hold_or_stop_the_run() {
     // stand-in copy changes what the comparison sees.
     let (text, _) = two(
         &format!("{}  addr a4 = v0 : t0\n  addr a5 = v1 : t0\n", read_b(8)),
-        "  address a4\n  address a5\n  v5: ptr = pointer a4\n  v6: ptr = pointer a5\n  v7: bool = eq v5, v6\n",
+        "  address a4\n  address a5\n  v5: ptr(place t0) = pointer a4\n  v6: ptr(place t0) = pointer a5\n  v7: bool = eq v5, v6\n",
         &sum(8),
         true,
     );
@@ -383,8 +388,8 @@ fn roles_hold_or_stop_the_run() {
     // written through a's data and read through b's, 5 + 7.
     let (_, shared) = two(
         &format!("{}  addr a4 = v8 index v2 : u8\n", read_b(10)),
-        "  v5: u64 = const 8\n  v6: ptr, v7: u64 = alloc for seq u8 capacity v5 align 8 charge v5\n  store a0, v6\n  store a1, v6\n  v8: ptr = read a0\n  address a4\n  v9: u8 = const 7\n  store a4, v9\n",
-        "  v10: ptr = read a1\n  address a3\n  v11: u8 = read a3\n  free v6 charge v5\n  v12: u8 = add v4, v11\n  return v12\n",
+        "  v5: u64 = const 8\n  v6: ptr(storage seq u8), v7: u64 = alloc for seq u8 capacity v5 align 8 charge v5\n  store a0, v6\n  store a1, v6\n  v8: ptr(storage seq u8) = read a0\n  address a4\n  v9: u8 = const 7\n  store a4, v9\n",
+        "  v10: ptr(storage seq u8) = read a1\n  address a3\n  v11: u8 = read a3\n  free v6 charge v5\n  v12: u8 = add v4, v11\n  return v12\n",
         false,
     );
     assert_eq!(shared, Ok(eval::Outcome::Returned(vec![12])));
@@ -402,12 +407,12 @@ type t0 = own \"List[u8]\" {{ items: seq u8 }}
 sig g0 = (&view t0) -> (u8)
 inst n0 = core@1/m/read_slot [] []
 fn f0 = n0 g0 {{
-  addr a0 = v0 byte v1 : ptr
+  addr a0 = v0 field 0 seq data : ptr(storage seq u8)
   addr a1 = v2 index v1 : u8
-b0(v0: ptr):
+b0(v0: ptr(place t0)):
   v1: u64 = const 0
   address a0
-  v2: ptr = read a0
+  v2: ptr(storage seq u8) = read a0
   address a1
   v3: u8 = read a1
   v4: u64 = const 1

@@ -76,39 +76,7 @@ int deferred_use_order() {
     return 1;
 }
 
-// LLVM backpatches an object header after writing its payload. Exercise
-// patches on either side of a flush and across it, then reuse the stream.
-int object_stream_patches() {
-    auto file = cantFail(open_part_spool(nullptr));
-    hirsel_llvm::ObjectStream stream(file);
-    std::string io_error, backend_error;
-    std::vector<std::pair<hirsel_llvm::ObjectRange, std::string>> objects;
-    for (size_t length : {128u, 65536u, 17u}) {
-        std::string expected(length, 'a');
-        stream.write(expected.data(), length / 2);
-        if (length != 17) stream.flush();
-        stream.write(expected.data() + length / 2, length - length / 2);
-        for (size_t at : {size_t(0), length / 2 - 1, length - 2}) {
-            stream.pwrite("xy", 2, at);
-            expected.replace(at, 2, "xy");
-        }
-        auto rewrite = [](MutableArrayRef<char> bytes) {
-            bytes.back() = 'z';
-            return Error::success();
-        };
-        expected.back() = 'z';
-        objects.emplace_back(stream.finish(true, rewrite, io_error, backend_error), std::move(expected));
-        if (!io_error.empty() || !backend_error.empty()) return 1;
-    }
-    for (auto &[range, expected] : objects) {
-        SmallVector<char, 0> bytes;
-        if (!range.read(bytes, io_error) || StringRef(bytes.data(), bytes.size()) != expected) return 1;
-    }
-    return 0;
-}
-
 int part_delivery() {
-    if (object_stream_patches()) return 1;
     InitializeNativeTargetAsmPrinter();
     LLVMContext context;
     Triple triple(sys::getDefaultTargetTriple());

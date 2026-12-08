@@ -1356,6 +1356,17 @@ fn parse_pack_filename(raw: Bytes, from: u64, end: u64) -> Option[(u64, bool)] {
     Some((seq, temporary))
 }
 
+// Reclaim every canonical p-<seq>.tmp and every canonical p-<seq> absent from
+// the validated positive inventory (L ∪ C) in O(1) memory, closing the
+// directory stream before unlinking each sorted batch (v2.145, AP21 step 5).
+fn cleanup_dead_packs(
+    d: Dir,
+    inventory: Map[u64, pages.PagePack],
+    mut name: String,
+) -> Result[(), types.Failure] waits {
+    cleanup_dead_packs_keeping(d, inventory, None, mut name)
+}
+
 pub fn cleanup_dead_packs_keeping(
     d: Dir,
     inventory: Map[u64, pages.PagePack],

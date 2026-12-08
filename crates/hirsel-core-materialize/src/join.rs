@@ -27,6 +27,7 @@ struct Remap {
     types: Vec<TypeId>,
     fresh_types: Vec<usize>,
     signatures: Vec<SigId>,
+    pointees: Vec<PtId>,
     functions: Vec<FuncId>,
     statics: Vec<StaticId>,
     items: Vec<ItemId>,
@@ -37,6 +38,9 @@ impl renumber::Renumber for Remap {
     }
     fn signature(&mut self, signature: SigId) -> SigId {
         self.signatures[signature.index()]
+    }
+    fn pointee(&mut self, pointee: PtId) -> PtId {
+        self.pointees[pointee.index()]
     }
     fn function(&mut self, function: FuncId) -> FuncId {
         self.functions[function.index()]
@@ -110,6 +114,7 @@ pub struct Join<'e> {
     closed_shapes: HashMap<Row, ContentHash>,
     type_closures: HashMap<ContentHash, TypeRef>,
     signatures: HashMap<Signature, SigId>,
+    pointees: HashMap<Pointee, PtId>,
     instances: HashMap<InstanceKey, InstanceId>,
     functions: HashMap<ContentHash, FuncId>,
     statics: Rows,
@@ -127,6 +132,7 @@ impl<'e> Join<'e> {
             closed_shapes: HashMap::default(),
             type_closures: HashMap::default(),
             signatures: HashMap::default(),
+            pointees: HashMap::default(),
             instances: HashMap::default(),
             functions: HashMap::default(),
             statics: Rows::default(),
@@ -151,7 +157,7 @@ impl<'e> Join<'e> {
             // Without row references or hooks, the shape alone determines
             // its ABI closure digest across all units of this join.
             let numbered = shape.numbered();
-            let closure = || module.abi_closure_hash(TypeId(i as u32));
+            let closure = || module.abi_closure(TypeId(i as u32)).hash;
             let digest = if numbered {
                 closure()
             } else if let Some(&digest) = self.closed_shapes.get(shape) {
@@ -178,18 +184,231 @@ impl<'e> Join<'e> {
                 merge_hooks.push((i, TypeId(row.0)));
             }
         }
-        for signature in &module.signatures {
-            let mut signature = signature.clone();
-            renumber::signature(&mut map, &mut signature);
-            let id = *self
-                .signatures
-                .entry(signature)
-                .or_insert_with_key(|signature| {
-                    let id = SigId(out.signatures.len() as u32);
-                    out.signatures.push(signature.clone());
+        let mut fresh_computed = Vec::new();
+        for data in &module.statics {
+            let statics = std::cell::RefCell::new(&mut out.statics);
+            let append = |data| {
+                let mut statics = statics.borrow_mut();
+                statics.push(data);
+                statics.len() as u32 - 1
+            };
+            let id = match data {
+                Static::Bytes { align, bytes } => {
+                    let id = self.statics.intern(
+                        bytes,
+                        |row| {
+                            statics.borrow()[row as usize].literal_bytes() == Some(bytes.as_slice())
+                        },
+                        || append(data.clone()),
+                    );
+                    if let Static::Bytes { align: held, .. } =
+                        &mut statics.borrow_mut()[id as usize]
+                    {
+                        *held = (*held).max(*align);
+                    }
                     id
-                });
-            map.signatures.push(id);
+                }
+                Static::Aggregate { ty, value } => {
+                    let joined = Static::Aggregate {
+                        ty: map.types[ty.index()],
+                        value: value.clone(),
+                    };
+                    self.aggregates.intern(
+                        &joined,
+                        |row| statics.borrow()[row as usize] == joined,
+                        || append(joined.clone()),
+                    )
+                }
+                // One slot per constant: every reader binds the same value.
+                Static::Computed { ty, constant } => self.computed.intern(
+                    constant,
+                    |row| match &statics.borrow()[row as usize] {
+                        Static::Computed { constant: held, .. } => held == constant,
+                        _ => false,
+                    },
+                    || {
+                        let id = append(Static::Computed {
+                            ty: ty.clone(),
+                            constant: constant.clone(),
+                        });
+                        fresh_computed.push(StaticId(id));
+                        id
+                    },
+                ),
+            };
+            map.statics.push(StaticId(id));
+        }
+        {
+            struct ResolveCtx<'a> {
+                src: &'a Module,
+                types: &'a [TypeId],
+                statics: &'a [StaticId],
+                out_sigs: &'a mut Vec<Signature>,
+                out_pts: &'a mut Vec<Pointee>,
+                sig_table: &'a mut HashMap<Signature, SigId>,
+                pt_table: &'a mut HashMap<Pointee, PtId>,
+                sig_memo: &'a mut [Option<SigId>],
+                pt_memo: &'a mut [Option<PtId>],
+            }
+            impl ResolveCtx<'_> {
+                fn resolve_sig(&mut self, i: usize) -> SigId {
+                    if let Some(id) = self.sig_memo[i] {
+                        return id;
+                    }
+                    let mut pts = Vec::new();
+                    let s = &self.src.signatures[i];
+                    for p in &s.params {
+                        if let Param::Value(Ty::Ptr(pt))
+                        | Param::Address {
+                            place: PlaceTy::Value(Ty::Ptr(pt)),
+                            ..
+                        } = *p
+                        {
+                            pts.push(pt);
+                        }
+                    }
+                    for &r in &s.results {
+                        if let Ty::Ptr(pt) = r {
+                            pts.push(pt);
+                        }
+                    }
+                    for pt in pts {
+                        self.resolve_pt(pt.index());
+                    }
+                    let mut sig = self.src.signatures[i].clone();
+                    for p in &mut sig.params {
+                        match p {
+                            Param::Value(Ty::Ptr(pt)) => *pt = self.pt_memo[pt.index()].unwrap(),
+                            Param::Address {
+                                place: PlaceTy::Declared(t),
+                                ..
+                            } => *t = self.types[t.index()],
+                            Param::Address {
+                                place: PlaceTy::Value(Ty::Ptr(pt)),
+                                ..
+                            } => *pt = self.pt_memo[pt.index()].unwrap(),
+                            _ => {}
+                        }
+                    }
+                    for r in &mut sig.results {
+                        if let Ty::Ptr(pt) = r {
+                            *pt = self.pt_memo[pt.index()].unwrap();
+                        }
+                    }
+                    sig.dest = sig.dest.map(|t| self.types[t.index()]);
+                    let id = *self.sig_table.entry(sig).or_insert_with_key(|sig| {
+                        let id = SigId(self.out_sigs.len() as u32);
+                        self.out_sigs.push(sig.clone());
+                        id
+                    });
+                    self.sig_memo[i] = Some(id);
+                    id
+                }
+                fn resolve_pt(&mut self, i: usize) -> PtId {
+                    if let Some(id) = self.pt_memo[i] {
+                        return id;
+                    }
+                    struct Collect {
+                        sigs: Vec<usize>,
+                        pts: Vec<usize>,
+                    }
+                    impl hirsel_core_layout::RefVisit for Collect {
+                        fn ty(&mut self, _: TypeRef) {}
+                        fn sig(&mut self, s: hirsel_core_layout::SigRef) {
+                            self.sigs.push(s.index());
+                        }
+                        fn pointee(&mut self, p: PtId) {
+                            self.pts.push(p.index());
+                        }
+                    }
+                    let mut deps = Collect {
+                        sigs: Vec::new(),
+                        pts: Vec::new(),
+                    };
+                    self.src.pointees[i].for_each_ref(&mut deps);
+                    for s in deps.sigs {
+                        self.resolve_sig(s);
+                    }
+                    for p in deps.pts {
+                        self.resolve_pt(p);
+                    }
+                    let mut pt = self.src.pointees[i].clone();
+                    match &mut pt {
+                        Pointee::Static(d) => *d = self.statics[d.index()],
+                        other => {
+                            struct MapPt<'a> {
+                                types: &'a [TypeId],
+                                sigs: &'a [Option<SigId>],
+                                pts: &'a [Option<PtId>],
+                            }
+                            impl hirsel_core_layout::RefMap for MapPt<'_> {
+                                fn ty(&mut self, r: TypeRef) -> TypeRef {
+                                    TypeRef(self.types[r.index()].0)
+                                }
+                                fn sig(
+                                    &mut self,
+                                    s: hirsel_core_layout::SigRef,
+                                ) -> hirsel_core_layout::SigRef {
+                                    hirsel_core_layout::SigRef(self.sigs[s.index()].unwrap().0)
+                                }
+                                fn pointee(&mut self, p: PtId) -> PtId {
+                                    self.pts[p.index()].unwrap()
+                                }
+                            }
+                            other.map_refs(&mut MapPt {
+                                types: self.types,
+                                sigs: self.sig_memo,
+                                pts: self.pt_memo,
+                            });
+                        }
+                    }
+                    let id = *self.pt_table.entry(pt).or_insert_with_key(|pt| {
+                        let id = hirsel_core_layout::PtRef(self.out_pts.len() as u32);
+                        self.out_pts.push(pt.clone());
+                        id
+                    });
+                    self.pt_memo[i] = Some(id);
+                    id
+                }
+            }
+            let mut sig_memo = vec![None; module.signatures.len()];
+            let mut pt_memo = vec![None; module.pointees.len()];
+            let mut ctx = ResolveCtx {
+                src: &module,
+                types: &map.types,
+                statics: &map.statics,
+                out_sigs: &mut out.signatures,
+                out_pts: &mut out.pointees,
+                sig_table: &mut self.signatures,
+                pt_table: &mut self.pointees,
+                sig_memo: &mut sig_memo,
+                pt_memo: &mut pt_memo,
+            };
+            for i in 0..module.signatures.len() {
+                ctx.resolve_sig(i);
+            }
+            for i in 0..module.pointees.len() {
+                ctx.resolve_pt(i);
+            }
+            map.signatures = sig_memo.into_iter().map(Option::unwrap).collect();
+            map.pointees = pt_memo.into_iter().map(Option::unwrap).collect();
+        }
+        for id in fresh_computed {
+            if let Static::Computed { ty, .. } = &mut out.statics[id.index()] {
+                struct ComputedRemap<'a>(&'a Remap);
+                impl hirsel_core_layout::RefMap for ComputedRemap<'_> {
+                    fn ty(&mut self, r: TypeRef) -> TypeRef {
+                        TypeRef(self.0.types[r.index()].0)
+                    }
+                    fn sig(&mut self, s: hirsel_core_layout::SigRef) -> hirsel_core_layout::SigRef {
+                        hirsel_core_layout::SigRef(self.0.signatures[s.index()].0)
+                    }
+                    fn pointee(&mut self, p: PtId) -> PtId {
+                        self.0.pointees[p.index()]
+                    }
+                }
+                ty.map_refs(&mut ComputedRemap(&map));
+            }
         }
         let instance_ids: Vec<_> = module
             .instances
@@ -248,71 +467,6 @@ impl<'e> Join<'e> {
                 id
             });
             map.functions.push(id);
-        }
-        for data in &module.statics {
-            let statics = std::cell::RefCell::new(&mut out.statics);
-            let append = |data| {
-                let mut statics = statics.borrow_mut();
-                statics.push(data);
-                statics.len() as u32 - 1
-            };
-            let id = match data {
-                Static::Bytes { align, bytes } => {
-                    let id = self.statics.intern(
-                        bytes,
-                        |row| {
-                            statics.borrow()[row as usize].literal_bytes() == Some(bytes.as_slice())
-                        },
-                        || append(data.clone()),
-                    );
-                    if let Static::Bytes { align: held, .. } =
-                        &mut statics.borrow_mut()[id as usize]
-                    {
-                        *held = (*held).max(*align);
-                    }
-                    id
-                }
-                Static::Aggregate { ty, value } => {
-                    let joined = Static::Aggregate {
-                        ty: map.types[ty.index()],
-                        value: value.clone(),
-                    };
-                    self.aggregates.intern(
-                        &joined,
-                        |row| statics.borrow()[row as usize] == joined,
-                        || append(joined.clone()),
-                    )
-                }
-                // One slot per constant: every reader binds the same value.
-                Static::Computed { ty, constant } => self.computed.intern(
-                    constant,
-                    |row| match &statics.borrow()[row as usize] {
-                        Static::Computed { constant: held, .. } => held == constant,
-                        _ => false,
-                    },
-                    || {
-                        let mut ty = ty.clone();
-                        struct ComputedRemap<'a>(&'a Remap);
-                        impl hirsel_core_layout::RefMap for ComputedRemap<'_> {
-                            fn ty(&mut self, r: TypeRef) -> TypeRef {
-                                TypeRef(self.0.types[r.index()].0)
-                            }
-                            fn sig(
-                                &mut self,
-                                s: hirsel_core_layout::SigRef,
-                            ) -> hirsel_core_layout::SigRef {
-                                hirsel_core_layout::SigRef(self.0.signatures[s.index()].0)
-                            }
-                        }
-                        ty.map_refs(&mut ComputedRemap(&map));
-                        append(Static::Computed {
-                            ty,
-                            constant: constant.clone(),
-                        })
-                    },
-                ),
-            };
-            map.statics.push(StaticId(id));
         }
         for item in &module.items {
             let items = std::cell::RefCell::new(&mut out.items);

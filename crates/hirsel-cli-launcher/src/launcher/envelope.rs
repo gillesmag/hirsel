@@ -77,7 +77,7 @@ pub fn write_envelope(
         writeln!(file, "{}={n}", field.key)?;
     }
     let (_, staged) = file.into_parts();
-    hirsel_durable_publish::durable_publish(&staged, &state.join(ENVELOPE_FILE))?;
+    hirsel_host_tools::durable_publish(&staged, &state.join(ENVELOPE_FILE))?;
     staged.keep()?;
     Ok(())
 }

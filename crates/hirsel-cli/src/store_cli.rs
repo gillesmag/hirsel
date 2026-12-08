@@ -141,7 +141,7 @@ pub(in crate::request) fn online_snapshot(
                 .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666))
                 .tempfile_in(beside)?;
             io::Write::write_all(&mut staged, &bytes)?;
-            hirsel_durable_publish::durable_publish(&staged.into_temp_path(), to)?;
+            hirsel_host_tools::durable_publish(&staged.into_temp_path(), to)?;
             Ok(0)
         }
         other => host_refused(other, "snapshot"),

@@ -6,7 +6,7 @@ sig g0 = () -> ()
 inst n0 = test@0/message/run [] []
 fn f0 = n0 g0 {
   slot s0 = t0
-  addr a0 = s0 field 0 : ptr
+  addr a0 = s0 field 0 : ptr(storage seq u8)
   addr a1 = s0 field 0 byte v0 : u64
   addr a2 = s0 field 0 byte v1 : u64
   addr a3 = s0 : t0
@@ -15,7 +15,7 @@ b0:
   live s0
   v0: u64 = const 8
   v1: u64 = const 16
-  v2: ptr, v3: u64 = alloc for seq u8 capacity v0 align 8 charge v0
+  v2: ptr(storage seq u8), v3: u64 = alloc for seq u8 capacity v0 align 8 charge v0
   address a0
   address a1
   address a2

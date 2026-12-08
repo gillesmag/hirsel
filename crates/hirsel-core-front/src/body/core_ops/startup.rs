@@ -16,7 +16,19 @@ impl Cx<'_, '_, '_> {
             let descriptor = vals.first().copied().flatten()?;
             let word = Ty::Scalar(Scalar::U64);
             let descriptor = match self.b.values[descriptor.index()] {
-                Ty::Ptr => self.reinterpret(descriptor, Ty::Ptr, word, n)?,
+                Ty::Ptr(_) => {
+                    let bits = self.value(word);
+                    self.inst(
+                        Inst::Convert {
+                            result: bits,
+                            flag: None,
+                            operand: descriptor,
+                            mode: ConvertMode::PtrToInt,
+                        },
+                        n,
+                    );
+                    bits
+                }
                 ty if ty == word => descriptor,
                 _ => return None,
             };
@@ -255,7 +267,6 @@ impl Cx<'_, '_, '_> {
     }
 
     fn startup_handle(&mut self, binding: u16, result: TyId, n: NodeId) -> Option<Option<ValueId>> {
-        let u = Ty::Scalar(Scalar::U64);
         let operation = match u16::MAX - binding {
             3 => RtOp::LifecycleSession,
             4 => RtOp::StartupScratch,

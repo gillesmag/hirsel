@@ -103,10 +103,11 @@ def macho_initializers(data):
     return found
 
 
-# Program archives supply Hirsel executables and embed archives. They refuse
-# Mach-O initializers but preserve ELF lifecycle sections (EMB-1). Host archives
-# supply standalone host tools, which may need Mach-O initializers, such as
-# mimalloc's `override` constructor in the Store retain helper.
+# An archive's role, declared by the Buck rule that builds it. A program
+# archive is linked into Hirsel images by the program link kit. A host archive
+# is the main of a standalone host tool (the Store retain helper): an ordinary
+# executable whose initializers its host linker and loader run, such as
+# mimalloc's `override` constructor under hirsel_guard.
 ROLES = ("program", "host")
 
 

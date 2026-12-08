@@ -1152,6 +1152,29 @@ fn open_place_answer(r: Rig, hub: launcher.Child, n: u64) -> Option[Bytes] {
     None
 }
 
+fn open_publish_request(source: String) -> Bytes {
+    open_publish_tree(source, list.new())
+}
+
+fn open_publish_tree(source: String, grants: List[String]) -> Bytes {
+    let mut tree: Bytes = list.new()
+    frame_field(mut tree, ".")
+    list.put_word_le(mut tree, list.len(grants))
+    for grant in grants {
+        frame_field(mut tree, grant)
+    }
+    list.put_word_le(mut tree, 2u64)
+    frame_field(mut tree, "hirsel.hcfg")
+    frame_field(mut tree, source)
+    frame_field(mut tree, "hirsel.lock")
+    frame_field(mut tree, "pkg_v1.Lock(packages: [])\n")
+    let mut request: Bytes = list.new()
+    list.push(mut request, 5u8)
+    list.put_word_le(mut request, list.len(tree))
+    list.append(mut request, tree)
+    place_request(take request, list.new())
+}
+
 @test
 fn open_ensure_requires_template(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 4u64)
@@ -1497,6 +1520,21 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     unplug(mut r)
     open_narrowing_law(c, rnd)
     Ok(())
+}
+
+fn open_upgrade_request(key: String, recipe: u8, all: u8) -> Bytes {
+    let mut body: Bytes = list.new()
+    list.push(mut body, 6u8)
+    frame_field(mut body, key)
+    list.put_word_le(mut body, 9u64)
+    list.push(mut body, all)
+    list.put_word_le(mut body, 0u64)
+    list.put_word_le(mut body, 0u64)
+    list.put_word_le(mut body, 0u64)
+    list.put_word_le(mut body, 1u64)
+    list.put_word_le(mut body, 32u64)
+    list.append(mut body, bytes_of(32u64, recipe))
+    body
 }
 
 fn cold_law_opened(at: u64) -> runner.HostReply {

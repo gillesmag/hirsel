@@ -113,19 +113,21 @@ impl Cx<'_, '_, '_> {
             return None;
         };
         let item = types[0];
+        let item_row = self.runtime_type(item, n)?;
+        let item_ptr = self.e.decl_ptr(item_row);
         let (_, at) = self.runtime_place(ty, value, n)?;
         let tag = self.net_case(at, n);
         let some = self.runtime_compare(Ty::Scalar(Scalar::U32), tag, 1, n)?;
         let yes = self.new_block(&[]);
         let no = self.new_block(&[]);
-        let join = self.new_block(&[Ty::Ptr]);
+        let join = self.new_block(&[item_ptr]);
         self.runtime_branch(some, yes, no, n);
         self.start(yes);
         let carrier = self.runtime_field(at, &[Step::CaseField { case: 1, field: 0 }], item, n)?;
         let carrier = self.pointer(carrier, n);
         self.jump(join, &[carrier], n);
         self.start(no);
-        let null = self.konst(Ty::Ptr, 0, n)?;
+        let null = self.konst(item_ptr, 0, n)?;
         self.jump(join, &[null], n);
         self.start(join);
         Some(self.block_params(join)[0])

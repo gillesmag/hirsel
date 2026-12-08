@@ -10,10 +10,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/dns_cloudflare",
                 major: 1,
-                root: "sha256:8d8b17c87490f4e716a1c78eda4c62a394cea3d4d18a786191ce1709a78f5812",
+                root: "sha256:ddc3f0a139584b3178fd575b876a50cfa969a21ede3d56f0ceb7c0405b14179d",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/certs",
-                    rev: "55883c560e97a6e5550bebcc6dcba48b056b1d62",
+                    rev: "fc4862c8bad90e1c58f9d35d4166980f678e707d",
                     reference: None,
                     dir: Some("dns_cloudflare"),
                 ),
@@ -25,10 +25,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/dns_route53",
                 major: 1,
-                root: "sha256:caf704109323ae334c4491818ada9a78c4258b04aee96b86042ed5cf24802aa7",
+                root: "sha256:6f947cd7c4f4e49a0b9f95b6d1e28661504b811aeba488e0856b6ef7dd24a241",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/certs",
-                    rev: "55883c560e97a6e5550bebcc6dcba48b056b1d62",
+                    rev: "89070e19862d0918fc597d08008d51d209d8df92",
                     reference: None,
                     dir: Some("dns_route53"),
                 ),
@@ -43,10 +43,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/certs",
                 major: 1,
-                root: "sha256:06609593845919297a1e789e97a835bafb9eb7cb4555ebf3f65759409f5533e8",
+                root: "sha256:146bedacfda958227fded77a113c652b8f1f4c7bccbdb820d8a078e8d172e784",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/certs",
-                    rev: "55883c560e97a6e5550bebcc6dcba48b056b1d62",
+                    rev: "7fafd0e60eb018a4bb370b90f9f4de95d17cd48d",
                     reference: None,
                     dir: Some("certs"),
                 ),

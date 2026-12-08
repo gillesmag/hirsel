@@ -535,7 +535,7 @@ fn register_query[
     ) -> Queried waits {
         run_query_body(kept, ca, cr, h, select, caller, arg, steps, look)
     }
-    let adapter: StaticFn[
+    let adapter: BoundAdapter[
         fn(
             BoundQuery[Outer, H, Env, A, R],
             Slots[Outer],

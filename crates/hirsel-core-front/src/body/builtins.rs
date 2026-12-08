@@ -32,11 +32,9 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ) => (1, 2),
         ("list" | "deque" | "heap", "slots_put" | "slots_shift") => (1, 3),
         ("list" | "deque" | "heap", "slots_move" | "slots_list_move") => (1, 5),
-        (
-            "int" | "string" | "list" | "deque" | "log" | "compiler" | "hashbank" | "crc32c"
-            | "crc64nvme",
-            "work_steps",
-        ) => (0, 2),
+        ("int" | "string" | "list" | "deque" | "log" | "compiler" | "hashbank", "work_steps") => {
+            (0, 2)
+        }
         ("string", "base64_tail_publish") => (0, 2),
         ("string", "base64_tail_lanes") => (0, 3),
         ("string", "base64_tail_quad") => (0, 6),
@@ -88,7 +86,8 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ("check", "xxh3_short") => (0, 1),
         ("check", "xxh3_short_inline") => (0, 2),
         ("check", "xxh3_stripe" | "xxh3_stripes") => (0, 4),
-        ("crc32c" | "crc64nvme", "native_update") => (0, 2),
+        ("crc32c" | "crc64nvme", "update") => (0, 2),
+        ("crc32c" | "crc64nvme", "combine") => (0, 3),
         ("telemetry", "emit") => (1, 3),
         ("telemetry", "open") => (0, 2),
         ("telemetry", "close") => (1, 4),
@@ -150,21 +149,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 ),
                 "view_inline" => {
                     let count = self.inline_byte_count(types[0])?;
-                    let len = self.konst(Ty::Scalar(Scalar::U64), count, n)?;
-                    let data = if count == 0 {
-                        self.konst(Ty::Ptr, 0, n)?
-                    } else {
-                        vals[0]?
-                    };
-                    Some(self.sequence_slice(
-                        scalar(Scalar::U8),
-                        data,
-                        len,
-                        vals[1]?,
-                        vals[2]?,
-                        result,
-                        n,
-                    ))
+                    Some(self.inline_byte_slice(count, vals[0], vals[1]?, vals[2]?, result, n))
                 }
                 "freeze" => Some(self.freeze_bytes(vals[0]?, result, n)),
                 "as_bytes" => Some(self.view_frozen_bytes(vals[0]?, result, n)),
@@ -219,7 +204,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return Some(None);
         }
         if name == "work_steps"
-            && matches!(module, [m] if matches!(m.as_str(), "int" | "string" | "list" | "deque" | "log" | "compiler" | "hashbank" | "crc32c" | "crc64nvme"))
+            && matches!(module, [m] if matches!(m.as_str(), "int" | "string" | "list" | "deque" | "log" | "compiler" | "hashbank"))
         {
             // MEM-30's work charge for a loop written in core source: the
             // table row is named by a constant code (hirsel_core_ids
@@ -302,12 +287,27 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             };
         }
         let checksum = match (module, name) {
-            ([m], "native_update") if m == "crc32c" => Some((RtOp::Crc32c, Scalar::U32)),
-            ([m], "native_update") if m == "crc64nvme" => Some((RtOp::Crc64Nvme, Scalar::U64)),
+            ([m], "update") if m == "crc32c" => Some((RtOp::Crc32c, Scalar::U32)),
+            ([m], "update") if m == "crc64nvme" => Some((RtOp::Crc64Nvme, Scalar::U64)),
             _ => None,
         };
         if let Some((op, width)) = checksum {
             return Some(self.crc_update(op, width, vals[0]?, vals[1]?, n));
+        }
+        if name == "combine" {
+            let op = match module {
+                [m] if m == "crc32c" => Some(RtOp::Crc32cCombine),
+                [m] if m == "crc64nvme" => Some(RtOp::Crc64NvmeCombine),
+                _ => None,
+            };
+            if let Some(op) = op {
+                let args = [
+                    Arg::Value(vals[0]?),
+                    Arg::Value(vals[1]?),
+                    Arg::Value(vals[2]?),
+                ];
+                return Some(Some(self.runtime_row(op, &args, n)?[0]));
+            }
         }
         if module == ["telemetry"] {
             return match name {
@@ -406,9 +406,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> Option<ValueId> {
         use hirsel_core_ids::work_steps::table;
         let u64_ = Ty::Scalar(Scalar::U64);
+        let byte_storage = self.e.byte_storage_ptr();
         let args = carriers.map(|carrier| {
             [
-                Arg::Value(self.read_sequence_word(carrier, 0, Ty::Ptr, n)),
+                Arg::Value(self.read_sequence_word(carrier, 0, byte_storage, n)),
                 Arg::Value(self.read_sequence_word(carrier, 8, u64_, n)),
             ]
         });
@@ -565,23 +566,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             _ => return None,
         };
         let slot = self.result_slot(PlaceTy::Declared(id), n);
+        self.inst(
+            Inst::Carrier {
+                to: slot,
+                kind: hirsel_core_ir::CarrierKind::Empty,
+            },
+            n,
+        );
         let pointer = self.pointer(slot, n);
-        let null = self.konst(Ty::Ptr, 0, n)?;
-        let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
-        // An own List or String's words are typed (FORM #113), capacity before len so
-        // a len store is checked against it; a Map or slots header is three raw words.
-        match self.seq_carrier(ty, n) {
-            Some(carrier) => {
-                self.set_carrier_word(pointer, carrier, SeqWord::Data, null, n);
-                self.set_carrier_word(pointer, carrier, SeqWord::Cap, zero, n);
-                self.set_carrier_word(pointer, carrier, SeqWord::Len, zero, n);
-            }
-            None => {
-                self.sequence_word(pointer, 0, Ty::Ptr, null, n);
-                self.sequence_word(pointer, 8, Ty::Scalar(Scalar::U64), zero, n);
-                self.sequence_word(pointer, 16, Ty::Scalar(Scalar::U64), zero, n);
-            }
-        }
         self.temp(ty, Some(pointer));
         Some(pointer)
     }

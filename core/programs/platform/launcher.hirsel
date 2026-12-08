@@ -74,15 +74,12 @@ pub type CodePrefix: codec + send {
 }
 
 // One `Places` parameter of a Hub's signature: its parameter position, 5-byte class tag,
-// child bound, Catalog drop fence, and the host's resolved key and seed byte limits.
+// child bound, and the Catalog's drop fence for the tag (empty when it was never dropped).
 pub type ClassBound: codec + send {
     param: u32,
     tag: Bytes,
     bound: u32,
-    fence: Bytes,
-    key_bytes: u64,
-    seed_bytes: u64,
-    front_origin: String
+    fence: Bytes
 }
 
 // A serving launch is a wake launch: `idle` is its nonzero idle time in milliseconds
@@ -883,13 +880,6 @@ pub fn restore_unavailable(conn: u64) -> Event {
 // The simulated actuator supplies the allowance of its verified image before Start.
 pub fn installed_image(mut f: Fake, take assembly: Bytes, n_place: u64) {
     map.insert(mut f.image_places, take assembly, n_place)
-}
-
-// Supplies the fixture's default allowance when it has no verified image for the assembly.
-pub fn default_image_allowance(mut f: Fake, assembly: Bytes, n_place: u64) {
-    if !map.contains(f.image_places, assembly) {
-        installed_image(mut f, clone(assembly), n_place)
-    }
 }
 
 // The simulated assembly record's recipe R (None models an assembly record with no R,

@@ -12,6 +12,7 @@ use hirsel_core_ir::{ArithMode, ArithOp};
 #[derive(Clone)]
 pub(super) struct Cols {
     item: TyId,
+    edge: FieldTy,
     split: bool,
     tys: Vec<TyId>,
     places: Vec<PlaceTy>,
@@ -168,6 +169,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
         Some(Cols {
             item,
+            edge: FieldTy::Columns(Box::new(edge)),
             split,
             tys,
             places,
@@ -194,7 +196,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         if owning.is_empty() {
             return Some(());
         }
-        let data = self.read_sequence_word(c, 0, Ty::Ptr, n);
+        let storage_ty = self.e.storage_ptr(cols.edge.clone());
+        let data = self.read_sequence_word(c, 0, storage_ty, n);
         let cap = self.read_sequence_word(c, 16, U64, n);
         let (offsets, _) = self.column_offsets(cols, cap, n)?;
         let mut columns = Vec::new();
@@ -374,7 +377,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         index: ValueId,
         n: NodeId,
     ) -> Option<Vec<AddressId>> {
-        let data = self.read_sequence_word(c, 0, Ty::Ptr, n);
+        let storage_ty = self.e.storage_ptr(cols.edge.clone());
+        let data = self.read_sequence_word(c, 0, storage_ty, n);
         let cap = self.read_sequence_word(c, 16, U64, n);
         let (offsets, _) = self.column_offsets(cols, cap, n)?;
         Some(
@@ -517,11 +521,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     }
 
     fn columns_header(&mut self, to: AddressId, data: ValueId, cap: ValueId, n: NodeId) {
-        let pointer = self.pointer(to, n);
         let zero = self.konst(U64, 0, n).unwrap();
-        self.sequence_word(pointer, 0, Ty::Ptr, data, n);
-        self.sequence_word(pointer, 8, U64, zero, n);
-        self.sequence_word(pointer, 16, U64, cap, n);
+        self.inst(
+            Inst::Carrier {
+                to,
+                kind: hirsel_core_ir::CarrierKind::Block {
+                    block: data,
+                    len: zero,
+                    capacity: cap,
+                },
+            },
+            n,
+        );
     }
 
     /// The charge of `count` rows, as a List of the row's (MEM-24), and whether
@@ -550,7 +561,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let id = self.place_row(result, "a Columns without a place is not built", n)?;
         let to = self.result_slot(PlaceTy::Declared(id), n);
         let zero = self.konst(U64, 0, n)?;
-        let null = self.konst(Ty::Ptr, 0, n)?;
+        let storage_ty = self.e.storage_ptr(cols.edge.clone());
+        let null = self.konst(storage_ty, 0, n)?;
         let empty = self.list_compare(CompareOp::Eq, count, zero, n);
         let (none, some, done) = (
             self.new_block(&[]),
@@ -614,11 +626,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let new_cap = self.list_max_u64(new_cap, double, n);
         let plan = self.columns_charge(cols, new_cap, Some(over), n)?;
         let zero = self.konst(U64, 0, n)?;
-        let null = self.konst(Ty::Ptr, 0, n)?;
-        let old_data = self.read_sequence_word(c, 0, Ty::Ptr, n);
+        let storage_ty = self.e.storage_ptr(cols.edge.clone());
+        let null = self.konst(storage_ty, 0, n)?;
+        let old_data = self.read_sequence_word(c, 0, storage_ty, n);
         let owned = self.list_compare(CompareOp::Ne, old_cap, zero, n);
         let (like, current) = (self.new_block(&[]), self.new_block(&[]));
-        let allocated = self.new_block(&[Ty::Ptr, U64]);
+        let allocated = self.new_block(&[storage_ty, U64]);
         self.list_branch(owned, like, current, n);
         self.start(like);
         let (block, available) = self.list_allocate(&plan, AllocPlace::Like(old_data), n);
@@ -674,8 +687,22 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
         self.jump(freed, &[], n);
         self.start(freed);
-        self.sequence_word(c, 0, Ty::Ptr, block, n);
-        self.sequence_word(c, 16, U64, new_cap, n);
+        let c_ty = self.b.values[c.index()];
+        let Some(Pointee::Place(c_place)) = self.e.pointee_of(c_ty).cloned() else {
+            return None;
+        };
+        let c_addr = self.address(AddressBase::Value(c), &[], c_place, n);
+        self.inst(
+            Inst::Carrier {
+                to: c_addr,
+                kind: hirsel_core_ir::CarrierKind::Block {
+                    block,
+                    len,
+                    capacity: new_cap,
+                },
+            },
+            n,
+        );
         if let Refusal::Return(to, _) = refusal {
             self.inst(
                 Inst::SetCase {
@@ -869,30 +896,26 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     /// place: a lent view of the column (capacity = len), never owned or freed.
     pub(super) fn column_list(
         &mut self,
-        item: TyId,
+        _item: TyId,
         k: u32,
         header: ValueId,
         list: TyId,
         n: NodeId,
     ) -> Option<AddressId> {
-        let cols = self.columns_of(item, n)?;
         let carrier = self.seq_carrier(list, n)?;
-        let data = self.read_sequence_word(header, 0, Ty::Ptr, n);
-        let len = self.read_sequence_word(header, 8, U64, n);
-        let cap = self.read_sequence_word(header, 16, U64, n);
-        let (offsets, _) = self.column_offsets(&cols, cap, n)?;
-        let base = self.address(
-            AddressBase::Value(data),
-            &[Step::Byte(offsets[k as usize])],
-            PlaceTy::Value(Ty::Scalar(Scalar::U8)),
+        let header_ty = self.b.values[header.index()];
+        let Some(Pointee::Place(from_place)) = self.e.pointee_of(header_ty).cloned() else {
+            return None;
+        };
+        let from = self.address(AddressBase::Value(header), &[], from_place, n);
+        let to = self.new_slot(PlaceTy::Declared(carrier), n);
+        self.inst(
+            Inst::Carrier {
+                to,
+                kind: hirsel_core_ir::CarrierKind::Column { from, field: k },
+            },
             n,
         );
-        let base = self.pointer(base, n);
-        let to = self.new_slot(PlaceTy::Declared(carrier), n);
-        let pointer = self.pointer(to, n);
-        self.set_carrier_word(pointer, carrier, SeqWord::Data, base, n);
-        self.set_carrier_word(pointer, carrier, SeqWord::Cap, len, n);
-        self.set_carrier_word(pointer, carrier, SeqWord::Len, len, n);
         Some(to)
     }
 

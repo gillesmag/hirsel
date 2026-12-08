@@ -494,9 +494,12 @@ def declared_files(product, digest='0' * 64):
     (toolchain_programs.installed) and the Darwin foreign kit (darwin_foreign.installed).
     `digest` stands for each helper's build ID in its detached debug file's name."""
     import darwin_foreign
+    import importlib.util
     import toolchain_programs
-    registry = json.loads((ROOT / 'tools/native-toolchain/system-libraries.json').read_text())
-    libraries = [f'{library}.tbd' for library in registry['apple_runtime']]
+    spec = importlib.util.spec_from_file_location('link_kit', ROOT / 'tools/buck2/native-toolchain/link_kit.py')
+    link_kit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(link_kit)
+    libraries = [f'{library}.tbd' for library in link_kit.APPLE_RUNTIME_LIBRARIES]
     return [*product['host_payload']['serving-pack'],
             *('libexec/hirsel/' + path for path in toolchain_programs.installed(product, digest)),
             *('libexec/hirsel/darwin-foreign/' + path for path in darwin_foreign.installed(libraries))]

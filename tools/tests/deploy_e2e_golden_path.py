@@ -718,11 +718,9 @@ def run_golden_path(hirsel, work):
         }
         assert pack_hosts, procs
         assert any(argv and Path(argv[0]).name == hub_status["digest"] for _, argv in procs), procs
-        groups = state / "groups"
-        child_name = child_prefix.rsplit("/", 1)[-1]
-        child_stores = {p.name for p in groups.iterdir() if re.fullmatch(r"c[a-z2-7]{40}", p.name)}
-        assert child_stores == {child_name}, child_stores
-        holders = store_holders(procs, groups / child_name)
+        child_stores = list((state / "groups/hub/live").iterdir())
+        assert len(child_stores) == 1, child_stores
+        holders = store_holders(procs, child_stores[0])
         assert holders and holders <= pack_hosts, (holders, procs)
         mark(f"class child served Packed by pack host {sorted(holders)} at activation 1")
         mark("verified v1 live HTTP/WS on hub + sidecar + packed child")

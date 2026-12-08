@@ -79,9 +79,6 @@ fn parts(
     ty: TyId,
 ) -> Option<(Format, Vec<TyId>)> {
     match t.kind(ty).clone() {
-        TyKind::Array(item, _) if matches!(t.kind(item), TyKind::Scalar(Scalar::U8)) => {
-            Some((Format::Key, vec![item]))
-        }
         TyKind::Tuple(parts) => Some((Format::Key, parts)),
         TyKind::Adt(d, args) => {
             let decl = &decls[d.index()];

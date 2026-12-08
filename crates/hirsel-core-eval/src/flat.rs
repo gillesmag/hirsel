@@ -184,7 +184,7 @@ enum Op {
         at: u32,
         result: u32,
         op: BinaryOp,
-        ty: Ty,
+        ty: Scalar,
         left: u32,
         right: u32,
     },
@@ -246,14 +246,14 @@ enum Op {
         flag: u32,
         operand: u32,
         mode: ConvertMode,
-        from: Ty,
-        to: Ty,
+        from: Option<Scalar>,
+        to: Option<Scalar>,
     },
-    /// A `Store` of a scalar of type `ty`.
+    /// A `Store` of a scalar or pointer (`None` = 8-byte pointer).
     Store {
         address: u32,
         value: u32,
-        ty: Ty,
+        ty: Option<Scalar>,
     },
     /// `StorageLive` of a slot of `size` bytes.
     Live {
@@ -383,7 +383,8 @@ impl<'m> Machine<'m, Pure<'m>> {
 
     /// `Op::Store` of `x`.
     #[inline(always)]
-    fn flat_store(&mut self, places: &[(u64, At)], address: u32, mut x: u64, ty: Ty) {
+    fn flat_store(&mut self, places: &[(u64, At)], address: u32, mut x: u64, ty: Option<Scalar>) {
+        let ty = ty.map_or(Ty::Ptr(PtRef(0)), Ty::Scalar);
         if ty.is_float() {
             x = self.float_store_word(ty, x);
         }
@@ -645,7 +646,7 @@ impl<'m> Machine<'m, Pure<'m>> {
                         ..
                     } => {
                         let (a, c) = (get(vals, left), get(vals, right));
-                        match int_binary(ty, op, a, c) {
+                        match int_binary(Ty::Scalar(ty), op, a, c) {
                             Some(x) => {
                                 set(vals, result, x);
                                 pc += 1;
@@ -744,6 +745,8 @@ impl<'m> Machine<'m, Pure<'m>> {
                         from,
                         to,
                     } => {
+                        let from = from.map_or(Ty::Ptr(PtRef(0)), Ty::Scalar);
+                        let to = to.map_or(Ty::Ptr(PtRef(0)), Ty::Scalar);
                         let (r, fl) = convert(mode, from, to, get(vals, operand));
                         set(vals, result, r);
                         if flag != NO_FLAG {
@@ -785,10 +788,19 @@ impl<'m> Machine<'m, Pure<'m>> {
                     Op::Call { at, call, then } => {
                         site(t, at);
                         let c = &l.calls[call as usize];
+                        let mut closure_env = None;
                         let target = match c.callee {
                             Callee::Direct(f) => Some(f),
                             Callee::Indirect(v) | Callee::PackExport(v) => {
                                 Some(FuncId((get(vals, v.0) - FN_BASE) as u32))
+                            }
+                            Callee::Closure(addr) => {
+                                let p = get(places, addr.0).0;
+                                self.touch(addr, p, 16, false);
+                                let code = self.read_scalar(p, 8);
+                                let env = self.read_scalar(p + 8, 8);
+                                closure_env = Some(env);
+                                Some(FuncId((code - FN_BASE) as u32))
                             }
                             Callee::Runtime(_) => None,
                         };
@@ -802,7 +814,7 @@ impl<'m> Machine<'m, Pure<'m>> {
                             });
                             self.host.admit(PureOperation::Enter(f))?;
                             self.reserve_frame(t, f)?;
-                            if !self.checks && !l.vectors {
+                            if !self.checks && !l.vectors && closure_env.is_none() {
                                 frame.pc = pc;
                                 frame.held = self.frozen.len();
                                 let sources = &l.args[c.args.0 as usize..c.args.1 as usize];
@@ -810,13 +822,38 @@ impl<'m> Machine<'m, Pure<'m>> {
                             }
                         }
                         let mut args = self.take_words();
-                        for &source in &l.args[c.args.0 as usize..c.args.1 as usize] {
-                            if l.vectors
-                                && let Source::Value(v) = source
-                            {
-                                vectors.push(b, vals, ValueId(v), &mut args);
-                            } else {
-                                args.push(source.of(vals, places));
+                        let sources = &l.args[c.args.0 as usize..c.args.1 as usize];
+                        if let Some(env) = closure_env {
+                            let dest_n =
+                                usize::from(self.m.signatures[c.signature.index()].dest.is_some());
+                            for &source in &sources[..dest_n] {
+                                if l.vectors
+                                    && let Source::Value(v) = source
+                                {
+                                    vectors.push(b, vals, ValueId(v), &mut args);
+                                } else {
+                                    args.push(source.of(vals, places));
+                                }
+                            }
+                            args.push(env);
+                            for &source in &sources[dest_n..] {
+                                if l.vectors
+                                    && let Source::Value(v) = source
+                                {
+                                    vectors.push(b, vals, ValueId(v), &mut args);
+                                } else {
+                                    args.push(source.of(vals, places));
+                                }
+                            }
+                        } else {
+                            for &source in sources {
+                                if l.vectors
+                                    && let Source::Value(v) = source
+                                {
+                                    vectors.push(b, vals, ValueId(v), &mut args);
+                                } else {
+                                    args.push(source.of(vals, places));
+                                }
                             }
                         }
                         frame.held = self.frozen.len();

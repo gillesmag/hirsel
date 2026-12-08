@@ -41,7 +41,7 @@ impl VerifiedRelease {
             ));
         };
         let limit = self.recipe().launch.root_limit;
-        let export = self.project(export_index, true, AdmittedModule::retain_packed_bytes);
+        let export = self.project(export_index, AdmittedModule::retain_packed_bytes);
         drop(self);
         let revisions = export
             .addresses

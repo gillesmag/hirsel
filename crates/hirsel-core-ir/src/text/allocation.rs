@@ -34,7 +34,7 @@ pub(super) fn parse(l: &mut Line<'_>, defs: &[ValueId]) -> R<Inst> {
     } else if l.eat("in") {
         AllocPlace::Region(l.value()?)
     } else if l.eat("lent_frame") {
-        AllocPlace::LentFrame(l.value()?)
+        AllocPlace::LentFrame(l.addr()?)
     } else if l.eat("file_buffer") {
         AllocPlace::FileBuffer
     } else if l.eat("file_partner") {
@@ -79,7 +79,7 @@ pub(super) fn format_place(place: AllocPlace) -> String {
         AllocPlace::ConstantCharge => " constant_charge".into(),
         AllocPlace::Like(b) => format!(" like v{}", b.0),
         AllocPlace::Region(r) => format!(" in v{}", r.0),
-        AllocPlace::LentFrame(r) => format!(" lent_frame v{}", r.0),
+        AllocPlace::LentFrame(r) => format!(" lent_frame a{}", r.0),
         AllocPlace::FileBuffer => " file_buffer".into(),
         AllocPlace::FilePartner(r) => format!(" file_partner v{}", r.0),
         AllocPlace::ByteHead => " byte_head".into(),

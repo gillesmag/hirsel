@@ -99,7 +99,7 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
                labels = ["local-execution", "requires-openat2"])
     _suite(name = name, tests = [":" + name + "-shard-1"] + host_targets + included + included_pool)
 
-def hirsel_driver_archive_test(name, data, selection, harness, cwd, ios = False, installed_case = None, driver_companion = None, extra_env = {}, x86_64_floor = False, linux_embed = False):
+def hirsel_driver_archive_test(name, data, selection, harness, cwd, ios = False, installed_case = None, driver_companion = None, extra_env = {}, x86_64_floor = False):
     gate = name
     if driver_companion:
         name += "-embed"
@@ -122,8 +122,6 @@ def hirsel_driver_archive_test(name, data, selection, harness, cwd, ios = False,
     }
     if x86_64_floor:
         files_env["HIRSEL_X86_64_FLOOR_SYSROOT"] = "//tools/buck2/native-toolchain:dist-sysroot-amd64"
-    if linux_embed:
-        files_env["HIRSEL_CORE_RT_ARCHIVE"] = "//:hirsel-core-rt-embed-archives-linux[x86_64]"
     if ios:
         files_env["HIRSEL_IOS_RUNTIMES"] = "//:hirsel-core-rt-ios-embed-archives"
     environment = dict(extra_env)

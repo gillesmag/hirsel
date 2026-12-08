@@ -156,13 +156,14 @@ impl CodecOp {
     /// pointer first), so a codec's field calls them as it calls any other.
     fn place(
         self,
-        module: &Module,
+        module: &mut Module,
         value: TypeId,
         codec: TypeId,
         decoded: TypeId,
         rows: &Rows,
         format: Format,
     ) -> Signature {
+        let env_pt = pointee_id(module, Pointee::Token(IrTokenKind::Env));
         let view = |ty| Param::Address {
             place: PlaceTy::Declared(ty),
             loan: Loan::View,
@@ -171,7 +172,7 @@ impl CodecOp {
             place: scalar_abi::mut_place(&module.types, ty),
             loan: Loan::Mut,
         };
-        let env = Param::Value(Ty::Ptr);
+        let env = Param::Value(Ty::Ptr(env_pt));
         let (params, dest) = match self {
             Self::Of => (vec![], Some(codec)),
             Self::Encode => (
@@ -211,7 +212,7 @@ impl CodecOp {
             indirect: true,
         }
     }
-    pub fn signature(self, module: &Module, rows: &Rows) -> Signature {
+    pub fn signature(self, module: &mut Module, rows: &Rows) -> Signature {
         self.place(
             module,
             rows.tuple,
@@ -223,7 +224,7 @@ impl CodecOp {
     }
     pub(super) fn sealed(
         self,
-        module: &Module,
+        module: &mut Module,
         value: TypeId,
         codec: TypeId,
         decoded: TypeId,
@@ -233,6 +234,16 @@ impl CodecOp {
         let mut sig = self.place(module, value, codec, decoded, rows, format);
         scalar_abi::Plan::signature(module, &mut sig, &self.abi(format));
         sig
+    }
+}
+
+pub(super) fn pointee_id(module: &mut Module, pointee: Pointee) -> PtId {
+    if let Some(i) = module.pointees.iter().position(|p| *p == pointee) {
+        hirsel_core_layout::PtRef(i as u32)
+    } else {
+        let id = hirsel_core_layout::PtRef(module.pointees.len() as u32);
+        module.pointees.push(pointee);
+        id
     }
 }
 
@@ -294,10 +305,18 @@ pub fn derive(
         rows,
     };
     let place = op.signature(d.module, rows);
-    let old = signature_id(d.module, place);
-    let signature = &d.module.signatures[old.index()];
-    let inputs = signature.params.len() + usize::from(signature.dest.is_some());
-    let mut c = Code::new(&[Ty::Ptr; 4][..inputs]);
+    let old = signature_id(d.module, place.clone());
+    let mut entry_tys = Vec::new();
+    if let Some(dest) = place.dest {
+        entry_tys.push(d.ptr_ty(Pointee::Place(PlaceTy::Declared(dest))));
+    }
+    for param in &place.params {
+        match *param {
+            Param::Value(t) => entry_tys.push(t),
+            Param::Address { place, .. } => entry_tys.push(d.ptr_ty(Pointee::Place(place))),
+        }
+    }
+    let mut c = Code::new(&entry_tys);
     let ps = c.body.blocks[0]
         .params
         .get(&c.body.pools.values)
@@ -362,8 +381,11 @@ impl Derive<'_> {
         c.inst(Inst::StorageLive { slot });
         Self::address(c, AddressBase::Slot(slot), &[], PlaceTy::Declared(ty))
     }
-    fn null(c: &mut Code) -> ValueId {
-        let result = c.value(Ty::Ptr);
+    fn ptr_ty(&mut self, pointee: Pointee) -> Ty {
+        Ty::Ptr(pointee_id(self.module, pointee))
+    }
+    fn null(&mut self, c: &mut Code) -> ValueId {
+        let result = c.value(self.ptr_ty(Pointee::Token(IrTokenKind::Env)));
         c.inst(Inst::Const { result, bits: 0 });
         result
     }
@@ -461,7 +483,9 @@ impl Derive<'_> {
             .enumerate()
         {
             let function = row(self.module, self.of, self.rows, op);
-            let result = c.value(Ty::Ptr);
+            let func_sig = self.module.functions[function.index()].signature;
+            let desc_ty = self.ptr_ty(Pointee::Descriptor(func_sig));
+            let result = c.value(desc_ty);
             // A `StaticFn` (PROG-9), so the codec's revision covers this glue.
             let instance =
                 &self.module.instances[self.module.functions[function.index()].instance.index()];
@@ -481,7 +505,7 @@ impl Derive<'_> {
                 c,
                 AddressBase::Address(to),
                 &[Step::Field(field as u32)],
-                PlaceTy::Value(Ty::Ptr),
+                PlaceTy::Value(desc_ty),
             );
             c.inst(Inst::Store {
                 address: at,
@@ -585,8 +609,57 @@ impl Derive<'_> {
             &[],
             PlaceTy::Declared(rows.tuple),
         );
-        if let Some((item, count)) = self.inline_array() {
-            return self.encode_inline(c, tuple, out, outcome, item, count);
+        if let (Some((_item, count)), Some((failed, result))) = (self.inline_array(), outcome) {
+            c.inst(Inst::SetCase {
+                address: result,
+                case: 0,
+            });
+            if count == 0 {
+                Self::returns(c);
+                c.start(failed);
+                Self::returns(c);
+                return Ok(());
+            }
+            let count = c.constant(count);
+            for_elements(c, count, |c, index| {
+                let part = rows.parts[0].ty;
+                let mut args = vec![Arg::Address(result)];
+                let carried = self.module.types[part.index()].carried;
+                if carried != Carried::Nothing {
+                    // A vector part stays by address, as the codec ABI is indirect.
+                    args.push(match carried {
+                        Carried::Value(ty @ Ty::Vector(_)) => Arg::Address(Self::address(
+                            c,
+                            AddressBase::Address(tuple),
+                            &[Step::Field(0), Step::Index(index)],
+                            PlaceTy::Value(ty),
+                        )),
+                        Carried::Value(ty) => {
+                            let at = Self::address(
+                                c,
+                                AddressBase::Address(tuple),
+                                &[Step::Field(0), Step::Index(index)],
+                                PlaceTy::Value(ty),
+                            );
+                            Arg::Value(c.read_at(at, ty))
+                        }
+                        _ => Arg::Address(Self::address(
+                            c,
+                            AddressBase::Address(tuple),
+                            &[Step::Field(0), Step::Index(index)],
+                            PlaceTy::Declared(part),
+                        )),
+                    });
+                }
+                args.push(Arg::Address(out));
+                self.call_part(c, 0, CodecOp::Encode, args)?;
+                Self::unless_failed(c, result, failed);
+                Ok(())
+            })?;
+            Self::returns(c);
+            c.start(failed);
+            Self::returns(c);
+            return Ok(());
         }
         if rows.format == Format::Desc {
             let key = self.part_codec(c, 0)?;
@@ -687,6 +760,9 @@ impl Derive<'_> {
             &[],
             PlaceTy::Value(Ty::Scalar(Scalar::U64)),
         );
+        if let Carried::Value(Ty::Vector(v)) = self.module.types[rows.tuple.index()].carried {
+            return self.decode_lanes(c, v, result, input, position, error);
+        }
         if let Some((item, count)) = self.inline_array() {
             return self.decode_inline(c, result, input, position, error, &item, count);
         }
@@ -873,13 +949,14 @@ impl Emitter {
         };
         let op = CodecOp::Of;
         let f = if has_param(t, ty) {
+            let sig = op.signature(&mut self.module, &rows);
             let f = self.add_function_abi(
                 InstanceKey {
                     definition: op.definition(&of, rows.format),
                     arguments: rows.arguments(),
                     dictionaries: vec![],
                 },
-                op.signature(&self.module, &rows),
+                sig,
                 op.abi(rows.format),
             );
             self.generic_calls.entry(f).or_insert_with(|| GenericCall {

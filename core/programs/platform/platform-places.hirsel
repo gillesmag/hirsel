@@ -8,10 +8,6 @@
 // - ensure `[1][key][seed]`, remove `[2][key]`, list `[3][0 | 1 after][limit]`, seed `[4]`,
 //   publish `[5][tree]`, upgrade `[6][key][fates]` and retire `[7][key][0 | 1 handed]`
 //   (core/places.hirsel writes ensure..upgrade; the runner writes retire);
-// - the Hub's runner asks the Catalog to admit each `ensure` before it registers the child
-//   (the reply is `Ok` alone or the refusal it answers with), and it appends to each publish
-//   it relays the templates its registry's children hold, `n` and that many hashes, after
-//   `template`: a held template is not evicted while a child that never woke names it;
 // - `param` is the position of the Hub's `Places` parameter, `scope` is `n` followed by
 //   that many key prefixes, and `template` is `n`, 0 or 1, followed by that many template
 //   hashes: the template `places.on` narrowed the grant to. The host answers `Denied` to
@@ -46,10 +42,6 @@ pub opaque type PlaceFrame: send {
     scope_start: u64,
     scope_count: u64,
     template: Option[PlaceField],
-    upgrade_previous: Option[PlaceField],
-    // A publish's held-by-children list: its count and where its first hash starts.
-    claims_start: u64,
-    claims_count: u64,
 }
 
 const PLACE_OK: u8 = 0u8
@@ -157,9 +149,6 @@ pub fn place_frame(take frame: Bytes) -> Option[PlaceFrame] noalloc {
             scope_start: 0u64,
             scope_count: 0u64,
             template: None,
-            upgrade_previous: None,
-            claims_start: 0u64,
-            claims_count: 0u64,
         ))
     }
     let param = place_word(frame, mut at)?
@@ -173,51 +162,10 @@ pub fn place_frame(take frame: Bytes) -> Option[PlaceFrame] noalloc {
         1u64 => Some(place_field(frame, mut at)?),
         _ => return None,
     }
-    let upgrade_previous: Option[PlaceField] = if let AskKeyed(_, KeyUpgrade(_)) = ask {
-        let field = place_field(frame, mut at)?
-        if list.len(field_bytes(frame, field)) == 0u64 {
-            None
-        } else {
-            Some(field)
-        }
-    } else {
-        None
-    }
-    let mut claims_count = 0u64
-    if let AskPublish(_) = ask {
-        claims_count = place_word(frame, mut at)?
-    }
-    let claims_start = at
-    for _ in 0 .. claims_count {
-        let _ = place_field(frame, mut at)?
-    }
     if at != list.len(frame) {
         return None
     }
-    Some(PlaceFrame(
-        raw: take frame,
-        ask,
-        param,
-        scope_start,
-        scope_count,
-        template,
-        upgrade_previous,
-        claims_start,
-        claims_count,
-    ))
-}
-
-// The template hashes a relayed publish says the Hub's registered children hold.
-fn frame_claims(f: PlaceFrame) -> List[Bytes] {
-    let mut out: List[Bytes] = list.new()
-    let mut at = f.claims_start
-    for _ in 0 .. f.claims_count {
-        let Some(field) = place_field(f.raw, mut at) else {
-            break
-        }
-        list.push(mut out, clone(field_bytes(f.raw, field)))
-    }
-    take out
+    Some(PlaceFrame(raw: take frame, ask, param, scope_start, scope_count, template))
 }
 
 pub fn place_frame_param(f: PlaceFrame) -> u64 noalloc {
@@ -317,9 +265,8 @@ fn place_denied(why: String) -> Bytes {
 // Applies a relayed `places` request of child `c` (9424 §11.3):
 // - `AskSeed`: answered from the class child's cached GroupRow (`class_seed`, `class_key`).
 // - `KeyRetire`: retires the child's cache row / assignment and replies `Done` or `Lost`.
-// - `KeyEnsure`: the template admission the Hub's Runner asks before it registers a child.
 // - `AskPublish` / `KeyUpgrade`: open-class publication and upgrade.
-// - `remove`/`list` are answered locally by the Hub's Runner and denied here.
+// - `ensure`/`remove`/`list` are answered locally by the Hub's Runner and denied here.
 fn places_asked(
     mut h: Host,
     c: launcher.Child,
@@ -348,7 +295,6 @@ fn places_asked(
                     }
                     place_retire(mut h, class, string.from(place_view), handed, mut out)
                 },
-                AskKeyed(_, KeyEnsure(_)) => ensure_admission(h, class, f),
                 AskPublish(tree) => {
                     let Some(
                         take reply,
@@ -359,7 +305,6 @@ fn places_asked(
                         c,
                         n,
                         field_bytes(f.raw, tree),
-                        frame_claims(f),
                         mut out,
                     ) else {
                         return
@@ -426,27 +371,8 @@ pub fn seed_reply(seed: Bytes, key: Bytes, place: String) -> Bytes {
     out
 }
 
-// Admits a Hub's `ensure` under the class's current template authority (9443 #10): `Ok` when
-// the class is fixed and names no template, or open and names a held one, otherwise the
-// refusal. While a publication of the class is in flight it may evict a template, so the
-// ensure is answered `Unavailable` and asks again.
-fn ensure_admission(h: Host, class: ClassId, f: PlaceFrame) -> Bytes waits {
-    if option.is_some(publish_for(h, class)) {
-        return place_unavailable()
-    }
-    let template: Option[Bytes] = match f.template {
-        Some(field) => Some(clone(field_bytes(f.raw, field))),
-        None => None,
-    }
-    match harness_check_template(h, class, template, false) {
-        Some(take refusal) => take refusal,
-        None => place_tag(PLACE_OK),
-    }
-}
-
-// Checks open/fixed template approval for an `ensure` (`ensure_admission`, and
-// `places_harness`'s `ensure`) and `list`. Returns `None` when allowed, or `Some(reply_bytes)`
-// on refusal.
+// Checks open/fixed template approval for `places_harness`'s `ensure` and `list` calls.
+// Returns `None` when allowed, or `Some(reply_bytes)` on refusal.
 pub fn harness_check_template(
     h: Host,
     class: ClassId,
@@ -471,12 +397,7 @@ pub fn harness_check_template(
     }
 }
 
-pub fn harness_publish(
-    mut h: Host,
-    class: ClassId,
-    raw: Bytes,
-    claimed: List[Bytes],
-) -> Bytes waits {
+pub fn harness_publish(mut h: Host, class: ClassId, raw: Bytes) -> Bytes waits {
     let Ok(Some(row)) = class_catalog_row(h, class) else {
         return place_unavailable()
     }
@@ -548,10 +469,9 @@ pub fn harness_publish(
                 store.copy_env(hub.tenant),
                 store.copy_env(row),
                 store.copy_env(held),
-                store.copy_env(claimed),
             ),
             fn(mut tx, env) -> Result[Bytes, Refused] {
-                publish_record(mut tx, env.0, env.1, env.2, clone(env.3), clone(env.4), env.5)
+                publish_record(mut tx, env.0, env.1, env.2, clone(env.3), clone(env.4))
             },
         )
     }
@@ -683,9 +603,7 @@ type OpenPublish {
     tree: Bytes,
     stage: PublishStage,
     calls: List[PlaceCaller],
-    deadline: u64,
-    // The templates the Hub's registered children hold, as its runner relayed them.
-    claimed: List[Bytes]
+    deadline: u64
 }
 
 fn publish_text(tag: u8, why: String) -> Bytes {
@@ -1006,7 +924,6 @@ fn publish_ask(
     child: launcher.Child,
     n: u64,
     raw: Bytes,
-    claimed: List[Bytes],
     mut out: List[launcher.Request],
 ) -> Option[Bytes] waits {
     let Ok(Some(row)) = class_catalog_row(h, class) else {
@@ -1036,11 +953,6 @@ fn publish_ask(
             }
         }
         list.push(mut h.publishes[i].calls, PlaceCaller(child: clone(child), number: n))
-        for template in claimed {
-            if !list.contains(h.publishes[i].claimed, template) {
-                list.push(mut h.publishes[i].claimed, clone(template))
-            }
-        }
         return None
     }
     if line.templates == 0u32 {
@@ -1076,7 +988,6 @@ fn publish_ask(
             stage: Checking,
             calls: take calls,
             deadline: deadline,
-            claimed: clone(claimed),
         ),
     )
     let limits = launcher.PublishLimits(
@@ -1195,12 +1106,8 @@ fn template_evictable(
     t: Tables,
     class: ClassId,
     row: ClassRow,
-    held_by_children: List[Bytes],
 ) -> Result[Option[u64], Refused] {
     let mut claimed: Map[Bytes, ()] = map.new()
-    for template in held_by_children {
-        map.insert(mut claimed, clone(template), ())
-    }
     let mut groups = store.range(tx, t.groups, Unbounded, Unbounded) ?=> |e| Store(take e)
     while let Some((name, g)) = st(store.next_in(tx, mut groups))? {
         if let Some(owner) = view g.class {
@@ -1240,7 +1147,6 @@ fn publish_record(
     tenant: String,
     take row: ClassRow,
     take candidate: HeldTemplate,
-    held_by_children: List[Bytes],
 ) -> Result[Bytes, Refused] {
     let mut updated = take row
     let slots = match view updated.template {
@@ -1256,8 +1162,7 @@ fn publish_record(
     let added = take candidate
     let mut u = usage_of(tx, t, tenant)?
     if list.len(updated.published) >= int.widen(slots) {
-        let at = template_evictable(tx, t, class, updated, held_by_children)?
-            ?=> |_| Full(Templates(slots))
+        let at = template_evictable(tx, t, class, updated)? ?=> |_| Full(Templates(slots))
         u.template_bytes -= updated.published[at].image_bytes + updated.published[at].recipe_bytes
         updated.published[at] = take added
         template_touch(mut updated, at)
@@ -1359,10 +1264,9 @@ fn publish_assembled(
                 store.copy_env(hub.tenant),
                 store.copy_env(class_row),
                 store.copy_env(saved),
-                store.copy_env(p.claimed),
             ),
             fn(mut tx, env) -> Result[Bytes, Refused] {
-                publish_record(mut tx, env.0, env.1, env.2, clone(env.3), clone(env.4), env.5)
+                publish_record(mut tx, env.0, env.1, env.2, clone(env.3), clone(env.4))
             },
         )
     }
@@ -1409,8 +1313,7 @@ fn class_keep_templates(
         }
     }
     while list.len(row.published) > int.widen(line.templates) {
-        let at = template_evictable(tx, t, class, row, list.new())?
-            ?=> |_| Full(Templates(line.templates))
+        let at = template_evictable(tx, t, class, row)? ?=> |_| Full(Templates(line.templates))
         let Some(take tail) = list.pop(mut row.published) else {
             fail("empty template cache")
         }

@@ -301,7 +301,7 @@ impl Approval {
         file.write_all(self.contents.as_bytes())
             .map_err(Failure::io)?;
         let (_, staged) = file.into_parts();
-        hirsel_durable_publish::durable_publish_new(&staged, path)
+        hirsel_host_tools::durable_publish_new(&staged, path)
             .map_err(|e| Failure::input("approve", e))?;
         staged.keep().map(drop).map_err(|e| Failure::io(e.error))
     }

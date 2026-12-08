@@ -4,7 +4,7 @@
 use super::function::Function;
 use super::*;
 use cranelift_codegen::ir::{StackSlotData, StackSlotKind, Value, condcodes::IntCC};
-const P: Ty = Ty::Ptr;
+const P: Ty = RAW_PTR;
 const U: Ty = Ty::Scalar(Scalar::U64);
 const B: Ty = Ty::Scalar(Scalar::Bool);
 const K: Ty = Ty::Scalar(Scalar::U8);

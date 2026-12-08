@@ -28,13 +28,6 @@ is an embed ABI export (EMB-4), the library's anchor (below), or a name carrying
 prefix below. The archive is not linked: there is no final link, and the link kit's only
 role for an archive is the import audit below.
 
-**ELF initialization and finalization.** The host linker may retain lifecycle sections
-from the toolchain's embed runtime, for work such as CPU detection and random-state
-cleanup. They run under the host loader's ordinary rules, obey the host-process boundaries
-in EMB-3, and do not enter the Hirsel program or grant authority. [FFI-3](foreign.md#ffi-3-archives-are-admitted-by-their-pin-before-linking)
-still refuses these sections in package-supplied foreign archive members before packing;
-it does not govern the toolchain runtime or the output archive.
-
 **Symbol hygiene.** A host process may link other Rust or C code. So every global symbol
 that a member defines, other than an EMB-4 export or the anchor, is renamed in every member
 that defines or references it. The new name is `_hirsel_<b>_<name>` (Mach-O) or

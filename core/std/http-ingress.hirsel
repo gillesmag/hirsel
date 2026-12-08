@@ -542,7 +542,6 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
                 policy,
                 frame,
                 peer,
-                current_source,
                 mut out,
                 cfg,
                 selected_routes,

@@ -39,6 +39,31 @@ fn declared(root: &str, archive: &str) -> String {
     ))
 }
 
+const S8_CRASH_SELECT: &str = "HIRSEL_S8_ADD_CRASH_ARCHIVE";
+const S8_CRASH_STORE: &str = "HIRSEL_S8_ADD_CRASH_STORE";
+
+#[test]
+fn s8_add_interrupted_child() {
+    let Ok(source) = std::env::var(S8_CRASH_SELECT) else {
+        return;
+    };
+    let store = std::env::var(S8_CRASH_STORE).unwrap();
+    let cwd = std::env::current_dir().unwrap();
+    let args = ["add", &source, "--workspace", "--package-store", &store];
+    run_at(
+        hirsel_compiler_id::IDENTITY,
+        invocation(&args),
+        &cwd,
+        |point| {
+            if point == Checkpoint::ManifestCommitted {
+                std::process::exit(44);
+            }
+        },
+    )
+    .unwrap();
+    panic!("the test child did not reach the manifest publication point");
+}
+
 /// L8.1, L8.2 and the shared-binding rules: two members end with one root
 /// declaration, each source spelled relative to the manifest declaring it.
 fn inherits(before: &str) -> String {
@@ -60,7 +85,7 @@ fn members_share_one_binding() {
     assert_eq!(json["result"]["change"], "added");
     assert_eq!(
         json["result"]["committed"],
-        serde_json::json!(["hirsel.hcfg", "apps/ui/hirsel.hcfg", "hirsel.lock"])
+        serde_json::json!(["hirsel.hcfg", "hirsel.lock", "apps/ui/hirsel.hcfg"])
     );
     assert_eq!(json["result"]["pending"], serde_json::json!([]));
     assert_eq!(
@@ -180,8 +205,89 @@ fn virtual_root_declares_only() {
     assert_eq!(fs::read(law.path("app/hirsel.hcfg")).unwrap(), manifest);
 }
 
-/// L8.4: a sibling's local pin of other bytes refuses through the resolver.
-fn conflicting_sibling() {
+/// L8.4: partial completion is exit 1 and a rerun finishes it; a crash between
+/// the operations leaves a valid workspace; a sibling's local pin of other
+/// bytes refuses through the resolver.
+fn partial_completion() {
+    let law = PackageLaw::new();
+    two_members(&law);
+    let api = text(&law, "work/apps/api/hirsel.hcfg");
+    let edited = format!("{api}// edited while add runs\n");
+    let store = law.path("packages");
+    let args = [
+        "add",
+        "../../vendor/pkg.hpkg",
+        "--workspace",
+        "--package-store",
+        store.to_str().unwrap(),
+    ];
+    let mut fired = false;
+    let status = run_at(
+        hirsel_compiler_id::IDENTITY,
+        invocation(&args),
+        &law.path("work/apps/api"),
+        |point| {
+            if point == Checkpoint::ManifestCommitted && !fired {
+                fired = true;
+                fs::write(law.path("work/apps/api/hirsel.hcfg"), &edited).unwrap();
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(status, 1);
+    assert_eq!(
+        text(&law, "work/hirsel.hcfg"),
+        declared(PACKAGE_X, "vendor/pkg.hpkg")
+    );
+    assert_eq!(text(&law, "work/apps/api/hirsel.hcfg"), edited);
+    PackageLaw::pass(law.run(&["lock", "work/apps/api", "--locked"]));
+    let json = PackageLaw::pass(invoke(
+        &law,
+        "work/apps/api",
+        &["../../vendor/pkg.hpkg", "--workspace", "--json"],
+    ));
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        json["result"]["committed"],
+        serde_json::json!(["apps/api/hirsel.hcfg", "hirsel.lock"])
+    );
+    assert_eq!(text(&law, "work/apps/api/hirsel.hcfg"), inherits(&edited));
+
+    let law = PackageLaw::new();
+    two_members(&law);
+    PackageLaw::pass(law.run(&["lock", "work/apps/ui"]));
+    let ui = text(&law, "work/apps/ui/hirsel.hcfg");
+    let crash = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "native::tests::package_add_laws::s8_add_interrupted_child",
+        ])
+        .env(S8_CRASH_SELECT, "../../vendor/pkg.hpkg")
+        .env(S8_CRASH_STORE, law.path("packages"))
+        .current_dir(law.path("work/apps/ui"))
+        .output()
+        .unwrap();
+    assert_eq!(crash.status.code(), Some(44), "{crash:?}");
+    assert_eq!(
+        text(&law, "work/hirsel.hcfg"),
+        declared(PACKAGE_X, "vendor/pkg.hpkg")
+    );
+    assert_eq!(text(&law, "work/apps/ui/hirsel.hcfg"), ui);
+    PackageLaw::pass(law.run(&["lock", "work/apps/ui"]));
+    PackageLaw::pass(law.run(&["lock", "work/apps/ui", "--locked"]));
+    let json = PackageLaw::pass(invoke(
+        &law,
+        "work/apps/ui",
+        &["../../vendor/pkg.hpkg", "--workspace", "--json"],
+    ));
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        json["result"]["committed"],
+        serde_json::json!(["apps/ui/hirsel.hcfg", "hirsel.lock"])
+    );
+    assert_eq!(text(&law, "work/apps/ui/hirsel.hcfg"), inherits(&ui));
+    PackageLaw::pass(law.run(&["lock", "work/apps/ui", "--locked"]));
+
     let law = PackageLaw::new();
     two_members(&law);
     PackageLaw::pass(invoke(&law, "work/apps/api", &["../../vendor/pkg.hpkg"]));
@@ -212,7 +318,7 @@ fn conflicting_sibling() {
 fn s8_add_workspace() {
     members_share_one_binding();
     virtual_root_declares_only();
-    conflicting_sibling();
+    partial_completion();
 }
 
 /// Adding workspace pins one at a time succeeds on a half-migrated workspace
@@ -334,122 +440,4 @@ fn add_archive_from_outside_the_workspace() {
     .unwrap();
     assert_eq!(again["result"]["change"], "unchanged");
     PackageLaw::pass(law.run(&["build", "app", "--frozen"]));
-}
-
-const INTENT_CUT: &str = "HIRSEL_TEST_PACKAGE_INTENT_CUT";
-
-#[test]
-fn workspace_intent_interrupted_child() {
-    let Ok(cut) = std::env::var(INTENT_CUT) else {
-        return;
-    };
-    let mut left: usize = cut.parse().unwrap();
-    let cwd = std::env::current_dir().unwrap();
-    let args = [
-        "add",
-        "../../vendor/pkg.hpkg",
-        "--workspace",
-        "--package-store",
-        "../../../packages",
-    ];
-    run_at(
-        hirsel_compiler_id::IDENTITY,
-        invocation(&args),
-        &cwd,
-        |point| {
-            match point {
-                Checkpoint::ArchiveCaptured => return,
-                Checkpoint::IntentRecorded => {}
-                Checkpoint::TargetPublished => left -= 1,
-            }
-            if left == 0 {
-                std::process::exit(44);
-            }
-        },
-    )
-    .unwrap();
-    panic!("did not reach package intent cut {cut}");
-}
-
-#[test]
-fn workspace_intent_rolls_forward_at_every_cut() {
-    const MEMBER: &str = "work/apps/ui";
-    let setup = || {
-        let law = PackageLaw::new();
-        two_members(&law);
-        PackageLaw::pass(law.run(&["lock", MEMBER]));
-        law
-    };
-    let files = [
-        "work/hirsel.hcfg",
-        "work/apps/ui/hirsel.hcfg",
-        "work/apps/api/hirsel.hcfg",
-        "work/hirsel.lock",
-    ];
-    let snapshot = |law: &PackageLaw| files.map(|file| fs::read(law.path(file)).unwrap());
-    let oracle = setup();
-    let before = snapshot(&oracle);
-    PackageLaw::pass(invoke(
-        &oracle,
-        MEMBER,
-        &["../../vendor/pkg.hpkg", "--workspace"],
-    ));
-    let expected = snapshot(&oracle);
-    assert_eq!(
-        before.iter().zip(&expected).filter(|(a, b)| a != b).count(),
-        3
-    );
-
-    for (cut, (command, args)) in [
-        (
-            "add",
-            &["../../vendor/pkg.hpkg", "--workspace", "--plan"][..],
-        ),
-        ("update", &["json", "--plan"][..]),
-        ("remove", &["json", "--plan"][..]),
-        (
-            "add",
-            &["../../vendor/pkg.hpkg", "--workspace", "--plan"][..],
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let law = setup();
-        let crash = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "native::tests::package_add_laws::workspace_intent_interrupted_child",
-            ])
-            .env(INTENT_CUT, cut.to_string())
-            .current_dir(law.path(MEMBER))
-            .output()
-            .unwrap();
-        assert_eq!(crash.status.code(), Some(44), "cut {cut}: {crash:?}");
-        assert_eq!(
-            before
-                .iter()
-                .zip(snapshot(&law).iter())
-                .filter(|(a, b)| a != b)
-                .count(),
-            cut
-        );
-        PackageLaw::pass(result(
-            invocation_command(&law, MEMBER, command, args)
-                .output()
-                .unwrap(),
-        ));
-        assert_eq!(snapshot(&law), expected, "cut {cut}");
-        PackageLaw::pass(law.run(&["lock", MEMBER, "--locked"]));
-        for dir in ["work", MEMBER, "work/apps/api"] {
-            assert!(
-                fs::read_dir(law.path(dir)).unwrap().all(|entry| {
-                    let name = entry.unwrap().file_name();
-                    let name = name.to_string_lossy();
-                    !name.starts_with(".tmp") && !name.starts_with(".hirsel-package-")
-                }),
-                "stage left in {dir} after cut {cut}"
-            );
-        }
-    }
 }

@@ -215,16 +215,19 @@ impl Emitter {
                 self.pack_native_hash(p, t, inner)
             }
             TyKind::Scalar(s) => Some(ContentHash::of_parts(
-                "hirsel.core-closure.v2",
+                hirsel_core_ir::static_data::SCALAR_CLOSURE_DOMAIN,
                 [s.name().as_bytes()],
             )),
             TyKind::Unit => Some(ContentHash::of_parts(
-                "hirsel.core-closure.v2",
+                hirsel_core_ir::static_data::SCALAR_CLOSURE_DOMAIN,
                 [b"()".as_slice()],
             )),
-            TyKind::Adt(d, _) if p.decls[d.index()].role == Some(Role::Region) => Some(
-                ContentHash::of_parts("hirsel.core-closure.v2", [b"core@1/core/Region".as_slice()]),
-            ),
+            TyKind::Adt(d, _) if p.decls[d.index()].role == Some(Role::Region) => {
+                Some(ContentHash::of_parts(
+                    hirsel_core_ir::static_data::SCALAR_CLOSURE_DOMAIN,
+                    [b"core@1/core/Region".as_slice()],
+                ))
+            }
             _ => {
                 let row = self.type_row(p, t, ty)?;
                 Some(self.module.abi_closure(row).hash)
@@ -476,7 +479,7 @@ impl Cx<'_, '_, '_> {
         let expected = want.and_then(|w| match self.t.kind(w.ty) {
             TyKind::Adt(d, a)
                 if if private {
-                    self.p.decls[d.index()].role == Some(Role::StaticFn)
+                    self.p.decls[d.index()].path.0.name == "BoundAdapter"
                 } else {
                     self.p.decls[d.index()].path.is_core("core.Code")
                 } =>
@@ -582,7 +585,7 @@ impl Cx<'_, '_, '_> {
         if !path.package.package_is("runner", "1") || path.modules != ["runner"] {
             return None;
         }
-        ["bound_adapter", "descriptor_word", "capture_word"]
+        ["bound_adapter", "capture_word"]
             .into_iter()
             .find(|name| path.name == *name)
     }
@@ -605,15 +608,14 @@ impl Cx<'_, '_, '_> {
         )
     }
 
-    /// A private adapter's descriptor address, or the address of a typed capture,
-    /// as the word a binding row carries.
+    /// The address of a typed capture as the word a binding row carries.
     fn binding_word(
         &mut self,
         f: usize,
         vals: &[Option<ValueId>],
         n: NodeId,
     ) -> Option<Option<ValueId>> {
-        let name = self.runner_binding(f)?;
+        let _name = self.runner_binding(f)?;
         self.builtin_use(f, n);
         if !self.live() {
             return Some(None);
@@ -623,9 +625,20 @@ impl Cx<'_, '_, '_> {
             return Some(None);
         };
         let carried = self.b.values[value.index()];
-        let out = match (name, carried) {
-            ("descriptor_word", ty) if ty == word => Some(value),
-            (_, Ty::Ptr) => self.reinterpret(value, Ty::Ptr, word, n),
+        let out = match carried {
+            Ty::Ptr(_) => {
+                let bits = self.value(word);
+                self.inst(
+                    Inst::Convert {
+                        result: bits,
+                        flag: None,
+                        operand: value,
+                        mode: ConvertMode::PtrToInt,
+                    },
+                    n,
+                );
+                Some(bits)
+            }
             _ => None,
         };
         if out.is_none() {
@@ -862,7 +875,8 @@ impl Cx<'_, '_, '_> {
             return None;
         }
         let data = self.e.static_bytes(&hash.0);
-        let result = self.value(Ty::Ptr);
+        let data_ty = self.e.static_ptr(data);
+        let result = self.value(data_ty);
         self.inst(Inst::ReadStatic { result, data }, at);
         Some(result)
     }

@@ -11,7 +11,7 @@ pub const STACK_LEAF_SLOT_BYTES: u64 = 4096;
 pub fn frame_slot_bytes(body: &Body, types: &[Row], recipes: &[RecipeRow]) -> u64 {
     body.slots.iter().fold(0u64, |sum, &slot| {
         sum.saturating_add(match slot {
-            PlaceTy::Value(Ty::Ptr) => 8,
+            PlaceTy::Value(Ty::Ptr(_)) => 8,
             PlaceTy::Value(Ty::Scalar(s)) => s.size(),
             PlaceTy::Value(Ty::Vector(v)) => v.size(),
             PlaceTy::Declared(t) => match (types[t.index()].repr, &recipes[t.index()].layout) {

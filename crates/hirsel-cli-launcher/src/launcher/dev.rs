@@ -38,6 +38,7 @@ pub struct DevChild {
     timing: DevTiming,
     child: RunningChild,
     endpoint: Arc<Mutex<Option<DevEndpoint>>>,
+    tape: Option<PathBuf>,
     telemetry: Option<dev_telemetry::Reader>,
     /// The Front end of a Place child's stream, held until the ingress has it.
     front: Option<UnixStream>,
@@ -245,7 +246,49 @@ impl Drop for DevChild {
         let _ = self.child.signal(libc::SIGKILL);
         let _ = self.child.reap_leader();
         self.drain_telemetry();
+        if let Some(tape) = &self.tape {
+            eprintln!("hirsel dev: tape {}", tape.display());
+        }
     }
+}
+
+/// The tape a recorded serving start writes: `tapes/<start time>.tape` in the dev
+/// state directory. The name is the start's Unix time in fixed-width nanoseconds,
+/// so a byte-order sort of the directory is start order and the last name is the
+/// newest start.
+pub fn next_tape(tapes: &Path) -> io::Result<PathBuf> {
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    Ok(tapes.join(format!("{started:020}.tape")))
+}
+
+/// The newest tape `hirsel dev --record` wrote under the dev state directory
+/// `state` (`DIR/.hirsel-dev`), or `None` when it wrote none. `hirsel debug --last`
+/// opens this tape.
+#[expect(
+    dead_code,
+    reason = "hirsel debug --last calls this; that command is not built yet"
+)]
+pub(crate) fn newest_tape(state: &Path) -> io::Result<Option<PathBuf>> {
+    let entries = match std::fs::read_dir(state.join("tapes")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut newest = None;
+    for entry in entries {
+        let name = entry?.file_name();
+        if Path::new(&name)
+            .extension()
+            .is_some_and(|ext| ext == "tape")
+            && newest.as_ref().is_none_or(|best| name > *best)
+        {
+            newest = Some(name);
+        }
+    }
+    Ok(newest.map(|name| state.join("tapes").join(name)))
 }
 
 fn spawn_child(
@@ -254,6 +297,7 @@ fn spawn_child(
     role: Role,
     stdout: RawFd,
     timing: DevTiming,
+    tape: Option<&Path>,
     places: Option<&Harness>,
 ) -> io::Result<DevChild> {
     // The session's own toolchain names (a launcher's descriptors, scratch, tape, asset
@@ -267,6 +311,9 @@ fn spawn_child(
         .collect();
     for name in inherited {
         command.env_remove(name);
+    }
+    if let Some(tape) = tape {
+        command.env("HIRSEL_RECORD", tape);
     }
     command.env("HIRSEL_HOST_PID", std::process::id().to_string());
     let null = File::open("/dev/null")?;
@@ -336,6 +383,7 @@ fn spawn_child(
         endpoint: Arc::new(Mutex::new(endpoint)),
         front,
         telemetry,
+        tape: tape.map(Path::to_owned),
     })
 }
 
@@ -390,6 +438,7 @@ pub fn start_plain(
     workdir: &Path,
     listener: &TcpListener,
     timing: DevTiming,
+    tape: Option<&Path>,
     places: Option<&Harness>,
 ) -> io::Result<DevChild> {
     spawn_child(
@@ -398,6 +447,7 @@ pub fn start_plain(
         Role::Plain(listener),
         libc::STDERR_FILENO,
         timing,
+        tape,
         places,
     )
 }
@@ -412,6 +462,7 @@ pub fn open(
     store_fd: RawFd,
     validate: impl FnOnce(&PlaceReady) -> Result<(), Box<dyn std::error::Error>>,
     timing: DevTiming,
+    tape: Option<&Path>,
     places: Option<&Harness>,
     telemetry: Option<dev_telemetry::Session>,
     stopped: impl Fn() -> bool,
@@ -422,6 +473,7 @@ pub fn open(
         Role::Serving(scratch, store_fd, telemetry),
         libc::STDERR_FILENO,
         timing,
+        tape,
         places,
     )?;
     let deadline = Instant::now() + timing.ready;
@@ -514,6 +566,7 @@ pub fn install(
         Role::Install(store_fd),
         proof.as_raw_fd(),
         timing,
+        None,
         places,
     )?;
     while !stopped() {

@@ -81,10 +81,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/analytics",
                 major: 1,
-                root: "sha256:23a250774ed2e7937da8f0dd3cfd8b0de03c53e6a178084a7ee2469e46c8824b",
+                root: "sha256:d7bd1ad5e215269f2f1371ad9ebbfb03183941a1e093812347f1b2f2b701c103",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/analytics",
-                    rev: "48fd5c2a794c23c4a21df7b4c59fa79ec0ae8ae1",
+                    rev: "18453bec4534a632f38f812049d9f0120e5ed53b",
                     reference: None,
                     dir: None,
                 ),
@@ -96,8 +96,13 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/s3",
                 major: 1,
-                root: "sha256:5ee77195717c1e92beee4ebc5e130ef7c2488ec2f906b2156f1e1b932eb1ec99",
-                locator: Registry("https://pkg.hirsel.ai"),
+                root: "sha256:f44e6f6d702fafc702f3391078b6dc8ed7d55bf6d55d5942a1cfec4897e4472d",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/s3",
+                    rev: "7d43be73cd9f61a2dbcff58629e4dad09bf3bc9c",
+                    reference: None,
+                    dir: None,
+                ),
                 authority: [Net, Clock, Random, Tasks, Secret, Cred],
             ),
         ),
@@ -172,7 +177,6 @@ pkg_v1.Package(
             ("platform_class_laws.hirsel", "platform"),
             ("platform_class_bounds_laws.hirsel", "platform"),
             ("platform_class_lookup_laws.hirsel", "platform"),
-            ("platform_template_authority_laws.hirsel", "platform"),
             ("platform_prea4_fixture.hirsel", "platform"),
             ("platform_class_extra_laws.hirsel", "platform"),
             ("platform_place_want_laws.hirsel", "platform"),
@@ -226,10 +230,6 @@ pkg_v1.Package(
             (
                 "platform@1/platform/bucket_activation_witness_distinguishes_prepared",
                 TestRun(root_limit: Some(134217728)),
-            ),
-            (
-                "platform@1/platform/class_registry_survives_the_loss_of_node_state",
-                TestRun(root_limit: Some(268435456)),
             ),
             ("platform@1/platform/replaced_catalog", TestRun(root_limit: Some(134217728))),
             (

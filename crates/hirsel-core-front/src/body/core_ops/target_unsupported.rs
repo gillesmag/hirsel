@@ -21,7 +21,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         };
         if self.live() {
             let data = self.e.static_bytes(&why);
-            let marker = self.value(Ty::Ptr);
+            let data_ty = self.e.static_ptr(data);
+            let marker = self.value(data_ty);
             self.inst(
                 Inst::ReadStatic {
                     result: marker,

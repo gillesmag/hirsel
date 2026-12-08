@@ -64,7 +64,7 @@ fn publish_trust(verdict: &Path, root: &Path) -> Result<(), Error> {
         .tempfile_in(root)?;
     staged.write_all(&std::fs::read(verdict)?)?;
     let (_, staged) = staged.into_parts();
-    hirsel_durable_publish::durable_publish(&staged, &root.join(super::super::worker::TRUST))?;
+    hirsel_host_tools::durable_publish(&staged, &root.join(super::super::worker::TRUST))?;
     staged.keep()?;
     Ok(())
 }

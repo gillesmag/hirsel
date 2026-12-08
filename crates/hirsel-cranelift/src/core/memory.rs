@@ -130,7 +130,7 @@ impl Function<'_, '_, '_> {
         let site = self.site()?;
         let status = self.c_call(
             hirsel_core_step_out,
-            &[Ty::Ptr, Ty::Scalar(Scalar::U64)],
+            &[RAW_PTR, Ty::Scalar(Scalar::U64)],
             &[Ty::Scalar(Scalar::U8)],
             &[self.context, site],
         )?[0];
@@ -158,7 +158,7 @@ impl Function<'_, '_, '_> {
         let site = self.site()?;
         let status = self.c_call(
             hirsel_core_stack_out,
-            &[Ty::Ptr, Ty::Scalar(Scalar::U64)],
+            &[RAW_PTR, Ty::Scalar(Scalar::U64)],
             &[Ty::Scalar(Scalar::U8)],
             &[self.context, site],
         )?[0];
@@ -168,7 +168,7 @@ impl Function<'_, '_, '_> {
         Ok(())
     }
     pub fn memory(&mut self, inst: &Inst) -> Result<()> {
-        let p = Ty::Ptr;
+        let p = RAW_PTR;
         let u = Ty::Scalar(Scalar::U64);
         let boolean = Ty::Scalar(Scalar::Bool);
         match *inst {
@@ -246,7 +246,7 @@ impl Function<'_, '_, '_> {
                     let zero = self.b.ins().iconst(types::I64, 0);
                     [tag, zero, zero]
                 } else if let AllocPlace::LentFrame(frame) = place {
-                    let frame = self.get(frame);
+                    let frame = self.addr(frame);
                     let overflow = overflow.map_or_else(
                         || self.b.ins().iconst(types::I8, 0),
                         |v| self.values[v.index()],
@@ -355,7 +355,7 @@ impl Function<'_, '_, '_> {
                         let atomic = self.b.ins().iconst(types::I8, 1);
                         self.c_call(
                             hirsel_core_counted_init,
-                            &[Ty::Ptr, boolean],
+                            &[RAW_PTR, boolean],
                             &[],
                             &[values[0], atomic],
                         )?;
@@ -428,7 +428,7 @@ impl Function<'_, '_, '_> {
                     let atomic = self.b.ins().iconst(types::I8, 1);
                     let unique = self.c_call(
                         hirsel_core_try_unwrap,
-                        &[Ty::Ptr, boolean],
+                        &[RAW_PTR, boolean],
                         &[boolean],
                         &[node, atomic],
                     )?[0];

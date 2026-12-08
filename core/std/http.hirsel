@@ -400,7 +400,6 @@ pub opaque scoped type Request {
     route: View[router.Pattern],
     route_tag: u64,
     peer: TransportPeer,
-    attributed_ip: Option[Ip],
     inline_body: Option[View[Bytes]],
     deadline: u64,
     relay_end: u64,
@@ -421,11 +420,6 @@ pub fn route_tag(r: Request) -> u64 noalloc {
 /// Identifies the transport before the per-head source policy runs.
 pub fn transport_peer(r: Request) -> TransportPeer noalloc {
     r.peer
-}
-
-/// The IP attributed by ingress for this request head, not a handler-set value.
-pub fn source_ip(r: Request) -> Option[Ip] noalloc {
-    r.attributed_ip
 }
 
 /// Marks a tagged result as authoritative. Handler headers still pass the reserved-field check.

@@ -4,7 +4,7 @@ use crate::host::spawn::open_beneath;
 use crate::launcher::group_dir::remove_entry;
 use crate::launcher::session::Attempt;
 use hirsel_core_ids::hex;
-use hirsel_durable_publish::durable_publish_new;
+use hirsel_host_tools::durable_publish_new;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;

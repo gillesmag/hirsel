@@ -97,18 +97,6 @@ fn tbd_block<E>(
         if !matches!(key, "" | "weak-" | "thread-local-") {
             continue;
         }
-        // Generated kit stubs use JSON flow arrays (valid YAML). Parse the array
-        // boundary and escaping rather than splitting an export name at `,` or `]`.
-        if rest.strip_prefix('[')?.trim_start().starts_with('"') {
-            let mut lists = serde_json::Deserializer::from_str(rest).into_iter::<Vec<String>>();
-            for name in lists.next()?.ok()? {
-                if let Err(error) = defined(name.as_bytes()) {
-                    return Some(Err(error));
-                }
-            }
-            rest = &rest[lists.byte_offset()..];
-            continue;
-        }
         let list = rest.strip_prefix('[')?;
         let end = list.find(']')?;
         for name in list[..end].split(',') {
@@ -122,29 +110,4 @@ fn tbd_block<E>(
         rest = &list[end + 1..];
     }
     Some(Ok(()))
-}
-
-#[test]
-fn kit_stub_exports_preserve_punctuation_and_binding_groups() {
-    let tbd = br#"--- !tapi-tbd
-exports:
-  - targets: [ arm64-macos ]
-    symbols: ["_literal,bracket]", "_quote\"mark"]
-    weak-symbols: ["_weak"]
-    thread-local-symbols: ["_tls"]
-undefineds:
-  - targets: [ arm64-macos ]
-    symbols: ["_import"]
-"#;
-    let mut names = Vec::new();
-    input_definitions(tbd, &mut |name| {
-        names.push(std::str::from_utf8(name).unwrap().to_owned());
-        Ok::<_, ()>(())
-    })
-    .unwrap()
-    .unwrap();
-    assert_eq!(
-        names,
-        ["_literal,bracket]", "_quote\"mark", "_weak", "_tls"]
-    );
 }

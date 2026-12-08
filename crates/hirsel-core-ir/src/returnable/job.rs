@@ -182,6 +182,7 @@ pub(super) fn transfer_job(
                 F::ScopedFn(_)
                 | F::Dest
                 | F::Writer
+                | F::Ptr(_)
                 | F::View(_)
                 | F::Locator(_)
                 | F::RegionRef(_) => {
@@ -205,6 +206,8 @@ pub(super) fn transfer_job(
                 | F::Fn(_)
                 | F::OwnFn(_)
                 | F::Code(_)
+                | F::Descriptor(_)
+                | F::CodeSlot(_)
                 | F::Handle(_)
                 | F::Text
                 | F::FrozenBytes => {}

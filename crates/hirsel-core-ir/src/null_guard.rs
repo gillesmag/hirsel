@@ -5,16 +5,16 @@
 //! are guarded; the evaluator and each lowering ask it and restate nothing.
 //!
 //! Guarded: the pointer every `deref` step loads (the loaded word itself, before
-//! a counted node's header is skipped), and a pointer-value base when the walk
-//! is typed (no steps, or a first `byte` step, under a declared place type) and
+//! a counted node's header is skipped), and a pointer-value base whose pointee is
+//! a guarded origin (`Place`, `Node`, `Env`, `Static`, `Descriptor`, `Pack`) when
 //! the value is not an address value (a by-address parameter's or the
 //! destination's entry value, or a `pointer` result).
 //!
 //! Not guarded: slot bases, address bases (their parent was guarded when it was
-//! formed), address values, and raw walks (a value base with an untyped place,
-//! or a first `index` step), whose empty carriers legitimately hold null data.
+//! formed), address values, and `Storage` bases (empty carriers legitimately hold
+//! null data until slice 5 closes raw storage walks).
 
-use crate::{AddressBase, AddressId, Body, Inst, Param, PlaceTy, Signature, Step};
+use crate::{AddressBase, AddressId, Body, Inst, Module, Param, Signature, Ty};
 
 /// By address, whether its base pointer is compared with null. Every `deref`
 /// step's loaded pointer is, so this answers only for the base.
@@ -24,8 +24,8 @@ pub struct NullGuard {
 }
 
 impl NullGuard {
-    /// The guard of `body`, whose signature is `sig`.
-    pub fn new(body: &Body, sig: &Signature) -> Self {
+    /// The guard of `body` in `module`, whose signature is `sig`.
+    pub fn new(module: &Module, body: &Body, sig: &Signature) -> Self {
         let mut address_value = vec![false; body.values.len()];
         if let Some(entry) = body.blocks.first() {
             let values = entry.params.get(&body.pools.values).unwrap_or(&[]);
@@ -53,12 +53,16 @@ impl NullGuard {
                 let AddressBase::Value(v) = info.base else {
                     return false;
                 };
-                let typed = matches!(info.ty, PlaceTy::Declared(_))
-                    && matches!(
-                        info.steps.get(&body.pools.steps).unwrap().first(),
-                        None | Some(Step::Byte(_))
-                    );
-                typed && !address_value[v.index()]
+                if address_value[v.index()] {
+                    return false;
+                }
+                let Some(Ty::Ptr(pt)) = body.values.get(v.index()).copied() else {
+                    return false;
+                };
+                module
+                    .pointees
+                    .get(pt.index())
+                    .is_some_and(|p| p.is_guarded_origin())
             })
             .collect();
         NullGuard { bases }

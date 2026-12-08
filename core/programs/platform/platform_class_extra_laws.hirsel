@@ -18,570 +18,28 @@
 // 3. A4d ruling 2 (tag drops `hub_incarnation`): when Catalog 2 registers another group first
 //    (shifting `hub`'s incarnation from 1 to 2), the derived 41-char PlaceKeys still equal the
 //    hand-derived vectors.
-fn law14_hub_bucket(
-    source: s3.bucket.Bucket,
-    tasks: Tasks,
-    rnd: Random,
-    expected: Option[store.StoreId],
-    claim: Option[store.ClaimAuth],
-) -> store.Db waits {
-    let lanes = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
-    let mut opts = store.writer_opening(
-        Bucket(Lanes(lanes)),
-        268435456u64,
-        store.default_settings(),
-    )
-    opts.expect = expected
-    opts.claim_auth = clone(claim)
-    opts.settings.create = Some(option.is_none(expected))
-    let authority = recovery_bucket_client(source, tasks, 944314u64)
-    result.unwrap(store.open_authority(tasks, take authority, source.time, rnd, opts))
-}
-
-fn law14_stream(n: Net) -> (Socket, Socket) waits {
-    let (take accepting, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 1u16))
-    let mut listener = take accepting
-    let take outside = result.unwrap(host.connect(n, addr, Never))
-    let (take inside, _) = result.unwrap(host.accept(mut listener, Never))
-    (take inside, take outside)
-}
-
-type Law14Rows = store.Table[u64, u64]
-
-fn law14_schema(mut schema: store.Declare) -> Result[Law14Rows, store.Error] {
-    let table = store.declare_table(mut schema, "proof", std.codec.key_u64(), std.codec.of_u64())?
-    store.finish(mut schema, take table)
-}
-
-fn law14_first_call(
-    mut tx: store.Tx,
-    table: Law14Rows,
-    _who: runner.Caller,
-    take value: u64,
-) -> Result[u64, ()] {
-    store.put(mut tx, table, value, value + 1u64) ?=> |_| ()
-    Ok(value + 1u64)
-}
-
-fn law14_app(mut registry: runner.Registry[(), Law14Rows]) -> Result[(), runner.RegisterError] {
-    runner.transact_recovered(
-        mut registry,
-        code.describe(law14_first_call),
-        65536u64,
-        runner.DEFAULT_STEPS,
-    )
-}
-
-fn law14_identity(
-    _grant: (),
-    presented: Bytes,
-) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    if runner.fixture.presented(presented) != b"law-14-caller" {
-        return Error(Rejected)
-    }
-    Ok(Named(runner.BoundCaller(
-        caller: store.Caller(issuer: 2u8, subject: b"law-14-caller"),
-        expires_at_ms: None,
-    )))
-}
-
-type Law14Running {
-    front: Socket,
-    reader: ReadHalf,
-    writer: WriteHalf,
-    stop_to: Sender[()],
-    running: Task[Result[runner.Ended, runner.StartError]],
-    generation: u64,
-}
-
-fn law14_finish(
-    take reader: ReadHalf,
-    take writer: WriteHalf,
-    stop_to: Sender[()],
-    take running: Task[Result[runner.Ended, runner.StartError]],
-) waits {
-    result.unwrap(channel.send(stop_to, ()))
-    let child_exit = task.join(take running)
-    let _ = (take reader, take writer)
-    match take child_exit {
-        Ok(Ok(Stopped(_))) => (),
-        Ok(Error(why)) => fail(runner.start_text(why)),
-        _ => fail("Law 14: the child did not stop cleanly"),
-    }
-}
-
-// Opens the Catalog selection through the real Runner and its Store acceptance.
-fn law14_start_ready(
-    mut r: Rig,
-    name: String,
-    source: s3.bucket.Bucket,
-    scratch: Dir,
-    rnd: Random,
-    n: Net,
-    tasks: Tasks,
-    tel: Telemetry,
-    take places_streams: Option[(Socket, Socket)],
-) -> (runner.PlaceReady, Law14Running) waits {
-    let selected = serving_launches(r, name)
-    expect(list.len(selected) == 1u64, "Law 14: expected one seat for the selected Place")
-    let launch = view selected[0u64]
-    let ServingMode(gen, serving) = view launch.mode else {
-        fail("Law 14: the seat did not start a serving child")
-    }
-    let Some(seat) = view launch.seat else {
-        fail("Law 14: the serving child had no Bucket")
-    }
-    let n_place = 1048576u64
-    let mut sizes = store.default_settings()
-    sizes.resident_limit = Some(1048576u64)
-    sizes.pack_bytes = Some(65536u64)
-    sizes.group_bytes = Some(65536u64)
-    sizes.group_commits = Some(1u32)
-    let mut cfg: runner.PlaceConfig[
-        (),
-        Law14Rows,
-        (),
-        (),
-    ] = runner.PlaceConfig(
-        startup: None,
-        backing: runner
-            .seat(runner.SeatTuning(
-            lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
-            level: runner.FLEET_BUCKET_LEVEL,
-            op_ms: 30000u64,
-            cache: None,
-        )),
-        sizes: take sizes,
-        selection: Current(serving.activation),
-        place: code.describe(law14_app),
-        n_place,
-        schema: code.describe(law14_schema),
-        session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
-        max_sessions: 1u64,
-        proxies: list.new(),
-        publisher_bytes: Some(1048576u64),
-        listen: Network(std.net.localhost(0u16)),
-        net: n,
-        tasks,
-        clock: source.time,
-        random: rnd,
-        telemetry: tel,
-        stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
-        wire: Some(runner.wire(code.describe(law14_identity), 4096u64, 65536u64)),
-        grants: Some(runner.Grants(
-            attempt: None,
-            call: None,
-            claim: None,
-            bind: Some(runner.Mint(
-                seed: (),
-                mint: fn(_seed: (), _rows: Law14Rows, _input: ()) -> Result[(), Capacity] {
-                    Ok(())
-                },
-                mint_bytes: 4096u64,
-                mint_steps: runner.DEFAULT_STEPS,
-            )),
-        )),
-        triggers: None,
-        idle: None,
-        http: None,
-        members: None,
-    )
-    let (take front, take outside) = law14_stream(n)
-    let (take lifecycle, take control) = law14_stream(n)
-    let root_key = result.unwrap(secret.seal(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "kdf"))
-    let mut bounds: List[runner.PlaceClassBound] = list.new()
-    for c in serving.classes {
-        list.push(
-            mut bounds,
-            runner.PlaceClassBound(
-                param: c.param,
-                tag: clone(c.tag),
-                bound: c.bound,
-                fence: clone(c.fence),
-                key_bytes: c.key_bytes,
-                seed_bytes: c.seed_bytes,
-                front_origin: clone(c.front_origin),
-            ),
-        )
-    }
-    let has_places = list.len(bounds) != 0u64
-    let start = runner.SeatStartup(
-        places: take places_streams,
-        fields: runner.ServingFields(
-            n_place,
-            n_place_explicit: true,
-            revision: clone(launch.assembly),
-            digest: clone(launch.assembly),
-            target: "x86_64-unknown-linux-gnu",
-            wake: true,
-            idle_ms: serving.idle,
-            store_id: serving.store_id,
-            witness: 0u64,
-            move_envelope: clone(serving.move_envelope),
-            generation: gen,
-            seated: true,
-            has_places,
-            classes: take bounds,
-            retention: list.new(),
-        ),
-        front: take front,
-        lifecycle: take lifecycle,
-        scratch,
-        seat: runner.ServedSeat(
-            endpoint: source.endpoint,
-            bucket: s3.Bucket(
-                endpoint: string.from(seat.endpoint),
-                aws_region: string.from(seat.aws_region),
-                bucket: string.from(seat.bucket),
-                prefix: string.from(seat.prefix),
-                style: Virtual,
-            ),
-            credentials: std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take root_key, ""),
-        ),
-    )
-    let child_bytes = 100663296u64
-    cfg.session = result.unwrap(runner.place_wire_for_root(cfg, child_bytes))
-    let (take stop_to, take incoming): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let take running = task.spawn(
-        tasks,
-        bytes child_bytes,
-        (take start, take cfg, take incoming),
-        fn(
-            take job: (runner.SeatStartup, runner.PlaceConfig[(), Law14Rows, (), ()], Receiver[()]),
-        ) -> Result[runner.Ended, runner.StartError] waits {
-            let (take startup, take config, take stop_child) = take job
-            runner.serve_simulated_seat(take startup, take config, take stop_child)
-        },
-    )
-    let (take input, take output) = net.split(take control)
-    let mut reader = take input
-    let mut writer = take output
-    let Some(opened) = launcher.read_frame(mut reader, Never) else {
-        match task.join(take running) {
-            Ok(Error(why)) => fail(runner.start_text(why)),
-            _ => fail("Law 14: the child closed before its Store proof"),
-        }
-    }
-    let wire_reply: std.codec.Codec[runner.HostReply] = std.codec.of()
-    let proof = match result.unwrap(std.codec.decode(wire_reply, opened)) {
-        PlaceOpened(ready) => ready,
-        PlaceRefused(reason) => match task.join(take running) {
-            Ok(Error(why)) => fail(runner.start_text(why)),
-            _ => fail("Law 14: Runner refused \(name): \(reason)"),
-        },
-        PlaceCurrent(
-            version,
-            _,
-        ) => fail("Law 14: Runner reports another activation for \(name): \(version)"),
-        PlaceStoreMismatch(expected_hi, expected_lo, actual_hi, actual_lo) => {
-            fail(
-                "Law 14: Runner opened \(actual_hi):\(actual_lo), expected \(expected_hi):\(expected_lo)",
-            )
-        },
-        _ => fail("Law 14: \(name) did not send PlaceOpened"),
-    }
-    let child = last(r, name)
-    let verified = launcher.place_reply(mut r.f, clone(child), PlaceOpened(clone(proof)))
-    if let Placed(_, PlaceRefused(why)) = view verified {
-        fail("Law 14: launcher refused \(name): \(why)")
-    }
-    let outbound = apply_from_launcher(mut r, Got(take verified))
-    if !saw_accept(outbound) {
-        for request in outbound {
-            if let Kill(_) = request {
-                fail("Law 14: Catalog 2 killed \(name) during open")
-            }
-            if let SuspendServing(_) = request {
-                fail("Law 14: Catalog 2 suspended \(name) during open")
-            }
-        }
-        fail("Law 14: Catalog 2 declined \(name): \(vol_read(r.h, name).last)")
-    }
-    pump(mut r, take outbound)
-    let command_codec: std.codec.Codec[runner.HostCommand] = std.codec.of()
-    let mut accepted: Bytes = list.new()
-    result.unwrap(std.codec.encode(command_codec, mut accepted, HostStoreAccepted))
-    assert(launcher.send_frame(mut writer, accepted, Never))
-    (
-        clone(proof),
-        Law14Running(
-            front: take outside,
-            reader: take reader,
-            writer: take writer,
-            stop_to: take stop_to,
-            running: take running,
-            generation: gen,
-        ),
-    )
-}
-
-fn law14_serve_child(
-    mut r: Rig,
-    name: String,
-    source: s3.bucket.Bucket,
-    scratch: Dir,
-    rnd: Random,
-    n: Net,
-    tasks: Tasks,
-    tel: Telemetry,
-) waits {
-    let (
-        proof,
-        take actor,
-    ) = law14_start_ready(mut r, name, source, scratch, rnd, n, tasks, tel, None)
-    let Law14Running(
-        front: take front,
-        reader: take reader,
-        writer: take writer,
-        stop_to: take stop_to,
-        running: take running,
-        generation: gen,
-    ) = take actor
-    let (take listening, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
-    let funding = result.unwrap(runner.wire_front_funding(proof.ingress_sockets, 262144u64, false))
-    let (take front_control, take mailbox) = runner.front_group_control(8u64)
-    let take ingress = task.spawn(
-        tasks,
-        bytes funding.group_bytes,
-        (
-            take listening,
-            take front,
-            tasks,
-            source.time,
-            gen,
-            proof.ingress_sockets,
-            funding,
-            take mailbox,
-        ),
-        fn(
-            take job: (
-                Listener,
-                Socket,
-                Tasks,
-                Clock,
-                u64,
-                u64,
-                runner.FrontFunding,
-                runner.FrontMailbox,
-            ),
-        ) -> Result[(), NetError] waits {
-            let (
-                take l,
-                take stream,
-                workers,
-                time,
-                generation,
-                sockets,
-                fund,
-                take commands,
-            ) = take job
-            let mut http = std.http.defaults()
-            http.sockets_max = sockets
-            runner.serve_front_group(
-                Some(take l),
-                take stream,
-                workers,
-                time,
-                take http,
-                generation,
-                fund,
-                take commands,
-                None,
-            )
-        },
-    )
-    let keys = result.unwrap(runner.client.entry_keys(code.describe(law14_app)))
-    let mut client = result
-        .unwrap(runner.client.client_at(
-        tasks,
-        runner.client.worker_cost(SocketWithProvider),
-        n,
-        source.time,
-        rnd,
-        keys,
-        std.wsock.defaults(std.http_origin.native_origin()),
-        addr,
-        b"127.0.0.1",
-        runner.credential.fixed(runner.fixture.token(b"law-14-caller")),
-        None,
-        5000u64,
-    ))
-    let entry = runner.client.transact_entry(code.describe(law14_first_call))
-    let called = result.unwrap(runner.client.call(mut client, entry, 7u64, 5000u32))
-    let runner.client.Returned(Ok(8u64)) = view called.answer else {
-        fail("Law 14: \(name) did not serve its first call")
-    }
-    let _ = take client
-    law14_finish(take reader, take writer, take stop_to, take running)
-    let _ = take front_control
-    let _ = task.cancel_join(take ingress)
-}
-
-fn law14_read_exact(mut reader: ReadHalf, size: u64) -> Bytes waits {
-    let mut raw: Bytes = list.with_capacity(size)
-    assert(result.unwrap(std.net.read_exact(mut reader, mut raw, size, Never)))
-    take raw
-}
-
-fn law14_read_places(mut reader: ReadHalf) -> Bytes waits {
-    let length: u64 = list.word_le(law14_read_exact(mut reader, 8u64), 0u64)
-    assert(length <= 65536u64)
-    law14_read_exact(mut reader, length)
-}
-
-fn law14_write_places(mut writer: WriteHalf, body: Bytes) waits {
-    let mut frame: Bytes = list.new()
-    list.put_word_le(mut frame, list.len(body))
-    list.append(mut frame, body)
-    let mut sent = 0u64
-    while sent < list.len(frame) {
-        let n = result
-            .unwrap(host.send_pair(
-            mut writer,
-            list.slice(frame, sent, list.len(frame)),
-            b"",
-            Never,
-        ))
-        assert(n != 0u64)
-        sent += n
-    }
-}
-
-fn law14_restored_lookup(
-    mut r: Rig,
-    hub: launcher.Child,
-    place: String,
-    mut reader: ReadHalf,
-    mut writer: WriteHalf,
-) waits {
-    let from = list.len(r.asked)
-    expect(found_waking(sought_as(mut r, place)), "Law 14: old-key arrival did not ask the Hub")
-    let Some((ask, instance)) = asked_lookup(r, from, hub, place) else {
-        fail("Law 14: restored Hub received no old-key lookup")
-    }
-    let cc: std.codec.Codec[runner.HostCommand] = std.codec.of()
-    let mut packet: Bytes = list.new()
-    result
-        .unwrap(std.codec.encode(cc, mut packet, HostChild(string.from(place), ask, take instance)))
-    assert(launcher.send_frame(mut writer, packet, Never))
-    let rc: std.codec.Codec[runner.HostReply] = std.codec.of()
-    loop {
-        let Some(raw) = launcher.read_frame(mut reader, Never) else {
-            fail("Law 14: restored Hub closed before its lookup reply")
-        }
-        let reply = result.unwrap(std.codec.decode(rc, raw))
-        if let PlaceChild(key, answer_to, child_answer) = view reply {
-            match child_answer {
-                ChildNone => (),
-                ChildUnavailable => fail("Law 14: restored Hub could not look up \(place)"),
-                ChildGone => fail("Law 14: restored Hub kept a Gone record for \(place)"),
-                ChildLive(_) => fail("Law 14: restored Hub kept a live record for \(place)"),
-            }
-            expect(key == place && answer_to == ask, "Law 14: restored lookup correlation")
-            feed(mut r, [Placed(clone(hub), clone(reply))])
-            break
-        }
-    }
-    expect(
-        found_unregistered(found_since(r, from, place)) && !has_group(r, place),
-        "Law 14: the restored Hub's parent PlaceKey acquired a route",
-    )
-}
-
-fn law14_restored_ensures(
-    mut r: Rig,
-    hub: launcher.Child,
-    take local: Socket,
-    take upstream: Socket,
-    old: List[(String, String)],
-) waits {
-    let (take from_local, take to_local) = net.split(take local)
-    let (take from_upstream, take to_upstream) = net.split(take upstream)
-    let mut local_r = take from_local
-    let mut local_w = take to_local
-    let mut upstream_r = take from_upstream
-    let mut upstream_w = take to_upstream
-    law14_write_places(mut local_w, list_request(10u64, list.new()))
-    // The relay runs its start-time retirement scan before reading any local request.
-    // Send an ensure before reading either reply so a stale retire surfaces on upstream.
-    for i in 0u64 .. list.len(old) {
-        let (key, previous) = view old[i]
-        let ensure = ensure_request(key, "seed-new", list.new())
-        law14_write_places(mut local_w, ensure)
-        expect(
-            law14_read_places(mut upstream_r) == ensure,
-            "Law 14: the restored Hub sent a parent-key retirement before its ensure",
-        )
-        let n = 1u64 + i
-        open_place_ask(mut r, hub, n, clone(ensure))
-        let admission = option.unwrap(open_place_answer(r, hub, n))
-        law14_write_places(mut upstream_w, admission)
-        if i == 0u64 {
-            let empty = law14_read_places(mut local_r)
-            if list.len(empty) != 9u64 || empty[0u64] != 0u8 || list.word_le(empty, 1u64) != 0u64 {
-                let mut detail = string.new()
-                std.hex.encode(mut detail, empty)
-                fail("Law 14: restored Hub returned \(detail) for its empty registry")
-            }
-        }
-        let created = law14_read_places(mut local_r)
-        expect(
-            list.len(created) >= 51u64
-                && created[0u64] == 0u8
-                && created[1u64] == 1u8
-                && list.word_le(created, 2u64) == 41u64,
-            "Law 14: the old application key did not answer Created after restore",
-        )
-        let place = result.unwrap(string.from_utf8(clone(list.slice(created, 10u64, 51u64))))
-        expect(place != previous, "Law 14: restored Hub reused parent PlaceKey")
-    }
-}
-
 @test
 fn class_registry_survives_the_loss_of_node_state(
     d: Dir,
     c: Clock,
     rnd: Random,
     tasks: Tasks,
-    n: Net,
-    tel: Telemetry,
 ) -> Result[(), ()] waits {
     let mut prefix = string.with_capacity(64u64)
     string.push(mut prefix, "law14-hub-")
     let root = result.unwrap(host.mkdtemp(d, mut prefix))
+    result.unwrap(host.mkdir(root, "hub-src"))
     result.unwrap(host.mkdir(root, "hub-bak"))
     result.unwrap(host.mkdir(root, "hub-rst"))
+    let src_dir = result.unwrap(host.open_dir(root, "hub-src"))
     let bak_dir = result.unwrap(host.open_dir(root, "hub-bak"))
     let rst_dir = result.unwrap(host.open_dir(root, "hub-rst"))
     let disk_opts = store.writer_opening(Directory, 268435456u64, store.default_settings())
-    let bucket = recovery_bucket_with(tasks, c, 944314u64, list.new())
-    let mut hub_db = law14_hub_bucket(bucket, tasks, rnd, None, None)
-    let mut decl = result.unwrap(store.declare(hub_db, Migrate))
-    let _ = result.unwrap(law14_schema(mut decl))
+    let mut hub_db = result.unwrap(store.open(tasks, src_dir, c, rnd, clone(disk_opts)))
+    let decl = result.unwrap(store.declare(hub_db, Migrate))
     let mut stage = result.unwrap(store.finish_migration(hub_db, take decl))
     result.unwrap(runner.stage_place_registry(mut stage))
-    let encoded = result
-        .unwrap(result
-        .unwrap(runner.describe_served_image(
-        runner.ReleaseImage(revision: image(), digest: image(), target: "x86_64-unknown-linux-gnu"),
-        None,
-        1048576u64,
-        code.describe(law14_app),
-        c,
-        code.describe(law14_schema),
-    )))
-    let desc = result.unwrap(runner.decode_description(encoded))
-    let schema_binding = result.unwrap(runner.identity_digest(desc))
-    let release_record = runner.ReleaseRecord(
-        release: result.unwrap(runner.described_release(desc)),
-        digest: clone(desc.digest),
-        binding: clone(schema_binding),
-        n_place: desc.n_place,
-        prepared: list.new(),
-    )
-    let rc: std.codec.Codec[runner.ReleaseRecord] = std.codec.of()
-    result.unwrap(store.stage_activation(mut stage, 1u64, None, encoded, rc, release_record))
-    result.unwrap(store.install_bound_activation(mut hub_db, take stage, 1u64, schema_binding))
+    result.unwrap(store.install_activation(mut hub_db, take stage))
     let orig_id = store.identity(hub_db)
     let (classes, _) = result.unwrap(runner.place_registry(hub_db))
     let init_res = result
@@ -701,13 +159,6 @@ fn class_registry_survives_the_loss_of_node_state(
     let cat1_instance: Bytes = clone(cat1.h.catalog_instance)
     let Rig(h: take cat1_host, ..) = take cat1
     result.unwrap(store.close(close(take cat1_host)))
-    let continuing = store.ClaimAuth(
-        expect: Some(result.unwrap(store.claim_of(hub_db))),
-        expect_progress: None,
-        attempt: bytes_of(16u64, 5u8),
-        class: Continue,
-    )
-    result.unwrap(store.close(take hub_db))
 
     // Catalog 2 (rebuilt node after loss of node state): registers another group FIRST so
     // `hub` gets incarnation 2 instead of 1 (A4d ruling 2).
@@ -720,15 +171,7 @@ fn class_registry_survives_the_loss_of_node_state(
     }
     expect(hub2_row.incarnation >= 2u64, "Law 14 (A4d #2): hub incarnation did not shift")
     class_on(mut cat2, 8u32)
-    let mut gateway = join_seed()
-    gateway
-        .bucket = operator.BucketCoordinates(
-        endpoint: "http://s3.test:8080",
-        aws_region: "us-east-1",
-        name: "bucket",
-        prefix: "f/",
-    )
-    must(enroll(mut cat2.h, 7u64, gateway), "enroll Catalog 2")
+    must(enroll(mut cat2.h, 7u64, join_seed()), "enroll Catalog 2")
     expect(
         cat2.h.catalog_instance != cat1_instance,
         "Law 14: rebuilt Catalog reused the lost Catalog's instance id",
@@ -737,8 +180,6 @@ fn class_registry_survives_the_loss_of_node_state(
     // matches the hand-derived vectors.
     let hub2_conn = order_place(mut cat2, rnd, "hub", 99u64)
     expect(option.is_none(error_on(cat2, hub2_conn)), "Law 14: seat hub on Catalog 2")
-    let mut reopened_hub = law14_hub_bucket(bucket, tasks, rnd, Some(orig_id), Some(continuing))
-    expect(store.identity(reopened_hub) == orig_id, "Law 14: second Hub opened a different Store")
     answer_opened(mut cat2, "hub", 1u64)
     let hub2 = last(cat2, "hub")
     let hub2_launches = serving_launches(cat2, "hub")
@@ -751,62 +192,19 @@ fn class_registry_survives_the_loss_of_node_state(
         "Law 14 (A4d #2): shifted hub_incarnation changed the class tag",
     )
 
-    launcher.installed_image(mut cat2.f, image(), 1048576u64)
-    let class_limit = runner.place_class(0u32, tag, 8u32)
-    for (
-        application,
-        seed,
-        wanted,
-    ) in [(b"r-1", b"seed-a", PLACE_R1), (b"r-2", b"seed-b", PLACE_R2)] {
-        let RegistryExists(
-            same,
-        ) = result
-            .unwrap(runner.place_registry_ensure(
-            mut reopened_hub,
-            class_limit,
-            application,
-            seed,
-            None,
-            256u64,
-            65536u64,
-        )) else {
-            fail("Law 14: the reopened Hub did not return Exists")
-        }
-        expect(same == wanted, "Law 14: the reopened Hub changed a PlaceKey")
-    }
-    let RegistryGone = result
-        .unwrap(runner.place_registry_ensure(
-        mut reopened_hub,
-        class_limit,
-        b"r-3",
-        b"seed-c",
-        None,
-        256u64,
-        65536u64,
-    )) else {
-        fail("Law 14: the reopened Hub did not retain the removed key")
-    }
-
     // 1a. Child A (never handed to Catalog 1): arrival on Catalog 2 gets First, fills & asks Fleet.
     expect(
-        found_waking(seek_via_hub(mut cat2, mut reopened_hub, hub2, place_a)),
+        found_waking(seek_via_hub(mut cat2, mut hub_db, hub2, place_a)),
         "Law 14: never-woken child A did not wake on Catalog 2",
     )
     let Some(want_a) = place_need_of(mut cat2, 0u64) else {
         fail("Law 14: never-woken child A did not ask Fleet on Catalog 2")
     }
     expect(want_a.group == place_a && has_group(cat2, place_a), "Law 14: child A fill/want wrong")
-    let bound_a = order_place(mut cat2, rnd, place_a, want_a.place)
-    expect(option.is_none(error_on(cat2, bound_a)), "Law 14: Catalog 2 refused A's seat")
-    law14_serve_child(mut cat2, place_a, bucket, root, rnd, n, tasks, tel)
-    expect(
-        launches(cat2, place_a) == 1u64 && is_dirty(cat2, place_a, 1u64),
-        "Law 14: A did not start",
-    )
 
     // 1b. Child B (handed to Catalog 1): arrival on Catalog 2 gets Other, refused with exact text
     //     and Unwakeable, creating no Catalog row and no Fleet ask.
-    let found_b = seek_via_hub(mut cat2, mut reopened_hub, hub2, place_b)
+    let found_b = seek_via_hub(mut cat2, mut hub_db, hub2, place_b)
     expect(
         match found_b {
             Some(Unwakeable) => true,
@@ -821,35 +219,23 @@ fn class_registry_survives_the_loss_of_node_state(
         "Law 14: child B refusal message or Catalog row mismatch",
     )
 
-    expect(option.is_none(place_need_of(mut cat2, 0u64)), "Law 14: child B asked Fleet")
-
     // 1c. Dropped-reply retry for child D: Hub hands D to Catalog 2 (First), reply is dropped
     //     before Catalog 2 commits; retry via seek_via_hub gets Same and succeeds.
-    let lookup_from = list.len(cat2.asked)
-    expect(found_waking(sought_as(mut cat2, place_d)), "Law 14: first arrival for D did not wake")
-    let Some((_, lookup_instance)) = asked_lookup(cat2, lookup_from, hub2, place_d) else {
-        fail("Law 14: Catalog 2 did not ask the Hub about D")
-    }
     let ChildLive(
         runner.ChildFill(handed: First, ..),
     ) = result
-        .unwrap(runner.place_registry_host_child(mut reopened_hub, place_d, lookup_instance)) else {
+        .unwrap(runner.place_registry_host_child(
+        mut hub_db,
+        place_d,
+        clone(cat2.h.catalog_instance),
+    )) else {
         fail("Law 14: first lookup for D did not return First")
     }
     expect(!has_group(cat2, place_d), "Law 14: dropped reply must leave Catalog 2 without D")
-    at_mono(mut cat2, cat2.now.mono_ns + LOOKUP_ANSWER_NS)
     expect(
-        found_waking(seek_via_hub(mut cat2, mut reopened_hub, hub2, place_d))
-            && has_group(cat2, place_d),
+        found_waking(seek_via_hub(mut cat2, mut hub_db, hub2, place_d)) && has_group(cat2, place_d),
         "Law 14: retry for child D (Same) did not succeed on Catalog 2",
     )
-    let Some(want_d) = place_need_of(mut cat2, 0u64) else {
-        fail("Law 14: the retry did not ask Fleet for D")
-    }
-    expect(want_d.group == place_d, "Law 14: the retry asked Fleet for the wrong child")
-    let bound_d = order_place(mut cat2, rnd, place_d, want_d.place)
-    expect(option.is_none(error_on(cat2, bound_d)), "Law 14: Catalog 2 refused D's seat")
-    law14_serve_child(mut cat2, place_d, bucket, root, rnd, n, tasks, tel)
 
     // 1d. Removing B on Catalog 2 (handed = Some(cat1_instance)): Catalog 2 answers Lost and
     //     Hub keeps retired = false.
@@ -858,7 +244,7 @@ fn class_registry_survives_the_loss_of_node_state(
         handed_b,
     ) = result
         .unwrap(runner.place_registry_remove(
-        mut reopened_hub,
+        mut hub_db,
         runner.place_class(0u32, tag, 0u32),
         b"r-2",
     )) else {
@@ -872,19 +258,20 @@ fn class_registry_survives_the_loss_of_node_state(
         retire_child_on(mut cat2, place_b, clone(handed_b)) == Lost,
         "Law 14: Catalog 2 did not answer Lost when retiring child B from Catalog 1",
     )
-    let unretired_b = result.unwrap(runner.place_registry_unretired_gone(reopened_hub))
+    let unretired_b = result.unwrap(runner.place_registry_unretired_gone(hub_db))
     expect(
         list.len(unretired_b) == 1u64 && unretired_b[0u64].1 == place_b,
         "Law 14: Hub Store did not keep B unretired after Lost",
     )
 
     // 2. A4d ruling 1: back up the Hub Store (holding live A & D, removed B & C, plus a fresh
-    //    never-woken child E) and adopt the writable restore under the same Hub name.
+    //    never-woken child E) and restore into a new StoreId; reconcile_place_registry empties
+    //    the registry and draws a fresh secret.
     let RegistryCreated(
         take place_e,
     ) = result
         .unwrap(runner.place_registry_ensure(
-        mut reopened_hub,
+        mut hub_db,
         runner.place_class(0u32, tag, 8u32),
         b"b/1",
         b"seed-e",
@@ -894,112 +281,85 @@ fn class_registry_survives_the_loss_of_node_state(
     )) else {
         fail("Law 14 (A4d #1): ensure never-woken b/1 failed")
     }
-    let nonce = b"0123456789abcdef"
-    let export = result.unwrap(store.begin_backup(mut reopened_hub, bak_dir, clone(nonce)))
-    let _ = result.unwrap(store.export_copy(take export))
-    store.release_export(mut reopened_hub, nonce)
-    result.unwrap(store.close(take reopened_hub))
-    let mut target = recovery_bucket_wire_client(bucket.endpoint, bucket.time, tasks, 944315u64)
-    let _ = s3.set_prefix(mut target, "f/place/101/")
-    let restored = result
-        .unwrap(store.restore_to_bucket(
-        tasks,
-        StampedBackup(bak_dir),
-        mut target,
-        runner.FLEET_BUCKET_LEVEL,
-        store.RestoreNamespaces(source_place: None, host_stream: None),
-        rst_dir,
-        bucket.time,
-        rnd,
-        take disk_opts,
-        Latest,
-        store.restore_attempt(rnd),
-        30000u64,
-        runner.restored_release,
-    ))
-    expect(restored.child != orig_id, "Law 14: writable restore reused its parent StoreId")
+    result.unwrap(store.close(take hub_db))
 
-    let Rig(h: take cat2_host, ..) = take cat2
-    result.unwrap(store.close(close(take cat2_host)))
-    let mut adopted = bucket_rig(c, rnd)
-    stream_host(mut adopted)
-    let mut restore_gateway = join_seed()
-    restore_gateway
-        .bucket = operator.BucketCoordinates(
-        endpoint: "http://s3.test:8080",
-        aws_region: "us-east-1",
-        name: "bucket",
-        prefix: "f/",
-    )
-    must(enroll(mut adopted.h, 7u64, restore_gateway), "enroll restored Hub's Catalog")
-    let mut spec = restore_group_spec(restored)
-    spec.name = "hub"
-    spec.tenant = "ci"
-    let added = must(
-        add_restored_bucket_group(mut adopted.h, spec, mut target, 30000u64, restored, desc),
-        "adopt restored Hub Bucket",
-    )
-    pump(mut adopted, take added)
-    class_on(mut adopted, 8u32)
-    launcher.installed_image(mut adopted.f, image(), 1048576u64)
-    let conn = order_place(mut adopted, rnd, "hub", 101u64)
-    expect(option.is_none(error_on(adopted, conn)), "Law 14: restored Hub seat refused")
-    let (take local, take caller) = law14_stream(n)
-    let (take upstream, take catalog) = law14_stream(n)
-    let (
-        proof,
-        take actor,
-    ) = law14_start_ready(
-        mut adopted,
-        "hub",
-        bucket,
-        root,
-        rnd,
-        n,
+    let _ = result
+        .unwrap(store.backup_with_writer(
         tasks,
-        tel,
-        Some((take local, take upstream)),
+        src_dir,
+        bak_dir,
+        c,
+        rnd,
+        clone(disk_opts),
+        b"0123456789abcdef",
+    ))
+    let rst_attempt = store.restore_attempt(rnd)
+    let restored_info = result
+        .unwrap(store.restore(
+        tasks,
+        bak_dir,
+        rst_dir,
+        c,
+        rnd,
+        clone(disk_opts),
+        Latest,
+        rst_attempt,
+    ))
+    expect(
+        restored_info.child != orig_id,
+        "Law 14 (A4d #1): writable restore did not assign a new StoreId",
+    )
+
+    let mut rst_db = result.unwrap(store.open(tasks, rst_dir, c, rnd, clone(disk_opts)))
+    let mut bounds: List[runner.PlaceClassBound] = list.new()
+    list.push(mut bounds, runner.place_class(0u32, tag, 8u32))
+    result.unwrap(runner.reconcile_place_registry(mut rst_db, rnd, bounds))
+    expect(
+        hub_listed(rst_db, None, 10u64) == "",
+        "Law 14 (A4d #1): restored Hub Store registry was not emptied",
     )
     expect(
-        (proof.store_hi, proof.store_lo) == (restored.child.hi, restored.child.lo),
-        "Law 14: the accepted Hub opened a different Store",
+        list.len(result.unwrap(runner.place_registry_unretired_gone(rst_db))) == 0u64,
+        "Law 14 (A4d #1): restored Hub Store kept unretired Gone rows for retire re-asks",
     )
-    let hub = last(adopted, "hub")
-    let Law14Running(
-        front: take connected_front,
-        reader: take lifecycle_r,
-        writer: take lifecycle_w,
-        stop_to,
-        running: take running,
-        ..,
-    ) = take actor
-    let mut reader = take lifecycle_r
-    let mut writer = take lifecycle_w
-    law14_restored_ensures(
-        mut adopted,
-        hub,
-        take caller,
-        take catalog,
-        [
-            ("r-1", clone(place_a)),
-            ("r-2", clone(place_b)),
-            ("r-3", clone(place_c)),
-            ("a/1", clone(place_d)),
-            ("b/1", clone(place_e)),
-        ],
-    )
-    // The old A/D routes may legitimately be cached on Catalog 2. The adopting Catalog
-    // must not request Fleet placement for any parent key, including removed and unhanded ones.
-    for old in [place_a, place_b, place_c, place_d, place_e] {
-        law14_restored_lookup(mut adopted, hub, old, mut reader, mut writer)
+    // Every old key (live r-1, removed r-2 & r-3, never-woken b/1) answers Created with a new PlaceKey.
+    for (
+        k,
+        old_place,
+    ) in [
+        (b"r-1", clone(place_a)),
+        (b"r-2", clone(place_b)),
+        (b"r-3", clone(place_c)),
+        (b"b/1", clone(place_e)),
+    ] {
+        let RegistryCreated(
+            new_place,
+        ) = result
+            .unwrap(runner.place_registry_ensure(
+            mut rst_db,
+            runner.place_class(0u32, tag, 8u32),
+            k,
+            b"seed-new",
+            None,
+            256u64,
+            65536u64,
+        )) else {
+            fail("Law 14 (A4d #1): old key did not answer Created after restore")
+        }
+        expect(new_place != old_place, "Law 14 (A4d #1): restored Hub reused parent PlaceKey")
     }
-    expect(option.is_none(place_need_of(mut adopted, 0u64)), "Law 14: a parent key asked Fleet")
-    law14_finish(take reader, take writer, stop_to, take running)
-    let _ = take connected_front
-    let Rig(h: take adopted_host, ..) = take adopted
-    result.unwrap(store.close(close(take adopted_host)))
-    let _ = take target
-    let _ = s3.bucket.finish(take bucket)
+    // Arrival for parent PlaceKey `place_e` (never cached on Catalog 2) against restored Hub
+    // answers Unregistered with no Fleet ask and no retire ask.
+    let due_before = due_count(cat2)
+    expect(
+        found_unregistered(seek_via_hub(mut cat2, mut rst_db, hub2, place_e))
+            && !has_group(cat2, place_e)
+            && due_count(cat2) == due_before,
+        "Law 14 (A4d #1): arrival for parent PlaceKey on restored Hub was not Unregistered",
+    )
+    result.unwrap(store.close(take rst_db))
+    let Rig(h: take cat2_host, ..) = take cat2
+    result.unwrap(store.close(close(take cat2_host)))
     let _ = host.remove_tree(d, prefix)
     Ok(())
 }

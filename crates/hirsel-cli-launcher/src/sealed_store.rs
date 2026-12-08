@@ -116,7 +116,7 @@ fn publish<T: Serialize>(
     serde_json::to_writer(&mut staged, value)?;
     verify(staged.path())?;
     let (_, staged) = staged.into_parts();
-    hirsel_durable_publish::durable_publish(&staged, path)?;
+    hirsel_host_tools::durable_publish(&staged, path)?;
     staged.keep().map(drop).map_err(|e| e.error)
 }
 

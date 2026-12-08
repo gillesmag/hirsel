@@ -34,7 +34,6 @@ hirsel-store = { path = "../hirsel-store" }
 mimalloc = { version = "=0.1.52", default-features = false, features = ["override"], optional = true }
 hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-pkg = { path = "../hirsel-pkg" }
-hirsel-durable-publish = { path = "../hirsel-durable-publish" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
 hirsel-launch = { path = "../hirsel-launch" }
 hirsel-bundled = { path = "../hirsel-bundled" }
@@ -102,5 +101,4 @@ hirsel-core-front = { path = "../hirsel-core-front", features = ["cost-profile"]
 hirsel-pack = { path = "../hirsel-pack" }
 
 [build-dependencies]
-serde_json = "1"
 object = { version = "=0.40.0", default-features = false, features = ["archive", "elf", "macho", "names", "read_core", "std", "write"] }

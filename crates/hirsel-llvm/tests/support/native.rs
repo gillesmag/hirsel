@@ -45,7 +45,7 @@ fn output(command: &mut Command) -> String {
 }
 fn cty(t: Ty) -> &'static str {
     match t {
-        Ty::Ptr => "void *",
+        Ty::Ptr(_) => "void *",
         Ty::Scalar(s) => match s {
             Scalar::I8 => "int8_t",
             Scalar::U8 | Scalar::Bool => "uint8_t",
@@ -381,7 +381,7 @@ static void diagnostic(void *state, const uint8_t *s, size_t n) { (void)state; f
         )
         .unwrap();
         for (j, &t) in sig.results.iter().enumerate() {
-            writeln!(c,"uint64_t b{k}_{j}=0; memcpy(&b{k}_{j},&r{k}.r{j},{}); printf(\" %llu\",(unsigned long long)b{k}_{j});",match t { Ty::Ptr => 8, Ty::Scalar(s) => s.size(), Ty::Vector(_) => unreachable!("vectors cannot cross the test's C boundary") }).unwrap();
+            writeln!(c,"uint64_t b{k}_{j}=0; memcpy(&b{k}_{j},&r{k}.r{j},{}); printf(\" %llu\",(unsigned long long)b{k}_{j});",match t { Ty::Ptr(_) => 8, Ty::Scalar(s) => s.size(), Ty::Vector(_) => unreachable!("vectors cannot cross the test's C boundary") }).unwrap();
         }
         c.push_str("}\n");
         writeln!(c,"HirselCoreCauseCell *chain=hirsel_core_causes_take(ctx); if({status}) for(const HirselCoreCauseCell *p=chain;p;p=hirsel_core_cause_next(p)) printf(\" %s\",causes[hirsel_core_cause_kind(hirsel_core_cause_value(p))]); printf(\"|%llu|\",(unsigned long long)(initial-hirsel_core_test_run_available(ctx))); for(size_t i=0;i<traces;i++) printf(\" %llu\",(unsigned long long)trace[i]); printf(\"|%zu|\",hirsel_core_test_attempts(ctx)); for(const HirselCoreCauseCell *p=chain;p;p=hirsel_core_cause_next(p)) if(hirsel_core_cause_kind(hirsel_core_cause_value(p))==4) {{ const HirselCoreStringMessage *msg=&hirsel_core_cause_value(p)->message; for(uint64_t i=0;i<msg->len;i++) printf(\"%02x\",((const unsigned char *)msg->data)[i]); printf(\" \"); }} printf(\"|\"); for(size_t j=0;j<arc_count;j++) printf(\" %u:%llu\",arc_events[j].kind,(unsigned long long)arc_events[j].value); printf(\"|\"); for(const HirselCoreCauseCell *p=chain;p;p=hirsel_core_cause_next(p)) printf(\" %llu\",(unsigned long long)hirsel_core_cause_value(p)->site); printf(\"\\n\"); hirsel_core_causes_drop(chain); return 0; }}").unwrap();

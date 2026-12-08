@@ -332,11 +332,6 @@ fn reads_assets(assets: Dir) -> Result[(), ()] waits {
 }
 "#,
     );
-    let (status, stdout, stderr) = law.run(&["test", "app"]);
-    let output = format!("{stdout}\n{stderr}");
-    assert_eq!(status, Some(1), "{output}");
-    assert!(output.contains("`--fixture assets=<dir>`"), "{output}");
-    assert!(!output.contains("pass --dir"), "{output}");
     let stdout = PackageLaw::pass(law.run(&[
         "test",
         "app",
@@ -351,27 +346,6 @@ fn reads_assets(assets: Dir) -> Result[(), ()] waits {
     );
     assert_eq!(report["tests"][0]["passed"], true, "{report}");
     assert!(!law.path("testdata/assets/unexpected.txt").exists());
-}
-
-#[test]
-fn run_manifest_directory_refusal_points_to_program_grants() {
-    let law = PackageLaw::new();
-    law.app(
-        "app",
-        "dependencies: [], program: Some(Program(grants: Some([]))),",
-    );
-    law.write(
-        "app/main.hirsel",
-        "pub fn main(files: Dir) -> Result[(), Exit] { Ok(()) }\n",
-    );
-    let (status, stdout, stderr) = law.run(&["run", "app"]);
-    let output = format!("{stdout}\n{stderr}");
-    assert_eq!(status, Some(1), "{output}");
-    assert!(
-        output.contains("add `Dir(\"<dir>\")` to `program.grants` in `hirsel.hcfg`"),
-        "{output}"
-    );
-    assert!(!output.contains("--fixture"), "{output}");
 }
 
 #[test]

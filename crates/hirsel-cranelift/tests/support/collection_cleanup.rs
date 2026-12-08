@@ -17,11 +17,11 @@ mod collection_cleanup {
 fn f11 = n11 g3 {
   slot s0 = t10
   addr a0 = s0 : t10
-  addr a1 = s0 byte v0 : ptr
+  addr a1 = s0 byte v0 : ptr(storage seq t7)
   addr a2 = s0 byte v1 : u64
   addr a3 = s0 byte v2 : u64
   addr a4 = v5 byte v0 : u64
-  addr a5 = v5 byte v1 : ptr
+  addr a5 = v5 byte v1 : ptr(node t0)
 b0:
   live s0
   v0: u64 = const 0
@@ -29,8 +29,8 @@ b0:
   v2: u64 = const 16
   v3: u64 = const 1
   v4: u64 = const 7
-  v5: ptr, v6: u64 = alloc for seq t7 capacity v3 align 8 charge v2
-  v7: ptr = call f0 g0 (v0)
+  v5: ptr(storage seq t7), v6: u64 = alloc for seq t7 capacity v3 align 8 charge v2
+  v7: ptr(node t0) = call f0 g0 (v0)
   address a0
   address a1
   address a2

@@ -1,17 +1,6 @@
 use super::{root, run_case};
 
 #[test]
-fn capture_families_and_refusals() {
-    let body = root().join("cases/body");
-    let mut failures = run_case(&body.join("callable-capture-families.hirsel"));
-    failures.extend(run_case(
-        &body.join("closures-own-communication-refused.hirsel"),
-    ));
-    failures.extend(run_case(&root().join("cases/decls/callable-kinds.hirsel")));
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
 fn dynamic_plain_callable_fits() {
     let mut failures = vec![];
     for name in [

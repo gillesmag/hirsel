@@ -1,4 +1,4 @@
-//! MEM-29's element condition, read transitively through
+//! MEM-29's element condition: LANG-14's capture mask, read transitively through
 //! instantiated OWN-2 summaries with each rigid parameter read from its bounds. One walk
 //! serves type formation (declarations and bodies) and every call that instantiates an
 //! element parameter of a core operation.
@@ -8,8 +8,9 @@ use crate::types::*;
 use hirsel_core_ids::DefPath;
 use hirsel_core_resolve::{ModuleId, NameIndex};
 
-/// A Cell element cannot hold a resource, capability, view, scoped value or region reference.
-const H_ELEMENT_FORBIDDEN: u8 = H_RESOURCE | H_CAPABILITY | H_SCOPED | H_REGION;
+/// LANG-14's capture mask: no resource, capability, view, scoped value or region
+/// reference at any depth.
+pub(crate) const H_CAPTURE: u8 = H_RESOURCE | H_CAPABILITY | H_SCOPED | H_REGION;
 pub(crate) const WANTED: &str = "no resource, capability, view, scoped value or region reference";
 pub(crate) const MESSAGE: &str =
     "a Cell's element holds no resource, capability, view, scoped value or region reference";
@@ -25,7 +26,7 @@ pub(crate) fn refused(
     ty: TyId,
     params: &[u16],
 ) -> bool {
-    holds_of(decls, t, ty, &mut bounded(params)) & H_ELEMENT_FORBIDDEN != 0
+    holds_of(decls, t, ty, &mut bounded(params)) & H_CAPTURE != 0
 }
 
 /// Whether type parameter `i` of the core operation at `path` is an element (a Cell's

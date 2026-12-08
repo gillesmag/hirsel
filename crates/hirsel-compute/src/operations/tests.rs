@@ -34,7 +34,7 @@ fn compute_refuses_non_pure_host_task_and_data_operations() {
         RtOp::TrySend { item },
         RtOp::LatestNew { item },
         RtOp::SharedNew { item },
-        RtOp::SharedShare,
+        RtOp::SharedShare { item },
         RtOp::SharedRelease { item },
     ] {
         assert_eq!(

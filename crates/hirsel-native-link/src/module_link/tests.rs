@@ -97,25 +97,6 @@ fn root() -> [Root<'static>; 1] {
     }]
 }
 
-#[test]
-fn elf_function_size_must_fit_the_module_span() {
-    let mut object = x86();
-    let code = section(&mut object, ".text.a", SectionKind::Text, &[0xc3], 16);
-    let entry = symbol(&mut object, ENTRY, Some((code, 1)), true);
-    let bytes = object.write().unwrap();
-    let image = link(header(), &[&bytes], &root(), vec![], None).unwrap();
-    assert_eq!(image.spans[0].length, 1);
-
-    for size in [u64::from(u32::MAX) + 1, u64::from(u32::MAX) + 2] {
-        object.symbol_mut(entry).size = size;
-        let bytes = object.write().unwrap();
-        let Err(error) = link(header(), &[&bytes], &root(), vec![], None) else {
-            panic!("accepted an ELF function declaring {size} bytes");
-        };
-        assert_eq!(error, "function symbol size exceeds a module's 4 GiB");
-    }
-}
-
 /// An entry whose one pointer load reads `import`, or whose one address word is in a
 /// section of `kind`.
 fn reaching(import: &str, kind: SectionKind) -> Vec<u8> {

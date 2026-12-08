@@ -237,20 +237,13 @@ The libSystem and glibc runtime stubs also satisfy the runtime's own imports.
 The separate audited base list excludes entry points that load libraries by name.
 Security is a runtime input for Trust.System and has no audited list.
 
-The [registry](system-libraries.json) supplies the desktop admission names and
-install names. The Zig pin checks the curated libSystem list. On the Mac with
-Xcode's **26.0** SDK selected, run this from the checkout root (uv supplies PyYAML):
+Zig checks the generated libSystem names at macOS 26.0. To check AppKit and the
+other desktop lists against the floor SDK, including private reexports, use:
 
 ```sh
-uv run --script tools/buck2/native-toolchain/darwin_symbols.py --sdk "$(xcrun --sdk macosx26.0 --show-sdk-path)"
+python3 tools/buck2/native-toolchain/link_kit.py darwin-sdk-check \
+  --sdk "$SDK" --lists tools/native-toolchain/darwin
 ```
-
-This regenerates only declarable libraries. The generator checks the SDK version,
-follows private and umbrella reexports, and gives direct exports of an admitted
-library priority over copies found through another umbrella. It reports the unique
-owner of `NSMutableData` and links literal arm64 references to `_realpath` and
-`_umask` without rewriting libSystem. Use `--check` to verify the committed files
-byte for byte. Commit only the generated `.symbols`.
 
 `:glibc_floor` unpacks the same `libc6` packages as
 `<triple>/` loader and library directories for running executables at the

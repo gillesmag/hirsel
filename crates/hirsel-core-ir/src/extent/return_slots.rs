@@ -150,9 +150,11 @@ impl ReturnSlots {
                         continue;
                     }
                     Inst::Store { address, .. } | Inst::SetCase { address, .. } => Some(address),
-                    Inst::Copy { to, .. } | Inst::Move { to, .. } | Inst::PutLanes { to, .. } => {
-                        Some(to)
-                    }
+                    Inst::Copy { to, .. }
+                    | Inst::Move { to, .. }
+                    | Inst::PutLanes { to, .. }
+                    | Inst::Closure { to, .. }
+                    | Inst::Carrier { to, .. } => Some(to),
                     _ => None,
                 };
                 let to = write.map(|a| n + a.index());
@@ -167,7 +169,17 @@ impl ReturnSlots {
                                 pending = None;
                                 // An address operand of a load/store is consumed
                                 // here. A stored pointer or call argument may escape.
-                                escapes |= u < n || !memory_access;
+                                escapes |= u < n
+                                    || !memory_access
+                                    || (Some(u) != to
+                                        && matches!(
+                                            inst,
+                                            Inst::Carrier {
+                                                kind: CarrierKind::Frame { .. }
+                                                    | CarrierKind::Slice { .. },
+                                                ..
+                                            }
+                                        ));
                             } else if Some(u) != to {
                                 slots[s as usize] = false;
                             }

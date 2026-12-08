@@ -468,6 +468,33 @@ impl Work<'_, '_> {
                                 None => continue,
                             }
                         }
+                        Callee::Closure(a) => {
+                            match self.resolve(
+                                unit,
+                                bindings,
+                                origins.word(hirsel_core_ir::Arg::Address(a), 0),
+                            ) {
+                                Some(k) => {
+                                    let to = self.bodies[&k.code];
+                                    let to_m = &self.modules[to.unit];
+                                    let to_sig = &to_m.signatures
+                                        [to_m.functions[to.function.index()].signature.index()];
+                                    let env_is_token = matches!(
+                                        to_sig.params.first(),
+                                        Some(hirsel_core_ir::Param::Value(hirsel_core_ir::Ty::Ptr(pt)))
+                                            if to_m.pointees.get(pt.index())
+                                                == Some(&hirsel_core_ir::Pointee::Token(
+                                                    hirsel_core_ir::TokenKind::Env,
+                                                ))
+                                    );
+                                    if !env_is_token {
+                                        continue;
+                                    }
+                                    (to, true)
+                                }
+                                None => continue,
+                            }
+                        }
                         Callee::Direct(_) => match bases[i] {
                             Some(b) => (b, false),
                             None => continue,
@@ -476,13 +503,27 @@ impl Work<'_, '_> {
                     };
                     let eligible = !devirtualized && self.eligible.contains(&self.instance(to));
                     let args = call.args.get(&body.pools.args).unwrap();
+                    let is_closure = matches!(call.callee, Callee::Closure(_));
+                    let dest = usize::from(m.signatures[call.signature.index()].dest.is_some());
                     let mut passed = Bindings::new();
                     let mut strict = false;
                     for d in self.demands(to)?.iter() {
                         if !eligible && !d.carries {
                             continue;
                         }
-                        let Some(&arg) = args.get(d.param as usize) else {
+                        let arg_index = if is_closure {
+                            let p = d.param as usize;
+                            if p == dest {
+                                continue;
+                            } else if p > dest {
+                                p - 1
+                            } else {
+                                p
+                            }
+                        } else {
+                            d.param as usize
+                        };
+                        let Some(&arg) = args.get(arg_index) else {
                             continue;
                         };
                         if let Some(k) = self.resolve(unit, bindings, origins.word(arg, d.offset)) {
@@ -521,12 +562,49 @@ impl Work<'_, '_> {
                 .calls[i]
                 .signature;
             let f = self.import(unit, to, sig)?;
-            self.modules[unit].to_mut().functions[target.function.index()]
+            let sig_row = self.modules[unit].signatures[sig.index()].clone();
+            let body = self.modules[unit].to_mut().functions[target.function.index()]
                 .body
                 .as_mut()
-                .unwrap()
-                .calls[i]
-                .callee = Callee::Direct(f);
+                .unwrap();
+            if let Callee::Closure(_) = body.calls[i].callee {
+                let Param::Value(env_ty) = sig_row.params[0] else {
+                    unreachable!("closure signature takes env pointer first");
+                };
+                let dest = usize::from(sig_row.dest.is_some());
+                let pos = body
+                    .insts
+                    .iter()
+                    .position(|inst| {
+                        matches!(inst, Inst::Call { call } if *call == hirsel_core_ir::CallId(i as u32))
+                    })
+                    .unwrap();
+                let v_env = hirsel_core_ir::ValueId(body.values.len() as u32);
+                body.values.push(env_ty);
+                let anchor = body.inst_anchors[pos];
+                body.insts.insert(
+                    pos,
+                    Inst::Const {
+                        result: v_env,
+                        bits: 0,
+                    },
+                );
+                body.inst_anchors.insert(pos, anchor);
+                for block in &mut body.blocks {
+                    let start = block.insts.start as usize;
+                    let end = start + block.insts.len as usize;
+                    if start <= pos && pos < end {
+                        block.insts.len += 1;
+                    } else if start > pos {
+                        block.insts.start += 1;
+                    }
+                }
+                let mut new_args = body.calls[i].args.get(&body.pools.args).unwrap().to_vec();
+                new_args.insert(dest, hirsel_core_ir::Arg::Value(v_env));
+                body.calls[i].args =
+                    hirsel_core_ir::PoolRange::push(&mut body.pools.args, new_args);
+            }
+            body.calls[i].callee = Callee::Direct(f);
         }
         let m = &self.modules[unit];
         if changed {
@@ -584,8 +662,8 @@ mod tests {
         text::parse(
             r#"core v1
 sig g0 = () -> (u64)
-sig g1 = (ptr, u64) -> (u64)
-sig g2 = (ptr, u64) -> (u64)
+sig g1 = (ptr(fn g2), u64) -> (u64)
+sig g2 = (ptr(token env), u64) -> (u64)
 type t0 = own "u64" value u64 { 0: u64 }
 inst n0 = app@1/main/root [] []
 inst n1 = lib@1/main/forward [t0] []
@@ -593,25 +671,25 @@ inst n2 = lib@1/main/recurse [t0] []
 inst n3 = app@1/main/callback [] []
 fn f0 = n0 g0 {
 b0:
- v0: ptr = fnref f3
+ v0: ptr(fn g2) = fnref f3
  v1: u64 = const 3
  v2: u64 = call f1 g1 (v0, v1)
  return v2
 }
 fn f1 = n1 g1 {
  callable v0
-b0(v0: ptr, v1: u64):
+b0(v0: ptr(fn g2), v1: u64):
  v2: u64 = call f2 g1 (v0, v1)
  return v2
 }
 fn f2 = n2 g1 {
  callable v0
-b0(v0: ptr, v1: u64):
+b0(v0: ptr(fn g2), v1: u64):
  v2: u64 = const 0
  v3: bool = eq v1, v2
  branch v3, b1, b2
 b1:
- v4: ptr = const 0x0
+ v4: ptr(token env) = const 0x0
  v5: u64 = const 41
  v6: u64 = call v0 g2 (v4, v5)
  return v6
@@ -622,7 +700,7 @@ b2:
  return v9
 }
 fn f3 = n3 g2 {
-b0(v0: ptr, v1: u64):
+b0(v0: ptr(token env), v1: u64):
  v2: u64 = const 1
  v3: u64 = add v1, v2
  return v3
@@ -890,7 +968,9 @@ fn unknown(f: fn(u64) -> u64) -> u64 { forward(41u64, f) }
                                     .definition
                                     .to_string(),
                             )),
-                            Callee::Indirect(_) | Callee::PackExport(_) => Some(None),
+                            Callee::Indirect(_) | Callee::Closure(_) | Callee::PackExport(_) => {
+                                Some(None)
+                            }
                             Callee::Runtime(..) => None,
                         })
                         .collect(),

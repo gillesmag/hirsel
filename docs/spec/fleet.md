@@ -702,23 +702,18 @@ can request local founder placement, which also verifies its Catalog attestation
   draining node and an unknown node are refused. The revoked node cannot join on the
   Fleet link, and its own token binding is refused as `Roster(Removed)` on replay.
   Law `fleet_revoke_invited_seat`.
-- **Founding one host.** On a single Linux systemd host, `sudo hirsel up` starts a loopback
-  bucket under `STATE/bucket` and founds node 1 on it. The controller stores its roster in
-  that bucket, and the Catalog keeps `platform.db` locally. Restarting the service reuses
-  the saved bucket, Store ID, identities and credentials. The service stores its P-256 link
-  identity and Ed25519 assignment key under `/var/lib/hirsel/identity`.
+- **Founding one host.** On first startup, `hirsel up` runs the local controller as node 1.
+  The service stores its P-256 link identity and Ed25519 assignment key under
+  `/var/lib/hirsel/identity`. Its controller records the roster in a Directory Store under
+  `/var/lib/hirsel/store`. The control Place requires no bucket on a single host.
   `hirsel fleet status --state /var/lib/hirsel`, run as the service user, reads the
-  controller's durable membership. There is no Directory-to-bucket conversion command: a new
-  single-host install uses the loopback bucket, and `--fleet-listen` founds on a configured
-  bucket.
+  controller's durable membership. A restart reopens the same Store and identity.
 - **The controller process.** `hirsel fleet control --state DIR --listen IP:PORT`
   runs the controller in the foreground (`fleet_control/main`, installed as
-  `libexec/hirsel/fleet_control`). `DIR/store` is the operator's descriptor: the control
-  prefix and the pinned control Store ID. The control Store in that bucket holds the roster,
-  the control table, the delivery table and the controller incarnation. `DIR/identity` holds
-  the link identity `key.der` (PKCS#8 P-256) and `cert.der`, and the Fleet's assignment key
-  `assign.der` (PKCS#8 Ed25519) with its 32-byte public key `assign.pub`, all of which the
-  operator supplies.
+  `libexec/hirsel/fleet_control`). `DIR/store` holds the roster, the control table, the delivery
+  table and the controller incarnation. `DIR/identity` holds the link identity `key.der`
+  (PKCS#8 P-256) and `cert.der`, and the Fleet's assignment key `assign.der` (PKCS#8
+  Ed25519) with its 32-byte public key `assign.pub`, all of which the operator supplies.
   Only the controller holds the assignment key, and it refuses to start unless the pair
   signs and verifies. The assignment key is not rotated, and a design that rotates it must
   keep each key that a live HORIZON record or an undesignated removal pins able to sign for
@@ -2003,7 +1998,7 @@ Fleet time is one monotonic clock for the whole Fleet, dating `HORIZON` records 
 
 ### A release changes the horizon policy
 
-Every Fleet Bucket Place has an immutable **scope** fixed on its Place row at Placement and carried unchanged across moves: `Group(group, incarnation)` for a root group's own Place, or `Class(hub group, hub incarnation, class, class incarnation)` for a class child. A root group with `pitr_days` may declare Place classes because each class has its own scope and a restore reads one Place. A Directory group never has a horizon and refuses `pitr_days`; a standalone Directory Store, opened by an operator or tool outside the Fleet, is likewise outside the horizon protocol.
+Every Fleet Bucket Place has an immutable **scope** fixed on its Place row at Placement and carried unchanged across moves: `Group(group, incarnation)` for a root group's own Place, or `Class(hub group, hub incarnation, class, class incarnation)` for a class child. A root group with `pitr_days` may declare Place classes because each class has its own scope and a restore reads one Place. A Directory group never has a horizon and refuses `pitr_days`.
 
 - **The table.** `fleet.horizon_revisions[(scope, revision)] = { days, committed_at_ms, request, signature }` in the control Store holds every decided revision for a scope, kept while any Place of that scope is not yet `Removed`. `fleet.horizon_requests[(scope, request)] = n` records each deploy request's outcome, a decision or a no-op, as the revision prefix `1..=n` it returned.
 - **The decision (obligation 1).** The deploy transaction that records a release compares the subject's `pitr_days` with the scope's newest revision. Equal days decide nothing; different days, or a first `pitr_days`, decide revision `newest + 1` (dropping `pitr_days` decides `days = 0`). Replay of the same `request` returns the prefix it returned first byte-equal, whatever was decided after it, so revisions for a scope are consecutive from 1. `committed_at_ms` `C` is `max(now, reserved_ms)`; if the controller's synchronized clock is unavailable, the decision is refused `TimeUnavailable`. The controller signs `HorizonPolicy { request, fleet, scope, revision, days, committed_at_ms }` under the Fleet assignment key in the same turn and answers `TimeUnavailable` for that scope on `HorizonTimes` until `now >= C` (obligation 2).

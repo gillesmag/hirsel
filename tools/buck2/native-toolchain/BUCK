@@ -29,24 +29,14 @@ unpack_toolchain(
 [unpack_toolchain(name = name, kind = name, archives = [":" + name + "-archive"] + ([":valgrind-runtime-{}".format(i) for i in range(len(VALGRIND_DEBS))] if name == "valgrind" else []),
     visibility = ["PUBLIC"]) for name in NATIVE]
 
-[http_file(name = "link-kit-" + name.replace(":", "-"), urls = [pin["url"]], sha256 = pin["sha256"], size_bytes = pin["size"], visibility = ["root//:test-darwin-sdk-symbols"] if name == "libSystem-tbd" else []) for name, pin in LINK_KIT.items()]
-
-# zipimport uses only PyYAML's pure-Python reader. This SDK maintenance tool is not shipped.
-http_file(
-    name = "sdk-yaml",
-    urls = ["https://files.pythonhosted.org/packages/8b/9d/b3589d3877982d4f2329302ef98a8026e7f4443c765c46cfecc8858c6b4b/pyyaml-6.0.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"],
-    sha256 = "ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc",
-    size_bytes = 807870,
-    visibility = ["root//:test-darwin-sdk-symbols"],
-)
-export_file(name = "darwin_symbols.py", mode = "reference", visibility = ["root//:test-darwin-sdk-symbols"])
+[http_file(name = "link-kit-" + name.replace(":", "-"), urls = [pin["url"]], sha256 = pin["sha256"], size_bytes = pin["size"]) for name, pin in LINK_KIT.items()]
 
 genrule(
     name = "macos-compiler-stubs",
     out = "lib",
     cmd = "python3 $(location :link-kit-source) darwin-compiler-stubs $OUT " +
           "$(location :kit)/aarch64-apple-darwin/libSystem.tbd $(location :link-kit-libSystem-tbd) " +
-          "$(location root//:darwin-llvm-system-symbols) $(location root//:darwin-llvm-cxx-symbols) $(location root//:system-library-registry)",
+          "$(location root//:darwin-llvm-system-symbols) $(location root//:darwin-llvm-cxx-symbols)",
 )
 
 # libgcc_s is a host link input. Hirsel programs use the kit's LLVM unwind archive.

@@ -1408,25 +1408,3 @@ fn front_refusals_name_policy_and_ip_challenge(c: Clock, rnd: Random) -> Result[
     )
     Ok(())
 }
-
-@test
-fn hub_launch_carries_the_named_http_front_origin(c: Clock, rnd: Random) -> Result[(), ()] waits {
-    let mut r = rig(c, rnd, 4u64)
-    let front = front_with("web.test", Http(runner.edge_default_routes()))
-    let spec = group_with_front("hub", "127.0.0.1:0", take front)
-    let requests = must(add_group(mut r.h, spec), "register the named Hub")
-    pump(mut r, take requests)
-    class_on(mut r, 2u32)
-    op_wake(mut r, "hub")
-    let serving_starts = serving_launches(r, "hub")
-    expect(list.len(serving_starts) == 1u64, "#14: the Hub did not launch once")
-    let ServingMode(_, serving) = view serving_starts[0u64].mode else {
-        fail("#14: the named Hub did not start in serving mode")
-    }
-    expect(
-        list.len(serving.classes) == 1u64
-            && serving.classes[0u64].front_origin == "https://web.test",
-        "#14: the Hub launch did not carry its named Front origin",
-    )
-    Ok(())
-}

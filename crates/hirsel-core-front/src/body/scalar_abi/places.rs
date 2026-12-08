@@ -204,6 +204,25 @@ pub(super) fn promote(
         .map(|c| c.unwrap_or(None))
         .collect::<Vec<_>>();
     let mut escaped = vec![false; body.slots.len()];
+    for (i, address) in body.addresses.iter().enumerate() {
+        if cells[i].is_none() {
+            match address.base {
+                AddressBase::Value(v) => {
+                    if let Some(a) = pointers[v.index()]
+                        && let Some(s) = cells[a.index()]
+                    {
+                        escaped[s.index()] = true;
+                    }
+                }
+                AddressBase::Slot(s) => escaped[s.index()] = true,
+                AddressBase::Address(a) => {
+                    if let Some(s) = cells[a.index()] {
+                        escaped[s.index()] = true;
+                    }
+                }
+            }
+        }
+    }
     let mut escape_value = |v: ValueId| {
         if let Some(a) = pointers[v.index()]
             && let Some(s) = cells[a.index()]
@@ -211,13 +230,6 @@ pub(super) fn promote(
             escaped[s.index()] = true
         }
     };
-    for (i, address) in body.addresses.iter().enumerate() {
-        if cells[i].is_none()
-            && let AddressBase::Value(v) = address.base
-        {
-            escape_value(v)
-        }
-    }
     for inst in &mut body.insts {
         values(inst, false, &mut |v| escape_value(*v));
     }
@@ -236,43 +248,42 @@ pub(super) fn promote(
             }
         }
     }
-    for inst in &body.insts {
+    for inst in &mut body.insts {
         match inst {
+            Inst::Address { .. } | Inst::Pointer { .. } => {}
             Inst::Read {
                 result, address, ..
-            } if let Some(slot) = cells[address.index()]
-                && place_scalar(module, body.slots[slot.index()])
-                    != Some(body.values[result.index()]) =>
-            {
-                escaped[slot.index()] = true;
-            }
-            Inst::Store { value, address, .. }
+            } => {
                 if let Some(slot) = cells[address.index()]
                     && place_scalar(module, body.slots[slot.index()])
-                        != Some(body.values[value.index()]) =>
-            {
-                escaped[slot.index()] = true;
+                        != Some(body.values[result.index()])
+                {
+                    escaped[slot.index()] = true;
+                }
             }
-            Inst::Copy { to, from, .. } | Inst::Move { to, from, .. } => {
-                for a in [to, from] {
+            Inst::Store { value, address, .. } => {
+                if let Some(slot) = cells[address.index()]
+                    && place_scalar(module, body.slots[slot.index()])
+                        != Some(body.values[value.index()])
+                {
+                    escaped[slot.index()] = true;
+                }
+            }
+            _ => {
+                remap::addresses(inst, &mut |a| {
                     if let Some(s) = cells[a.index()] {
-                        escaped[s.index()] = true
+                        escaped[s.index()] = true;
                     }
-                }
+                });
             }
-            Inst::Drop { address, .. }
-            | Inst::Mark { address, .. }
-            | Inst::Unmark { address, .. }
-            | Inst::Case { address, .. }
-            | Inst::SetCase { address, .. } => {
-                if let Some(s) = cells[address.index()] {
-                    escaped[s.index()] = true
-                }
-            }
-            _ => {}
         }
     }
     for call in &body.calls {
+        if let Callee::Closure(a) = call.callee
+            && let Some(s) = cells[a.index()]
+        {
+            escaped[s.index()] = true;
+        }
         for &arg in call.args.get(&body.pools.args).unwrap() {
             if let Arg::Address(a) = arg
                 && let Some(s) = cells[a.index()]

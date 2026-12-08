@@ -77,6 +77,7 @@ refusal_codes! {
     InputRequired => "input_required",
     RegistryCooldown => "registry_cooldown",
     PartialPublication => "partial_publication",
+    PublicationRolledBack => "publication_rolled_back",
     // Data / config (.hcfg)
     DataInvalid => "data_invalid",
     DataIncomplete => "data_incomplete",

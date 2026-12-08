@@ -170,7 +170,7 @@ pub fn outcome_text(status: ExitStatus) -> String {
         (Some(102), _) => "stopped, exit status 102".into(),
         (Some(103), _) => "did not start, exit status 103".into(),
         (Some(code), _) => format!("ended with exit status {code}"),
-        (None, Some(_)) => format!("was terminated by {status}"),
+        (None, Some(signal)) => format!("was terminated by signal {signal}"),
         (None, None) => "ended without an exit status".into(),
     }
 }

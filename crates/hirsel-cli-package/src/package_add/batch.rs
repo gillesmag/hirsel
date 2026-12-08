@@ -195,18 +195,26 @@ pub(super) fn add(
     if options.plan {
         return Ok(Attempt::Complete);
     }
-    crate::package_update::transaction::commit(
+    let paths = plan.paths().map(Path::to_path_buf).collect::<Vec<_>>();
+    if let Some(failure) = crate::package_update::transaction::commit(
         "add",
         cwd,
         scope,
         workspace,
         writes
             .values()
-            .filter(|w| w.changes())
-            .map(|w| (&w.directory, w.relative.as_path(), &w.proposed)),
-        (old_lock.as_ref(), &lock),
-        receipt,
-        checkpoint,
-    )?;
+            .filter(|write| write.changes())
+            .map(|write| (&write.directory, &write.before, &write.proposed)),
+        old_lock.as_ref(),
+        &lock,
+    )? {
+        receipt.apply(&failure.committed, &failure.pending);
+        return Err(EditFailure::negative(
+            hirsel_envelope::RefusalCode::PartialPublication,
+            &failure.detail,
+        )
+        .into());
+    }
+    receipt.apply(&paths, &[]);
     Ok(Attempt::Complete)
 }

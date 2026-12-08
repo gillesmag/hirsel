@@ -30,6 +30,9 @@ pub fn field_drop_can_fail(ty: &FieldTy, row: &mut impl FnMut(TypeId)) -> bool {
         | FieldTy::Dest
         | FieldTy::Writer
         | FieldTy::Code(_)
+        | FieldTy::Ptr(_)
+        | FieldTy::Descriptor(_)
+        | FieldTy::CodeSlot(_)
         | FieldTy::View(_)
         | FieldTy::Handle(
             Handle::Sender
@@ -42,8 +45,7 @@ pub fn field_drop_can_fail(ty: &FieldTy, row: &mut impl FnMut(TypeId)) -> bool {
             | Handle::Socket
             | Handle::Flow
             | Handle::Secret
-            | Handle::Media
-            | Handle::CodeSlot,
+            | Handle::Media,
         )
         | FieldTy::Text
         | FieldTy::FixedSpan(_)
@@ -127,7 +129,9 @@ impl Failures {
                 match *inst {
                     Inst::Call { call } => match body.calls[call.index()].callee {
                         Callee::Direct(f) => callers[f.index()].push(i),
-                        Callee::Indirect(_) | Callee::PackExport(_) => fails = true,
+                        Callee::Indirect(_) | Callee::PackExport(_) | Callee::Closure(_) => {
+                            fails = true
+                        }
                         Callee::Runtime(op) => fails |= op.fails() || extra_runtime_failure(op),
                     },
                     Inst::Binary {

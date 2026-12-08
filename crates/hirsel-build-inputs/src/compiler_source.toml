@@ -10,12 +10,10 @@ pins = [
     "rust-toolchain.toml",
     "tools/native-toolchain/llvm-23.lock",
     "tools/native-toolchain/native.lock.json",
-    "tools/native-toolchain/system-libraries.json",
     "tools/toolchain-dist/product.hcfg",
 ]
 # Directories a closure crate's build script compiles that sit outside the
 # closure: hirsel-llvm-lazy's component is built from hirsel-llvm's bridge.
-# The driver also embeds the Darwin system lists from the toolchain.
-extra = ["crates/hirsel-llvm/bridge", "tools/native-toolchain/darwin"]
+extra = ["crates/hirsel-llvm/bridge"]
 # Crate subdirectories that build no part of the compiler.
-skipped = ["tests", "benches", "examples", "__pycache__"]
+skipped = ["tests", "benches", "examples"]

@@ -116,6 +116,13 @@ fn front_writer_is_stream(sink: FrontWriteSink) -> bool noalloc {
     }
 }
 
+fn front_writer_is_served(sink: FrontWriteSink) -> bool noalloc {
+    match sink {
+        SharedStreamWrite(served) => served,
+        _ => false,
+    }
+}
+
 fn front_writer_enqueue(mut group: FrontGroup, id: u64, mut w: FrontConnWriter) {
     if !w.queued {
         w.queued = true

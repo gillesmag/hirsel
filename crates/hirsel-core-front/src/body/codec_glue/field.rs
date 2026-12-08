@@ -66,8 +66,8 @@ impl Derive<'_> {
         } else {
             let codec = self.part_codec(c, i)?;
             let field = u32::from(op == CodecOp::Decode);
-            let code = Self::field_fn(c, codec, field);
-            args.insert(usize::from(sig.dest.is_some()), Arg::Value(Self::null(c)));
+            let code = self.field_fn(c, self.rows.parts[i].codec, codec, field);
+            args.insert(usize::from(sig.dest.is_some()), Arg::Value(self.null(c)));
             Callee::Indirect(code)
         };
         let signature = signature_id(self.module, sig);
@@ -75,30 +75,32 @@ impl Derive<'_> {
         Ok(())
     }
     /// The code of function field `field` (0 encoder, 1 decoder, 2 describer) of the
-    /// codec at `at`: the field is a `StaticFn` word (`u64` in the codec's row),
-    /// read through its own address as the descriptor pointer it holds; the
-    /// descriptor's first word is the code.
-    fn field_fn(c: &mut Code, at: AddressId, field: u32) -> ValueId {
+    /// codec at `at`: the field is a `StaticFn` (`FieldTy::Descriptor(g)`), read
+    /// directly as `ptr(descriptor g)`; the descriptor's first word is the code.
+    fn field_fn(&mut self, c: &mut Code, codec_row: TypeId, at: AddressId, field: u32) -> ValueId {
+        let sig = match &self.module.types[codec_row.index()].body {
+            ShapeBody::Record(fields) => match fields[field as usize].ty {
+                FieldTy::Descriptor(g) => SigId(g.0),
+                ref other => panic!("expected Descriptor field on codec row, got {other:?}"),
+            },
+            _ => panic!("expected Record codec row"),
+        };
+        let desc_ty = self.ptr_ty(Pointee::Descriptor(sig));
+        let fn_ty = self.ptr_ty(Pointee::Function(sig));
         let f = Self::address(
             c,
             AddressBase::Address(at),
             &[Step::Field(field)],
-            PlaceTy::Value(Ty::Scalar(Scalar::U64)),
+            PlaceTy::Value(desc_ty),
         );
-        let word = c.value(Ty::Ptr);
-        c.inst(Inst::Pointer {
-            result: word,
-            address: f,
-        });
-        let f = Self::address(c, AddressBase::Value(word), &[], PlaceTy::Value(Ty::Ptr));
-        let descriptor = c.read_at(f, Ty::Ptr);
+        let descriptor = c.read_at(f, desc_ty);
         let code = Self::address(
             c,
             AddressBase::Value(descriptor),
             &[],
-            PlaceTy::Value(Ty::Ptr),
+            PlaceTy::Value(fn_ty),
         );
-        let result = c.value(Ty::Ptr);
+        let result = c.value(fn_ty);
         c.inst(Inst::Read {
             result,
             address: code,

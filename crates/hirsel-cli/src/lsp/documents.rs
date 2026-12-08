@@ -108,37 +108,18 @@ impl Text {
     }
 
     pub(super) fn position(&self, offset: u32, encoding: Encoding) -> Option<Value> {
-        self.positions(encoding)(offset)
-    }
-
-    // A series of edits can have many endpoints on the same line. Count UTF-16
-    // units from the previous endpoint so a long line is scanned only once.
-    pub(super) fn positions(&self, encoding: Encoding) -> impl FnMut(u32) -> Option<Value> + '_ {
-        let mut previous = (0, 0, 0);
-        move |offset| {
-            let offset = offset as usize;
-            if offset > self.bytes.len() {
-                return None;
-            }
-            let line = self.lines.partition_point(|&(start, _)| start <= offset) - 1;
-            let (start, end) = self.lines[line];
-            let offset = offset.min(end);
-            let character = match encoding {
-                Encoding::Utf8 => offset - start,
-                Encoding::Utf16 => {
-                    let (last_line, last_offset, units) = previous;
-                    let (start, units) = if last_line == line && last_offset <= offset {
-                        (last_offset, units)
-                    } else {
-                        (start, 0)
-                    };
-                    let prefix = String::from_utf8_lossy(&self.bytes[start..offset]);
-                    units + prefix.encode_utf16().count()
-                }
-            };
-            previous = (line, offset, character);
-            Some(json!({"line": line, "character": character}))
+        let offset = offset as usize;
+        if offset > self.bytes.len() {
+            return None;
         }
+        let line = self.lines.partition_point(|&(start, _)| start <= offset) - 1;
+        let (start, end) = self.lines[line];
+        let prefix = &self.bytes[start..offset.min(end)];
+        let character = match encoding {
+            Encoding::Utf8 => prefix.len(),
+            Encoding::Utf16 => String::from_utf8_lossy(prefix).encode_utf16().count(),
+        };
+        Some(json!({"line": line, "character": character}))
     }
 }
 

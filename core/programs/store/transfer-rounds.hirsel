@@ -112,6 +112,23 @@ pub fn shipped_ranges(
     Ok(take out)
 }
 
+// Notes `key` before the round changes it in `tree`.
+fn note_touch(
+    mut touched: List[Touch],
+    tree: pages.PageTree,
+    key: Bytes,
+) -> Result[(), types.Failure] {
+    let prior = match pages.get_page_row(tree, key) {
+        Some(raw) => Some(types.copied(raw)?),
+        None => None,
+    }
+    let seq = list.len(touched)
+    let note = Touch(key: types.copied(key)?, seq: seq, prior: take prior)
+    types.capacity(list.try_reserve(mut touched, 1))?
+    list.push(mut touched, take note)
+    Ok(())
+}
+
 // The entries a round changed: each touched key's entry before the round
 // against the shipped ranges after it. An entry the round removed and wrote
 // back unchanged is not an op.

@@ -20,7 +20,7 @@ fn f0 = n0 g0 {
   addr a3 = s0 : t2
   addr a4 = s1 : bool
   addr a5 = v6 : t2
-b0(v0: ptr):
+b0(v0: ptr(place t3)):
   address a0
   v1: u32 = case a0
   v7: u32 = const 1
@@ -28,7 +28,7 @@ b0(v0: ptr):
   branch v2, b1, b3
 b1:
   address a1
-  v3: ptr = pointer a1
+  v3: ptr(place t2) = pointer a1
   address a2
   live s0
   address a3
@@ -38,7 +38,7 @@ b1:
   address a4
   v5: bool = const true
   store a4, v5
-  v6: ptr = pointer a3
+  v6: ptr(place t2) = pointer a3
   address a5
   call f1 g1 () fail b2
   drop a5 t2
@@ -80,8 +80,8 @@ pub(super) fn a_drop_through_a_join_follows_the_flag_of_the_join_moved_into_it()
         format!(
             r#"core v1
 type t0 = resource "p@0/m/R" drop f1 {{ id: u64 }}
-sig g0 = (u64, ptr) -> (u64)
-sig g1 = (ptr) -> ()
+sig g0 = (u64, ptr(place t0)) -> (u64)
+sig g1 = (ptr(node t0)) -> ()
 inst n0 = p@0/m/f [] []
 inst n1 = p@0/m/R [] []
 fn f0 = n0 g0 {{
@@ -96,7 +96,7 @@ fn f0 = n0 g0 {{
   addr a4 = v4 : t0
   addr a5 = v6 : t0
   addr a6 = s3 : bool
-b0(v0: u64, v1: ptr):
+b0(v0: u64, v1: ptr(place t0)):
   v8: u64 = const 0
   v2: bool = eq v0, v8
   v7: u64 = held_size t0
@@ -111,14 +111,14 @@ b0(v0: u64, v1: ptr):
 b1:
   live s0
   copy a0, a1, v7
-  v3: ptr = pointer a0
+  v3: ptr(place t0) = pointer a0
   jump b3(v3)
 b2:
   live s1
   copy a2, a1, v7
-  v5: ptr = pointer a2
+  v5: ptr(place t0) = pointer a2
   jump b3(v5)
-b3(v4: ptr):
+b3(v4: ptr(place t0)):
   address a4
   live s3
   store a6, v9
@@ -128,9 +128,9 @@ b4:
 b5:
   live s2
   copy a3, a1, v7
-  v11: ptr = pointer a3
+  v11: ptr(place t0) = pointer a3
   jump b6(v11)
-b6(v6: ptr):
+b6(v6: ptr(place t0)):
   address a5
   drop a5 t0
   v12: bool = read a6
@@ -162,7 +162,7 @@ pub(super) fn a_drop_through_a_join_reads_what_the_join_is_bound_to() {
             r#"core v1
 type t0 = resource "p@0/m/Resource" {{ id: u64 }}
 type t1 = own "p@0/m/Holder" {{ resource: t0 }}
-sig g0 = (&view t1, ptr, u64) -> ()
+sig g0 = (&view t1, ptr(place t1), u64) -> ()
 inst n0 = p@0/m/consume [] []
 fn f0 = n0 g0 {{
   slot s0 = t1
@@ -172,7 +172,7 @@ fn f0 = n0 g0 {{
   addr a2 = s0 : t1
   addr a3 = s1 : t1
   addr a4 = v8 : t1
-b0(v0: ptr, v1: ptr, v2: u64):
+b0(v0: ptr(place t1), v1: ptr(place t1), v2: u64):
   address a0
   address a1
   address a2
@@ -184,14 +184,14 @@ b0(v0: ptr, v1: ptr, v2: u64):
   copy a2, a0, v5
   branch v4, b1, b2
 b1:
-{rewrite}  v6: ptr = pointer a2
+{rewrite}  v6: ptr(place t1) = pointer a2
   jump b3(v6)
 b2:
   live s1
   copy a3, a1, v5
-  v7: ptr = pointer a3
+  v7: ptr(place t1) = pointer a3
   jump b3(v7)
-b3(v8: ptr):
+b3(v8: ptr(place t1)):
   address a4
   drop a4 t1
   return

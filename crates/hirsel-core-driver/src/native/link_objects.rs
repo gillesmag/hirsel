@@ -116,9 +116,8 @@ pub fn link_objects(
     use crate::native_debug::detached::{NativeImage, slots};
     use crate::reach::StandaloneLink;
     let standalone = options.standalone && !entry_plan.is_place();
-    let link_store = options.keep_image.then_some(&store);
-    let cached = match link_store {
-        Some(store) if !already_missed => slots::load(store.root(), slot_key)?,
+    let cached = match options.link_slots() {
+        Some(cas) if !already_missed => slots::load(cas, slot_key)?,
         _ => None,
     };
     let (binary, linked) = if let Some(binary) = cached {
@@ -146,7 +145,7 @@ pub fn link_objects(
         let private_variants = objects.iter().map(|o| o.private_variants).sum();
         // A slab program has no detached debug file (CS-1).
         let mut binary = NativeImage::new(Arc::new(script), Vec::new(), private_variants);
-        slots::keep(link_store, slot_key, &mut binary)?;
+        slots::keep(options.link_slots(), slot_key, &mut binary)?;
         (binary, true)
     } else {
         let _phase = crate::meter::trace::span("executable link");
@@ -399,7 +398,7 @@ pub fn link_objects(
             entry_plan.remarks,
             private_variants,
         )?;
-        slots::keep(link_store, slot_key, &mut binary)?;
+        slots::keep(options.link_slots(), slot_key, &mut binary)?;
         (binary, true)
     };
     // The reach record names the link key; an output failure leaves both reusable.

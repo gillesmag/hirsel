@@ -277,21 +277,6 @@ impl Workspace {
         Self::discover_for(dir, true)
     }
 
-    /// Header generation precedes compilation of native archives. Keep the declarations
-    /// and capture existing files normally, but do not require unbuilt archives.
-    pub fn discover_foreign_header(dir: &Path) -> Result<Option<Self>, Box<dyn std::error::Error>> {
-        Self::discover_with_budget(
-            dir,
-            true,
-            false,
-            Manifests::new(),
-            None,
-            None,
-            &mut CaptureBudget::ForeignHeader,
-            false,
-        )
-    }
-
     pub fn discover_vector(
         member: &Path,
         vector: &Path,
@@ -893,21 +878,6 @@ impl Member {
 
     pub fn check_pins(&self) -> Result<(), String> {
         for (module, foreign) in &self.content.foreign {
-            // An exact member binding still needs its real root, even during inspection.
-            if let crate::package_manifest::Code::Native { archives, .. } =
-                &self.package.foreign[module].code
-                && let Some(captured) = foreign.archives()
-                && let Some((_, missing)) = archives
-                    .iter()
-                    .find(|(target, _)| !captured.contains_key(*target))
-            {
-                return Err(format!(
-                    "{}: foreign.{}: archive {:?} does not exist",
-                    self.manifest_path.display(),
-                    module.join("."),
-                    missing.file
-                ));
-            }
             let rows: Vec<(String, &ArchiveRow)> = match &foreign.code {
                 ForeignCode::Native { archives, .. } => archives
                     .iter()

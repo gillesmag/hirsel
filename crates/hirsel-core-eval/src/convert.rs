@@ -41,6 +41,7 @@ pub(crate) fn convert(mode: ConvertMode, from: Ty, to: Ty, x: u64) -> (u64, u64)
             let float_ty = if from.is_float() { from } else { to };
             (scalar::canonical_float(float_ty, x), 0)
         }
+        ConvertMode::PtrToInt => (x, 0),
         ConvertMode::FloatResize => (bits(to, float(from, x)), 0),
     }
 }

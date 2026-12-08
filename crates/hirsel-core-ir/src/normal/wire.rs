@@ -15,6 +15,7 @@ pub(crate) struct Write<'order, 'm, 'b> {
     pub(super) raw_ids: bool,
     pub(super) type_map: Option<&'m dyn Fn(u32) -> Option<u32>>,
     pub(super) sig_map: Option<&'m dyn Fn(u32) -> Option<u32>>,
+    pub(super) pt_map: Option<&'m dyn Fn(u32) -> Option<u32>>,
     pub(super) unmapped: bool,
     pub(super) raw_limit: Option<usize>,
     pub(super) raw_overflow: bool,
@@ -34,6 +35,7 @@ impl<'order, 'm, 'b> Write<'order, 'm, 'b> {
             raw_ids: false,
             type_map: None,
             sig_map: None,
+            pt_map: None,
             unmapped: false,
             raw_limit: None,
             raw_overflow: false,
@@ -177,7 +179,7 @@ pub(crate) struct Read<'a, 'b> {
     last_file: Option<std::sync::Arc<str>>,
     pub(super) site_files: Vec<std::sync::Arc<str>>,
     pub(super) instance_closures: Vec<Vec<ContentHash>>,
-    global_refs: [Option<u32>; 5],
+    global_refs: [Option<u32>; 6],
     local_refs: [Option<u32>; 6],
 }
 
@@ -225,7 +227,7 @@ impl<'a, 'b> Read<'a, 'b> {
             last_file: None,
             site_files: Vec::new(),
             instance_closures: Vec::new(),
-            global_refs: [None; 5],
+            global_refs: [None; 6],
             local_refs: [None; 6],
         }
     }
@@ -370,6 +372,7 @@ impl<'a, 'b> Read<'a, 'b> {
             [
                 module.types.len(),
                 module.signatures.len(),
+                module.pointees.len(),
                 module.statics.len(),
                 module.instances.len(),
                 module.functions.len(),
@@ -569,18 +572,37 @@ macro_rules! rows {
                     };
                     id = mapped;
                 }
+                if $global && $kind == 2 && let Some(map) = out.pt_map {
+                    let Some(mapped) = map(id) else {
+                        out.unmapped = true;
+                        return;
+                    };
+                    id = mapped;
+                }
                 if out.closure {
                     id.write(out);
                 } else if out.raw_ids {
                     out.count(id as usize);
                 } else if out.abi {
-                    let hash = match out.abi_closures {
-                        Some(closures) => closures[self.0 as usize].expect("ABI shape hash"),
-                        None => super::metered_closure_hash(
-                            out.module.module, TypeId(self.0), ClosureKind::Abi, &crate::decode::DecodeBudget::built().debit()
-                        ).expect("a walk over a built module is never refused"),
-                    };
-                    hash.write(out);
+                    if $global && $kind == 0 {
+                        let hash = match out.abi_closures {
+                            Some(closures) => closures[self.0 as usize].expect("ABI shape hash"),
+                            None => super::metered_closure_hash(
+                                out.module.module,
+                                TypeId(self.0),
+                                ClosureKind::Abi,
+                                &crate::decode::DecodeBudget::built().debit(),
+                            )
+                            .expect("a walk over a built module is never refused"),
+                        };
+                        hash.write(out);
+                    } else if $global && $kind == 1 {
+                        out.module.module.signatures[self.0 as usize].write(out);
+                    } else if $global && $kind == 2 {
+                        out.module.module.pointees[self.0 as usize].write(out);
+                    } else {
+                        out.count(id as usize);
+                    }
                 } else {
                     let number = ($visit)(out, self.0 as usize);
                     out.count(number as usize);
@@ -598,10 +620,11 @@ rows! {
     TypeRef: true, 0 => |out: &mut Write<'_, '_, '_>, row| out.module.row(GlobalRow::Type, row),
     SigId: true, 1 => |out: &mut Write<'_, '_, '_>, row| out.module.row(GlobalRow::Signature, row),
     SigRef: true, 1 => |out: &mut Write<'_, '_, '_>, row| out.module.row(GlobalRow::Signature, row),
-    StaticId: true, 2 => |out: &mut Write<'_, '_, '_>, row| out.module.row(GlobalRow::Static, row),
-    InstanceId: true, 3 => |out: &mut Write<'_, '_, '_>, row| out.module.row(GlobalRow::Instance, row),
-    FuncId: true, 4 => |out: &mut Write<'_, '_, '_>, row| out.module.function(row),
-    FuncRef: true, 4 => |out: &mut Write<'_, '_, '_>, row| out.module.function(row),
+    PtRef: true, 2 => |out: &mut Write<'_, '_, '_>, row| out.module.row(GlobalRow::Pointee, row),
+    StaticId: true, 3 => |out: &mut Write<'_, '_, '_>, row| out.module.row(GlobalRow::Static, row),
+    InstanceId: true, 4 => |out: &mut Write<'_, '_, '_>, row| out.module.row(GlobalRow::Instance, row),
+    FuncId: true, 5 => |out: &mut Write<'_, '_, '_>, row| out.module.function(row),
+    FuncRef: true, 5 => |out: &mut Write<'_, '_, '_>, row| out.module.function(row),
     BlockId: false, 0 => |out: &mut Write<'_, '_, '_>, row| out.local().blocks.get(row),
     ValueId: false, 1 => |out: &mut Write<'_, '_, '_>, row| out.local().values.get(row),
 }

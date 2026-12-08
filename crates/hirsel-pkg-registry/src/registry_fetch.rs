@@ -139,17 +139,14 @@ impl<'a> Client<'a> {
 
     pub fn hint_bytes(&self, name: &str, cached: bool) -> Result<Vec<u8>> {
         self.require_name(name)?;
-        let origin = self.route.origin();
-        if cached {
+        let bytes = if cached {
             self.log(Log::Release)
                 .cached(&Self::hint_key(name), EVIDENCE_LIMIT)?
-                .ok_or_else(|| {
-                    format!("--offline has no cached version hints for {name} from {origin}").into()
-                })
         } else {
             self.read(&format!("versions/{name}"), EVIDENCE_LIMIT)?
-                .ok_or_else(|| format!("no version hints for {name} at {origin}").into())
-        }
+        };
+        bytes
+            .ok_or_else(|| format!("no version hints for {name} at {}", self.route.origin()).into())
     }
 
     fn hint_key(name: &str) -> String {

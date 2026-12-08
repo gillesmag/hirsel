@@ -120,7 +120,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let saved = self.new_slot(place, n);
         let old = self.new_block(&[]);
         let absent = self.new_block(&[]);
-        let chosen = self.new_block(&[Ty::Ptr]);
+        let decl_ty = self.e.decl_ptr(ty);
+        let chosen = self.new_block(&[decl_ty]);
         self.list_branch(existing, old, absent, n);
         self.start(old);
         let address = self.map_field(types, header, index, 2, place, n)?;
@@ -267,7 +268,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             "compact" => {
                 let entry = self.map_entry(types[0], types[1], n)?;
                 let header = vals[0]?;
-                let data = self.read_sequence_word(header, 0, Ty::Ptr, n);
+                let storage_ty = self.carrier_storage_ptr(header);
+                let data = self.read_sequence_word(header, 0, storage_ty, n);
                 let cap = self.read_sequence_word(header, 16, Ty::Scalar(Scalar::U64), n);
                 let stride = self.layout_size(entry.ty, false, n)?;
                 self.map_relocate(header, entry, data, cap, data, cap, stride, stride, None, n)?;
@@ -499,7 +501,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> Option<ValueId> {
         let entry = self.map_entry(types[0], types[1], n)?;
         let u = Ty::Scalar(Scalar::U64);
-        let old_data = self.read_sequence_word(header, 0, Ty::Ptr, n);
+        let storage_ty = self.carrier_storage_ptr(header);
+        let old_data = self.read_sequence_word(header, 0, storage_ty, n);
         let old_cap = self.read_sequence_word(header, 16, u, n);
 
         let key = self.layout_size(types[0], true, n)?;
@@ -524,7 +527,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let empty = self.map_compare(CompareOp::Eq, old_cap, zero, n);
         let first = self.new_block(&[]);
         let growth = self.new_block(&[]);
-        let allocated = self.new_block(&[Ty::Ptr, u, Ty::Scalar(Scalar::Bool)]);
+        let allocated = self.new_block(&[storage_ty, u, Ty::Scalar(Scalar::Bool)]);
         self.map_branch(empty, first, growth, n);
         self.start(first);
         let mark = self.read_sequence_word(header, 0, u, n); // a mark at cap 0, not an address
@@ -544,7 +547,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.start(allocated);
         let incoming = self.block_params(allocated);
         let (block, available, strong) = (incoming[0], incoming[1], incoming[2]);
-        let null = self.konst(Ty::Ptr, 0, n)?;
+        let null = self.konst(storage_ty, 0, n)?;
         let ok = self.map_compare(CompareOp::Ne, block, null, n);
         let charge = plan.charge;
         let strong_bit = self.map_u64(idx::STRONG, n)?;
@@ -668,9 +671,22 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let next_i = self.map_binary(BinaryOp::Add, i, one, n);
         self.jump(head, &[next_i, live], n);
         self.start(copied);
-        self.sequence_word(header, 0, Ty::Ptr, block, n);
-        self.sequence_word(header, 8, u, live, n);
-        self.sequence_word(header, 16, u, cap, n);
+        let header_ty = self.b.values[header.index()];
+        let Some(Pointee::Place(header_place)) = self.e.pointee_of(header_ty).cloned() else {
+            return None;
+        };
+        let header_addr = self.address(AddressBase::Value(header), &[], header_place, n);
+        self.inst(
+            Inst::Carrier {
+                to: header_addr,
+                kind: hirsel_core_ir::CarrierKind::Block {
+                    block,
+                    len: live,
+                    capacity: cap,
+                },
+            },
+            n,
+        );
         let live_at = self.map_live_at(header, entry, n)?;
         self.inst(
             Inst::Store {
@@ -801,7 +817,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         word: u64,
         n: NodeId,
     ) -> Option<AddressId> {
-        let data = self.read_sequence_word(header, 0, Ty::Ptr, n);
+        let storage_ty = self.carrier_storage_ptr(header);
+        let data = self.read_sequence_word(header, 0, storage_ty, n);
         let cap = self.read_sequence_word(header, 16, Ty::Scalar(Scalar::U64), n);
         let stride = self.layout_size(entry.ty, false, n)?;
         let (mut offset, _) = self.list_arith(ArithOp::Mul, ArithMode::Wrapping, cap, stride, n);
@@ -878,39 +895,44 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.inst(Inst::Store { address, value }, n);
     }
 
-    fn map_header(&mut self, carrier: ValueId, entry: MapEntry, n: NodeId) -> Option<ValueId> {
+    fn map_header(
+        &mut self,
+        carrier: ValueId,
+        entry: MapEntry,
+        n: NodeId,
+    ) -> Option<(ValueId, ValueId)> {
         let u = Ty::Scalar(Scalar::U64);
-        let data = self.read_sequence_word(carrier, 0, Ty::Ptr, n);
+        let storage_ty = self.carrier_storage_ptr(carrier);
+        let data = self.read_sequence_word(carrier, 0, storage_ty, n);
         let cap = self.read_sequence_word(carrier, 16, u, n);
         let stride = self.layout_size(entry.ty, false, n)?;
         let (entries, _) = self.list_arith(ArithOp::Mul, ArithMode::Wrapping, cap, stride, n);
-        let address = self.address(
-            AddressBase::Value(data),
-            &[Step::Byte(entries)],
-            PlaceTy::Value(u),
-            n,
-        );
-        Some(self.pointer(address, n))
+        Some((data, entries))
     }
 
-    fn map_header_at(&mut self, header: ValueId, bytes: u64, n: NodeId) -> AddressId {
-        let offset = self
-            .map_u64(bytes, n)
-            .expect("Map header offset in a live block");
+    fn map_header_at(&mut self, header: (ValueId, ValueId), bytes: u64, n: NodeId) -> AddressId {
+        let offset = if bytes == 0 {
+            header.1
+        } else {
+            let delta = self
+                .map_u64(bytes, n)
+                .expect("Map header offset in a live block");
+            self.map_binary(BinaryOp::Add, header.1, delta, n)
+        };
         self.address(
-            AddressBase::Value(header),
+            AddressBase::Value(header.0),
             &[Step::Byte(offset)],
             PlaceTy::Value(Ty::Scalar(Scalar::U64)),
             n,
         )
     }
 
-    fn map_header_word(&mut self, header: ValueId, bytes: u64, n: NodeId) -> ValueId {
+    fn map_header_word(&mut self, header: (ValueId, ValueId), bytes: u64, n: NodeId) -> ValueId {
         let address = self.map_header_at(header, bytes, n);
         self.read_bits(address, Ty::Scalar(Scalar::U64), n)
     }
 
-    fn map_mode_bit(&mut self, header: ValueId, bit: u64, n: NodeId) -> Option<ValueId> {
+    fn map_mode_bit(&mut self, header: (ValueId, ValueId), bit: u64, n: NodeId) -> Option<ValueId> {
         let mode = self.map_header_word(header, idx::MODE, n);
         let bit = self.map_u64(bit, n)?;
         let mode = self.map_binary(BinaryOp::BitAnd, mode, bit, n);
@@ -944,26 +966,33 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 
     fn map_group(
         &mut self,
-        header: ValueId,
+        header: (ValueId, ValueId),
         group: ValueId,
         stride: ValueId,
         n: NodeId,
-    ) -> Option<ValueId> {
+    ) -> Option<(ValueId, ValueId)> {
         let base = self.map_u64(idx::HEADER_BYTES, n)?;
         let (bytes, _) = self.list_arith(ArithOp::Mul, ArithMode::Wrapping, group, stride, n);
-        let offset = self.map_binary(BinaryOp::Add, base, bytes, n);
-        let address = self.address(
-            AddressBase::Value(header),
-            &[Step::Byte(offset)],
+        let delta = self.map_binary(BinaryOp::Add, base, bytes, n);
+        let offset = self.map_binary(BinaryOp::Add, header.1, delta, n);
+        Some((header.0, offset))
+    }
+
+    fn map_control_mask(
+        &mut self,
+        group: (ValueId, ValueId),
+        tag: Option<ValueId>,
+        n: NodeId,
+    ) -> ValueId {
+        use hirsel_core_ir::{SimdOp, Vector};
+
+        let addr = self.address(
+            AddressBase::Value(group.0),
+            &[Step::Byte(group.1)],
             PlaceTy::Value(Ty::Scalar(Scalar::U8)),
             n,
         );
-        Some(self.pointer(address, n))
-    }
-
-    fn map_control_mask(&mut self, group: ValueId, tag: Option<ValueId>, n: NodeId) -> ValueId {
-        use hirsel_core_ir::{SimdOp, Vector};
-
+        let group = self.pointer(addr, n);
         let shape = Ty::Vector(Vector::U8x16);
         let control = self.value(shape);
         self.inst(
@@ -1019,10 +1048,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 
     fn map_bucket(
         &mut self,
-        header: ValueId,
+        header: (ValueId, ValueId),
         bucket: ValueId,
         n: NodeId,
-    ) -> Option<(ValueId, ValueId, ValueId)> {
+    ) -> Option<((ValueId, ValueId), ValueId, ValueId)> {
         let wide = self.map_mode_bit(header, idx::WIDE, n)?;
         let stride = self.map_group_stride(wide, n)?;
         let four = self.map_u64(4, n)?;
@@ -1035,7 +1064,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 
     fn map_bucket_entry(
         &mut self,
-        group: ValueId,
+        group: (ValueId, ValueId),
         lane: ValueId,
         wide: ValueId,
         store: Option<ValueId>,
@@ -1053,9 +1082,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             let bytes = self.map_u64(scalar.size(), n)?;
             let width = self.map_u64(idx::GROUP_WIDTH as u64, n)?;
             let (index, _) = self.list_arith(ArithOp::Mul, ArithMode::Wrapping, lane, bytes, n);
-            let offset = self.map_binary(BinaryOp::Add, width, index, n);
+            let delta = self.map_binary(BinaryOp::Add, width, index, n);
+            let offset = self.map_binary(BinaryOp::Add, group.1, delta, n);
             let at = self.address(
-                AddressBase::Value(group),
+                AddressBase::Value(group.0),
                 &[Step::Byte(offset)],
                 PlaceTy::Value(ty),
                 n,
@@ -1113,7 +1143,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
 
     fn map_clear(
         &mut self,
-        header: ValueId,
+        header: (ValueId, ValueId),
         groups: ValueId,
         stride: ValueId,
         n: NodeId,
@@ -1190,9 +1220,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     return self.map_bucket_entry(group, lane, wide, None, n);
                 }
                 let byte = Ty::Scalar(Scalar::U8);
+                let control_off = self.map_binary(BinaryOp::Add, group.1, lane, n);
                 let control = self.address(
-                    AddressBase::Value(group),
-                    &[Step::Byte(lane)],
+                    AddressBase::Value(group.0),
+                    &[Step::Byte(control_off)],
                     PlaceTy::Value(byte),
                     n,
                 );
@@ -1256,7 +1287,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return None;
         };
         let entry = self.map_entry(args[0], args[1], n)?;
-        let data = self.read_sequence_word(header, 0, Ty::Ptr, n);
+        let storage_ty = self.carrier_storage_ptr(header);
+        let data = self.read_sequence_word(header, 0, storage_ty, n);
         Some(self.address(
             AddressBase::Value(data),
             &[Step::Index(index)],
@@ -1295,7 +1327,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         self.start(yes);
         self.jump(done, &[zero], n);
         self.start(no);
-        let data = self.read_sequence_word(header, 0, Ty::Ptr, n);
+        let storage_ty = self.carrier_storage_ptr(header);
+        let data = self.read_sequence_word(header, 0, storage_ty, n);
         let stride = self.layout_size(entry.ty, false, n)?;
         let (offset, _) = self.list_arith(ArithOp::Mul, ArithMode::Wrapping, capacity, stride, n);
         let at = self.address(

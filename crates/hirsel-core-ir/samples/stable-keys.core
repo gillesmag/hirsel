@@ -37,18 +37,24 @@ core v1
 type t0 = own "Text" { at: locator text }
 type t1 = own "FixedSpan[u32]" { at: locator fixed u32 }
 type t2 = own "SeqSpan[Text]" { at: locator seqspan text }
+type t3 = own "Blob" { bytes: seq u8 }
 static d0 = align 8 hex 62000000000000000400000000000000030000006162630300000061626402000000616203000000010000000200000003000000020000000100000002000000020000000100000005000000020000000b0000000200000061620100000063020000000b0000000200000061620100000064
 static d1 = align 8 hex 050000000000000002000000000000000300616263
-sig g0 = (ptr, u64) -> (u64)
-sig g1 = (ptr, u64) -> (ptr, u64, u64)
+sig g0 = (ptr p0, u64) -> (u64)
+sig g1 = (ptr p0, u64) -> (ptr p0, u64, u64)
 sig g2 = (&view t0, &view t0) -> (i8)
-sig g3 = (ptr, u64, ptr, u64) -> (i8)
+sig g3 = (ptr p0, u64, ptr p0, u64) -> (i8)
 sig g4 = (&view t0) -> (u64)
 sig g5 = (&view t1, &view t1) -> (i8)
 sig g6 = (&view t2, &view t2) -> (bool)
 sig g7 = () -> (i8, i8, i8, bool)
 sig g8 = () -> (i8, i8, i8, i8)
 sig g9 = () -> (bool, bool)
+sig g10 = (ptr p0, u64, u64) -> (u64)
+pointee p0 = storage seq u8
+pointee p1 = place t0
+pointee p2 = place t1
+pointee p3 = place t2
 inst n0 = samples@0/keys/read_w [] []
 inst n1 = samples@0/keys/parts [] []
 inst n2 = samples@0/keys/text_cmp [] []
@@ -58,13 +64,13 @@ inst n5 = samples@0/keys/seq_text_eq [] []
 inst n6 = samples@0/keys/texts [] []
 inst n7 = samples@0/keys/fixed [] []
 inst n8 = samples@0/keys/seqs [] []
-fn f0 = n0 g0 {
-  addr a0 = v0 : u16
-  addr a1 = v0 : u32
-  addr a2 = v0 : u64
-b0(v0: ptr, v1: u64):
+fn f0 = n0 g10 {
+  addr a0 = v0 byte v1 : u16
+  addr a1 = v0 byte v1 : u32
+  addr a2 = v0 byte v1 : u64
+b0(v0: ptr p0, v1: u64, v11: u64):
   v2: u64 = const 2
-  v3: bool = eq v1, v2
+  v3: bool = eq v11, v2
   branch v3, b1, b2
 b1:
   address a0
@@ -73,7 +79,7 @@ b1:
   return v5
 b2:
   v6: u64 = const 4
-  v7: bool = eq v1, v6
+  v7: bool = eq v11, v6
   branch v7, b3, b4
 b3:
   address a1
@@ -86,29 +92,39 @@ b4:
   return v10
 }
 fn f1 = n1 g1 {
+  slot s0 = t3
+  slot s1 = t3
   addr a0 = v0 byte v2 : u64           ; the blob's W (header at 8)
-  addr a1 = v0 byte v1 : u8            ; the value's first byte: its count
-  addr a2 = v0 byte v6 : u8            ; the byte after the count
-b0(v0: ptr, v1: u64):
+  addr a1 = s0 : t3
+  addr a2 = s1 : t3
+  addr a3 = s1 field 0 seq data : ptr p0
+b0(v0: ptr p0, v1: u64):
+  live s0
+  live s1
   v2: u64 = const 8
+  v4: u64 = const 256
   address a0
   v3: u64 = read a0
-  address a1
-  v4: ptr = pointer a1
-  v5: u64 = call f0 g0 (v4, v3)
+  v5: u64 = call f0 g10 (v0, v1, v3)
   v6: u64 = add v1, v3
+  address a1
+  carrier a1 block v0, v4, v4
   address a2
-  v7: ptr = pointer a2
+  carrier a2 slice a1, v6, v4
+  address a3
+  v7: ptr p0 = read a3
+  dead s1
+  dead s0
   return v7, v5, v3
 }
 fn f2 = n2 g2 {
   addr a0 = v0 : t0
-  addr a1 = a0 field 0 byte v2 : ptr   ; locator: blob
-  addr a2 = a0 field 0 byte v3 : u64   ; locator: at
+  addr a1 = a0 field 0 byte v2 : ptr p0 ; locator: blob
+  addr a2 = a0 field 0 byte v3 : u64    ; locator: at
   addr a3 = v1 : t0
-  addr a4 = a3 field 0 byte v2 : ptr
+  addr a4 = a3 field 0 byte v2 : ptr p0
   addr a5 = a3 field 0 byte v3 : u64
-b0(v0: ptr, v1: ptr):
+b0(v0: ptr p1, v1: ptr p1):
   v2: u64 = const 0
   v3: u64 = const 8
   address a0
@@ -117,41 +133,41 @@ b0(v0: ptr, v1: ptr):
   address a3
   address a4
   address a5
-  v4: ptr = read a1
+  v4: ptr p0 = read a1
   v5: u64 = read a2
-  v6: ptr = read a4
+  v6: ptr p0 = read a4
   v7: u64 = read a5
-  v8: ptr, v9: u64, v10: u64 = call f1 g1 (v4, v5)
-  v11: ptr, v12: u64, v13: u64 = call f1 g1 (v6, v7)
+  v8: ptr p0, v9: u64, v10: u64 = call f1 g1 (v4, v5)
+  v11: ptr p0, v12: u64, v13: u64 = call f1 g1 (v6, v7)
   v14: i8 = call rt.compare_bytes g3 (v8, v9, v11, v12)
   return v14
 }
 fn f3 = n3 g4 {
   addr a0 = v0 : t0
-  addr a1 = a0 field 0 byte v1 : ptr
+  addr a1 = a0 field 0 byte v1 : ptr p0
   addr a2 = a0 field 0 byte v2 : u64
-b0(v0: ptr):
+b0(v0: ptr p1):
   v1: u64 = const 0
   v2: u64 = const 8
   address a0
   address a1
   address a2
-  v3: ptr = read a1
+  v3: ptr p0 = read a1
   v4: u64 = read a2
-  v5: ptr, v6: u64, v7: u64 = call f1 g1 (v3, v4)
+  v5: ptr p0, v6: u64, v7: u64 = call f1 g1 (v3, v4)
   v8: u64 = call rt.map_hash_bytes g0 (v5, v6)
   return v8
 }
 fn f4 = n4 g5 {
   addr a0 = v0 : t1
-  addr a1 = a0 field 0 byte v2 : ptr
+  addr a1 = a0 field 0 byte v2 : ptr p0
   addr a2 = a0 field 0 byte v3 : u64
   addr a3 = v1 : t1
-  addr a4 = a3 field 0 byte v2 : ptr
+  addr a4 = a3 field 0 byte v2 : ptr p0
   addr a5 = a3 field 0 byte v3 : u64
   addr a6 = v8 byte v19 : u32          ; element i of a, at the packed stride 4
   addr a7 = v11 byte v19 : u32         ; element i of b
-b0(v0: ptr, v1: ptr):
+b0(v0: ptr p2, v1: ptr p2):
   v2: u64 = const 0
   v3: u64 = const 8
   address a0
@@ -160,12 +176,12 @@ b0(v0: ptr, v1: ptr):
   address a3
   address a4
   address a5
-  v4: ptr = read a1
+  v4: ptr p0 = read a1
   v5: u64 = read a2
-  v6: ptr = read a4
+  v6: ptr p0 = read a4
   v7: u64 = read a5
-  v8: ptr, v9: u64, v10: u64 = call f1 g1 (v4, v5)
-  v11: ptr, v12: u64, v13: u64 = call f1 g1 (v6, v7)
+  v8: ptr p0, v9: u64, v10: u64 = call f1 g1 (v4, v5)
+  v11: ptr p0, v12: u64, v13: u64 = call f1 g1 (v6, v7)
   v14: u64 = min v9, v12
   v15: u64 = const 4
   v16: u64 = const 1
@@ -207,20 +223,18 @@ fn f5 = n5 g6 {
   slot s0 = t0                         ; element i of a, decoded to its locator
   slot s1 = t0                         ; element i of b
   addr a0 = v0 : t2
-  addr a1 = a0 field 0 byte v2 : ptr
+  addr a1 = a0 field 0 byte v2 : ptr p0
   addr a2 = a0 field 0 byte v3 : u64
   addr a3 = v1 : t2
-  addr a4 = a3 field 0 byte v2 : ptr
+  addr a4 = a3 field 0 byte v2 : ptr p0
   addr a5 = a3 field 0 byte v3 : u64
   addr a6 = s0 : t0
-  addr a7 = a6 field 0 byte v2 : ptr
+  addr a7 = a6 field 0 byte v2 : ptr p0
   addr a8 = a6 field 0 byte v3 : u64
   addr a9 = s1 : t0
-  addr a10 = a9 field 0 byte v2 : ptr
+  addr a10 = a9 field 0 byte v2 : ptr p0
   addr a11 = a9 field 0 byte v3 : u64
-  addr a12 = v4 byte v21 : u8          ; element i of a: its count first
-  addr a13 = v6 byte v22 : u8
-b0(v0: ptr, v1: ptr):
+b0(v0: ptr p3, v1: ptr p3):
   live s0
   live s1
   v2: u64 = const 0
@@ -237,12 +251,12 @@ b0(v0: ptr, v1: ptr):
   address a9
   address a10
   address a11
-  v4: ptr = read a1
+  v4: ptr p0 = read a1
   v5: u64 = read a2
-  v6: ptr = read a4
+  v6: ptr p0 = read a4
   v7: u64 = read a5
-  v8: ptr, v9: u64, v10: u64 = call f1 g1 (v4, v5)
-  v11: ptr, v12: u64, v13: u64 = call f1 g1 (v6, v7)
+  v8: ptr p0, v9: u64, v10: u64 = call f1 g1 (v4, v5)
+  v11: ptr p0, v12: u64, v13: u64 = call f1 g1 (v6, v7)
   v14: bool = ne v9, v12
   v15: u64 = add v10, v10              ; the elements start after count and byte length
   v16: u64 = add v5, v15
@@ -263,55 +277,65 @@ b2:
   v26: bool = eq v24, v25
   branch v26, b3, b5
 b3:                                    ; advance each by its Text's extent, W + count
-  address a12
-  address a13
-  v27: ptr = pointer a12
-  v28: u64 = call f0 g0 (v27, v10)
-  v29: ptr = pointer a13
-  v30: u64 = call f0 g0 (v29, v13)
-  v31: u64 = add v21, v10
+  v27: u64 = call f0 g10 (v4, v21, v10)
+  v28: u64 = call f0 g10 (v6, v22, v13)
+  v29: u64 = add v21, v10
+  v30: u64 = add v29, v27
+  v31: u64 = add v22, v13
   v32: u64 = add v31, v28
-  v33: u64 = add v22, v13
-  v34: u64 = add v33, v30
-  v35: u64 = add v20, v19
-  jump b1(v35, v32, v34)
+  v33: u64 = add v20, v19
+  jump b1(v33, v30, v32)
 b4:
-  v36: bool = const true
+  v34: bool = const true
   dead s0
   dead s1
-  return v36
+  return v34
 b5:
-  v37: bool = const false
+  v35: bool = const false
   dead s0
   dead s1
-  return v37
+  return v35
 }
 fn f6 = n6 g7 {
   slot s0 = t0                         ; A."abc"
   slot s1 = t0                         ; A."abd"
   slot s2 = t0                         ; A."ab"
   slot s3 = t0                         ; B."abc"
+  slot s4 = t3
+  slot s5 = t3
   addr a0 = s0 : t0
-  addr a1 = a0 field 0 byte v0 : ptr
+  addr a1 = a0 field 0 byte v0 : ptr p0
   addr a2 = a0 field 0 byte v1 : u64
   addr a3 = s1 : t0
-  addr a4 = a3 field 0 byte v0 : ptr
+  addr a4 = a3 field 0 byte v0 : ptr p0
   addr a5 = a3 field 0 byte v1 : u64
   addr a6 = s2 : t0
-  addr a7 = a6 field 0 byte v0 : ptr
+  addr a7 = a6 field 0 byte v0 : ptr p0
   addr a8 = a6 field 0 byte v1 : u64
   addr a9 = s3 : t0
-  addr a10 = a9 field 0 byte v0 : ptr
+  addr a10 = a9 field 0 byte v0 : ptr p0
   addr a11 = a9 field 0 byte v1 : u64
+  addr a12 = s4 : t3
+  addr a13 = s4 field 0 seq data : ptr p0
+  addr a14 = s5 : t3
+  addr a15 = s5 field 0 seq data : ptr p0
 b0:
   live s0
   live s1
   live s2
   live s3
+  live s4
+  live s5
   v0: u64 = const 0
   v1: u64 = const 8
-  v2: ptr = static d0
-  v3: ptr = static d1
+  address a12
+  carrier a12 static d0 len 114
+  address a13
+  v2: ptr p0 = read a13
+  address a14
+  carrier a14 static d1 len 21
+  address a15
+  v3: ptr p0 = read a15
   v4: u64 = const 16
   v5: u64 = const 23
   v6: u64 = const 30
@@ -341,6 +365,8 @@ b0:
   v10: u64 = call f3 g4 (&a0)
   v11: u64 = call f3 g4 (&a9)
   v12: bool = eq v10, v11
+  dead s5
+  dead s4
   dead s0
   dead s1
   dead s2
@@ -351,22 +377,29 @@ fn f7 = n7 g8 {
   slot s0 = t1                         ; [1,2,3]
   slot s1 = t1                         ; [1,2]
   slot s2 = t1                         ; [1,5]
+  slot s3 = t3
   addr a0 = s0 : t1
-  addr a1 = a0 field 0 byte v0 : ptr
+  addr a1 = a0 field 0 byte v0 : ptr p0
   addr a2 = a0 field 0 byte v1 : u64
   addr a3 = s1 : t1
-  addr a4 = a3 field 0 byte v0 : ptr
+  addr a4 = a3 field 0 byte v0 : ptr p0
   addr a5 = a3 field 0 byte v1 : u64
   addr a6 = s2 : t1
-  addr a7 = a6 field 0 byte v0 : ptr
+  addr a7 = a6 field 0 byte v0 : ptr p0
   addr a8 = a6 field 0 byte v1 : u64
+  addr a9 = s3 : t3
+  addr a10 = s3 field 0 seq data : ptr p0
 b0:
   live s0
   live s1
   live s2
+  live s3
   v0: u64 = const 0
   v1: u64 = const 8
-  v2: ptr = static d0
+  address a9
+  carrier a9 static d0 len 114
+  address a10
+  v2: ptr p0 = read a10
   v3: u64 = const 36
   v4: u64 = const 52
   v5: u64 = const 64
@@ -389,6 +422,7 @@ b0:
   v7: i8 = call f4 g5 (&a3, &a6)
   v8: i8 = call f4 g5 (&a3, &a3)
   v9: i8 = call f4 g5 (&a6, &a0)
+  dead s3
   dead s0
   dead s1
   dead s2
@@ -397,18 +431,25 @@ b0:
 fn f8 = n8 g9 {
   slot s0 = t2                         ; ["ab","c"]
   slot s1 = t2                         ; ["ab","d"]
+  slot s2 = t3
   addr a0 = s0 : t2
-  addr a1 = a0 field 0 byte v0 : ptr
+  addr a1 = a0 field 0 byte v0 : ptr p0
   addr a2 = a0 field 0 byte v1 : u64
   addr a3 = s1 : t2
-  addr a4 = a3 field 0 byte v0 : ptr
+  addr a4 = a3 field 0 byte v0 : ptr p0
   addr a5 = a3 field 0 byte v1 : u64
+  addr a6 = s2 : t3
+  addr a7 = s2 field 0 seq data : ptr p0
 b0:
   live s0
   live s1
+  live s2
   v0: u64 = const 0
   v1: u64 = const 8
-  v2: ptr = static d0
+  address a6
+  carrier a6 static d0 len 114
+  address a7
+  v2: ptr p0 = read a7
   v3: u64 = const 76
   v4: u64 = const 95
   address a0
@@ -423,6 +464,7 @@ b0:
   store a5, v4
   v5: bool = call f5 g6 (&a0, &a3)
   v6: bool = call f5 g6 (&a0, &a0)
+  dead s2
   dead s0
   dead s1
   return v5, v6

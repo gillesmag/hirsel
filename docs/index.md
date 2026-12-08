@@ -7,7 +7,6 @@
 - [Primer](PRIMER.md) introduces the language and development loop.
 - [Cookbook](COOKBOOK.md) shows how to build with capabilities, tests and Store.
 - [Building and running](building.md) covers the toolchain and its commands.
-- [Offline documentation](spec/cli.md#offline-documentation) shows how to search, read and export the signed docs bundled with an installation.
 - [HCFG](spec/hcfg.md) specifies the configuration language and `hirsel.hcfg` manifests.
 - [Language and toolchain specification](spec/index.md) defines the language and its tools.
 - [Store recovery runbook](ops/store-recovery-runbook.md) documents recovery drills, backup verification and adoption.

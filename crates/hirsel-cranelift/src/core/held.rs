@@ -6,10 +6,11 @@ use hirsel_core_ir::{RtOp, Ty, TypeId};
 use hirsel_core_layout::Scalar;
 
 use super::Error;
+use super::RAW_PTR;
 use super::function::Function;
 use super::task_entry;
 
-const P: Ty = Ty::Ptr;
+const P: Ty = RAW_PTR;
 const U: Ty = Ty::Scalar(Scalar::U64);
 const B: Ty = Ty::Scalar(Scalar::Bool);
 
@@ -106,7 +107,7 @@ impl Function<'_, '_, '_> {
                     let pair = self.c_call(
                         hirsel_core_static_frozen,
                         &[P, U],
-                        &[P, P],
+                        &[P, U],
                         &[args[0], args[2]],
                     )?;
                     outputs[0] = pair[0];

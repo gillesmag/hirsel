@@ -19,9 +19,9 @@ inst n0 = app@1/pins/lookup [] []
 inst n1 = app@1/pins/by_seven [] []
 fn f0 = n0 g0 versioned {
 b0(v0: u8, v1: u8):
-    v2: ptr = static d0
+    v2: ptr(static d0) = static d0
     v3: v16xu8 = simd from v2
-    v4: ptr = static d1
+    v4: ptr(static d1) = static d1
     v5: v32xu8 = simd from v4
     v6: v32xu8 = simd splat v0
     v7: v32xu8 = simd wrapping_add v5, v6

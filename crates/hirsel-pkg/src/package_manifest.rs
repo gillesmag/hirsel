@@ -324,11 +324,9 @@ impl Manifest {
         // A bare name is a toolchain package's, in the toolchain's own manifests (section 2).
         let toolchain = crate::package_content::toolchain_major(&package.name).is_some();
         if !(names::scoped(&package.name) || names::local(&package.name) || toolchain) {
-            return Err(package_name_refusal(
-                "package.name",
-                &package.name,
-                "a scoped or local name",
-                |name| names::scoped(name) || names::local(name),
+            return Err(format!(
+                "package.name: {:?} is not a scoped or local name",
+                package.name
             ));
         }
         let version = Version::parse(&package.version).ok_or_else(|| {
@@ -615,12 +613,12 @@ impl Manifest {
                         })?;
                         let mut system = BTreeSet::new();
                         for library in row.system.iter().flatten() {
-                            crate::system_libraries::admit(
-                                &row.target,
-                                library,
-                                min_hirsel,
-                                &field,
-                            )?;
+                            if !system_library(&row.target, library) {
+                                return Err(format!(
+                                    "{field}: {library} is not a system library of {}",
+                                    row.target
+                                ));
+                            }
                             if !system.insert(library.clone()) {
                                 return Err(format!(
                                     "{field}: system library {library:?} is declared twice for {}",
@@ -683,6 +681,32 @@ impl Manifest {
     }
 }
 
+fn system_library(target: &str, name: &str) -> bool {
+    const DARWIN: &[&str] = &[
+        "objc",
+        "CoreFoundation",
+        "Foundation",
+        "AppKit",
+        "CoreGraphics",
+        "QuartzCore",
+        "Metal",
+        "CoreVideo",
+        "CoreAudio",
+        "AudioToolbox",
+        "IOKit",
+        "GameController",
+    ];
+    const LINUX: &[&str] = &["vulkan", "wayland-client", "xkbcommon", "pipewire-0.3"];
+    const LIBRARIES: &[(&str, &[&str])] = &[
+        ("aarch64-apple-darwin", DARWIN),
+        ("aarch64-unknown-linux-gnu", LINUX),
+        ("x86_64-unknown-linux-gnu", LINUX),
+    ];
+    LIBRARIES
+        .iter()
+        .any(|&(triple, names)| triple == target && names.contains(&name))
+}
+
 /// MIN-1: a scoped or local package declares a minimum at or above the base; a
 /// toolchain package declares none.
 fn min_hirsel(declared: Option<&str>, toolchain: bool) -> Result<Option<Core>, String> {
@@ -723,29 +747,19 @@ fn source_paths(
         .collect()
 }
 
-fn selected_identity(key: &str) -> Option<Id> {
-    let (name, major) = key.split_once('@')?;
-    let id = Id {
-        name: name.into(),
-        major: major.parse().ok()?,
-    };
-    (names::scoped(name) && id.to_string() == key).then_some(id)
-}
-
 fn selections(rows: Vec<(String, cfg::Selection)>) -> Result<Selections, String> {
     rows.into_iter()
         .map(|(key, selection)| {
-            let id = selected_identity(&key).ok_or_else(|| {
-                let mut error = format!("selections: {key:?} is not a scoped identity");
-                if let Some((name, major)) = key.split_once('@')
-                    && let Some(fixed) = names::underscore_spelling(name, names::scoped)
-                    && let Some(id) = selected_identity(&format!("{fixed}@{major}"))
-                {
-                    error.push_str("; ");
-                    error.push_str(&dashed_package_name(&id.to_string()));
-                }
-                error
-            })?;
+            let id = key
+                .split_once('@')
+                .and_then(|(name, major)| {
+                    let id = Id {
+                        name: name.into(),
+                        major: major.parse().ok()?,
+                    };
+                    (names::scoped(name) && id.to_string() == key).then_some(id)
+                })
+                .ok_or_else(|| format!("selections: {key:?} is not a scoped identity"))?;
             let (root, mut source) = published(&selection.root, selection.locator, "selections")?;
             if let Some(SourceLocation::Archive(path)) = &mut source {
                 *path = crate::package_workspace::archive_path(Path::new(""), path).ok_or_else(
@@ -898,24 +912,6 @@ fn edge_prefix(prefix: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn package_name_refusal(
-    field: &str,
-    name: &str,
-    expected: &str,
-    valid: impl FnOnce(&str) -> bool,
-) -> String {
-    let mut error = format!("{field}: {name:?} is not {expected}");
-    if let Some(fixed) = names::underscore_spelling(name, valid) {
-        error.push_str("; ");
-        error.push_str(&dashed_package_name(&fixed));
-    }
-    error
-}
-
-fn dashed_package_name(fixed: &str) -> String {
-    format!("package names do not allow `-` in the final component; use `{fixed}`")
-}
-
 fn dependencies(
     rows: Vec<(String, cfg::Dependency)>,
     container: &str,
@@ -925,26 +921,13 @@ fn dependencies(
     rows.into_iter().map(|(alias, binding)| {
         let field = format!("{container}.{alias}");
         if alias == "core" { return Err(format!("{field}: core@1 is bound in every package and is not declared")); }
-        if !names::alias(&alias) {
-            let mut error = format!("{field}: {alias:?} is not an alias: [a-z][a-z0-9_]* with at most 64 bytes");
-            if let Some(fixed) = names::underscore_spelling(&alias, names::alias) {
-                error.push_str(&format!("; dependency aliases do not allow `-`; use `{fixed}`"));
-            }
-            return Err(error);
-        }
+        if !names::alias(&alias) { return Err(format!("{field}: {alias:?} is not an alias: [a-z][a-z0-9_]* with at most 64 bytes")); }
         let dep = match binding {
             cfg::Dependency::Inherit if allow_inherited => Dependency::Inherited,
             cfg::Dependency::Inherit => return Err(format!("{field}: workspace dependencies cannot inherit")),
             cfg::Dependency::Toolchain {package, major, authority} => {
                 if !authority.is_empty() { return Err(format!("{field}.authority: a toolchain binding takes no authority")); }
-                if package != alias {
-                    if let Some(fixed) = names::underscore_spelling(&package, |fixed| {
-                        fixed == alias && (tolerant || crate::package_content::toolchain_major(fixed).is_some())
-                    }) {
-                        return Err(format!("{field}.package: {package:?} does not match its alias; {}", dashed_package_name(&fixed)));
-                    }
-                    return Err(format!("{field}: toolchain package {package} is bound only as {package}"));
-                }
+                if package != alias { return Err(format!("{field}: toolchain package {package} is bound only as {package}")); }
                 match crate::package_content::toolchain_major(&alias) {
                     Some(supplied) if major != supplied => return Err(format!("{field}: the toolchain has {alias}@{supplied}, not {alias}@{major}")),
                     None if !tolerant => return Err(format!("{field}: {alias:?} is not a toolchain package")),
@@ -952,16 +935,12 @@ fn dependencies(
                 }
             }
             cfg::Dependency::Path {package, major, path, authority} => {
-                if !names::any(&package) {
-                    return Err(package_name_refusal(&format!("{field}.package"), &package, "a scoped or local name", |fixed| names::scoped(fixed) || names::local(fixed) || fixed == alias));
-                }
+                if !names::any(&package) { return Err(format!("{field}.package: {package:?} is not a scoped or local name")); }
                 if names::identifier(&package) && package != alias { return Err(format!("{field}: {package} is a toolchain package's name, bound only as {package}")); }
                 Dependency::Member(Id {name:package, major}, path, ceiling(&authority, &field)?)
             }
             cfg::Dependency::Published {package, major, root, locator, authority} => {
-                if !names::scoped(&package) {
-                    return Err(package_name_refusal(&format!("{field}.package"), &package, "a scoped name", names::scoped));
-                }
+                if !names::scoped(&package) { return Err(format!("{field}.package: {package:?} is not a scoped name")); }
                 let (root,source) = published(&root, locator, &field)?;
                 Dependency::Published(Id {name:package, major}, root, source, ceiling(&authority, &field)?)
             }
@@ -974,4 +953,27 @@ fn dependencies(
 mod minimum_laws;
 
 #[cfg(test)]
-mod parse_error_tests;
+mod parse_error_tests {
+    #[test]
+    fn manifest_parse_errors_show_path_line_column_and_suggestion() {
+        let bad = br#"pkg_v1.Package(
+    name: "local/demo",
+    version: "0.1.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    depndencies: [],
+)
+"#;
+        let err = super::Manifest::parse(bad, std::path::Path::new("demo/hirsel.hcfg"))
+            .err()
+            .unwrap();
+        assert!(
+            err.contains("demo/hirsel.hcfg:7:5: unknown field `depndencies`"),
+            "{err}"
+        );
+        assert!(err.contains("did you mean `dependencies`?"), "{err}");
+        assert!(err.contains("legal fields:"), "{err}");
+        assert!(!err.contains("Invalid("), "{err}");
+    }
+}

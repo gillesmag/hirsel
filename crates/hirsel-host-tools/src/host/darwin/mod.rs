@@ -537,3 +537,28 @@ pub(super) fn compiler_path_is_named(executable: &Path) -> io::Result<bool> {
 pub fn compiler_executable_metadata(executable: &Path) -> io::Result<std::fs::Metadata> {
     executable.metadata()
 }
+
+/// Rename `from` to `to` unless `to` exists, answering `AlreadyExists` then.
+pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    let nul = |path: &Path| {
+        std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a NUL byte"))
+    };
+    let (from, to) = (nul(from)?, nul(to)?);
+    // SAFETY: both pointers name NUL-terminated strings that outlive the call.
+    let rc = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if rc == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::ENOTSUP) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "renamex_np(RENAME_EXCL) answered ENOTSUP: this filesystem has no no-replace rename, or the target lies inside the staged tree ({})",
+                to.to_string_lossy()
+            ),
+        ));
+    }
+    Err(error)
+}

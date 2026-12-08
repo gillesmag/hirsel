@@ -463,22 +463,15 @@ fn m7_requires_exact_backend_semantics() {
         let body = fixture.body(
             "entry",
             "()",
-            "sig g1 = (u64) -> (u64)\nsig g2 = (ptr, u64) -> (u64)\nsig g3 = (ptr) -> ()",
+            "sig g1 = (u64) -> (u64)\nsig g2 = (ptr(storage seq u8), u64) -> (u64)\nsig g3 = (ptr(place v32xu8)) -> ()",
             "v0: u64 = const 0
-v1: ptr = const 0x0
+v1: ptr(storage seq u8) = const 0x0
 v2: u64 = call rt.map_place_word g1 (v0)
 v3: u64 = call rt.map_place_bytes g2 (v1, v0)
 v4: u64 = call rt.map_strong_word g1 (v0)
 v5: u64 = call rt.map_strong_bytes g2 (v1, v0)
-v6: u64 = const 40
-v7: ptr, v8: u64 = alloc for seq u8 capacity v6 align 8 charge v6
-v9: bool = ne v7, v1
-branch v9, b1, b2
-b1:
-call rt.map_strong_start g3 (v7)
-free v7 charge v6
-return
-b2:
+v6: ptr(place v32xu8) = const 0x0
+call rt.map_strong_start g3 (v6)
 return",
         );
         fixture.recipe.exports[0].address = fixture.group(&[(body, vec![])], 0);

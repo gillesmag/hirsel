@@ -112,24 +112,6 @@ def source_manifest(root, package, modules, source, *, replace=False):
     return {'core': core, 'packages': packages}
 
 
-def command_envelope(result, command):
-    """Read a v2 CLI envelope and verify it describes this process exit."""
-    try:
-        envelope = json.loads(result.stdout)
-    except ValueError:
-        raise ValueError(f'{command} did not report JSON: {result.stdout!r} {result.stderr!r}') from None
-    if (not isinstance(envelope, dict) or type(envelope.get('v')) is not int
-            or envelope['v'] != 2 or envelope.get('command') != command):
-        raise ValueError(f'expected a v2 {command} envelope: {envelope!r}')
-    status = envelope.get('exit')
-    if type(status) is not int or status != result.returncode:
-        raise ValueError(f'{command} exited {result.returncode} but its envelope reported {status!r}')
-    for field in ('result', 'error'):
-        if field not in envelope or (envelope[field] is not None and not isinstance(envelope[field], dict)):
-            raise ValueError(f'{command} envelope must report {field} as an object or null: {envelope!r}')
-    return envelope
-
-
 def build_result(stdout):
     """The `result` of the v2 envelope `hirsel check`, `build` and `image` print with
     `--json` (docs/spec/cli.md, "Checking packages" and "Building packages"), with

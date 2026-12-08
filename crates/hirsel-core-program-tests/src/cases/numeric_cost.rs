@@ -132,7 +132,7 @@ pub(super) fn closed_float_code(units: &[hirsel_core_materialize::Unit<'_>]) {
                         &module.instances[module.functions[id.index()].instance.index()].definition;
                     assert!(!(target.package_is("core", "1") && target.0.modules == ["numeric"]));
                 }
-                Callee::Indirect(_) | Callee::PackExport(_) => {
+                Callee::Indirect(_) | Callee::Closure(_) | Callee::PackExport(_) => {
                     panic!("indirect call in {:?}", unit.identity)
                 }
                 Callee::Runtime(_) => {}

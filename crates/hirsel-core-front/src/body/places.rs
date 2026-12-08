@@ -1065,17 +1065,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 TyKind::View(x) => *x,
                 _ => views[i],
             };
-            let address = self.address(
-                AddressBase::Address(entry),
-                &[Step::Field(field)],
-                PlaceTy::Value(Ty::Scalar(Scalar::U8)),
-                n,
-            );
-            let pointer = self.pointer(address, n);
             let stored = self.rep_at(elem, n)?.stored();
             let Some(stored) = stored else {
                 continue;
             };
+            let address = self.address(
+                AddressBase::Address(entry),
+                &[Step::Field(field)],
+                stored,
+                n,
+            );
+            let pointer = self.pointer(address, n);
             let field = self.address(
                 AddressBase::Address(to),
                 &[Step::Field(i as u32)],
@@ -1414,7 +1414,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 return None;
             }
             return match self.field_address(at, n)? {
-                (address, r @ Rep::Scalar(_)) => Some(self.read_bits(address, r.ty().unwrap(), n)),
+                (address, r @ Rep::Scalar(_)) => {
+                    let ty = r.ty(self.e).unwrap();
+                    Some(self.read_bits(address, ty, n))
+                }
                 // A part reached through a view is read in place, frozen while the
                 // view lives (OWN-10).
                 (address, Rep::Place(_))

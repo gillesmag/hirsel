@@ -170,19 +170,6 @@ fn invoke_at(
     args: &[&str],
     expected: i32,
 ) -> String {
-    let child = command_at(server, dir, cwd, now, args);
-    let (status, out, err) = tape_request_output(child);
-    assert_eq!(status, Some(expected), "{args:?}\n{out}\n{err}");
-    format!("{out}\n{err}")
-}
-
-fn command_at(
-    server: &Server,
-    dir: &Path,
-    cwd: &Path,
-    now: u64,
-    args: &[&str],
-) -> std::process::Command {
     let mut command: Vec<String> = args.iter().map(ToString::to_string).collect();
     command.extend([
         "--package-store".into(),
@@ -194,7 +181,9 @@ fn command_at(
         .env("XDG_CONFIG_HOME", dir.join("config"))
         .env("XDG_CACHE_HOME", dir.join("cache"))
         .env("HIRSEL_TEST_REGISTRY_SECONDS", now.to_string());
-    child
+    let (status, out, err) = tape_request_output(child);
+    assert_eq!(status, Some(expected), "{args:?}\n{out}\n{err}");
+    format!("{out}\n{err}")
 }
 
 fn config(dir: &Path, preview: bool) {
@@ -209,8 +198,6 @@ fn config(dir: &Path, preview: bool) {
 fn snapshot(dir: &Path) -> [Option<Vec<u8>>; 2] {
     ["hirsel.hcfg", "hirsel.lock"].map(|name| fs::read(dir.join(name)).ok())
 }
-
-mod network_feedback;
 
 #[test]
 fn update_plan_names_exact_pin_even_when_binder_hints_are_missing() {

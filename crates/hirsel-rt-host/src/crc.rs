@@ -1,4 +1,4 @@
-//! Native CRC-64/NVME updates.
+//! Finalized CRC-64/NVME updates and concatenation for both CRC widths.
 
 use std::sync::OnceLock;
 
@@ -90,6 +90,57 @@ pub unsafe extern "C" fn hirsel_core_crc64nvme(crc: u64, data: *const u8, len: u
     let update = *UPDATE.get_or_init(select);
     // SAFETY: the caller provides the readable range and select checks CPU features.
     unsafe { !update(!crc, std::slice::from_raw_parts(data, len as usize)) }
+}
+
+// In reflected order the top bit is the constant coefficient (one).
+// Multiplication by x is the same linear map as processing one zero bit.
+const fn multiply(mut value: u64, mut factor: u64, poly: u64, one: u64) -> u64 {
+    let mut product = 0;
+    while factor != 0 {
+        if factor & one != 0 {
+            product ^= value;
+        }
+        factor = (factor << 1) & (one | (one - 1));
+        value = zero_bit(value, poly);
+    }
+    product
+}
+
+const fn byte_powers(poly: u64, one: u64) -> [u64; 64] {
+    let mut power = one >> 8;
+    let mut result = [0; 64];
+    let mut i = 0;
+    while i < result.len() {
+        result[i] = power;
+        power = multiply(power, power, poly, one);
+        i += 1;
+    }
+    result
+}
+
+fn combine(mut a: u64, b: u64, mut len_b: u64, powers: &[u64; 64], poly: u64, one: u64) -> u64 {
+    // Initial and final complements cancel because b starts with the standard seed.
+    while len_b != 0 {
+        let bit = len_b.trailing_zeros();
+        a = multiply(a, powers[bit as usize], poly, one);
+        len_b &= len_b - 1;
+    }
+    a ^ b
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn hirsel_core_crc32c_combine(a: u32, b: u32, len_b: u64) -> u32 {
+    const POLY: u64 = CASTAGNOLI as u64;
+    const ONE: u64 = 1 << 31;
+    static POWERS: [u64; 64] = byte_powers(POLY, ONE);
+    combine(a.into(), b.into(), len_b, &POWERS, POLY, ONE) as u32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn hirsel_core_crc64nvme_combine(a: u64, b: u64, len_b: u64) -> u64 {
+    const ONE: u64 = 1 << 63;
+    static POWERS: [u64; 64] = byte_powers(NVME, ONE);
+    combine(a, b, len_b, &POWERS, NVME, ONE)
 }
 
 #[cfg(any(

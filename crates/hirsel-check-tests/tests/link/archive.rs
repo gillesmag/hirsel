@@ -311,33 +311,12 @@ impl Fixture {
     /// The archive host links against the glibc floor sysroot (PROG-6), so its
     /// x86-64 CPU refusal runs on that sysroot's loader, not the test machine's.
     fn link_host(&self, archive: &Path, adjacent: &Path) -> PathBuf {
-        // The host's argv must not be captured by Rust std before main.
-        let bytes = fs::read(archive).unwrap();
-        for member in ArchiveFile::parse(bytes.as_slice()).unwrap().members() {
-            let member = member.unwrap();
-            let object = object::File::parse(member.data(bytes.as_slice()).unwrap()).unwrap();
-            assert!(
-                object.section_by_name(".init_array.00099").is_none(),
-                "{} retains Rust std's argv initializer",
-                String::from_utf8_lossy(member.name())
-            );
-        }
-        drop(bytes);
         let sysroot = format!("--sysroot={}", floor_sysroot().display());
-        let anchor = anchor(archive);
-        let build = anchor
-            .strip_prefix("hirsel_embed_v3_require_anchor_")
-            .unwrap();
-        let cpu_caps = format!("-DCPU_CAPS=hirsel_{build}_aws_lc_0_47_0_OPENSSL_ia32cap_P");
         self.link(
             HOST,
             archive,
             adjacent,
-            &[
-                &sysroot,
-                &cpu_caps,
-                "-Wl,--wrap=pthread_create,--wrap=getenv",
-            ],
+            &[&sysroot, "-Wl,--wrap=pthread_create"],
         )
     }
 
@@ -593,25 +572,6 @@ fn duplicate_exports(fixture: &Fixture, a: &Path, b: &Path) {
 
 fn floor_sysroot() -> PathBuf {
     Fixture::input("HIRSEL_X86_64_FLOOR_SYSROOT")
-}
-
-#[test]
-#[ignore = "uses the shipped Linux embed runtime and pinned native tools"]
-fn embedded_linux_runtime_lifecycle() {
-    match super::host_target() {
-        hirsel_core_layout::Target::X86_64Linux => (),
-        hirsel_core_layout::Target::Aarch64Linux
-        | hirsel_core_layout::Target::Aarch64Darwin
-        | hirsel_core_layout::Target::Aarch64Ios
-        | hirsel_core_layout::Target::Aarch64IosSim => return,
-    }
-    let work = tempfile::tempdir().unwrap();
-    let fixture = Fixture::new(work.path());
-    let archive = work.path().join("libplace.a");
-    fixture.build("staticlib", &archive, &fixture.store, 1 << 30, false);
-    let host = fixture.link_host(&archive, &fixture.adjacent());
-    let manifest = passed(&mut Command::new(host));
-    assert!(!manifest.is_empty());
 }
 
 #[test]

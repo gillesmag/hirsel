@@ -27,7 +27,7 @@ pub(super) struct Glues {
     /// resource, ordinary or drained, runs it from the resource's own frame.
     pub resources: Vec<Option<cranelift_module::FuncId>>,
 }
-const P: Ty = Ty::Ptr;
+const P: Ty = RAW_PTR;
 const U: Ty = Ty::Scalar(Scalar::U64);
 const B: Ty = Ty::Scalar(Scalar::Bool);
 
@@ -835,7 +835,7 @@ impl Glue<'_, '_, '_> {
                 let handle = self.load(at, 0);
                 self.call(hirsel_core_code_drop, &[U], &[], &[handle])?;
             }
-            FieldTy::Handle(hirsel_core_layout::Handle::CodeSlot) => {
+            FieldTy::CodeSlot(_) => {
                 let handle = self.load(at, 0);
                 self.call(hirsel_core_code_slot_drop, &[U], &[], &[handle])?;
             }
@@ -864,6 +864,8 @@ impl Glue<'_, '_, '_> {
             }
             FieldTy::Scalar(_)
             | FieldTy::Vector(_)
+            | FieldTy::Ptr(_)
+            | FieldTy::Descriptor(_)
             | FieldTy::RegionRef(_)
             | FieldTy::Fn(_)
             | FieldTy::ScopedFn(_)

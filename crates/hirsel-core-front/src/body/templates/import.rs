@@ -23,31 +23,101 @@ pub(super) fn import(
         }
         rows.push(id);
     }
-    let mut sigs = Vec::with_capacity(closure.signatures.len());
-    for sig in &closure.signatures {
-        let mut sig = sig.clone();
-        for param in &mut sig.params {
-            if let Param::Address {
-                place: PlaceTy::Declared(id),
-                ..
-            } = param
-            {
-                *id = rows[id.index()];
-            }
-        }
-        sig.dest = sig.dest.map(|id| rows[id.index()]);
-        let id = match module.signatures.iter().position(|s| *s == sig) {
-            Some(i) => SigId(i as u32),
-            None => {
-                module.signatures.push(sig);
-                SigId(module.signatures.len() as u32 - 1)
-            }
-        };
-        sigs.push(id);
+    struct Resolver<'a> {
+        module: &'a mut Module,
+        closure: &'a Closure,
+        rows: &'a [TypeId],
+        sigs: Vec<Option<SigId>>,
+        pts: Vec<Option<PtId>>,
     }
+    impl Resolver<'_> {
+        fn resolve_pt(&mut self, idx: usize) -> PtId {
+            if let Some(id) = self.pts[idx] {
+                return id;
+            }
+            let mut pt = self.closure.pointees[idx].clone();
+            struct PtMapper<'a, 'b>(&'a mut Resolver<'b>);
+            impl hirsel_core_layout::RefMap for PtMapper<'_, '_> {
+                fn ty(&mut self, r: TypeRef) -> TypeRef {
+                    TypeRef(self.0.rows[r.index()].0)
+                }
+                fn sig(&mut self, s: hirsel_core_layout::SigRef) -> hirsel_core_layout::SigRef {
+                    hirsel_core_layout::SigRef(self.0.resolve_sig(s.0 as usize).0)
+                }
+                fn pointee(&mut self, p: hirsel_core_layout::PtRef) -> hirsel_core_layout::PtRef {
+                    self.0.resolve_pt(p.index())
+                }
+            }
+            pt.map_refs(&mut PtMapper(self));
+            let id = match self.module.pointees.iter().position(|p| *p == pt) {
+                Some(i) => hirsel_core_layout::PtRef(i as u32),
+                None => {
+                    let i = hirsel_core_layout::PtRef(self.module.pointees.len() as u32);
+                    self.module.pointees.push(pt);
+                    i
+                }
+            };
+            self.pts[idx] = Some(id);
+            id
+        }
+
+        fn resolve_sig(&mut self, idx: usize) -> SigId {
+            if let Some(id) = self.sigs[idx] {
+                return id;
+            }
+            let mut sig = self.closure.signatures[idx].clone();
+            for param in &mut sig.params {
+                match param {
+                    Param::Value(Ty::Ptr(pt)) => *pt = self.resolve_pt(pt.index()),
+                    Param::Address { place, .. } => match place {
+                        PlaceTy::Declared(id) => *id = self.rows[id.index()],
+                        PlaceTy::Value(Ty::Ptr(pt)) => *pt = self.resolve_pt(pt.index()),
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            for r in &mut sig.results {
+                if let Ty::Ptr(pt) = r {
+                    *pt = self.resolve_pt(pt.index());
+                }
+            }
+            sig.dest = sig.dest.map(|id| self.rows[id.index()]);
+            let id = match self.module.signatures.iter().position(|s| *s == sig) {
+                Some(i) => SigId(i as u32),
+                None => {
+                    let i = SigId(self.module.signatures.len() as u32);
+                    self.module.signatures.push(sig);
+                    i
+                }
+            };
+            self.sigs[idx] = Some(id);
+            id
+        }
+    }
+    let (sigs, pts) = {
+        let mut r = Resolver {
+            module,
+            closure,
+            rows: &rows,
+            sigs: vec![None; closure.signatures.len()],
+            pts: vec![None; closure.pointees.len()],
+        };
+        for i in 0..closure.signatures.len() {
+            r.resolve_sig(i);
+        }
+        for i in 0..closure.pointees.len() {
+            r.resolve_pt(i);
+        }
+        (
+            r.sigs.into_iter().map(Option::unwrap).collect::<Vec<_>>(),
+            r.pts.into_iter().map(Option::unwrap).collect::<Vec<_>>(),
+        )
+    };
     struct MapClosure<'a> {
         rows: &'a [TypeId],
         sigs: &'a [SigId],
+        pts: &'a [PtId],
     }
     impl hirsel_core_layout::RefMap for MapClosure<'_> {
         fn ty(&mut self, r: TypeRef) -> TypeRef {
@@ -56,10 +126,14 @@ pub(super) fn import(
         fn sig(&mut self, s: hirsel_core_layout::SigRef) -> hirsel_core_layout::SigRef {
             hirsel_core_layout::SigRef(self.sigs[s.0 as usize].0)
         }
+        fn pointee(&mut self, p: hirsel_core_layout::PtRef) -> hirsel_core_layout::PtRef {
+            self.pts[p.index()]
+        }
     }
     let mut map_closure = MapClosure {
         rows: &rows,
         sigs: &sigs,
+        pts: &pts,
     };
     for (position, id) in fresh {
         let row = &closure.rows[position];
@@ -68,16 +142,16 @@ pub(super) fn import(
         let [finalizer, clone, codec, key_codec] = &row.hooks;
         shape.finalizer = finalizer
             .as_ref()
-            .map(|hook| FuncRef(import_hook(module, &rows, hook).0));
+            .map(|hook| FuncRef(import_hook(module, &rows, &pts, hook).0));
         shape.clone = clone
             .as_ref()
-            .map(|hook| FuncRef(import_hook(module, &rows, hook).0));
+            .map(|hook| FuncRef(import_hook(module, &rows, &pts, hook).0));
         shape.codec = codec
             .as_ref()
-            .map(|hook| FuncRef(import_hook(module, &rows, hook).0));
+            .map(|hook| FuncRef(import_hook(module, &rows, &pts, hook).0));
         shape.key_codec = key_codec
             .as_ref()
-            .map(|hook| FuncRef(import_hook(module, &rows, hook).0));
+            .map(|hook| FuncRef(import_hook(module, &rows, &pts, hook).0));
         module.types[id.index()] = hirsel_core_layout::Row::new(shape);
     }
     for (position, id) in existing {
@@ -85,11 +159,11 @@ pub(super) fn import(
         let need_codec = codec.is_some() && module.types[id.index()].codec.is_none();
         let need_key = key_codec.is_some() && module.types[id.index()].key_codec.is_none();
         if need_codec {
-            let func = FuncRef(import_hook(module, &rows, codec.as_ref().unwrap()).0);
+            let func = FuncRef(import_hook(module, &rows, &pts, codec.as_ref().unwrap()).0);
             std::sync::Arc::make_mut(&mut module.types[id.index()]).codec = Some(func);
         }
         if need_key {
-            let func = FuncRef(import_hook(module, &rows, key_codec.as_ref().unwrap()).0);
+            let func = FuncRef(import_hook(module, &rows, &pts, key_codec.as_ref().unwrap()).0);
             std::sync::Arc::make_mut(&mut module.types[id.index()]).key_codec = Some(func);
         }
     }
@@ -106,9 +180,29 @@ pub(super) fn import(
     Ok(root)
 }
 
+fn remap_sig(sig: &mut Signature, rows: &[TypeId], pts: &[PtId]) {
+    for param in &mut sig.params {
+        match param {
+            Param::Value(Ty::Ptr(pt)) => *pt = pts[pt.index()],
+            Param::Address { place, .. } => match place {
+                PlaceTy::Declared(id) => *id = rows[id.index()],
+                PlaceTy::Value(Ty::Ptr(pt)) => *pt = pts[pt.index()],
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    for r in &mut sig.results {
+        if let Ty::Ptr(pt) = r {
+            *pt = pts[pt.index()];
+        }
+    }
+    sig.dest = sig.dest.map(|id| rows[id.index()]);
+}
+
 /// The row of a closure row's hook in `module`: the row of its instance, or a new
 /// signature-only row the instance collector resolves as any other callee.
-fn import_hook(module: &mut Module, rows: &[TypeId], hook: &ClosureHook) -> FuncId {
+fn import_hook(module: &mut Module, rows: &[TypeId], pts: &[PtId], hook: &ClosureHook) -> FuncId {
     let key = InstanceKey {
         definition: hook.definition.clone(),
         arguments: hook.arguments.iter().map(|&p| rows[p as usize]).collect(),
@@ -122,16 +216,7 @@ fn import_hook(module: &mut Module, rows: &[TypeId], hook: &ClosureHook) -> Func
         return FuncId(row as u32);
     }
     let mut signature = hook.signature.clone();
-    for param in &mut signature.params {
-        if let Param::Address {
-            place: PlaceTy::Declared(id),
-            ..
-        } = param
-        {
-            *id = rows[id.index()];
-        }
-    }
-    signature.dest = signature.dest.map(|id| rows[id.index()]);
+    remap_sig(&mut signature, rows, pts);
     let signature = match module.signatures.iter().position(|s| *s == signature) {
         Some(i) => SigId(i as u32),
         None => {

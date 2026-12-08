@@ -115,7 +115,7 @@ fn host_key_for_uid(create: bool, config: Option<&Path>, uid: u32) -> io::Result
         let mut staged = tempfile::NamedTempFile::new_in(&dir)?;
         staged.write_all(&fresh()[..])?;
         let (_, staged) = staged.into_parts();
-        match hirsel_durable_publish::durable_publish_new(&staged, &path) {
+        match hirsel_host_tools::durable_publish_new(&staged, &path) {
             Ok(()) => drop(staged.keep()?),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => (),
             Err(err) => return Err(err),

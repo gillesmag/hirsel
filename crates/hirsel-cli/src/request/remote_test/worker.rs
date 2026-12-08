@@ -461,6 +461,6 @@ fn write_terminal(spool: &Path, terminal: Terminal) -> Result<(), Error> {
     let mut file = File::create_new(&staging)?;
     serde_json::to_writer(&mut file, &terminal)?;
     file.flush()?;
-    hirsel_durable_publish::durable_publish(&staging, &spool.join("terminal.json"))?;
+    hirsel_host_tools::durable_publish(&staging, &spool.join("terminal.json"))?;
     Ok(())
 }

@@ -267,7 +267,7 @@ fn save(directory: &Path, path: &Path, cursor: &Cursor) -> Result<()> {
         .and_then(|()| staged.as_file().sync_all())
         .map_err(Refusal::internal)?;
     let (_, staged) = staged.into_parts();
-    hirsel_durable_publish::durable_publish(&staged, path).map_err(Refusal::internal)?;
+    hirsel_host_tools::durable_publish(&staged, path).map_err(Refusal::internal)?;
     staged
         .keep()
         .map(drop)

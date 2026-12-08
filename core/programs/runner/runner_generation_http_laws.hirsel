@@ -464,7 +464,6 @@ fn http_switch_law(
         (),
         Sender[()],
     ] = ManagedHead(
-        places: None,
         recorder: None,
         backing: disk_backing(dir),
         options: clone(options),

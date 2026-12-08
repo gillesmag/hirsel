@@ -216,7 +216,6 @@ def native_toolchain_pins(reads, header) -> str:
     from llvm_lock import parse_lock
 
     directory = reads.root / "tools/native-toolchain"
-    registry = json.loads(reads.text(directory / "system-libraries.json"))
     records = parse_lock(reads.text(directory / "llvm-23.lock"))
     reads.bytes(directory / "llvm_lock.py")
     (pool,) = records["asset_pool"]
@@ -237,15 +236,12 @@ def native_toolchain_pins(reads, header) -> str:
             + "\nLLVM_SOURCE = " + json.dumps({"url": records["source_url"][0], "sha256": records["source_sha256"][0]}, indent=4)
             + "\nVALGRIND_DEBS = " + json.dumps(valgrind_runtime, indent=4)
             + "\nLINK_KIT = " + json.dumps(link_kit, indent=4)
-            + "\nDARWIN_SYSTEM_LIBRARIES = " + json.dumps(sorted(registry["darwin"]))
-            + "\nAPPLE_RUNTIME_LIBRARIES = " + json.dumps(registry["apple_runtime"])
             + "\nDARWIN_HEADERS = " + json.dumps(darwin_headers, indent=4)
             + "\nDIST_SYSROOT = " + json.dumps(dist_sysroot, indent=4)
             + "\nNATIVE = " + json.dumps({k: v for k, v in pins.items() if k != "schema"}, indent=4) + "\n")
 
 
 def distribution_gates(out, call, Raw, reads, slots):
-    out.append("\n" + call("export_file", name="system-library-registry", src="tools/native-toolchain/system-libraries.json", mode="reference", visibility=["PUBLIC"]))
     for family in ("darwin", "ios", "linux"):
         for path in reads.glob(reads.root / "tools/native-toolchain" / family, "*.symbols"):
             out.append("\n" + call("export_file", name=f"{family}-{path.stem.lower()}-symbols",
@@ -518,7 +514,7 @@ def distribution_gates(out, call, Raw, reads, slots):
                                   "//tools/toolchain-dist:version_stamp.py", "//tools/toolchain-dist:release_version.py",
                                   "//tools/buck2/native-toolchain:link-kit-source",
                                   "//tools/buck2:apple_records.py", "//tools/buck2:generated.py",
-                                  "tools/native-toolchain/system-libraries.json", "tools/native-toolchain/apple-targets.json",
+                                  "tools/native-toolchain/apple-targets.json",
                                   "//tools/toolchain-dist:install.sh.in", "//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py",
                                   "//tools/toolchain-dist:product.hcfg", "crates/hirsel-distribution/src/tree/host-inventory-v1.hcfg",
                                   *(path.name for path in reads.glob(reads.root, "NOTICES*.md")), "Cargo.lock",

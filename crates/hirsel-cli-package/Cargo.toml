@@ -30,7 +30,6 @@ hirsel-core-syntax = { path = "../hirsel-core-syntax" }
 hirsel-distribution = { path = "../hirsel-distribution" }
 hirsel-envelope = { path = "../hirsel-envelope" }
 hirsel-guard = { path = "../hirsel-guard" }
-hirsel-durable-publish = { path = "../hirsel-durable-publish" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 hirsel-zstd = { path = "../hirsel-zstd" }

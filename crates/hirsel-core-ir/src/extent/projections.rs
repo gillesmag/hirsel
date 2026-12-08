@@ -218,7 +218,10 @@ impl Origins {
                 Inst::Call { call } => {
                     let c = &b.calls[call.index()];
                     let sig = &signatures[c.signature.index()];
-                    if sig.dest.is_some() || sig.results != [Ty::Ptr] || sig.anchors.is_empty() {
+                    if sig.dest.is_some()
+                        || !matches!(sig.results.as_slice(), [Ty::Ptr(_)])
+                        || sig.anchors.is_empty()
+                    {
                         continue;
                     }
                     let out = c.results.get(&b.pools.values).unwrap()[0].index();

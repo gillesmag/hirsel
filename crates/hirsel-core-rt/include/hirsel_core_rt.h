@@ -121,6 +121,10 @@ void hirsel_core_sha512_blocks(uint64_t *state, const uint8_t *data, uint64_t bl
 uint32_t hirsel_core_crc32c(uint32_t crc, const uint8_t *data, uint64_t len);
 uint64_t hirsel_core_crc64nvme(uint64_t crc, const uint8_t *data, uint64_t len);
 
+/* Concatenate two finalized checksums of the same algorithm. len_b is in bytes. */
+uint32_t hirsel_core_crc32c_combine(uint32_t a, uint32_t b, uint64_t len_b);
+uint64_t hirsel_core_crc64nvme_combine(uint64_t a, uint64_t b, uint64_t len_b);
+
 /* The telemetry sink of the executing unit (TEL-1). Each returns nothing and
    never fails; without an attached reader each is one load and a return.
    data is read for len bytes and may be null when len is 0. */

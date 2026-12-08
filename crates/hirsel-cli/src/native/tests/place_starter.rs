@@ -189,43 +189,6 @@ pub(super) fn starter(law: &PackageLaw) -> impl Fn(&str) -> Command {
     starter_at(law, installed(law))
 }
 
-#[test]
-fn starter_token_requires_owner_only_key_permissions() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let law = PackageLaw::new();
-    let cli = starter_at(&law, install_path().join("hirsel"));
-    let key = law.path("app/.dev-issuer.jwk");
-    let token = || cli("dev").arg("token").output().unwrap();
-
-    let initial = token();
-    assert!(
-        initial.status.success(),
-        "{}",
-        String::from_utf8_lossy(&initial.stderr)
-    );
-    assert_eq!(initial.stdout.split(|byte| *byte == b'.').count(), 3);
-    for mode in [0o644, 0o640, 0o620, 0o610, 0o604, 0o602, 0o601] {
-        fs::set_permissions(&key, fs::Permissions::from_mode(mode)).unwrap();
-        let refused = token();
-        let stderr = String::from_utf8_lossy(&refused.stderr);
-        assert_eq!(refused.status.code(), Some(2), "{mode:o}: {stderr}");
-        assert!(refused.stdout.is_empty(), "{mode:o}");
-        assert!(
-            stderr.contains(".dev-issuer.jwk") && stderr.contains("chmod 600"),
-            "{stderr}"
-        );
-    }
-    fs::set_permissions(&key, fs::Permissions::from_mode(0o400)).unwrap();
-    let read_only = token();
-    assert!(
-        read_only.status.success(),
-        "{}",
-        String::from_utf8_lossy(&read_only.stderr)
-    );
-    assert_eq!(read_only.stdout.split(|byte| *byte == b'.').count(), 3);
-}
-
 fn starter_at(law: &PackageLaw, hirsel: std::path::PathBuf) -> impl Fn(&str) -> Command {
     let empty_path = law.path("empty-path");
     fs::create_dir(&empty_path).unwrap();

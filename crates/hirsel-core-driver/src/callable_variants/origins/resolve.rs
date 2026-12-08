@@ -127,7 +127,7 @@ impl<'a> Origins<'a> {
             }
             if let Some(writes) = self.writes.get(&Root::Slot(slot)) {
                 words.extend(writes.iter().filter_map(|write| match write.source {
-                    Source::Value(v) if self.body.values[v.index()] == Ty::Ptr => {
+                    Source::Value(v) if matches!(self.body.values[v.index()], Ty::Ptr(_)) => {
                         Some((slot, write.start))
                     }
                     _ => None,
@@ -135,7 +135,7 @@ impl<'a> Origins<'a> {
             }
         }
         for (&loc, info) in self.addresses.iter().zip(&self.body.addresses) {
-            if info.ty == PlaceTy::Value(Ty::Ptr)
+            if matches!(info.ty, PlaceTy::Value(Ty::Ptr(_)))
                 && let Some(Location {
                     root: Root::Slot(slot),
                     offset: Some(offset),
@@ -298,7 +298,7 @@ pub(super) fn declared(place: PlaceTy) -> Option<FieldTy> {
 pub(super) fn width(t: Ty, physical: PhysicalLayout) -> u64 {
     match t {
         Ty::Scalar(s) => s.size(),
-        Ty::Ptr => physical.pointer_bytes(),
+        Ty::Ptr(_) => physical.pointer_bytes(),
         Ty::Vector(v) => v.size(),
     }
 }

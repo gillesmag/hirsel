@@ -1727,52 +1727,6 @@ fn op_in_scope(op: DirOp, scope: GateScope) -> bool noalloc {
     }
 }
 
-type Mount: send {
-    image: Fs,
-    port: Served[DirOp],
-    clock: Clock,
-}
-
-fn run_mount(take job: Mount) -> Fs waits {
-    let Mount(image: take saved, port: take port, clock) = take job
-    let mut image = take saved
-    let mut plan = sim.world.plan(0)
-    serve(mut image, mut plan, clock, take port)
-    take image
-}
-
-/// Mounts an image on a fresh Dir with no serving faults. `port_bytes` funds
-/// the port in the caller; `server_bytes` reserves the task's working budget.
-/// The task closes the mount at run quiescence and returns the image.
-pub fn mount(
-    tasks: Tasks,
-    clock: Clock,
-    take image: Fs,
-    port_bytes: u64,
-    bytes server_bytes: u64,
-) -> (Dir, Task[Fs]) {
-    let (dir, port) = provide.dir(bytes port_bytes)
-    let server = task.spawn(
-        tasks,
-        bytes server_bytes,
-        Mount(image: take image, port: take port, clock: clock),
-        run_mount,
-    )
-    (dir, take server)
-}
-
-/// After clients finish using the mount, joins its server and applies a power
-/// cut to the recovered image. Old handles stay closed after remounting.
-pub fn power_cut(
-    take server: Task[Fs],
-    take decisions: sim.world.Plan,
-) -> Result[Fs, JoinError] waits {
-    let mut image = task.join(take server)?
-    let mut plan = take decisions
-    crash(mut image, mut plan)
-    Ok(take image)
-}
-
 /// Runs a mounted filesystem until quiescence. Fault sites are the zero-based
 /// order in which operations are taken from this port, excluding releases.
 pub fn serve(mut fs: Fs, mut plan: sim.world.Plan, c: Clock, take port: Served[DirOp]) waits {

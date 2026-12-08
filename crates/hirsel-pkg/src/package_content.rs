@@ -503,12 +503,6 @@ impl Content {
                         for _ in 0..system_count {
                             let library = input.text()?.to_owned();
                             ordered(system.last(), &library, "system libraries", &library)?;
-                            crate::system_libraries::admit(
-                                &target,
-                                &library,
-                                (!bare).then_some(min_hirsel),
-                                &name,
-                            )?;
                             system.push(library);
                         }
                         let bytes = input.frame()?.into();

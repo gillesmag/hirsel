@@ -238,12 +238,12 @@ word hirsel_rt_glue_mark(void) {
     return glue_mark();
 }
 
-void hirsel_rt_glue_push(word a, word b, word c, word d) {
-    glue_push(a, b, c, d);
+void hirsel_rt_glue_push(addr src, uint32_t size, word h0, word h1, word h2, word h3) {
+    glue_push(src, size, h0, h1, h2, h3);
 }
 
-addr hirsel_rt_glue_pop(word mark) {
-    return glue_pop(mark);
+uint32_t hirsel_rt_glue_pop(word mark, addr dst, uint32_t size, word h0, word h1, word h2, word h3) {
+    return glue_pop(mark, dst, size, h0, h1, h2, h3);
 }
 
 void hirsel_rt_glue_cut(word mark) {
@@ -312,6 +312,22 @@ void hirsel_rt_sha1_blocks(addr state, addr bytes, word length) {
 
 void hirsel_rt_sha1_compress(addr state, addr bytes, word length) {
     hirsel_core_sha1_compress((uint32_t *)(uintptr_t)state, guest_bytes(bytes), length);
+}
+
+uint32_t hirsel_rt_crc32c(uint32_t crc, addr bytes, word length) {
+    return hirsel_core_crc32c(crc, guest_bytes(bytes), length);
+}
+
+word hirsel_rt_crc64nvme(word crc, addr bytes, word length) {
+    return hirsel_core_crc64nvme(crc, guest_bytes(bytes), length);
+}
+
+uint32_t hirsel_rt_crc32c_combine(uint32_t a, uint32_t b, word length) {
+    return hirsel_core_crc32c_combine(a, b, length);
+}
+
+word hirsel_rt_crc64nvme_combine(word a, word b, word length) {
+    return hirsel_core_crc64nvme_combine(a, b, length);
 }
 
 word hirsel_rt_xxh3_short(addr bytes, word length) {

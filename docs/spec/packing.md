@@ -1235,7 +1235,7 @@ The representation preserves the payload's alignment, live fields and original p
 
 **The 32 bytes.** Let `cT` be the *full* [PROG-10](programs.md#prog-10-code-addresses) type
 closure hash. For a type row this is the repository's framed SHA-256
-`H("hirsel.core-closure.v2", c)` with one part, the frozen closure wire encoding.
+`H("hirsel.core-closure.v3", c)` with one part, the frozen closure wire encoding.
 Start at the closed root (row zero), number rows on first visit through fields, held
 parts, hook type arguments and hook signatures, and encode their shapes and hooks with
 these local references. Reuse a visited index on recursion. For a scalar or unit

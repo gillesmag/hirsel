@@ -94,8 +94,8 @@ fn float_simd_normal_form() {
     assert_eq!(
         integer.bytes,
         hex(concat!(
-            "484952424f4459000700",               // HIRBODY v7
-            "000101000206010206000000",           // (v4xu32) -> v4xu32
+            "484952424f4459000800",               // HIRBODY v8
+            "00010100020601020600000000",         // (v4xu32) -> v4xu32, zero pointees/statics
             "010c61707040312f6d61696e2f66000000", // app@1/main/f
             "010000010101010001",                 // versioned body, b0(v0), one row
             "29010000010000",                     // v1 = wrapping_add v0, v0
@@ -108,19 +108,24 @@ fn float_simd_normal_form() {
 fn packet_read_uses_the_pointed_to_place() {
     let source = "core v1
 type t0 = resource \"p@0/m/R\" drop f1 { id: u64 }
-sig g0 = (ptr) -> ()
+type t1 = own \"p@0/m/Wrap\" { r: t0 }
+sig g0 = (ptr(place t1)) -> ()
+sig g1 = (ptr(node t0)) -> ()
 inst n0 = p@0/m/use [] []
 inst n1 = p@0/m/R [] []
 fn f0 = n0 g0 versioned {
-  addr a0 = v0 : t0
-b0(v0: ptr):
+  addr a0 = v0 : t1
+  addr a1 = a0 byte v3 : u8
+b0(v0: ptr(place t1)):
+  v3: u64 = const 0
   address a0
-  v1: ptr = pointer a0
-  drop a0 t0
+  address a1
+  v1: ptr(place u8) = pointer a1
+  drop a0 t1
   v2: v4xf32 = simd lanes v1
   return
 }
-fn f1 = n1 g0 extern";
+fn f1 = n1 g1 extern";
     let error = wf::module(&text::parse(source).unwrap()).unwrap_err();
     assert!(
         error.contains("packet reads") && error.contains("may be dropped"),

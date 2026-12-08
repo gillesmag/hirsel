@@ -13,31 +13,6 @@ build, set `HIRSEL_CONFIG_EXPORTER` to the path printed by
 `python3 tools/buck2/bootstrap_config_exporter.py` before running the release
 tools.
 
-### Verified kits for Figments
-
-Run on the Linux x86_64 producer with the usual Buck2 pool configuration, a
-lane-owned `TMPDIR`, and the shared Hirsel caches. Use full commit SHAs and a
-disk-backed output directory. The Figments commit supplies the repin workspace,
-including its dependency pins and control and MCP laws.
-
-```sh
-python3 tools/toolchain-dist/verified_kit.py "$HIRSEL_SHA" \
-  --figments "$FIGMENTS_REPO" --figments-sha "$FIGMENTS_SHA" \
-  --output-root "$KIT_ROOT"
-```
-
-The producer checks that the Hirsel SHA is in `origin/main` history and runs
-the notices check before building the dist kit. The installed compiler binds
-`store@1` and `runner@1` offline, records and replays a test to `Sealed`, runs the
-Figments fixed-class control law, links the MCP laws with a fresh object store
-under the 4 GiB cap, and links two LLVM test batches against the shared cache.
-
-On success, stdout contains one JSON receipt. Use `path`, `version`, `compiler`,
-`rev` and `storeFormat` from it in Figments' `hirsel-toolchain.json`. The same
-receipt and read-only kit appear together under `<output-root>/<Hirsel SHA>/`.
-An identical request verifies the kit digest and returns the receipt. An
-existing directory with a mismatched receipt or kit digest causes a refusal.
-
 ### First schema 3 catalog publication
 
 `catalog --tool CURRENT migrate-g27 TAG --old-tool PRE_G27 --review REVIEW --key KEY`

@@ -89,7 +89,7 @@ build of the same revision (below).
 |---|---|
 | VOPR seed replay | The campaign starts a recording executable for the seed. The executable captures from the seed's entry. When it reproduces a history failure, the nightly report retains the tape and prints a same-build replay command for the group sample. The command uses the matching native executable in the night's bundle. [Seed runner](../tools/sim-campaign) |
 | VOPR cross-backend witness (PLANNED) | The tape witness records the Cranelift program entry and replays that entry on LLVM in a separate invocation. The shipped second witness checks a journal. [Second witness](../core/tools/vopr_second_witness.py) |
-| `hirsel dev` | The dev launcher strips inherited recording variables and refuses `--record`. [Dev loop](spec/cli.md#dev-loop) |
+| `hirsel dev` | Without `--record`, the dev launcher removes inherited recording variables and nothing is recorded. `hirsel dev --record` serves the recording build and writes one tape per serving start in `.hirsel-dev/tapes/`, printing its path when the start ends ([dev loop](spec/cli.md#dev-loop)). [Command options](../crates/hirsel-cli-args/src/lib.rs) · [Dev launcher](../crates/hirsel-cli-launcher/src/launcher/dev.rs) |
 | Serving incident | The launcher writes the tape to `recordings/<ID hex>.tape` in the group's directory and names it to the serving process at launch. For a single start, see [targeted capture](spec/launch.md#targeted-capture). A [retained incident](spec/launch.md#retained-incident-replay) requires a separate Store hold. [Launcher](../crates/hirsel-cli-launcher/src/launcher/spawn.rs) · [Root entry](../crates/hirsel-core-rt/src/tape/run.rs) |
 
 ## What a recording holds
@@ -758,6 +758,7 @@ Recording stays explicit. The debugger adds no capture path of its own.
 | Source | Path |
 |---|---|
 | Local run | `hirsel run --record`. |
+| Dev | `hirsel dev --record` starts the dev Place from the recording build and writes one tape for each serving start in the dev state directory. `hirsel debug --last` opens the newest. |
 | Test | `hirsel test --debug` keeps the tape of each failing determined test and prints its `hirsel debug TAPE` line ([test debugging](spec/cli.md#test-debugging)). |
 | Serving | An operator records a serving start ([above](#recording-a-serving-place)). The tape leaves the host sealed with `hirsel tape export`. |
 

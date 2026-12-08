@@ -78,25 +78,63 @@ fn structural(m: &Module, budget: &Debit<'_>, specialized: bool) -> Result<(), E
     let mut failures = None;
     for (i, t) in m.types.iter().enumerate() {
         scratch.check()?;
+        let scoped = t.repr == hirsel_core_layout::Repr::Scoped;
+        if let hirsel_core_layout::Carried::Value(Ty::Ptr(pt)) = t.carried {
+            let p = m.pointees.get(pt.index()).ok_or_else(|| {
+                Error::Invalid(format!("t{i}: unknown carried pointee p{}", pt.0))
+            })?;
+            need(!p.is_static(), || {
+                format!("t{i}: static pointee p{} is not allowed in carried", pt.0)
+            })
+            .map_err(Error::Invalid)?;
+        }
         let fields = match &t.body {
             hirsel_core_layout::Body::Record(f) => f.iter().collect::<Vec<_>>(),
             hirsel_core_layout::Body::Variant(c) => c.iter().flat_map(|c| &c.fields).collect(),
         };
         for field in fields {
-            field_wf(&m.types, m.signatures.len(), &field.ty, &scratch)?;
+            field_wf(
+                &m.types,
+                m.signatures.len(),
+                &m.pointees,
+                scoped,
+                &field.ty,
+                &scratch,
+            )?;
         }
         if let Some(held) = &t.held {
-            field_wf(&m.types, m.signatures.len(), held, &scratch)?;
+            field_wf(
+                &m.types,
+                m.signatures.len(),
+                &m.pointees,
+                scoped,
+                held,
+                &scratch,
+            )?;
         }
         if let Some(f) = t.finalizer {
-            // A finalizer receives the resource block's pointer (FAIL-11).
+            // A finalizer receives the resource block's pointer (FAIL-11) or own row's place pointer.
             let sig = m
                 .functions
                 .get(f.0 as usize)
                 .and_then(|f| m.signatures.get(f.signature.index()));
-            let want = Signature::new(vec![Param::Value(Ty::Ptr)], vec![], None);
-            need(sig == Some(&want), || {
-                format!("t{i}: finalizer is not (ptr) -> ()")
+            let want_pt = if t.repr == hirsel_core_layout::Repr::Resource {
+                Pointee::Node(hirsel_core_layout::FieldTy::Inline(TypeRef(i as u32)))
+            } else {
+                Pointee::Place(PlaceTy::Declared(TypeId(i as u32)))
+            };
+            let sig_ok = sig.is_some_and(|s| {
+                s.dest.is_none()
+                    && s.results.is_empty()
+                    && s.anchors.is_empty()
+                    && !s.never
+                    && matches!(
+                        s.params.as_slice(),
+                        [Param::Value(Ty::Ptr(pt))] if m.pointees.get(pt.index()) == Some(&want_pt)
+                    )
+            });
+            need(sig_ok, || {
+                format!("t{i}: finalizer signature does not match (ptr) -> ()")
             })
             .map_err(Error::Invalid)?;
             // An own row's finalizer is a core slot kernel's (crate docs, "Slot kernels").
@@ -135,13 +173,21 @@ fn structural(m: &Module, budget: &Debit<'_>, specialized: bool) -> Result<(), E
                 .functions
                 .get(f.0 as usize)
                 .and_then(|f| m.signatures.get(f.signature.index()));
-            let want = Signature::new(
-                vec![Param::Value(Ty::Ptr), Param::Value(Ty::Ptr)],
-                vec![],
-                None,
-            );
-            need(sig == Some(&want), || {
-                format!("t{i}: clone body is not (ptr, ptr) -> ()")
+            let want_pt = Pointee::Place(PlaceTy::Declared(TypeId(i as u32)));
+            let sig_ok = sig.is_some_and(|s| {
+                s.dest.is_none()
+                    && s.results.is_empty()
+                    && s.anchors.is_empty()
+                    && !s.never
+                    && matches!(
+                        s.params.as_slice(),
+                        [Param::Value(Ty::Ptr(p1)), Param::Value(Ty::Ptr(p2))]
+                            if m.pointees.get(p1.index()) == Some(&want_pt)
+                                && m.pointees.get(p2.index()) == Some(&want_pt)
+                    )
+            });
+            need(sig_ok, || {
+                format!("t{i}: clone body signature does not match (ptr, ptr) -> ()")
             })
             .map_err(Error::Invalid)?;
             need(
@@ -256,29 +302,58 @@ fn core_fn(m: &Module, f: u32) -> bool {
 
 /// The value types a signature's entry block receives.
 pub fn entry_params(m: &Module, s: &Signature) -> Vec<Ty> {
-    let _ = m;
+    let place_ptr = |place: PlaceTy| {
+        let pt = m
+            .pointees
+            .iter()
+            .position(|p| *p == Pointee::Place(place))
+            .map_or(PtRef(u32::MAX), |i| PtRef(i as u32));
+        Ty::Ptr(pt)
+    };
     s.dest
-        .map(|_| Ty::Ptr)
+        .map(|t| place_ptr(PlaceTy::Declared(t)))
         .into_iter()
-        .chain(s.params.iter().map(|p| match p {
-            Param::Value(t) => *t,
-            Param::Address { .. } => Ty::Ptr,
+        .chain(s.params.iter().map(|p| match *p {
+            Param::Value(t) => t,
+            Param::Address { place, .. } => place_ptr(place),
         }))
         .collect()
+}
+
+/// The value types a signature's entry block receives, interning any missing place pointees.
+pub fn entry_params_mut(m: &mut Module, s: &Signature) -> Vec<Ty> {
+    let mut out = Vec::with_capacity(usize::from(s.dest.is_some()) + s.params.len());
+    if let Some(t) = s.dest {
+        out.push(Ty::Ptr(
+            m.intern_pointee(Pointee::Place(PlaceTy::Declared(t))),
+        ));
+    }
+    for p in &s.params {
+        out.push(match *p {
+            Param::Value(t) => t,
+            Param::Address { place, .. } => Ty::Ptr(m.intern_pointee(Pointee::Place(place))),
+        });
+    }
+    out
 }
 
 struct Ctx<'a> {
     m: &'a Module,
     b: &'a Body,
+    recipes: &'a [hirsel_core_layout::RecipeRow],
     defined: Vec<u32>,
     /// The entry values that are `view` or `take` parameters' pointers: places
     /// this body only reads (crate docs, "Loans").
     views: Vec<(ValueId, Loan)>,
     /// Where each address's place starts.
     roots: roots::Roots,
+    /// By address: the place its walk reaches.
+    ats: Vec<places::Walked>,
     /// By address: the place its typed walk reaches, when the stated type
     /// disagrees with it (`places::agrees`), so no instruction may rely on it.
     disagrees: Vec<Option<String>>,
+    /// Values defined by `Const { bits: 0 }`.
+    null_consts: Vec<bool>,
 }
 
 impl Ctx<'_> {
@@ -288,6 +363,15 @@ impl Ctx<'_> {
             .get(v.index())
             .copied()
             .ok_or_else(|| format!("v{} out of range", v.0))
+    }
+    fn ptr_pointee(&self, v: ValueId) -> Result<&Pointee, String> {
+        let Ty::Ptr(pt) = self.ty(v)? else {
+            return Err(format!("v{} is not a pointer", v.0));
+        };
+        self.m
+            .pointees
+            .get(pt.index())
+            .ok_or_else(|| format!("v{}: unknown pointee p{}", v.0, pt.0))
     }
     fn def(&mut self, v: ValueId) -> R {
         self.ty(v)?;
@@ -358,11 +442,15 @@ impl Ctx<'_> {
             _ => Err(format!("a{}: case of a record", a.0)),
         }
     }
-    /// A write through `a`: never into this body's own `view` or `take`
-    /// parameter's place, its row's bytes reached through no `deref` (crate
-    /// docs, "Loans"). A callee consumes a `take` place by reading it into its
-    /// own slot or by dropping it in place, and writes it no other way.
+    /// A write through `a`: never into a read-only place or this body's own
+    /// `view` or `take` parameter's place, its row's bytes reached through no
+    /// `deref` (crate docs, "Loans"). A callee consumes a `take` place by
+    /// reading it into its own slot or by dropping it in place, and writes it
+    /// no other way.
     fn writes(&self, a: AddressId) -> R {
+        if self.ats.get(a.index()).is_some_and(|w| w.readonly) {
+            return Err(format!("a{}: writes a read-only place", a.0));
+        }
         let loan = match self.root(a) {
             Some((AddressBase::Value(v), path)) if !path.contains(&Step::Deref) => {
                 self.views.iter().find(|&&(w, _)| w == v).map(|&(_, l)| l)
@@ -434,17 +522,39 @@ fn body_with_layouts(
             _ => None,
         })
         .collect();
+    let recipes = layouts.recipes()?;
     let mut defined = Vec::new();
     scratch.reserve(&mut defined, b.values.len())?;
     defined.resize(b.values.len(), 0);
+    let mut null_consts = Vec::new();
+    scratch.reserve(&mut null_consts, b.values.len())?;
+    null_consts.resize(b.values.len(), false);
+    for inst in &b.insts {
+        if let Inst::Const { result, bits: 0 } = *inst
+            && let Some(slot) = null_consts.get_mut(result.index())
+        {
+            *slot = true;
+        }
+    }
     let mut c = Ctx {
         m,
         b,
+        recipes,
         defined,
         views,
         roots: roots::Roots::default(),
+        ats: Vec::new(),
         disagrees: Vec::new(),
+        null_consts,
     };
+    for (vi, ty) in b.values.iter().enumerate() {
+        if let Ty::Ptr(pt) = *ty {
+            need(pt.index() < m.pointees.len(), || {
+                format!("v{vi}: unknown pointee p{}", pt.0)
+            })
+            .map_err(Error::Invalid)?;
+        }
+    }
     need(!b.blocks.is_empty(), || "no entry block".into()).map_err(Error::Invalid)?;
     need(b.terminators.len() == b.blocks.len(), || {
         "terminators not parallel to blocks".into()
@@ -475,23 +585,48 @@ fn body_with_layouts(
         .map_err(Error::Invalid)?;
     }
     for t in &b.slots {
-        if let PlaceTy::Declared(t) = t {
-            need(t.index() < m.types.len(), || "slot of unknown type".into())
+        match *t {
+            PlaceTy::Declared(t) => {
+                need(t.index() < m.types.len(), || "slot of unknown type".into())
+                    .map_err(Error::Invalid)?;
+            }
+            PlaceTy::Value(Ty::Ptr(pt)) => {
+                need(pt.index() < m.pointees.len(), || {
+                    "slot of unknown pointee".into()
+                })
                 .map_err(Error::Invalid)?;
+            }
+            PlaceTy::Value(_) => {}
         }
     }
     let mut ats = Vec::new();
     scratch.reserve(&mut ats, b.addresses.len())?;
     for (i, a) in b.addresses.iter().enumerate() {
         scratch.check()?;
+        match a.ty {
+            PlaceTy::Declared(t) => {
+                need(t.index() < m.types.len(), || {
+                    format!("a{i}: unknown type t{}", t.0)
+                })
+                .map_err(Error::Invalid)?;
+            }
+            PlaceTy::Value(Ty::Ptr(pt)) => {
+                need(pt.index() < m.pointees.len(), || {
+                    format!("a{i}: unknown pointee p{}", pt.0)
+                })
+                .map_err(Error::Invalid)?;
+            }
+            PlaceTy::Value(_) => {}
+        }
         match a.base {
             AddressBase::Slot(s) => {
                 need(s.index() < b.slots.len(), || format!("a{i}: unknown slot"))
                     .map_err(Error::Invalid)?
             }
-            AddressBase::Value(v) => need(c.ty(v).map_err(Error::Invalid)? == Ty::Ptr, || {
-                format!("a{i}: base is not a pointer")
-            })
+            AddressBase::Value(v) => need(
+                matches!(c.ty(v).map_err(Error::Invalid)?, Ty::Ptr(_)),
+                || format!("a{i}: base is not a pointer"),
+            )
             .map_err(Error::Invalid)?,
             AddressBase::Address(x) => need(x.index() < i, || {
                 format!("a{i}: base address must come first")
@@ -502,6 +637,7 @@ fn body_with_layouts(
     }
     places::disagreements(m, b, &ats, &mut c.disagrees, &scratch)?;
     c.roots = roots::Roots::new(b, &ats, &scratch)?;
+    c.ats = ats;
     c.chains(&scratch)?;
     // Entry parameters follow the signature.
     let entry: Vec<Ty> = c
@@ -536,7 +672,14 @@ fn body_with_layouts(
                 ..
             } = inst
             {
-                field_wf(&m.types, m.signatures.len(), edge, &scratch)?;
+                field_wf(
+                    &m.types,
+                    m.signatures.len(),
+                    &m.pointees,
+                    false,
+                    edge,
+                    &scratch,
+                )?;
             }
             inst_wf(&mut c, inst).map_err(|e| Error::Invalid(format!("b{bi}: {e}")))?;
         }
@@ -620,7 +763,7 @@ fn body_with_layouts(
             c.defined[v]
         )));
     }
-    drop((c, ats, scratch));
+    drop((c, scratch));
     alloc_size::check(m, b, layouts.recipes()?, budget)?;
     no_catch(b, budget)?;
     available::check(b, budget)?;
@@ -761,6 +904,7 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
             struct Check {
                 types: usize,
                 sigs: usize,
+                pointees: usize,
                 ok: bool,
             }
             impl hirsel_core_layout::RefMap for Check {
@@ -772,10 +916,15 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
                     self.ok &= s.index() < self.sigs;
                     s
                 }
+                fn pointee(&mut self, p: hirsel_core_layout::PtRef) -> hirsel_core_layout::PtRef {
+                    self.ok &= p.index() < self.pointees;
+                    p
+                }
             }
             let mut check = Check {
                 types: c.m.types.len(),
                 sigs: c.m.signatures.len(),
+                pointees: c.m.pointees.len(),
                 ok: true,
             };
             query.clone().map_refs(&mut check);
@@ -786,16 +935,29 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
         Inst::ReadStatic { result, data } => {
             c.def(result)?;
             need(
-                data.index() < c.m.statics.len() && c.ty(result)? == Ty::Ptr,
+                data.index() < c.m.statics.len()
+                    && *c.ptr_pointee(result)? == Pointee::Static(data),
                 || "bad static read".into(),
             )
         }
         Inst::FunctionRef { result, function } => {
             c.def(result)?;
-            need(
-                function.index() < c.m.functions.len() && c.ty(result)? == Ty::Ptr,
-                || "bad function reference".into(),
-            )
+            let sig =
+                c.m.functions
+                    .get(function.index())
+                    .map(|f| f.signature)
+                    .ok_or_else(|| "bad function reference".to_string())?;
+            let got = c.ptr_pointee(result)?;
+            need(*got == Pointee::Function(sig), || {
+                format!(
+                    "bad function reference: f{} has g{} ({:?}), v{} has {:?}",
+                    function.0,
+                    sig.0,
+                    c.m.signatures.get(sig.index()),
+                    result.0,
+                    got
+                )
+            })
         }
         Inst::DescriptorRef { .. } => descriptor::descriptor_ref(c, inst),
         Inst::CompactWidth { result, word, ty } => {
@@ -864,7 +1026,7 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
             })?;
             need(
                 !matches!(t, Ty::Vector(_))
-                    && (t != Ty::Ptr || matches!(op, CompareOp::Eq | CompareOp::Ne)),
+                    && (!matches!(t, Ty::Ptr(_)) || matches!(op, CompareOp::Eq | CompareOp::Ne)),
                 || "ordered pointer compare".into(),
             )
         }
@@ -917,6 +1079,9 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
                             (from, to) == (Ty::Scalar(f), Ty::Scalar(u))
                                 || (from, to) == (Ty::Scalar(u), Ty::Scalar(f))
                         })
+                }
+                ConvertMode::PtrToInt => {
+                    matches!(from, Ty::Ptr(_)) && to == Ty::Scalar(Scalar::U64) && flag_ty.is_none()
                 }
             };
             need(ok, || format!("{mode:?} from {from:?} to {to:?}"))
@@ -1025,7 +1190,6 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
                 c.is(token, Ty::Scalar(Scalar::U64))?;
             }
             c.is(size.value(), Ty::Scalar(Scalar::U64))?;
-            c.is(result, Ty::Ptr)?;
             c.is(available, Ty::Scalar(Scalar::U64))?;
             c.is(charge, Ty::Scalar(Scalar::U64))?;
             if let Some(flag) = overflow {
@@ -1034,15 +1198,34 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
                 })?;
                 c.is(flag, Ty::Scalar(Scalar::Bool))?;
             }
-            if let AllocPlace::Like(v)
-            | AllocPlace::Region(v)
-            | AllocPlace::LentFrame(v)
-            | AllocPlace::ByteTail(v)
-            | AllocPlace::FilePartner(v) = place
-            {
-                c.is(v, Ty::Ptr)?;
-            }
             use hirsel_core_layout::FieldTy as F;
+            match place {
+                AllocPlace::Region(v) => need(
+                    *c.ptr_pointee(v)? == Pointee::Token(TokenKind::Region),
+                    || "alloc region operand must be a region token".into(),
+                )?,
+                AllocPlace::Like(v) => need(
+                    matches!(
+                        c.ptr_pointee(v)?,
+                        Pointee::Node(_) | Pointee::Storage(_) | Pointee::Env(_)
+                    ),
+                    || "alloc like operand must be a block pointer".into(),
+                )?,
+                AllocPlace::ByteTail(v) | AllocPlace::FilePartner(v) => need(
+                    matches!(
+                        c.ptr_pointee(v)?,
+                        Pointee::Storage(F::Seq(elem)) if **elem == F::Scalar(Scalar::U8)
+                    ),
+                    || "byte backing partner must be byte storage".into(),
+                )?,
+                AllocPlace::LentFrame(addr) => {
+                    c.range(addr)?;
+                }
+                AllocPlace::Current
+                | AllocPlace::ByteHead
+                | AllocPlace::ConstantCharge
+                | AllocPlace::FileBuffer => {}
+            }
             let edge = match kind {
                 AllocKind::Own { edge } => Some(edge.as_ref()),
                 _ => None,
@@ -1091,6 +1274,29 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
                     || format!("environment row {ty:?} is not an own record"),
                 )?;
             }
+            let want_pt = if place == AllocPlace::ConstantCharge
+                || matches!(edge, Some(F::FrozenBytes))
+            {
+                Pointee::Token(TokenKind::NoStorage)
+            } else {
+                match kind {
+                    AllocKind::Own { edge } => match edge.as_ref() {
+                        F::Box(_) | F::Rc(_) | F::Arc(_) | F::Shared(_) => {
+                            Pointee::Node((**edge).clone())
+                        }
+                        F::Seq(_) | F::Columns(_) | F::Map(..) => {
+                            Pointee::Storage((**edge).clone())
+                        }
+                        _ => Pointee::Token(TokenKind::NoStorage),
+                    },
+                    AllocKind::Environment { ty } => Pointee::Env(TypeId(ty.0)),
+                    AllocKind::Resource { ty, .. } => Pointee::Node(F::Inline(*ty)),
+                    AllocKind::Region => Pointee::Storage(F::Seq(Box::new(F::Scalar(Scalar::U8)))),
+                }
+            };
+            need(*c.ptr_pointee(result)? == want_pt, || {
+                format!("v{}: alloc result pointee does not match kind", result.0)
+            })?;
             need(align.is_power_of_two(), || {
                 "alignment is not a power of two".into()
             })
@@ -1108,7 +1314,6 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
         } => {
             c.def(result)?;
             c.def(available)?;
-            c.is(result, Ty::Ptr)?;
             c.is(available, Ty::Scalar(Scalar::U64))?;
             for v in [charge, capacity, moved, refund] {
                 c.is(v, Ty::Scalar(Scalar::U64))?;
@@ -1120,18 +1325,31 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
             // names the `seq` edge that owns both blocks (crate docs, "Growth").
             c.writes(carrier)?;
             let place = c.place(carrier)?;
-            need(sequence_edge(&c.m.types, place).is_some(), || {
-                format!(
+            let Some(edge) = sequence_edge(&c.m.types, place) else {
+                return Err(format!(
                     "a{}: grow of a place that is not a sequence carrier",
                     carrier.0
-                )
-            })?;
+                ));
+            };
+            need(
+                *c.ptr_pointee(result)? == Pointee::Storage(edge.clone()),
+                || format!("v{}: grow result pointee does not match carrier", result.0),
+            )?;
             need(align.is_power_of_two(), || {
                 "alignment is not a power of two".into()
             })
         }
         Inst::Free { block, charge } => {
-            c.is(block, Ty::Ptr)?;
+            need(
+                matches!(
+                    c.ptr_pointee(block)?,
+                    Pointee::Node(_)
+                        | Pointee::Env(_)
+                        | Pointee::Storage(_)
+                        | Pointee::Token(TokenKind::NoStorage)
+                ),
+                || format!("v{}: free requires a block pointer", block.0),
+            )?;
             c.is(charge, Ty::Scalar(Scalar::U64))
         }
         Inst::FrameAdmit { .. } | Inst::FrameActive { .. } | Inst::FrameRefund { .. } => {
@@ -1161,9 +1379,15 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
         }
         Inst::RegionOpen { result } => {
             c.def(result)?;
-            c.is(result, Ty::Ptr)
+            need(
+                *c.ptr_pointee(result)? == Pointee::Token(TokenKind::Region),
+                || format!("v{}: region_open must produce a region token", result.0),
+            )
         }
-        Inst::RegionClose { region } => c.is(region, Ty::Ptr),
+        Inst::RegionClose { region } => need(
+            *c.ptr_pointee(region)? == Pointee::Token(TokenKind::Region),
+            || format!("v{}: region_close requires a region token", region.0),
+        ),
         Inst::Trim {
             block,
             region,
@@ -1171,16 +1395,30 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
             previous,
             charge,
         } => {
-            c.is(block, Ty::Ptr)?;
-            c.is(region, Ty::Ptr)?;
+            need(
+                matches!(
+                    c.ptr_pointee(block)?,
+                    Pointee::Storage(_) | Pointee::Node(_)
+                ),
+                || format!("v{}: trim requires a storage or node pointer", block.0),
+            )?;
+            need(
+                *c.ptr_pointee(region)? == Pointee::Token(TokenKind::Region),
+                || format!("v{}: trim requires a region token", region.0),
+            )?;
             c.is(entry, Ty::Scalar(Scalar::U64))?;
             c.is(previous, Ty::Scalar(Scalar::U64))?;
             c.is(charge, Ty::Scalar(Scalar::U64))
         }
         Inst::Pointer { result, address } => {
             c.def(result)?;
-            c.is(result, Ty::Ptr)?;
-            c.range(address).map(|_| ())
+            let place = c.place(address)?;
+            need(*c.ptr_pointee(result)? == Pointee::Place(place), || {
+                format!(
+                    "v{}: pointer result pointee does not match a{}'s place",
+                    result.0, address.0
+                )
+            })
         }
         Inst::LimitEnter {
             admitted,
@@ -1201,7 +1439,9 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
         }
         Inst::Step { fail } | Inst::StackCheck { fail } => c.fail(fail, true),
         Inst::Prefetch { data, offset } => {
-            c.is(data, Ty::Ptr)?;
+            need(matches!(c.ty(data)?, Ty::Ptr(_)), || {
+                format!("v{}: prefetch requires a pointer", data.0)
+            })?;
             c.is(offset, Ty::Scalar(Scalar::U64))
         }
         Inst::Mark {
@@ -1232,19 +1472,264 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
             })?;
             c.fail(fail, true)
         }
-        Inst::Share { node, kind: _ } => c.is(node, Ty::Ptr),
-        Inst::Release { node, kind: _, ty } => {
-            c.tid(ty)?;
-            c.is(node, Ty::Ptr)
+        Inst::Share { node, kind } => {
+            use hirsel_core_layout::FieldTy as F;
+            let ok = match (kind, c.ptr_pointee(node)?) {
+                (Counted::Rc, Pointee::Node(F::Rc(_)))
+                | (Counted::Arc, Pointee::Node(F::Arc(_))) => true,
+                _ => false,
+            };
+            need(ok, || {
+                format!("v{}: share requires matching counted node", node.0)
+            })
         }
-        Inst::TryUnwrap {
-            result,
-            node,
-            kind: _,
-        } => {
+        Inst::Release { node, kind, ty } => {
+            use hirsel_core_layout::FieldTy as F;
+            c.tid(ty)?;
+            let want = match kind {
+                Counted::Rc => Pointee::Node(F::Rc(TypeRef(ty.0))),
+                Counted::Arc => Pointee::Node(F::Arc(TypeRef(ty.0))),
+            };
+            need(*c.ptr_pointee(node)? == want, || {
+                format!("v{}: release requires matching counted node", node.0)
+            })
+        }
+        Inst::TryUnwrap { result, node, kind } => {
+            use hirsel_core_layout::FieldTy as F;
             c.def(result)?;
             c.is(result, bool_ty)?;
-            c.is(node, Ty::Ptr)
+            let ok = match (kind, c.ptr_pointee(node)?) {
+                (Counted::Rc, Pointee::Node(F::Rc(_)))
+                | (Counted::Arc, Pointee::Node(F::Arc(_))) => true,
+                _ => false,
+            };
+            need(ok, || {
+                format!("v{}: try_unwrap requires matching counted node", node.0)
+            })
+        }
+        Inst::Closure { to, code, env } => {
+            use hirsel_core_layout::{FieldTy as F, Repr};
+            c.writes(to)?;
+            c.place(to)?;
+            let walked = places::unwrap(c.m, c.ats[to.index()].at.clone());
+            let (owning, g_id) = match walked {
+                places::At::Field(F::OwnFn(g)) => (true, SigId(g.0)),
+                places::At::Field(F::ScopedFn(g)) => (false, SigId(g.0)),
+                _ => {
+                    return Err(format!(
+                        "a{}: closure target must be OwnFn or ScopedFn",
+                        to.0
+                    ));
+                }
+            };
+            let g =
+                c.m.signatures
+                    .get(g_id.index())
+                    .ok_or("unknown closure signature")?;
+            let Pointee::Function(f_id) = *c.ptr_pointee(code)? else {
+                return Err(format!(
+                    "v{}: closure code must be a function pointer",
+                    code.0
+                ));
+            };
+            let f =
+                c.m.signatures
+                    .get(f_id.index())
+                    .ok_or("unknown closure code signature")?;
+            need(
+                !g.params.is_empty()
+                    && g.params.len() == f.params.len()
+                    && g.params[1..] == f.params[1..]
+                    && g.results == f.results
+                    && g.dest == f.dest
+                    && g.anchors == f.anchors
+                    && g.never == f.never,
+                || {
+                    format!(
+                        "closure code signature g{} does not match g{}",
+                        f_id.0, g_id.0
+                    )
+                },
+            )?;
+            let g_env_ok = matches!(
+                g.params[0],
+                Param::Value(Ty::Ptr(pt))
+                    if c.m.pointees.get(pt.index()) == Some(&Pointee::Token(TokenKind::Env))
+            );
+            need(g_env_ok, || {
+                format!(
+                    "g{}: callable signature must take ptr(token env) first",
+                    g_id.0
+                )
+            })?;
+            let Param::Value(Ty::Ptr(f_env_pt)) = f.params[0] else {
+                return Err(format!(
+                    "g{}: closure code must take an environment pointer first",
+                    f_id.0
+                ));
+            };
+            need(c.ty(env)? == Ty::Ptr(f_env_pt), || {
+                format!(
+                    "v{}: closure env type does not match code parameter 0",
+                    env.0
+                )
+            })?;
+            let env_pt = c.ptr_pointee(env)?;
+            let env_ok = match env_pt {
+                Pointee::Token(TokenKind::Env) => {
+                    c.null_consts.get(env.index()).copied().unwrap_or(false)
+                }
+                Pointee::Env(_) => owning,
+                Pointee::Place(PlaceTy::Declared(t)) => {
+                    !owning
+                        && c.m
+                            .types
+                            .get(t.index())
+                            .is_some_and(|r| r.repr == Repr::Scoped)
+                }
+                _ => false,
+            };
+            need(env_ok, || {
+                format!(
+                    "v{}: closure env pointee is incompatible with {}",
+                    env.0,
+                    if owning { "ownfn" } else { "scopedfn" }
+                )
+            })
+        }
+        Inst::Carrier { to, kind } => {
+            use hirsel_core_layout::FieldTy as F;
+            c.writes(to)?;
+            c.place(to)?;
+            let walked = places::unwrap(c.m, c.ats[to.index()].at.clone());
+            let places::At::Field(to_ft) = walked else {
+                return Err(format!("a{}: carrier target is not a carrier place", to.0));
+            };
+            need(
+                matches!(to_ft, F::Seq(_) | F::Columns(_) | F::Map(..)),
+                || format!("a{}: carrier target is not a carrier place", to.0),
+            )?;
+            match kind {
+                CarrierKind::Empty => Ok(()),
+                CarrierKind::Block {
+                    block,
+                    len,
+                    capacity,
+                } => {
+                    c.is(len, Ty::Scalar(Scalar::U64))?;
+                    c.is(capacity, Ty::Scalar(Scalar::U64))?;
+                    need(*c.ptr_pointee(block)? == Pointee::Storage(to_ft), || {
+                        format!(
+                            "v{}: carrier block pointee does not match target a{}",
+                            block.0, to.0
+                        )
+                    })
+                }
+                CarrierKind::Slice { from, lo, hi } => {
+                    c.place(from)?;
+                    c.is(lo, Ty::Scalar(Scalar::U64))?;
+                    c.is(hi, Ty::Scalar(Scalar::U64))?;
+                    let F::Seq(elem) = to_ft else {
+                        return Err(format!("a{}: carrier slice requires a seq target", to.0));
+                    };
+                    let from_walked = places::unwrap(c.m, c.ats[from.index()].at.clone());
+                    need(
+                        matches!(
+                            &from_walked,
+                            places::At::Field(F::Seq(fe)) if *fe == elem
+                        ) || matches!(&from_walked, places::At::Array(fe, _) if *fe == *elem),
+                        || {
+                            format!(
+                                "a{}: carrier slice source does not match target element type",
+                                from.0
+                            )
+                        },
+                    )
+                }
+                CarrierKind::Column { from, field } => {
+                    c.place(from)?;
+                    let F::Seq(elem) = to_ft else {
+                        return Err(format!("a{}: carrier column requires a seq target", to.0));
+                    };
+                    let from_walked = places::unwrap(c.m, c.ats[from.index()].at.clone());
+                    let places::At::Field(F::Columns(col_box)) = from_walked else {
+                        return Err(format!(
+                            "a{}: carrier column source is not a columns place",
+                            from.0
+                        ));
+                    };
+                    let cols = hirsel_core_layout::columns(&c.m.types, &col_box);
+                    let col_ty = cols
+                        .get(field as usize)
+                        .ok_or_else(|| format!("a{}: column field {field} out of range", from.0))?;
+                    need(**col_ty == *elem, || {
+                        format!(
+                            "a{}: carrier column field {field} type does not match target",
+                            from.0
+                        )
+                    })
+                }
+                CarrierKind::Static { data, .. } => {
+                    need(matches!(to_ft, F::Seq(_)), || {
+                        format!("a{}: carrier static requires a seq target", to.0)
+                    })?;
+                    need(
+                        c.m.statics
+                            .get(data.index())
+                            .and_then(Static::literal_bytes)
+                            .is_some(),
+                        || format!("d{}: carrier static requires literal bytes", data.0),
+                    )
+                }
+                CarrierKind::StaticComputed { data } => {
+                    need(
+                        matches!(to_ft, F::Seq(ref e) if **e == F::Scalar(Scalar::U8)),
+                        || format!("a{}: carrier static_computed requires seq u8", to.0),
+                    )?;
+                    let valid_static = match c.m.statics.get(data.index()) {
+                        Some(Static::Computed { .. }) => true,
+                        Some(Static::Bytes { align: 8, bytes }) if bytes.len() >= 8 => {
+                            let len = u64::from_le_bytes(bytes[..8].try_into().unwrap());
+                            len.checked_add(8) == Some(bytes.len() as u64)
+                        }
+                        _ => false,
+                    };
+                    need(valid_static, || {
+                        format!(
+                            "d{}: carrier static_computed requires computed static",
+                            data.0
+                        )
+                    })
+                }
+                CarrierKind::DescriptorIdentity { descriptor }
+                | CarrierKind::DescriptorRevision { descriptor } => {
+                    need(
+                        matches!(to_ft, F::Seq(ref e) if **e == F::Scalar(Scalar::U8)),
+                        || format!("a{}: carrier descriptor requires seq u8", to.0),
+                    )?;
+                    need(
+                        matches!(c.ptr_pointee(descriptor)?, Pointee::Descriptor(_)),
+                        || {
+                            format!(
+                                "v{}: carrier descriptor requires a descriptor pointer",
+                                descriptor.0
+                            )
+                        },
+                    )
+                }
+                CarrierKind::Frame {
+                    storage,
+                    len,
+                    capacity,
+                } => {
+                    c.range(storage)?;
+                    c.is(len, Ty::Scalar(Scalar::U64))?;
+                    c.is(capacity, Ty::Scalar(Scalar::U64))?;
+                    need(matches!(to_ft, F::Seq(_)), || {
+                        format!("a{}: carrier frame requires a seq target", to.0)
+                    })
+                }
+            }
         }
         Inst::Call { call } => {
             let site = c.b.calls.get(call.index()).ok_or("call out of range")?;
@@ -1263,31 +1748,80 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
                         "direct call through another signature".into()
                     })?;
                 }
-                Callee::Indirect(v) => need(c.ty(v)? == Ty::Ptr, || {
-                    "indirect callee is not a pointer".into()
-                })?,
+                Callee::Indirect(v) => need(
+                    *c.ptr_pointee(v)? == Pointee::Function(site.signature),
+                    || "indirect call needs a function of its signature".into(),
+                )?,
                 Callee::PackExport(v) => {
-                    need(c.ty(v)? == Ty::Ptr, || {
-                        "pack_export callee is not a pointer".into()
-                    })?;
+                    need(
+                        *c.ptr_pointee(v)? == Pointee::PackEntry(site.signature),
+                        || "pack_export callee must be a pack_entry of its signature".into(),
+                    )?;
                     need(sig.results.is_empty(), || {
                         "pack_export call must have empty immediate results".into()
+                    })?;
+                }
+                Callee::Closure(a) => {
+                    use hirsel_core_layout::FieldTy as F;
+                    c.place(a)?;
+                    let walked = places::unwrap(c.m, c.ats[a.index()].at.clone());
+                    let ok_sig = match walked {
+                        places::At::Field(F::OwnFn(g) | F::ScopedFn(g)) => {
+                            SigId(g.0) == site.signature
+                        }
+                        _ => false,
+                    };
+                    need(ok_sig, || {
+                        format!(
+                            "a{}: call closure requires an ownfn or scopedfn of signature g{}",
+                            a.0, site.signature.0
+                        )
+                    })?;
+                    let env_first = matches!(
+                        sig.params.first(),
+                        Some(Param::Value(Ty::Ptr(pt)))
+                            if c.m.pointees.get(pt.index())
+                                == Some(&Pointee::Token(TokenKind::Env))
+                    );
+                    need(env_first, || {
+                        format!(
+                            "g{}: closure signature must take ptr(token env) first",
+                            site.signature.0
+                        )
                     })?;
                 }
                 Callee::Runtime(op) => {
                     for t in op.types() {
                         c.tid(t)?;
                     }
-                    need(*sig == op.signature(), || {
+                    if let RtOp::GluePush { frame } | RtOp::GluePop { frame } = op {
+                        let shape = &c.m.types[frame.index()];
+                        let fixed_ok = c.recipes.get(frame.index()).is_some_and(|r| {
+                            matches!(
+                                r.layout,
+                                hirsel_core_layout::Layout::Fixed(ref f) if f.size <= 32
+                            )
+                        });
+                        need(
+                            shape.repr == hirsel_core_layout::Repr::Scoped && fixed_ok,
+                            || {
+                                format!(
+                                    "t{}: glue worklist frame must be a scoped row of at most 32 bytes",
+                                    frame.0
+                                )
+                            },
+                        )?;
+                    }
+                    need(op.check_call_sig(c.m, c.recipes, sig), || {
                         format!("{op:?} through another signature")
                     })?;
                 }
             }
             let args = site.args.get(&c.b.pools.args).ok_or("args out of pool")?;
+            let skip = usize::from(matches!(site.callee, Callee::Closure(_)));
+            let expected_len = usize::from(sig.dest.is_some()) + sig.params.len() - skip;
             // The destination travels as the first argument, an address of type `dest`.
-            need(args.len() == entry_params(c.m, sig).len(), || {
-                "call arity".into()
-            })?;
+            need(args.len() == expected_len, || "call arity".into())?;
             // The destination is written, and a `mut` place may be.
             let params = sig
                 .dest
@@ -1296,7 +1830,7 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
                     loan: Loan::Mut,
                 })
                 .into_iter()
-                .chain(sig.params.iter().copied());
+                .chain(sig.params.iter().skip(skip).copied());
             for (a, p) in args.iter().zip(params) {
                 let ok = match (a, p) {
                     (Arg::Value(v), Param::Value(t)) => c.ty(*v)? == t,

@@ -149,7 +149,7 @@ struct Session {
     subs: BTreeMap<u32, Value>,
     /// Latest non-empty raw `Set(sub, Some(_))` frame per active room subscription.
     room_states: BTreeMap<u32, Vec<u8>>,
-    /// Room subscriptions waiting for their new Place's seat before replaying `Set`.
+    /// Room subscriptions waiting for `Live(Complete(Some(_)))` before replaying `Set`.
     owed_room_states: BTreeSet<u32>,
     pending: BTreeSet<(u64, u64, u64)>,
     local: BTreeSet<u64>,
@@ -498,8 +498,6 @@ impl Session {
         for (&sub, frame) in &self.subs {
             let mut fresh = frame.clone();
             // The server must send a complete group even if the old group was resumable.
-            // Room peer IDs belong to the Place's admission. The new roster and
-            // seat go to the client unchanged, even though its subscription ID stays.
             fresh["values"][3] = json!({"tag":"None"});
             upstream.send_rejoin(&encode(codec, &fresh)?, rejoin)?;
             if self.room_states.contains_key(&sub) {

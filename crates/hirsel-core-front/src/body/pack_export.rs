@@ -266,15 +266,16 @@ impl Emitter {
         let raw_sig = self.module.signatures[raw_sig_id.index()].clone();
 
         let mut body = Body::default();
-        let entry_tys: Vec<Ty> = adapter_sig
-            .dest
-            .map(|_| Ty::Ptr)
-            .into_iter()
-            .chain(adapter_sig.params.iter().map(|p| match p {
-                Param::Value(v) => *v,
-                Param::Address { .. } => Ty::Ptr,
-            }))
-            .collect();
+        let mut entry_tys = Vec::with_capacity(adapter_sig.params.len() + 1);
+        if let Some(dest) = adapter_sig.dest {
+            entry_tys.push(self.decl_ptr(dest));
+        }
+        for p in &adapter_sig.params {
+            match *p {
+                Param::Value(v) => entry_tys.push(v),
+                Param::Address { place, .. } => entry_tys.push(self.place_ptr(place)),
+            }
+        }
         let mut entry_params = Vec::with_capacity(entry_tys.len());
         for vty in entry_tys {
             let v = ValueId(body.values.len() as u32);
@@ -438,7 +439,7 @@ impl Emitter {
         });
         if let Some(identity) = descriptor_identity {
             let desc = ValueId(body.values.len() as u32);
-            body.values.push(Ty::Ptr);
+            body.values.push(self.desc_ptr(sig_id));
             push_inst(
                 &mut body,
                 Inst::DescriptorRef {
@@ -551,7 +552,9 @@ impl Cx<'_, '_, '_> {
             let bytes = recipe.render(&[]).expect("closed descriptor recipe");
             self.e.static_bytes(&bytes)
         };
-        let descriptor = self.value(Ty::Ptr);
+        let adapter_sig_id = self.e.module.functions[adapter.index()].signature;
+        let desc_ty = self.e.desc_ptr(adapter_sig_id);
+        let descriptor = self.value(desc_ty);
         self.inst(
             Inst::DescriptorRef {
                 result: descriptor,
@@ -562,9 +565,22 @@ impl Cx<'_, '_, '_> {
             n,
         );
         if private {
-            let word = self.reinterpret(descriptor, Ty::Ptr, Ty::Scalar(Scalar::U64), n);
-            self.temp(result, word);
-            return word;
+            let word = self.value(Ty::Scalar(Scalar::U64));
+            self.inst(
+                Inst::Convert {
+                    result: word,
+                    flag: None,
+                    operand: descriptor,
+                    mode: ConvertMode::PtrToInt,
+                },
+                n,
+            );
+            let id = self.runtime_type(result, n)?;
+            let to = self.new_slot(PlaceTy::Declared(id), n);
+            self.runtime_store(to, &[Step::Field(0)], Ty::Scalar(Scalar::U64), word, n);
+            let value = self.pointer(to, n);
+            self.temp(result, Some(value));
+            return Some(value);
         }
         let [handle, ..] = self.runtime_row(RtOp::CodeBind, &[Arg::Value(descriptor)], n)?;
         self.runtime_carrier(result, handle, n)
@@ -593,22 +609,26 @@ impl Cx<'_, '_, '_> {
         result: TyId,
         n: NodeId,
     ) -> Option<ValueId> {
-        if self
-            .e
-            .pack_export_hash(self.p, &mut self.t, callable)
-            .is_none()
-        {
+        let Some((adapter_sig, _, _)) = self.e.pack_export_signature(self.p, &mut self.t, callable)
+        else {
             self.refuse(
                 "PACK-14",
                 n,
                 "the operation requires a closed type with a compiled witness",
             );
             return None;
-        }
+        };
         if !self.live() {
             return None;
         }
-        let [slot, ..] = self.runtime_row(RtOp::CodeSlotNew, &[Arg::Value(loader?)], n)?;
+        let sig_id = self.e.pack_sig_row(adapter_sig);
+        let [slot, ..] = self.runtime_row_with_ret(
+            RtOp::CodeSlotNew,
+            &[Arg::Value(loader?)],
+            None,
+            Some(sig_id),
+            n,
+        )?;
         self.runtime_carrier(result, slot, n)
     }
 

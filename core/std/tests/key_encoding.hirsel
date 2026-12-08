@@ -70,37 +70,3 @@ fn exact_key_encoding() -> bool {
         && same_encoding(hand, 42u8)
         && same_encoding(codec.key_u64(), 0x0102030405060708u64)
 }
-
-// expect: run inline_byte_key() = true
-fn inline_byte_key() -> bool {
-    let k: codec.Key[(Inline[u8, 3], u8)] = codec.key_of()
-    let x: Inline[u8, 3] = [0, 0xff, 0x80]
-    let mut encoded: Bytes = b""
-    codec.encode_key(k, mut encoded, (x, 7u8))
-    if encoded != b"\x00\xff\x80\x07" {
-        return false
-    }
-    let Ok((y, tail)) = codec.decode_key(k, b"\x00\xff\x81\x06") else {
-        return false
-    }
-    let Error(Truncated(at)) = codec.decode_key(k, b"\x00\xff") else {
-        return false
-    }
-    let empty: codec.Key[Inline[u8, 0]] = codec.key_of()
-    let zero: Inline[u8, 0] = [0; 0]
-    let Ok(_) = codec.decode_key(empty, b"") else {
-        return false
-    }
-    let key: codec.Key[Inline[u8, 3]] = codec.key_of()
-    let mut schema: Bytes = b""
-    let Ok(()) = codec.key_schema(key, mut schema) else {
-        return false
-    }
-    y[0] == 0
-        && y[1] == 0xff
-        && y[2] == 0x81
-        && tail == 6
-        && at == 2
-        && codec.encoded_key_len(empty, zero) == 0
-        && schema == b"\x04\x00\x00\x00\x00\x12\x03\x00\x00\x00\x03\x03\x03"
-}

@@ -254,7 +254,26 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
             TyKind::Adt(..) if self.word_like(t) => {
                 let u64t = Ty::Scalar(Scalar::U64);
-                let (x, y) = (self.read_bits(a, u64t, n), self.read_bits(b, u64t, n));
+                let word_ty = match self.rep(t) {
+                    Ok(Rep::Scalar(ty)) => ty,
+                    _ => u64t,
+                };
+                let (mut x, mut y) = (self.read_bits(a, word_ty, n), self.read_bits(b, word_ty, n));
+                if matches!(word_ty, Ty::Ptr(_)) {
+                    for v in [&mut x, &mut y] {
+                        let bits = self.value(u64t);
+                        self.inst(
+                            Inst::Convert {
+                                result: bits,
+                                flag: None,
+                                operand: *v,
+                                mode: ConvertMode::PtrToInt,
+                            },
+                            n,
+                        );
+                        *v = bits;
+                    }
+                }
                 self.scalars(x, y, join, eq_only, n);
             }
             TyKind::Adt(d, args) => {
@@ -431,8 +450,13 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             }
         }
         let args: Vec<Arg> = a.into_iter().chain(b).map(Arg::Value).collect();
+        let arg_tys: Vec<Option<Ty>> = a
+            .into_iter()
+            .chain(b)
+            .map(|v| Some(self.b.values[v.index()]))
+            .collect();
         let op = hirsel_core_ir::RtOp::CompareBytes;
-        let signature = self.e.sig(op.signature());
+        let signature = self.e.rt_call_signature(op, &arg_tys, None, None);
         let args = PoolRange::push(&mut self.b.pools.args, args);
         let ord = self.value(Ty::Scalar(Scalar::I8));
         let results = PoolRange::push(&mut self.b.pools.values, [ord]);

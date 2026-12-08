@@ -74,7 +74,11 @@ impl Cx<'_, '_, '_> {
                 self.list_branch(nonempty, copying, done, site);
                 self.start(copying);
                 let byte = PlaceTy::Value(Ty::Scalar(Scalar::U8));
-                let from = self.address(AddressBase::Value(src), &[], byte, site);
+                let from = if matches!(piece.render, Render::Literal(_)) {
+                    self.address(AddressBase::Value(src), &[Step::Byte(zero)], byte, site)
+                } else {
+                    self.address(AddressBase::Value(src), &[], byte, site)
+                };
                 let to = self.address(AddressBase::Value(data), &[Step::Byte(at)], byte, site);
                 self.inst(
                     Inst::Copy {

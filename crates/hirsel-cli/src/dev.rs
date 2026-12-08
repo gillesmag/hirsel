@@ -208,12 +208,19 @@ impl<'a> Supervisor<'a> {
             return self.open_packed(image, store, version);
         }
         let executable = self.directory.image(image.reference.number);
+        let tape = if self.options.record {
+            let tapes = crate::launcher::private_dir(self.directory.root.join("tapes"))?;
+            Some(launcher::next_tape(&tapes)?)
+        } else {
+            None
+        };
         if image.describe.is_none() {
             let mut child = launcher::start_plain(
                 launcher::plain(&executable, &self.options.arguments),
                 &self.options.workdir,
                 &self.listener,
                 self.options.timing,
+                tape.as_deref(),
                 self.places(&executable)?,
             )?;
             if let Some(status) = child.exited()? {
@@ -262,6 +269,7 @@ impl<'a> Supervisor<'a> {
                 )
             },
             self.options.timing,
+            tape.as_deref(),
             places,
             Some(self.telemetry.clone()),
             stopped,
@@ -856,9 +864,6 @@ fn supervise(
     compiler: hirsel_core_ids::CompilerIdentity,
     invocation: Request<Opt>,
 ) -> Result<i32, Error> {
-    if invocation.options.contains(&Opt::DevRecord) {
-        return Err("hirsel dev does not support --record. Use hirsel run --record PATH to record a local run".into());
-    }
     hirsel_core_driver::diagnostics::DiagnosticPaths::from_env(
         invocation.options.contains(&Opt::Json),
     )?;

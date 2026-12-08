@@ -4,7 +4,7 @@
 // expect: holds Plain -
 // expect: size Plain 8
 // expect: kind Owned own
-// expect: holds Owned resource,opaque
+// expect: holds Owned opaque
 // expect: size Owned 16
 // expect: kind Sending own
 // expect: size Sending 16

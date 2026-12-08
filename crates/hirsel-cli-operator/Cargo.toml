@@ -22,7 +22,6 @@ hirsel-core-ir = { path = "../hirsel-core-ir" }
 hirsel-distribution = { path = "../hirsel-distribution" }
 hirsel-guard = { path = "../hirsel-guard" }
 hirsel-envelope = { path = "../hirsel-envelope" }
-hirsel-durable-publish = { path = "../hirsel-durable-publish" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
 hirsel-pkg = { path = "../hirsel-pkg" }
 hirsel-rt-kernel = { path = "../hirsel-rt-kernel" }

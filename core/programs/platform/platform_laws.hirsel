@@ -78,7 +78,7 @@ fn pump(mut r: Rig, take reqs: List[launcher.Request]) waits {
             _ => None,
         }
         if let Some(l) = launch {
-            launcher.default_image_allowance(mut r.f, l.assembly, describe_of(l.assembly).n_place)
+            launcher.installed_image(mut r.f, clone(l.assembly), describe_of(l.assembly).n_place)
             list.push(
                 mut r.starts,
                 launcher.Child(group: clone(l.group), role: launcher.role_of(l.mode)),

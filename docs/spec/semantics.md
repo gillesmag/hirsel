@@ -474,9 +474,7 @@ parameters and a scalar result. Its body may use scalar literals, constant
 scalars, local variables, scalar operators, conditionals, range loops and
 checked scalar calls. The compiler checks that function's own body against
 the restriction. Callers use the declared attribute. Key length and bounded
-append use the same emitted words as the ordinary key encoding. The ordered key codec
-for `Inline[u8, n]` writes its `n` bytes in index order. Its key schema is the tuple
-of `n` unsigned bytes, including the empty tuple when `n` is zero.
+append use the same emitted words as the ordinary key encoding.
 
 **Revision.** A codec's encoder, decoder and describer are described functions
 ([PROG-9](programs.md#prog-9-code-descriptors)): a hand-made codec is

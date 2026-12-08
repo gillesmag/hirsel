@@ -5,7 +5,7 @@ use super::options::Options;
 use hirsel_pkg_registry::registry_select;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Serialize)]
 pub(super) struct ClosureRow {
@@ -22,6 +22,8 @@ pub(super) struct Report {
     pub(super) id: String,
     pub(super) root: Option<String>,
     pub(super) source: String,
+    pub(super) committed: Vec<PathBuf>,
+    pub(super) pending: Vec<PathBuf>,
     pub(super) previous_root: Option<String>,
     pub(super) cache: &'static str,
     pub(super) fetched: BTreeSet<String>,

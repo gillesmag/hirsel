@@ -39,7 +39,7 @@ tags!(Vector {
 
 tags!(Ty {
     0 => Scalar(part0),
-    1 => Ptr,
+    1 => Ptr(part0),
     2 => Vector(part0),
 });
 
@@ -69,7 +69,6 @@ tags!(Handle {
     11 => Inbox,
     12 => Secret,
     13 => Media,
-    15 => CodeSlot,
     16 => Held,
 });
 
@@ -109,6 +108,46 @@ tags!(FieldTy {
     24 => Dest,
     25 => Writer,
     26 => Code(part0),
+    27 => Ptr(part0),
+    28 => Descriptor(part0),
+    29 => CodeSlot(part0),
+});
+
+tags!(TokenKind {
+    0 => Region,
+    1 => RegionEntry,
+    2 => Writer,
+    3 => Dest,
+    4 => Context,
+    5 => Handle(part0),
+    6 => NoStorage,
+    7 => Env,
+});
+
+tags!(Pointee {
+    0 => Place(part0),
+    1 => Node(part0),
+    2 => Env(part0),
+    3 => Storage(part0),
+    4 => Static(part0),
+    5 => Function(part0),
+    6 => Descriptor(part0),
+    7 => Pack(part0),
+    8 => PackSlot(part0),
+    9 => PackEntry(part0),
+    10 => Token(part0),
+});
+
+tags!(CarrierKind {
+    0 => Empty,
+    1 => Block { block, len, capacity },
+    2 => Slice { from, lo, hi },
+    3 => Column { from, field @ index },
+    4 => Static { data, len },
+    5 => StaticComputed { data },
+    6 => DescriptorIdentity { descriptor },
+    7 => DescriptorRevision { descriptor },
+    8 => Frame { storage, len, capacity },
 });
 
 tags!(hirsel_core_layout::Body {
@@ -197,6 +236,7 @@ tags!(ConvertMode {
     4 => IntToFloat,
     5 => Reinterpret,
     6 => FloatResize,
+    7 => PtrToInt,
 });
 
 tags!(ArithMode {
@@ -231,7 +271,7 @@ tags!(ReadMode {
     0 => Bits,
     1 => Take,
     2 => DescriptorCode,
-    3 => ClosureCode,
+    3 => PackEntry,
 });
 
 tags!(SimdOp {
@@ -344,6 +384,8 @@ tags!(Inst {
     51 => SimdTernary { result, op, left, right, third },
     52 => SimdShuffle { result, left, right, lanes },
     53 => SimdExtract { result, operand, index },
+    54 => Closure { to, code, env },
+    55 => Carrier { to, kind },
 });
 
 tags!(LayoutQuery {
@@ -397,8 +439,8 @@ tags!(RtOp {
     9 => TryReceive { item },
     10 => LatestNew { item },
     11 => LatestHandle,
-    12 => LatestPublish,
-    13 => LatestRead,
+    12 => LatestPublish { item },
+    13 => LatestRead { item },
     14 => DestId,
     15 => CompareBytes,
     17 => Sha256Blocks,
@@ -448,10 +490,11 @@ tags!(RtOp {
     67 => Crc32c,
     66 => SecretShare,
     68 => Crc64Nvme,
-    // 69 and 70 were the retired CRC combine operations.
+    69 => Crc32cCombine,
+    70 => Crc64NvmeCombine,
     71 => Transfer { x, r },
     72 => SharedNew { item },
-    73 => SharedShare,
+    73 => SharedShare { item },
     74 => SharedRelease { item },
     76 => Sha512Blocks,
     77 => P384Verify,
@@ -464,8 +507,8 @@ tags!(RtOp {
     84 => ReceiveUntil { item },
     85 => WorkSteps,
     86 => GlueMark,
-    87 => GluePush,
-    88 => GluePop,
+    87 => GluePush { frame },
+    88 => GluePop { frame },
     89 => GlueCut,
     90 => CodeBind,
     91 => CodeLoad,
@@ -766,6 +809,7 @@ tags!(Callee {
     1 => Indirect(part0),
     2 => Runtime(part0),
     3 => PackExport(part0),
+    4 => Closure(part0),
 });
 
 tags!(Arg {

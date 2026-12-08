@@ -48,6 +48,6 @@ pub fn persist(path: &Path, value: &impl Serialize) -> io::Result<()> {
     serde_json::to_writer(&mut t, value)?;
     t.write_all(b"\n")?;
     let (_, staged) = t.into_parts();
-    hirsel_durable_publish::durable_publish_new(&staged, path)?;
+    hirsel_host_tools::durable_publish_new(&staged, path)?;
     staged.keep().map(drop).map_err(|e| e.error)
 }

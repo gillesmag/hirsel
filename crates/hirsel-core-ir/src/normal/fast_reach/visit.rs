@@ -45,20 +45,60 @@ impl FastReachState<'_, '_> {
             ),
             Inst::Alloc {
                 kind: AllocKind::Own { edge },
+                place,
                 ..
-            } => self.visit_field_refs(edge, false),
+            } => {
+                self.visit_field_refs(edge, false);
+                if let AllocPlace::LentFrame(a) = *place {
+                    self.visit_address(body, a, bepoch, slots_seen, addrs_seen);
+                }
+            }
             Inst::Alloc {
                 kind: AllocKind::Environment { ty } | AllocKind::Resource { ty, .. },
+                place,
                 ..
-            } => self.visit_type(ty.index(), false),
+            } => {
+                self.visit_type(ty.index(), false);
+                if let AllocPlace::LentFrame(a) = *place {
+                    self.visit_address(body, a, bepoch, slots_seen, addrs_seen);
+                }
+            }
+            Inst::Alloc { place, .. } => {
+                if let AllocPlace::LentFrame(a) = *place {
+                    self.visit_address(body, a, bepoch, slots_seen, addrs_seen);
+                }
+            }
             Inst::Drop { address, ty, .. } => {
                 self.visit_address(body, *address, bepoch, slots_seen, addrs_seen);
                 self.visit_type(ty.index(), false);
             }
             Inst::Mark { address, ty, .. } | Inst::Unmark { address, ty, .. } => {
                 self.visit_address(body, *address, bepoch, slots_seen, addrs_seen);
-                if let PlaceTy::Declared(ty) = *ty {
-                    self.visit_type(ty.index(), false);
+                match *ty {
+                    PlaceTy::Declared(ty) => self.visit_type(ty.index(), false),
+                    PlaceTy::Value(Ty::Ptr(pt)) => self.visit_pointee(pt.index(), false),
+                    PlaceTy::Value(_) => {}
+                }
+            }
+            Inst::Closure { to, .. } => {
+                self.visit_address(body, *to, bepoch, slots_seen, addrs_seen);
+            }
+            Inst::Carrier { to, kind } => {
+                self.visit_address(body, *to, bepoch, slots_seen, addrs_seen);
+                match *kind {
+                    CarrierKind::Slice { from, .. } | CarrierKind::Column { from, .. } => {
+                        self.visit_address(body, from, bepoch, slots_seen, addrs_seen);
+                    }
+                    CarrierKind::Frame { storage, .. } => {
+                        self.visit_address(body, storage, bepoch, slots_seen, addrs_seen);
+                    }
+                    CarrierKind::Static { data, .. } | CarrierKind::StaticComputed { data } => {
+                        self.visit_static(data.index());
+                    }
+                    CarrierKind::Empty
+                    | CarrierKind::Block { .. }
+                    | CarrierKind::DescriptorIdentity { .. }
+                    | CarrierKind::DescriptorRevision { .. } => {}
                 }
             }
             Inst::Release { ty, .. } | Inst::CompactWidth { ty, .. } => {
@@ -82,7 +122,6 @@ impl FastReachState<'_, '_> {
             | Inst::MulAdd { .. }
             | Inst::ScalarUnary { .. }
             | Inst::UpdateMask { .. }
-            | Inst::Alloc { .. }
             | Inst::Free { .. }
             | Inst::Copy { .. }
             | Inst::Grow { .. }

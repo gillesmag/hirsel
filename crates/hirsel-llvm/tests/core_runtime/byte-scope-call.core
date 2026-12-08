@@ -27,7 +27,7 @@ b3(v6: bool):
 }
 fn f1 = n1 g1 cold {
   addr a0 = v0 : u64
-b0(v0: ptr, v1: u64):
+b0(v0: ptr(place u64), v1: u64):
   address a0
   v2: u64 = read a0
   v3: bool = lt v2, v1

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::OpenOptionsExt,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -187,22 +187,10 @@ fn mint_token(directory: &Path, subject: &str, lifetime: u64) -> io::Result<Stri
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&path)
         .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
-    let metadata = key_file.metadata()?;
-    if !metadata.is_file() {
+    if !key_file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "expected a local dev issuer file",
-        ));
-    }
-    // SAFETY: geteuid reads process credentials and takes no pointer arguments.
-    let uid = unsafe { libc::geteuid() };
-    if metadata.uid() != uid || metadata.mode() & 0o077 != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!(
-                "{} must be owned by the effective user with no group or other permissions. Set owner-only permissions with chmod 600.",
-                path.display(),
-            ),
         ));
     }
     let invalid_key = || {

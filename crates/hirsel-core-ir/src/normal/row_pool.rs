@@ -85,6 +85,7 @@ pub(super) fn decode_payload<'b>(
     let mut input = Read::new(bytes, BODY_MAGIC, budget)?;
     let types = read_types(&mut input, budget, rows)?;
     let signatures = Wire::read(&mut input)?;
+    let pointees = Wire::read(&mut input)?;
     let static_count = input.count()?;
     let statics = input.read_vec(static_count, Read::static_data)?;
     let instances = Wire::read(&mut input)?;
@@ -93,6 +94,7 @@ pub(super) fn decode_payload<'b>(
     let module = Module {
         types,
         signatures,
+        pointees,
         statics,
         instances,
         functions,

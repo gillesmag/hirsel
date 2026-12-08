@@ -182,14 +182,11 @@ impl Role {
         }
     }
 
-    /// OWN-2 holds bits carried directly by a built-in role. Every resource,
-    /// scoped or region role carries its kind's hold category.
+    /// OWN-2 holds bits carried directly by a built-in role. Every `Resource`, `Scoped`,
+    /// and `Region` role inherits its kind's hold bit automatically so no role can omit it.
     pub(super) fn holds(self) -> u8 {
         let base = match self.kind() {
-            Kind::Resource => match self {
-                Role::Latest | Role::Sender | Role::Receiver => H_COMMUNICATION_HANDLE,
-                _ => H_OTHER_RESOURCE,
-            },
+            Kind::Resource => H_RESOURCE,
             Kind::Scoped => H_SCOPED,
             Kind::Region => H_REGION,
             Kind::Own | Kind::Counted | Kind::Plain | Kind::Generic => 0,
@@ -257,7 +254,6 @@ impl Role {
             Self::Socket => Handle::Socket,
             Self::Flow => Handle::Flow,
             Self::Held => Handle::Held,
-            Self::CodeSlot => Handle::CodeSlot,
             Self::Secret => Handle::Secret,
             Self::Media => Handle::Media,
             Self::Causes => Handle::Causes,

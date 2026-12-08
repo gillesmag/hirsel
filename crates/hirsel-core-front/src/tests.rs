@@ -650,13 +650,15 @@ fn causes_iteration_reads_complete_cells_and_preserves_order() {
         // They are ordinary owned fixture blocks; f only borrows the chain. A cell is
         // core's 32-byte Cause, the Fail String carrier at 0 and the site at 24, then
         // the next cell at 32; Overflow is the capacity niche 2^63 + 0 (FORM #75).
-        let mut fixture = format!(
-            "{}\nsig g{g} = () -> (u64)\ninst n{instance} = app@1/fixture/causes [] []\nfn f{entry} = n{instance} g{g} {{\nslot s0 = t{}\naddr a0 = s0 : t{}\naddr a1 = a0 : ptr\n",
-            text::print(m),
-            cs.0,
-            cs.0
-        );
-        let words = [
+        // Each cell is a boxed Cause; its message bytes a `String`'s buffer.
+        let cause = m
+            .types
+            .iter()
+            .position(|t| t.name.ends_with("Cause"))
+            .unwrap();
+        let node_ptr = format!("ptr(node box t{cause})");
+        let bytes_ptr = "ptr(storage seq u8)";
+        let words: [(&str, u64, &str, u64); 8] = [
             ("v1", 8, "u64", 4),
             ("v1", 16, "u64", 8),
             ("v1", 24, "u64", 17),
@@ -664,25 +666,25 @@ fn causes_iteration_reads_complete_cells_and_preserves_order() {
             ("v3", 8, "u64", 0),
             ("v3", 16, "u64", 1u64 << 63),
             ("v3", 24, "u64", 23),
-            ("v3", 32, "ptr", 0),
+            ("v3", 32, node_ptr.as_str(), 0),
         ];
         let k = words.len();
+        let (data_at, next_at, bytes_at) = (k + 2, k + 3, k + 4);
+        let (data_off, next_off, result) = (10 + 2 * k, 11 + 2 * k, 12 + 2 * k);
+        let mut fixture = format!(
+            "{}\nsig g{g} = () -> (u64)\ninst n{instance} = app@1/fixture/causes [] []\nfn f{entry} = n{instance} g{g} {{\nslot s0 = t{}\naddr a0 = s0 : t{}\naddr a1 = a0 byte v{data_off} : {node_ptr}\n",
+            text::print(m),
+            cs.0,
+            cs.0
+        );
         for (i, (base, _, ty, _)) in words.iter().enumerate() {
             fixture += &format!("addr a{} = {base} byte v{} : {ty}\n", i + 2, 10 + 2 * i);
         }
-        // Each cell is a boxed Cause; its message bytes a `String`'s buffer.
-        let cause = m
-            .types
-            .iter()
-            .position(|t| t.name.ends_with("Cause"))
-            .unwrap();
-        let (data_at, next_at, bytes_at) = (k + 2, k + 3, k + 4);
-        let (data_off, next_off, result) = (10 + 2 * k, 11 + 2 * k, 12 + 2 * k);
         fixture += &format!(
-            "addr a{data_at} = v1 byte v{data_off} : ptr\naddr a{next_at} = v1 byte v{next_off} : ptr\naddr a{bytes_at} = v6 : u32\nb0:\nlive s0\nv0: u64 = const 40\nv1: ptr, v2: u64 = alloc for box t{cause} v0 align 8 charge v0\nv3: ptr, v4: u64 = alloc for box t{cause} v0 align 8 charge v0\nv5: u64 = const 8\nv6: ptr, v7: u64 = alloc for seq u8 capacity v5 align 1 charge v5\nv8: u64 = const 17\nv9: u32 = const 1635017060\naddress a{bytes_at}\nstore a{bytes_at}, v9\n"
+            "addr a{data_at} = v1 byte v{data_off} : {bytes_ptr}\naddr a{next_at} = v1 byte v{next_off} : {node_ptr}\naddr a{bytes_at} = v6 : u32\nb0:\nlive s0\nv0: u64 = const 40\nv1: {node_ptr}, v2: u64 = alloc for box t{cause} v0 align 8 charge v0\nv3: {node_ptr}, v4: u64 = alloc for box t{cause} v0 align 8 charge v0\nv5: u64 = const 8\nv6: {bytes_ptr}, v7: u64 = alloc for seq u8 capacity v5 align 1 charge v5\nv8: u64 = const 17\nv9: u32 = const 1635017060\naddress a{bytes_at}\nstore a{bytes_at}, v9\n"
         );
         for (i, (_, offset, ty, bits)) in words.iter().enumerate() {
-            let bits = if *ty == "ptr" {
+            let bits = if ty.starts_with("ptr(") {
                 format!("0x{bits:x}")
             } else {
                 bits.to_string()
@@ -886,11 +888,11 @@ inst n{inst} = app@1/fixture/entry [] []
 fn f{entry} = n{inst} g{g} {{
  slot s0 = t{ty}
  addr a0 = s0 : t{ty}
- addr a1 = a0 byte v1 : ptr
+ addr a1 = a0 byte v1 : ptr(static d{data})
  addr a2 = a0 byte v2 : u64
  b0:
   live s0
-  v0: ptr = static d{data}
+  v0: ptr(static d{data}) = static d{data}
   v1: u64 = const 0
   v2: u64 = const 8
   v3: u64 = const 16

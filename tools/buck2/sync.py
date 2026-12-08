@@ -411,7 +411,7 @@ def first_party(meta: dict, resolution: Resolution) -> str:
                           else {"HIRSEL_CORE_RT_ARCHIVE": "//:core-native-runtime-fixture-pic"} if binary == "hirsel-llvm-unittest" or program_llvm else None)
             return dict(data=test_data(binary, name, package_dir, src),
                         files_env=(files_env or {}) | TEST_FILES_ENV.get(binary, {}) or None,
-                        native_tools=True if core_native or program_llvm or sdk_manifest or name == "hirsel-driver-tests" or binary in ("hirsel-llvm-unittest", "hirsel-core-driver-unittest", "hirsel-cli-unittest", "hirsel-cli-launcher-unittest", "hirsel-cli-operator-unittest", "hirsel-cli-package-unittest", "hirsel-test-runner-unittest") else None)
+                        native_tools=True if core_native or program_llvm or sdk_manifest or name == "hirsel-driver-tests" or binary in ("hirsel-llvm-unittest", "hirsel-core-driver-unittest", "hirsel-cli-unittest", "hirsel-cli-launcher-unittest", "hirsel-cli-operator-unittest", "hirsel-test-runner-unittest") else None)
         lib = next((t for t in package["targets"] if set(t["kind"]) & {"lib", "rlib", "staticlib"}), None)
         build = next((t for t in package["targets"] if t["kind"] == ["custom-build"]), None)
         build_script = None

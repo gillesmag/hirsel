@@ -69,7 +69,6 @@ fn registry_open_serve(
     serving_fields.n_place = n_place
     serving_fields.n_place_explicit = true
     let startup = ServingStartup(
-        places: None,
         front: take front_end,
         lifecycle: LifecycleStartup(
             stream: take ctrl_place,

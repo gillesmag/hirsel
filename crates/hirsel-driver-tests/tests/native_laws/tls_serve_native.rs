@@ -961,8 +961,10 @@ mod tls_serve_laws {
         assert!(output.stdout.is_empty());
     }
 
-    /// TL3: `hello` denies connected and Unix-listener sockets; `accept`
-    /// denies a sign-only key before sending a ServerHello.
+    /// TL3's server cases at program level: `hello` on a socket from
+    /// `host.connect` and on one from a Unix listener, and `accept` with a
+    /// key granted `sign(p256)` only, are each `Denied`, and the client sees
+    /// no ServerHello.
     #[test]
     fn tl3_server_authority_before_effect() {
         for backend in BACKENDS {
@@ -976,15 +978,13 @@ mod tls_serve_laws {
         assert_eq!(server.line(), "hello denied");
         server.finish();
 
-        let sockets = files().join("sock");
-        let _ = std::fs::remove_file(sockets.join("s.sock")); // Shared across backends.
-        // Keep the client address short even under a long TMPDIR.
-        let alias = tempfile::tempdir_in("/tmp").unwrap();
-        let socket_root = alias.path().join("sock");
-        std::os::unix::fs::symlink(&sockets, &socket_root).unwrap();
+        // The files are shared by both engines' runs: bind afresh.
+        let path = files().join("sock/s.sock");
+        let _ = std::fs::remove_file(&path);
         let mut server = Server::start(backend, &["unix", "alpha", "--"]);
-        let mut unix = std::os::unix::net::UnixStream::connect(socket_root.join("s.sock")).unwrap();
-        // The denied hello may already have closed the socket before this write.
+        let mut unix = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        // A ClientHello's record header: hello never reads it, and may
+        // already have released the socket, so the write may meet EPIPE.
         let _ = unix.write_all(b"\x16\x03\x01\x00\x00");
         assert_eq!(server.line(), "hello denied");
         server.finish();

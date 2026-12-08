@@ -28,7 +28,7 @@ fn f1 = n1 g1 {
   addr a1 = a0 field 0 : u64
   addr a2 = a0 field 1 : u64
   addr a3 = a0 field 2 : u64
-b0(v0: ptr, v1: u64):
+b0(v0: ptr(place t0), v1: u64):
   v2: u64 = const 0
   v3: bool = eq v1, v2
   branch v3, b1, b2

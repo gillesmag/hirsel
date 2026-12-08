@@ -268,20 +268,11 @@ fn pack_members(
         )
     };
     ar(&["rcD", format, "product.a", "@members.rsp"])?;
-    let mut rewrite = crate::tool_inputs::tool_command(dir.join("llvm-objcopy"));
-    rewrite
-        .current_dir(work)
-        .args(["--redefine-syms=symbols", strip_option]);
-    match names.target.object_format() {
-        ObjectFormat::Elf => {
-            // The pinned GNU/Linux Rust std saves the host's argc and argv
-            // at load time. Omit that hook (EMB-3), not other runtime lifecycle
-            // sections. FFI-3 already excludes these sections from package inputs.
-            rewrite.arg("--remove-section=.init_array.00099");
-        }
-        ObjectFormat::MachO => {}
-    }
-    command(rewrite.arg("product.a"))?;
+    command(
+        crate::tool_inputs::tool_command(dir.join("llvm-objcopy"))
+            .current_dir(work)
+            .args(["--redefine-syms=symbols", strip_option, "product.a"]),
+    )?;
     ar(&["rbsD", format, "0.o", "product.a", "exports.o"])?;
     Ok(fs::read(work.join("product.a"))?)
 }

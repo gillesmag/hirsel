@@ -159,7 +159,7 @@ pub fn export(
         fs::create_dir_all(path.parent().unwrap())?;
         fs::write(path, bytes)?;
     }
-    hirsel_durable_publish::durable_publish(stage.path(), &destination)?;
+    hirsel_host_tools::durable_publish(stage.path(), &destination)?;
     Ok(())
 }
 

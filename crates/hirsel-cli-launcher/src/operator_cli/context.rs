@@ -177,7 +177,7 @@ fn identity_file(
                 .set_permissions(fs::Permissions::from_mode(0o600))?;
             generate(staged.as_file_mut())?;
             let (_, staged) = staged.into_parts();
-            match hirsel_durable_publish::durable_publish_new(&staged, &path) {
+            match hirsel_host_tools::durable_publish_new(&staged, &path) {
                 Ok(()) => drop(staged.keep()?),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
                 Err(e) => return Err(e),
@@ -239,7 +239,7 @@ fn save(dir: &Path, name: String, pin: Pin) -> Result<(), Failure> {
     let mut staged = tempfile::NamedTempFile::new_in(dir).map_err(Failure::io)?;
     serde_json::to_writer(&mut staged, &contexts).map_err(Failure::context)?;
     let (_, staged) = staged.into_parts();
-    hirsel_durable_publish::durable_publish(&staged, &path).map_err(Failure::io)?;
+    hirsel_host_tools::durable_publish(&staged, &path).map_err(Failure::io)?;
     staged.keep().map(drop).map_err(|e| Failure::io(e.error))
 }
 

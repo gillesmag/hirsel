@@ -168,7 +168,7 @@ struct Scopes {
     admitting: Option<(crate::funding::Payer, u64)>,
     contained: Option<crate::foreign::contained::TaskInstances>,
     root_refusal: *const crate::cause::Cause,
-    glue: Vec<[u64; 4]>,
+    glue: Vec<crate::glue::GlueEntry>,
     scratch: Option<std::ptr::NonNull<TaskScratch>>,
 }
 

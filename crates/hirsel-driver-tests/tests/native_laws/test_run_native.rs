@@ -268,7 +268,7 @@ fn inspect_foreign_header_matches_the_c_adapter() {
     use object::{Object, ObjectSection};
 
     let law = PackageLaw::new();
-    law.manifest("ffi_laws", "local/ffi_laws", "1.0.0", r#"sources: [("laws.hirsel", "laws"), ("native.hirsel", "native")], dependencies: [], foreign: Some([("native", Native(symbols: "hfl_", archives: [ArchiveFile(target: "aarch64-apple-darwin", file: "unbuilt.a", sha256: "0000000000000000000000000000000000000000000000000000000000000000")]))]),"#);
+    law.manifest("ffi_laws", "local/ffi_laws", "1.0.0", r#"sources: [("laws.hirsel", "laws"), ("native.hirsel", "native")], dependencies: [], foreign: Some([("native", Native(symbols: "hfl_", archives: []))]),"#);
     law.write(
         "ffi_laws/laws.hirsel",
         "pub opaque type Laws {}\npub opaque type Obj {}\n",
@@ -285,13 +285,6 @@ pub fn done(f: Foreign[laws.Laws])
         "--foreign-header",
         "local/ffi_laws@1/native",
     ]));
-    PackageLaw::refuse(
-        law.run(&["check", law.path("ffi_laws").to_str().unwrap()]),
-        &format!(
-            "{}: foreign.native: archive \"unbuilt.a\" does not exist",
-            law.path("ffi_laws/hirsel.hcfg").display()
-        ),
-    );
     law.write("ffi_laws/native.h", header);
     law.write(
         "ffi_laws/native.c",

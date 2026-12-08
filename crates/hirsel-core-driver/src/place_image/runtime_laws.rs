@@ -157,7 +157,7 @@ fn f0 = n0 g0 {
   addr a1 = a0 byte v1 : u8
   addr a2 = a0 case 1 0 : t0
   addr a3 = a2 field 0 : u8
-b0(v0: ptr):
+b0(v0: ptr(place t1)):
   step
   call f1 g1 ()
   step

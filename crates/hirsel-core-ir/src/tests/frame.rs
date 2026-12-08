@@ -68,6 +68,9 @@ fn returnable_calls_use_the_partition_type_numbers() {
         fn signature(&mut self, s: SigId) -> SigId {
             s
         }
+        fn pointee(&mut self, p: PtId) -> PtId {
+            p
+        }
         fn function(&mut self, f: FuncId) -> FuncId {
             f
         }
@@ -113,12 +116,12 @@ fn frame_obligations_require_refund_edges_for_nested_drop_failures() {
         ("rc t0", true),
         ("arc t0", true),
         ("shared t0", true),
-        ("ownfn g1", true),
+        ("ownfn g2", true),
         ("held", true),
         ("rc t2", false),
         ("arc t2", false),
         ("shared t2", false),
-        ("array 0 ownfn g1", false),
+        ("array 0 ownfn g2", false),
     ] {
         let fixture = format!(
             r#"core v1
@@ -126,14 +129,15 @@ type t0 = resource "Fallible" drop f1 {{ value: u64 }}
 type t1 = own "Holder" {{ inner: {field} }}
 type t2 = own "Plain" {{ value: u64 }}
 sig g0 = (&take t1) -> ()
-sig g1 = (ptr) -> ()
+sig g1 = (ptr(node t0)) -> ()
+sig g2 = (ptr(token env)) -> ()
 inst n0 = p@0/m/drop_holder [] []
 inst n1 = core@1/frame_test/Fallible.drop [] []
 fn f0 = n0 g0 {{
   slot s0 = u64
   addr a0 = s0 : u64
   addr a1 = v0 : t1
-b0(v0: ptr):
+b0(v0: ptr(place t1)):
   live s0
   address a0
   address a1
@@ -152,7 +156,7 @@ b3:
   return
 }}
 fn f1 = n1 g1 {{
-b0(v0: ptr):
+b0(v0: ptr(node t0)):
   raise unwrap
 }}
 "#,

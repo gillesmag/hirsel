@@ -18,10 +18,14 @@ struct SignatureRows {
     refused: bool,
 }
 
+use crate::layout::CarriedShape;
+
 #[derive(Clone, Copy)]
 enum RowDemand {
     Fixed(TyId),
     Row(TyId),
+    Ptr(TyId),
+    MutPtr(TyId),
 }
 
 impl RowDemand {
@@ -34,7 +38,22 @@ impl RowDemand {
         match self {
             Self::Fixed(ty) => e.fixed_row(p, t, ty),
             Self::Row(ty) => e.type_row(p, t, ty).ok_or(UNBUILT),
+            Self::Ptr(_) | Self::MutPtr(_) => unreachable!("pointer demand binds to Ty"),
         }
+    }
+    fn bind_ptr(
+        self,
+        e: &mut Emitter,
+        p: &Program,
+        t: &mut impl TyRead,
+    ) -> Result<Ty, &'static str> {
+        let (Self::Ptr(ty) | Self::MutPtr(ty)) = self else {
+            unreachable!("row demand binds to TypeId")
+        };
+        let Carried::Value(v) = e.carried_of(p, t, ty).ok_or(UNBUILT)? else {
+            return Err(UNBUILT);
+        };
+        Ok(v)
     }
 }
 
@@ -61,24 +80,46 @@ impl SignatureRecipe {
                 let ty = subst(t, q.ty, arguments);
                 let (shape, carried) = carriage(p, t, ty)?;
                 let (param, demand, convert) = match (q.mode, carried) {
-                    (Mode::Mut, Carried::Value(value)) => (
+                    (Mode::Mut, CarriedShape::Scalar(s)) => (
                         Param::Address {
-                            place: PlaceTy::Value(value),
+                            place: PlaceTy::Value(Ty::Scalar(s)),
                             loan: Loan::Mut,
                         },
                         None,
                         false,
                     ),
-                    (Mode::Mut, Carried::Nothing) => {
+                    (Mode::Mut, CarriedShape::Vector(v)) => (
+                        Param::Address {
+                            place: PlaceTy::Value(Ty::Vector(v)),
+                            loan: Loan::Mut,
+                        },
+                        None,
+                        false,
+                    ),
+                    (Mode::Mut, CarriedShape::Pointer) => (
+                        Param::Address {
+                            place: PlaceTy::Value(Ty::Scalar(Scalar::U64)),
+                            loan: Loan::Mut,
+                        },
+                        Some(RowDemand::MutPtr(shape)),
+                        false,
+                    ),
+                    (Mode::Mut, CarriedShape::Nothing) => {
                         (address(Loan::Mut), Some(RowDemand::Row(ty)), false)
                     }
-                    (mode, Carried::Address) => (
+                    (mode, CarriedShape::Address) => (
                         address(loan(mode)),
                         Some(RowDemand::Fixed(shape)),
                         mode != Mode::Mut,
                     ),
-                    (_, Carried::Value(value)) => (Param::Value(value), None, false),
-                    (_, Carried::Nothing) => continue,
+                    (_, CarriedShape::Scalar(s)) => (Param::Value(Ty::Scalar(s)), None, false),
+                    (_, CarriedShape::Vector(v)) => (Param::Value(Ty::Vector(v)), None, false),
+                    (_, CarriedShape::Pointer) => (
+                        Param::Value(Ty::Scalar(Scalar::U64)),
+                        Some(RowDemand::Ptr(shape)),
+                        false,
+                    ),
+                    (_, CarriedShape::Nothing) => continue,
                 };
                 if matches!(param, Param::Address { .. }) && fd.anchors.contains(&(i as u32)) {
                     anchors.push(signature.params.len() as u32);
@@ -93,12 +134,16 @@ impl SignatureRecipe {
             signature.never = matches!(t.kind(ty), TyKind::Never);
             let (shape, carried) = carriage(p, t, ty)?;
             match carried {
-                Carried::Address => {
+                CarriedShape::Address => {
                     result = Some(RowDemand::Fixed(shape));
                     signature.anchors = std::mem::take(&mut anchors);
                 }
-                Carried::Value(value) => signature.results.push(value),
-                Carried::Nothing => {}
+                CarriedShape::Scalar(s) => signature.results.push(Ty::Scalar(s)),
+                CarriedShape::Vector(v) => signature.results.push(Ty::Vector(v)),
+                CarriedShape::Pointer => {
+                    result = Some(RowDemand::Ptr(shape));
+                }
+                CarriedShape::Nothing => {}
             }
             Some(())
         };
@@ -125,29 +170,47 @@ impl SignatureRows {
         abi: scalar_abi::SignatureAbi,
     ) -> Result<(Signature, scalar_abi::SignatureAbi), &'static str> {
         for &(i, demand) in &self.params {
-            let row = demand.bind(e, p, t)?;
-            let Param::Address { place, .. } = &mut signature.params[i] else {
-                unreachable!("only a signature address has a row operand");
-            };
-            *place = PlaceTy::Declared(row);
+            match demand {
+                RowDemand::Ptr(_) => {
+                    let ty = demand.bind_ptr(e, p, t)?;
+                    signature.params[i] = Param::Value(ty);
+                }
+                RowDemand::MutPtr(_) => {
+                    let ty = demand.bind_ptr(e, p, t)?;
+                    signature.params[i] = Param::Address {
+                        place: PlaceTy::Value(ty),
+                        loan: Loan::Mut,
+                    };
+                }
+                RowDemand::Fixed(_) | RowDemand::Row(_) => {
+                    let row = demand.bind(e, p, t)?;
+                    let Param::Address { place, .. } = &mut signature.params[i] else {
+                        unreachable!("only a signature address has a row operand");
+                    };
+                    *place = PlaceTy::Declared(row);
+                }
+            }
         }
         // A later refusal must still demand the earlier parameter layouts.
         if self.refused {
             return Err(UNBUILT);
         }
         if let Some(demand) = self.result {
-            signature.dest = Some(demand.bind(e, p, t)?);
+            match demand {
+                RowDemand::Ptr(_) => signature.results.push(demand.bind_ptr(e, p, t)?),
+                _ => signature.dest = Some(demand.bind(e, p, t)?),
+            }
         }
         Ok((signature, abi))
     }
 }
 
 /// The type whose row supplies a place and its source carriage.
-fn carriage(p: &Program, t: &impl TyRead, mut ty: TyId) -> Option<(TyId, Carried)> {
+fn carriage(p: &Program, t: &impl TyRead, mut ty: TyId) -> Option<(TyId, CarriedShape)> {
     while let TyKind::Anchored(inner, _) | TyKind::View(inner) = *t.kind(ty) {
         ty = inner;
     }
-    Some((ty, crate::layout::carried(&p.decls, t, ty)?))
+    Some((ty, crate::layout::carried_shape(&p.decls, t, ty)?))
 }
 
 fn address(loan: Loan) -> Param {
@@ -175,10 +238,28 @@ impl Emitter {
         crate::cost_scope!("phase", "layout/drop recipes");
         let fd = &p.fns[f];
         if fd.drop_of.is_some() {
-            return Ok((finalizer_signature(), scalar_abi::SignatureAbi::default()));
+            let target_ty = if arguments.is_empty() {
+                fd.params[0].ty
+            } else {
+                subst(t, fd.params[0].ty, arguments)
+            };
+            let row = self.type_row(p, t, target_ty).ok_or(UNBUILT)?;
+            return Ok((
+                finalizer_signature(self, row),
+                scalar_abi::SignatureAbi::default(),
+            ));
         }
         if fd.clone_of.is_some() {
-            return Ok((clone_body_signature(), scalar_abi::SignatureAbi::default()));
+            let target_ty = if arguments.is_empty() {
+                fd.params[0].ty
+            } else {
+                subst(t, fd.params[0].ty, arguments)
+            };
+            let row = self.type_row(p, t, target_ty).ok_or(UNBUILT)?;
+            return Ok((
+                clone_body_signature(self, row),
+                scalar_abi::SignatureAbi::default(),
+            ));
         }
         if arguments.is_empty() {
             let slots = p

@@ -143,7 +143,9 @@ fn body_shape<'a>(m: &Module, f: &Function, b: &'a Body) -> Shape<'a> {
             Inst::Pointer { result, address } => defs[result.index()] = Def::Pointer(address),
             Inst::Read {
                 result, address, ..
-            } if b.values[result.index()] == Ty::Ptr => defs[result.index()] = Def::Read(address),
+            } if matches!(b.values[result.index()], Ty::Ptr(_)) => {
+                defs[result.index()] = Def::Read(address)
+            }
             _ => {}
         }
     }
@@ -536,7 +538,7 @@ impl Derive<'_> {
             Loc::Carrier(_, o) => {
                 let n = match info.ty {
                     PlaceTy::Value(Ty::Scalar(s)) => s.size(),
-                    PlaceTy::Value(Ty::Ptr) => POINTER,
+                    PlaceTy::Value(Ty::Ptr(_)) => POINTER,
                     PlaceTy::Value(Ty::Vector(v)) => v.size(),
                     PlaceTy::Declared(t) if carrier(self.m, t) => SEQ_CARRIER,
                     PlaceTy::Declared(_) => return None,
@@ -844,9 +846,9 @@ impl<'a> Seal<'a> {
                 match place {
                     AllocPlace::Like(v) => self.used(v, Use::Block),
                     AllocPlace::Region(v)
-                    | AllocPlace::LentFrame(v)
                     | AllocPlace::ByteTail(v)
                     | AllocPlace::FilePartner(v) => self.used(v, Use::Other),
+                    AllocPlace::LentFrame(a) => self.whole(a),
                     AllocPlace::Current
                     | AllocPlace::ByteHead
                     | AllocPlace::FileBuffer
@@ -882,10 +884,15 @@ impl<'a> Seal<'a> {
             Inst::Call { call } => {
                 let site = &b.calls[call.index()];
                 let sig = &self.m.signatures[site.signature.index()];
-                if let crate::Callee::Indirect(v) | crate::Callee::PackExport(v) = site.callee {
-                    self.used(v, Use::Other);
+                match site.callee {
+                    crate::Callee::Indirect(v) | crate::Callee::PackExport(v) => {
+                        self.used(v, Use::Other);
+                    }
+                    crate::Callee::Closure(a) => self.whole(a),
+                    crate::Callee::Direct(_) | crate::Callee::Runtime(_) => {}
                 }
                 let skip = usize::from(sig.dest.is_some());
+                let param_skip = usize::from(matches!(site.callee, crate::Callee::Closure(_)));
                 for (i, arg) in site
                     .args
                     .get(&b.pools.args)
@@ -897,7 +904,7 @@ impl<'a> Seal<'a> {
                         Arg::Value(v) => self.used(v, Use::Other),
                         // The destination is a fresh place, never a parameter's.
                         Arg::Address(a) if i < skip => self.whole(a),
-                        Arg::Address(a) => self.lend(a, site.callee, sig, i - skip),
+                        Arg::Address(a) => self.lend(a, site.callee, sig, i - skip + param_skip),
                     }
                 }
             }
@@ -956,6 +963,47 @@ impl<'a> Seal<'a> {
             Inst::Share { node, .. }
             | Inst::Release { node, .. }
             | Inst::TryUnwrap { node, .. } => self.used(node, Use::Other),
+            Inst::Closure { to, code, env } => {
+                self.whole(to);
+                self.used(code, Use::Other);
+                self.used(env, Use::Other);
+            }
+            Inst::Carrier { to, kind } => {
+                self.whole(to);
+                match kind {
+                    crate::CarrierKind::Empty
+                    | crate::CarrierKind::Static { .. }
+                    | crate::CarrierKind::StaticComputed { .. } => {}
+                    crate::CarrierKind::Block {
+                        block,
+                        len,
+                        capacity,
+                    } => {
+                        self.used(block, Use::Other);
+                        self.used(len, Use::Other);
+                        self.used(capacity, Use::Other);
+                    }
+                    crate::CarrierKind::Slice { from, lo, hi } => {
+                        self.whole(from);
+                        self.used(lo, Use::Other);
+                        self.used(hi, Use::Other);
+                    }
+                    crate::CarrierKind::Column { from, .. } => self.whole(from),
+                    crate::CarrierKind::DescriptorIdentity { descriptor }
+                    | crate::CarrierKind::DescriptorRevision { descriptor } => {
+                        self.used(descriptor, Use::Other);
+                    }
+                    crate::CarrierKind::Frame {
+                        storage,
+                        len,
+                        capacity,
+                    } => {
+                        self.whole(storage);
+                        self.used(len, Use::Other);
+                        self.used(capacity, Use::Other);
+                    }
+                }
+            }
             Inst::Const { .. }
             | Inst::LayoutConst { .. }
             | Inst::ReadStatic { .. }

@@ -40,6 +40,7 @@ QUIC_REV = 'aa80186af7819452587de4dad439f247be3e1602'
 
 QNS_CASES = ('handshake', 'transfer', 'multiplexing', 'retry', 'resumption', 'zerortt', 'http3')
 ACTIVE_CASES = QNS_CASES
+UNSUPPORTED_CASES = ()
 H3_GRANTS = [
     '--grant', 'Clock', '--grant', 'Random', '--grant', 'Stdout', '--grant', 'Stderr',
     '--grant', 'Tasks',

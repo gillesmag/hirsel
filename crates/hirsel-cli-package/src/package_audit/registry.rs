@@ -27,10 +27,10 @@ pub(crate) fn check_add(
             compiler,
             registry,
             id,
-            (root, None),
+            root,
             origin,
             shared.unwrap_or(0),
-            trial.workspace.library_root(),
+            None,
         )?;
         let report = findings
             .into_iter()
@@ -51,15 +51,7 @@ pub(crate) fn check_add(
     {
         // No member inherits the row, so the lock omits it; its card comes from the
         // declaration check.
-        let (unused, unbound) = unbound(
-            compiler,
-            registry,
-            id,
-            (root, None),
-            origin,
-            ceiling,
-            trial.workspace.library_root(),
-        )?;
+        let (unused, unbound) = unbound(compiler, registry, id, root, origin, ceiling, None)?;
         findings.extend(unused);
         checked.authority.extend(unbound.authority);
         checked
@@ -81,10 +73,10 @@ pub(crate) fn unbound(
     compiler: hirsel_core_ids::CompilerIdentity,
     registry: &mut Registry,
     id: &Id,
-    (root, trial): (Root, Option<Library>),
+    root: Root,
     origin: &Origin,
     ceiling: u32,
-    libraries: Option<&std::path::Path>,
+    trial: Option<Library>,
 ) -> Result<(BTreeMap<Id, Finding>, crate::package_audit::Checked), Failure> {
     // The workspace lock omits unused shared rows. Resolve this declaration with
     // the same carrier walk and compiler checks as a member inheriting the row.
@@ -101,9 +93,8 @@ pub(crate) fn unbound(
         dir.path().join("main.hirsel"),
         "pub fn main() -> Result[(), Exit] { Ok(()) }\n",
     )?;
-    let workspace = Workspace::discover_for(dir.path(), true)?
-        .ok_or("missing declaration check workspace")?
-        .with_library_root(libraries);
+    let workspace =
+        Workspace::discover_for(dir.path(), true)?.ok_or("missing declaration check workspace")?;
     let cached = trial.into_iter().map(|lib| (root, lib)).collect();
     let res = Resolution::resolve_cached(
         workspace,

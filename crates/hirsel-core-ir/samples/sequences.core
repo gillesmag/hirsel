@@ -39,6 +39,8 @@ sig g0 = (u64, u64) -> (u64, u64, u64, u64, u64)
 sig g1 = () -> (u64)
 sig g2 = (bool, u64) -> (u64)
 sig g3 = (u64, u64) -> (u64, u64, u64)
+pointee p0 = token region
+pointee p1 = storage seq u8
 inst n0 = samples@0/seq/nulls [] []
 inst n1 = samples@0/seq/put [] []
 inst n2 = samples@0/seq/indexed [] []
@@ -51,15 +53,15 @@ fn f0 = n0 g0 {
   addr a5 = v9 byte v31 : u64          ; header: W
   addr a6 = v9 byte v36 : u32          ; the byte length, found through the header's W
 b0(v0: u64, v1: u64):
-  v2: ptr = region_open
+  v2: ptr p0 = region_open
   v3: u64 = const 7
   v4: u64 = add v1, v3
   v5: u64 = const 18446744073709551608
   v6: u64 = bitand v4, v5              ; round8(n)
   v7: u64 = const 16
   v8: u64 = add v1, v7                 ; the header and n bytes; also the end
-  v9: ptr, v10: u64, v11: u64 = alloc region v8 align 8 charge v6 in v2
-  v48: ptr = const 0x0
+  v9: ptr p1, v10: u64, v11: u64 = alloc region v8 align 8 charge v6 in v2
+  v48: ptr p1 = const 0x0
   v49: bool = ne v9, v48
   branch v49, b1, b8
 b1:
@@ -113,13 +115,13 @@ b6:
   v37: u32 = read a6
   v38: u64 = widen v37
   v39: u64 = const 18446744073709551615
-  v40: ptr, v41: u64 = alloc for seq u8 capacity v31 align 8 charge v39   ; refused: v41 is the room
+  v40: ptr p1, v41: u64 = alloc for seq u8 capacity v31 align 8 charge v39   ; refused: v41 is the room
   region_close v2
   return v12, v19, v38, v30, v41
 b7(v42: u64):                          ; Overflow: nothing published, round8(n) stays
   v43: u64 = const 18446744073709551615
   v44: u64 = const 8
-  v45: ptr, v46: u64 = alloc for seq u8 capacity v44 align 8 charge v43
+  v45: ptr p1, v46: u64 = alloc for seq u8 capacity v44 align 8 charge v43
   region_close v2
   v47: u64 = const 1
   return v47, v42, v12, v12, v46
@@ -158,15 +160,15 @@ fn f2 = n2 g3 {
   addr a6 = v9 byte v46 : u64          ; get: trailer entry 2
   addr a7 = v9 byte v48 : u16          ; get: the element it locates
 b0(v0: u64, v1: u64):
-  v2: ptr = region_open
+  v2: ptr p0 = region_open
   v3: u64 = const 7
   v4: u64 = add v1, v3
   v5: u64 = const 18446744073709551608
   v6: u64 = bitand v4, v5              ; round8(n)
   v7: u64 = const 16
   v8: u64 = add v1, v7                 ; the end
-  v9: ptr, v10: u64, v11: u64 = alloc region v8 align 8 charge v6 in v2
-  v51: ptr = const 0x0
+  v9: ptr p1, v10: u64, v11: u64 = alloc region v8 align 8 charge v6 in v2
+  v51: ptr p1 = const 0x0
   v52: bool = ne v9, v51
   branch v52, b1, b12
 b1:

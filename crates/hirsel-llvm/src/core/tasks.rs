@@ -5,7 +5,7 @@ mod cross;
 mod held;
 mod layout;
 use super::*;
-const P: Ty = Ty::Ptr;
+const P: Ty = RAW_PTR;
 const U: Ty = Ty::Scalar(Scalar::U64);
 const W: Ty = Ty::Scalar(Scalar::U32);
 const K: Ty = Ty::Scalar(Scalar::U8);
@@ -54,7 +54,7 @@ impl FunctionEmitter<'_> {
         let at = self.site_word();
         let mut results = vec![U, K, Ty::Scalar(Scalar::U32), U, K];
         if matches!(op, HostOp::EnvGet | HostOp::EnvName) || op.tls_view() {
-            results[0] = Ty::Ptr;
+            results[0] = P;
         }
         if op.address_outcome() {
             results.extend([K, U, U, Ty::Scalar(Scalar::U16)]);
@@ -75,19 +75,22 @@ impl FunctionEmitter<'_> {
             };
             let mut operands = vec![ptr(CONTEXT)];
             operands.extend(rec.clone().map(ptr));
-            for (p, value) in RtOp::Host(op).signature().params.iter().zip(args) {
-                let hirsel_core_ir::Param::Value(t) = p else {
+            for (p, value) in RtOp::Host(op).descriptor().params.iter().zip(args) {
+                let hirsel_core_ir::RtParam::Value(t) = p else {
                     unreachable!()
                 };
                 operands.push(match *t {
-                    Ty::Ptr => ptr(value.clone()),
-                    Ty::Scalar(Scalar::Bool) => {
+                    hirsel_core_ir::RtTy::Ptr(_) => ptr(value.clone()),
+                    hirsel_core_ir::RtTy::Scalar(Scalar::Bool) => {
                         let flag = self.cast(Cast::Trunc, &Type::I8, value, &Type::I1);
                         zeroext(Type::I1, flag)
                     }
-                    Ty::Scalar(Scalar::U8) => zeroext(Type::I8, value.clone()),
-                    Ty::Scalar(Scalar::U16) => zeroext(Type::Int(16), value.clone()),
-                    _ => arg(ty(*t), value.clone()),
+                    hirsel_core_ir::RtTy::Scalar(Scalar::U8) => zeroext(Type::I8, value.clone()),
+                    hirsel_core_ir::RtTy::Scalar(Scalar::U16) => {
+                        zeroext(Type::Int(16), value.clone())
+                    }
+                    hirsel_core_ir::RtTy::Scalar(s) => arg(ty(Ty::Scalar(s)), value.clone()),
+                    hirsel_core_ir::RtTy::Vector(_) => unreachable!("host op has no vector param"),
                 });
             }
             if let Some(stream) = op.terminal_stream() {
@@ -439,19 +442,48 @@ impl FunctionEmitter<'_> {
                 &[p(&args[0]), p(&args[1]), u(&args[2])],
             ),
             RtOp::GlueMark => self.native_call(hirsel_core_glue_mark, &[U], &[ptr(CONTEXT)]),
-            RtOp::GluePush => self.native_call(
-                hirsel_core_glue_push,
-                &[],
-                &[
-                    ptr(CONTEXT),
-                    p(&args[0]),
-                    p(&args[1]),
-                    u(&args[2]),
-                    u(&args[3]),
-                ],
-            ),
-            RtOp::GluePop => {
-                self.native_call(hirsel_core_glue_pop, &[P], &[ptr(CONTEXT), u(&args[0])])
+            RtOp::GluePush { frame } => {
+                let size = self.fixed(frame).size as u32;
+                let hash = self.module.abi_closure(frame).hash.0;
+                let mut h = [0u64; 4];
+                for (dst, chunk) in h.iter_mut().zip(hash.chunks_exact(8)) {
+                    *dst = u64::from_le_bytes(chunk.try_into().unwrap());
+                }
+                self.native_call(
+                    hirsel_core_glue_push,
+                    &[],
+                    &[
+                        ptr(CONTEXT),
+                        p(&args[0]),
+                        arg(Type::I32, int(u64::from(size))),
+                        word(int(h[0])),
+                        word(int(h[1])),
+                        word(int(h[2])),
+                        word(int(h[3])),
+                    ],
+                )
+            }
+            RtOp::GluePop { frame } => {
+                let size = self.fixed(frame).size as u32;
+                let hash = self.module.abi_closure(frame).hash.0;
+                let mut h = [0u64; 4];
+                for (dst, chunk) in h.iter_mut().zip(hash.chunks_exact(8)) {
+                    *dst = u64::from_le_bytes(chunk.try_into().unwrap());
+                }
+                self.native_call(
+                    hirsel_core_glue_pop,
+                    &[B],
+                    &[
+                        ptr(CONTEXT),
+                        u(&args[0]),
+                        p(&args[1]),
+                        arg(Type::I32, int(u64::from(size))),
+                        word(int(h[0])),
+                        word(int(h[1])),
+                        word(int(h[2])),
+                        word(int(h[3])),
+                    ],
+                )
             }
             RtOp::GlueCut => {
                 self.native_call(hirsel_core_glue_cut, &[], &[ptr(CONTEXT), u(&args[0])])
@@ -475,6 +507,20 @@ impl FunctionEmitter<'_> {
                 hirsel_core_crc64nvme,
                 &[U],
                 &[u(&args[0]), p(&args[1]), u(&args[2])],
+            ),
+            RtOp::Crc32cCombine => self.native_call(
+                hirsel_core_crc32c_combine,
+                &[W],
+                &[
+                    arg(Type::I32, args[0].clone()),
+                    arg(Type::I32, args[1].clone()),
+                    u(&args[2]),
+                ],
+            ),
+            RtOp::Crc64NvmeCombine => self.native_call(
+                hirsel_core_crc64nvme_combine,
+                &[U],
+                &[u(&args[0]), u(&args[1]), u(&args[2])],
             ),
             RtOp::Ed25519Verify
             | RtOp::P256Verify
@@ -763,14 +809,18 @@ impl FunctionEmitter<'_> {
                     &[ptr(CONTEXT), p(&args[0]), p(&cross), u(&args[1])],
                 )
             }
-            RtOp::SharedShare => self.native_call(hirsel_core_shared_share, &[P], &[p(&args[0])]),
+            RtOp::SharedShare { .. } => {
+                self.native_call(hirsel_core_shared_share, &[P], &[p(&args[0])])
+            }
             RtOp::SharedRelease { .. } => self.native_call(
                 hirsel_core_shared_release,
                 &[],
                 &[ptr(CONTEXT), p(&args[0])],
             ),
-            RtOp::LatestRead => self.native_call(hirsel_core_latest_read, &[P], &[p(&args[0])]),
-            RtOp::LatestPublish => self.native_call(
+            RtOp::LatestRead { .. } => {
+                self.native_call(hirsel_core_latest_read, &[P], &[p(&args[0])])
+            }
+            RtOp::LatestPublish { .. } => self.native_call(
                 hirsel_core_latest_publish,
                 &[],
                 &[ptr(CONTEXT), p(&args[0]), p(&args[1])],

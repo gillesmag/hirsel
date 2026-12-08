@@ -14,9 +14,15 @@ pub struct SignatureAbi {
 }
 
 /// The place a `mut` parameter at row `id` lends (#88): a value place of the
-/// scalar a scalar-carried row is carried as, else the row.
+/// scalar a scalar-carried row is carried as, else the row. A variant row
+/// (FORM #78) keeps its declared place so `case`/`set_case`/`case_field` on a
+/// `mut` variant parameter preserve its declared pointee.
 pub(crate) fn mut_place(types: &[hirsel_core_layout::Row], id: TypeId) -> PlaceTy {
-    match types[id.index()].carried {
+    let row = &types[id.index()];
+    if matches!(row.body, hirsel_core_layout::Body::Variant(_)) {
+        return PlaceTy::Declared(id);
+    }
+    match row.carried {
         Carried::Value(t) => PlaceTy::Value(t),
         Carried::Nothing | Carried::Address => PlaceTy::Declared(id),
     }
@@ -203,7 +209,7 @@ impl CallPlan {
 }
 
 pub(super) fn rewrite(
-    module: &Module,
+    module: &mut Module,
     recipes: &[RecipeRow],
     body: &mut Body,
     old_signature: SigId,
@@ -236,22 +242,25 @@ pub(super) fn rewrite(
     let scalar_place = |p| matches!(p, PlaceTy::Declared(_)) && place_scalar(module, p).is_some();
     let needs_places = body.slots.iter().any(|&p| scalar_place(p))
         || body.insts.iter().any(|inst| match inst {
-            Inst::Drop { ty, .. } => recipes[ty.index()].drop.is_none(),
+            Inst::Drop { ty, .. } => {
+                recipes[ty.index()].drop.is_none() || scalar_place(PlaceTy::Declared(*ty))
+            }
             Inst::Copy { to, from, .. } | Inst::Move { to, from, .. } => {
                 scalar_place(body.addresses[to.index()].ty)
                     || scalar_place(body.addresses[from.index()].ty)
             }
             Inst::Pointer { address, .. } => scalar_place(body.addresses[address.index()].ty),
+            Inst::PromoteFrame { carrier } => scalar_place(body.addresses[carrier.index()].ty),
             _ => false,
         });
+    body.fold_zero_size_branches(|ty| {
+        hirsel_core_ir::LayoutQuery::HeldSize(ty).native(&module.types, recipes) == 0
+    });
     if unchanged && !needs_places {
         remap::calls(body);
     } else {
         promote(module, recipes, body, dest);
     }
-    body.fold_zero_size_branches(|ty| {
-        hirsel_core_ir::LayoutQuery::HeldSize(ty).native(&module.types, recipes) == 0
-    });
     Ok(())
 }
 
@@ -342,12 +351,18 @@ pub(super) fn seal<T>(
                 .get(&SigId(id.0))
                 .map_or(id, |&new| hirsel_core_layout::SigRef(new.0))
         }
+        fn pointee(&mut self, pt: hirsel_core_layout::PtRef) -> hirsel_core_layout::PtRef {
+            pt
+        }
     }
     let mut rename_sigs = RenameSigs(&renamed);
     for row in &mut module.types {
         if row.names_sig() {
             std::sync::Arc::make_mut(row).map_refs(&mut rename_sigs);
         }
+    }
+    for pt in &mut module.pointees {
+        pt.map_refs(&mut rename_sigs);
     }
     for row in &mut module.statics {
         if let hirsel_core_ir::Static::Computed { ty, .. } = row {
@@ -415,7 +430,7 @@ pub(super) fn seal<T>(
 /// Convert `body`'s entry, returns and call sites from the signatures it was emitted
 /// against to their plans; the dest slot a value result is returned from, if any.
 fn convert(
-    module: &Module,
+    module: &mut Module,
     body: &mut Body,
     old_signature: SigId,
     own: &Plan,
@@ -431,7 +446,7 @@ fn convert(
         .get(&body.pools.values)
         .unwrap()
         .to_vec();
-    let original = &module.signatures[old_signature.index()];
+    let original_dest = module.signatures[old_signature.index()].dest;
     let mut c = Code {
         body,
         insts: Vec::with_capacity(old.len()),
@@ -439,11 +454,11 @@ fn convert(
         anchor: None,
     };
     let mut params = Vec::with_capacity(entry.len());
-    let mut index = usize::from(original.dest.is_some());
+    let mut index = usize::from(original_dest.is_some());
     let scalar_dest = match own.result {
         Change::Place(..) => unreachable!("a result is never lent"),
         Change::Keep => {
-            if original.dest.is_some() {
+            if original_dest.is_some() {
                 params.push(entry[0]);
             }
             None
@@ -456,11 +471,26 @@ fn convert(
         }
         Change::Value(t, row) => Some((c.local(row, entry[0]), t)),
     };
+    let mut placed_vals: Vec<(ValueId, Ty, hirsel_core_layout::PtRef)> = Vec::new();
     for change in &own.params {
         let old_value = entry[index];
         index += 1;
         match *change {
-            Change::Keep | Change::Place(..) => params.push(old_value),
+            Change::Keep => params.push(old_value),
+            Change::Place(t, _) => {
+                let pt = Pointee::Place(PlaceTy::Value(t));
+                let id = match module.pointees.iter().position(|p| *p == pt) {
+                    Some(i) => hirsel_core_layout::PtRef(i as u32),
+                    None => {
+                        let i = hirsel_core_layout::PtRef(module.pointees.len() as u32);
+                        module.pointees.push(pt);
+                        i
+                    }
+                };
+                c.body.values[old_value.index()] = Ty::Ptr(id);
+                placed_vals.push((old_value, t, id));
+                params.push(old_value);
+            }
             Change::Nothing(row) => {
                 c.local(row, old_value);
             }
@@ -469,6 +499,51 @@ fn convert(
                 params.push(value);
                 let at = c.local(row, old_value);
                 c.store(at, value);
+            }
+        }
+    }
+    if !placed_vals.is_empty() {
+        let mut val_place: Vec<Option<(Ty, hirsel_core_layout::PtRef)>> =
+            vec![None; c.body.values.len()];
+        let mut addr_place: Vec<Option<(Ty, hirsel_core_layout::PtRef)>> =
+            vec![None; c.body.addresses.len()];
+        for (v, t, pt) in placed_vals {
+            val_place[v.index()] = Some((t, pt));
+        }
+        loop {
+            let mut changed = false;
+            for i in 0..c.body.addresses.len() {
+                if addr_place[i].is_some() {
+                    continue;
+                }
+                let info = c.body.addresses[i].clone();
+                let parent = match info.base {
+                    AddressBase::Value(v) => val_place.get(v.index()).copied().flatten(),
+                    AddressBase::Address(a) => addr_place.get(a.index()).copied().flatten(),
+                    AddressBase::Slot(_) => None,
+                };
+                let Some((t, pt)) = parent else { continue };
+                let steps = info.steps.get(&c.body.pools.steps).unwrap();
+                let unwrap_fields = steps.iter().all(|s| matches!(s, Step::Field(0)));
+                if unwrap_fields && place_scalar(module, info.ty) == Some(t) {
+                    c.body.addresses[i].ty = PlaceTy::Value(t);
+                    c.body.addresses[i].steps = PoolRange::EMPTY;
+                    addr_place[i] = Some((t, pt));
+                    changed = true;
+                }
+            }
+            for inst in &old {
+                if let Inst::Pointer { result, address } = *inst
+                    && val_place[result.index()].is_none()
+                    && let Some((t, pt)) = addr_place[address.index()]
+                {
+                    c.body.values[result.index()] = Ty::Ptr(pt);
+                    val_place[result.index()] = Some((t, pt));
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
             }
         }
     }
@@ -485,6 +560,7 @@ fn convert(
                 let old_sig = &module.signatures[old_calls[call.index()].signature.index()];
                 let mut k = usize::from(old_sig.dest.is_some());
                 let mut passed = Vec::with_capacity(args.len());
+                let mut spills = Vec::new();
                 let output = match plan.result {
                     Change::Place(..) => unreachable!("a result is never lent"),
                     Change::Keep => {
@@ -502,11 +578,33 @@ fn convert(
                         Some((at, v))
                     }
                 };
-                for change in &plan.params {
+                let skip = usize::from(matches!(site.callee, Callee::Closure(_)));
+                for (pi, change) in plan.params.iter().enumerate().skip(skip) {
                     let arg = args[k];
                     k += 1;
                     match *change {
-                        Change::Keep => passed.push(arg),
+                        Change::Keep => {
+                            if let Arg::Address(at) = arg
+                                && let Some(Param::Address {
+                                    place: PlaceTy::Declared(row),
+                                    loan: Loan::View,
+                                }) = old_sig.params.get(pi).copied()
+                                && let Some(t) = place_scalar(module, PlaceTy::Declared(row))
+                                && c.body.addresses[at.index()].ty == PlaceTy::Value(t)
+                            {
+                                let value = c.load(at, t);
+                                let slot = SlotId(c.body.slots.len() as u32);
+                                c.body.slots.push(PlaceTy::Declared(row));
+                                c.emit(Inst::StorageLive { slot });
+                                let tmp =
+                                    c.address(AddressBase::Slot(slot), &[], PlaceTy::Declared(row));
+                                c.store(tmp, value);
+                                spills.push(slot);
+                                passed.push(Arg::Address(tmp));
+                            } else {
+                                passed.push(arg);
+                            }
+                        }
                         Change::Place(t, _) => {
                             let Arg::Address(at) = arg else {
                                 unreachable!()
@@ -528,6 +626,9 @@ fn convert(
                         PoolRange::push(&mut c.body.pools.values, [value]);
                 }
                 c.emit(old[i].clone());
+                for slot in spills {
+                    c.emit(Inst::StorageDead { slot });
+                }
                 if let Some((address, value)) = output {
                     c.store(address, value);
                 }
@@ -581,7 +682,7 @@ fn place_scalar(module: &Module, place: PlaceTy) -> Option<Ty> {
 fn width(t: Ty) -> u64 {
     match t {
         Ty::Scalar(s) => s.size(),
-        Ty::Ptr => hirsel_core_layout::POINTER,
+        Ty::Ptr(_) => hirsel_core_layout::POINTER,
         Ty::Vector(v) => v.size(),
     }
 }

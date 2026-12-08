@@ -1,14 +1,8 @@
 # Simulation filesystem
 
-`mount` starts serving an image (for example, `new()`) on a fresh `Dir`
-with no injected faults. The port is charged to the caller; the server runs
-on its own explicit task budget. Finish using the directory and its file
-handles before joining the task. The server returns the image and closes its
-port at run quiescence; the old handles cannot reach a later mount.
-
-`power_cut` joins that task and applies `crash` with the supplied plan. Mount
-the returned image to inspect what survived. For I/O faults or a cut while an
-operation is in flight, use `provide.dir` and the lower-level `serve` variants.
+Mount an empty `new()` image with `provide.dir`. Move its served port to the
+task that calls `serve`. When that task returns, its mount closes and the
+image can be mounted on a fresh port.
 
 `host.sync` makes the current file bytes and length durable. `host.sync_dir`
 makes the direct children of that directory durable. `crash` recovers the

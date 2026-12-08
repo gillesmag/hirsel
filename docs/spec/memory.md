@@ -667,11 +667,10 @@ consuming `finish`, so no holder of a view can read, remove or replace an entry.
 
 **The element condition.** A `Cell[T]` is accepted only where `T` holds no resource, no
 capability, no view, no scoped value and no region reference at any depth, as its summary
-records ([OWN-2](ownership.md#own-2-type-summaries)). Unlike the capture condition
-([LANG-14](language.md#lang-14-captures)), this excludes even communication resources,
-which an erased owning callable may hold. A rigid type parameter is read from its bounds:
-one bounded by `inert` meets the condition, and an unbounded one, which may hold a
-capability, does not. The condition is checked where the type is formed and at
+records ([OWN-2](ownership.md#own-2-type-summaries)), the condition of an owning closure's
+captures ([LANG-14](language.md#lang-14-captures)). A rigid type parameter is read from
+its bounds: one bounded by `inert` meets the condition, and an unbounded one, which may
+hold a capability, does not. The condition is checked where the type is formed and at
 every call of a `cell` operation, inferred and forwarded type arguments included, and for
 `cell.with`'s `A`, which appears in no result. Any other `Cell` or argument type is
 refused here, at the type; core's `cell` module declares its operations over open
