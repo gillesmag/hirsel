@@ -189,17 +189,7 @@ pub(super) fn crypto(name: &str) -> Option<RtOp> {
 }
 
 pub(super) fn verify(name: &str) -> Option<RtOp> {
-    Some(match name {
-        "ed25519_verify" => RtOp::Ed25519Verify,
-        "p256_verify" => RtOp::P256Verify,
-        "p256_verify_der" => RtOp::P256VerifyDer,
-        "p384_verify" => RtOp::P384Verify,
-        "p384_verify_der" => RtOp::P384VerifyDer,
-        "mldsa65_verify" => RtOp::Mldsa65Verify,
-        "rsa_verify_pkcs1_sha256" => RtOp::RsaVerifyPkcs1Sha256,
-        "rsa_verify_pss_sha256" => RtOp::RsaVerifyPssSha256,
-        _ => return None,
-    })
+    (name == "mldsa65_verify").then_some(RtOp::Mldsa65Verify)
 }
 
 pub(super) fn rt(op: RtOp) -> String {
@@ -284,14 +274,7 @@ pub(super) fn rt(op: RtOp) -> String {
         RtOp::TelemetryAdd => "rt.telemetry_add".into(),
         RtOp::TelemetryDrain => "rt.telemetry_drain".into(),
         RtOp::TelemetryCell => "rt.telemetry_cell".into(),
-        RtOp::Ed25519Verify => "rt.ed25519_verify".into(),
-        RtOp::P256Verify => "rt.p256_verify".into(),
-        RtOp::P256VerifyDer => "rt.p256_verify_der".into(),
-        RtOp::P384Verify => "rt.p384_verify".into(),
         RtOp::Mldsa65Verify => "rt.mldsa65_verify".into(),
-        RtOp::P384VerifyDer => "rt.p384_verify_der".into(),
-        RtOp::RsaVerifyPkcs1Sha256 => "rt.rsa_verify_pkcs1_sha256".into(),
-        RtOp::RsaVerifyPssSha256 => "rt.rsa_verify_pss_sha256".into(),
         RtOp::Argon2id => "rt.argon2id".into(),
         RtOp::CauseNext => "rt.cause_next".into(),
         RtOp::CauseValue => "rt.cause_value".into(),

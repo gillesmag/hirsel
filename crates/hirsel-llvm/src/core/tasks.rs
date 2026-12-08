@@ -524,57 +524,18 @@ impl FunctionEmitter<'_> {
                 &[U],
                 &[u(&args[0]), p(&args[1]), u(&args[2])],
             ),
-            RtOp::Ed25519Verify
-            | RtOp::P256Verify
-            | RtOp::P256VerifyDer
-            | RtOp::P384Verify
-            | RtOp::P384VerifyDer
-            | RtOp::Mldsa65Verify => {
-                let name = match op {
-                    RtOp::Ed25519Verify => hirsel_core_ed25519_verify,
-                    RtOp::P256Verify => hirsel_core_p256_verify,
-                    RtOp::P256VerifyDer => hirsel_core_p256_verify_der,
-                    RtOp::P384Verify => hirsel_core_p384_verify,
-                    RtOp::P384VerifyDer => hirsel_core_p384_verify_der,
-                    RtOp::Mldsa65Verify => hirsel_core_mldsa65_verify,
-                    _ => unreachable!(
-                        "the enclosing runtime arm selected a signature verification operation"
-                    ),
-                };
-                self.native_call(
-                    name,
-                    &[U],
-                    &[
-                        p(&args[0]),
-                        u(&args[1]),
-                        p(&args[2]),
-                        u(&args[3]),
-                        p(&args[4]),
-                        u(&args[5]),
-                    ],
-                )
-            }
-            RtOp::RsaVerifyPkcs1Sha256 | RtOp::RsaVerifyPssSha256 => {
-                let name = if op == RtOp::RsaVerifyPkcs1Sha256 {
-                    hirsel_core_rsa_verify_pkcs1_sha256
-                } else {
-                    hirsel_core_rsa_verify_pss_sha256
-                };
-                self.native_call(
-                    name,
-                    &[U],
-                    &[
-                        p(&args[0]),
-                        u(&args[1]),
-                        p(&args[2]),
-                        u(&args[3]),
-                        p(&args[4]),
-                        u(&args[5]),
-                        p(&args[6]),
-                        u(&args[7]),
-                    ],
-                )
-            }
+            RtOp::Mldsa65Verify => self.native_call(
+                hirsel_core_mldsa65_verify,
+                &[U],
+                &[
+                    p(&args[0]),
+                    u(&args[1]),
+                    p(&args[2]),
+                    u(&args[3]),
+                    p(&args[4]),
+                    u(&args[5]),
+                ],
+            ),
             RtOp::Argon2id => self.native_call(
                 hirsel_core_argon2id,
                 &[U, U, K, K],

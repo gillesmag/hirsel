@@ -367,22 +367,8 @@ pub enum RtOp {
     TelemetryDrain,
     /// Read one word of a sink's cells.
     TelemetryCell,
-    /// Verify a pure Ed25519 signature over a message.
-    Ed25519Verify,
-    /// Verify a fixed-width P-256 ECDSA signature over a message with SHA-256.
-    P256Verify,
-    /// Verify a DER P-256 ECDSA signature over a message with SHA-256.
-    P256VerifyDer,
-    /// Verify a fixed-width P-384 ECDSA signature over a message with SHA-384.
-    P384Verify,
-    /// Verify a DER P-384 ECDSA signature over a message with SHA-384.
-    P384VerifyDer,
     /// Verify an ML-DSA-65 (FIPS 204) signature over a message with an empty context.
     Mldsa65Verify,
-    /// Verify an RSA PKCS#1 v1.5 signature over a message with SHA-256.
-    RsaVerifyPkcs1Sha256,
-    /// Verify an RSA-PSS signature with SHA-256 and a 32-byte salt.
-    RsaVerifyPssSha256,
     /// Argon2id v0x13 with block steps and temporary working-memory admission.
     Argon2id,
     /// The running task's frame record (`crate::returnable`). Takes the area
@@ -539,8 +525,7 @@ impl RtOp {
     /// | `telemetry_add` | `cell: u32`, `n: u64` | |
     /// | `telemetry_drain` | `region: u64`, `sink: u64`, `data: ptr`, `cap: u64` | `u64`: bytes written |
     /// | `telemetry_cell` | `region: u64`, `sink: u64`, `cell: u64` | `u64`: the word, 0 when absent |
-    /// | `ed25519_verify`, `p256_verify`, `p256_verify_der`, `p384_verify`, `p384_verify_der`, `mldsa65_verify` | key, message and signature pointer/length pairs (lengths `u64`) | `u64`: 1 if valid, 0 otherwise |
-    /// | `rsa_verify_pkcs1_sha256`, `rsa_verify_pss_sha256` | modulus, exponent, message and signature pointer/length pairs (lengths `u64`) | `u64`: 1 if valid, 0 otherwise |
+    /// | `mldsa65_verify` | key, message and signature pointer/length pairs (lengths `u64`) | `u64`: 1 if valid, 0 otherwise |
     /// | `cause_next` | cell `ptr` | `ptr`: the next cell, null after the last |
     /// | `cause_value` | cell `ptr` | `ptr`: the cell's `Cause` |
     /// | `args_len` | `Args: u64` | `u64` |
@@ -753,26 +738,8 @@ impl RtOp {
                 vec![u64_],
             ),
             RtOp::TelemetryCell => (vec![V(u64_), V(u64_), V(u64_)], vec![u64_]),
-            RtOp::Ed25519Verify
-            | RtOp::P256Verify
-            | RtOp::P256VerifyDer
-            | RtOp::P384Verify
-            | RtOp::P384VerifyDer
-            | RtOp::Mldsa65Verify => (
+            RtOp::Mldsa65Verify => (
                 vec![V(rd), V(u64_), V(rd), V(u64_), V(rd), V(u64_)],
-                vec![u64_],
-            ),
-            RtOp::RsaVerifyPkcs1Sha256 | RtOp::RsaVerifyPssSha256 => (
-                vec![
-                    V(rd),
-                    V(u64_),
-                    V(rd),
-                    V(u64_),
-                    V(rd),
-                    V(u64_),
-                    V(rd),
-                    V(u64_),
-                ],
                 vec![u64_],
             ),
             RtOp::Argon2id => (
@@ -1206,14 +1173,7 @@ impl RtOp {
             | RtOp::TelemetryAdd
             | RtOp::TelemetryDrain
             | RtOp::TelemetryCell
-            | RtOp::Ed25519Verify
-            | RtOp::P256Verify
-            | RtOp::P256VerifyDer
-            | RtOp::P384Verify
-            | RtOp::P384VerifyDer
             | RtOp::Mldsa65Verify
-            | RtOp::RsaVerifyPkcs1Sha256
-            | RtOp::RsaVerifyPssSha256
             | RtOp::Argon2id
             | RtOp::CauseNext
             | RtOp::CauseValue

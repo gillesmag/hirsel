@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-UNITS = ("float", "sha", "xxh3", "argon2", "verify", "packet")
+UNITS = ("float", "sha", "xxh3", "packet")
 BUILTINS = ("multi3", "ashlti3", "lshrti3")
 # The runtime's own members. Their non-hidden symbols are the surface; the packet
 # member is linked only by a module that names a packet entry.

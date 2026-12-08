@@ -31,14 +31,7 @@ pub(super) fn neutral_runtime(op: RtOp) -> bool {
             | RtOp::TelemetryAdd
             | RtOp::TelemetryDrain
             | RtOp::TelemetryCell
-            | RtOp::Ed25519Verify
-            | RtOp::P256Verify
-            | RtOp::P256VerifyDer
-            | RtOp::P384Verify
-            | RtOp::P384VerifyDer
             | RtOp::Mldsa65Verify
-            | RtOp::RsaVerifyPkcs1Sha256
-            | RtOp::RsaVerifyPssSha256
             | RtOp::CauseNext
             | RtOp::CauseValue
             | RtOp::ArgsLen

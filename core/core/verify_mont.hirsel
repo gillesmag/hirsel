@@ -1,0 +1,71 @@
+// Base 2^32 Montgomery arithmetic for public signature verification. All
+// operands have the modulus's width in little-endian whole words (up to 8192 bits).
+fn limb(a: Bytes, i: u64) -> u64 noalloc {
+    let v: u32 = list.word_le(a, 4 * i)
+    int.widen(v)
+}
+
+pkg fn inverse_word(m: Bytes) -> u32 noalloc {
+    let low: u32 = list.word_le(m, 0)
+    let mut x = 1u32
+    for i in 0u64 .. 5 {
+        x = int.wrapping_mul(x, int.wrapping_sub(2, int.wrapping_mul(x, low)))
+    }
+    int.wrapping_neg(x)
+}
+
+// Coarsely integrated operand scanning (HAC 14.36). A limb product plus
+// the live limb and carry is at most (2^32-1)^2 + 2*(2^32-1).
+pkg fn mul(a: Bytes, b: Bytes, m: Bytes, inv: u32) -> Inline[u32, 256] noalloc {
+    let n = list.len(m) / 4
+    let mut t: Inline[u32, 256] = ZERO_LIMBS
+    let mut high = 0u64
+    for i in 0u64 .. n {
+        let x = limb(a, i)
+        let mut carry = 0u64
+        for j in 0u64 .. n {
+            let z = x * limb(b, j) + int.widen(t[j]) + carry
+            t[j] = int.truncate(z)
+            carry = z >> 32
+        }
+        let top = high + carry
+        let u: u64 = int.widen(int.wrapping_mul(t[0], inv))
+        carry = (u * limb(m, 0) + int.widen(t[0])) >> 32
+        for j in 1u64 .. n {
+            let z = u * limb(m, j) + int.widen(t[j]) + carry
+            t[j - 1] = int.truncate(z)
+            carry = z >> 32
+        }
+        let z = top + carry
+        t[n - 1] = int.truncate(z)
+        high = z >> 32
+    }
+    let mut reduce = true
+    if high == 0 {
+        for j in 0u64 .. n {
+            let i = n - 1 - j
+            let x: u64 = int.widen(t[i])
+            let y = limb(m, i)
+            if x != y {
+                reduce = x > y
+                break
+            }
+        }
+    }
+    let mut borrow = 0u64
+    for i in 0u64 .. n {
+        if reduce {
+            let x: u64 = int.widen(t[i])
+            let y = limb(m, i) + borrow
+            t[i] = int.truncate(int.wrapping_sub(x, y))
+            borrow = if x < y {
+                1u64
+            } else {
+                0u64
+            }
+        }
+    }
+    t
+}
+
+const ZERO_LIMBS: Inline[u32, 256] = [0; 256]

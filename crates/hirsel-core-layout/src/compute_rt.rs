@@ -193,21 +193,6 @@ pub const ENTRIES: &[Entry] = &[
     entry("hirsel_rt_sha1_compress", &[I32, I32, I64], &[], true),
     entry("hirsel_rt_xxh3_short", &[I32, I64], &[I64], true),
     entry("hirsel_rt_xxh3_stripes", &[I32, I32, I32, I64], &[], true),
-    // Returns 0 after a stop; otherwise 1 with the outcome in `result[0..3]`.
-    entry("hirsel_rt_argon2id", ARGON2ID, &[I32], false),
-    // A verify whose span does not fit stops the invocation (status 2).
-    entry("hirsel_rt_ed25519_verify", VERIFY, &[I64], true),
-    entry("hirsel_rt_p256_verify", VERIFY, &[I64], true),
-    entry("hirsel_rt_p256_verify_der", VERIFY, &[I64], true),
-    entry("hirsel_rt_p384_verify", VERIFY, &[I64], true),
-    entry("hirsel_rt_p384_verify_der", VERIFY, &[I64], true),
-    entry(
-        "hirsel_rt_rsa_verify_pkcs1_sha256",
-        RSA_VERIFY,
-        &[I64],
-        true,
-    ),
-    entry("hirsel_rt_rsa_verify_pss_sha256", RSA_VERIFY, &[I64], true),
     // The packet entries live in their own member, so that only a module that
     // names one links the packet provider. Each returns the value with tag, code
     // and available in `result[0..2]`; the caller tests for a stop, then raises
@@ -230,16 +215,6 @@ pub const ENTRIES: &[Entry] = &[
 /// `grow(carrier, charge, overflow, size, align, capacity, moved)`. A free
 /// refunds the charge its block records.
 const GROW: &[Value] = &[I32, I64, I32, I64, I32, I64, I64];
-/// Password, salt, key and data spans; memory KiB, passes, lanes; output length,
-/// output carrier, site.
-const ARGON2ID: &[Value] = &[
-    I32, I64, I32, I64, I32, I64, I32, I64, I64, I64, I64, I64, I32, I64,
-];
-/// `(address, length)` spans in the kernel's order: key, message, signature;
-/// for RSA, modulus, exponent, message, signature.
-const VERIFY: &[Value] = &[I32, I64, I32, I64, I32, I64];
-const RSA_VERIFY: &[Value] = &[I32, I64, I32, I64, I32, I64, I32, I64];
-
 /// Symbols the archive takes from the closing unit of each module.
 pub const PROFILE: &str = "hirsel_profile";
 pub const IMPORTED_DATA: &[&str] = &[PROFILE];

@@ -66,15 +66,8 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::Sha1Compress
         | RtOp::Xxh3Short
         | RtOp::Xxh3Stripes
-        | RtOp::DestId
-        | RtOp::Ed25519Verify
-        | RtOp::P256Verify
-        | RtOp::P256VerifyDer
-        | RtOp::P384Verify
-        | RtOp::P384VerifyDer
-        | RtOp::RsaVerifyPkcs1Sha256
-        | RtOp::RsaVerifyPssSha256 => Ok(Runtime::Plain),
-        RtOp::IsolateCatch | RtOp::WorkSteps | RtOp::Argon2id => Ok(Runtime::MayFail),
+        | RtOp::DestId => Ok(Runtime::Plain),
+        RtOp::IsolateCatch | RtOp::WorkSteps => Ok(Runtime::MayFail),
         RtOp::MapHashBytes
         | RtOp::MapHashWord
         | RtOp::MapHashStart
@@ -126,6 +119,7 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::ConnReceive { .. }
         | RtOp::ConnTryReceive { .. }
         | RtOp::ConnReceiveUntil { .. }
+        | RtOp::Argon2id
         | RtOp::SpawnUnit { .. }
         | RtOp::LatestPublish { .. }
         | RtOp::LatestRead { .. }

@@ -1,0 +1,151 @@
+// Fixed-width elements for the public verification curves. Values are
+// canonical residues. Multiplication and exponentiation use Montgomery form.
+pkg type Num {
+    w: Inline[u8, 48]
+}
+
+pkg type Field {
+    modulus: Num,
+    width: u64,
+    inv: u32,
+    one: Num,
+    rr: Num
+}
+
+pkg fn zero() -> Num noalloc {
+    Num(w: ZERO_ELEMENT)
+}
+
+pkg fn words(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> Num noalloc {
+    let mut res = zero()
+    inline.set_word_le(mut res.w, 0, a)
+    inline.set_word_le(mut res.w, 8, b)
+    inline.set_word_le(mut res.w, 16, c)
+    inline.set_word_le(mut res.w, 24, d)
+    inline.set_word_le(mut res.w, 32, e)
+    inline.set_word_le(mut res.w, 40, f)
+    res
+}
+
+pkg fn small(x: u8) -> Num noalloc {
+    let mut res = zero()
+    res.w[0] = x
+    res
+}
+
+pkg fn from_be(input: Bytes) -> Num noalloc {
+    let mut res = zero()
+    let n = list.len(input)
+    for i in 0u64 .. n {
+        res.w[i] = input[n - i - 1]
+    }
+    res
+}
+
+pkg fn from_le(input: Bytes) -> Num noalloc {
+    let mut res = zero()
+    for i in 0u64 .. list.len(input) {
+        res.w[i] = input[i]
+    }
+    res
+}
+
+pkg fn cmp(a: Num, b: Num) -> i32 noalloc {
+    for j in 0u64 .. 48 {
+        let i = 47 - j
+        if a.w[i] < b.w[i] {
+            return -1
+        }
+        if a.w[i] > b.w[i] {
+            return 1
+        }
+    }
+    0
+}
+
+pkg fn subtract(a: Num, b: Num, width: u64) -> Num noalloc {
+    let mut out = zero()
+    let mut borrow = 0u64
+    for i in 0u64 .. (width / 4) {
+        let x: u32 = inline.word_le(a.w, 4 * i)
+        let y: u32 = inline.word_le(b.w, 4 * i)
+        let sub = int.widen(y) + borrow
+        let low: u32 = int.truncate(int.wrapping_sub(int.widen(x), sub))
+        inline.set_word_le(mut out.w, 4 * i, low)
+        borrow = if int.widen(x) < sub {
+            1u64
+        } else {
+            0u64
+        }
+    }
+    out
+}
+
+pkg fn add(f: Field, a: Num, b: Num) -> Num noalloc {
+    let mut out = zero()
+    let mut carry = 0u64
+    for i in 0u64 .. (f.width / 4) {
+        let x: u32 = inline.word_le(a.w, 4 * i)
+        let y: u32 = inline.word_le(b.w, 4 * i)
+        let z = carry + int.widen(x) + int.widen(y)
+        let low: u32 = int.truncate(z)
+        inline.set_word_le(mut out.w, 4 * i, low)
+        carry = z >> 32
+    }
+    if carry != 0 || cmp(out, f.modulus) >= 0 {
+        subtract(out, f.modulus, f.width)
+    } else {
+        out
+    }
+}
+
+pkg fn sub(f: Field, a: Num, b: Num) -> Num noalloc {
+    if cmp(a, b) < 0 {
+        subtract(f.modulus, subtract(b, a, f.width), f.width)
+    } else {
+        subtract(a, b, f.width)
+    }
+}
+
+pkg fn mul(f: Field, a: Num, b: Num) -> Num noalloc {
+    let mut out = zero()
+    let words = verify_mont.mul(
+        bytebuf.view_inline(a.w, 0, f.width),
+        bytebuf.view_inline(b.w, 0, f.width),
+        bytebuf.view_inline(f.modulus.w, 0, f.width),
+        f.inv,
+    )
+    for i in 0u64 .. (f.width / 4) {
+        inline.set_word_le(mut out.w, 4 * i, words[i])
+    }
+    out
+}
+
+pkg fn encode(f: Field, a: Num) -> Num noalloc {
+    mul(f, a, f.rr)
+}
+
+pkg fn decode(f: Field, a: Num) -> Num noalloc {
+    mul(f, a, small(1))
+}
+
+pkg fn bit(s: Num, i: u64) -> bool noalloc {
+    (s.w[i / 8] >> int.narrow(i % 8)) & 1 != 0
+}
+
+pkg fn power(f: Field, a: Num, exponent: Num) -> Num noalloc {
+    let mut acc = f.one
+    for j in 0u64 .. (8 * f.width) {
+        acc = mul(f, acc, acc)
+        if bit(exponent, 8 * f.width - 1 - j) {
+            acc = mul(f, acc, a)
+        }
+    }
+    acc
+}
+
+pkg fn inverse(f: Field, a: Num) -> Num noalloc {
+    power(f, a, subtract(f.modulus, small(2), f.width))
+}
+
+const ZERO_ELEMENT: Inline[u8, 48] = [0; 48]

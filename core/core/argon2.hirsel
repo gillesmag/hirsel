@@ -9,4 +9,53 @@ pub fn id(
     cost: Argon2Cost,
     len: u64,
     mut out: Bytes,
+) -> Result[(), Argon2Error] {
+    if target.arch != (Wasm32 : target.Arch) {
+        return pooled_id(password, salt, key, data, cost, len, mut out)
+    }
+    let lanes: u64 = int.widen(cost.lanes)
+    let kib: u64 = int.widen(cost.memory_kib)
+    if lanes == 0
+        || lanes > 0xffffff
+        || kib < 8 * lanes
+        || cost.passes == 0
+        || len < 4
+        || len > 0xffffffff
+        || list.len(password) > 0xffffffff
+        || list.len(salt) < 8
+        || list.len(salt) > 0xffffffff
+        || list.len(key) > 0xffffffff
+        || list.len(data) > 32 {
+        return Error(Params)
+    }
+    let start = list.len(out)
+    let spare = list.capacity(out) - start
+    if len > spare {
+        return Error(Capacity(Capacity(requested: len, available: spare)))
+    }
+    let group = 4 * lanes
+    let blocks = kib / group * group
+    int.work_steps(18, int.widen(cost.passes) * blocks)
+    let mut memory = match ct.private_buffer(blocks * 1024) {
+        Ok(take buf) => take buf,
+        Error(c) => return Error(Capacity(c)),
+    }
+    for i in 0u64 .. blocks {
+        assert(bytebuf.append_inline(mut memory, EMPTY_BLOCK, 0, 1024))
+    }
+    argon2_kernel.hash(password, salt, key, data, cost, mut memory, mut out, start, len)
+    string.base64_tail_publish(mut out, start + len)
+    Ok(())
+}
+
+const EMPTY_BLOCK: Inline[u8, 1024] = [0; 1024]
+
+fn pooled_id(
+    password: Bytes,
+    salt: Bytes,
+    key: Bytes,
+    data: Bytes,
+    cost: Argon2Cost,
+    len: u64,
+    mut out: Bytes,
 ) -> Result[(), Argon2Error]

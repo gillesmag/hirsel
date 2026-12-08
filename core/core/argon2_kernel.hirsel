@@ -1,0 +1,212 @@
+// RFC 9106 v0x13. The caller admits m' blocks and the complete work charge
+// before entering. The output window and workspace already have their sizes.
+fn field(mut s: argon2_blake.State, input: Bytes) noalloc {
+    argon2_blake.add_number(mut s, int.narrow(list.len(input)))
+    argon2_blake.add(mut s, input)
+}
+
+fn initial(
+    password: Bytes,
+    salt: Bytes,
+    key: Bytes,
+    data: Bytes,
+    cost: Argon2Cost,
+    width: u64,
+) -> Inline[u8, 72] noalloc {
+    let mut s = argon2_blake.start(64)
+    argon2_blake.add_number(mut s, cost.lanes)
+    argon2_blake.add_number(mut s, int.narrow(width))
+    argon2_blake.add_number(mut s, cost.memory_kib)
+    argon2_blake.add_number(mut s, cost.passes)
+    argon2_blake.add_number(mut s, 0x13)
+    argon2_blake.add_number(mut s, 2)
+    field(mut s, password)
+    field(mut s, salt)
+    field(mut s, key)
+    field(mut s, data)
+    let digest = argon2_blake.finish(mut s)
+    let mut seed: Inline[u8, 72] = ZERO_SEED
+    for i in 0u64 .. 64 {
+        seed[i] = digest[i]
+    }
+    seed
+}
+
+// Each H′ chunk has at least four bytes. A final short group overlaps the
+// preceding group, so every spare write fits even when the tag ends at capacity.
+fn write_chunk(mut dest: Bytes, at: u64, chunk: Inline[u8, 64], count: u64, spare: bool) noalloc {
+    if !spare {
+        for j in 0u64 .. count {
+            dest[at + j] = chunk[j]
+        }
+        return
+    }
+    let mut j = 0u64
+    while j + 4 <= count {
+        string.base64_tail_quad(
+            mut dest,
+            at + j,
+            chunk[j],
+            chunk[j + 1],
+            chunk[j + 2],
+            chunk[j + 3],
+        )
+        j += 4
+    }
+    if j != count {
+        let i = count - 4
+        string.base64_tail_quad(
+            mut dest,
+            at + i,
+            chunk[i],
+            chunk[i + 1],
+            chunk[i + 2],
+            chunk[i + 3],
+        )
+    }
+}
+
+fn hash_long(input: Bytes, width: u64, mut dest: Bytes, at: u64) noalloc {
+    let mut value = argon2_blake.first(input, width)
+    let spare = at == list.len(dest)
+    let mut offset = 0u64
+    while width - offset > 64 {
+        write_chunk(mut dest, at + offset, value, 32, spare)
+        offset += 32
+        let rem = width - offset
+        value = argon2_blake.next(
+            value,
+            if rem < 64 {
+                rem
+            } else {
+                64
+            },
+        )
+    }
+    write_chunk(mut dest, at + offset, value, width - offset, spare)
+}
+
+fn segment(
+    mut mem: Bytes,
+    pass: u64,
+    slice: u64,
+    lane: u64,
+    lanes: u64,
+    length: u64,
+    passes: u64,
+) noalloc {
+    let segment_len = length / 4
+    let independent = pass == 0 && slice < 2
+    let first = pass == 0 && slice == 0
+    let mut input: Inline[u64, 128] = ZERO_BLOCK
+    input[0] = pass
+    input[1] = lane
+    input[2] = slice
+    input[3] = lanes * length
+    input[4] = passes
+    input[5] = 2
+    let mut address: Inline[u64, 128] = ZERO_BLOCK
+    let start = if first {
+        2u64
+    } else {
+        0u64
+    }
+    if first {
+        address = argon2_block.addresses(mut input)
+    }
+    for i in start .. segment_len {
+        let pos = slice * segment_len + i
+        let prev = lane * length
+            + (
+                if pos == 0 {
+                    length - 1
+                } else {
+                    pos - 1
+                }
+            )
+        let pseudo: u64 = if independent {
+            if i % 128 == 0 {
+                address = argon2_block.addresses(mut input)
+            }
+            address[i % 128]
+        } else {
+            list.word_le(mem, prev * 1024)
+        }
+        let other = if first {
+            lane
+        } else {
+            (pseudo >> 32) % lanes
+        }
+        let prefix = if pass == 0 {
+            slice * segment_len
+        } else {
+            length - segment_len
+        }
+        let area = if other == lane {
+            prefix + i - 1
+        } else if i == 0 {
+            prefix - 1
+        } else {
+            prefix
+        }
+        let j = pseudo & 0xffffffff
+        let square = (j * j) >> 32
+        let rel = area - 1 - ((area * square) >> 32)
+        let base = if pass == 0 || slice == 3 {
+            0u64
+        } else {
+            (slice + 1) * segment_len
+        }
+        let reference = other * length + (base + rel) % length
+        argon2_block.fill(mut mem, prev, reference, lane * length + pos, pass > 0)
+    }
+}
+
+pkg fn hash(
+    password: Bytes,
+    salt: Bytes,
+    key: Bytes,
+    data: Bytes,
+    cost: Argon2Cost,
+    mut mem: Bytes,
+    mut tag: Bytes,
+    at: u64,
+    width: u64,
+) noalloc {
+    let lanes: u64 = int.widen(cost.lanes)
+    let passes: u64 = int.widen(cost.passes)
+    let length = list.len(mem) / 1024 / lanes
+    let mut seed = initial(password, salt, key, data, cost, width)
+    for lane in 0u64 .. lanes {
+        let lane_word: u32 = int.narrow(lane)
+        inline.set_word_le(mut seed, 68, lane_word)
+        for i in 0u64 .. 2 {
+            let number: u32 = int.narrow(i)
+            inline.set_word_le(mut seed, 64, number)
+            hash_long(bytebuf.view_inline(seed, 0, 72), 1024, mut mem, (lane * length + i) * 1024)
+        }
+    }
+    for pass in 0u64 .. passes {
+        for slice in 0u64 .. 4 {
+            for lane in 0u64 .. lanes {
+                segment(mut mem, pass, slice, lane, lanes, length, passes)
+            }
+        }
+    }
+    let mut tail: Inline[u8, 1024] = ZERO_TAIL
+    for lane in 0u64 .. lanes {
+        let block = ((lane + 1) * length - 1) * 1024
+        for i in 0u64 .. 128 {
+            let prev: u64 = inline.word_le(tail, 8 * i)
+            let word: u64 = list.word_le(mem, block + 8 * i)
+            inline.set_word_le(mut tail, 8 * i, prev ^ word)
+        }
+    }
+    hash_long(bytebuf.view_inline(tail, 0, 1024), width, mut tag, at)
+}
+
+const ZERO_SEED: Inline[u8, 72] = [0; 72]
+
+const ZERO_BLOCK: Inline[u64, 128] = [0; 128]
+
+const ZERO_TAIL: Inline[u8, 1024] = [0; 1024]

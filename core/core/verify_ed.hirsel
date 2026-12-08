@@ -1,0 +1,201 @@
+// RFC 8032 extended Edwards coordinates (X:Y:Z:T), in Montgomery form.
+// The inputs, scalars and all branches in verification are public.
+type Point {
+    x: verify_field.Num,
+    y: verify_field.Num,
+    z: verify_field.Num,
+    t: verify_field.Num
+}
+
+fn plus(f: verify_field.Field, a: Point, b: Point, d2: verify_field.Num) -> Point noalloc {
+    let v = verify_field.mul(f, verify_field.sub(f, a.y, a.x), verify_field.sub(f, b.y, b.x))
+    let w = verify_field.mul(f, verify_field.add(f, a.y, a.x), verify_field.add(f, b.y, b.x))
+    let c = verify_field.mul(f, d2, verify_field.mul(f, a.t, b.t))
+    let zz = verify_field.mul(f, a.z, b.z)
+    let d = verify_field.add(f, zz, zz)
+    let e = verify_field.sub(f, w, v)
+    let g = verify_field.add(f, d, c)
+    let h = verify_field.add(f, w, v)
+    let j = verify_field.sub(f, d, c)
+    Point(
+        x: verify_field.mul(f, e, j),
+        y: verify_field.mul(f, g, h),
+        z: verify_field.mul(f, j, g),
+        t: verify_field.mul(f, e, h),
+    )
+}
+
+fn decompress(f: verify_field.Field, key: Bytes) -> Option[Point] noalloc {
+    let mut plain = verify_field.from_le(key)
+    let sign = plain.w[31] >> 7
+    plain.w[31] &= 127
+    let y = verify_field.encode(f, plain)
+    let yy = verify_field.mul(f, y, y)
+    let u = verify_field.sub(f, yy, f.one)
+    let v = verify_field.add(f, verify_field.mul(f, D, yy), f.one)
+    // RFC 8032 section 5.1.3. Test the ratio after multiplying back by v.
+    let v2 = verify_field.mul(f, v, v)
+    let v3 = verify_field.mul(f, v2, v)
+    let v7 = verify_field.mul(f, verify_field.mul(f, v3, v3), v)
+    let mut x = verify_field.mul(
+        f,
+        verify_field.mul(f, u, v3),
+        verify_field.power(f, verify_field.mul(f, u, v7), SQRT_EXP),
+    )
+    let check = verify_field.mul(f, verify_field.mul(f, x, x), v)
+    if verify_field.cmp(check, u) != 0 {
+        if verify_field.cmp(check, verify_field.sub(f, verify_field.zero(), u)) != 0 {
+            return None
+        }
+        x = verify_field.mul(f, x, SQRT_M1)
+    }
+    let decoded = verify_field.decode(f, x)
+    if sign != 0 && verify_field.cmp(decoded, verify_field.zero()) == 0 {
+        return None
+    }
+    // Return -A for the cofactorless verification equation.
+    if decoded.w[0] & 1 == sign {
+        x = verify_field.sub(f, verify_field.zero(), x)
+    }
+    Some(Point(x: x, y: y, z: f.one, t: verify_field.mul(f, x, y)))
+}
+
+pkg fn verify(key: Bytes, msg: Bytes, sig: Bytes) -> bool noalloc {
+    let f = PRIME
+    let s = verify_field.from_le(list.slice(sig, 32, 64))
+    if verify_field.cmp(s, ORDER.modulus) >= 0 {
+        return false
+    }
+    let Some(a) = decompress(f, key) else {
+        return false
+    }
+    let mut prefix: Inline[u8, 64] = ZERO_PREFIX
+    for i in 0u64 .. 32 {
+        prefix[i] = sig[i]
+        prefix[32 + i] = key[i]
+    }
+    let digest = verify_hash.hash512(bytebuf.view_inline(prefix, 0, 64), msg)
+    let mut h = verify_field.zero()
+    let unit = verify_field.small(1)
+    for j in 0u64 .. 512 {
+        let i = 511 - j
+        h = verify_field.add(ORDER, h, h)
+        if ((digest[i / 8] >> int.narrow(i % 8)) & 1) != 0 {
+            h = verify_field.add(ORDER, h, unit)
+        }
+    }
+    let generator = Point(x: GX, y: GY, z: f.one, t: verify_field.mul(f, GX, GY))
+    let mut p = Point(x: verify_field.zero(), y: f.one, z: f.one, t: verify_field.zero())
+    let d2 = verify_field.add(f, D, D)
+    for j in 0u64 .. 256 {
+        let bit = 255 - j
+        p = plus(f, p, p, d2)
+        if verify_field.bit(s, bit) {
+            p = plus(f, p, generator, d2)
+        }
+        if verify_field.bit(h, bit) {
+            p = plus(f, p, a, d2)
+        }
+    }
+    let inv = verify_field.inverse(f, p.z)
+    let x = verify_field.decode(f, verify_field.mul(f, p.x, inv))
+    let mut y = verify_field.decode(f, verify_field.mul(f, p.y, inv))
+    y.w[31] |= (x.w[0] & 1) << 7
+    for i in 0u64 .. 32 {
+        if y.w[i] != sig[i] {
+            return false
+        }
+    }
+    true
+}
+
+const PRIME: verify_field.Field = verify_field.Field(
+    modulus: verify_field.words(
+        0xffffffffffffffed,
+        0xffffffffffffffff,
+        0xffffffffffffffff,
+        0x7fffffffffffffff,
+        0x0,
+        0x0,
+    ),
+    width: 32,
+    inv: 0x286bca1b,
+    one: verify_field.words(0x26, 0x0, 0x0, 0x0, 0x0, 0x0),
+    rr: verify_field.words(0x5a4, 0x0, 0x0, 0x0, 0x0, 0x0),
+)
+
+const ORDER: verify_field.Field = verify_field.Field(
+    modulus: verify_field.words(
+        0x5812631a5cf5d3ed,
+        0x14def9dea2f79cd6,
+        0x0,
+        0x1000000000000000,
+        0x0,
+        0x0,
+    ),
+    width: 32,
+    inv: 0x12547e1b,
+    one: verify_field.words(
+        0xd6ec31748d98951d,
+        0xc6ef5bf4737dcf70,
+        0xfffffffffffffffe,
+        0xfffffffffffffff,
+        0x0,
+        0x0,
+    ),
+    rr: verify_field.words(
+        0xa40611e3449c0f01,
+        0xd00e1ba768859347,
+        0xceec73d217f5be65,
+        0x399411b7c309a3d,
+        0x0,
+        0x0,
+    ),
+)
+
+const D: verify_field.Num = verify_field.words(
+    0x80ed8bfedf47e9fa,
+    0x10a18777afc62973,
+    0xe5939207bc188690,
+    0x2c822b5a729fc526,
+    0x0,
+    0x0,
+)
+
+const SQRT_M1: verify_field.Num = verify_field.words(
+    0x3b5807d4fe2bdb04,
+    0x3f590fdb51be9ed,
+    0x6d6e16bf336202d1,
+    0x75776b0bd6c71ba8,
+    0x0,
+    0x0,
+)
+
+const GX: verify_field.Num = verify_field.words(
+    0xe2cabc553f9da287,
+    0x9ca598562396e489,
+    0x9879936bade4b5b7,
+    0x759e23707e6077d0,
+    0x0,
+    0x0,
+)
+
+const GY: verify_field.Num = verify_field.words(
+    0x333333333333334a,
+    0x3333333333333333,
+    0x3333333333333333,
+    0x3333333333333333,
+    0x0,
+    0x0,
+)
+
+const SQRT_EXP: verify_field.Num = verify_field.words(
+    0xfffffffffffffffd,
+    0xffffffffffffffff,
+    0xffffffffffffffff,
+    0xfffffffffffffff,
+    0x0,
+    0x0,
+)
+
+const ZERO_PREFIX: Inline[u8, 64] = [0; 64]

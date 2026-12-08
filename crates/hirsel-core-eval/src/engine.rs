@@ -264,7 +264,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             }
             RtOp::Argon2id => return self.argon2id(t, a),
             op if let Some(results) = telemetry::unhosted(op) => results,
-            op if let Some(valid) = self.verify_signature(op, a) => vec![u64::from(valid)],
+            RtOp::Mldsa65Verify => vec![u64::from(self.verify_mldsa65(a))],
             RtOp::SharedNew { item } => match self.guest_admission(cur, a[1], false)? {
                 Err(room) => vec![0, room],
                 Ok(()) => {

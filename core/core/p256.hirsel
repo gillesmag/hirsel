@@ -1,6 +1,12 @@
 // Module `p256`: ECDSA signature verification with SHA-256.
 /// Verify a 64-byte IEEE P1363 signature against an uncompressed SEC 1 key.
-pub fn verify(key: Bytes, msg: Bytes, sig: Bytes) -> bool noalloc
+pub fn verify(key: Bytes, msg: Bytes, sig: Bytes) -> bool noalloc {
+    int.work_steps(16, list.len(msg))
+    verify_ecdsa.verify(verify_ecdsa.p256(), key, msg, sig, false)
+}
 
 /// Verify a strict DER signature against an uncompressed SEC 1 key.
-pub fn verify_der(key: Bytes, msg: Bytes, sig: Bytes) -> bool noalloc
+pub fn verify_der(key: Bytes, msg: Bytes, sig: Bytes) -> bool noalloc {
+    int.work_steps(16, list.len(msg))
+    verify_ecdsa.verify(verify_ecdsa.p256(), key, msg, sig, true)
+}

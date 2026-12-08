@@ -293,13 +293,6 @@ impl Dfn<'_, '_> {
                 RtOp::Sha1Compress => "hirsel_rt_sha1_compress",
                 RtOp::Xxh3Short => "hirsel_rt_xxh3_short",
                 RtOp::Xxh3Stripes => "hirsel_rt_xxh3_stripes",
-                RtOp::Ed25519Verify => "hirsel_rt_ed25519_verify",
-                RtOp::P256Verify => "hirsel_rt_p256_verify",
-                RtOp::P256VerifyDer => "hirsel_rt_p256_verify_der",
-                RtOp::P384Verify => "hirsel_rt_p384_verify",
-                RtOp::P384VerifyDer => "hirsel_rt_p384_verify_der",
-                RtOp::RsaVerifyPkcs1Sha256 => "hirsel_rt_rsa_verify_pkcs1_sha256",
-                RtOp::RsaVerifyPssSha256 => "hirsel_rt_rsa_verify_pss_sha256",
                 RtOp::MapHashWord => "hirsel_rt_map_hash_word",
                 RtOp::MapStrongWord => "hirsel_rt_map_strong_word",
                 RtOp::MapHashBytes => "hirsel_rt_map_hash_bytes",
@@ -388,20 +381,6 @@ impl Dfn<'_, '_> {
                     .unwrap();
                 let out = self.cmp(Predicate::Eq, &Type::I32, &r, &int(0));
                 self.branch_failure(&out, fail, None);
-            }
-            // The outcome is `result[0..3]`; a 0 return is a stop or, when the
-            // invocation runs on, the operation's failure.
-            RtOp::Argon2id => {
-                let mut call = a[..13].to_vec();
-                call.push(site);
-                let r = self.rt("hirsel_rt_argon2id", &call).unwrap();
-                for i in 0..3 {
-                    let word = self.code.result_word(i as u64);
-                    result(self, i, word, Type::I64);
-                }
-                let failed = self.cmp(Predicate::Eq, &Type::I32, &r, &int(0));
-                self.stop_test();
-                self.branch_failure(&failed, fail, None);
             }
             RtOp::CompareBytes => {
                 let r = self.rt("hirsel_rt_compare_bytes", &a[..4]).unwrap();

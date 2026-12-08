@@ -240,6 +240,12 @@ pub mod code {
     pub const MLKEM768_ENCAPSULATE: u64 = 12;
     pub const MLKEM768_DECAPSULATE: u64 = 13;
 
+    pub const RSA_VERIFY: u64 = 14;
+    pub const ED25519_VERIFY: u64 = 15;
+    pub const P256_VERIFY: u64 = 16;
+    pub const P384_VERIFY: u64 = 17;
+    pub const ARGON2_BLOCK: u64 = 18;
+
     /// The table row a core-source code names.
     pub fn work(code: u64) -> Option<Work> {
         Some(match code {
@@ -257,6 +263,11 @@ pub mod code {
             MLKEM768_GENERATE_ROWS => table::MLKEM768_GENERATE_ROWS,
             MLKEM768_ENCAPSULATE => table::MLKEM768_ENCAPSULATE,
             MLKEM768_DECAPSULATE => table::MLKEM768_DECAPSULATE,
+            RSA_VERIFY => table::RSA_VERIFY,
+            ED25519_VERIFY => table::ED25519_VERIFY,
+            P256_VERIFY => table::P256_VERIFY,
+            P384_VERIFY => table::P384_VERIFY,
+            ARGON2_BLOCK => Work::per(0),
             _ => return None,
         })
     }

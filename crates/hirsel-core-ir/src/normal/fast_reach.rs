@@ -950,14 +950,7 @@ impl FastReachState<'_, '_> {
             | RtOp::TelemetryAdd
             | RtOp::TelemetryDrain
             | RtOp::TelemetryCell
-            | RtOp::Ed25519Verify
-            | RtOp::P256Verify
-            | RtOp::P256VerifyDer
-            | RtOp::P384Verify
-            | RtOp::P384VerifyDer
             | RtOp::Mldsa65Verify
-            | RtOp::RsaVerifyPkcs1Sha256
-            | RtOp::RsaVerifyPssSha256
             | RtOp::Argon2id
             | RtOp::FrameRecord
             | RtOp::Sha1Compress

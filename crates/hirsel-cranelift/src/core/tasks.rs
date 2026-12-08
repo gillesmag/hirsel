@@ -513,15 +513,13 @@ impl Function<'_, '_, '_> {
                     self.c_call(hirsel_core_telemetry_cell, &[U, U, U], &[U], &args[..3])?[0];
                 1
             }
-            RtOp::Ed25519Verify
-            | RtOp::P256Verify
-            | RtOp::P256VerifyDer
-            | RtOp::P384Verify
-            | RtOp::P384VerifyDer
-            | RtOp::Mldsa65Verify
-            | RtOp::RsaVerifyPkcs1Sha256
-            | RtOp::RsaVerifyPssSha256 => {
-                outputs[0] = self.signature_call(op, &args)?;
+            RtOp::Mldsa65Verify => {
+                outputs[0] = self.c_call(
+                    hirsel_core_mldsa65_verify,
+                    &[P, U, P, U, P, U],
+                    &[U],
+                    &args[..6],
+                )?[0];
                 1
             }
             RtOp::Argon2id => self.argon2id(&args, call.fail, &mut outputs)?,

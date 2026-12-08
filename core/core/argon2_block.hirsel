@@ -1,0 +1,87 @@
+// RFC 9106 section 3.5. G applies the modified BLAKE2 round first to
+// each row and then to 16-word columns formed from adjacent word pairs.
+fn blamka(x: u64, y: u64) -> u64 noalloc {
+    let lo = (x & 0xffffffff) * (y & 0xffffffff)
+    int.wrapping_add(int.wrapping_add(x, y), int.wrapping_add(lo, lo))
+}
+
+fn quarter(mut v: Inline[u64, 16], a: u64, b: u64, c: u64, d: u64) noalloc {
+    v[a] = blamka(v[a], v[b])
+    v[d] = int.rotate_right(v[d] ^ v[a], 32)
+    v[c] = blamka(v[c], v[d])
+    v[b] = int.rotate_right(v[b] ^ v[c], 24)
+    v[a] = blamka(v[a], v[b])
+    v[d] = int.rotate_right(v[d] ^ v[a], 16)
+    v[c] = blamka(v[c], v[d])
+    v[b] = int.rotate_right(v[b] ^ v[c], 63)
+}
+
+fn round(mut v: Inline[u64, 16]) noalloc {
+    for i in 0u64 .. 4 {
+        quarter(mut v, i, i + 4, i + 8, i + 12)
+    }
+    for i in 0u64 .. 4 {
+        quarter(mut v, i, 4 + (i + 1) % 4, 8 + (i + 2) % 4, 12 + (i + 3) % 4)
+    }
+}
+
+pkg fn permute(mut z: Inline[u64, 128]) noalloc {
+    let mut v: Inline[u64, 16] = ZERO_ROUND
+    for i in 0u64 .. 8 {
+        for j in 0u64 .. 16 {
+            v[j] = z[16 * i + j]
+        }
+        round(mut v)
+        for j in 0u64 .. 16 {
+            z[16 * i + j] = v[j]
+        }
+    }
+    for i in 0u64 .. 8 {
+        for j in 0u64 .. 16 {
+            v[j] = z[2 * i + 16 * (j / 2) + j % 2]
+        }
+        round(mut v)
+        for j in 0u64 .. 16 {
+            z[2 * i + 16 * (j / 2) + j % 2] = v[j]
+        }
+    }
+}
+
+pkg fn addresses(mut input: Inline[u64, 128]) -> Inline[u64, 128] noalloc {
+    input[6] += 1
+    let mut z = input
+    permute(mut z)
+    for i in 0u64 .. 128 {
+        z[i] ^= input[i]
+    }
+    let previous = z
+    permute(mut z)
+    for i in 0u64 .. 128 {
+        z[i] ^= previous[i]
+    }
+    z
+}
+
+pkg fn fill(mut mem: Bytes, prev: u64, reference: u64, current: u64, xor_old: bool) noalloc {
+    let mut r: Inline[u64, 128] = ZERO_BLOCK
+    for i in 0u64 .. 128 {
+        let p: u64 = list.word_le(mem, 1024 * prev + 8 * i)
+        let q: u64 = list.word_le(mem, 1024 * reference + 8 * i)
+        r[i] = p ^ q
+    }
+    let mut z = r
+    permute(mut z)
+    for i in 0u64 .. 128 {
+        let at = 1024 * current + 8 * i
+        let old: u64 = if xor_old {
+            list.word_le(mem, at)
+        } else {
+            0
+        }
+        list.set_word_le(mut mem, at, old ^ z[i] ^ r[i])
+    }
+}
+
+const ZERO_ROUND: Inline[u64, 16] = [0; 16]
+
+const ZERO_BLOCK: Inline[u64, 128] = [0; 128]

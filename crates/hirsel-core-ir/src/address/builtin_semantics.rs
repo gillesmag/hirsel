@@ -16,7 +16,7 @@ const BUILTIN_SEMANTICS: &[(&str, Definitions)] = &[
             ("with_unique", 1),
         ],
     ),
-    ("argon2", &[("id", 1)]),
+    ("argon2", &[("pooled_id", 1)]),
     ("args", &[("get", 1), ("len", 1)]),
     ("box", &[("new", 2), ("unbox", 1)]),
     (
@@ -135,7 +135,6 @@ const BUILTIN_SEMANTICS: &[(&str, Definitions)] = &[
         ],
     ),
     ("dest", &[("put", 1)]),
-    ("ed25519", &[("verify", 2)]),
     ("exec", &[("narrow", 1)]),
     (
         "float",
@@ -406,7 +405,6 @@ const BUILTIN_SEMANTICS: &[(&str, Definitions)] = &[
     ),
     ("option", &[("unwrap", 1)]),
     ("order", &[("compare", 1)]),
-    ("p256", &[("verify", 2), ("verify_der", 2)]),
     (
         "rc",
         &[

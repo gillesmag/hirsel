@@ -143,32 +143,9 @@ uint64_t hirsel_core_telemetry_cell(uint64_t region, uint64_t sink, uint64_t cel
 
 /* Signature verification. Returns 1 for a valid signature, 0 otherwise.
    Empty ranges are never read. No context or failure status. */
-uint64_t hirsel_core_ed25519_verify(const uint8_t *key, uint64_t key_len,
-                                   const uint8_t *msg, uint64_t msg_len,
-                                   const uint8_t *sig, uint64_t sig_len);
-uint64_t hirsel_core_p256_verify(const uint8_t *key, uint64_t key_len,
-                                const uint8_t *msg, uint64_t msg_len,
-                                const uint8_t *sig, uint64_t sig_len);
-uint64_t hirsel_core_p256_verify_der(const uint8_t *key, uint64_t key_len,
-                                    const uint8_t *msg, uint64_t msg_len,
-                                    const uint8_t *sig, uint64_t sig_len);
-uint64_t hirsel_core_p384_verify(const uint8_t *key, uint64_t key_len,
-                                const uint8_t *msg, uint64_t msg_len,
-                                const uint8_t *sig, uint64_t sig_len);
-uint64_t hirsel_core_p384_verify_der(const uint8_t *key, uint64_t key_len,
-                                    const uint8_t *msg, uint64_t msg_len,
-                                    const uint8_t *sig, uint64_t sig_len);
 uint64_t hirsel_core_mldsa65_verify(const uint8_t *key, uint64_t key_len,
                                    const uint8_t *msg, uint64_t msg_len,
                                    const uint8_t *sig, uint64_t sig_len);
-uint64_t hirsel_core_rsa_verify_pkcs1_sha256(const uint8_t *n, uint64_t n_len,
-                                            const uint8_t *e, uint64_t e_len,
-                                            const uint8_t *msg, uint64_t msg_len,
-                                            const uint8_t *sig, uint64_t sig_len);
-uint64_t hirsel_core_rsa_verify_pss_sha256(const uint8_t *n, uint64_t n_len,
-                                          const uint8_t *e, uint64_t e_len,
-                                          const uint8_t *msg, uint64_t msg_len,
-                                          const uint8_t *sig, uint64_t sig_len);
 
 /* Argon2id uses the current step and byte limits and appends into out's spare.
    Error: 0 success, 1 Params, 2 Capacity. Status 1 means OutOfTime. */

@@ -110,6 +110,27 @@ fn core_operation_declarations_do_not_drift() {
     let (index, modules) = canonical("");
     let p = Program::declare(&index, &modules);
     crate::body::core_ops::assert_declarations(&p);
+    // A checked crypto body takes its revision from its code. Only the pooled
+    // native primitive needs a compiler-supplied revision.
+    for name in [
+        "argon2.id",
+        "argon2.pooled_id",
+        "ed25519.verify",
+        "p256.verify",
+        "p256.verify_der",
+        "p384.verify",
+        "p384.verify_der",
+        "rsa.verify_pkcs1_sha256",
+        "rsa.verify_pss_sha256",
+    ] {
+        let path = DefPath::core(name);
+        let function = p.fns.iter().find(|f| f.path == path).unwrap();
+        assert_eq!(
+            hirsel_core_ir::is_versioned_builtin(&path),
+            function.body.is_none(),
+            "{name}"
+        );
+    }
 }
 
 /// Bug: a function added to core module `provide`, or a closed-list entry that

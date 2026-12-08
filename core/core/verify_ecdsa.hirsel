@@ -1,0 +1,358 @@
+// FIPS 186-5 ECDSA verification for the NIST curves with a = -3.
+pkg type Curve {
+    p: verify_field.Field,
+    n: verify_field.Field,
+    b: verify_field.Num,
+    gx: verify_field.Num,
+    gy: verify_field.Num
+}
+
+type Point {
+    x: verify_field.Num,
+    y: verify_field.Num,
+    z: verify_field.Num
+}
+
+fn infinity() -> Point noalloc {
+    Point(x: verify_field.zero(), y: verify_field.zero(), z: verify_field.zero())
+}
+
+fn double(f: verify_field.Field, p: Point) -> Point noalloc {
+    let delta = verify_field.mul(f, p.z, p.z)
+    let gamma = verify_field.mul(f, p.y, p.y)
+    let beta = verify_field.mul(f, p.x, gamma)
+    let a = verify_field.mul(f, verify_field.sub(f, p.x, delta), verify_field.add(f, p.x, delta))
+    let alpha = verify_field.add(f, verify_field.add(f, a, a), a)
+    let twice = verify_field.add(f, beta, beta)
+    let four = verify_field.add(f, twice, twice)
+    let x = verify_field.sub(f, verify_field.mul(f, alpha, alpha), verify_field.add(f, four, four))
+    let yz = verify_field.mul(f, p.y, p.z)
+    let gg = verify_field.mul(f, gamma, gamma)
+    let g2 = verify_field.add(f, gg, gg)
+    let g4 = verify_field.add(f, g2, g2)
+    let y = verify_field.sub(
+        f,
+        verify_field.mul(f, alpha, verify_field.sub(f, four, x)),
+        verify_field.add(f, g4, g4),
+    )
+    Point(x: x, y: y, z: verify_field.add(f, yz, yz))
+}
+
+fn plus(
+    f: verify_field.Field,
+    p: Point,
+    qx: verify_field.Num,
+    qy: verify_field.Num,
+) -> Point noalloc {
+    if verify_field.cmp(p.z, verify_field.zero()) == 0 {
+        return Point(x: qx, y: qy, z: f.one)
+    }
+    let zz = verify_field.mul(f, p.z, p.z)
+    let h = verify_field.sub(f, verify_field.mul(f, qx, zz), p.x)
+    let r = verify_field.sub(f, verify_field.mul(f, qy, verify_field.mul(f, p.z, zz)), p.y)
+    if verify_field.cmp(h, verify_field.zero()) == 0 {
+        if verify_field.cmp(r, verify_field.zero()) == 0 {
+            return double(f, p)
+        }
+        return infinity()
+    }
+    let hh = verify_field.mul(f, h, h)
+    let hhh = verify_field.mul(f, h, hh)
+    let v = verify_field.mul(f, p.x, hh)
+    let x = verify_field.sub(
+        f,
+        verify_field.sub(f, verify_field.mul(f, r, r), hhh),
+        verify_field.add(f, v, v),
+    )
+    let y = verify_field.sub(
+        f,
+        verify_field.mul(f, r, verify_field.sub(f, v, x)),
+        verify_field.mul(f, p.y, hhh),
+    )
+    Point(x: x, y: y, z: verify_field.mul(f, p.z, h))
+}
+
+type Signature {
+    r: verify_field.Num,
+    s: verify_field.Num
+}
+
+fn integer(input: Bytes, at: u64, width: u64) -> Option[(verify_field.Num, u64)] noalloc {
+    let end = list.len(input)
+    if end - at < 3 || input[at] != 2 {
+        return None
+    }
+    let n: u64 = int.widen(input[at + 1])
+    let from = at + 2
+    if n == 0 || n > width + 1 || n > end - from || input[from] & 128 != 0 {
+        return None
+    }
+    let mut start = from
+    if input[start] == 0 {
+        if n > 1 && input[start + 1] & 128 == 0 {
+            return None
+        }
+        start += 1
+    }
+    if from + n - start > width {
+        return None
+    }
+    Some((verify_field.from_be(list.slice(input, start, from + n)), from + n))
+}
+
+fn signature(input: Bytes, width: u64, der: bool) -> Option[Signature] noalloc {
+    let n = list.len(input)
+    if !der {
+        if n != 2 * width {
+            return None
+        }
+        return Some(Signature(
+            r: verify_field.from_be(list.slice(input, 0, width)),
+            s: verify_field.from_be(list.slice(input, width, n)),
+        ))
+    }
+    // Even the largest P-384 signature fits short-form DER lengths.
+    if n < 8 || n > 2 * width + 8 || input[0] != 48 || int.widen(input[1]) != n - 2 {
+        return None
+    }
+    let Some((r, at)) = integer(input, 2, width) else {
+        return None
+    }
+    let Some((s, end)) = integer(input, at, width) else {
+        return None
+    }
+    if end != n {
+        return None
+    }
+    Some(Signature(r: r, s: s))
+}
+
+pkg fn verify(curve: Curve, key: Bytes, msg: Bytes, sig: Bytes, der: bool) -> bool noalloc {
+    let f = curve.p
+    let n = curve.n
+    let width = f.width
+    if list.len(key) != 1 + 2 * width || key[0] != 4 {
+        return false
+    }
+    let Some(rs) = signature(sig, width, der) else {
+        return false
+    }
+    let zero = verify_field.zero()
+    if verify_field.cmp(rs.r, zero) == 0
+        || verify_field.cmp(rs.s, zero) == 0
+        || verify_field.cmp(rs.r, n.modulus) >= 0
+        || verify_field.cmp(rs.s, n.modulus) >= 0 {
+        return false
+    }
+    let x = verify_field.from_be(list.slice(key, 1, 1 + width))
+    let y = verify_field.from_be(list.slice(key, 1 + width, 1 + 2 * width))
+    if verify_field.cmp(x, f.modulus) >= 0 || verify_field.cmp(y, f.modulus) >= 0 {
+        return false
+    }
+    let qx = verify_field.encode(f, x)
+    let qy = verify_field.encode(f, y)
+    let lhs = verify_field.mul(f, qy, qy)
+    let cube = verify_field.mul(f, verify_field.mul(f, qx, qx), qx)
+    let triple = verify_field.add(f, verify_field.add(f, qx, qx), qx)
+    let rhs = verify_field.add(f, verify_field.sub(f, cube, triple), curve.b)
+    if verify_field.cmp(lhs, rhs) != 0 {
+        return false
+    }
+    let digest = if width == 32 {
+        verify_hash.hash256(b"", msg)
+    } else {
+        verify_hash.hash384(msg)
+    }
+    let mut e = verify_field.from_be(bytebuf.view_inline(digest, 0, width))
+    if verify_field.cmp(e, n.modulus) >= 0 {
+        e = verify_field.subtract(e, n.modulus, width)
+    }
+    let w = verify_field.inverse(n, verify_field.encode(n, rs.s))
+    let u1 = verify_field.mul(n, e, w)
+    let u2 = verify_field.mul(n, rs.r, w)
+    let mut point = infinity()
+    for i in 0u64 .. (8 * width) {
+        let j = 8 * width - 1 - i
+        point = double(f, point)
+        if verify_field.bit(u1, j) {
+            point = plus(f, point, curve.gx, curve.gy)
+        }
+        if verify_field.bit(u2, j) {
+            point = plus(f, point, qx, qy)
+        }
+    }
+    if verify_field.cmp(point.z, zero) == 0 {
+        return false
+    }
+    let zi = verify_field.inverse(f, point.z)
+    let mut px = verify_field.decode(f, verify_field.mul(f, point.x, verify_field.mul(f, zi, zi)))
+    if verify_field.cmp(px, n.modulus) >= 0 {
+        px = verify_field.subtract(px, n.modulus, width)
+    }
+    verify_field.cmp(px, rs.r) == 0
+}
+
+// P-256 parameters in Montgomery form.
+pkg fn p256() -> Curve noalloc {
+    Curve(
+        p: verify_field.Field(
+            modulus: verify_field.words(
+                0xffffffffffffffff,
+                0xffffffff,
+                0x0,
+                0xffffffff00000001,
+                0x0,
+                0x0,
+            ),
+            width: 32,
+            inv: 0x1,
+            one: verify_field.words(
+                0x1,
+                0xffffffff00000000,
+                0xffffffffffffffff,
+                0xfffffffe,
+                0x0,
+                0x0,
+            ),
+            rr: verify_field.words(
+                0x3,
+                0xfffffffbffffffff,
+                0xfffffffffffffffe,
+                0x4fffffffd,
+                0x0,
+                0x0,
+            ),
+        ),
+        n: verify_field.Field(
+            modulus: verify_field.words(
+                0xf3b9cac2fc632551,
+                0xbce6faada7179e84,
+                0xffffffffffffffff,
+                0xffffffff00000000,
+                0x0,
+                0x0,
+            ),
+            width: 32,
+            inv: 0xee00bc4f,
+            one: verify_field.words(
+                0xc46353d039cdaaf,
+                0x4319055258e8617b,
+                0x0,
+                0xffffffff,
+                0x0,
+                0x0,
+            ),
+            rr: verify_field.words(
+                0x83244c95be79eea2,
+                0x4699799c49bd6fa6,
+                0x2845b2392b6bec59,
+                0x66e12d94f3d95620,
+                0x0,
+                0x0,
+            ),
+        ),
+        b: verify_field.words(
+            0xd89cdf6229c4bddf,
+            0xacf005cd78843090,
+            0xe5a220abf7212ed6,
+            0xdc30061d04874834,
+            0x0,
+            0x0,
+        ),
+        gx: verify_field.words(
+            0x79e730d418a9143c,
+            0x75ba95fc5fedb601,
+            0x79fb732b77622510,
+            0x18905f76a53755c6,
+            0x0,
+            0x0,
+        ),
+        gy: verify_field.words(
+            0xddf25357ce95560a,
+            0x8b4ab8e4ba19e45c,
+            0xd2e88688dd21f325,
+            0x8571ff1825885d85,
+            0x0,
+            0x0,
+        ),
+    )
+}
+
+// P-384 parameters in Montgomery form.
+pkg fn p384() -> Curve noalloc {
+    Curve(
+        p: verify_field.Field(
+            modulus: verify_field.words(
+                0xffffffff,
+                0xffffffff00000000,
+                0xfffffffffffffffe,
+                0xffffffffffffffff,
+                0xffffffffffffffff,
+                0xffffffffffffffff,
+            ),
+            width: 48,
+            inv: 0x1,
+            one: verify_field.words(0xffffffff00000001, 0xffffffff, 0x1, 0x0, 0x0, 0x0),
+            rr: verify_field.words(
+                0xfffffffe00000001,
+                0x200000000,
+                0xfffffffe00000000,
+                0x200000000,
+                0x1,
+                0x0,
+            ),
+        ),
+        n: verify_field.Field(
+            modulus: verify_field.words(
+                0xecec196accc52973,
+                0x581a0db248b0a77a,
+                0xc7634d81f4372ddf,
+                0xffffffffffffffff,
+                0xffffffffffffffff,
+                0xffffffffffffffff,
+            ),
+            width: 48,
+            inv: 0xe88fdc45,
+            one: verify_field.words(
+                0x1313e695333ad68d,
+                0xa7e5f24db74f5885,
+                0x389cb27e0bc8d220,
+                0x0,
+                0x0,
+                0x0,
+            ),
+            rr: verify_field.words(
+                0x2d319b2419b409a9,
+                0xff3d81e5df1aa419,
+                0xbc3e483afcb82947,
+                0xd40d49174aab1cc5,
+                0x3fb05b7a28266895,
+                0xc84ee012b39bf21,
+            ),
+        ),
+        b: verify_field.words(
+            0x81188719d412dcc,
+            0xf729add87a4c32ec,
+            0x77f2209b1920022e,
+            0xe3374bee94938ae2,
+            0xb62b21f41f022094,
+            0xcd08114b604fbff9,
+        ),
+        gx: verify_field.words(
+            0x3dd0756649c0b528,
+            0x20e378e2a0d6ce38,
+            0x879c3afc541b4d6e,
+            0x6454868459a30eff,
+            0x812ff723614ede2b,
+            0x4d3aadc2299e1513,
+        ),
+        gy: verify_field.words(
+            0x23043dad4b03a4fe,
+            0xa1bfa8bf7bb4a9ac,
+            0x8bade7562e83b050,
+            0xc6c3521968f4ffd9,
+            0xdd8002263969a840,
+            0x2b78abc25a15c5e9,
+        ),
+    )
+}

@@ -35,8 +35,7 @@ takes the key as its two integers, `(n: Bytes, e: Bytes, msg: Bytes, sig: Bytes)
 `sig` is a valid signature of all of `msg` under the key by the rule below, and `false`
 otherwise. Every input that is not well formed gives `false`, including a key or signature
 of the wrong length, and no input makes the call fail. The answer does not say which check
-failed. That is how ring reports it, and a caller checking untrusted bytes
-needs no failure path for them. Together these verify every signature an OpenID Connect
+failed. Together these verify every signature an OpenID Connect
 provider issues under the algorithms JWS registers for it: `RS256`, `PS256`, `ES256`,
 `ES384` and `EdDSA` with Ed25519 ([RFC 7518 §3.1](https://www.rfc-editor.org/rfc/rfc7518#section-3.1),
 [RFC 8037](https://www.rfc-editor.org/rfc/rfc8037)).
@@ -63,15 +62,13 @@ agreed value never leaves the schedule.
   signature anyone can write: the identity as `A` and `R` with `S = 0` satisfies the
   equation for every message. A mixed-order key, a prime-order point plus a small-order one,
   is accepted whenever the equation holds. Ed25519 here authenticates and is no consensus
-  rule, so ZIP-215's cofactored acceptance set does not apply. ring's `ED25519` accepts weak
-  points, and Hirsel refuses them before calling it.
+  rule, so ZIP-215's cofactored acceptance set does not apply.
 - **P-256.** `p256.verify` and `p256.verify_der` are ECDSA over NIST P-256 with SHA-256
   ([FIPS 186-5 §6.4.2](https://csrc.nist.gov/pubs/fips/186-5/final)). The kernel hashes
   `msg`, and `e` is its SHA-256 digest mod `n`.
   - `key` is an uncompressed SEC 1 point: 65 bytes `0x04 || X || Y` with `X` and `Y` below
     `p`, on the curve. A compressed (`0x02`, `0x03`) or hybrid (`0x06`, `0x07`) point, a
-    bare 64-byte `X || Y` and the one-byte point at infinity give `false`. ring parses only
-    the uncompressed form, and JWK and COSE keys carry `X` and `Y` whole.
+    bare 64-byte `X || Y` and the one-byte point at infinity give `false`.
   - `p256.verify` takes `sig` as 64 bytes `r || s`, each 32 bytes big-endian. That is the
     IEEE P1363 form that JWS `ES256` uses ([RFC 7518 §3.4](https://www.rfc-editor.org/rfc/rfc7518#section-3.4)).
   - `p256.verify_der` takes the DER `ECDSA-Sig-Value`, `SEQUENCE { r INTEGER, s INTEGER }`
@@ -85,33 +82,22 @@ agreed value never leaves the schedule.
     FIPS 186-5 accepts it, so `(r, s)` and `(r, n − s)` both verify. A caller that needs one
     signature per message must enforce that itself.
 
-  Both forms are kernels because the conversion between them is where malleability bugs
-  live: Wycheproof's BER cases test exactly that conversion. ring parses strict DER itself
-  (`ECDSA_P256_SHA256_ASN1`), and its `r || s` path is `ECDSA_P256_SHA256_FIXED`.
 - **P-384.** `p384.verify` and `p384.verify_der` are the P-256 rule over NIST P-384 with
   SHA-384, word for word, with these sizes: `e` is the SHA-384 digest mod `n`, `key` is 97
   bytes `0x04 || X || Y`, and `p384.verify`'s `sig` is 96 bytes `r || s`, each 48 bytes
   big-endian, the JWS `ES384` form. The same forms give `false` (compressed, hybrid, bare
-  96-byte and infinity keys), only strict DER is accepted, and a high `s` is accepted. The
-  kernel is ring 0.17.14's `ECDSA_P384_SHA384_FIXED` and `ECDSA_P384_SHA384_ASN1` through
-  `UnparsedPublicKey::verify`, as P-256's is. ring parses only the uncompressed point
-  (`parse_uncompressed_point` refuses any first byte but `0x04` and any other length), and
-  hashes `msg` with its own SHA-384, so no digest truncation rule applies: SHA-384's output
-  is the curve's size.
+  96-byte and infinity keys), only strict DER is accepted, and a high `s` is accepted.
 - **RSA.** `n` and `e` are unsigned big-endian integers: a JWK's `n` and `e` after base64url
   decoding ([RFC 7518 §6.3.1](https://www.rfc-editor.org/rfc/rfc7518#section-6.3.1)), or
   the two fields of an X.509 `RSAPublicKey`. Leading zero bytes in either are ignored, as
   their values are what is specified. Each function returns `false` unless all of these hold:
   - `n` is odd, and its form without leading zero bytes is 256 to 1024 bytes long, so it
-    has 2041 to 8192 significant bits. That is ring's `2048_8192` parameter set exactly:
-    ring compares the modulus's length rounded up to whole bytes with 2048 bits, and its
-    exact bit length with 8192. A smaller modulus is not a key a verifier should trust, and
+    has 2041 to 8192 significant bits. A smaller modulus is not a key a verifier should trust, and
     8192 bounds the work.
-  - `e` is odd and `3 ≤ e < 2^33`, ring's range.
+  - `e` is odd and `3 ≤ e < 2^33`.
   - `sig` has exactly `k` bytes, `k` being the byte length of `n`, and read as an integer it
     is at least 1 and below `n` ([RFC 8017 §8.2.2](https://www.rfc-editor.org/rfc/rfc8017#section-8.2.2)
-    steps 1 and 2a; a zero signature never verifies, and ring refuses it before the
-    exponentiation). A shorter signature is not padded with zeros, and `n` is not
+    steps 1 and 2a). A shorter signature is not padded with zeros, and `n` is not
     subtracted from a larger one.
 
   `rsa.verify_pkcs1_sha256` is RSASSA-PKCS1-v1_5 with SHA-256 (JWS `RS256`). The encoded
@@ -127,16 +113,6 @@ agreed value never leaves the schedule.
   equal to the recomputed hash. The salt length is not detected from the signature, so a
   signature made with another salt length gives `false`.
 
-  The kernel is ring 0.17.14's `RsaPublicKeyComponents { n, e }.verify` with
-  `RSA_PKCS1_2048_8192_SHA256` or `RSA_PSS_2048_8192_SHA256`. ring refuses a leading zero
-  byte in `n` or `e`, so the wrapper strips them first; an `e` of only zero bytes is then
-  empty, which ring refuses. ring checks the rest of the rules above itself: the modulus
-  size, odd `n`, `e`'s range and parity, `sig`'s length and range, and, for PKCS#1 v1.5,
-  encode-and-compare (`pkcs1_encode`, then a byte comparison). ring's PSS takes the salt
-  length from the hash: its `PSSMetrics` sets `sLen = hLen`, 32 bytes for SHA-256, which is
-  the fixed 32-byte salt this rule and `PS256` require, so the rule needs no salt argument
-  and no check of the wrapper's own. MGF1 uses the same hash. Verification uses only public
-  values.
 - **ML-DSA-65.** `mldsa65.verify` is pure ML-DSA-65 with an empty context
   ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)). [ML-DSA-65](#ml-dsa-65), below,
   gives its rule, its charge and its laws.
@@ -147,8 +123,8 @@ agreed value never leaves the schedule.
   work whatever the key.
 - **Determinism.** The answer is a function of the input byte strings alone. Verification
   is not a host or provider operation, and nothing about it is recorded: replay computes it
-  again ([recording](../recording.md#what-a-recording-holds)). An engine may use ring's
-  CPU-specific code. Every path gives the same answer, so by
+  again ([recording](../recording.md#what-a-recording-holds)). The public Ed25519, ECDSA and RSA
+  verifiers use the same Hirsel source on native engines and Wasm32. By
   [SEM-8](semantics.md#sem-8-determinism) a run behaves the same on every CPU. The inputs
   are public, so the time a call takes may depend on them.
 
@@ -348,11 +324,13 @@ On generation stop it can remove queued work. It retains the operands and the ch
 until a started helper is finished and only appends a tag on a live completion.
 
 **Determinism and timing.** The tag is a function of the arguments alone. The kernel is a
-pure computation: it passes no replay point and replay computes it again. The engine may
-use the crate's vector code; the tag is the same on every CPU (SEM-8). Argon2id's first
+pure computation: it passes no replay point and replay computes it again. The tag is the same
+on every CPU (SEM-8). Argon2id's first
 half pass addresses memory independently of the password, and the rest addresses it by
 the data, as RFC 9106 §3.4 designs; no further constant-time property is required or
-claimed. The kernel is RustCrypto `argon2` 0.6.0 with `Algorithm::Argon2id`,
+claimed. Wasm32 computes the tag in Hirsel over an erased private buffer and publishes
+the complete tag in one append. The native pooled and opaque-secret paths and the hosted
+evaluator use RustCrypto `argon2` 0.6.0 with `Algorithm::Argon2id`,
 `Version::V0x13` and `Argon2::new_with_secret` for a nonempty `key`, computing with
 `hash_password_into_with_memory` over the admitted blocks.
 

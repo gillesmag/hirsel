@@ -1,0 +1,16 @@
+// test-of: core.argon2_kernel
+// test-reason: RFC 9106 section 5.3 with guard bytes around the helper's output window.
+// expect: run rfc9106_helper() = true
+fn rfc9106_helper() -> bool {
+    let password: Bytes = [1; 32]
+    let salt: Bytes = [2; 16]
+    let key: Bytes = [3; 8]
+    let data: Bytes = [4; 12]
+    let cost = Argon2Cost(memory_kib: 32, passes: 3, lanes: 4)
+    let mut tag: Bytes = [0x42; 34]
+    let mut memory = result.unwrap(ct.private_buffer(32 * 1024))
+    list.fill(mut memory, 32 * 1024, 0)
+    hash(password, salt, key, data, cost, mut memory, mut tag, 1, 32)
+    tag
+        == b"\x42\x0d\x64\x0d\xf5\x8d\x78\x76\x6c\x08\xc0\x37\xa3\x4a\x8b\x53\xc9\xd0\x1e\xf0\x45\x2d\x75\xb6\x5e\xb5\x25\x20\xe9\x6b\x01\xe6\x59\x42"
+}

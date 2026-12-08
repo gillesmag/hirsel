@@ -1,0 +1,215 @@
+// RFC 8017 public verification. Operands in the arithmetic workspace are
+// little-endian whole words; encoded messages on the wire are big-endian.
+fn skip_zeros(value: Bytes) -> u64 noalloc {
+    let mut i = 0u64
+    while i < list.len(value) && value[i] == 0 {
+        i += 1
+    }
+    i
+}
+
+fn product(
+    a: Inline[u8, 1024],
+    b: Inline[u8, 1024],
+    m: Inline[u8, 1024],
+    width: u64,
+    inv: u32,
+) -> Inline[u8, 1024] noalloc {
+    let mut out: Inline[u8, 1024] = ZERO_OPERAND
+    let words = verify_mont.mul(
+        bytebuf.view_inline(a, 0, width),
+        bytebuf.view_inline(b, 0, width),
+        bytebuf.view_inline(m, 0, width),
+        inv,
+    )
+    for i in 0u64 .. (width / 4) {
+        inline.set_word_le(mut out, 4 * i, words[i])
+    }
+    out
+}
+
+fn double(mut x: Inline[u8, 1024], m: Inline[u8, 1024], width: u64) noalloc {
+    let mut carry = 0u64
+    for i in 0u64 .. (width / 4) {
+        let w: u32 = inline.word_le(x, 4 * i)
+        let z = 2u64 * int.widen(w) + carry
+        let low: u32 = int.truncate(z)
+        inline.set_word_le(mut x, 4 * i, low)
+        carry = z >> 32
+    }
+    let mut reduce = true
+    if carry == 0 {
+        for j in 0u64 .. width {
+            let at = width - 1 - j
+            if x[at] != m[at] {
+                reduce = x[at] > m[at]
+                break
+            }
+        }
+    }
+    if reduce {
+        let mut borrow = 0u64
+        for i in 0u64 .. (width / 4) {
+            let a: u32 = inline.word_le(x, 4 * i)
+            let b: u32 = inline.word_le(m, 4 * i)
+            let sub = int.widen(b) + borrow
+            let low: u32 = int.truncate(int.wrapping_sub(int.widen(a), sub))
+            inline.set_word_le(mut x, 4 * i, low)
+            borrow = if int.widen(a) < sub {
+                1u64
+            } else {
+                0u64
+            }
+        }
+    }
+}
+
+const OID: Inline[u8, 19] = [48, 49, 48, 13, 6, 9, 96, 134, 72, 1, 101, 3, 4, 2, 1, 5, 0, 4, 32]
+
+fn pkcs1(em: Bytes, msg: Bytes) -> bool noalloc {
+    let k = list.len(em)
+    if em[0] != 0 || em[1] != 1 || em[k - 52] != 0 {
+        return false
+    }
+    for i in 2u64 .. (k - 52) {
+        if em[i] != 255 {
+            return false
+        }
+    }
+    for i in 0u64 .. 19 {
+        if em[k - 51 + i] != OID[i] {
+            return false
+        }
+    }
+    let digest = verify_hash.hash256(b"", msg)
+    for i in 0u64 .. 32 {
+        if em[k - 32 + i] != digest[i] {
+            return false
+        }
+    }
+    true
+}
+
+fn pss(em: Bytes, bits: u64, msg: Bytes) -> bool noalloc {
+    let n = (bits + 7) / 8
+    let at = list.len(em) - n
+    if at != 0 && em[0] != 0 {
+        return false
+    }
+    let allowed: u8 = 255u8 >> int.narrow(8 * n - bits)
+    if em[at] & ~allowed != 0 || em[at + n - 1] != 188 {
+        return false
+    }
+    let db_len = n - 33
+    let hash = list.slice(em, at + db_len, at + n - 1)
+    let mut input: Inline[u8, 72] = PSS_INPUT
+    let mhash = verify_hash.hash256(b"", msg)
+    for i in 0u64 .. 32 {
+        input[8 + i] = mhash[i]
+    }
+    for block in 0u64 .. ((db_len + 31) / 32) {
+        let mut counter: Inline[u8, 4] = ZERO_COUNTER
+        let word: u32 = int.narrow(block)
+        inline.set_word_be(mut counter, 0, word)
+        let mask = verify_hash.hash256(hash, bytebuf.view_inline(counter, 0, 4))
+        for j in 0u64 .. 32 {
+            let i = block * 32 + j
+            if i >= db_len {
+                break
+            }
+            let mut value = em[at + i] ^ mask[j]
+            if i == 0 {
+                value &= allowed
+            }
+            if i < db_len - 33 {
+                if value != 0 {
+                    return false
+                }
+            } else if i == db_len - 33 {
+                if value != 1 {
+                    return false
+                }
+            } else {
+                input[40 + i - (db_len - 32)] = value
+            }
+        }
+    }
+    let expected = verify_hash.hash256(b"", bytebuf.view_inline(input, 0, 72))
+    for i in 0u64 .. 32 {
+        if expected[i] != hash[i] {
+            return false
+        }
+    }
+    true
+}
+
+pkg fn verify(n: Bytes, e: Bytes, msg: Bytes, sig: Bytes, use_pss: bool) -> bool noalloc {
+    let begin = skip_zeros(n)
+    let k = list.len(n) - begin
+    let first = skip_zeros(e)
+    let e_len = list.len(e) - first
+    if k < 256
+        || k > 1024
+        || list.len(sig) != k
+        || n[list.len(n) - 1] & 1 == 0
+        || e_len == 0
+        || e_len > 5 {
+        return false
+    }
+    let mut exponent = 0u64
+    for j in first .. list.len(e) {
+        exponent = (exponent << 8) | int.widen(e[j])
+    }
+    if exponent < 3 || exponent >= 0x200000000 || exponent & 1 == 0 {
+        return false
+    }
+    let mut less = false
+    for j in 0u64 .. k {
+        if sig[j] != n[begin + j] {
+            less = sig[j] < n[begin + j]
+            break
+        }
+    }
+    if !less || skip_zeros(sig) == k {
+        return false
+    }
+    let width = ((k + 3) / 4) * 4
+    let mut m: Inline[u8, 1024] = ZERO_OPERAND
+    let mut base: Inline[u8, 1024] = ZERO_OPERAND
+    for i in 0u64 .. k {
+        m[i] = n[begin + k - 1 - i]
+        base[i] = sig[k - 1 - i]
+    }
+    let inv = verify_mont.inverse_word(bytebuf.view_inline(m, 0, width))
+    for i in 0u64 .. (width * 8) {
+        double(mut base, m, width)
+    }
+    let mut acc = base
+    let mut bit = 1u64 << int.narrow(63 - int.leading_zeros(exponent))
+    while bit > 1 {
+        bit >>= 1
+        acc = product(acc, acc, m, width, inv)
+        if exponent & bit != 0 {
+            acc = product(acc, base, m, width, inv)
+        }
+    }
+    let mut one: Inline[u8, 1024] = ZERO_OPERAND
+    one[0] = 1
+    let plain = product(acc, one, m, width, inv)
+    let mut out: Inline[u8, 1024] = ZERO_OPERAND
+    for i in 0u64 .. k {
+        out[i] = plain[k - 1 - i]
+    }
+    let encoded = bytebuf.view_inline(out, 0, k)
+    if use_pss {
+        pss(encoded, k * 8 - int.widen(int.leading_zeros(n[begin])) - 1, msg)
+    } else {
+        pkcs1(encoded, msg)
+    }
+}
+
+const ZERO_OPERAND: Inline[u8, 1024] = [0; 1024]
+
+const PSS_INPUT: Inline[u8, 72] = [0; 72]
+
+const ZERO_COUNTER: Inline[u8, 4] = [0; 4]

@@ -1,7 +1,13 @@
 // Module `ed25519`: pure Ed25519 signature verification.
 /// Verify sig over msg against a 32-byte Ed25519 public key. A key or R that `weak_point`
 /// names is refused.
-pub fn verify(key: Bytes, msg: Bytes, sig: Bytes) -> bool noalloc
+pub fn verify(key: Bytes, msg: Bytes, sig: Bytes) -> bool noalloc {
+    int.work_steps(15, list.len(msg))
+    list.len(sig) == 64
+        && !weak_point(key)
+        && !weak_point(list.slice(sig, 0, 32))
+        && verify_ed.verify(key, msg, sig)
+}
 
 /// Whether `point` is no key and no R that `verify` accepts: not 32 bytes, y >= p, or one
 /// of the eight small-order points. RFC 8032 section 5.1.5 stores the parity of x in bit
@@ -11,18 +17,20 @@ pub fn weak_point(point: Bytes) -> bool noalloc {
         return true
     }
     // y >= p - 1: p - 1 has order 2, and y >= p is noncanonical.
-    if point[0] >= 236u8
-        && (point[31] & 127u8) == 127u8
-        && list.slice(point, 1, 31) == bytebuf.view_inline(HIGH_Y, 0, 30) {
-        return true
+    if point[0] >= 236u8 && (point[31] & 127u8) == 127u8 {
+        let mut high = true
+        for i in 1u64 .. 31 {
+            high = high && point[i] == 255
+        }
+        if high {
+            return true
+        }
     }
     y_is(point, ZERO_Y)
         || y_is(point, ONE_Y)
         || y_is(point, LOW_ORDER_Y_1)
         || y_is(point, LOW_ORDER_Y_2)
 }
-
-const HIGH_Y: Inline[u8, 30] = [255; 30]
 
 const ZERO_Y: Inline[u8, 32] = [0; 32]
 
@@ -141,5 +149,13 @@ const LOW_ORDER_Y_2: Inline[
 ]
 
 fn y_is(point: Bytes, y: Inline[u8, 32]) -> bool noalloc {
-    (point[31] & 127u8) == y[31] && list.slice(point, 0, 31) == bytebuf.view_inline(y, 0, 31)
+    if (point[31] & 127u8) != y[31] {
+        return false
+    }
+    for i in 0u64 .. 31 {
+        if point[i] != y[i] {
+            return false
+        }
+    }
+    true
 }

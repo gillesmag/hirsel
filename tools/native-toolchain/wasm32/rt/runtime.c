@@ -332,39 +332,3 @@ word hirsel_rt_xxh3_short(addr bytes, word length) {
 void hirsel_rt_xxh3_stripes(addr state, addr bytes, addr secret, word stripes) {
     hirsel_core_xxh3_stripes((uint64_t *)(uintptr_t)state, guest_bytes(bytes), guest_bytes(secret), stripes);
 }
-
-uint32_t hirsel_rt_argon2id(addr password, word password_length, addr salt, word salt_length,
-                            addr key, word key_length, addr data, word data_length,
-                            word memory_kib, word passes, word lanes, word out_length,
-                            addr out_carrier, word site) {
-    return compute_argon2id(password, password_length, salt, salt_length, key, key_length, data,
-                            data_length, memory_kib, passes, lanes, out_length, out_carrier, site,
-                            &invocation.result[0], &invocation.result[1], &invocation.result[2]);
-}
-
-static unsigned check_spans(addr a, word an, addr b, word bn, addr c, word cn) {
-    return check_span(a, an) && check_span(b, bn) && check_span(c, cn);
-}
-
-// Each span is checked before the kernel reads it, in the kernel's order.
-#define VERIFY(name)                                                                   \
-    word hirsel_rt_##name(addr a, word an, addr b, word bn, addr c, word cn) {         \
-        if (!check_spans(a, an, b, bn, c, cn)) return 0;                               \
-        return hirsel_core_##name(guest_bytes(a), an, guest_bytes(b), bn, guest_bytes(c), cn); \
-    }
-VERIFY(ed25519_verify)
-VERIFY(p256_verify)
-VERIFY(p256_verify_der)
-VERIFY(p384_verify)
-VERIFY(p384_verify_der)
-#undef VERIFY
-
-#define RSA_VERIFY(name)                                                                      \
-    word hirsel_rt_##name(addr a, word an, addr b, word bn, addr c, word cn, addr d, word dn) { \
-        if (!check_spans(a, an, b, bn, c, cn) || !check_span(d, dn)) return 0;                \
-        return hirsel_core_##name(guest_bytes(a), an, guest_bytes(b), bn, guest_bytes(c), cn,  \
-                                  guest_bytes(d), dn);                                         \
-    }
-RSA_VERIFY(rsa_verify_pkcs1_sha256)
-RSA_VERIFY(rsa_verify_pss_sha256)
-#undef RSA_VERIFY

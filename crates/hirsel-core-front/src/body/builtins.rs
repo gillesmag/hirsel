@@ -101,11 +101,8 @@ fn builtin_arity(module: &str, name: &str) -> Option<(usize, usize)> {
         ("telemetry", "cell") => (0, 4),
         ("sha1", "blocks") | ("sha1" | "sha256" | "sha512", "block") => (0, 2),
         ("sha256" | "sha512", "blocks") | ("sha1" | "sha256" | "sha512", "compress") => (0, 4),
-        ("argon2", "id") => (0, 7),
-        ("ed25519" | "p256" | "p384" | "mldsa65", "verify") | ("p256" | "p384", "verify_der") => {
-            (0, 3)
-        }
-        ("rsa", "verify_pkcs1_sha256" | "verify_pss_sha256") => (0, 4),
+        ("argon2", "pooled_id") => (0, 7),
+        ("mldsa65", "verify") => (0, 3),
         ("core", "replace") => (1, 2),
         ("core", "unknown_site") => (0, 0),
         ("core", "site_word") => (0, 1),
@@ -347,28 +344,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 _ => None,
             };
         }
-        if module == ["argon2"] && name == "id" {
+        if module == ["argon2"] && name == "pooled_id" {
             return Some(self.argon2id(g.params[4].ty, vals, result, n));
         }
-        let verifier = match (module, name) {
-            ([m], "verify") if m == "ed25519" => Some(hirsel_core_ir::RtOp::Ed25519Verify),
-            ([m], "verify") if m == "p256" => Some(hirsel_core_ir::RtOp::P256Verify),
-            ([m], "verify_der") if m == "p256" => Some(hirsel_core_ir::RtOp::P256VerifyDer),
-            ([m], "verify") if m == "p384" => Some(hirsel_core_ir::RtOp::P384Verify),
-            ([m], "verify_der") if m == "p384" => Some(hirsel_core_ir::RtOp::P384VerifyDer),
-            ([m], "verify") if m == "mldsa65" => Some(hirsel_core_ir::RtOp::Mldsa65Verify),
-            _ => None,
-        };
-        if let Some(op) = verifier {
-            return Some(self.verify_signature(op, [vals[0]?, vals[1]?, vals[2]?], n));
-        }
-        if module == ["rsa"] {
-            let op = match name {
-                "verify_pkcs1_sha256" => hirsel_core_ir::RtOp::RsaVerifyPkcs1Sha256,
-                "verify_pss_sha256" => hirsel_core_ir::RtOp::RsaVerifyPssSha256,
-                _ => return None,
-            };
-            return Some(self.verify_signature(op, [vals[0]?, vals[1]?, vals[2]?, vals[3]?], n));
+        if module == ["mldsa65"] && name == "verify" {
+            return Some(self.verify_mldsa65([vals[0]?, vals[1]?, vals[2]?], n));
         }
         if module == ["list"] {
             return self.list_value(name, types[0], vals, result, n);
@@ -412,12 +392,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         );
     }
 
-    fn verify_signature<const N: usize>(
-        &mut self,
-        op: RtOp,
-        carriers: [ValueId; N],
-        n: NodeId,
-    ) -> Option<ValueId> {
+    fn verify_mldsa65(&mut self, carriers: [ValueId; 3], n: NodeId) -> Option<ValueId> {
         use hirsel_core_ids::work_steps::table;
         let u64_ = Ty::Scalar(Scalar::U64);
         let byte_storage = self.e.byte_storage_ptr();
@@ -428,21 +403,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             ]
         });
         // The message is the carrier before the signature.
-        let Arg::Value(msg_len) = args[N - 2][1] else {
+        let Arg::Value(msg_len) = args[1][1] else {
             unreachable!("each verification carrier contributes a pointer and a scalar length")
         };
-        let work = match op {
-            RtOp::Ed25519Verify => table::ED25519_VERIFY,
-            RtOp::P256Verify | RtOp::P256VerifyDer => table::P256_VERIFY,
-            RtOp::P384Verify | RtOp::P384VerifyDer => table::P384_VERIFY,
-            RtOp::Mldsa65Verify => table::MLDSA65_VERIFY,
-            RtOp::RsaVerifyPkcs1Sha256 | RtOp::RsaVerifyPssSha256 => table::RSA_VERIFY,
-            _ => unreachable!(
-                "the crypto verifier dispatch selects only these signature verification operations"
-            ),
-        };
-        self.charge_work(work, msg_len, n)?;
-        let word = self.runtime_row(op, args.as_flattened(), n)?[0];
+        self.charge_work(table::MLDSA65_VERIFY, msg_len, n)?;
+        let word = self.runtime_row(RtOp::Mldsa65Verify, args.as_flattened(), n)?[0];
         self.runtime_nonzero(u64_, word, n)
     }
 
