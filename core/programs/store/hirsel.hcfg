@@ -522,6 +522,7 @@ pkg_v1.Package(
             ("store_crash_sim_liveness.hirsel", "store"),
             ("store_crash_sim_oracle.hirsel", "store"),
             ("store_crash_sim_oracle_laws.hirsel", "store"),
+            ("store_crash_sim_causality_laws.hirsel", "store"),
             ("store_sector_tear_laws.hirsel", "store"),
             ("store_split_slot_laws.hirsel", "store"),
             ("store_retention_trace_laws.hirsel", "store"),
@@ -1132,6 +1133,14 @@ pkg_v1.Package(
             (
                 "store@1/store/test_store_crash_outcome_coverage_negative",
                 TestRun(root_limit: Some(536870912)),
+            ),
+            (
+                "store@1/store/test_store_vopr_resampled_causality_chain",
+                TestRun(root_limit: Some(536870912), grant_change: Some(ReplaceNonDir([Tasks]))),
+            ),
+            (
+                "store@1/store/test_store_vopr_crash_sim_causality",
+                TestRun(root_limit: Some(536870912), grant_change: Some(ReplaceNonDir([Tasks]))),
             ),
             (
                 "store@1/store/claim_regenerated_admissions",

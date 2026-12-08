@@ -187,3 +187,18 @@ with [fixed-input task shrinking](../prop.md#scripted-simulation) and retain
 the campaign's simulation seed and failure index. The campaign explores only
 draws the law observes. Fixed faults and scheduler choices remain part of
 the law's own setup.
+
+```hirsel
+pub type DrawPoint: key + send { provider: u64, site: u64, slot: u64, arity: u64 }
+pub type Observation: send { point: DrawPoint, word: u64, outcome: u64 }
+pub fn new_feedback(max_draws: u64) -> Feedback
+pub fn feedback_draws(f: Feedback) -> List[Observation]
+pub fn feedback_dropped(f: Feedback) -> u64
+pub fn script_draw_index(s: Script, max_draws: u64, provider: u64, slot: u64) -> Option[u64]
+```
+
+Use `new_feedback` to collect `pick_observed` draws outside `campaign`,
+`feedback_draws` and `feedback_dropped` to inspect the recorded `(provider,
+site, slot, arity, word, outcome)` stream, and `script_draw_index` to map a
+provider's slot onto its `script_gen` choice-tape draw index for resampled
+causality reporting.

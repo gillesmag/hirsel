@@ -20,6 +20,8 @@ pub opaque type Source {
     overrun: bool,
     invalid: bool,
     enumerating: bool,
+    resample_tail: bool,
+    skip_index: Option[u64],
     rendering: bool,
     rendered: Option[String],
     edge: Option[u64]
@@ -60,6 +62,8 @@ fn source(seed: u64, index: u64, max_choices: u64, prefix: Option[List[u64]]) ->
         overrun: false,
         invalid: false,
         enumerating: false,
+        resample_tail: false,
+        skip_index: None,
         rendering: false,
         rendered: None,
         edge: None,
@@ -82,10 +86,11 @@ fn ready(mut s: Source) -> bool noalloc {
         }
         return true
     }
-    let past_prefix = match s.prefix {
-        Some(values) => i >= list.len(values),
-        None => false,
-    }
+    let past_prefix = !s.resample_tail
+        && match s.prefix {
+            Some(values) => i >= list.len(values),
+            None => false,
+        }
     s.overrun = i >= s.max_choices || past_prefix
     !s.overrun
 }
@@ -93,8 +98,15 @@ fn ready(mut s: Source) -> bool noalloc {
 fn replay_choice(s: Source, limit: u64) -> Option[u64] noalloc {
     if let Some(values) = s.prefix {
         let i = list.len(s.tape)
-        if s.enumerating && i >= list.len(values) {
-            return Some(0)
+        if i >= list.len(values) {
+            return if s.enumerating {
+                Some(0)
+            } else {
+                None
+            }
+        }
+        if s.skip_index == Some(i) {
+            return None
         }
         let value = values[i]
         return Some(
@@ -2107,36 +2119,6 @@ pub fn check_corpus[T](
     let (take cfg, take saved, take bounds) = corpus_replay(input, c, key)
     let (take value, take s) = corpus_draw(cfg, g, saved, bounds)
     let Some(take info) = case_failure(cfg, value, law) else {
-        corpus_stale()
-    }
-    corpus_report(
-        cfg,
-        key,
-        found(cfg, g, saved.index, 1, 0, counterexample(take s, take info, key.label)),
-    )
-}
-
-pub fn check_tasks_corpus[T: send, C: send + plain](
-    e: Env,
-    tasks: Tasks,
-    context: C,
-    key: Corpus,
-    c: Config,
-    g: Gen[T],
-    law: fn(take Case[T, C]) -> Result[(), String] waits,
-) -> Result[(), ()] waits {
-    let Some(input) = corpus_input(e) else {
-        return check_tasks(tasks, context, c, g, law)
-    }
-    if let Some(_) = c.replay {
-        fail("prop: an explicit replay token cannot use the runner corpus")
-    }
-    if input == "search" {
-        return corpus_finish(c, key, search_tasks_labeled(tasks, context, c, g, law, key.label))
-    }
-    let (take cfg, take saved, take bounds) = corpus_replay(input, c, key)
-    let (take value, take s) = corpus_draw(cfg, g, saved, bounds)
-    let Some(take info) = task_failure(tasks, context, cfg, take value, saved.index, law) else {
         corpus_stale()
     }
     corpus_report(

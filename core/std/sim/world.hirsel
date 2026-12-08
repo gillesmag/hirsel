@@ -864,14 +864,14 @@ pub type CampaignResult {
     failure: Option[ScriptCase]
 }
 
-type DrawPoint: key + send {
+pub type DrawPoint: key + send {
     provider: u64,
     site: u64,
     slot: u64,
     arity: u64
 }
 
-type Observation: send {
+pub type Observation: send {
     point: DrawPoint,
     word: u64,
     outcome: u64
@@ -881,6 +881,45 @@ pub opaque type Feedback: send {
     draws: List[Observation],
     max_draws: u64,
     dropped_draws: u64
+}
+
+/// Creates an empty observation buffer for `pick_observed` outside `campaign`.
+pub fn new_feedback(max_draws: u64) -> Feedback {
+    Feedback(draws: list.new(), max_draws, dropped_draws: 0)
+}
+
+/// Returns the observed draws recorded in `f` in execution order.
+pub fn feedback_draws(f: Feedback) -> List[Observation] {
+    clone(f.draws)
+}
+
+/// Returns the number of observed draws dropped after `max_draws` was reached.
+pub fn feedback_dropped(f: Feedback) -> u64 noalloc {
+    f.dropped_draws
+}
+
+/// Maps `(provider, slot)` in a `script_gen` script onto its choice-tape draw
+/// index (the word choice following its continue flag).
+pub fn script_draw_index(
+    s: Script,
+    max_draws: u64,
+    provider: u64,
+    slot: u64,
+) -> Option[u64] noalloc {
+    if provider >= list.len(s.streams) || slot >= list.len(s.streams[provider]) {
+        return None
+    }
+    let mut offset: u64 = 0
+    for p in 0 .. provider {
+        let count = list.len(s.streams[p])
+        offset += 2 * count
+            + if count < max_draws {
+                1
+            } else {
+                0
+            }
+    }
+    Some(offset + 2 * slot + 1)
 }
 
 pub type ScriptRun: send {

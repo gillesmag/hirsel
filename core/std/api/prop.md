@@ -326,6 +326,64 @@ case and every shrink trial have the original world seed. For a simulator
 max_draws)` and use the matching
 `sim.world.script_gen`.
 
+### Resampled causality
+
+```hirsel
+pub type CausalityConfig {
+    seed: u64,
+    grid_points: u64,
+    trials: u64,
+    max_rejects_per_cut: u64,
+    max_refinements: u64,
+    label: Option[fn(String) -> u64]
+}
+pub fn causality_config(seed: u64) -> CausalityConfig
+pub type CutSample { cut: u64, hits: u64, trials: u64, rejected: u64 }
+pub type CausalDraw {
+    draw_index: u64,
+    value: u64,
+    before_hits: u64,
+    before_trials: u64,
+    after_hits: u64,
+    after_trials: u64,
+    delta_bps: i64
+}
+pub type CausalityReport {
+    index: u64,
+    tape_len: u64,
+    last_zero: Option[u64],
+    point_of_no_return: Option[u64],
+    curve: List[CutSample],
+    ranked_draws: List[CausalDraw],
+    target_message: String
+}
+pub type CausalShrink {
+    found: Found,
+    point_of_no_return: u64,
+    essential_draws: List[u64],
+    trials: u64
+}
+pub fn tape_values(f: Found) -> List[u64]
+pub fn replay_values(text: String, max_choices: u64) -> (u64, List[u64])
+pub fn draw_resumed[T](cfg: Config, g: Gen[T], prefix: List[u64], tail_seed: u64, trial: u64) -> Option[(T, List[u64])]
+pub fn causality_tasks[T: send, C: send + plain](tasks: Tasks, context: C, cfg: Config, g: Gen[T], law: fn(take Case[T, C]) -> Result[(), String] waits, index: u64, values: List[u64], analysis: CausalityConfig) -> CausalityReport waits
+pub fn shrink_causal_tasks[T: send, C: send + plain](tasks: Tasks, context: C, cfg: Config, g: Gen[T], law: fn(take Case[T, C]) -> Result[(), String] waits, index: u64, values: List[u64], analysis: CausalityConfig, summary: CausalityReport) -> CausalShrink waits
+pub fn format_causality(summary: CausalityReport, mut out: String)
+```
+
+`draw_resumed` replays `prefix` verbatim through `g` and continues past it using a
+fresh deterministic stream derived from `(tail_seed, trial)`. `causality_tasks`
+evaluates `P(anomaly | prefix K)` over a coarse grid of cut lengths `K` in draw
+order (never wall time), bisects the smallest `K` with `P = 1`
+(`point_of_no_return`) and the largest `K` with `P = 0` (`last_zero`), refines
+positive-jump intervals inside the causal window, and ranks draws by descending
+probability jump (`delta_bps`). Set `CausalityConfig.label` to classify returned
+error strings by anomaly class so fresh tails match the same failure class rather
+than the full trace. `shrink_causal_tasks` freezes the prefix at
+`point_of_no_return`, isolates essential draws via counterfactual single-draw
+ablation, and shrinks the frozen failing case into a valid replayable `Found`.
+All trials are deterministic from `CausalityConfig.seed`.
+
 
 ## Shrinking
 

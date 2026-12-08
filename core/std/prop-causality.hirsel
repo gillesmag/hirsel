@@ -1,0 +1,764 @@
+// Resampled causality analysis and prefix-frozen causal shrinking (M1).
+// Replays a recorded choice-tape prefix `values[..cut]` and continues
+// generation from `cut` with a fresh deterministic PCG stream, bisecting the
+// impossible boundary (`last_zero`) and point of no return (`point_of_no_return`)
+// in draw order (never wall time).
+
+pub fn check_tasks_corpus[T: send, C: send + plain](
+    e: Env,
+    tasks: Tasks,
+    context: C,
+    key: Corpus,
+    c: Config,
+    g: Gen[T],
+    law: fn(take Case[T, C]) -> Result[(), String] waits,
+) -> Result[(), ()] waits {
+    let Some(input) = corpus_input(e) else {
+        return check_tasks(tasks, context, c, g, law)
+    }
+    if let Some(_) = c.replay {
+        fail("prop: an explicit replay token cannot use the runner corpus")
+    }
+    if input == "search" {
+        return corpus_finish(c, key, search_tasks_labeled(tasks, context, c, g, law, key.label))
+    }
+    let (take cfg, take saved, take bounds) = corpus_replay(input, c, key)
+    let (take value, take s) = corpus_draw(cfg, g, saved, bounds)
+    let Some(take info) = task_failure(tasks, context, cfg, take value, saved.index, law) else {
+        corpus_stale()
+    }
+    corpus_report(
+        cfg,
+        key,
+        found(cfg, g, saved.index, 1, 0, counterexample(take s, take info, key.label)),
+    )
+}
+
+/// Configuration for deterministic resampled causality analysis.
+pub type CausalityConfig {
+    seed: u64,
+    grid_points: u64,
+    trials: u64,
+    max_rejects_per_cut: u64,
+    max_refinements: u64,
+    label: Option[fn(String) -> u64]
+}
+
+pub fn causality_config(seed: u64) -> CausalityConfig noalloc {
+    CausalityConfig(
+        seed,
+        grid_points: 16,
+        trials: 32,
+        max_rejects_per_cut: 64,
+        max_refinements: 32,
+        label: None,
+    )
+}
+
+/// One cut point on the resampled causality curve.
+/// `cut` is a prefix length in draw order (`values[..cut]` replayed verbatim,
+/// `cut..` freshly drawn), never a timestamp.
+pub type CutSample {
+    cut: u64,
+    hits: u64,
+    trials: u64,
+    rejected: u64
+}
+
+/// One draw in the causal window ranked by its probability jump from
+/// `cut = draw_index` to `cut = draw_index + 1`.
+pub type CausalDraw {
+    draw_index: u64,
+    value: u64,
+    before_hits: u64,
+    before_trials: u64,
+    after_hits: u64,
+    after_trials: u64,
+    delta_bps: i64
+}
+
+pub type CausalityReport {
+    index: u64,
+    tape_len: u64,
+    last_zero: Option[u64],
+    point_of_no_return: Option[u64],
+    curve: List[CutSample],
+    ranked_draws: List[CausalDraw],
+    target_message: String
+}
+
+pub type CausalShrink {
+    found: Found,
+    point_of_no_return: u64,
+    essential_draws: List[u64],
+    trials: u64
+}
+
+/// Returns the recorded choice values of a falsified counterexample.
+pub fn tape_values(f: Found) -> List[u64] {
+    let mut values: List[u64] = list.with_capacity(list.len(f.tape))
+    for choice in f.tape {
+        list.push(mut values, choice.value)
+    }
+    take values
+}
+
+/// Decodes a `prop.replay` token into `(case_index, values)`.
+pub fn replay_values(text: String, max_choices: u64) -> (u64, List[u64]) {
+    let Replay(index, values: take values) = parse_token(text, max_choices)
+    (index, take values)
+}
+
+fn generate_resumed_with_skip[T](
+    cfg: Config,
+    g: Gen[T],
+    prefix: List[u64],
+    tail_seed: u64,
+    trial: u64,
+    skip: Option[u64],
+) -> Option[(T, Source)] {
+    let run = isolate(
+        fn() -> Result[(T, Source), OutOfTime] {
+            bound steps cfg.gen_steps {
+                let mut s = source(tail_seed, trial, cfg.max_choices, Some(clone(prefix)))
+                s.resample_tail = true
+                s.skip_index = skip
+                let value = draw(mut s, g)
+                (take value, take s)
+            }
+        },
+    )
+    match take run {
+        Ok(Ok(Ok((take value, take s)))) => Some((take value, take s)),
+        _ => None,
+    }
+}
+
+/// Replays `prefix` verbatim through `g`, then continues generation past
+/// `prefix` using a fresh deterministic stream derived from `(tail_seed, trial)`.
+pub fn draw_resumed[T](
+    cfg: Config,
+    g: Gen[T],
+    prefix: List[u64],
+    tail_seed: u64,
+    trial: u64,
+) -> Option[(T, List[u64])] {
+    let Some(
+        (take value, take s),
+    ) = generate_resumed_with_skip(cfg, g, prefix, tail_seed, trial, None) else {
+        return None
+    }
+    if s.overrun || s.invalid {
+        return None
+    }
+    let mut out: List[u64] = list.with_capacity(list.len(s.tape))
+    for choice in s.tape {
+        list.push(mut out, choice.value)
+    }
+    Some((take value, take out))
+}
+
+fn slice_prefix(values: List[u64], cut: u64) -> List[u64] {
+    let n = order.min(cut, list.len(values))
+    let mut out: List[u64] = list.with_capacity(n)
+    for i in 0 .. n {
+        list.push(mut out, values[i])
+    }
+    take out
+}
+
+fn failure_class(info: FailureInfo, label: Option[fn(String) -> u64]) -> FailureClass {
+    if info.class == Returned {
+        if let Some(classify) = label {
+            return ReturnedLabel(classify(info.message))
+        }
+    }
+    info.class
+}
+
+fn rate_bps(hits: u64, trials: u64) -> i64 noalloc {
+    if trials == 0 {
+        return 0
+    }
+    int.narrow((hits * 10000) / trials)
+}
+
+fn sample_cut_at[T: send, C: send + plain](
+    tasks: Tasks,
+    context: C,
+    cfg: Config,
+    g: Gen[T],
+    law: fn(take Case[T, C]) -> Result[(), String] waits,
+    index: u64,
+    values: List[u64],
+    cut: u64,
+    target_class: FailureClass,
+    analysis: CausalityConfig,
+    mut cache: Map[u64, CutSample],
+) -> CutSample waits {
+    if let Some(cached) = map.get(cache, cut) {
+        return cached
+    }
+    let prefix = slice_prefix(values, cut)
+    let tail_seed = mix(analysis.seed ^ mix(cut) ^ 0x6a09e667f3bcc908u64)
+    let mut hits: u64 = 0
+    let mut completed: u64 = 0
+    let mut rejected: u64 = 0
+    let mut attempt: u64 = 0
+    while completed < analysis.trials && rejected <= analysis.max_rejects_per_cut {
+        let generated = generate_resumed_with_skip(cfg, g, prefix, tail_seed, attempt, None)
+        attempt += 1
+        let Some((take value, take s)) = take generated else {
+            rejected += 1
+            continue
+        }
+        if s.overrun || s.invalid {
+            rejected += 1
+            continue
+        }
+        completed += 1
+        if let Some(take info) = task_failure(tasks, context, cfg, take value, index, law) {
+            if failure_class(info, analysis.label) == target_class {
+                hits += 1
+            }
+        }
+    }
+    let sample = CutSample(cut, hits, trials: completed, rejected)
+    map.insert(mut cache, cut, sample)
+    sample
+}
+
+fn sorted_samples(cache: Map[u64, CutSample]) -> List[CutSample] {
+    let mut out: List[CutSample] = list.with_capacity(map.len(cache))
+    for (_, sample) in cache {
+        list.push(mut out, sample)
+    }
+    list.sort(
+        mut out,
+        scoped fn(a: CutSample, b: CutSample) -> Order {
+            if a.cut < b.cut {
+                Less
+            } else if a.cut > b.cut {
+                Greater
+            } else {
+                Equal
+            }
+        },
+    )
+    take out
+}
+
+fn is_baked_in(s: CutSample) -> bool noalloc {
+    s.trials > 0 && s.hits == s.trials
+}
+
+fn is_impossible(s: CutSample) -> bool noalloc {
+    s.trials > 0 && s.hits == 0
+}
+
+/// Computes bug probability over draw order `[(cut, hits, trials)]`, bisects
+/// the impossible boundary (`last_zero`) and point of no return
+/// (`point_of_no_return`), and ranks causal draws by probability jump.
+pub fn causality_tasks[T: send, C: send + plain](
+    tasks: Tasks,
+    context: C,
+    cfg: Config,
+    g: Gen[T],
+    law: fn(take Case[T, C]) -> Result[(), String] waits,
+    index: u64,
+    values: List[u64],
+    analysis: CausalityConfig,
+) -> CausalityReport waits {
+    if analysis.trials == 0 {
+        fail("prop: causality: trials must be positive")
+    }
+    let full: List[u64] = clone(values)
+    let Some((take value, take s)) = generate(cfg, g, index, Some(take full)) else {
+        generation_failed(index)
+    }
+    assert(consumed(s, values))
+    let Some(take info) = task_failure(tasks, context, cfg, take value, index, law) else {
+        fail("prop: causality: starting tape does not fail")
+    }
+    let target_class = failure_class(info, analysis.label)
+    let target_message = clone(info.message)
+    let tape_len = list.len(values)
+
+    let mut cache: Map[u64, CutSample] = map.new()
+    // Replaying all `tape_len` choices consumes zero tail draws, so every trial
+    // reproduces the verified failing run above.
+    map.insert(
+        mut cache,
+        tape_len,
+        CutSample(cut: tape_len, hits: analysis.trials, trials: analysis.trials, rejected: 0),
+    )
+
+    // 1. Coarse grid across [0, tape_len].
+    let _ = sample_cut_at(
+        tasks,
+        context,
+        cfg,
+        g,
+        law,
+        index,
+        values,
+        0,
+        target_class,
+        analysis,
+        mut cache,
+    )
+    if tape_len > 1 && analysis.grid_points > 2 {
+        let denom = analysis.grid_points - 1
+        for i in 1 .. denom {
+            let cut = (i * tape_len) / denom
+            let _ = sample_cut_at(
+                tasks,
+                context,
+                cfg,
+                g,
+                law,
+                index,
+                values,
+                cut,
+                target_class,
+                analysis,
+                mut cache,
+            )
+        }
+    }
+
+    // 2. Bisect for the smallest K with P(K) = 1 ("point of no return").
+    let start_baked = match map.get(cache, 0) {
+        Some(v) => is_baked_in(v),
+        None => false,
+    }
+    let point_of_no_return: Option[u64] = if start_baked {
+        Some(0)
+    } else {
+        let mut lo: u64 = 0
+        let mut hi: u64 = tape_len
+        let mut has_lo = false
+        let initial_curve = sorted_samples(cache)
+        for sample in initial_curve {
+            if !is_baked_in(sample) {
+                lo = sample.cut
+                has_lo = true
+            }
+        }
+        if has_lo {
+            for sample in initial_curve {
+                if sample.cut > lo && is_baked_in(sample) {
+                    hi = sample.cut
+                    break
+                }
+            }
+            while lo + 1 < hi {
+                let mid = lo + (hi - lo) / 2
+                let sample = sample_cut_at(
+                    tasks,
+                    context,
+                    cfg,
+                    g,
+                    law,
+                    index,
+                    values,
+                    mid,
+                    target_class,
+                    analysis,
+                    mut cache,
+                )
+                if is_baked_in(sample) {
+                    hi = mid
+                } else {
+                    lo = mid
+                }
+            }
+            Some(hi)
+        } else {
+            Some(0)
+        }
+    }
+
+    // 3. Bisect for the largest K <= point_of_no_return with P(K) = 0 ("impossible").
+    let pon = match point_of_no_return {
+        Some(k) => k,
+        None => tape_len,
+    }
+    let last_zero: Option[u64] = {
+        let current = sorted_samples(cache)
+        let mut z_lo: Option[u64] = None
+        for sample in current {
+            if sample.cut <= pon && is_impossible(sample) {
+                z_lo = Some(sample.cut)
+            }
+        }
+        match z_lo {
+            None => None,
+            Some(mut lo) => {
+                let mut hi = pon
+                for sample in current {
+                    if sample.cut > lo && sample.cut <= pon && !is_impossible(sample) {
+                        hi = sample.cut
+                        break
+                    }
+                }
+                while lo + 1 < hi {
+                    let mid = lo + (hi - lo) / 2
+                    let sample = sample_cut_at(
+                        tasks,
+                        context,
+                        cfg,
+                        g,
+                        law,
+                        index,
+                        values,
+                        mid,
+                        target_class,
+                        analysis,
+                        mut cache,
+                    )
+                    if is_impossible(sample) {
+                        lo = mid
+                    } else {
+                        hi = mid
+                    }
+                }
+                Some(lo)
+            },
+        }
+    }
+
+    // 4. Refine positive-jump intervals inside [window_lo, pon] down to single draws.
+    let window_lo = match last_zero {
+        Some(z) => z,
+        None => 0,
+    }
+    if pon > 0 {
+        let _ = sample_cut_at(
+            tasks,
+            context,
+            cfg,
+            g,
+            law,
+            index,
+            values,
+            pon - 1,
+            target_class,
+            analysis,
+            mut cache,
+        )
+    }
+    if window_lo < pon {
+        let _ = sample_cut_at(
+            tasks,
+            context,
+            cfg,
+            g,
+            law,
+            index,
+            values,
+            window_lo + 1,
+            target_class,
+            analysis,
+            mut cache,
+        )
+    }
+    for _ in 0 .. analysis.max_refinements {
+        let curve = sorted_samples(cache)
+        let mut best_mid: Option[u64] = None
+        let mut best_delta: i64 = 0
+        let mut best_span: u64 = 0
+        for i in 0 .. list.len(curve) {
+            if i + 1 >= list.len(curve) {
+                break
+            }
+            let a = curve[i]
+            let b = curve[i + 1]
+            if a.cut < window_lo || b.cut > pon || b.cut - a.cut <= 1 {
+                continue
+            }
+            let delta = rate_bps(b.hits, b.trials) - rate_bps(a.hits, a.trials)
+            let width = b.cut - a.cut
+            if delta > 0 && (delta > best_delta || (delta == best_delta && width > best_span)) {
+                best_delta = delta
+                best_span = width
+                best_mid = Some(a.cut + width / 2)
+            }
+        }
+        let Some(mid) = best_mid else {
+            break
+        }
+        let _ = sample_cut_at(
+            tasks,
+            context,
+            cfg,
+            g,
+            law,
+            index,
+            values,
+            mid,
+            target_class,
+            analysis,
+            mut cache,
+        )
+    }
+
+    let curve = sorted_samples(cache)
+    let mut ranked: List[CausalDraw] = list.new()
+    for i in 0 .. list.len(curve) {
+        if i + 1 >= list.len(curve) {
+            break
+        }
+        let a = curve[i]
+        let b = curve[i + 1]
+        if a.cut >= window_lo && b.cut <= pon && b.cut == a.cut + 1 {
+            let delta = rate_bps(b.hits, b.trials) - rate_bps(a.hits, a.trials)
+            if delta > 0 {
+                list.push(
+                    mut ranked,
+                    CausalDraw(
+                        draw_index: a.cut,
+                        value: values[a.cut],
+                        before_hits: a.hits,
+                        before_trials: a.trials,
+                        after_hits: b.hits,
+                        after_trials: b.trials,
+                        delta_bps: delta,
+                    ),
+                )
+            }
+        }
+    }
+    list.sort(
+        mut ranked,
+        scoped fn(a: CausalDraw, b: CausalDraw) -> Order {
+            if a.delta_bps > b.delta_bps {
+                Less
+            } else if a.delta_bps < b.delta_bps {
+                Greater
+            } else if a.draw_index < b.draw_index {
+                Less
+            } else if a.draw_index > b.draw_index {
+                Greater
+            } else {
+                Equal
+            }
+        },
+    )
+
+    CausalityReport(
+        index,
+        tape_len,
+        last_zero,
+        point_of_no_return,
+        curve: take curve,
+        ranked_draws: take ranked,
+        target_message: take target_message,
+    )
+}
+
+fn push_unique_u64(mut xs: List[u64], v: u64) {
+    for x in xs {
+        if x == v {
+            return
+        }
+    }
+    list.push(mut xs, v)
+}
+
+/// Freezes the prefix at `point_of_no_return`, isolates essential draws in the
+/// causal window by counterfactual ablation (resampling draw `d` while holding
+/// the rest of the prefix fixed and checking whether P drops below 1), and
+/// minimizes the frozen failing case into a valid replayable counterexample.
+pub fn shrink_causal_tasks[T: send, C: send + plain](
+    tasks: Tasks,
+    context: C,
+    cfg: Config,
+    g: Gen[T],
+    law: fn(take Case[T, C]) -> Result[(), String] waits,
+    index: u64,
+    values: List[u64],
+    analysis: CausalityConfig,
+    summary: CausalityReport,
+) -> CausalShrink waits {
+    if analysis.trials == 0 {
+        fail("prop: causality: trials must be positive")
+    }
+    let full: List[u64] = clone(values)
+    let Some((take orig_value, take orig_s)) = generate(cfg, g, index, Some(take full)) else {
+        generation_failed(index)
+    }
+    assert(consumed(orig_s, values))
+    let Some(take orig_info) = task_failure(tasks, context, cfg, take orig_value, index, law) else {
+        fail("prop: causality: starting tape does not fail")
+    }
+    let target_class = failure_class(orig_info, analysis.label)
+    let mut total_trials: u64 = 1
+
+    let tape_len = list.len(values)
+    let pon = match summary.point_of_no_return {
+        Some(k) => order.min(k, tape_len),
+        None => tape_len,
+    }
+    let frozen_prefix = slice_prefix(values, pon)
+
+    // 1. Counterfactual ablation across the causal window [window_lo, pon).
+    let window_lo = match summary.last_zero {
+        Some(z) => order.min(z, pon),
+        None => 0,
+    }
+    let mut candidates: List[u64] = list.new()
+    for entry in summary.ranked_draws {
+        if entry.draw_index < pon {
+            push_unique_u64(mut candidates, entry.draw_index)
+        }
+    }
+    if pon > window_lo && pon - window_lo <= 32 {
+        for d in window_lo .. pon {
+            push_unique_u64(mut candidates, d)
+        }
+    }
+    list.sort(
+        mut candidates,
+        scoped fn(a: u64, b: u64) -> Order {
+            if a < b {
+                Less
+            } else if a > b {
+                Greater
+            } else {
+                Equal
+            }
+        },
+    )
+
+    let mut essential: List[u64] = list.new()
+    for d in candidates {
+        let ablate_seed = mix(analysis.seed ^ mix(d) ^ 0xbb67ae8584caa73bu64)
+        let mut hits: u64 = 0
+        let mut completed: u64 = 0
+        let mut rejected: u64 = 0
+        let mut attempt: u64 = 0
+        while completed < analysis.trials && rejected <= analysis.max_rejects_per_cut {
+            let generated = generate_resumed_with_skip(
+                cfg,
+                g,
+                frozen_prefix,
+                ablate_seed,
+                attempt,
+                Some(d),
+            )
+            attempt += 1
+            let Some((take value, take s)) = take generated else {
+                rejected += 1
+                continue
+            }
+            if s.overrun || s.invalid {
+                rejected += 1
+                continue
+            }
+            completed += 1
+            total_trials += 1
+            if let Some(take info) = task_failure(tasks, context, cfg, take value, index, law) {
+                if failure_class(info, analysis.label) == target_class {
+                    hits += 1
+                }
+            }
+            // Early exit once ablation has proven P < 1.
+            if hits < completed {
+                break
+            }
+        }
+        if completed > 0 && hits < completed {
+            list.push(mut essential, d)
+        }
+    }
+
+    // 2. Build a valid failing candidate frozen at `pon` (re-deriving the tail),
+    // then run the draw-tree shrinker preserving `target_class`.
+    let mut best_start = counterexample(take orig_s, take orig_info, analysis.label)
+    if pon < tape_len {
+        let tail_seed = mix(analysis.seed ^ mix(pon) ^ 0x517cc1b727220a95u64)
+        let mut attempt: u64 = 0
+        while attempt <= analysis.max_rejects_per_cut {
+            let generated = generate_resumed_with_skip(
+                cfg,
+                g,
+                frozen_prefix,
+                tail_seed,
+                attempt,
+                None,
+            )
+            attempt += 1
+            let Some((take value, take s)) = take generated else {
+                continue
+            }
+            if s.overrun || s.invalid {
+                continue
+            }
+            total_trials += 1
+            if let Some(take info) = task_failure(tasks, context, cfg, take value, index, law) {
+                if failure_class(info, analysis.label) == target_class {
+                    best_start = counterexample(take s, take info, analysis.label)
+                    break
+                }
+            }
+        }
+    }
+
+    let (
+        take smallest,
+        shrink_trials,
+    ) = shrink_tasks_case(tasks, context, cfg, g, law, index, take best_start, analysis.label)
+    total_trials += shrink_trials
+    CausalShrink(
+        found: found(cfg, g, index, 1, shrink_trials, take smallest),
+        point_of_no_return: pon,
+        essential_draws: take essential,
+        trials: total_trials,
+    )
+}
+
+/// Formats a deterministic causality report explicitly naming draw order
+/// (never wall time) as the x-axis.
+pub fn format_causality(summary: CausalityReport, mut out: String) {
+    string.push(mut out, "prop-causality case=")
+    string.push_u64(mut out, summary.index)
+    string.push(mut out, " tape_len=")
+    string.push_u64(mut out, summary.tape_len)
+    string.push(mut out, " last_zero=")
+    match summary.last_zero {
+        Some(k) => string.push_u64(mut out, k),
+        None => string.push(mut out, "none"),
+    }
+    string.push(mut out, " point_of_no_return=")
+    match summary.point_of_no_return {
+        Some(k) => string.push_u64(mut out, k),
+        None => string.push(mut out, "none"),
+    }
+    string.push(mut out, "\ncurve (draw_order):")
+    for sample in summary.curve {
+        string.push(mut out, " (")
+        string.push_u64(mut out, sample.cut)
+        string.push(mut out, ",")
+        string.push_u64(mut out, sample.hits)
+        string.push(mut out, "/")
+        string.push_u64(mut out, sample.trials)
+        string.push(mut out, ")")
+    }
+    string.push(mut out, "\nranked_draws:")
+    for entry in summary.ranked_draws {
+        string.push(mut out, " [draw=")
+        string.push_u64(mut out, entry.draw_index)
+        string.push(mut out, " +")
+        string.push_i64(mut out, entry.delta_bps)
+        string.push(mut out, "bps ")
+        string.push_u64(mut out, entry.before_hits)
+        string.push(mut out, "/")
+        string.push_u64(mut out, entry.before_trials)
+        string.push(mut out, "->")
+        string.push_u64(mut out, entry.after_hits)
+        string.push(mut out, "/")
+        string.push_u64(mut out, entry.after_trials)
+        string.push(mut out, "]")
+    }
+}

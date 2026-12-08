@@ -1,0 +1,891 @@
+// M1 VOPR resampled causality for Store VOPR (MOONSHOT-M3).
+// Rewinds a failing scripted choice tape to cut points K (in draw order, never
+// wall time), resamples independent deterministic tails, bisects the
+// impossible boundary (last P = 0) and point of no return (first P = 1),
+// ranks causal draws by probability jump, joins them with std.sim.world
+// pick_observed operations and Store logical moments (epoch, step, mono_ns),
+// and freezes/shrinks at the point of no return via counterfactual ablation.
+const CS_SITE_PROFILE: u64 = 0
+
+const CS_SITE_RATE_EIO: u64 = 1
+
+const CS_SITE_RATE_SYNC_UNKNOWN: u64 = 2
+
+const CS_SITE_RATE_CORRUPT: u64 = 3
+
+const CS_SITE_RATE_MISDIRECT: u64 = 4
+
+const CS_SITE_RATE_LOST_WRITE: u64 = 5
+
+const CS_SITE_RATE_ROT: u64 = 6
+
+const CS_SITE_DISK_FAULT: u64 = 30
+
+const CS_SITE_WORKLOAD_STEP: u64 = 40
+
+const CS_SITE_FAULT_ARM: u64 = 41
+
+const CS_SITE_DISK_CORRUPT: u64 = 42
+
+const CS_CLASS_L3_WORLD: u64 = 1
+
+const CS_CLASS_L3_ROLLBACK: u64 = 2
+
+const CS_CLASS_LIVE_VIEW: u64 = 3
+
+const CS_CLASS_HELD_SNAP: u64 = 4
+
+const CS_CLASS_BACKUP: u64 = 5
+
+const CS_CLASS_DAMAGE: u64 = 6
+
+const CS_CLASS_ERROR: u64 = 7
+
+const CS_CLASS_TAP_OVERFLOW: u64 = 8
+
+const CS_CLASS_LIVENESS: u64 = 9
+
+const CS_CLASS_CAUSALITY_TARGET: u64 = 10
+
+const CS_CLASS_CAUSALITY_NOISE: u64 = 11
+
+const CS_CLASS_STRICT_D6: u64 = 12
+
+type CsimMoment: send {
+    epoch: u64,
+    step: u64,
+    mono_ns: u64
+}
+
+type CsimObservedDraw: send {
+    draw_index: u64,
+    provider: u64,
+    site: u64,
+    slot: u64,
+    arity: u64,
+    word: u64,
+    outcome: u64,
+    operation: String,
+    moment: CsimMoment
+}
+
+type CsimCausalEvent {
+    draw_index: u64,
+    provider: u64,
+    site: u64,
+    slot: u64,
+    arity: u64,
+    outcome: u64,
+    operation: String,
+    moment: CsimMoment,
+    before_hits: u64,
+    before_trials: u64,
+    after_hits: u64,
+    after_trials: u64,
+    delta_bps: i64
+}
+
+type CsimCausalitySummary {
+    report: std.prop.CausalityReport,
+    events: List[CsimCausalEvent],
+    shrink: std.prop.CausalShrink
+}
+
+fn csim_site_name(site: u64) -> String {
+    if site == CS_SITE_PROFILE {
+        string.from("fault_mix.profile")
+    } else if site == CS_SITE_RATE_EIO {
+        string.from("fault_mix.eio")
+    } else if site == CS_SITE_RATE_SYNC_UNKNOWN {
+        string.from("fault_mix.sync_unknown")
+    } else if site == CS_SITE_RATE_CORRUPT {
+        string.from("fault_mix.corrupt")
+    } else if site == CS_SITE_RATE_MISDIRECT {
+        string.from("fault_mix.misdirect")
+    } else if site == CS_SITE_RATE_LOST_WRITE {
+        string.from("fault_mix.lost_write")
+    } else if site == CS_SITE_RATE_ROT {
+        string.from("fault_mix.rot")
+    } else if site == CS_SITE_DISK_FAULT {
+        string.from("disk.fault")
+    } else if site == CS_SITE_WORKLOAD_STEP {
+        string.from("workload.step")
+    } else if site == CS_SITE_FAULT_ARM {
+        string.from("fault.arm")
+    } else if site == CS_SITE_DISK_CORRUPT {
+        string.from("disk.corrupt_write")
+    } else {
+        let mut s = string.from("site.")
+        string.push_u64(mut s, site)
+        take s
+    }
+}
+
+/// Classifies Store VOPR error messages by anomaly class so resampled tails
+/// compare failure class rather than step numbers or full trace strings.
+fn csim_anomaly_class(msg: String) -> u64 {
+    if string.starts_with(msg, "causality-target:") {
+        CS_CLASS_CAUSALITY_TARGET
+    } else if string.starts_with(msg, "causality-noise:") {
+        CS_CLASS_CAUSALITY_NOISE
+    } else if string.starts_with(msg, "crash sim: strict-d6:") {
+        CS_CLASS_STRICT_D6
+    } else if string.starts_with(msg, "crash sim: (a) L3 unresolved:") {
+        CS_CLASS_L3_ROLLBACK
+    } else if string.starts_with(msg, "crash sim: (a) L3:") {
+        CS_CLASS_L3_WORLD
+    } else if string.starts_with(msg, "crash sim: (b) a live head or pin differs") {
+        CS_CLASS_LIVE_VIEW
+    } else if string.starts_with(msg, "crash sim: (b) a held Snapshot no longer reads") {
+        CS_CLASS_HELD_SNAP
+    } else if string.starts_with(msg, "crash sim: (c) the restored backup differs") {
+        CS_CLASS_BACKUP
+    } else if string.starts_with(msg, "crash sim: (d) ") {
+        CS_CLASS_DAMAGE
+    } else if string.starts_with(msg, "crash sim: unresolved:") {
+        CS_CLASS_TAP_OVERFLOW
+    } else if string.starts_with(msg, "crash sim: liveness:") {
+        CS_CLASS_LIVENESS
+    } else {
+        CS_CLASS_ERROR
+    }
+}
+
+/// Maps observed `std.sim.world.pick_observed` draws and their parallel logical
+/// moments onto exact `script_gen` choice-tape draw indices.
+fn csim_attach_observed(
+    script: std.sim.world.Script,
+    max_draws: u64,
+    feedback: std.sim.world.Feedback,
+    moments: List[CsimMoment],
+) -> List[CsimObservedDraw] {
+    let draws = std.sim.world.feedback_draws(feedback)
+    let mut out: List[CsimObservedDraw] = list.with_capacity(list.len(draws))
+    for i in 0 .. list.len(draws) {
+        let obs = draws[i]
+        let moment = if i < list.len(moments) {
+            moments[i]
+        } else {
+            CsimMoment(epoch: 0, step: 0, mono_ns: 0)
+        }
+        if let Some(
+            draw_index,
+        ) = std.sim.world.script_draw_index(script, max_draws, obs.point.provider, obs.point.slot) {
+            list.push(
+                mut out,
+                CsimObservedDraw(
+                    draw_index,
+                    provider: obs.point.provider,
+                    site: obs.point.site,
+                    slot: obs.point.slot,
+                    arity: obs.point.arity,
+                    word: obs.word,
+                    outcome: obs.outcome,
+                    operation: csim_site_name(obs.point.site),
+                    moment,
+                ),
+            )
+        }
+    }
+    take out
+}
+
+/// Observes a Store VOPR `csim_plan_from_script` script's fault-mix and disk
+/// fault draws via `std.sim.world.pick_observed`.
+fn csim_observe_vopr_script(
+    script: std.sim.world.Script,
+    mode: CsimScriptMode,
+    max_draws: u64,
+) -> List[CsimObservedDraw] {
+    let mut fb = std.sim.world.new_feedback(64)
+    let mut moments: List[CsimMoment] = list.new()
+    let mut p0 = std.sim.world.plan_from(script, 0)
+    let profile: std.sim.world.SwarmProfile = if mode.profile == 1 {
+        SoakProfile
+    } else if mode.profile == 2 {
+        FaultProfile
+    } else {
+        list.push(mut moments, CsimMoment(epoch: 0, step: 0, mono_ns: 0))
+        if std.sim.world.pick_observed(mut p0, mut fb, 0, CS_SITE_PROFILE, 2) == 0 {
+            SoakProfile
+        } else {
+            FaultProfile
+        }
+    }
+    for i in 0u64 .. 6 {
+        let site = CS_SITE_RATE_EIO + i
+        let arity: u64 = match profile {
+            SoakProfile => 8,
+            FaultProfile => if i < 2 {
+                8
+            } else if i < 5 {
+                4
+            } else {
+                3
+            },
+        }
+        list.push(mut moments, CsimMoment(epoch: 0, step: 0, mono_ns: 0))
+        let _ = std.sim.world.pick_observed(mut p0, mut fb, 0, site, arity)
+    }
+    let mut p1 = std.sim.world.plan_from(script, 1)
+    let disk_words = if list.len(script.streams) > 1 {
+        list.len(script.streams[1])
+    } else {
+        0u64
+    }
+    for slot in 0 .. disk_words {
+        let mount_epoch = 1 + slot / 8
+        list.push(mut moments, CsimMoment(epoch: mount_epoch, step: slot, mono_ns: 0))
+        let _ = std.sim.world.pick_observed(mut p1, mut fb, 1, CS_SITE_DISK_FAULT, 10000)
+    }
+    csim_attach_observed(script, max_draws, fb, moments)
+}
+
+fn csim_find_observed(
+    observed: List[CsimObservedDraw],
+    draw_index: u64,
+) -> Option[(CsimObservedDraw, bool)] {
+    for i in 0 .. list.len(observed) {
+        if observed[i].draw_index == draw_index {
+            return Some((clone(observed[i]), false))
+        }
+    }
+    // In `script_gen`, even choice indices are prefix continue flags preceding
+    // their word at `draw_index + 1`.
+    for i in 0 .. list.len(observed) {
+        if observed[i].draw_index == draw_index + 1 {
+            return Some((clone(observed[i]), true))
+        }
+    }
+    None
+}
+
+fn csim_build_causal_events(
+    report: std.prop.CausalityReport,
+    observed: List[CsimObservedDraw],
+) -> List[CsimCausalEvent] {
+    let mut events: List[CsimCausalEvent] = list.with_capacity(list.len(report.ranked_draws))
+    for draw in report.ranked_draws {
+        match csim_find_observed(observed, draw.draw_index) {
+            Some((obs, is_flag)) => {
+                let mut op = string.new()
+                if is_flag {
+                    string.push(mut op, "continue:")
+                }
+                string.push(mut op, obs.operation)
+                list.push(
+                    mut events,
+                    CsimCausalEvent(
+                        draw_index: draw.draw_index,
+                        provider: obs.provider,
+                        site: obs.site,
+                        slot: obs.slot,
+                        arity: obs.arity,
+                        outcome: obs.outcome,
+                        operation: take op,
+                        moment: obs.moment,
+                        before_hits: draw.before_hits,
+                        before_trials: draw.before_trials,
+                        after_hits: draw.after_hits,
+                        after_trials: draw.after_trials,
+                        delta_bps: draw.delta_bps,
+                    ),
+                )
+            },
+            None => list.push(
+                mut events,
+                CsimCausalEvent(
+                    draw_index: draw.draw_index,
+                    provider: 0,
+                    site: 0,
+                    slot: 0,
+                    arity: 0,
+                    outcome: draw.value,
+                    operation: string.from("tape.choice"),
+                    moment: CsimMoment(epoch: 0, step: 0, mono_ns: 0),
+                    before_hits: draw.before_hits,
+                    before_trials: draw.before_trials,
+                    after_hits: draw.after_hits,
+                    after_trials: draw.after_trials,
+                    delta_bps: draw.delta_bps,
+                ),
+            ),
+        }
+    }
+    take events
+}
+
+fn csim_format_causality(summary: CsimCausalitySummary, mut out: String) {
+    string.push(mut out, "vopr-causality x-axis=draw_order (not time)\n")
+    std.prop.format_causality(summary.report, mut out)
+    string.push(mut out, "\ncausal_chain:")
+    for ev in summary.events {
+        string.push(
+            mut out, "\n  draw=\(ev.draw_index) provider=\(ev.provider) site=\(ev.site) slot=\(ev.slot) op=\(ev.operation) outcome=\(ev.outcome)/\(ev.arity) jump=\(ev.before_hits)/\(ev.before_trials)->\(ev.after_hits)/\(ev.after_trials) (+\(ev.delta_bps)bps) moment=(epoch=\(ev.moment.epoch),step=\(ev.moment.step),mono_ns=\(ev.moment.mono_ns))",
+        )
+    }
+    string.push(mut out, "\nessential_draws=[")
+    for i in 0 .. list.len(summary.shrink.essential_draws) {
+        if i != 0 {
+            string.push(mut out, ",")
+        }
+        string.push_u64(mut out, summary.shrink.essential_draws[i])
+    }
+    string.push(mut out, "]\nminimal_replay=")
+    std.prop.token(summary.shrink.found, mut out)
+}
+
+fn csim_analyze_causality[C: send + plain](
+    tasks: Tasks,
+    context: C,
+    cfg: std.prop.Config,
+    providers: u64,
+    max_draws: u64,
+    law: fn(take std.prop.Case[std.sim.world.Script, C]) -> Result[(), String] waits,
+    case_index: u64,
+    values: List[u64],
+    analysis: std.prop.CausalityConfig,
+    observed: List[CsimObservedDraw],
+) -> CsimCausalitySummary waits {
+    let g = std.sim.world.script_gen(providers, max_draws)
+    let report = std.prop.causality_tasks(tasks, context, cfg, g, law, case_index, values, analysis)
+    let shrink = std.prop.shrink_causal_tasks(
+        tasks,
+        context,
+        cfg,
+        g,
+        law,
+        case_index,
+        values,
+        analysis,
+        report,
+    )
+    let events = csim_build_causal_events(report, observed)
+    CsimCausalitySummary(report: take report, events: take events, shrink: take shrink)
+}
+
+// ---- Law 1: Real Store two-cause causal chain, pick_observed naming,
+// logical moments, label discrimination, counterfactual ablation, replay &
+// determinism ----------------------------------------------------------------
+const CAUSAL_CHAIN_PROVIDERS: u64 = 2
+
+const CAUSAL_CHAIN_DRAWS: u64 = 6
+
+fn causal_chain_options() -> OpenPlan {
+    let mut overrides = default_settings()
+    overrides.group_commits = Some(64u32)
+    overrides.resident_limit = Some(200135528)
+    overrides.writer_pin_bytes = Some(34471936)
+    overrides.cache_bytes = Some(69992448)
+    let floor = result.unwrap(bind_settings(Directory, 2147483648, overrides))
+    l70_source_plan(floor, 260 + 8 * 3 * 2048)
+}
+
+fn causal_chain_execute(
+    tasks: Tasks,
+    world_seed: u64,
+    script: std.sim.world.Script,
+    observe: bool,
+) -> (Result[(), String], List[CsimObservedDraw]) waits {
+    let (c, hand0) = provide.clock(1000, 1000)
+    let mut hand = take hand0
+    let r = provide.random(world_seed)
+    let mut fb = std.sim.world.new_feedback(32)
+    let mut moments: List[CsimMoment] = list.new()
+    let mut p0 = std.sim.world.plan_from(script, 0)
+    let mut p1 = std.sim.world.plan_from(script, 1)
+
+    // Step 0 (mono_ns = 1000): irrelevant key choice in provider 0, slot 0.
+    let key = std.sim.world.pick_observed(mut p0, mut fb, 0, CS_SITE_WORKLOAD_STEP, 4)
+    list.push(mut moments, CsimMoment(epoch: 1, step: 0, mono_ns: host.mono_ns(c)))
+
+    // Step 1 (mono_ns = 2000): CAUSE 1 — arm disk write corruption (arity 16, hit on 15).
+    clock.advance_to(mut hand, 2000)
+    let fault_arm = std.sim.world.pick_observed(mut p0, mut fb, 0, CS_SITE_FAULT_ARM, 16)
+    list.push(mut moments, CsimMoment(epoch: 1, step: 1, mono_ns: host.mono_ns(c)))
+
+    // Step 2 (mono_ns = 3000): unrelated noise draw that can trigger a DIFFERENT
+    // error class (`causality-noise:`) when fault is not armed, proving `label`
+    // isolates the target anomaly class.
+    clock.advance_to(mut hand, 3000)
+    let noise_roll = std.sim.world.pick_observed(mut p0, mut fb, 0, CS_SITE_WORKLOAD_STEP, 8)
+    list.push(mut moments, CsimMoment(epoch: 1, step: 2, mono_ns: host.mono_ns(c)))
+
+    // Step 3 (mono_ns = 4000): irrelevant padding draws in provider 0, slots 3..5.
+    clock.advance_to(mut hand, 4000)
+    for _ in 0u64 .. 3 {
+        let _ = std.sim.world.pick_observed(mut p0, mut fb, 0, CS_SITE_WORKLOAD_STEP, 4)
+        list.push(mut moments, CsimMoment(epoch: 1, step: 3, mono_ns: host.mono_ns(c)))
+    }
+
+    // Step 4 (mono_ns = 5000): irrelevant pre-fault disk slot in provider 1, slot 0.
+    clock.advance_to(mut hand, 5000)
+    let _ = std.sim.world.pick_observed(mut p1, mut fb, 1, CS_SITE_DISK_FAULT, 4)
+    list.push(mut moments, CsimMoment(epoch: 2, step: 4, mono_ns: host.mono_ns(c)))
+
+    // Step 5 (mono_ns = 6000): CAUSE 2 — disk write corrupt trigger (arity 4, hit on 3).
+    clock.advance_to(mut hand, 6000)
+    let corrupt_roll = std.sim.world.pick_observed(mut p1, mut fb, 1, CS_SITE_DISK_CORRUPT, 4)
+    list.push(mut moments, CsimMoment(epoch: 2, step: 5, mono_ns: host.mono_ns(c)))
+
+    // Step 6 (mono_ns = 7000): irrelevant trailing disk draws in provider 1, slots 2..5.
+    clock.advance_to(mut hand, 7000)
+    for _ in 0u64 .. 4 {
+        let _ = std.sim.world.pick_observed(mut p1, mut fb, 1, CS_SITE_DISK_FAULT, 4)
+        list.push(mut moments, CsimMoment(epoch: 2, step: 6, mono_ns: host.mono_ns(c)))
+    }
+
+    let observed = if observe {
+        csim_attach_observed(script, CAUSAL_CHAIN_DRAWS, fb, moments)
+    } else {
+        list.new()
+    }
+
+    if fault_arm != 15 && noise_roll == 7 {
+        return (Error(string.from("causality-noise: unrelated transient")), take observed)
+    }
+
+    // Real Store execution on std.sim.fs: open, write a durable row, crash, reopen, check.
+    let options = causal_chain_options()
+    let (
+        clean,
+        clean_server,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(world_seed), CSIM_ROOM)
+    if let Error(_) = host.mkdir(clean, "s") {
+        let _ = sim_disk_unmount(take clean, take clean_server)
+        return (Error(string.from("causality-setup: mkdir failed")), take observed)
+    }
+    if let Error(_) = host.sync_dir(clean) {
+        let _ = sim_disk_unmount(take clean, take clean_server)
+        return (Error(string.from("causality-setup: sync_dir failed")), take observed)
+    }
+    let rows = match host.open_dir(clean, "s") {
+        Ok(setup_dir) => match open_funded(tasks, setup_dir, c, r, clone(options)) {
+            Ok(take opened_setup) => {
+                let mut setup_db = take opened_setup
+                let tbl = match csim_schema(mut setup_db) {
+                    Ok(take t) => take t,
+                    Error(_) => {
+                        drop(take setup_db)
+                        let _ = sim_disk_unmount(take clean, take clean_server)
+                        return (Error(string.from("causality-setup: schema failed")), take observed)
+                    },
+                }
+                let _ = close(take setup_db)
+                take tbl
+            },
+            Error(_) => {
+                let _ = sim_disk_unmount(take clean, take clean_server)
+                return (Error(string.from("causality-setup: open failed")), take observed)
+            },
+        },
+        Error(_) => {
+            let _ = sim_disk_unmount(take clean, take clean_server)
+            return (Error(string.from("causality-setup: open_dir failed")), take observed)
+        },
+    }
+    let image = sim_disk_unmount(take clean, take clean_server)
+
+    let inject_corrupt = fault_arm == 15 && corrupt_roll == 3
+    let mut disk_plan = std.sim.world.plan(world_seed + 1)
+    if inject_corrupt {
+        std.sim.world.set_write_faults(
+            mut disk_plan,
+            std.sim.world.WriteFaults(corrupt: 10000, misdirect: 0, lost_write: 0),
+        )
+    }
+    let (root, server) = sim_disk_mount(tasks, c, take image, take disk_plan, CSIM_ROOM)
+    let mut db = match host.open_dir(root, "s") {
+        Ok(dir) => match open_funded(tasks, dir, c, r, clone(options)) {
+            Ok(take opened) => take opened,
+            Error(_) => {
+                let _ = sim_disk_unmount(take root, take server)
+                return (Error(string.from("causality-setup: mount open failed")), take observed)
+            },
+        },
+        Error(_) => {
+            let _ = sim_disk_unmount(take root, take server)
+            return (Error(string.from("causality-setup: mount open_dir failed")), take observed)
+        },
+    }
+    if inject_corrupt {
+        trust_opt_out("crash-sim/fault", mut db)
+    }
+    let mut edits: List[(u64, Option[u8])] = list.new()
+    list.push(mut edits, (key, Some(42u8)))
+    let main_b = main_branch(db)
+    let committed = csim_commit(mut db, main_b, rows, edits)
+    let _ = match committed {
+        Ok(Some(ticket)) => durable(mut db, ticket),
+        _ => Ok(()),
+    }
+    drop(take db)
+    let mut crashed = sim_disk_unmount(take root, take server)
+    let mut cut = std.sim.world.plan(world_seed + 2)
+    std.sim.fs.crash(mut crashed, mut cut)
+
+    let (
+        after_root,
+        after_server,
+    ) = sim_disk_mount(tasks, c, take crashed, std.sim.world.plan(world_seed + 3), CSIM_ROOM)
+    let verdict = match host.open_dir(after_root, "s") {
+        Ok(dir) => match open_funded(tasks, dir, c, r, clone(options)) {
+            Ok(take opened_reopen) => {
+                let mut reopened = take opened_reopen
+                if inject_corrupt {
+                    trust_opt_out("crash-sim/fault", mut reopened)
+                }
+                let seen = csim_read(reopened, rows, snapshot(reopened))
+                let _ = close(take reopened)
+                match seen {
+                    Ok(got) => match map.get(got, key) {
+                        Some(42u8) => Ok(()),
+                        _ => Error(string.from(
+                            "causality-target: journal write corruption lost acknowledged row",
+                        )),
+                    },
+                    Error(
+                        _,
+                    ) => Error(string.from(
+                        "causality-target: journal write corruption made store unreadable",
+                    )),
+                }
+            },
+            Error(
+                _,
+            ) => Error(string.from("causality-target: journal write corruption refused reopen")),
+        },
+        Error(_) => Error(string.from("causality-setup: reopen open_dir failed")),
+    }
+    let _ = sim_disk_unmount(take after_root, take after_server)
+    (take verdict, take observed)
+}
+
+fn causal_chain_law(
+    take case: std.prop.Case[std.sim.world.Script, ()],
+) -> Result[(), String] waits {
+    let (verdict, _) = causal_chain_execute(case.tasks, case.world_seed, case.value, false)
+    take verdict
+}
+
+fn causal_chain_failing_script() -> std.sim.world.Script {
+    // Provider 0: slot 1 = 0xffffffffffffffff (arity 16 -> 15, arms fault).
+    let mut s0: List[u64] = list.with_capacity(CAUSAL_CHAIN_DRAWS)
+    list.push(mut s0, 0x1111111111111111u64)
+    list.push(mut s0, 0xffffffffffffffffu64)
+    list.push(mut s0, 0x2222222222222222u64)
+    list.push(mut s0, 0x3333333333333333u64)
+    list.push(mut s0, 0x4444444444444444u64)
+    list.push(mut s0, 0x5555555555555555u64)
+    // Provider 1: slot 1 = 0xffffffffffffffff (arity 4 -> 3, triggers disk corrupt).
+    let mut s1: List[u64] = list.with_capacity(CAUSAL_CHAIN_DRAWS)
+    list.push(mut s1, 0x6666666666666666u64)
+    list.push(mut s1, 0xffffffffffffffffu64)
+    list.push(mut s1, 0x7777777777777777u64)
+    list.push(mut s1, 0x8888888888888888u64)
+    list.push(mut s1, 0x9999999999999999u64)
+    list.push(mut s1, 0xaaaaaaaaaaaaaaaau64)
+    let mut streams: List[List[u64]] = list.with_capacity(2)
+    list.push(mut streams, take s0)
+    list.push(mut streams, take s1)
+    std.sim.world.Script(tail: None, streams: take streams)
+}
+
+fn causal_has_u64(xs: List[u64], needle: u64) -> bool {
+    for x in xs {
+        if x == needle {
+            return true
+        }
+    }
+    false
+}
+
+fn causal_has_event(
+    events: List[CsimCausalEvent],
+    draw_index: u64,
+    provider: u64,
+    site: u64,
+    step: u64,
+    mono_ns: u64,
+) -> bool {
+    for ev in events {
+        if ev.draw_index == draw_index
+            && ev.provider == provider
+            && ev.site == site
+            && ev.moment.step == step
+            && ev.moment.mono_ns == mono_ns
+            && ev.delta_bps > 0 {
+            return true
+        }
+    }
+    false
+}
+
+@test
+fn test_store_vopr_resampled_causality_chain(tasks: Tasks) -> Result[(), String] waits {
+    let failing = causal_chain_failing_script()
+    let mut tape: List[u64] = list.new()
+    std.sim.world.script_tape(mut tape, failing, CAUSAL_CHAIN_PROVIDERS, CAUSAL_CHAIN_DRAWS)
+
+    let mut cfg = std.prop.config()
+    cfg.seed = 30514
+    cfg.sim_seed = Some(30514)
+    cfg.cases = 1
+    cfg.edge_cases = 0
+    cfg.max_choices = 64
+    cfg.max_shrinks = 40
+    cfg.case_bytes = 335544320
+    cfg.case_steps = 400000000
+
+    let mut analysis = std.prop.causality_config(9001)
+    analysis.grid_points = 9
+    analysis.trials = 16
+    analysis.label = Some(csim_anomaly_class)
+
+    let world_seed = std.prop.world_seed(30514, 0)
+    let (verdict, observed) = causal_chain_execute(tasks, world_seed, failing, true)
+    match verdict {
+        Error(msg) if csim_anomaly_class(msg) == CS_CLASS_CAUSALITY_TARGET => (),
+        _ => return Error("failing control script did not reproduce the target Store anomaly"),
+    }
+
+    let first = csim_analyze_causality(
+        tasks,
+        (),
+        cfg,
+        CAUSAL_CHAIN_PROVIDERS,
+        CAUSAL_CHAIN_DRAWS,
+        causal_chain_law,
+        0,
+        tape,
+        analysis,
+        observed,
+    )
+    let mut formatted_first = string.new()
+    csim_format_causality(first, mut formatted_first)
+
+    // Exact ground-truth causal boundaries:
+    // Cause 1 sits at provider 0, slot 1 -> draw index 3 (word at 2*1 + 1).
+    // Cause 2 sits at provider 1, slot 1 -> draw index 15 (12 + 2*1 + 1).
+    // Point of no return is immediately after draw 15 -> cut 16 (< tape_len 24).
+    let Some(pon) = first.report.point_of_no_return else {
+        return Error("causality report did not find a point of no return")
+    }
+    if pon != 16 {
+        return Error("expected point_of_no_return=16, got \(pon); report:\n\(formatted_first)")
+    }
+    if first.report.tape_len != 24 {
+        return Error("expected tape_len=24, got \(first.report.tape_len)")
+    }
+    let Some(last_zero) = first.report.last_zero else {
+        return Error("expected a non-empty impossible prefix (last_zero)")
+    }
+    if last_zero > 3 {
+        return Error("expected last_zero <= 3 (before cause 1), got \(last_zero)")
+    }
+
+    // Both ground-truth causal draws must appear in the ranked causal chain with
+    // their pick_observed (provider, site) and logical moments (step, mono_ns).
+    if !causal_has_event(first.events, 15, 1, CS_SITE_DISK_CORRUPT, 5, 6000) {
+        return Error(
+            "causal chain missed disk.corrupt_write at draw 15 (step 5, mono_ns 6000):\n\(formatted_first)",
+        )
+    }
+    if !causal_has_event(first.events, 3, 0, CS_SITE_FAULT_ARM, 1, 2000) {
+        return Error(
+            "causal chain missed fault.arm at draw 3 (step 1, mono_ns 2000):\n\(formatted_first)",
+        )
+    }
+    // Top ranked draw must be the baking-in jump at draw 15 (75% -> 100%).
+    if list.len(first.events) == 0 || first.events[0].draw_index != 15 {
+        return Error("expected draw 15 at rank 0 of causal_chain:\n\(formatted_first)")
+    }
+
+    // Counterfactual ablation must identify both causal draws as essential and
+    // exclude irrelevant draws (5, 7, 9, 11, 13).
+    if !causal_has_u64(first.shrink.essential_draws, 3)
+        || !causal_has_u64(first.shrink.essential_draws, 15) {
+        return Error("essential_draws missed draw 3 or 15:\n\(formatted_first)")
+    }
+    for non_causal in [5u64, 7u64, 9u64, 11u64, 13u64] {
+        if causal_has_u64(first.shrink.essential_draws, non_causal) {
+            return Error("irrelevant draw \(non_causal) was marked essential:\n\(formatted_first)")
+        }
+    }
+
+    // Minimized counterexample must replay deterministically to the same anomaly class.
+    let mut min_token = string.new()
+    std.prop.token(first.shrink.found, mut min_token)
+    let (rep_index, rep_values) = std.prop.replay_values(min_token, cfg.max_choices)
+    if rep_index != 0 {
+        return Error("minimized replay token changed case index")
+    }
+    let Some(
+        (replayed_script, _),
+    ) = std.prop.draw_resumed(
+        cfg,
+        std.sim.world.script_gen(CAUSAL_CHAIN_PROVIDERS, CAUSAL_CHAIN_DRAWS),
+        rep_values,
+        1,
+        0,
+    ) else {
+        return Error("minimized replay token failed to generate a valid script")
+    }
+    let (rep_verdict, _) = causal_chain_execute(tasks, world_seed, replayed_script, false)
+    match rep_verdict {
+        Error(msg) if csim_anomaly_class(msg) == CS_CLASS_CAUSALITY_TARGET => (),
+        _ => return Error("minimized replay token did not reproduce target anomaly class"),
+    }
+
+    // Determinism: identical master seed must produce byte-for-byte identical report.
+    let second = csim_analyze_causality(
+        tasks,
+        (),
+        cfg,
+        CAUSAL_CHAIN_PROVIDERS,
+        CAUSAL_CHAIN_DRAWS,
+        causal_chain_law,
+        0,
+        tape,
+        analysis,
+        observed,
+    )
+    let mut formatted_second = string.new()
+    csim_format_causality(second, mut formatted_second)
+    if formatted_first != formatted_second {
+        return Error("resampled causality report was not deterministic across repeated runs")
+    }
+    if !string.contains(formatted_first, "x-axis=draw_order (not time)") {
+        return Error("causality report did not explicitly label x-axis as draw_order")
+    }
+    Ok(())
+}
+
+// ---- Law 2: Real Store VOPR `csim_run_outcomes` integration (seed 49 D6) ---
+const CAUSAL_VOPR_DRAWS: u64 = 12
+
+fn csim_strict_d6_law(
+    take case: std.prop.Case[std.sim.world.Script, CsimScriptMode],
+) -> Result[(), String] waits {
+    let std.prop.Case(value: take script, index: nth, world_seed, tasks, context: mode) = take case
+    let plan = csim_plan_from_script(world_seed, script, mode)
+    let res = csim_run_outcomes(
+        std.prop.Case(value: take plan, index: nth, world_seed, tasks, context: ()),
+        None,
+        false,
+        Some(take script),
+    )?
+    if res.outcomes[CO_D6] != 0 {
+        return Error(string.from("crash sim: strict-d6: D6 rollback past durable floor"))
+    }
+    Ok(())
+}
+
+fn csim_seed_49_padded_script() -> std.sim.world.Script {
+    let base = csim_pinned_seed_49()
+    let mut s1: List[u64] = list.with_capacity(CAUSAL_VOPR_DRAWS)
+    // First mount's 8 disk fault words = 0 (triggers corrupt write when corrupt > 0),
+    // followed by 4 trailing irrelevant words past the point of no return.
+    for _ in 0u64 .. 8 {
+        list.push(mut s1, 0u64)
+    }
+    list.push(mut s1, 0x123456789abcdef0u64)
+    list.push(mut s1, 0x23456789abcdef01u64)
+    list.push(mut s1, 0x3456789abcdef012u64)
+    list.push(mut s1, 0x456789abcdef0123u64)
+    let mut streams: List[List[u64]] = list.with_capacity(2)
+    list.push(mut streams, clone(base.streams[0]))
+    list.push(mut streams, take s1)
+    std.sim.world.Script(tail: None, streams: take streams)
+}
+
+@test
+fn test_store_vopr_crash_sim_causality(tasks: Tasks) -> Result[(), String] waits {
+    let mode = CsimScriptMode(profile: 1, mid_step_kill: false, record: false)
+    let failing = csim_seed_49_padded_script()
+    let mut tape: List[u64] = list.new()
+    std.sim.world.script_tape(mut tape, failing, CSIM_SCRIPT_PROVIDERS, CAUSAL_VOPR_DRAWS)
+
+    let mut cfg = std.prop.config()
+    cfg.seed = 49
+    cfg.sim_seed = Some(49)
+    cfg.cases = 1
+    cfg.edge_cases = 0
+    cfg.max_choices = 64
+    cfg.max_shrinks = 12
+    cfg.case_bytes = 335544320
+    cfg.case_steps = (CSIM_STEPS + 8) * 400000000
+
+    let mut analysis = std.prop.causality_config(4949)
+    analysis.grid_points = 8
+    analysis.trials = 6
+    analysis.max_refinements = 10
+    analysis.label = Some(csim_anomaly_class)
+
+    let observed = csim_observe_vopr_script(failing, mode, CAUSAL_VOPR_DRAWS)
+    let summary = csim_analyze_causality(
+        tasks,
+        mode,
+        cfg,
+        CSIM_SCRIPT_PROVIDERS,
+        CAUSAL_VOPR_DRAWS,
+        csim_strict_d6_law,
+        0,
+        tape,
+        analysis,
+        observed,
+    )
+    let mut text = string.new()
+    csim_format_causality(summary, mut text)
+
+    let Some(pon) = summary.report.point_of_no_return else {
+        return Error("real Store VOPR causality did not find a point of no return:\n\(text)")
+    }
+    // Pinned seed 49 has 9 choices for provider 0 + 24 choices for provider 1 = 33.
+    // The 4 trailing words (8 choices) on provider 1 sit strictly past the point of no return.
+    if pon == 0 || pon >= summary.report.tape_len {
+        return Error(
+            "expected 0 < point_of_no_return < \(summary.report.tape_len), got \(pon):\n\(text)",
+        )
+    }
+    if list.len(summary.report.curve) == 0 {
+        return Error("empty causality curve")
+    }
+    let start = summary.report.curve[0]
+    if start.cut != 0 || start.hits == start.trials {
+        return Error("expected P(cut=0) < 1 on seed 49 strict-d6:\n\(text)")
+    }
+    if list.len(summary.events) == 0 {
+        return Error("expected non-empty ranked causal events on seed 49:\n\(text)")
+    }
+
+    // Verify minimized replay token reproduces strict-d6 on real csim_run_outcomes.
+    let mut min_token = string.new()
+    std.prop.token(summary.shrink.found, mut min_token)
+    let (rep_index, rep_values) = std.prop.replay_values(min_token, cfg.max_choices)
+    if rep_index != 0 {
+        return Error("seed 49 minimized replay token changed case index")
+    }
+    let Some(
+        (replayed_script, _),
+    ) = std.prop.draw_resumed(
+        cfg,
+        std.sim.world.script_gen(CSIM_SCRIPT_PROVIDERS, CAUSAL_VOPR_DRAWS),
+        rep_values,
+        1,
+        0,
+    ) else {
+        return Error("seed 49 minimized replay token failed to generate a valid script")
+    }
+    let world_seed = std.prop.world_seed(49, 0)
+    match csim_strict_d6_law(std.prop.Case(
+        value: take replayed_script,
+        index: 0,
+        world_seed,
+        tasks,
+        context: mode,
+    )) {
+        Error(msg) if csim_anomaly_class(msg) == CS_CLASS_STRICT_D6 => Ok(()),
+        _ => Error("seed 49 minimized replay token did not reproduce strict-d6"),
+    }
+}

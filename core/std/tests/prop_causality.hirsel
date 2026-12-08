@@ -1,0 +1,194 @@
+// Public contract tests for std.prop resampled causality (M1) and
+// std.sim.world observation helpers.
+
+// expect: run prop_draw_resumed_keeps_prefix_and_resamples_tail() = true
+fn prop_draw_resumed_keeps_prefix_and_resamples_tail() -> bool {
+    let g = prop.make(
+        fn(mut s: prop.Source) -> List[u64] {
+            let mut out: List[u64] = list.with_capacity(6)
+            for _ in 0u64 .. 6 {
+                list.push(mut out, prop.below(mut s, 1000))
+            }
+            take out
+        },
+        fn(_v: List[u64], mut out: String) {
+            string.push(mut out, "vec6")
+        },
+    )
+    let mut cfg = prop.config()
+    cfg.edge_cases = 0
+    let mut prefix: List[u64] = list.new()
+    list.push(mut prefix, 11)
+    list.push(mut prefix, 22)
+    list.push(mut prefix, 33)
+    let Some((first, tape_a)) = prop.draw_resumed(cfg, g, prefix, 777, 0) else {
+        return false
+    }
+    let Some((second, tape_b)) = prop.draw_resumed(cfg, g, prefix, 777, 0) else {
+        return false
+    }
+    let Some((third, _)) = prop.draw_resumed(cfg, g, prefix, 777, 1) else {
+        return false
+    }
+    if first != second || tape_a != tape_b || list.len(first) != 6 {
+        return false
+    }
+    if first[0] != 11 || first[1] != 22 || first[2] != 33 {
+        return false
+    }
+    if third[0] != 11 || third[1] != 22 || third[2] != 33 {
+        return false
+    }
+    third[3] != first[3] || third[4] != first[4] || third[5] != first[5]
+}
+
+fn causal_classify(msg: String) -> u64 {
+    if string.starts_with(msg, "target:") {
+        1
+    } else if string.starts_with(msg, "noise:") {
+        2
+    } else {
+        0
+    }
+}
+
+fn causal_two_step_law(take trial: prop.Case[List[u64], ()]) -> Result[(), String] {
+    let xs = view trial.value
+    if xs[1] != 15 && xs[2] == 7 {
+        return Error(string.from("noise: unrelated"))
+    }
+    if xs[1] == 15 && xs[5] == 3 {
+        return Error(string.from("target: both causes hit"))
+    }
+    Ok(())
+}
+
+// expect: run prop_causality_point_of_no_return_and_shrink(tasks) = true
+fn prop_causality_point_of_no_return_and_shrink(tasks: Tasks) -> bool waits {
+    let g = prop.make(
+        fn(mut s: prop.Source) -> List[u64] {
+            let mut xs: List[u64] = list.with_capacity(8)
+            list.push(mut xs, prop.below(mut s, 8))
+            list.push(mut xs, prop.below(mut s, 16))
+            list.push(mut xs, prop.below(mut s, 8))
+            list.push(mut xs, prop.below(mut s, 8))
+            list.push(mut xs, prop.below(mut s, 8))
+            list.push(mut xs, prop.below(mut s, 4))
+            list.push(mut xs, prop.below(mut s, 8))
+            list.push(mut xs, prop.below(mut s, 8))
+            take xs
+        },
+        fn(_v: List[u64], mut out: String) {
+            string.push(mut out, "vec8")
+        },
+    )
+    let mut values: List[u64] = list.new()
+    for v in [3u64, 15u64, 1u64, 4u64, 5u64, 3u64, 6u64, 7u64] {
+        list.push(mut values, v)
+    }
+    let mut cfg = prop.config()
+    cfg.edge_cases = 0
+    cfg.max_shrinks = 60
+    let mut analysis = prop.causality_config(12345)
+    analysis.grid_points = 5
+    analysis.trials = 32
+    analysis.label = Some(causal_classify)
+    let rep_a = prop.causality_tasks(tasks, (), cfg, g, causal_two_step_law, 0, values, analysis)
+    let rep_b = prop.causality_tasks(tasks, (), cfg, g, causal_two_step_law, 0, values, analysis)
+    let mut txt_a = string.new()
+    let mut txt_b = string.new()
+    prop.format_causality(rep_a, mut txt_a)
+    prop.format_causality(rep_b, mut txt_b)
+    if txt_a != txt_b {
+        return false
+    }
+    if rep_a.point_of_no_return != Some(6) || rep_a.last_zero != Some(1) {
+        return false
+    }
+    if list.len(rep_a.ranked_draws) < 2 || rep_a.ranked_draws[0].draw_index != 5 {
+        return false
+    }
+    let shrunk = prop.shrink_causal_tasks(
+        tasks,
+        (),
+        cfg,
+        g,
+        causal_two_step_law,
+        0,
+        values,
+        analysis,
+        rep_a,
+    )
+    if shrunk.point_of_no_return != 6 {
+        return false
+    }
+    if list.len(shrunk.essential_draws) != 2
+        || shrunk.essential_draws[0] != 1
+        || shrunk.essential_draws[1] != 5 {
+        return false
+    }
+    let mut tok = string.new()
+    prop.token(shrunk.found, mut tok)
+    let (idx, vals) = prop.replay_values(tok, cfg.max_choices)
+    idx == 0 && vals == prop.tape_values(shrunk.found)
+}
+
+fn causal_always_fail(take _trial: prop.Case[u64, ()]) -> Result[(), String] {
+    Error(string.from("target: unconditional"))
+}
+
+// expect: run prop_causality_unconditional_pon_zero(tasks) = true
+fn prop_causality_unconditional_pon_zero(tasks: Tasks) -> bool waits {
+    let mut cfg = prop.config()
+    cfg.edge_cases = 0
+    let mut values: List[u64] = list.new()
+    list.push(mut values, 7)
+    let mut analysis = prop.causality_config(99)
+    analysis.trials = 8
+    let rep = prop.causality_tasks(
+        tasks,
+        (),
+        cfg,
+        prop.u64_in(0, 10),
+        causal_always_fail,
+        0,
+        values,
+        analysis,
+    )
+    rep.point_of_no_return == Some(0) && rep.last_zero == None
+}
+
+// expect: run sim_world_feedback_and_script_draw_index() = true
+fn sim_world_feedback_and_script_draw_index() -> bool {
+    let mut s0: List[u64] = list.new()
+    list.push(mut s0, 0x8000000000000000u64)
+    list.push(mut s0, 0xffffffffffffffffu64)
+    let mut s1: List[u64] = list.new()
+    list.push(mut s1, 0x4000000000000000u64)
+    let mut streams: List[List[u64]] = list.new()
+    list.push(mut streams, take s0)
+    list.push(mut streams, take s1)
+    let script = sim.world.Script(tail: None, streams: take streams)
+    let mut fb = sim.world.new_feedback(2)
+    let mut p0 = sim.world.plan_from(script, 0)
+    let mut p1 = sim.world.plan_from(script, 1)
+    let a = sim.world.pick_observed(mut p0, mut fb, 0, 10, 4)
+    let b = sim.world.pick_observed(mut p1, mut fb, 1, 20, 4)
+    let _ = sim.world.pick_observed(mut p0, mut fb, 0, 11, 4)
+    let draws = sim.world.feedback_draws(fb)
+    if a != 2 || b != 1 || list.len(draws) != 2 || sim.world.feedback_dropped(fb) != 1 {
+        return false
+    }
+    if draws[0].point.provider != 0 || draws[0].point.site != 10 || draws[0].outcome != 2 {
+        return false
+    }
+    if draws[1].point.provider != 1 || draws[1].point.site != 20 || draws[1].outcome != 1 {
+        return false
+    }
+    // With max_draws = 4, provider 0 has 2 words + 1 terminating flag = 5 choices,
+    // so provider 0 slot 0 -> 1, slot 1 -> 3, provider 1 slot 0 -> 6.
+    sim.world.script_draw_index(script, 4, 0, 0) == Some(1)
+        && sim.world.script_draw_index(script, 4, 0, 1) == Some(3)
+        && sim.world.script_draw_index(script, 4, 1, 0) == Some(6)
+        && sim.world.script_draw_index(script, 4, 1, 1) == None
+}
