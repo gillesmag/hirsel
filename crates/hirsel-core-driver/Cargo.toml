@@ -70,7 +70,6 @@ hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compil
 hirsel-cranelift = { path = "../hirsel-cranelift" }
 hirsel-llvm-lazy = { path = "../hirsel-llvm-lazy" }
 hirsel-intern = { path = "../hirsel-intern" }
-hirsel-dirs = { path = "../hirsel-dirs" }
 hirsel-guard = { path = "../hirsel-guard" }
 hirsel-zstd = { path = "../hirsel-zstd" }
 libc = { version = "0.2", default-features = false }
@@ -86,10 +85,8 @@ twox-hash = { version = "=2.1.5", default-features = false, features = ["std", "
 hirsel-store = { path = "../hirsel-store", features = ["test-internals"] }
 hirsel-core-ir = { path = "../hirsel-core-ir", features = ["test-fixtures"] }
 hirsel-compiler-id = { path = "../hirsel-compiler-id" }
-hirsel-prof = { path = "../hirsel-prof" }
 base64 = "=0.23.1"
 hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compute-run"] }
-hirsel-test-runner = { path = "../hirsel-test-runner" }
 hirsel-test-platform = { path = "../hirsel-test-platform" }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 hirsel-native-fixtures = { path = "../hirsel-native-fixtures" }
