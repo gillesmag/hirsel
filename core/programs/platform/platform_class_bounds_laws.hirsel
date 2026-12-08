@@ -317,3 +317,63 @@ fn capture_refuses_an_unbounded_hub(c: Clock, rnd: Random) -> Result[(), ()] wai
     }
     Ok(())
 }
+
+fn fork_approval_frame(hub: String, slot: u64) -> Bytes {
+    let mut ask: Bytes = b"\x80"
+    put_place_bytes(mut ask, runner.place_class_tag(hub, "repos"))
+    put_place_bytes(mut ask, b"")
+    list.put_word_le(mut ask, slot)
+    list.put_word_le(mut ask, 0u64)
+    list.put_word_le(mut ask, 0u64)
+    take ask
+}
+
+@test
+fn fork_approval_checks_live_hub_and_current_class(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let mut line = approved_line(repos_class())
+    line.fork = Some(true)
+    for (name, tenant) in [("primary", "alpha"), ("other", "beta")] {
+        add(mut r, name, tenant)
+        let id = ClassId(hub: string.from(name), param: "repos")
+        let _ = must(class_approve(mut r.h, id, line), "approve fork")
+        op_wake(mut r, name)
+        answer_opened(mut r, name, 1u64)
+    }
+    let primary = last(r, "primary")
+    let other = last(r, "other")
+    let approved = fork_approval_frame("primary", 0u64)
+    let version = catalog_version(r)
+    open_place_ask(mut r, primary, 1u64, clone(approved))
+    open_place_ask(mut r, other, 2u64, fork_approval_frame("other", 0u64))
+    open_place_ask(mut r, other, 3u64, clone(approved))
+    open_place_ask(mut r, primary, 4u64, fork_approval_frame("primary", 1u64))
+    expect(
+        open_place_answer(r, primary, 1u64) == Some(b"\x00")
+            && open_place_answer(r, other, 2u64) == Some(b"\x00")
+            && open_place_answer(r, other, 3u64) == Some(b"\x04")
+            && open_place_answer(r, primary, 4u64) == Some(b"\x04")
+            && catalog_version(r) == version,
+        "an approval must name the serving Hub's own class and launch slot",
+    )
+    let owner = ClassId(hub: "primary", param: "repos")
+    line.fork = None
+    let _ = must(class_approve(mut r.h, owner, line), "revoke fork")
+    let revoked = catalog_version(r)
+    open_place_ask(mut r, primary, 5u64, clone(approved))
+    expect(
+        open_place_answer(r, primary, 5u64) == Some(b"\x04") && catalog_version(r) == revoked,
+        "a running Hub reused its launch-time approval after revocation",
+    )
+    line.fork = Some(true)
+    let _ = must(class_approve(mut r.h, owner, line), "restore approval")
+    r.h.t.class_fences = foreign_fences(c, rnd)
+    let unreadable = catalog_version(r)
+    open_place_ask(mut r, primary, 6u64, take approved)
+    expect(
+        open_place_answer(r, primary, 6u64) == Some(b"\x05") && catalog_version(r) == unreadable,
+        "a refused fence read must leave the fork unavailable",
+    )
+    unplug(mut r)
+    Ok(())
+}

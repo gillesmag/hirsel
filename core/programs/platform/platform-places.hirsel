@@ -37,6 +37,7 @@ type PlaceAsk: send =
     | AskList(Option[PlaceField], u64)
     | AskSeed
     | AskPublish(PlaceField)
+    | CheckForkGrant(PlaceField, PlaceField)
     | AskUnknown
 
 pub opaque type PlaceFrame: send {
@@ -142,6 +143,7 @@ pub fn place_frame(take frame: Bytes) -> Option[PlaceFrame] noalloc {
             }
             AskKeyed(key, KeyRetire(handed))
         },
+        128u8 => CheckForkGrant(place_field(frame, mut at)?, place_field(frame, mut at)?),
         _ => AskUnknown,
     }
     let kind_only = match ask {
@@ -336,6 +338,7 @@ fn places_asked(
         (Some(take f), Ok(Some(take row))) if row.incarnation == c.group.incarnation => {
             let class = ClassId(hub: string.from(c.group.name), param: string.from(param))
             match f.ask {
+                CheckForkGrant(tag, fence) => fork_grant(h, c, row, class, f, tag, fence),
                 AskKeyed(key_field, KeyRetire(handed_field)) => {
                     let key_bytes = field_bytes(f.raw, key_field)
                     let Some(place_view) = string.view_utf8(key_bytes) else {
@@ -390,6 +393,57 @@ fn places_asked(
         _ => place_unavailable(),
     }
     list.push(mut out, PlacesAnswered(clone(c), n, take body))
+}
+
+// A private Hub grant check carries the class tag and the launch's drop fence.
+fn fork_grant(
+    h: Host,
+    child: launcher.Child,
+    hub: GroupRow,
+    class: ClassId,
+    f: PlaceFrame,
+    tag: PlaceField,
+    fence: PlaceField,
+) -> Bytes waits {
+    let Serving(gen) = child.role else {
+        return place_tag(PLACE_DENIED)
+    }
+    if serving_ready(h, class.hub) != Some(gen)
+        || option.is_some(hub.retiring)
+        || option.is_some(hub.class)
+        || option.is_some(hub.capture_gen) {
+        return place_tag(PLACE_DENIED)
+    }
+    let Ok(reader) = store.reader(h.db) else {
+        return place_unavailable()
+    }
+    let snap = store.snapshot(h.db)
+    let key = runner.place_class_tag(class.hub, class.param)
+    if field_bytes(f.raw, tag) != key {
+        return place_tag(PLACE_DENIED)
+    }
+    match store.get(reader, snap, h.t.class_tags, key) {
+        Ok(Some(registered)) if same_class(registered, class) => (),
+        Error(_) => return place_unavailable(),
+        _ => return place_tag(PLACE_DENIED),
+    }
+    let row = match store.get(reader, snap, h.t.classes, class) {
+        Ok(Some(take found)) => take found,
+        Ok(None) => return place_tag(PLACE_DENIED),
+        Error(_) => return place_unavailable(),
+    }
+    if row.fork != Some(true) || int.widen(row.slot) != f.param || option.is_some(row.ending) {
+        return place_tag(PLACE_DENIED)
+    }
+    let class_fence = match store.get(reader, snap, h.t.class_fences, key) {
+        Ok(Some(take value)) => take value,
+        Ok(None) => b"",
+        Error(_) => return place_unavailable(),
+    }
+    if class_fence != field_bytes(f.raw, fence) {
+        return place_tag(PLACE_DENIED)
+    }
+    ensure_admission(h, class, f)
 }
 
 // The seed reply of group `place`: the seed bytes and application key from its cached

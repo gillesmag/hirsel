@@ -253,6 +253,9 @@ fn answer(
         return platform.place_unavailable()
     }
     let kind = frame[0u64]
+    if kind == 8u8 {
+        return tag_reply(4u8)
+    }
     if kind == 4u8 {
         let seed_tag = runner.place_class_tag(HUB, "seed")
         let place = match runner.place_registry_ensure(
@@ -321,6 +324,7 @@ fn answer(
             Ok(RegistryKeyTooLong(n)) => full_reply(2u8, int.widen(n)),
             Ok(RegistrySeedTooLong(n)) => full_reply(3u8, int.widen(n)),
             Ok(RegistryDenied) => tag_reply(4u8),
+            Ok(RegistryInDoubt) => tag_reply(24u8),
             Error(_) => platform.place_unavailable(),
         }
     }
