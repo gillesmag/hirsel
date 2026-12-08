@@ -1508,7 +1508,12 @@ indents child spans and events under their parent when the parent is present.
 `--link` is off by default. When present it binds a second loopback listener on an OS-assigned port, which dev reports like its other addresses ([dev addresses](launch.md#the-dev-loop)), and runs a protocol-blind byte relay between that listener and the Place's ordinary listener. The relay copies bytes only; it never parses, rewrites, injects or drops an individual frame. `--link` is accepted only on `hirsel dev`. Clients under test connect to the link address; tools that must stay healthy keep using the ordinary public address. A session started without `--link` refuses the `link` verbs as unavailable. With `--json`, each verb returns only after the relay has applied the requested state. Because the relay never parses the wire, client outcomes such as `InDoubt`, `Gap` and `Reset` remain Runner-produced states rather than test doubles.
 
 `hirsel dev token` reads the owner-only `.dev-issuer.jwk` in `DIR`, which
-defaults to the current directory. It works without a running dev session. Paste
+defaults to the current directory. The key must belong to the effective user and have
+no group or other permissions. Use `chmod 600 .dev-issuer.jwk`. To rotate the key,
+generate a fresh key with `hirsel new DIR --place` in a scratch directory. Replace
+the project's `.dev-issuer.jwk` and the `x` public key in `auth.hirsel`'s `LOCAL_KEYS`
+together. Run the Place with the new verifier, which rejects tokens signed by the
+previous key. The command works without a running dev session. Paste
 the token into the starter's sign-in form. The token expires after 600 seconds
 by default. Use `--lifetime` to set a whole number from 1 to 3600 seconds.
 `--subject` selects a nonempty UTF-8 subject of at most 64 bytes. It defaults
