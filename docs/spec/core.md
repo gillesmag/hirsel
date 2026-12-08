@@ -391,7 +391,8 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   | Argon2id | Admitted. |
   | Map hashing and placement | Admitted. Reachable Map hashing sets `mapKey` and uses the key delivered through the [compute ABI](sdk.md#compute-call-abi-v2). |
   | `net.class` | Admitted. |
-  | ML-DSA-65 verification and Data decode (`RtOp::DataDecode`) | Refused at compile time. |
+  | ML-DSA-65 verification | Refused at compile time. |
+  | `std.data.decode` | Refused at compile time when an export reaches `RtOp::DataDecode`. The freestanding runtime has no witness decoder. |
 - **SHA-1 blocks.** `sha1.blocks(mut h, b)` applies RFC 3174 compression to the
   64-byte blocks of `b` and its RFC 3174 padding, updating the five state words
   `h`. This call is `noalloc` and takes one step plus the work steps of `b`
