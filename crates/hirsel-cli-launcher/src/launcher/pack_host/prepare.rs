@@ -33,6 +33,7 @@ fn prepare(compiler: hirsel_core_ids::CompilerIdentity, args: &[OsString]) -> Re
         export,
         attempt,
         places,
+        entry_rights,
     ] = args
     else {
         return Err("invalid Prepare arguments".into());
@@ -44,6 +45,13 @@ fn prepare(compiler: hirsel_core_ids::CompilerIdentity, args: &[OsString]) -> Re
             PackedPrepare::Places.number(),
         )?)),
         _ => return Err("invalid Prepare places flag".into()),
+    };
+    let entries = match entry_rights.to_str() {
+        Some("0") => EntryRights::default(),
+        Some("1") => {
+            EntryRights::receive(take_inherited(PackedPrepare::Entries.number())?, false)?.0
+        }
+        _ => return Err("invalid Prepare entry rights flag".into()),
     };
     let root = hirsel_core_driver::native::recipe_build::parse_root(
         root.to_str().ok_or("invalid Prepare recipe root")?,
@@ -122,6 +130,7 @@ fn prepare(compiler: hirsel_core_ids::CompilerIdentity, args: &[OsString]) -> Re
             places,
             export: export.to_path_buf(),
         },
+        entries,
     )
     .map_err(|refusal| format!("Prepare grants: {refusal:?}"))?;
     execution.install_serving_startup(

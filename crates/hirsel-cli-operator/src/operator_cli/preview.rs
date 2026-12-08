@@ -13,7 +13,12 @@ pub(super) fn disposal_name(disposal: Disposal) -> &'static str {
     }
 }
 
-pub(super) fn class_json(class: &ClassLine, string_counts: bool) -> serde_json::Value {
+pub(super) fn class_json(
+    class: &ClassLine,
+    tenant: &str,
+    app: &str,
+    string_counts: bool,
+) -> serde_json::Value {
     use hirsel_core_ids::launch::GrantKind;
     use serde_json::json;
 
@@ -25,22 +30,17 @@ pub(super) fn class_json(class: &ClassLine, string_counts: bool) -> serde_json::
         }}),
     };
     let process_owned = class.ceiling.iter().any(|grant| grant.owns_process());
-    let process = process_owned
-        || match class.room {
-            Some(Room::Process) => true,
-            Some(Room::Pool(_)) => false,
-            None => class
-                .ceiling
-                .iter()
-                .any(|grant| grant.needs_dedicated_backend()),
-        };
+    let owner = if tenant.is_empty() { app } else { tenant };
+    let process = process_owned || matches!(class.room, Some(Room::Process));
     let room = if process {
         json!("Process")
     } else {
-        match &class.room {
-            Some(Room::Pool(name)) => json!({"pool": name}),
-            _ => json!("Pool"),
-        }
+        let name = match &class.room {
+            Some(Room::Pool(name)) => name.clone(),
+            _ if matches!(class.code, Code::Published(..)) => format!("{owner}/{}", class.param),
+            _ => owner.to_owned(),
+        };
+        json!({"pool": name})
     };
     let mut warnings = Vec::new();
     if process_owned {

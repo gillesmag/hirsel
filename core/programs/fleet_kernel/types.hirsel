@@ -43,6 +43,17 @@ pub fn resolve(input: Settings, room: u64) -> Result[Policy, String] {
     if policy.window == 0 || policy.window > 18446744073709551615u64 / 1000000u64 {
         return Error("place.move.barrier_window_ms")
     }
+    let (commands, history) = collection_sizes(policy)
+    if commands > room {
+        return Error("place.move.max_outbox")
+    }
+    if history > room - commands {
+        return Error("place.move.max_history")
+    }
+    Ok(policy)
+}
+
+fn collection_sizes(policy: Policy) -> (u64, u64) {
     let id = id16_zero()
     let pair = HeadPair(epoch: 0, holder: id)
     let claim = ClaimAuth(expect: Some(pair), attempt: id, class: Permit)
@@ -50,13 +61,12 @@ pub fn resolve(input: Settings, room: u64) -> Result[Policy, String] {
     let item_codec: std.codec.Codec[OutboxEntry] = std.codec.of()
     let id_codec: std.codec.Codec[Id16] = std.codec.of()
     let commands = policy.outbox * result.unwrap(std.codec.encoded_len(item_codec, command))
-    if commands > room {
-        return Error("place.move.max_outbox")
-    }
-    if policy.history * result.unwrap(std.codec.encoded_len(id_codec, id)) > room - commands {
-        return Error("place.move.max_history")
-    }
-    Ok(policy)
+    (commands, policy.history * result.unwrap(std.codec.encoded_len(id_codec, id)))
+}
+
+pub fn collection_bytes(policy: Policy) -> u64 {
+    let (commands, history) = collection_sizes(policy)
+    commands + history
 }
 
 pub fn outbox_limit(p: Policy) -> u64 {

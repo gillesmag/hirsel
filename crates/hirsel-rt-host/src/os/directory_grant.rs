@@ -263,7 +263,19 @@ fn fstat_dev_ino(fd: i32) -> io::Result<(u64, u64)> {
 /// or `None` when the file cannot be resolved (its binding then refuses it).
 /// A Dir grant whose root is in this chain exposes the Secret's bytes (TLS-5).
 pub fn secret_source_chain(path: &Path) -> Option<Vec<(u64, u64)>> {
-    let file = real_path(path)?;
+    secret_source_chain_in(None, path)
+}
+
+pub(crate) fn secret_source_chain_in(
+    base: Option<BorrowedFd<'_>>,
+    path: &Path,
+) -> Option<Vec<(u64, u64)>> {
+    let file = if let Some(base) = base.filter(|_| path.is_relative()) {
+        let opened = open_directory_at(Some(base), path, libc::O_RDONLY | libc::O_NONBLOCK).ok()?;
+        real_path(Path::new(&format!("/dev/fd/{}", opened.as_raw_fd())))?
+    } else {
+        real_path(path)?
+    };
     let parent = open(file.parent()?).ok()?;
     let source = std::fs::metadata(&file).ok()?;
     let mut chain = vec![(source.dev(), source.ino())];

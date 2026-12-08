@@ -318,6 +318,7 @@ impl OsProcess {
                 install,
                 isolated_store,
                 inherited_store,
+                mut entries,
                 env,
                 mut launch,
                 listener: inherited,
@@ -341,6 +342,7 @@ impl OsProcess {
             let isolated_store = isolated_store.as_deref();
             let program_args = &args[skip..];
             let requirements = startup::requirements(input, describe_mode)?;
+            let grant_scope = (entries.as_mut(), workdir.as_ref().map(AsFd::as_fd));
             launch.set_has_places(requirements.iter().any(|r| r.is(Places)));
             let net_ops = ops.socket_activation.as_ref();
             let rows = if ops.net_rules_len == 0 {
@@ -468,7 +470,7 @@ impl OsProcess {
                     compiler: compiler_ops.is_none() || compiler.is_some(),
                     places: places.is_some(),
                 }
-                .bind(input, requirements, &mut secrets, &mut creds);
+                .bind(input, requirements, &mut secrets, &mut creds, grant_scope);
                 secrets.publish(&mut metadata, Secret as u8, provider_pointer);
                 creds.publish(&mut metadata, Cred as u8, provider_pointer);
             }

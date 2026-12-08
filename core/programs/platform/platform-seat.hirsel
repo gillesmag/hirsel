@@ -92,6 +92,17 @@ fn candidate_room(g: GroupRow, selection: Option[ClassSelection]) -> GroupRow {
     next
 }
 
+fn group_room(name: String, g: GroupRow) -> operator.Room {
+    if let Some(room) = view g.room {
+        return clone(room)
+    }
+    if option.is_some(g.record) {
+        Process
+    } else {
+        Pool(owner_pool(g.tenant, name))
+    }
+}
+
 fn serving_launch(
     name: String,
     g: GroupRow,
@@ -125,7 +136,10 @@ fn serving_launch(
             store_id: store_id,
             witness: witness,
             move_envelope: start_claim(g),
-            room: clone(g.room),
+            room: match view g.room {
+                Some(room) if option.is_some(g.class) => RequiredRoom(clone(room)),
+                _ => OwnerPool(owner_pool(g.tenant, name)),
+            },
             horizon: take horizon,
             recipe: None,
             classes: take classes,

@@ -134,7 +134,7 @@ pub(super) fn order(
     let (mut launcher, orders) = UnixStream::pair().unwrap();
     write_message(&mut launcher, &order.encode(), rights).unwrap();
     launcher.shutdown(Shutdown::Write).unwrap();
-    host.orders(runtime, orders).unwrap();
+    host.orders(runtime, orders, "apps").unwrap();
 }
 
 pub(super) fn notice(stream: &mut UnixStream) -> Notice {
@@ -191,6 +191,7 @@ fn switch(install: &Path, work: &Path) {
     };
     // Dev keeps its head resident while the pack host admits a replacement.
     let mut serve = serve_fixture(0, None);
+    serve.room = crate::launcher::session::ServingRoom::OwnerPool("apps".into());
     serve.idle = 0;
     let decoded_limit =
         hirsel_core_driver::code_admission::limits::control_limits().decoded_bytes as u64;
@@ -215,6 +216,8 @@ fn switch(install: &Path, work: &Path) {
         scratch: scratch.path().to_owned(),
         places: false,
         journal: false,
+        entry_rights: false,
+        resolver: None,
         assets: false,
         store: false,
     };

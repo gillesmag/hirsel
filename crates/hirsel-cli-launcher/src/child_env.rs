@@ -113,6 +113,23 @@ pub fn runtime(name: &str) -> bool {
     RUNTIME.iter().any(|(listed, _)| *listed == name)
 }
 
+/// Resolve an environment Secret in the application's launch environment before
+/// the launcher sends it to a shared helper. Only the designated value crosses.
+pub(crate) fn packed_secret(name: &str, workdir: &Path, dev: bool) -> Option<std::ffi::OsString> {
+    if dev {
+        return (!hirsel_core_net::toolchain_name(name) || runtime(name))
+            .then(|| std::env::var_os(name))
+            .flatten();
+    }
+    if let Some((_, dir)) = XDG_BASES.iter().find(|(key, _)| *key == name) {
+        return Some(workdir.join(".xdg").join(dir).into_os_string());
+    }
+    Kind::Application { env: None, workdir }
+        .inherits(OsStr::new(name))
+        .then(|| std::env::var_os(name))
+        .flatten()
+}
+
 impl Kind<'_> {
     fn inherits(self, name: &OsStr) -> bool {
         let Some(name) = name.to_str() else {

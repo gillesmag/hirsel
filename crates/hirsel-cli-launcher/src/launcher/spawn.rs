@@ -456,6 +456,7 @@ pub(super) fn spawn_child(
                 poll,
                 cgroup_root,
                 workdir.as_fd(),
+                &shown,
                 scratch,
                 launch,
                 image,

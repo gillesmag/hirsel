@@ -1204,6 +1204,18 @@ The Fleet controller binds this `u32` at start, from the argument the launcher g
 
 The Fleet controller binds this `u32` at start, from the argument the launcher gives it. Defaults to 64. Accepts 1 through 1048576; 0 and anything outside the range refuse the start. The Places one node may hold that its own class children asked for and whose removal is not yet pinned. A want past it is refused `Full` and the child's wake retries by backoff; a Place frees its slot only when its terminal head is installed and pinned, when it moves to `fleet.place.host_retained_max`, so a host that refuses its own Orders gains no slot until then. Each Place costs the controller memory and bucket head reads until the controller's per-Place cost falls, so raise it only with that budget in hand. Operator Placements do not count against it. The launcher reads it from its `HIRSEL_FLEET_PLACE_HOST_MAX`.
 
+<a id="fleet-place-score-prefer-ppm"></a>
+
+## `fleet.place.score_prefer_ppm`
+
+The Fleet controller binds this `u32` at start, from the argument the launcher gives it. Defaults to 1000000. Below this load score, prefer a node already holding the requested pool. Set to 0 to rank by load alone. Must be at most fleet.place.score_max_ppm. The launcher reads it from its `HIRSEL_FLEET_PLACE_SCORE_PREFER_PPM`.
+
+<a id="fleet-place-score-max-ppm"></a>
+
+## `fleet.place.score_max_ppm`
+
+The Fleet controller binds this `u32` at start, from the argument the launcher gives it. Defaults to 2000000. A node at or above this load score in parts per million is ineligible for automatic placement. Accepts 1 through 4294967295. The launcher reads it from its `HIRSEL_FLEET_PLACE_SCORE_MAX_PPM`.
+
 <a id="fleet-place-host-retained-max"></a>
 
 ## `fleet.place.host_retained_max`

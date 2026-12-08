@@ -167,6 +167,7 @@ pub type RequestRow: codec + send {
     fates: Option[places.Fates],
     shown: List[runner.TriggerScanRow],
     gate: Option[launcher.Green],
+    dedicated: bool,
     // The asset generation the launcher staged for this request, once `AssetsStaged`.
     assets: Option[Bytes]
 }

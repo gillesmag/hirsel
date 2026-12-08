@@ -24,7 +24,10 @@ const ROOTS_MAX: u64 = 1024 * 1024;
 /// The STS client configuration for `roots` (system roots when absent). Every
 /// fetch reads a custom roots file again, bounded by `ROOTS_MAX`, and reuses the
 /// configuration, and with it TLS resumption, while the file's bytes stay the same.
-fn sts_config(roots: Option<&str>) -> Result<Arc<ClientConfig>, Outcome> {
+fn sts_config(
+    roots: Option<&str>,
+    workdir: Option<BorrowedFd<'_>>,
+) -> Result<Arc<ClientConfig>, Outcome> {
     type Cache = Vec<(Option<String>, Vec<u8>, Arc<ClientConfig>)>;
     static CONFIGS: Mutex<Cache> = Mutex::new(Vec::new());
     let roots_error = || tls_net(crate::net::tls_failure(3, 0));
@@ -32,7 +35,7 @@ fn sts_config(roots: Option<&str>) -> Result<Arc<ClientConfig>, Outcome> {
         None => Vec::new(),
         Some(path) => {
             let mut pem = Vec::new();
-            open_credential_file(path)
+            open_credential_file(path, workdir)
                 .and_then(|file| file.take(ROOTS_MAX + 1).read_to_end(&mut pem))
                 .map_err(|_| roots_error())?;
             if pem.len() as u64 > ROOTS_MAX {
@@ -78,9 +81,10 @@ pub(super) fn assume_role(
     broker: &crate::host::resolver::Resolver,
     binding: &hirsel_core_net::resolver::Binding,
     deadline: Option<u64>,
+    workdir: Option<BorrowedFd<'_>>,
 ) -> Answer {
-    let identity = identity_token(&source.token_path)?;
-    let config = sts_config(source.roots.as_deref())?;
+    let identity = identity_token(&source.token_path, workdir)?;
+    let config = sts_config(source.roots.as_deref(), workdir)?;
     let name = ServerName::try_from(source.host.clone())
         .map_err(|_| tls_net(crate::net::tls_failure(1, 0)))?;
     let connection = UnbufferedClientConnection::new(config, name)

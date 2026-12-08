@@ -15,10 +15,10 @@ use hirsel_rt_kernel::tasks::Outside;
 use hirsel_rt_kernel::{Context, provider::*};
 use hirsel_rt_kernel::{run_stop, tasks};
 use std::{
-    fs::{File, OpenOptions},
+    fs::File,
     io::{Read, Write},
     net::{SocketAddr, SocketAddrV4, TcpStream},
-    os::unix::fs::OpenOptionsExt,
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
     ptr,
     sync::{Arc, Mutex},
     time::Duration,
@@ -36,12 +36,18 @@ use sts::assume_role;
 pub struct Granted {
     pub record: CredGrant,
     pub(crate) sealed: Option<Arc<SecretBytes>>,
+    workdir: Option<Arc<OwnedFd>>,
     pub imds_ttl_s: u32,
     pub handle: u64,
 }
 
 impl Granted {
-    pub(crate) fn read([name, source, policy]: [&[u8]; 3], index: u64) -> Option<Self> {
+    pub(crate) fn read(
+        [name, source, policy]: [&[u8]; 3],
+        index: u64,
+        entries: Option<&mut crate::secret::rights::EntryRights>,
+        workdir: Option<BorrowedFd<'_>>,
+    ) -> Option<Self> {
         let text = |view| std::str::from_utf8(view).ok();
         let mut grant = Self::bound(
             CredGrant::new(text(name)?, text(source)?, text(policy)?).ok()?,
@@ -49,11 +55,18 @@ impl Granted {
             hirsel_rt_reactor::imds_ttl_s().ok()?,
         );
         if matches!(grant.record.source(), CredSource::Sealed(_)) {
-            grant.sealed = Some(crate::secret::rights::entry(
+            grant.sealed = Some(crate::secret::rights::EntryRights::material(
+                entries,
                 hirsel_core_net::secret_rights::ENTRY_CRED,
                 index,
                 &grant.record.policy().text(),
             )?);
+        }
+        if matches!(grant.record.source(), CredSource::Sts(_)) {
+            grant.workdir = workdir
+                .map(|dir| dir.try_clone_to_owned().map(Arc::new))
+                .transpose()
+                .ok()?;
         }
         Some(grant)
     }
@@ -75,6 +88,7 @@ impl Granted {
     pub fn bound(record: CredGrant, handle: u64, imds_ttl_s: u32) -> Self {
         Self {
             sealed: None,
+            workdir: None,
             imds_ttl_s,
             record,
             handle,
@@ -122,6 +136,7 @@ pub struct CredRequest {
     pub network: NetworkRequest,
     sealed: Option<Arc<SecretBytes>>,
     source: CredSource,
+    workdir: Option<Arc<OwnedFd>>,
     binding: hirsel_core_net::resolver::Binding,
     pub(crate) broker: crate::host::resolver::Resolver,
     imds_ttl_s: u32,
@@ -273,6 +288,7 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
     let broker = cred.broker.clone();
     let binding = cred.binding;
     let sealed = cred.sealed.clone();
+    let workdir = cred.workdir.clone();
     let completion = Arc::new(Mutex::new(Completion {
         active: Some(Outside::begin()),
         answer: None,
@@ -285,7 +301,13 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
                 .ok_or_else(|| failure(MALFORMED, 0, 0, 0))
                 .and_then(|bytes| credential_fields(bytes, true)),
             CredSource::Imds(at) => imds(at, imds_ttl_s, deadline),
-            CredSource::Sts(sts) => assume_role(&sts, &broker, &binding, deadline),
+            CredSource::Sts(sts) => assume_role(
+                &sts,
+                &broker,
+                &binding,
+                deadline,
+                workdir.as_deref().map(AsFd::as_fd),
+            ),
         };
         let mut result = result
             .lock()
@@ -579,12 +601,13 @@ fn tls_net(failure_outcome: Outcome) -> Outcome {
     failure(NET, 0, failure_outcome.error.code, NET_TLS)
 }
 
-fn open_credential_file(path: &str) -> std::io::Result<File> {
+fn open_credential_file(path: &str, workdir: Option<BorrowedFd<'_>>) -> std::io::Result<File> {
     // Opening a FIFO for reading would wait for a writer without O_NONBLOCK.
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
-        .open(path)?;
+    let file = File::from(crate::os::directory_grant::open_directory_at(
+        workdir,
+        std::path::Path::new(path),
+        libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOCTTY,
+    )?);
     let kind = file.metadata()?.file_type();
     if !kind.is_file() {
         let code = if kind.is_dir() {
@@ -598,13 +621,16 @@ fn open_credential_file(path: &str) -> std::io::Result<File> {
 }
 
 /// The web identity token file, read whole at each fetch into a fixed buffer.
-fn identity_token(path: &str) -> Result<Zeroizing<Vec<u8>>, Outcome> {
+fn identity_token(
+    path: &str,
+    workdir: Option<BorrowedFd<'_>>,
+) -> Result<Zeroizing<Vec<u8>>, Outcome> {
     let token_error = |error: std::io::Error| match error.kind() {
         std::io::ErrorKind::NotFound => failure(TOKEN, 0, 0, IO_NOT_FOUND),
         std::io::ErrorKind::PermissionDenied => failure(TOKEN, 0, 0, IO_DENIED),
         _ => failure(TOKEN, 0, error.raw_os_error().unwrap_or(0) as u32, IO_OTHER),
     };
-    let mut file = open_credential_file(path).map_err(token_error)?;
+    let mut file = open_credential_file(path, workdir).map_err(token_error)?;
     let mut token = Zeroizing::new(vec![0u8; REPLY_MAX + 1]);
     let mut len = 0;
     loop {
@@ -804,6 +830,7 @@ pub unsafe extern "C" fn hirsel_core_cred_fetch(
             source: grant.map_or(CredSource::Imds(SocketAddrV4::new(0.into(), 0)), |g| {
                 g.record.source().clone()
             }),
+            workdir: grant.and_then(|g| g.workdir.clone()),
             binding: grant.map_or([0; 32], |g| {
                 hirsel_core_net::resolver::cred_binding(&g.record.source().text())
             }),

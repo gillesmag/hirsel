@@ -283,16 +283,7 @@ fn class_line(c: operator.ClassLine, tenant: String, hub: String) -> String {
     }
     let mut runs = match class_room(c, tenant, hub) {
         Process => string.from("Process (one OS process per child)"),
-        Pool(_) => {
-            let name = match c.room {
-                Some(Pool(explicit)) => string.from(explicit),
-                _ => match c.code {
-                    Pinned(_) => string.from(tenant),
-                    Published(_, _) => "\(tenant)/\(hub)/\(c.param)",
-                },
-            }
-            "Pool(`\(name)`); neighbours share memory, side channels, and seed bytes"
-        },
+        Pool(name) => "Pool(`\(name)`); neighbours share memory, side channels, and seed bytes",
     }
     if option.is_some(process_owner(c.ceiling)) {
         string.push(mut runs, "\n    HOST: this code can act as this host's operator")
@@ -333,62 +324,25 @@ fn process_owner(
     None
 }
 
+fn owner_pool(tenant: String, app: String) -> String {
+    if tenant == "" {
+        string.from(app)
+    } else {
+        string.from(tenant)
+    }
+}
+
 fn class_room(c: operator.ClassLine, tenant: String, hub: String) -> operator.Room {
     if option.is_some(process_owner(c.ceiling)) {
         return Process
     }
-    match c.room {
-        Some(Process) => return Process,
-        Some(Pool(name)) => return Pool("explicit \(name)"),
-        None => (),
+    if let Some(room) = view c.room {
+        return clone(room)
     }
-    // A ceiling can include authority the current packed backend cannot deliver.
-    // Use a Process for the whole default room in that case.
-    if list.any(
-        c.ceiling,
-        fn(b: operator.CeilingBinding) -> bool {
-            b.kind == Secret
-                || b.kind == Cred
-                || (
-                    b.kind == Dir
-                        && list.any(
-                            b.values,
-                            fn(slot: String) -> bool {
-                                let raw = string.as_bytes(slot)
-                                let at = if list.len(raw) >= 4u64
-                                    && raw[0u64] == 0u8
-                                    && raw[1u64] == b'r'
-                                    && raw[2u64] == b'o'
-                                    && raw[3u64] == b':' {
-                                    4u64
-                                } else {
-                                    0u64
-                                }
-                                list.len(raw) > at && raw[at] == 0u8
-                            },
-                        )
-                )
-                || (
-                    b.kind == Net
-                        && list.any(
-                            b.values,
-                            fn(rule: String) -> bool {
-                                string.starts_with(rule, "Resolve ")
-                            },
-                        )
-                )
-        },
-    ) {
-        return Process
-    }
+    let owner = owner_pool(tenant, hub)
     match c.code {
-        Pinned(_) => Pool("tenant \(tenant)"),
-        Published(
-            _,
-            _,
-        ) => Pool(
-            "class \(string.byte_len(tenant):d):\(tenant)\(string.byte_len(hub):d):\(hub)\(c.param)",
-        ),
+        Pinned(_) => Pool(take owner),
+        Published(_, _) => Pool("\(owner)/\(c.param)"),
     }
 }
 
@@ -747,6 +701,7 @@ fn register(
         fates: None,
         shown: list.new(),
         gate: None,
+        dedicated: false,
         assets: None,
     )
     let saved = {
@@ -902,6 +857,7 @@ fn create_approved(
                         fates: None,
                         shown: list.new(),
                         gate: None,
+                        dedicated: false,
                         assets: None,
                     ),
                 ))?

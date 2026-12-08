@@ -56,6 +56,7 @@ fn placement_target(
     hub: host_links.HostLinks,
     command: platform.operator.Placement,
     leaving: Option[u64],
+    room: platform.operator.Room,
 ) -> Result[(u64, u64), MoveError] {
     if let Some(nodes) = command.allowed {
         if list.len(nodes) == 1 && leaving != Some(nodes[0]) {
@@ -77,10 +78,12 @@ fn placement_target(
             }
         }
         if let Ok(_) = placement_capacity(c, hub, m) {
-            list.push(mut views, score_view(c, hub, m.node))
+            list.push(mut views, score_view(c, hub, m.node, room))
         }
     }
-    let Some(node) = lowest_score(views, c.place_host_max) else {
+    let Some(
+        node,
+    ) = lowest_score(views, c.place_host_max, c.score_prefer_ppm, c.score_max_ppm) else {
         return Error(TargetFull)
     }
     let Some(m) = host_links.member(hub, node) else {
@@ -135,7 +138,13 @@ fn plan_placement(
             Some(_) => return Error(PlacementConflict),
             None => return Error(UnknownPlace),
         }
-        let target = placement_target(c, hub, command, Some(current.kernel.incumbent_node))?
+        let target = placement_target(
+            c,
+            hub,
+            command,
+            Some(current.kernel.incumbent_node),
+            current.room,
+        )?
         let row = prepare_move(mut c, mut d, mut db, hub, command.place, target.0)?
         return Ok(PlacementEdit(row: take row, delivery: None, target))
     }
@@ -147,7 +156,7 @@ fn plan_placement(
         Some(HorizonGroupScope(name, inc)) if name == command.group && inc != 0u64 => (),
         _ => return Error(InvalidRequest),
     }
-    let target = placement_target(c, hub, command, None)?
+    let target = placement_target(c, hub, command, None, command.room)?
     let (
         take row,
         take sent,
@@ -160,6 +169,7 @@ fn plan_placement(
         target.0,
         target.1,
         clone(command.scope),
+        clone(command.room),
     )?
     Ok(PlacementEdit(row: take row, delivery: Some(take sent), target))
 }
@@ -768,6 +778,7 @@ fn want_commit(
         queued.from,
         queued.incarnation,
         clone(queued.want.scope),
+        clone(queued.want.room),
     )
     let (take row, take sent) = match take prepared {
         Ok(take rows) => take rows,

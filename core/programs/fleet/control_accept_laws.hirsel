@@ -294,6 +294,7 @@ fn control_closes_round_before_non_place_ask(
         place: 1,
         allowed: Some([0u64]),
         move_existing: false,
+        room: Process,
         scope: g1_scope(),
     )
     let (to, from): (Sender[Request], Receiver[Request]) = channel.new(4u64)

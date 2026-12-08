@@ -741,7 +741,9 @@ impl Packed {
                     witness: None,
                     move_envelope: Vec::new(),
                     // Dev's Packed only serves packed images: no process fallback.
-                    room: Some(crate::operator::Room::Pool("dev".into())),
+                    room: session::ServingRoom::Required(crate::operator::Room::Pool(
+                        self.group.name.clone(),
+                    )),
                     horizon: Vec::new(),
                     recipe: None,
                     classes: Vec::new(),

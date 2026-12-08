@@ -4093,9 +4093,8 @@ sets `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` t
 never passes its own bases or `HOME` (an installed host's `XDG_CONFIG_HOME` is its
 credentials directory). The launcher makes those directories before the start and opens
 each without following a link: a `.xdg` or base that is a link, or is not a directory,
-refuses the start. A packed release's places run in the pack host, which is a helper:
-its `Env` grant reads nothing, and a place with an `xdg-*` grant refuses to start, having
-no bases to resolve it under. The `certs@1` host is the installation's own helper and
+refuses the start. A packed Place resolves its `xdg-*` directories under its own work directory.
+An `Env` parameter requires a dedicated process. The `certs@1` host is the installation's own helper and
 starts as one. Describe and preview bind no grant, and a recording's replay binds
 only the grants its tape holds: they inherit only `HIRSEL_NETWORK_SETTINGS`. Store bucket helpers inherit the helper allowlist. Each object store key pair a Store bucket
 helper needs, sealed or the operator's, reaches it as a set 7 secret right. The Fleet controller is a helper too: the
@@ -4555,8 +4554,9 @@ credential fields `AccessKeyId`, `SecretAccessKey`, `Token` and `Expiration` in 
 IMDS response format. `cred.fetch` returns the access key as an opaque Secret. The
 ID, token and expiration have their normal TLS-7 visibility.
 
-The launcher resolves a sealed binding from its private state at each dedicated
-install, prepare or serving start. It passes the entry's policy and per-kind index
+The launcher resolves a sealed binding from its private state at each install,
+prepare or serving start. Each packed Execution receives its own entry rights.
+For an environment Secret the launcher passes the named application value as an entry right. It passes the entry's policy and per-kind index
 on the rights pipe. Startup consumes the descriptor before binding the parameter.
 A missing right or a policy mismatch refuses the start. The runtime exposes entry
 rights only through their typed parameters. Neither application Dir mounts nor

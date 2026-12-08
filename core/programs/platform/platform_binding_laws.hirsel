@@ -1,6 +1,6 @@
 // Class admission laws. The host checks verified Serve bindings against the operator's
 // valued ceiling at the production admission and publication entry points.
-// G-33 (9311): a fixed class whose template binds a sealed Secret is admitted Dedicated. The
+// G-33 (9311): a fixed class whose template binds a sealed Secret is admitted Packed. The
 // class line `Secret:pin=sealed:churn_pin mac` and the recipe's verified binding are the same
 // typed binding. Red while admission compared the operator's and the projector's display text.
 @test
@@ -9,7 +9,7 @@ fn class_template_secret_binding_admitted(c: Clock, rnd: Random) -> Result[(), (
     let secret_t = bytes_of(32u64, 26u8)
     let d = request_id(44u64)
     let a = approve_class_hub(mut r, clone(d), "sealed", clone(secret_t), sealed_line(secret_t))
-    template_executor(mut r, a, clone(secret_t), sealed_bindings(sealed_pin()), Some("Secret"))
+    template_executor(mut r, a, clone(secret_t), sealed_bindings(sealed_pin()), None)
     let why = match status_of(mut r, d) {
         Some(FailedPhase(_, text, _)) => text,
         _ => string.new(),
@@ -23,8 +23,8 @@ fn class_template_secret_binding_admitted(c: Clock, rnd: Random) -> Result[(), (
     )
     template_built(mut r, a, bytes_of(32u64, 27u8))
     expect(
-        class_image_is(r, "sealed", bytes_of(32u64, 27u8), "Secret"),
-        "G-33: a template binding a sealed Secret did not record a dedicated image",
+        class_image_is(r, "sealed", bytes_of(32u64, 27u8), ""),
+        "G-33: a template binding a sealed Secret did not record a packed image",
     )
     unplug(mut r)
     Ok(())
@@ -267,7 +267,7 @@ fn sealed_refused(
     let t = bytes_of(32u64, n)
     let d = request_id(int.widen(n))
     let a = approve_class_hub(mut r, clone(d), name, clone(t), sealed_line(t))
-    template_executor(mut r, a, clone(t), sealed_bindings(take secret), Some("Secret"))
+    template_executor(mut r, a, clone(t), sealed_bindings(take secret), None)
     let denied = match status_of(mut r, d) {
         Some(
             FailedPhase(class, text, _),

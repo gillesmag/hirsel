@@ -96,7 +96,14 @@ fn view(text: &str) -> View {
 
 impl ExecutionGrants {
     pub fn open(plan: &LaunchPlan, scope: ExecutionScope) -> Result<Self, ExecutionRefusal> {
-        Self::open_serving(plan, scope, None, Default::default(), None)
+        Self::open_serving(
+            plan,
+            scope,
+            None,
+            Default::default(),
+            None,
+            Default::default(),
+        )
     }
 
     /// Open the candidate's grants against the exported snapshot, without a
@@ -104,6 +111,7 @@ impl ExecutionGrants {
     pub fn open_prepare(
         plan: &LaunchPlan,
         prepare: PrepareScope,
+        entries: crate::secret::rights::EntryRights,
     ) -> Result<Self, ExecutionRefusal> {
         if plan.directories().next().is_none() || !prepare.export.is_absolute() {
             return Err(ExecutionRefusal::Startup(
@@ -113,6 +121,7 @@ impl ExecutionGrants {
         Self::open_bound(
             plan,
             Scope {
+                entries: Some(entries),
                 args: prepare.args,
                 isolated_store: Some(prepare.export.clone()),
                 control: Some(prepare.control.into()),
@@ -134,6 +143,7 @@ impl ExecutionGrants {
         seat: Option<crate::secret::rights::SeatRights>,
         resolver: crate::host::resolver::Resolver,
         store: Option<OwnedFd>,
+        entries: crate::secret::rights::EntryRights,
     ) -> Result<Self, ExecutionRefusal> {
         let (control, front, places, scratch) = match scope.serving {
             Some(serving) => (
@@ -147,6 +157,7 @@ impl ExecutionGrants {
         Self::open_bound(
             plan,
             Scope {
+                entries: Some(entries),
                 args: scope.args,
                 inherited_store: store,
                 resolver,
@@ -166,8 +177,7 @@ impl ExecutionGrants {
 
     fn open_bound(plan: &LaunchPlan, mut scope: Scope<'_>) -> Result<Self, ExecutionRefusal> {
         use GrantKind::*;
-        const DEDICATED: [GrantKind; 8] =
-            [Stdin, Env, Secret, Foreign, Exec, Cred, Compiler, Loader];
+        const DEDICATED: [GrantKind; 6] = [Stdin, Env, Foreign, Exec, Compiler, Loader];
         if let Some(kind) = DEDICATED.into_iter().find(|&kind| plan.has_kind(kind)) {
             return Err(ExecutionRefusal::Kind(kind as u8));
         }
@@ -179,19 +189,34 @@ impl ExecutionGrants {
                 "a places stream, but no grant that uses it",
             )));
         }
-        let directories: Vec<&str> = plan.directories().collect();
-        for &slot in &directories {
-            let path = slot.strip_prefix(READ_ONLY_DIR_PREFIX).unwrap_or(slot);
-            if path.starts_with('\0') {
-                return Err(ExecutionRefusal::Designation(slot.to_owned()));
-            }
-        }
+        let directories: Vec<String> = plan
+            .directories()
+            .map(|slot| {
+                let path = slot.strip_prefix(READ_ONLY_DIR_PREFIX).unwrap_or(slot);
+                if !path.starts_with('\0') {
+                    return Ok(slot.to_owned());
+                }
+                let Some(Ok(xdg)) = hirsel_core_ids::launch::xdg_slot(path.as_bytes()) else {
+                    return Err(ExecutionRefusal::Designation(slot.to_owned()));
+                };
+                let base = hirsel_core_ids::launch::XDG_FORMS[xdg.form]
+                    .0
+                    .strip_prefix("xdg-")
+                    .unwrap();
+                let prefix = if path != slot {
+                    READ_ONLY_DIR_PREFIX
+                } else {
+                    ""
+                };
+                Ok(format!("{prefix}.xdg/{base}/{}", xdg.app))
+            })
+            .collect::<Result<_, _>>()?;
         let (rules, rule_text): (Vec<_>, Vec<_>) =
             hirsel_core_net::launch_rule_rows(&plan.net_rules, &plan.unix_roots)
                 .into_iter()
                 .unzip();
         let record = Box::new(Record {
-            directories: directories.into_iter().map(view).collect(),
+            directories: directories.iter().map(|s| view(s)).collect(),
             parameters: plan
                 .parameters
                 .iter()
@@ -204,7 +229,39 @@ impl ExecutionGrants {
             rules,
             _rule_text: rule_text,
         });
+        let secret_rows: Vec<_> = plan
+            .secret_grants()
+            .map(|grant| {
+                grant.map_or_else(Default::default, |g| {
+                    [
+                        g.parameter().to_owned(),
+                        g.source().text(),
+                        g.policy().text(),
+                    ]
+                })
+            })
+            .collect();
+        let cred_rows: Vec<_> = plan
+            .cred_grants()
+            .map(|grant| {
+                grant.map_or_else(Default::default, |g| {
+                    [
+                        g.parameter().to_owned(),
+                        g.source().text(),
+                        g.policy().text(),
+                    ]
+                })
+            })
+            .collect();
+        let secret_views = grant_views(&secret_rows);
+        let cred_views = grant_views(&cred_rows);
         let input = OsConfig {
+            secret_grants: secret_views.as_ptr(),
+            secret_grants_len: secret_views.len(),
+            secret_ops: &crate::secret::hirsel_core_os_secret_ops,
+            cred_grants: cred_views.as_ptr(),
+            cred_grants_len: cred_views.len(),
+            cred_ops: &crate::cred::hirsel_core_os_cred_ops,
             root_limit: plan.root_limit,
             directories: record.directories.as_ptr(),
             directories_len: record.directories.len(),
@@ -287,6 +344,12 @@ impl ExecutionGrants {
     }
 }
 
+fn grant_views(rows: &[[String; 3]]) -> Vec<[View; 3]> {
+    rows.iter()
+        .map(|row| row.each_ref().map(|s| view(s)))
+        .collect()
+}
+
 fn empty_scope(launch: Box<Metadata>) -> Scope<'static> {
     Scope {
         args: Vec::new(),
@@ -295,6 +358,7 @@ fn empty_scope(launch: Box<Metadata>) -> Scope<'static> {
         install: false,
         isolated_store: None,
         inherited_store: None,
+        entries: Some(Default::default()),
         env: None,
         launch,
         listener: None,

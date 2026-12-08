@@ -16,7 +16,7 @@ fn serving_pool_process_is_locked_to_its_room() {
     fs::write(
         &host,
         r#"#!/usr/bin/env python3
-import os, socket, struct
+import os, socket, struct, sys
 from pathlib import Path
 orders = socket.socket(fileno=3)
 held = []
@@ -32,6 +32,7 @@ while True:
     ]
     assert len(matches) == 1
     n = matches[0]
+    assert sys.argv[-1] == ("second" if n == 102 else "first")
     Path(f"pid-{n}").write_text(str(os.getpid()))
     child = Path(f"child-{n}").read_bytes()
     answer = struct.pack("<I", 1) + child
@@ -54,7 +55,11 @@ while True:
         assert!(matches!(events.as_slice(), [Event::Bound(group, _)] if group == &child.group));
         fs::write(work.join(format!("child-{generation}")), child.encode()).unwrap();
         let mut serving = serve(0, None);
-        serving.room = Some(Room::Pool(room.into()));
+        serving.room = if generation == 103 {
+            crate::launcher::session::ServingRoom::Required(Room::Pool(room.into()))
+        } else {
+            crate::launcher::session::ServingRoom::OwnerPool(room.into())
+        };
         let Request::Start(mut order) = launch(0, Mode::Serving(generation, serving)) else {
             unreachable!()
         };

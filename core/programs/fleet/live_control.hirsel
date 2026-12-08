@@ -19,7 +19,8 @@ pub type PlaceRow: codec + key + send {
     head_store: Option[store.StoreId],
     // Codec encoding of the Place's `ScopeSubject`, at most 254 bytes (9431 SPEC §4.1).
     // Fixed at Placement and carried unchanged across moves.
-    scope: Option[Bytes]
+    scope: Option[Bytes],
+    room: platform.operator.Room
 }
 
 // Every assigned Place's head is read at this period.
@@ -247,6 +248,10 @@ pub type Control {
     gauge: Map[u64, (u64, Gauge)],
     // Each node's share of the live Place rows, kept at every Place-row commit.
     load: Map[u64, NodeLoad],
+    pool_members: Map[(u64, String), u64],
+    pool_name_bytes: u64,
+    score_prefer_ppm: u64,
+    score_max_ppm: u64,
     // The bucket coordinates the controller runs with, which every join seed carries
     // (fleet.md FLT-10). None on a Fleet with no bucket.
     bucket: platform.operator.BucketCoordinates,
@@ -331,9 +336,20 @@ fn shift(mut load: Map[u64, NodeLoad], node: u64, by: NodeLoad, up: bool) {
 }
 
 // Add (`up`) or take away one live row's share of each node's counts.
-fn charge(mut load: Map[u64, NodeLoad], row: PlaceRow, up: bool) {
+fn charge(mut c: Control, row: PlaceRow, up: bool) {
     let holder = row.kernel.incumbent_node
-    shift(mut load, holder, NodeLoad(held: 1, incoming: 0, reserved: 1), up)
+    if let Pool(name) = row.room {
+        let key = (holder, string.from(name))
+        let count = option.unwrap_or(option.copied(map.get(c.pool_members, key)), 0u64)
+        if up {
+            map.insert(mut c.pool_members, take key, count + 1)
+        } else if count == 1 {
+            let _ = map.remove(mut c.pool_members, key)
+        } else {
+            map.insert(mut c.pool_members, take key, count - 1)
+        }
+    }
+    shift(mut c.load, holder, NodeLoad(held: 1, incoming: 0, reserved: 1), up)
     let mut counted: List[u64] = list.new()
     for permit in row.kernel.open_permits {
         let target = permit.target_node
@@ -346,7 +362,7 @@ fn charge(mut load: Map[u64, NodeLoad], row: PlaceRow, up: bool) {
             1u64
         }
         list.push(mut counted, target)
-        shift(mut load, target, NodeLoad(held: 0, incoming: 1, reserved: share), up)
+        shift(mut c.load, target, NodeLoad(held: 0, incoming: 1, reserved: share), up)
     }
 }
 
@@ -409,14 +425,14 @@ fn commit_place[E: inert, R](
         return Error(Storage)
     }
     if let Some(was) = old {
-        charge(mut c.load, was, false)
+        charge(mut c, was, false)
     }
     if let ReserveFork(q) = write {
         shift(mut c.load, q.node, NodeLoad(held: 0, incoming: 0, reserved: 1), true)
     }
     if let Put(row) = write {
         if !ended {
-            charge(mut c.load, row, true)
+            charge(mut c, row, true)
         }
     }
     Ok((ticket, take value))
@@ -706,6 +722,7 @@ fn fixed_control_row_bytes() -> u64 {
         kernel: take kernel,
         head_store: Some(store.StoreId(hi: 0, lo: 0)),
         scope: Some(take max_scope),
+        room: Pool(""),
     )
     2u64 + result.unwrap(std.codec.encoded_len(codec, row))
 }
@@ -798,6 +815,10 @@ pub fn control_open(
         witness: map.new(),
         gauge: map.new(),
         load: map.new(),
+        pool_members: map.new(),
+        pool_name_bytes: room - fleet_kernel.move_kernel.collection_bytes(policy),
+        score_prefer_ppm: SCORE_ONE,
+        score_max_ppm: 2 * SCORE_ONE,
         bucket: take bucket,
         unprotected: None,
         place_host_max: PLACE_HOST_MAX,
@@ -844,7 +865,7 @@ pub fn places_open(mut c: Control, mut d: Deliveries, db: store.Db) -> Result[()
             continue
         }
         let saved = open_row(c.policy, entry)?
-        charge(mut c.load, saved, true)
+        charge(mut c, saved, true)
         while let Some((order_place, _)) = next_order {
             if order_place >= place {
                 break
@@ -1036,7 +1057,12 @@ fn head_seen(
             mut c,
             mut db,
             place,
-            PlaceRow(kernel: take kernel, head_store: Some(id), scope: clone(row.scope)),
+            PlaceRow(
+                kernel: take kernel,
+                head_store: Some(id),
+                scope: clone(row.scope),
+                room: clone(row.room),
+            ),
             winner,
         )?
         set_sent_at(mut c, place, 0)
@@ -1121,6 +1147,7 @@ pub fn assign(
             kernel: fleet_kernel.move_kernel.init_state(place, 1, node, incarnation, unread),
             head_store: None,
             scope: None,
+            room: Process,
         ),
         None,
     )?
@@ -1222,7 +1249,12 @@ fn prepare_move(
     if list.len(kernel.open_permits) != 1 || list.len(row.kernel.open_permits) != 0 {
         return Error(Busy)
     }
-    Ok(PlaceRow(kernel: take kernel, head_store: row.head_store, scope: clone(row.scope)))
+    Ok(PlaceRow(
+        kernel: take kernel,
+        head_store: row.head_store,
+        scope: clone(row.scope),
+        room: clone(row.room),
+    ))
 }
 
 // The report of `node`'s current incarnation, if its worker sent one within the window.
@@ -1256,88 +1288,6 @@ fn eligible(c: Control, hub: host_links.HostLinks, node: u64) -> bool {
     reachable(hub, node) && fresh_witness(c, hub, node) != None
 }
 
-/// One whole of a move score, in parts per million (FLT-4 "Destination choice").
-pub const SCORE_ONE: u64 = 1000000
-
-/// What a move target's score reads of one member: the Places it holds and, from its
-/// current incarnation's gauge, the planned bytes it wants and its Store memory budget.
-pub type ScoreView {
-    node: u64,
-    held: u64,
-    wanted_bytes: u64,
-    capacity_bytes: u64
-}
-
-// A member's move score in parts of `SCORE_ONE`: the larger of its wanted bytes against its
-// budget and its Places against `fleet.place.host_max`. A member with no budget scores on its
-// count alone.
-fn move_score(v: ScoreView, host_max: u64) -> u64 noalloc {
-    let count = int.saturating_mul(v.held, SCORE_ONE) / host_max
-    if v.capacity_bytes == 0 {
-        return count
-    }
-    let wanted = int.saturating_mul(v.wanted_bytes, SCORE_ONE) / v.capacity_bytes
-    if wanted > count {
-        wanted
-    } else {
-        count
-    }
-}
-
-/// The member with the lowest move score, ties to the lower node. A member at two wholes or
-/// more is never chosen; taking the lowest means one at one whole or more is chosen only when
-/// no member is below one (FLT-4 "Destination choice").
-pub fn lowest_score(views: List[ScoreView], host_max: u64) -> Option[u64] {
-    let mut best: Option[(u64, u64)] = None
-    for v in views {
-        let score = move_score(v, host_max)
-        if score >= 2 * SCORE_ONE {
-            continue
-        }
-        let better = match best {
-            Some((low, at)) => score < low || (score == low && v.node < at),
-            None => true,
-        }
-        if better {
-            best = Some((score, v.node))
-        }
-    }
-    match best {
-        Some((_, node)) => Some(node),
-        None => None,
-    }
-}
-
-// `node`'s score view from the controller's count and its current incarnation's gauge.
-fn score_view(c: Control, hub: host_links.HostLinks, node: u64) -> ScoreView {
-    let incarnation = match host_links.member(hub, node) {
-        Some(m) => Some(m.incarnation),
-        None => None,
-    }
-    let (wanted_bytes, capacity_bytes) = match map.get(c.gauge, node) {
-        Some((at, g)) if Some(at) == incarnation => (g.wanted_bytes, g.capacity_bytes),
-        _ => (0, 0),
-    }
-    ScoreView(node, held: load_of(c, node).held, wanted_bytes, capacity_bytes)
-}
-
-// The eligible node other than `leaving` with a free slot and the lowest move score.
-fn destination(c: Control, hub: host_links.HostLinks, leaving: u64) -> Option[u64] {
-    let mut views: List[ScoreView] = list.new()
-    for m in host_links.member_rows(hub) {
-        if m.node == leaving || m.node == c.me || !eligible(c, hub, m.node) {
-            continue
-        }
-        let Some(seen) = fresh_witness(c, hub, m.node) else {
-            continue
-        }
-        if int.saturating_sub(seen.slots, reserved(c, m.node)) > 0 {
-            list.push(mut views, score_view(c, hub, m.node))
-        }
-    }
-    lowest_score(views, c.place_host_max)
-}
-
 // The contender for an open permit whose primary cannot claim (FLT-2). Every
 // contender's permit expects the same pair, so at most one installs (Rule F1).
 fn recovery_target(c: Control, hub: host_links.HostLinks, row: PlaceRow) -> Option[u64] {
@@ -1351,7 +1301,7 @@ fn recovery_target(c: Control, hub: host_links.HostLinks, row: PlaceRow) -> Opti
         }
         return None
     }
-    if let Some(other) = destination(c, hub, source) {
+    if let Some(other) = destination(c, hub, source, row.room) {
         return Some(other)
     }
     if eligible(c, hub, source) {
@@ -1902,7 +1852,7 @@ pub fn control_pump_at(
         if m.status != Draining {
             continue
         }
-        let Some(target) = destination(c, hub, m.node) else {
+        let Some(target) = destination(c, hub, m.node, row.room) else {
             continue
         }
         drain_starts += 1

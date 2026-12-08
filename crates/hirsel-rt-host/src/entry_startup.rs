@@ -174,6 +174,7 @@ impl Services {
         requirements: &[Requirement],
         secrets: &mut Bindings<crate::secret::Granted>,
         creds: &mut Bindings<crate::cred::Granted>,
+        mut scope: GrantScope<'_>,
     ) -> Vec<Missing> {
         let mut unread = Vec::new();
         for (i, requirement) in requirements.iter().enumerate() {
@@ -199,6 +200,7 @@ impl Services {
                         input.secret_grants_len,
                         requirement.index,
                         secrets,
+                        (scope.0.as_deref_mut(), scope.1),
                     ),
                     Some(GrantKind::Cred) => bind_record(
                         input.cred_ops.as_ref().map(|ops| ops.bind),
@@ -206,6 +208,7 @@ impl Services {
                         input.cred_grants_len,
                         requirement.index,
                         creds,
+                        (scope.0.as_deref_mut(), scope.1),
                     ),
                     _ => continue,
                 }
@@ -584,7 +587,7 @@ pub(crate) unsafe fn open_slots(
             match hirsel_core_net::SecretSource::parse(source.ok()?)? {
                 hirsel_core_net::SecretSource::File(path)
                 | hirsel_core_net::SecretSource::Dotenv { path, .. } => {
-                    directory_grant::secret_source_chain(Path::new(&path))
+                    directory_grant::secret_source_chain_in(workdir, Path::new(&path))
                         .map(|chain| (path, chain))
                 }
                 hirsel_core_net::SecretSource::Env(_)
@@ -800,13 +803,14 @@ pub(super) unsafe fn bind_record<T>(
     len: usize,
     index: usize,
     bindings: &mut Bindings<T>,
+    scope: GrantScope<'_>,
 ) -> Result<(), Option<Box<str>>> {
     let Some(bind) = bind.filter(|_| index < len) else {
         return Err(None);
     };
     // SAFETY: the matching bounds check covers this pinned linker record.
     let parts = unsafe { (*records.add(index)).map(|view| bytes(view)) };
-    bind(bindings, parts, index as u64)
+    bind(bindings, parts, index as u64, scope)
 }
 
 /// The loader owns the binding's storage. Handles are published after all
@@ -840,8 +844,13 @@ impl<T> Bindings<T> {
     }
 }
 
+pub(crate) type GrantScope<'a> = (
+    Option<&'a mut crate::secret::rights::EntryRights>,
+    Option<BorrowedFd<'a>>,
+);
+
 pub(crate) type BindRecord<T> =
-    fn(&mut Bindings<T>, [&[u8]; 3], u64) -> Result<(), Option<Box<str>>>;
+    fn(&mut Bindings<T>, [&[u8]; 3], u64, GrantScope<'_>) -> Result<(), Option<Box<str>>>;
 
 impl<T> Default for Bindings<T> {
     fn default() -> Self {

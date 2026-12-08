@@ -410,6 +410,7 @@ fn horizon_wire_types_round_trip() -> Result[(), ()] {
         kernel: fleet_kernel.move_kernel.init_state(5, 1, 1, 2, unread),
         head_store: None,
         scope: Some(take scope_bytes),
+        room: Process,
     )
     let row_codec: std.codec.Codec[live.PlaceRow] = std.codec.of()
     let mut raw_row: Bytes = list.new()

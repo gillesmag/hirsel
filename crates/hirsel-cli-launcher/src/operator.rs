@@ -29,19 +29,6 @@ impl CeilingBinding {
         }
     }
 
-    pub fn needs_dedicated_backend(&self) -> bool {
-        use hirsel_core_ids::launch::GrantKind::*;
-        match self.kind {
-            Secret | Cred => true,
-            Net => self.values.iter().any(|rule| rule.starts_with("Resolve ")),
-            Dir => self.values.iter().any(|slot| {
-                use hirsel_core_ids::launch::read_only_dir_path;
-                read_only_dir_path(slot).unwrap_or(slot).starts_with('\0')
-            }),
-            _ => false,
-        }
-    }
-
     pub fn text(&self) -> String {
         use hirsel_core_ids::launch::GrantKind::*;
         let kind = hirsel_pkg::grant::GRANT_NAMES[self.kind as usize];

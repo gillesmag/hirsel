@@ -502,6 +502,7 @@ fn fleet_re_signed_order_follows_the_kernel_seat(
             kernel: take settled,
             head_store: moving.head_store,
             scope: clone(moving.scope),
+            room: clone(moving.room),
         ),
         clone(order),
     )
@@ -772,6 +773,7 @@ fn law_cold_places(mut cl: MoveCluster, clock: Clock, random: Random, n: u64) wa
                     kernel: fleet_kernel.move_kernel.init_state(i, 1, 1, 6, e.5),
                     head_store: Some(e.4),
                     scope: None,
+                    room: Process,
                 )
                 store.put(mut tx, e.0, i, take row)?
                 let order = live.Order(
@@ -1044,14 +1046,29 @@ fn law_views(
     let mut views: List[live.ScoreView] = list.new()
     list.push(
         mut views,
-        live.ScoreView(node: 1, held: one.0, wanted_bytes: one.1, capacity_bytes: one.2),
+        live.ScoreView(
+            node: 1,
+            held: one.0,
+            wanted_bytes: one.1,
+            capacity_bytes: one.2,
+            shares_pool: false,
+        ),
     )
     list.push(
         mut views,
-        live.ScoreView(node: 2, held: two.0, wanted_bytes: two.1, capacity_bytes: two.2),
+        live.ScoreView(
+            node: 2,
+            held: two.0,
+            wanted_bytes: two.1,
+            capacity_bytes: two.2,
+            shares_pool: false,
+        ),
     )
     if let Some((held, wanted_bytes, capacity_bytes)) = three {
-        list.push(mut views, live.ScoreView(node: 3, held, wanted_bytes, capacity_bytes))
+        list.push(
+            mut views,
+            live.ScoreView(node: 3, held, wanted_bytes, capacity_bytes, shares_pool: false),
+        )
     }
     views
 }
@@ -1061,15 +1078,20 @@ fn law_views(
 @test
 fn move_target_scores_bytes_and_count() -> Result[(), ()] {
     let mixed = law_views((2, 800, 1000), (6, 300, 1000), Some((25, 0, 1000)))
-    assert(live.lowest_score(mixed, 10) == Some(2u64))
+    assert(live.lowest_score(mixed, 10, 1000000, 2000000) == Some(2u64))
     let over = law_views((15, 0, 1000), (12, 0, 1000), Some((0, 1100, 1000)))
-    assert(live.lowest_score(over, 10) == Some(3u64))
+    assert(live.lowest_score(over, 10, 1000000, 2000000) == Some(3u64))
     let tied = law_views((0, 400, 1000), (4, 0, 1000), None)
-    assert(live.lowest_score(tied, 10) == Some(1u64))
+    assert(live.lowest_score(tied, 10, 1000000, 2000000) == Some(1u64))
     let unbudgeted = law_views((3, 999999, 0), (4, 0, 1000), None)
-    assert(live.lowest_score(unbudgeted, 10) == Some(1u64))
+    assert(live.lowest_score(unbudgeted, 10, 1000000, 2000000) == Some(1u64))
     let full = law_views((20, 0, 1000), (0, 2000, 1000), None)
-    assert(live.lowest_score(full, 10) == None)
+    assert(live.lowest_score(full, 10, 1000000, 2000000) == None)
+    let mut rooms = law_views((3, 0, 1000), (6, 0, 1000), None)
+    rooms[1].shares_pool = true
+    assert(live.lowest_score(rooms, 10, 700000, 900000) == Some(2u64))
+    assert(live.lowest_score(rooms, 10, 600000, 900000) == Some(1u64))
+    assert(live.lowest_score(rooms, 10, 200000, 300000) == None)
     Ok(())
 }
 
@@ -1486,4 +1508,32 @@ fn fleet_deploy_delivers_signed_order(
         fail("the second deploy reused the refused order's generation")
     }
     move_done(take cl)
+}
+
+fn placement(
+    id: u8,
+    place: u64,
+    node: Option[u64],
+    group: String,
+    moving: bool,
+) -> platform.operator.Placement {
+    let mut request: Bytes = list.new()
+    list.fill(mut request, 16, id)
+    let allowed: Option[List[u64]] = match node {
+        Some(n) => {
+            let mut hosts: List[u64] = list.new()
+            list.push(mut hosts, n)
+            Some(take hosts)
+        },
+        None => None,
+    }
+    platform.operator.Placement(
+        request: take request,
+        group: clone(group),
+        place,
+        allowed: take allowed,
+        move_existing: moving,
+        room: Process,
+        scope: root_scope(group),
+    )
 }

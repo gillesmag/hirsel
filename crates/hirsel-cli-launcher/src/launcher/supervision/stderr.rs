@@ -7,7 +7,7 @@ impl ChildSupervisor {
     /// Keep what a child wrote to its standard error. A closed pipe is no
     /// longer watched.
     pub(super) fn drain_stderr(&mut self, child: &Child) {
-        let tail = super::packed::starting_in(&mut self.pack, &mut self.named_packs, child)
+        let tail = super::packed::starting_in(&mut self.named_packs, child)
             .and_then(|prepared| prepared.stderr.as_mut())
             .or_else(|| {
                 self.children

@@ -181,6 +181,8 @@ pub(super) fn command(
         rights.push(writer);
     }
     cmd.arg(crate::operator_cli::fleet_settings::recover_days()?.to_string());
+    let (prefer, max) = crate::operator_cli::fleet_settings::score_thresholds()?;
+    cmd.arg(prefer.to_string()).arg(max.to_string());
     Ok((cmd, rights))
 }
 

@@ -8,6 +8,7 @@ pub(super) fn spawn(
     poll: &Readiness,
     cgroup_root: Option<&Path>,
     workdir: BorrowedFd<'_>,
+    shown: &Path,
     scratch: &Path,
     launch: &Launch,
     image: &Image,
@@ -82,6 +83,26 @@ pub(super) fn spawn(
     } else {
         None
     };
+    let secret_delivery = if image.sealed.is_empty() {
+        command.arg("0");
+        None
+    } else {
+        command.arg("1");
+        let (read, delivery) = SecretDelivery::channel(
+            poll,
+            &super::super::sealed::packed_rights(
+                &image.sealed,
+                &protected.state,
+                &std::path::absolute(shown)?,
+                false,
+            )?,
+        )?;
+        slots.push((
+            above_launch_slots(read.as_raw_fd())?,
+            PackedPrepare::Entries,
+        ));
+        Some(delivery)
+    };
     let prepared = prepare(&command, FdTable::program(slots)?)?;
     drop(stderr_write);
     let group = cgroup_root
@@ -96,7 +117,7 @@ pub(super) fn spawn(
             outcome,
             PreparedChild {
                 opener: None,
-                secret_delivery: None,
+                secret_delivery,
                 reattach_front: false,
                 opening: None,
                 endpoint: Some(control),

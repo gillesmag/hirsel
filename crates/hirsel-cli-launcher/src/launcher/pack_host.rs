@@ -48,7 +48,10 @@ use hirsel_pack::packed_place::{
     StagedPlace, serving_launch,
 };
 use hirsel_rt_host::entry::{ExecutionGrants, ExecutionScope, ServingScope, StopRequest};
-use hirsel_rt_host::{host::resolver::Resolver, secret::rights::SeatRights};
+use hirsel_rt_host::{
+    host::resolver::Resolver,
+    secret::rights::{EntryRights, SeatRights},
+};
 use hirsel_rt_kernel::run_stop::ContainedWorker;
 use hirsel_rt_kernel::units::HostPool;
 use std::collections::BTreeMap;
@@ -66,7 +69,7 @@ impl super::Image {
             return None;
         };
         Some(Self {
-            sealed: Vec::new(),
+            sealed: self.sealed.clone(),
             artifact: super::Artifact::Packed(super::PackedRelease {
                 code: place.code.clone(),
                 root: place.root,
@@ -124,7 +127,8 @@ impl super::Image {
             digest,
             n_place: release.recipe().launch.n_place,
             place: true,
-            sealed: Vec::new(),
+            sealed: super::sealed::Entry::packed_recipe(&release.recipe().launch.grants)
+                .map_err(|e| e.to_string())?,
             artifact: super::Artifact::Packed(super::PackedRelease {
                 code,
                 root,
@@ -144,9 +148,6 @@ impl super::Image {
 }
 
 pub fn dev_pack_service_refusal(services: &hirsel_launch::Services) -> Option<&'static str> {
-    if services.resolver.needed() {
-        return Some("the release needs the launcher's resolver in its own process");
-    }
     if services.needs_places() {
         return Some("the Place takes the places stream");
     }
@@ -172,6 +173,8 @@ pub(super) struct Start {
     pub(super) scratch: PathBuf,
     pub(super) places: bool,
     pub(super) journal: bool,
+    pub(super) entry_rights: bool,
+    pub(super) resolver: Option<[u8; 16]>,
     /// The staged asset tree the Place's read-only Dir grants open in first, sent after
     /// the journal's streams.
     pub(super) assets: bool,
@@ -461,6 +464,8 @@ impl Host<'_> {
         stderr: OwnedFd,
         places: Option<OwnedFd>,
         seat: Option<SeatRights>,
+        entries: EntryRights,
+        resolver: Resolver,
         assets: Option<OwnedFd>,
         store: Option<OwnedFd>,
     ) -> Result<(), Error> {
@@ -555,7 +560,7 @@ impl Host<'_> {
         } else {
             None
         };
-        let grants = ExecutionGrants::open_serving(&plan, scope, seat, Resolver::default(), store)
+        let grants = ExecutionGrants::open_serving(&plan, scope, seat, resolver, store, entries)
             .map_err(|refusal| format!("grants: {refusal:?}"))?;
         let (stop, drain) = (place.stop_handle(), grants.stop_request());
         self.board
@@ -685,7 +690,12 @@ impl Host<'_> {
         stop_place(&mut self.board.lock().unwrap(), child, kill);
     }
 
-    fn orders(&mut self, runtime: &mut ContainedWorker, mut orders: UnixStream) -> io::Result<()> {
+    fn orders(
+        &mut self,
+        runtime: &mut ContainedWorker,
+        mut orders: UnixStream,
+        room: &str,
+    ) -> io::Result<()> {
         loop {
             self.board.lock().unwrap().check()?;
             let (bytes, rights) = match read_message(&mut orders) {
@@ -709,6 +719,14 @@ impl Host<'_> {
             match Order::decode(&bytes)? {
                 Order::Start(start) => {
                     let child = start.launch.child();
+                    if !matches!(&start.launch.mode, Mode::Serving(_, serve) if serve.room.pool() == Some(room))
+                    {
+                        self.board.lock().unwrap().tell(Notice::Refused(
+                            child,
+                            "start outside the locked Room".into(),
+                        ));
+                        continue;
+                    }
                     let mut rights = rights.into_iter();
                     let absent = || malformed("pack host start rights");
                     let control = rights.next().ok_or_else(absent)?;
@@ -725,7 +743,7 @@ impl Host<'_> {
                     if (start.store && has_secret_rights) || has_secret_rights != start.journal {
                         return Err(absent());
                     }
-                    let seat = has_secret_rights
+                    let entry_pipe = (has_secret_rights || start.entry_rights)
                         .then(|| rights.next().ok_or_else(absent))
                         .transpose()?;
                     let journal = start
@@ -746,25 +764,35 @@ impl Host<'_> {
                         .store
                         .then(|| rights.next().ok_or_else(absent))
                         .transpose()?;
+                    let resolver = match start.resolver {
+                        None => Resolver::default(),
+                        Some(instance) => {
+                            Resolver::launcher(hirsel_core_net::resolver::Client::new(
+                                UnixStream::from(rights.next().ok_or_else(absent)?),
+                                instance,
+                            ))
+                        }
+                    };
                     if rights.next().is_some() {
                         return Err(absent());
                     }
-                    let started = seat
-                        .map(|pipe| SeatRights::receive(pipe, true))
+                    let started = entry_pipe
+                        .map(|pipe| EntryRights::receive(pipe, has_secret_rights))
                         .transpose()
-                        .and_then(|mut seat| {
+                        .map(Option::unwrap_or_default)
+                        .and_then(|(entries, mut seat)| {
                             if let Some((data, control, object)) = journal {
                                 seat.as_mut()
                                     .ok_or_else(absent)?
                                     .attach_journal(data, control, object)?;
                             }
-                            Ok(seat)
+                            Ok((entries, seat))
                         })
                         .map_err(Error::from)
-                        .and_then(|seat| {
+                        .and_then(|(entries, seat)| {
                             self.start(
                                 runtime, *start, control, front, workdir, stderr, places, seat,
-                                assets, store,
+                                entries, resolver, assets, store,
                             )
                         });
                     if let Err(error) = started {
@@ -835,6 +863,7 @@ fn same_grants(head: &LaunchPlan, next: &LaunchPlan) -> bool {
 pub unsafe fn run_worker(
     compiler: hirsel_core_ids::CompilerIdentity,
     workspace: WorkspaceSettings,
+    room: &str,
 ) -> i32 {
     // SAFETY: fcntl duplicates an open descriptor without taking ownership.
     let order_fd = unsafe { libc::fcntl(ORDER_FD, libc::F_DUPFD_CLOEXEC, 0) };
@@ -880,7 +909,7 @@ pub unsafe fn run_worker(
             places: BTreeMap::new(),
             admitted: None,
         };
-        ContainedWorker::scope(|runtime| host.orders(runtime, orders))
+        ContainedWorker::scope(|runtime| host.orders(runtime, orders, room))
             .map_err(|stop| format!("{stop:?}"))?
             .map_err(|error| error.to_string())
     });

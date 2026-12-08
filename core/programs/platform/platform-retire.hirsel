@@ -92,6 +92,7 @@ fn propose_retirement(
         fates: None,
         shown: list.new(),
         gate: None,
+        dedicated: false,
         assets: None,
     )
     if list.len(params) == 0u64 {

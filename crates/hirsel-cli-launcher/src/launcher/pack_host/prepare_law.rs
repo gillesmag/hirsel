@@ -51,7 +51,7 @@ impl Candidate {
             .arg(allowance.to_string())
             .arg(export)
             .arg(hex::encode(attempt))
-            .arg("0");
+            .args(["0", "0"]);
         let (control, _launcher) = UnixStream::pair().unwrap();
         let mut fates = tempfile::tempfile().unwrap();
         // Fates with no default and an empty entries list.

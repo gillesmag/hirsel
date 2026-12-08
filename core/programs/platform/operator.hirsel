@@ -663,6 +663,7 @@ pub type PlaceWant: codec + key + send {
     incarnation: u64,
     stream: (String, u64, u64),
     scope: Bytes,
+    room: Room,
     signature: Bytes
 }
 
@@ -719,7 +720,7 @@ pub fn place_want_message(want: PlaceWant) -> Bytes {
     let mut unsigned = clone(want)
     unsigned.signature = list.new()
     let codec: std.codec.Codec[PlaceWant] = std.codec.of()
-    let mut message = b"hirsel fleet place request v1\x00"
+    let mut message = b"hirsel fleet place request v2\x00"
     result.unwrap(std.codec.encode(codec, mut message, unsigned))
     take message
 }
@@ -955,6 +956,7 @@ pub type Placement: codec + key + send {
     place: u64,
     allowed: Option[List[u64]],
     move_existing: bool,
+    room: Room,
     scope: Bytes
 }
 

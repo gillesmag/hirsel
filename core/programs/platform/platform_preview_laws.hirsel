@@ -1034,7 +1034,7 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
         hub_admit && admits(r) == before + 1u64,
         "L2: the Hub's own admission did not follow its template's assembly",
     )
-    // Dedicated: a template binding a Secret (red when the executor is constant Packed).
+    // A sealed Secret stays in the Room approved for this template.
     let secret_t = bytes_of(32u64, 23u8)
     let mut sealed = repos_bindings()
     list.push(mut sealed, bound(Secret, 2u32, "token", ["TOKEN", "read"], None))
@@ -1048,11 +1048,11 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
         clone(secret_t),
         take vault_line,
     )
-    template_executor(mut r, secret_a, clone(secret_t), take sealed, Some("Secret"))
+    template_executor(mut r, secret_a, clone(secret_t), take sealed, None)
     template_built(mut r, secret_a, bytes_of(32u64, 24u8))
     expect(
-        class_image_is(r, "vault", bytes_of(32u64, 24u8), "Secret"),
-        "L2: a template reaching Secret did not record a dedicated image",
+        class_image_is(r, "vault", bytes_of(32u64, 24u8), ""),
+        "L2: a template reaching Secret did not record a packed image",
     )
     env_executor_preview(mut r)
     // Nesting: a template declaring its own `Places` parameter (red when the template's grants
@@ -1405,7 +1405,7 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
         fail("L2: a registration with an open class did not hold for a decision")
     }
     let line =
-        "Places `repos`: up to 50000 children, charged to tenant `t`\n    code: up to 2000 templates the Hub publishes; package roots: 0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\n    ceiling:\n      Clock\n      Random\n      Tasks\n    runs: Pool(`t/hub/repos`); neighbours share memory, side channels, and seed bytes\n    store: groups/<PlaceKey>/      memory: 67108864      retire: Keep"
+        "Places `repos`: up to 50000 children, charged to tenant `t`\n    code: up to 2000 templates the Hub publishes; package roots: 0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\n    ceiling:\n      Clock\n      Random\n      Tasks\n    runs: Pool(`t/repos`); neighbours share memory, side channels, and seed bytes\n    store: groups/<PlaceKey>/      memory: 67108864      retire: Keep"
     expect(
         list.len(shown.grants.added) == 1u64 && shown.grants.added[0u64] == line,
         "L2: the decision did not show the open class line in full",

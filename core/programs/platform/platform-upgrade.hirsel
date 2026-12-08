@@ -213,6 +213,7 @@ fn upgrade_begin(
         fates: Some(clone(fates)),
         shown: list.new(),
         gate: Some(clone(held.gate)),
+        dedicated: false,
         assets: None,
     )
     st(store.put(mut tx, t.requests, d, wanted)) ?=> |_| MoveStore

@@ -37,6 +37,7 @@ use hirsel_core_net::{
 pub use kdf::hirsel_core_secret_derive_hmac_sha256;
 use std::{
     io::Read,
+    os::fd::BorrowedFd,
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicU64, Ordering},
@@ -178,13 +179,14 @@ pub struct Granted {
 #[unsafe(no_mangle)]
 pub static hirsel_core_os_secret_ops: SecretOperations = SecretOperations {
     receive_rights: rights::bootstrap,
-    bind: |bindings, views, index| {
+    bind: |bindings, views, index, (entries, workdir)| {
         // The linker writes an empty record for a parameter the run's
         // configuration does not grant: it is absent, not a source to name.
         if views[1].is_empty() {
             return Err(None);
         }
-        let granted = read_grant(views, index).map_err(|detail| Some(detail.into_boxed_str()))?;
+        let granted = read_scoped_grant(views, index, entries, workdir)
+            .map_err(|detail| Some(detail.into_boxed_str()))?;
         bindings.add(Some(granted));
         Ok(())
     },
@@ -193,7 +195,16 @@ pub static hirsel_core_os_secret_ops: SecretOperations = SecretOperations {
 /// Reads one Secret grant record, or says why it has no usable bytes: the
 /// refusal names the environment variable or file that would satisfy it and
 /// whether that source is missing, unreadable or empty.
-pub fn read_grant([name, source, patterns]: [&[u8]; 3], index: u64) -> Result<Granted, String> {
+pub fn read_grant(views: [&[u8]; 3], index: u64) -> Result<Granted, String> {
+    read_scoped_grant(views, index, None, None)
+}
+
+fn read_scoped_grant(
+    [name, source, patterns]: [&[u8]; 3],
+    index: u64,
+    entries: Option<&mut rights::EntryRights>,
+    workdir: Option<BorrowedFd<'_>>,
+) -> Result<Granted, String> {
     let text = |view| std::str::from_utf8(view).ok();
     let invalid =
         || SecretGrantError::Source(String::from_utf8_lossy(source).into_owned()).to_string();
@@ -203,11 +214,18 @@ pub fn read_grant([name, source, patterns]: [&[u8]; 3], index: u64) -> Result<Gr
         text(patterns).ok_or_else(invalid)?,
     )
     .ok_or_else(invalid)?;
-    Granted::read(record, index)
+    Granted::read_scoped(record, index, entries, workdir)
 }
 
 /// Reads the material a Secret grant source designates, with the normal source diagnostics.
 pub fn source_material(source: &SecretSource) -> Result<Zeroizing<Vec<u8>>, String> {
+    scoped_material(source, None)
+}
+
+fn scoped_material(
+    source: &SecretSource,
+    workdir: Option<BorrowedFd<'_>>,
+) -> Result<Zeroizing<Vec<u8>>, String> {
     let bytes = match source {
         SecretSource::Sealed(_) => return Err(SecretGrantError::Source(source.text()).to_string()),
         SecretSource::Env(name) => {
@@ -224,14 +242,14 @@ pub fn source_material(source: &SecretSource) -> Result<Zeroizing<Vec<u8>>, Stri
             value
         }
         SecretSource::File(path) => {
-            let bytes = read_file("[secret] source file", path)?;
+            let bytes = read_file("[secret] source file", path, workdir)?;
             if bytes.is_empty() {
                 return Err(file_refusal("[secret] source file", path, "is empty"));
             }
             bytes
         }
         SecretSource::Dotenv { path, field } => {
-            let file = read_file("[secret] source dotenv file", path)?;
+            let file = read_file("[secret] source dotenv file", path, workdir)?;
             let name = field.as_str();
             let refusal = |reason: &str| {
                 file_refusal(
@@ -252,15 +270,30 @@ pub fn source_material(source: &SecretSource) -> Result<Zeroizing<Vec<u8>>, Stri
 
 impl Granted {
     pub fn read(record: SecretGrant, index: u64) -> Result<Self, String> {
+        Self::read_scoped(record, index, None, None)
+    }
+
+    fn read_scoped(
+        record: SecretGrant,
+        index: u64,
+        entries: Option<&mut rights::EntryRights>,
+        workdir: Option<BorrowedFd<'_>>,
+    ) -> Result<Self, String> {
         let policy = record.policy().clone();
         let bytes = match record.source() {
-            SecretSource::Sealed(_) => rights::entry(
-                hirsel_core_net::secret_rights::ENTRY_SECRET,
-                index,
-                &policy.text(),
-            )
-            .ok_or_else(|| format!("SealedRightMissing({})", record.source()))?,
-            source => Arc::new(SecretBytes::new(source_material(source)?)),
+            source
+                if matches!(source, SecretSource::Sealed(_))
+                    || (entries.is_some() && matches!(source, SecretSource::Env(_))) =>
+            {
+                rights::EntryRights::material(
+                    entries,
+                    hirsel_core_net::secret_rights::ENTRY_SECRET,
+                    index,
+                    &policy.text(),
+                )
+                .ok_or_else(|| format!("SealedRightMissing({})", record.source()))?
+            }
+            source => Arc::new(SecretBytes::new(scoped_material(source, workdir)?)),
         };
         if let Some(max) = policy.redact().filter(|max| bytes.len() as u64 > *max) {
             return Err(format!(
@@ -292,7 +325,11 @@ fn file_refusal(what: &str, path: &str, reason: &str) -> String {
     hirsel_core_ids::launch::path_grant_refusal(what, Path::new(path), Path::new(""), reason)
 }
 
-fn read_file(what: &str, path: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+fn read_file(
+    what: &str,
+    path: &str,
+    workdir: Option<BorrowedFd<'_>>,
+) -> Result<Zeroizing<Vec<u8>>, String> {
     let unreadable = |error: std::io::Error| {
         let reason = if error.kind() == std::io::ErrorKind::NotFound {
             "is missing".to_owned()
@@ -301,7 +338,14 @@ fn read_file(what: &str, path: &str) -> Result<Zeroizing<Vec<u8>>, String> {
         };
         file_refusal(what, path, &reason)
     };
-    let mut file = std::fs::File::open(path).map_err(unreadable)?;
+    let mut file = std::fs::File::from(
+        crate::os::directory_grant::open_directory_at(
+            workdir,
+            std::path::Path::new(path),
+            libc::O_RDONLY,
+        )
+        .map_err(unreadable)?,
+    );
     let mut bytes = Zeroizing::new(Vec::new());
     let mut chunk = Zeroizing::new([0; 8192]);
     loop {

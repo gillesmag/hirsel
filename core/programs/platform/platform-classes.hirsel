@@ -691,6 +691,7 @@ fn class_hold(
         fates: None,
         shown: list.new(),
         gate: None,
+        dedicated: false,
         assets: None,
     )
     if list.len(dropped) != 0u64 {

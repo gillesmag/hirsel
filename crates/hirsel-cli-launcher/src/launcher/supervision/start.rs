@@ -290,7 +290,7 @@ impl ChildSupervisor {
                     &scratch,
                     &launch,
                     &image,
-                    self.pack.as_ref().map(|pack| pack.program()),
+                    self.pack_config.as_ref().map(|pack| pack.program()),
                     self.sinks.as_ref(),
                     self.bucket.as_ref(),
                     journal,
@@ -449,8 +449,7 @@ impl ChildSupervisor {
     }
 
     pub(super) fn deliver_secrets(&mut self, child: &Child) {
-        let slot = if let Some(starting) =
-            super::packed::starting_in(&mut self.pack, &mut self.named_packs, child)
+        let slot = if let Some(starting) = super::packed::starting_in(&mut self.named_packs, child)
         {
             &mut starting.secret_delivery
         } else if let Some(process) = self

@@ -26,6 +26,7 @@ fn forward_placement(mut h: Host, conn: u64, command: operator.Placement) waits 
         return refuse(mut h, conn, DeniedClass, "a class child is placed by its Hub's want")
     }
     let mut stamped = clone(command)
+    stamped.room = group_room(command.group, g)
     stamped.scope = if command.move_existing {
         match pinned_scope(h, command.group) {
             Ok(Some(take scope)) => take scope,

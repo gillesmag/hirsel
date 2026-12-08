@@ -104,8 +104,9 @@ fn admitted(
     } else {
         None
     }
-    if option.is_some(baseline) || option.is_some(summary.gate) {
-        if let Error(e) = record_admission(mut h, request, summary.gate, baseline) {
+    let dedicated = option.is_some(summary.dedicated)
+    if option.is_some(baseline) || option.is_some(summary.gate) || dedicated != row.dedicated {
+        if let Error(e) = record_admission(mut h, request, summary.gate, baseline, dedicated) {
             vol_put(mut h, name, take v)
             list.push(mut out, Release(a))
             fail_request(mut h, request, class_of(e), refused_text(e))
@@ -262,6 +263,7 @@ fn record_admission(
     d: Bytes,
     green: Option[launcher.Green],
     baseline: Option[operator.Decision],
+    dedicated: bool,
 ) -> Result[(), Refused] waits {
     let made = {
         let t = view h.t
@@ -270,7 +272,13 @@ fn record_admission(
         store.run(
             mut h.db,
             None,
-            (store.copy_env(d), store.copy_env(t), store.copy_env(g), store.copy_env(approved)),
+            (
+                store.copy_env(d),
+                store.copy_env(t),
+                store.copy_env(g),
+                store.copy_env(approved),
+                dedicated,
+            ),
             fn(mut tx, call_env) -> Result[(), Refused] {
                 let Some(found) = st(store.fetch(tx, call_env.1.requests, call_env.0))? else {
                     return Ok(())
@@ -279,6 +287,7 @@ fn record_admission(
                 if let Done(_) = row.status {
                     return Ok(())
                 }
+                row.dedicated = call_env.4
                 row.gate = clone(call_env.2)
                 if let Some(facts) = call_env.3 {
                     row.admission_plan = Some(clone(facts))

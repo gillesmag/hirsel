@@ -641,11 +641,52 @@ pub unsafe fn take_seat_journal(context: *mut Context, which: JournalStream) -> 
         .take()
 }
 
+/// Typed entry material owned by a single packed start. The launcher can supply
+/// a streamed seat alongside it; seat credentials never enter either table.
+#[derive(Default)]
+pub struct EntryRights(Vec<(u64, Secret)>);
+
+impl EntryRights {
+    pub fn receive(pipe: OwnedFd, seated: bool) -> io::Result<(Self, Option<SeatRights>)> {
+        let (entries, seat): (Vec<_>, Vec<_>) = read_descriptor(pipe)?
+            .into_iter()
+            .partition(|r| matches!((r.label >> 32) as u32, ENTRY_SECRET | ENTRY_CRED));
+        if seated == seat.is_empty() {
+            return Err(refusal());
+        }
+        let seat = seated
+            .then(|| SeatRights::load(seat, None, true))
+            .transpose()?;
+        Ok((Self(public_rights(entries)?), seat))
+    }
+
+    pub(crate) fn material(
+        scoped: Option<&mut Self>,
+        set: u32,
+        index: u64,
+        policy: &str,
+    ) -> Option<Arc<SecretBytes>> {
+        match scoped {
+            Some(entries) => take_entry(&mut entries.0, set, index, policy),
+            None => entry(set, index, policy),
+        }
+    }
+}
+
 pub(crate) fn entry(set: u32, index: u64, policy: &str) -> Option<Arc<SecretBytes>> {
-    let label = hirsel_core_net::secret_rights::label(set, u32::try_from(index).ok()?);
     let mut rights = ENTRIES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    take_entry(&mut rights, set, index, policy)
+}
+
+fn take_entry(
+    rights: &mut Vec<(u64, Secret)>,
+    set: u32,
+    index: u64,
+    policy: &str,
+) -> Option<Arc<SecretBytes>> {
+    let label = hirsel_core_net::secret_rights::label(set, u32::try_from(index).ok()?);
     let mut matches = rights
         .iter()
         .enumerate()

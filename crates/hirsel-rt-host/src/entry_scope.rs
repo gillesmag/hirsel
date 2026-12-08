@@ -26,6 +26,7 @@ pub(crate) struct Scope<'a> {
     pub(crate) isolated_store: Option<PathBuf>,
     /// An open Store directory, given in place of the first Dir.
     pub(crate) inherited_store: Option<OwnedFd>,
+    pub(crate) entries: Option<crate::secret::rights::EntryRights>,
     pub(crate) env: Option<crate::env::Binding>,
     pub(crate) launch: Box<Metadata>,
     pub(crate) listener: Option<OwnedFd>,
@@ -324,6 +325,7 @@ impl OsProcess {
                     install: installing && install_predecessor.is_none(),
                     isolated_store,
                     inherited_store,
+                    entries: None,
                     env,
                     launch,
                     listener,

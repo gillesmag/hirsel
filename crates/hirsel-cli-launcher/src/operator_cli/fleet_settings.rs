@@ -61,6 +61,27 @@ pub(crate) const PLACE_HOST_MAX: (&str, &str, &str) = (
     "Defaults to 64. Accepts 1 through 1048576; 0 and anything outside the range refuse the start. The Places one node may hold that its own class children asked for and whose removal is not yet pinned. A want past it is refused `Full` and the child's wake retries by backoff; a Place frees its slot only when its terminal head is installed and pinned, when it moves to `fleet.place.host_retained_max`, so a host that refuses its own Orders gains no slot until then. Each Place costs the controller memory and bucket head reads until the controller's per-Place cost falls, so raise it only with that budget in hand. Operator Placements do not count against it.",
 );
 
+pub(crate) const SCORE_PREFER_PPM: (&str, &str, &str) = (
+    "fleet.place.score_prefer_ppm",
+    "HIRSEL_FLEET_PLACE_SCORE_PREFER_PPM",
+    "Defaults to 1000000. Below this load score, prefer a node already holding the requested pool. Set to 0 to rank by load alone. Must be at most fleet.place.score_max_ppm.",
+);
+
+pub(crate) const SCORE_MAX_PPM: (&str, &str, &str) = (
+    "fleet.place.score_max_ppm",
+    "HIRSEL_FLEET_PLACE_SCORE_MAX_PPM",
+    "Defaults to 2000000. A node at or above this load score in parts per million is ineligible for automatic placement. Accepts 1 through 4294967295.",
+);
+
+pub(crate) fn score_thresholds() -> Result<(u32, u32), Error> {
+    let max = bounded_count(SCORE_MAX_PPM, 2_000_000, 1, u32::MAX)?;
+    let prefer = bounded_count(SCORE_PREFER_PPM, 1_000_000, 0, u32::MAX)?;
+    if prefer > max {
+        return Err("fleet.place.score_prefer_ppm exceeds fleet.place.score_max_ppm".into());
+    }
+    Ok((prefer, max))
+}
+
 /// See [`PLACE_HOST_MAX`].
 pub(crate) const PLACE_HOST_RETAINED_MAX: (&str, &str, &str) = (
     "fleet.place.host_retained_max",

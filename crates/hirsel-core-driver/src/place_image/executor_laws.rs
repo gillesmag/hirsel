@@ -7,8 +7,14 @@ use hirsel_core_net::{LaunchBinding, LaunchParameter, LaunchPlan, MaskedGrant};
 fn binding(kind: GrantKind, granted: bool) -> LaunchBinding {
     match kind {
         GrantKind::Dir => LaunchBinding::Dir(granted.then(|| ".".to_owned())),
-        GrantKind::Secret => LaunchBinding::Secret(None),
-        GrantKind::Cred => LaunchBinding::Cred(None),
+        GrantKind::Secret => {
+            LaunchBinding::Secret(granted.then(|| {
+                hirsel_core_net::SecretGrant::new("key", "sealed:app", "tls_serve").unwrap()
+            }))
+        }
+        GrantKind::Cred => LaunchBinding::Cred(
+            granted.then(|| hirsel_core_net::CredGrant::new("aws", "sealed:app", "kdf").unwrap()),
+        ),
         GrantKind::Loader => LaunchBinding::Loader(granted.then(|| "pool".to_owned())),
         GrantKind::Args => LaunchBinding::Args,
         GrantKind::Foreign => LaunchBinding::Foreign,
@@ -48,7 +54,7 @@ fn plan(kinds: &[GrantKind], granted: &[GrantKind]) -> LaunchPlan {
 #[test]
 fn process_only_grants_select_a_dedicated_process() {
     use GrantKind::*;
-    let shared = [Args, Clock, Random, Tasks, Process, Stderr];
+    let shared = [Args, Clock, Random, Tasks, Process, Stderr, Secret, Cred];
     assert_eq!(
         serving_executor(true, &plan(&shared, &shared)),
         ServingExecutor::Packed
@@ -57,7 +63,7 @@ fn process_only_grants_select_a_dedicated_process() {
         serving_executor(false, &plan(&shared, &shared)),
         ServingExecutor::Dedicated("Program")
     );
-    for kind in [Exec, Foreign, Secret, Cred, Compiler, Loader, Env, Stdin] {
+    for kind in [Exec, Foreign, Compiler, Loader, Env, Stdin] {
         let bound: Vec<_> = shared.iter().copied().chain([kind]).collect();
         assert_eq!(
             serving_executor(true, &plan(&bound, &shared)),
@@ -72,7 +78,9 @@ fn process_only_grants_select_a_dedicated_process() {
     }
     let mut network = plan(&[Net], &[Net]);
     for (rule, reason) in [
-        ("Resolve *", "Resolve"),
+        ("UnixConnect peer service.sock", "UnixConnect"),
+        ("UnixSend peer service.sock", "UnixSend"),
+        ("UdpSend 127.0.0.0/8 0-65535", "UdpSend"),
         ("UnixListen peer service.sock", "UnixListen"),
         ("UnixBind peer service.sock", "UnixBind"),
         ("UdpBind 127.0.0.0/8 0-65535", "UdpBind"),
@@ -82,6 +90,14 @@ fn process_only_grants_select_a_dedicated_process() {
             serving_executor(true, &network),
             ServingExecutor::Dedicated(reason)
         );
+    }
+    for rule in [
+        "Resolve *",
+        "Connect 127.0.0.0/8 443-443",
+        "Listen 127.0.0.0/8 0-65535",
+    ] {
+        network.net_rules = vec![hirsel_core_net::GrantRule::parse(rule).unwrap()];
+        assert_eq!(serving_executor(true, &network), ServingExecutor::Packed);
     }
     network.net_rules.clear();
     network.target = "unsupported".into();

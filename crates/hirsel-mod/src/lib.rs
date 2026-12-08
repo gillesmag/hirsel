@@ -49,7 +49,7 @@ pub const SLOTS: usize = 8 * ROWS.len();
 /// Request tape recording instrumentation in module code.
 pub const RECORDING: u64 = 1;
 /// All policy bits in a module header.
-pub const POLICY: u64 = RECORDING | 0b10;
+pub const POLICY: u64 = RECORDING;
 pub const NO_DESCRIPTOR: u32 = u32::MAX;
 /// The fixed words of a PROG-9 descriptor in a module's data: the distance from the
 /// descriptor to its code, the length of its identity bytes and the distance from the

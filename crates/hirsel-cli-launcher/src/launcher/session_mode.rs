@@ -155,6 +155,44 @@ impl Wire for ClassBound {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServingRoom {
+    OwnerPool(String),
+    Required(crate::operator::Room),
+}
+
+impl ServingRoom {
+    pub(in crate::launcher) fn pool(&self) -> Option<&str> {
+        match self {
+            Self::OwnerPool(name) | Self::Required(crate::operator::Room::Pool(name)) => Some(name),
+            Self::Required(crate::operator::Room::Process) => None,
+        }
+    }
+}
+
+impl Wire for ServingRoom {
+    fn put(&self, w: &mut Writer) {
+        match self {
+            Self::OwnerPool(name) => {
+                w.u32(0);
+                w.bytes(name.as_bytes());
+            }
+            Self::Required(room) => {
+                w.u32(1);
+                room.put(w);
+            }
+        }
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        match r.u32()? {
+            0 => Ok(Self::OwnerPool(r.string()?)),
+            1 => Ok(Self::Required(crate::operator::Room::get(r)?)),
+            _ => Err(malformed("serving room")),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Serve {
     pub activation: u64,
     pub idle: u64,
@@ -162,7 +200,7 @@ pub struct Serve {
     pub store_id: Option<(u64, u64)>,
     pub witness: Option<u64>,
     pub(crate) move_envelope: Vec<u8>,
-    pub(crate) room: Option<crate::operator::Room>,
+    pub(crate) room: ServingRoom,
     pub horizon: Vec<SignedHorizonPolicy>,
     pub recipe: Option<[u8; 32]>,
     pub(crate) classes: Vec<ClassBound>,
@@ -383,7 +421,7 @@ impl Wire for Mode {
                 });
                 w.option(&serve.witness, |w, &version| w.u64(version));
                 w.bytes(&serve.move_envelope);
-                w.option(&serve.room, |w, room| room.put(w));
+                serve.room.put(w);
                 put_horizon(w, &serve.horizon);
                 put_recipe(w, &serve.recipe);
                 w.len(serve.classes.len());
@@ -438,7 +476,7 @@ impl Wire for Mode {
                     store_id: r.option(|r| Ok((r.u64()?, r.u64()?)))?,
                     witness: r.option(Reader::u64)?,
                     move_envelope: decode_envelope(r)?,
-                    room: r.option(crate::operator::Room::get)?,
+                    room: ServingRoom::get(r)?,
                     horizon: get_horizon(r)?,
                     recipe: get_recipe(r)?,
                     classes: {

@@ -119,6 +119,7 @@ fn want_for_host(
         incarnation,
         stream: ("streams/", 0u64, 1u64),
         scope: class_scope(),
+        room: Pool("tenant/apps"),
         signature: list.new(),
     )
     let mut signature: Bytes = list.with_capacity(64)
@@ -333,6 +334,29 @@ fn fleet_places_a_class_child_at_its_requested_number_once(
         || stored_generations(cl, KID_A_PLACE) != (1u64, 1u64)
         || held_count(cl) != 1 {
         fail("the repeated want did not leave one Place, its Order and grant at generation 1")
+    }
+    let reader = result.unwrap(store.reader(cl.db))
+    let Some(
+        row,
+    ) = result
+        .unwrap(store.get(
+        reader,
+        store.snapshot(cl.db),
+        cl.control.tables.places,
+        KID_A_PLACE,
+    )) else {
+        fail("missing requested Place")
+    }
+    assert(row.room == Pool("tenant/apps"))
+    let mut peer = placement(19u8, 19u64, None, "peer", false)
+    peer.room = Pool("tenant/apps")
+    let Deployed(1u64, 6u64) = operator_ask(mut cl, PlaceCommand(take peer)) else {
+        fail("the accepted Place did not attract its pool to host 1")
+    }
+    let mut other = placement(20u8, 20u64, None, "other", false)
+    other.room = Pool("other/apps")
+    let Deployed(2u64, 7u64) = operator_ask(mut cl, PlaceCommand(take other)) else {
+        fail("an unrelated Room did not choose the empty host")
     }
     cl.answer1 = Some(Taken)
     while !answered_taken(cl, KID_A_PLACE) {

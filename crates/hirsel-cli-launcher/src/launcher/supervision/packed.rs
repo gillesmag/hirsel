@@ -21,12 +21,11 @@ use super::{
 use crate::fd_message::write_message;
 use crate::launcher::session::Wire;
 use crate::launcher::spawn::layout::Pack;
-use crate::operator::Room;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
@@ -39,7 +38,7 @@ struct Running {
 }
 
 /// The serving pack host, started with the first packed child.
-pub(in crate::launcher) struct PackHost {
+pub(super) struct PackConfig {
     program: PathBuf,
     /// `host.places.workspace`, passed to the pack host as its arguments.
     workspace: WorkspaceSettings,
@@ -51,6 +50,11 @@ pub(in crate::launcher) struct PackHost {
     /// Dev's working directory, which its Place runs in instead of a group directory.
     dev_workdir: Option<OwnedFd>,
     sinks: Option<Sinks>,
+}
+
+pub(in crate::launcher) struct PackHost {
+    config: std::sync::Arc<PackConfig>,
+    room: String,
     running: Option<Running>,
     /// Starts the pack host has not answered.
     pub(super) starting: FxHashMap<Child, PreparedChild>,
@@ -67,13 +71,11 @@ pub(in crate::launcher) struct PackHost {
 }
 
 pub(super) fn starting_in<'a>(
-    default: &'a mut Option<PackHost>,
     named: &'a mut std::collections::BTreeMap<String, PackHost>,
     child: &Child,
 ) -> Option<&'a mut PreparedChild> {
-    default
-        .iter_mut()
-        .chain(named.values_mut())
+    named
+        .values_mut()
         .find_map(|pack| pack.starting.get_mut(child))
 }
 
@@ -145,7 +147,7 @@ pub(in crate::launcher) fn command(
     command
 }
 
-impl PackHost {
+impl PackConfig {
     /// A pack host for at most `max_places` live Places.
     pub(in crate::launcher) fn new(
         program: PathBuf,
@@ -168,6 +170,19 @@ impl PackHost {
             dev_store: None,
             dev_workdir: None,
             sinks,
+        }
+    }
+
+    pub(super) fn program(&self) -> &std::path::Path {
+        &self.program
+    }
+}
+
+impl PackHost {
+    fn new(config: std::sync::Arc<PackConfig>, room: String) -> Self {
+        Self {
+            config,
+            room,
             running: None,
             starting: FxHashMap::default(),
             serving: FxHashSet::default(),
@@ -176,10 +191,6 @@ impl PackHost {
             answering: FxHashSet::default(),
             cold: FxHashMap::default(),
         }
-    }
-
-    pub(super) fn program(&self) -> &std::path::Path {
-        &self.program
     }
 
     /// The running pack host's process id.
@@ -208,8 +219,13 @@ impl PackHost {
 
     fn start(&self, poll: &Readiness) -> io::Result<Running> {
         let (ours, theirs) = UnixStream::pair()?;
-        let mut command = command(&self.program, self.workspace, self.memory_limit);
-        self.protected.designate(&mut command);
+        let mut command = command(
+            &self.config.program,
+            self.config.workspace,
+            self.config.memory_limit,
+        );
+        command.arg(&self.room);
+        self.config.protected.designate(&mut command);
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
             (above_launch_slots(null.as_raw_fd())?, Pack::Stdin),
@@ -218,14 +234,14 @@ impl PackHost {
             (above_launch_slots(theirs.as_raw_fd())?, Pack::Orders),
         ];
         let lease = telemetry::inherit(
-            self.sinks.as_ref(),
+            self.config.sinks.as_ref(),
             Kind::PackHost,
             Pack::Telemetry,
             "",
             &mut command,
             &mut slots,
         )?;
-        let process = spawn::start(&command, &self.cwd, slots, None, false)?;
+        let process = spawn::start(&command, &self.config.cwd, slots, None, false)?;
         let watched = (|| {
             let exit = poll.watch_exit(&process)?;
             let mut orders = Conn::new(poll, ours)?;
@@ -268,7 +284,7 @@ impl PackHost {
         launch: Launch,
         image: &Image,
         groups: &super::super::group_dir::GroupDirs,
-        open_place: impl FnOnce(u64, u64) -> io::Result<OwnedFd>,
+        open_place: impl FnOnce(u64, u64) -> io::Result<(OwnedFd, PathBuf)>,
         scratch: PathBuf,
         journal: Option<super::super::journal::SlotStreams>,
         assets: Option<OwnedFd>,
@@ -279,19 +295,26 @@ impl PackHost {
         let packed = image.place().expect("a packed image");
         std::fs::create_dir_all(&scratch)?;
         // The pack host receives the Place or group directory as a right, never a path.
-        let workdir = match (&self.dev_workdir, launch.place) {
-            (Some(dev), _) => dev.try_clone()?,
+        let (workdir, shown) = match (&self.config.dev_workdir, launch.place) {
+            (Some(dev), _) => (dev.try_clone()?, self.config.cwd.clone()),
             (None, Some((place, incarnation))) => open_place(place, incarnation)?,
-            (None, None) if launch.seat.is_none() => groups.create_store(&launch.group.name)?,
-            (None, None) => groups.create(&launch.group.name)?,
+            (None, None) if launch.seat.is_none() => (
+                groups.create_store(&launch.group.name)?,
+                groups.path(&launch.group.name)?,
+            ),
+            (None, None) => (
+                groups.create(&launch.group.name)?,
+                groups.path(&launch.group.name)?,
+            ),
         };
         // A Place without a seat holds its Store in its group's directory, whatever path
         // its first `Dir` names; dev's Place holds it in dev's pinned directory.
-        let store = match &self.dev_store {
+        let store = match &self.config.dev_store {
             Some(dev) => Some(dev.try_clone()?),
             None if launch.seat.is_none() => Some(workdir.try_clone()?),
             None => None,
         };
+        crate::child_env::make_xdg_bases(workdir.as_fd(), &shown)?;
         let (ours, theirs) = UnixStream::pair()?;
         let (front, place) = UnixStream::pair()?;
         // A Hub's `places` stream follows its lifecycle and Front streams.
@@ -305,12 +328,25 @@ impl PackHost {
             places = Some(stream);
             hub = Some(theirs);
         }
-        let (seat, mut secret_delivery) = launch
-            .seat
-            .as_ref()
-            .map(|seat| SecretDelivery::channel(poll, &super::super::seat::streamed_rights(seat)))
+        let mut rights = super::super::sealed::packed_rights(
+            &image.sealed,
+            &self.config.protected.state,
+            &std::path::absolute(shown)?,
+            self.config.dev_workdir.is_some(),
+        )?;
+        if let Some(seat) = &launch.seat {
+            rights.extend(super::super::seat::streamed_rights(seat));
+        }
+        let (entry_pipe, mut secret_delivery) = (!rights.is_empty())
+            .then(|| SecretDelivery::channel(poll, &rights))
             .transpose()?
             .unzip();
+        let resolver = image
+            .services
+            .resolver
+            .needed()
+            .then(|| image.services.resolver.channel(None))
+            .transpose()?;
         // The pack host reads the rights before it sends Started.
         let secret_token = if let Some(delivery) = &mut secret_delivery {
             delivery.watch.set(WRITE)?;
@@ -329,7 +365,7 @@ impl PackHost {
         ]
         .into_iter()
         .chain(hub.iter().map(AsRawFd::as_raw_fd))
-        .chain(seat.iter().map(AsRawFd::as_raw_fd))
+        .chain(entry_pipe.iter().map(AsRawFd::as_raw_fd))
         .chain(journal.iter().flat_map(|slot| {
             [
                 slot.data.as_raw_fd(),
@@ -339,6 +375,7 @@ impl PackHost {
         }))
         .chain(assets.iter().map(AsRawFd::as_raw_fd))
         .chain(store.iter().map(AsRawFd::as_raw_fd))
+        .chain(resolver.iter().map(|(fd, _)| fd.as_raw_fd()))
         .collect();
         let prepared = PreparedChild {
             opener: None,
@@ -371,6 +408,8 @@ impl PackHost {
             n_place: image.n_place,
             scratch,
             places: hub.is_some(),
+            entry_rights: !image.sealed.is_empty(),
+            resolver: resolver.as_ref().map(|(_, instance)| *instance),
             journal: has_journal,
             assets: assets.is_some(),
             store: store.is_some(),
@@ -426,14 +465,14 @@ impl ChildSupervisor {
         max_places: u64,
         cwd: PathBuf,
     ) {
-        self.pack = Some(PackHost::new(
+        self.pack_config = Some(std::sync::Arc::new(PackConfig::new(
             program,
             workspace,
             max_places,
             cwd,
             self.sinks.clone(),
             self.protected.clone(),
-        ));
+        )));
     }
 
     pub(in crate::launcher) fn supervise_dev_pack_host(
@@ -444,7 +483,7 @@ impl ChildSupervisor {
         workdir: OwnedFd,
     ) {
         // Dev sets no `host.max_places`: its pack host keeps a helper's default limit.
-        let mut pack = PackHost::new(
+        let mut pack = PackConfig::new(
             program,
             WorkspaceSettings::DEFAULT,
             0,
@@ -454,30 +493,20 @@ impl ChildSupervisor {
         );
         pack.dev_store = Some(store);
         pack.dev_workdir = Some(workdir);
-        self.pack = Some(pack);
+        self.pack_config = Some(std::sync::Arc::new(pack));
     }
 
     pub(super) fn packs(&self) -> impl Iterator<Item = &PackHost> {
-        self.pack.iter().chain(self.named_packs.values())
+        self.named_packs.values()
     }
 
     fn pack_for_child(&mut self, child: &Child) -> Option<&mut PackHost> {
-        self.pack
-            .iter_mut()
-            .chain(self.named_packs.values_mut())
-            .find(|pack| pack.holds(child))
-    }
-
-    fn pack_in_room(&mut self, room: Option<&str>) -> Option<&mut PackHost> {
-        match room {
-            Some(name) => self.named_packs.get_mut(name),
-            None => self.pack.as_mut(),
-        }
+        self.named_packs.values_mut().find(|pack| pack.holds(child))
     }
 
     /// Order a serving start from the pack host when the image has a Place
     /// module and the launch needs nothing only a process has: a recording, the
-    /// launcher's resolver service, or launch words its native entry parses.
+    /// launch words its native entry parses.
     /// Any other launch is handed back for a dedicated process.
     #[expect(clippy::too_many_arguments, reason = "packed start context")]
     pub(super) fn start_packed(
@@ -491,23 +520,19 @@ impl ChildSupervisor {
         notices: &mut Vec<ChildNotice>,
     ) -> Option<Unpacked> {
         let room = match &launch.mode {
-            Mode::Serving(_, serve) => serve.room.as_ref(),
+            Mode::Serving(_, serve) => &serve.room,
             _ => return Some((launch, image, journal, assets)),
         };
-        let pool = match room {
-            Some(Room::Process) => {
-                if image.place().is_some() {
-                    self.fail_active_start(
-                        &launch.child(),
-                        Refusal::Unbuilt("room: Process requires a dedicated assembly".into()),
-                        notices,
-                    );
-                    return None;
-                }
-                return Some((launch, image, journal, assets));
+        let Some(pool) = room.pool() else {
+            if image.place().is_some() {
+                self.fail_active_start(
+                    &launch.child(),
+                    Refusal::Unbuilt("room: Process requires a dedicated assembly".into()),
+                    notices,
+                );
+                return None;
             }
-            Some(Room::Pool(name)) => Some(name.as_str()),
-            None => None,
+            return Some((launch, image, journal, assets));
         };
         if image.place().is_some() && launch.seat.is_some() && journal.is_none() {
             self.fail_active_start(
@@ -519,12 +544,13 @@ impl ChildSupervisor {
         }
         let packs = launch.recording.is_none()
             && image.place().is_some()
-            && !image.services.resolver.needed()
             && !launch
                 .args
                 .first()
                 .is_some_and(|w| w.starts_with("--hirsel-"));
-        if pool.is_some() && (!packs || self.pack.is_none()) {
+        if matches!(room, crate::launcher::session::ServingRoom::Required(_))
+            && (!packs || self.pack_config.is_none())
+        {
             self.fail_active_start(
                 &launch.child(),
                 Refusal::Unbuilt("room: Pool requires a packed serving image".into()),
@@ -533,32 +559,13 @@ impl ChildSupervisor {
             return None;
         }
         let scratch = self.scratch_of(&launch.group);
-        let Some(default) = self.pack.as_mut().filter(|_| packs) else {
+        let Some(config) = self.pack_config.as_ref().filter(|_| packs) else {
             return Some((launch, image, journal, assets));
         };
-        let pack = if let Some(name) = pool.filter(|_| default.dev_store.is_none()) {
-            self.named_packs
-                .entry(name.to_owned())
-                .or_insert_with(|| PackHost {
-                    program: default.program.clone(),
-                    workspace: default.workspace,
-                    memory_limit: default.memory_limit,
-                    cwd: default.cwd.clone(),
-                    protected: default.protected.clone(),
-                    dev_store: None,
-                    dev_workdir: None,
-                    sinks: default.sinks.clone(),
-                    running: None,
-                    starting: Default::default(),
-                    serving: Default::default(),
-                    launches: Default::default(),
-                    relays: Default::default(),
-                    answering: Default::default(),
-                    cold: Default::default(),
-                })
-        } else {
-            default
-        };
+        let pack = self
+            .named_packs
+            .entry(pool.to_owned())
+            .or_insert_with_key(|name| PackHost::new(config.clone(), name.clone()));
         let child = launch.child();
         let places = &self.places;
         let place_live = &self.place_live;
@@ -574,7 +581,7 @@ impl ChildSupervisor {
                 for old in deferred {
                     deferred_reap.insert((place, old));
                 }
-                Ok(fd)
+                Ok((fd, places.path(place, incarnation)?))
             },
             scratch,
             journal,
@@ -702,10 +709,9 @@ impl ChildSupervisor {
         events: &[ReadyEvent],
         notices: &mut Vec<ChildNotice>,
     ) -> io::Result<()> {
-        self.turn_room(None, events, notices)?;
         // Each endpoint stays attached to its original room until its process exits.
         for room in self.named_packs.keys().cloned().collect::<Vec<_>>() {
-            self.turn_room(Some(&room), events, notices)?;
+            self.turn_room(&room, events, notices)?;
             if self
                 .named_packs
                 .get(&room)
@@ -719,11 +725,11 @@ impl ChildSupervisor {
 
     fn turn_room(
         &mut self,
-        room: Option<&str>,
+        room: &str,
         events: &[ReadyEvent],
         notices: &mut Vec<ChildNotice>,
     ) -> io::Result<()> {
-        let Some(pack) = self.pack_in_room(room) else {
+        let Some(pack) = self.named_packs.get_mut(room) else {
             return Ok(());
         };
         let Some(running) = &mut pack.running else {
@@ -747,7 +753,7 @@ impl ChildSupervisor {
             running.orders.watch()?;
         }
         for notice in told {
-            let pack = self.pack_in_room(room).expect("checked above");
+            let pack = self.named_packs.get_mut(room).expect("checked above");
             match notice {
                 Notice::Started(child) => {
                     if let Some(prepared) = pack.starting.remove(&child) {
@@ -759,6 +765,9 @@ impl ChildSupervisor {
                     }
                 }
                 Notice::Drain(child) => {
+                    if !pack.serving.contains(&child) {
+                        continue;
+                    }
                     if !self.send_command(&child, &HostCommand::Drain) {
                         self.signal_packed(&child, libc::SIGKILL);
                     }
@@ -823,7 +832,7 @@ impl ChildSupervisor {
             }
         }
         if lost {
-            let pack = self.pack_in_room(room).expect("checked above");
+            let pack = self.named_packs.get_mut(room).expect("checked above");
             let starting: Vec<_> = pack.starting.drain().collect();
             let serving: Vec<_> = pack.serving.drain().collect();
             pack.relays.clear();

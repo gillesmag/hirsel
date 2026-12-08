@@ -763,7 +763,7 @@ fn registration_json(g: &Registration, spread: Option<&[String]>) -> Value {
         })),
         "pitr_days": g.pitr_days,
         "spread": spread,
-        "places": g.classes.iter().map(|class| super::preview::class_json(class, true)).collect::<Vec<_>>(),
+        "places": g.classes.iter().map(|class| super::preview::class_json(class, &g.tenant, &g.name, true)).collect::<Vec<_>>(),
         "fronts": g.fronts.iter().map(|front| {
             let names: Vec<_> = front.names.iter().map(|name| {
                 let challenge = match name.challenge.as_ref() {

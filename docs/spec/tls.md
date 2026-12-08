@@ -570,7 +570,7 @@ parent's class and `cred.fetch` against the fetched key (TLS-7), each below.
   `tls_send(api.openai.com)`. The policy is the longest space-separated suffix of the
   text that parses as a policy, so a file path may hold spaces.
 
-  For a dedicated launcher start, `sealed:NAME` takes the named host-sealed value
+  For a launcher start, `sealed:NAME` takes the named host-sealed value
   as a right through the launcher's pipe. Startup binds the entry's policy before
   the program runs. [Host-sealed sources](launch.md#host-sealed-sources)
 

@@ -50,7 +50,10 @@ fn main() {
         }
         _ => &args[..],
     };
-    let Some(workspace) = hirsel_cli::PackWorkspace::parse(settings) else {
+    let Some((room, workspace)) = settings
+        .split_last()
+        .and_then(|(name, rest)| Some((name.to_str()?, hirsel_cli::PackWorkspace::parse(rest)?)))
+    else {
         eprintln!("hirsel pack host takes its workspace settings and its orders from the launcher");
         std::process::exit(2);
     };
@@ -62,6 +65,6 @@ fn main() {
     });
     // SAFETY: main is single-threaded and has taken no telemetry descriptor.
     let status =
-        unsafe { hirsel_cli::serve_packed_places(hirsel_compiler_id::IDENTITY, workspace) };
+        unsafe { hirsel_cli::serve_packed_places(hirsel_compiler_id::IDENTITY, workspace, room) };
     std::process::exit(status);
 }

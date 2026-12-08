@@ -901,8 +901,8 @@ fn pinned_and_published_classes_lower_the_same_valued_ceiling() {
     let [pinned, published] = plan.registration.classes.as_slice() else {
         panic!("expected both classes");
     };
-    let pinned = preview::class_json(pinned, false);
-    let published = preview::class_json(published, false);
+    let pinned = preview::class_json(pinned, "t", "hub", false);
+    let published = preview::class_json(published, "t", "hub", false);
     assert_eq!(pinned["ceiling"], published["ceiling"]);
     assert_eq!(pinned["warnings"], published["warnings"]);
     let shown = published.to_string();
@@ -925,10 +925,26 @@ fn pinned_and_published_classes_lower_the_same_valued_ceiling() {
     let refusal = config::group(&manifest, Some("hub"), &[]).err().unwrap();
     assert!(refusal.to_string().contains("requires room: Process"));
 
+    write(r#"grants: Some([Secret(parameter: "tls", source: Sealed("api"), policy: "tls_serve"), Cred(parameter: "aws", source: "sealed:app", policy: "kdf"), Net(Connect(cidr: "127.0.0.1/32", first_port: 443, last_port: 443))])"#.into(), "");
+    let plan = config::group(&manifest, Some("hub"), &[]).unwrap();
+    let rooms = plan
+        .registration
+        .classes
+        .iter()
+        .map(|class| preview::class_json(class, "", "hub", false)["room"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rooms,
+        [
+            serde_json::json!({"pool":"hub"}),
+            serde_json::json!({"pool":"hub/apps"})
+        ]
+    );
+
     write(String::new(), r#"room: Some(Pool("shared"))"#);
     let plan = config::group(&manifest, Some("hub"), &[]).unwrap();
     for class in &plan.registration.classes {
-        let preview = preview::class_json(class, false);
+        let preview = preview::class_json(class, "t", "hub", false);
         assert_eq!(preview["ceiling"], serde_json::json!([]));
         assert!(
             preview

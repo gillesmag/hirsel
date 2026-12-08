@@ -478,7 +478,7 @@ fn a_module_that_breaks_one_rule_is_refused() {
         ("backend", 12, 0x0102, Header),
         ("density", 12, 0x0200, Header),
         ("reserved header byte", 12, 0x1_0100, Header),
-        ("undefined policy bit", 16, 4, Header),
+        ("undefined policy bit", 16, 2, Header),
         ("text alignment", 120, 48, Header),
         ("data alignment", 124, 32, Header),
         ("geometry length", 128, 64, Geometry),

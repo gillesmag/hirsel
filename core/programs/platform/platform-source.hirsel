@@ -868,6 +868,13 @@ fn select_input(mut g: GroupRow, tx: store.Tx, t: Tables, d: Bytes) -> Result[()
         _ => None,
     }
     g.recipe = installed_recipe_of(r)
+    if option.is_none(g.class) {
+        g.room = if r.dedicated {
+            Some(Process)
+        } else {
+            None
+        }
+    }
     match operator.decode_ask(r.begin) {
         Some(BeginAsk(_, _, _, foreign, exec, spec, _)) => {
             g.desired = clone(spec.desired)

@@ -33,6 +33,8 @@ impl Wire for Order {
                 w.bool(start.journal);
                 w.bool(start.assets);
                 w.bool(start.store);
+                w.bool(start.entry_rights);
+                w.option(&start.resolver, |w, instance| w.bytes(instance));
             }
             Self::Stop(child) => {
                 w.u32(2);
@@ -81,6 +83,12 @@ impl Wire for Order {
                 journal: r.bool()?,
                 assets: r.bool()?,
                 store: r.bool()?,
+                entry_rights: r.bool()?,
+                resolver: r.option(|r| {
+                    r.bytes()?
+                        .try_into()
+                        .map_err(|_| malformed("resolver instance"))
+                })?,
             })),
             2 => Self::Stop(Child::get(r)?),
             3 => Self::Kill(Child::get(r)?),

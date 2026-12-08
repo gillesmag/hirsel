@@ -600,11 +600,15 @@ can request local founder placement, which also verifies its Catalog attestation
   permits only: a host continuing a head that names it is charged nothing more (FLT-2
   "Takeover recovery"). A drain, and an
   operator Placement that names no single node, picks among the eligible nodes with a free
-  slot the one with the lowest score, the lowest node id among equals. A node's score is the
+  slot using the score below. A node's score is the
   larger of its held Places over `fleet.place.host_max` and its wanted bytes over its Store
   memory budget, both read from its current incarnation's report. A node whose report names
-  no budget scores on its count alone. A node scoring 2.0 or more is never picked, so one between 1.0 and 2.0 is picked only
-  when no node is below 1.0. A Place
+  no budget scores on its count alone. Scores use parts per million. At or above
+  `fleet.place.score_max_ppm`, the node is ineligible. Below `fleet.place.score_prefer_ppm`,
+  Fleet prefers a node that already holds the same named pool. A Process has no neighbours.
+  Within each preference, the lowest score wins, then the lowest node id. The catalog stamps
+  the effective Room on the Placement or signed want. Fleet persists it on the Place row
+  across moves and reconstructs per-node pool membership with the slot counts. A Place
   with no destination stays on the draining node and the drain stays incomplete.
 - **Drain status.** The controller answers one record per node, read from its committed
   Place rows and the roster:
@@ -689,8 +693,7 @@ can request local founder placement, which also verifies its Catalog attestation
   Place and signed order. For a move it stores the permit with the verdict before
   the move pump sends a signed order. Admission and delivery have distinct results.
   An eligible node must be serving, reachable, recently heard and have a free slot.
-  The optional node list restricts eligibility. The controller chooses the least
-  occupied node, then the most remaining capacity, then the lowest node ID. A move
+  The optional node list restricts eligibility. Automatic selection follows FLT-4 "Destination choice". A move
   excludes the current holder and follows the fenced head protocol.
 - **Minting a token.** `hirsel fleet invite --state DIR [--expires-at UNIX_MS]
   [--json]` prints a single-use token: it admits one binding, and presenting that

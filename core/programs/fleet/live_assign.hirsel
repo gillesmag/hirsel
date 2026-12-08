@@ -343,9 +343,15 @@ fn assignment_rows(
     node: u64,
     incarnation: u64,
     scope: Bytes,
+    room: platform.operator.Room,
 ) -> Result[(PlaceRow, Delivery), MoveError] waits {
     if option.is_none(platform.operator.decode_horizon_scope(scope)) {
         return Error(InvalidRequest)
+    }
+    if let Pool(name) = room {
+        if string.byte_len(name) > c.pool_name_bytes {
+            return Error(InvalidRequest)
+        }
     }
     let earlier = match map.get(d.hot, place) {
         Some(row) => Some(clone(row)),
@@ -385,7 +391,12 @@ fn assignment_rows(
         fleet_kernel.move_kernel.init_state(place, 1, node, incarnation, unread),
         DesiredEdit(node, generation),
     )
-    let row = PlaceRow(kernel: take kernel, head_store: None, scope: Some(clone(scope)))
+    let row = PlaceRow(
+        kernel: take kernel,
+        head_store: None,
+        scope: Some(clone(scope)),
+        room: clone(room),
+    )
     let sent = Delivery(order: take order, signature: take signature, outcome: None)
     Ok((take row, take sent))
 }
@@ -466,6 +477,7 @@ pub fn delivery_pump(
                 kernel: take edited,
                 head_store: held.head_store,
                 scope: clone(held.scope),
+                room: clone(held.room),
             )
             let order = Order(
                 group: clone(row.order.group),

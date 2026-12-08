@@ -10,7 +10,7 @@ Nothing here changes what a program means ([PROG-6](programs.md#prog-6-one-meani
 Place that is loaded and a Place that is linked as a standalone executable
 ([EXEC-4](exec.md#exec-4-the-image-is-the-pinned-bytes)) are the same program.
 
-**Pool isolation.** Places from different owners may share a pack pool. Each Place
+**Pool isolation.** Each serving pack host belongs to one named Room from spawn through exit. Only Places assigned to that pool share its process. Each Place
 can use only its granted capabilities. Hirsel checks types, bounds and overflow,
 enforces the stack watermark ([FAIL-17](failure.md)) and byte and step bounds
 ([MEM-19](budgets.md#mem-19-limits), [MEM-30](budgets.md#mem-30-step-bounds)), and
@@ -19,8 +19,7 @@ restricts calls to the closed import mask (PACK-7).
 Places in one pool remain exposed to each other's speculative side channels.
 The launcher admits Places to the pool under the verified release's
 [serving executor](launch.md#the-launcher) and the pool import mask (PACK-7).
-A Place that needs confidentiality from its co-tenants requires a dedicated process.
-The same isolation applies to a Place requiring independent hard-kill. A hardware
+The operator may choose Process for independent hard kill or confidentiality from pool neighbours. A hardware
 fault in loaded serving code retires the pack host process and ends every Place
 it serves (PACK-9).
 
@@ -82,8 +81,7 @@ Unknown policy bits, an unknown density, a nonzero reserved byte, a geometry or 
 other than the one the geometry gives, or a file length other than the one it gives refuse
 the module.
 
-**Policy bits.** Bit 0: the code carries tape recording instrumentation. Bit 1: the code
-masks indices against speculative reads. Every other bit is zero in version 2. A pool
+**Policy bits.** Bit 0: the code carries tape recording instrumentation. Every other bit is zero. A pool
 installs a module only when its policy bits equal the pool's.
 
 **Density.** The Cranelift backend links at edit density and the LLVM backend at packed

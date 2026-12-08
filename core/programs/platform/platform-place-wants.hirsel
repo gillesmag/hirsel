@@ -269,6 +269,7 @@ fn place_need(h: Host, after: u64) -> Result[operator.Answer, Refused] waits {
             incarnation: h.node.incarnation,
             stream: (string.from(root), hi, lo),
             scope: take scope,
+            room: group_room(name, g),
             signature: list.new(),
         )
         let mut public: Bytes = list.with_capacity(32)

@@ -919,7 +919,7 @@ use mode::MoveEnvelopeTooLarge;
 pub(super) use mode::StoreControl;
 pub use mode::{
     ClassBound, CodePrefix, End, HorizonPolicy, InstallKind, Mode, Phase, Recording, Refusal, Seat,
-    Serve, SignedHorizonPolicy, Status,
+    Serve, ServingRoom, SignedHorizonPolicy, Status,
 };
 
 #[path = "frame.rs"]

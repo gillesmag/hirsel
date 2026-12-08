@@ -111,41 +111,31 @@ pub fn packed_module(
 }
 
 /// The selection rule over a release's launch plan. A Program, a grant only a
-/// process can hold, a Dir named through the process's surroundings, and a UDP
-/// or Unix-socket bind select a dedicated process. A Place's TCP Listen rule
+/// process can hold, and a UDP or Unix-socket grant select a dedicated process. A Place's TCP Listen rule
 /// does not: under the launcher the Front session replaces the Runner's own
 /// listener.
 fn serving_executor(place: bool, plan: &hirsel_core_net::LaunchPlan) -> ServingExecutor {
-    use hirsel_core_ids::launch::GrantKind::{
-        Compiler, Cred, Env, Exec, Foreign, Loader, Secret, Stdin,
-    };
-    use hirsel_core_net::{AddressDirection, GrantRule, UnixDirection};
+    use hirsel_core_ids::launch::GrantKind::{Compiler, Env, Exec, Foreign, Loader, Stdin};
+    use hirsel_core_net::{AddressDirection, GrantRule};
     if !place {
         return ServingExecutor::Dedicated("Program");
     }
-    for kind in [Secret, Cred, Exec, Foreign, Stdin, Env, Compiler, Loader] {
+    for kind in [Exec, Foreign, Stdin, Env, Compiler, Loader] {
         if plan.has_kind(kind) {
             return ServingExecutor::Dedicated(hirsel_core_ids::launch::GRANT_NAMES[kind as usize]);
         }
     }
-    if plan.directories().any(|slot| {
-        hirsel_core_ids::launch::read_only_dir_path(slot)
-            .unwrap_or(slot)
-            .starts_with('\0')
-    }) {
-        return ServingExecutor::Dedicated("Dir");
-    }
     for rule in &plan.net_rules {
         match rule {
-            GrantRule::Address(rule) if rule.direction() == AddressDirection::UdpBind => {
-                return ServingExecutor::Dedicated("UdpBind");
-            }
-            GrantRule::Unix(rule)
-                if matches!(rule.direction, UnixDirection::Listen | UnixDirection::Bind) =>
+            GrantRule::Address(rule)
+                if matches!(
+                    rule.direction(),
+                    AddressDirection::UdpBind | AddressDirection::UdpSend
+                ) =>
             {
-                return ServingExecutor::Dedicated(rule.direction.word());
+                return ServingExecutor::Dedicated(rule.direction().word());
             }
-            GrantRule::Resolve(_) => return ServingExecutor::Dedicated("Resolve"),
+            GrantRule::Unix(rule) => return ServingExecutor::Dedicated(rule.direction.word()),
             _ => {}
         }
     }

@@ -228,3 +228,95 @@ fn application_grants_cannot_cover_the_launcher_or_operator() {
 fn ensure_receives_the_registry_durability_refusal() -> std::io::Result<()> {
     hirsel_rt_host::places::check_registry_durability_refusal()
 }
+
+#[test]
+fn packed_starts_bind_only_their_own_typed_entry_rights() {
+    use hirsel_core_net::{CredGrant, SecretGrant, secret_rights::*};
+    use hirsel_rt_host::secret::rights::EntryRights;
+    use std::io::Write;
+
+    let dir = tempfile::tempdir().unwrap();
+    let plan = LaunchPlan {
+        parameters: vec![
+            LaunchParameter {
+                name: "key".into(),
+                index: 0,
+                binding: LaunchBinding::Secret(Some(
+                    SecretGrant::new("key", "sealed:app", "tls_serve").unwrap(),
+                )),
+            },
+            LaunchParameter {
+                name: "environment_key".into(),
+                index: 1,
+                binding: LaunchBinding::Secret(Some(
+                    SecretGrant::new("environment_key", "env:PATH", "tls_serve").unwrap(),
+                )),
+            },
+            LaunchParameter {
+                name: "aws".into(),
+                index: 0,
+                binding: LaunchBinding::Cred(Some(
+                    CredGrant::new("aws", "sealed:app_aws", "kdf").unwrap(),
+                )),
+            },
+        ],
+        net_rules: vec![],
+        unix_roots: Default::default(),
+        env_patterns: None,
+        root_limit: 1 << 20,
+        place_allowance: None,
+        target: "test".into(),
+    };
+    let start = |byte: u8, cred_index| {
+        let records = [
+            SecretRight {
+                label: label(ENTRY_SECRET, 0),
+                policy: "tls_serve".into(),
+                material: vec![byte; 32].into(),
+            },
+            SecretRight {
+                label: label(ENTRY_SECRET, 1),
+                policy: "tls_serve".into(),
+                material: vec![byte + 1; 32].into(),
+            },
+            SecretRight {
+                label: label(ENTRY_CRED, cred_index),
+                policy: "kdf".into(),
+                material: b"fixture credential".to_vec().into(),
+            },
+        ];
+        let (reader, writer) = pipe().unwrap();
+        std::fs::File::from(writer)
+            .write_all(&encode(&records).unwrap())
+            .unwrap();
+        let (entries, seat) = EntryRights::receive(reader, false).unwrap();
+        let scope = ExecutionScope {
+            workdir: std::fs::File::open(dir.path()).unwrap().into(),
+            assets: None,
+            args: vec![],
+            launch: Metadata::source("test", 1, false),
+            stdout: None,
+            stderr: None,
+            serving: None,
+        };
+        ExecutionGrants::open_serving(&plan, scope, seat, Default::default(), None, entries)
+    };
+    let first = start(17, 0).unwrap();
+    assert!(
+        matches!(start(51, 1), Err(ExecutionRefusal::Startup(error)) if error.kind() == io::ErrorKind::PermissionDenied)
+    );
+    let second = start(34, 0).unwrap();
+    for (grants, expected) in [(&first, 17), (&second, 34)] {
+        let config = grants.config();
+        // SAFETY: the live Execution owns these published grant handles.
+        let table =
+            unsafe { std::slice::from_raw_parts(config.capabilities, config.capabilities_len) };
+        let mut secrets = table.iter().filter(|row| row.is(GrantKind::Secret));
+        assert!(table.iter().any(|row| row.is(GrantKind::Cred)));
+        for material in [expected, expected + 1] {
+            let row = secrets.next().unwrap();
+            let secret = unsafe { &*(row.handle as *const hirsel_rt_host::secret::Granted) };
+            assert_eq!(&secret.secret.bytes.as_ref().unwrap()[..], &[material; 32]);
+        }
+    }
+}

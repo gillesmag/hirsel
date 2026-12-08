@@ -450,8 +450,8 @@ pub fn main(
         ))
     }
     let founder = args.get(argv, 10u64)
-    let single = founder == Some("single") && args.len(argv) == 12u64
-    let shared = (founder == Some("0") || founder == Some("1")) && args.len(argv) == 15u64
+    let single = founder == Some("single") && args.len(argv) == 14u64
+    let shared = (founder == Some("0") || founder == Some("1")) && args.len(argv) == 17u64
     if !single && !shared {
         return Error(refuse(err, "control", "invalid controller bootstrap", 64u8))
     }
@@ -464,6 +464,12 @@ pub fn main(
         },
     ) else {
         return Error(refuse(err, "control", "invalid fleet.bucket.recover_days", 64u8))
+    }
+    let Some(score_max_ppm) = count_arg(argv, args.len(argv) - 1, 4294967295u64) else {
+        return Error(refuse(err, "control", "invalid fleet.place.score_max_ppm", 64u8))
+    }
+    let Some(score_prefer_ppm) = zeroable_count_arg(argv, args.len(argv) - 2, score_max_ppm) else {
+        return Error(refuse(err, "control", "invalid fleet.place.score_prefer_ppm", 64u8))
     }
     let guard = BucketGuard(
         bucket: clone(places.bucket.bucket),
@@ -593,6 +599,8 @@ pub fn main(
             return Error(refuse(err, "control", "cannot read the control table", 74u8))
         },
     }
+    control.score_prefer_ppm = score_prefer_ppm
+    control.score_max_ppm = score_max_ppm
     control.place_host_max = host_max
     control.place_host_retained_max = host_retained_max
     control.place_batch = batch

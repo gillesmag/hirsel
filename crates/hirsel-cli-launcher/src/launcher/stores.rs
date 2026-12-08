@@ -105,7 +105,7 @@ impl Stores {
             )
             .map_err(|error| format!("packed launch config: {error}"))?;
             return Ok(Image {
-                sealed: super::sealed::Entry::check_recipe(&recipe.launch.grants)
+                sealed: super::sealed::Entry::packed_recipe(&recipe.launch.grants)
                     .map_err(|e| e.to_string())?,
                 services,
                 artifact: Artifact::Packed(super::PackedRelease {
