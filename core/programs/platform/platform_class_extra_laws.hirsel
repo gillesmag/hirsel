@@ -38,12 +38,308 @@ fn law14_hub_bucket(
     result.unwrap(store.open_authority(tasks, take authority, source.time, rnd, opts))
 }
 
+fn law14_stream(n: Net) -> (Socket, Socket) waits {
+    let (take accepting, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 1u16))
+    let mut listener = take accepting
+    let take outside = result.unwrap(host.connect(n, addr, Never))
+    let (take inside, _) = result.unwrap(host.accept(mut listener, Never))
+    (take inside, take outside)
+}
+
+type Law14Rows = store.Table[u64, u64]
+
+fn law14_schema(mut schema: store.Declare) -> Result[Law14Rows, store.Error] {
+    let table = store.declare_table(mut schema, "proof", std.codec.key_u64(), std.codec.of_u64())?
+    store.finish(mut schema, take table)
+}
+
+fn law14_first_call(
+    mut tx: store.Tx,
+    table: Law14Rows,
+    _who: runner.Caller,
+    take value: u64,
+) -> Result[u64, ()] {
+    store.put(mut tx, table, value, value + 1u64) ?=> |_| ()
+    Ok(value + 1u64)
+}
+
+fn law14_app(mut registry: runner.Registry[(), Law14Rows]) -> Result[(), runner.RegisterError] {
+    runner.transact_recovered(
+        mut registry,
+        code.describe(law14_first_call),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )
+}
+
+fn law14_identity(
+    _grant: (),
+    presented: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
+    if runner.fixture.presented(presented) != b"law-14-caller" {
+        return Error(Rejected)
+    }
+    Ok(Named(runner.BoundCaller(
+        caller: store.Caller(issuer: 2u8, subject: b"law-14-caller"),
+        expires_at_ms: None,
+    )))
+}
+
+// Start the Catalog's selected child on its actual simulated Bucket and call its application
+// through the connected Front after the Catalog accepts the Runner's Store proof.
+fn law14_serve_child(
+    mut r: Rig,
+    name: String,
+    source: s3.bucket.Bucket,
+    scratch: Dir,
+    rnd: Random,
+    n: Net,
+    tasks: Tasks,
+    tel: Telemetry,
+) waits {
+    let selected = serving_launches(r, name)
+    expect(list.len(selected) == 1u64, "Law 14: expected one seat for A")
+    let launch = view selected[0u64]
+    let ServingMode(gen, serving) = view launch.mode else {
+        fail("Law 14: A's seat did not start a serving child")
+    }
+    let Some(seat) = view launch.seat else {
+        fail("Law 14: A's serving child had no Bucket")
+    }
+    let n_place = 1048576u64
+    let mut sizes = store.default_settings()
+    sizes.resident_limit = Some(1048576u64)
+    sizes.pack_bytes = Some(65536u64)
+    sizes.group_bytes = Some(65536u64)
+    sizes.group_commits = Some(1u32)
+    let mut cfg: runner.PlaceConfig[
+        (),
+        Law14Rows,
+        (),
+        (),
+    ] = runner.PlaceConfig(
+        startup: None,
+        backing: runner
+            .seat(runner.SeatTuning(
+            lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+            level: runner.FLEET_BUCKET_LEVEL,
+            op_ms: 30000u64,
+            cache: None,
+        )),
+        sizes: take sizes,
+        selection: Current(serving.activation),
+        place: code.describe(law14_app),
+        n_place,
+        schema: code.describe(law14_schema),
+        session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
+        max_sessions: 1u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks,
+        clock: source.time,
+        random: rnd,
+        telemetry: tel,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
+        wire: Some(runner.wire(code.describe(law14_identity), 4096u64, 65536u64)),
+        grants: Some(runner.Grants(
+            attempt: None,
+            call: None,
+            claim: None,
+            bind: Some(runner.Mint(
+                seed: (),
+                mint: fn(_seed: (), _rows: Law14Rows, _input: ()) -> Result[(), Capacity] {
+                    Ok(())
+                },
+                mint_bytes: 4096u64,
+                mint_steps: runner.DEFAULT_STEPS,
+            )),
+        )),
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
+    let (take front, take outside) = law14_stream(n)
+    let (take lifecycle, take control) = law14_stream(n)
+    let root_key = result.unwrap(secret.seal(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "kdf"))
+    let start = runner.SeatStartup(
+        fields: runner.ServingFields(
+            n_place,
+            n_place_explicit: true,
+            revision: clone(launch.assembly),
+            digest: clone(launch.assembly),
+            target: "x86_64-unknown-linux-gnu",
+            wake: true,
+            idle_ms: serving.idle,
+            store_id: serving.store_id,
+            witness: 0u64,
+            move_envelope: clone(serving.move_envelope),
+            generation: gen,
+            seated: true,
+            has_places: false,
+            classes: list.new(),
+            retention: list.new(),
+        ),
+        front: take front,
+        lifecycle: take lifecycle,
+        scratch,
+        seat: runner.ServedSeat(
+            endpoint: source.endpoint,
+            bucket: s3.Bucket(
+                endpoint: string.from(seat.endpoint),
+                aws_region: string.from(seat.aws_region),
+                bucket: string.from(seat.bucket),
+                prefix: string.from(seat.prefix),
+                style: Virtual,
+            ),
+            credentials: std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take root_key, ""),
+        ),
+    )
+    let child_bytes = 100663296u64
+    cfg.session = result.unwrap(runner.place_wire_for_root(cfg, child_bytes))
+    let (take stop_to, take incoming): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let take running = task.spawn(
+        tasks,
+        bytes child_bytes,
+        (take start, take cfg, take incoming),
+        fn(
+            take job: (runner.SeatStartup, runner.PlaceConfig[(), Law14Rows, (), ()], Receiver[()]),
+        ) -> Result[runner.Ended, runner.StartError] waits {
+            let (take startup, take config, take stop_child) = take job
+            runner.serve_simulated_seat(take startup, take config, take stop_child)
+        },
+    )
+    let (take input, take output) = net.split(take control)
+    let mut reader = take input
+    let mut writer = take output
+    let Some(opened) = launcher.read_frame(mut reader, Never) else {
+        match task.join(take running) {
+            Ok(Error(why)) => fail(runner.start_text(why)),
+            _ => fail("Law 14: A closed before its Store proof"),
+        }
+    }
+    let wire_reply: std.codec.Codec[runner.HostReply] = std.codec.of()
+    let PlaceOpened(proof) = result.unwrap(std.codec.decode(wire_reply, opened)) else {
+        fail("Law 14: A did not send PlaceOpened")
+    }
+    let child = last(r, name)
+    let verified = launcher.place_reply(mut r.f, clone(child), PlaceOpened(clone(proof)))
+    if let Placed(_, PlaceRefused(why)) = view verified {
+        fail("Law 14: launcher refused \(name): \(why)")
+    }
+    let outbound = apply_from_launcher(mut r, Got(take verified))
+    if !saw_accept(outbound) {
+        for request in outbound {
+            if let Kill(_) = request {
+                fail("Law 14: Catalog 2 killed \(name) during open")
+            }
+            if let SuspendServing(_) = request {
+                fail("Law 14: Catalog 2 suspended \(name) during open")
+            }
+        }
+        fail("Law 14: Catalog 2 declined \(name): \(vol_read(r.h, name).last)")
+    }
+    pump(mut r, take outbound)
+    let command_codec: std.codec.Codec[runner.HostCommand] = std.codec.of()
+    let mut accepted: Bytes = list.new()
+    result.unwrap(std.codec.encode(command_codec, mut accepted, HostStoreAccepted))
+    assert(launcher.send_frame(mut writer, accepted, Never))
+    let (take listening, addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 4u16))
+    let funding = result.unwrap(runner.wire_front_funding(proof.ingress_sockets, 262144u64, false))
+    let (take front_control, take mailbox) = runner.front_group_control(8u64)
+    let take ingress = task.spawn(
+        tasks,
+        bytes funding.group_bytes,
+        (
+            take listening,
+            take outside,
+            tasks,
+            source.time,
+            gen,
+            proof.ingress_sockets,
+            funding,
+            take mailbox,
+        ),
+        fn(
+            take job: (
+                Listener,
+                Socket,
+                Tasks,
+                Clock,
+                u64,
+                u64,
+                runner.FrontFunding,
+                runner.FrontMailbox,
+            ),
+        ) -> Result[(), NetError] waits {
+            let (
+                take l,
+                take stream,
+                workers,
+                time,
+                generation,
+                sockets,
+                fund,
+                take commands,
+            ) = take job
+            let mut http = std.http.defaults()
+            http.sockets_max = sockets
+            runner.serve_front_group(
+                Some(take l),
+                take stream,
+                workers,
+                time,
+                take http,
+                generation,
+                fund,
+                take commands,
+                None,
+            )
+        },
+    )
+    let keys = result.unwrap(runner.client.entry_keys(code.describe(law14_app)))
+    let mut client = result
+        .unwrap(runner.client.client_at(
+        tasks,
+        runner.client.worker_cost(SocketWithProvider),
+        n,
+        source.time,
+        rnd,
+        keys,
+        std.wsock.defaults(std.http_origin.native_origin()),
+        addr,
+        b"127.0.0.1",
+        runner.credential.fixed(runner.fixture.token(b"law-14-caller")),
+        None,
+        5000u64,
+    ))
+    let entry = runner.client.transact_entry(code.describe(law14_first_call))
+    let called = result.unwrap(runner.client.call(mut client, entry, 7u64, 5000u32))
+    let runner.client.Returned(Ok(8u64)) = view called.answer else {
+        fail("Law 14: A did not serve its first call")
+    }
+    let _ = take client
+    result.unwrap(channel.send(stop_to, ()))
+    let child_exit = task.join(take running)
+    let _ = (take reader, take writer, take front_control)
+    let _ = task.cancel_join(take ingress)
+    match take child_exit {
+        Ok(Ok(Stopped(_))) => (),
+        Ok(Error(why)) => fail(runner.start_text(why)),
+        _ => fail("Law 14: A did not stop cleanly"),
+    }
+}
+
 @test
 fn class_registry_survives_the_loss_of_node_state(
     d: Dir,
     c: Clock,
     rnd: Random,
     tasks: Tasks,
+    n: Net,
+    tel: Telemetry,
 ) -> Result[(), ()] waits {
     let mut prefix = string.with_capacity(64u64)
     string.push(mut prefix, "law14-hub-")
@@ -209,7 +505,15 @@ fn class_registry_survives_the_loss_of_node_state(
     }
     expect(hub2_row.incarnation >= 2u64, "Law 14 (A4d #2): hub incarnation did not shift")
     class_on(mut cat2, 8u32)
-    must(enroll(mut cat2.h, 7u64, join_seed()), "enroll Catalog 2")
+    let mut gateway = join_seed()
+    gateway
+        .bucket = operator.BucketCoordinates(
+        endpoint: "http://s3.test:8080",
+        aws_region: "us-east-1",
+        name: "bucket",
+        prefix: "f/",
+    )
+    must(enroll(mut cat2.h, 7u64, gateway), "enroll Catalog 2")
     expect(
         cat2.h.catalog_instance != cat1_instance,
         "Law 14: rebuilt Catalog reused the lost Catalog's instance id",
@@ -232,6 +536,7 @@ fn class_registry_survives_the_loss_of_node_state(
         "Law 14 (A4d #2): shifted hub_incarnation changed the class tag",
     )
 
+    launcher.installed_image(mut cat2.f, image(), 1048576u64)
     let class_limit = runner.place_class(0u32, tag, 8u32)
     for (
         application,
@@ -278,7 +583,7 @@ fn class_registry_survives_the_loss_of_node_state(
     expect(want_a.group == place_a && has_group(cat2, place_a), "Law 14: child A fill/want wrong")
     let bound_a = order_place(mut cat2, rnd, place_a, want_a.place)
     expect(option.is_none(error_on(cat2, bound_a)), "Law 14: Catalog 2 refused A's seat")
-    answer_opened(mut cat2, place_a, 1u64)
+    law14_serve_child(mut cat2, place_a, bucket, root, rnd, n, tasks, tel)
     expect(
         launches(cat2, place_a) == 1u64 && is_dirty(cat2, place_a, 1u64),
         "Law 14: A did not start",
@@ -329,7 +634,7 @@ fn class_registry_survives_the_loss_of_node_state(
     expect(want_d.group == place_d, "Law 14: the retry asked Fleet for the wrong child")
     let bound_d = order_place(mut cat2, rnd, place_d, want_d.place)
     expect(option.is_none(error_on(cat2, bound_d)), "Law 14: Catalog 2 refused D's seat")
-    answer_opened(mut cat2, place_d, 1u64)
+    law14_serve_child(mut cat2, place_d, bucket, root, rnd, n, tasks, tel)
 
     // 1d. Removing B on Catalog 2 (handed = Some(cat1_instance)): Catalog 2 answers Lost and
     //     Hub keeps retired = false.

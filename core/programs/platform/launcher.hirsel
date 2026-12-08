@@ -885,6 +885,13 @@ pub fn installed_image(mut f: Fake, take assembly: Bytes, n_place: u64) {
     map.insert(mut f.image_places, take assembly, n_place)
 }
 
+// Supplies the fixture's default allowance when it has no verified image for the assembly.
+pub fn default_image_allowance(mut f: Fake, assembly: Bytes, n_place: u64) {
+    if !map.contains(f.image_places, assembly) {
+        installed_image(mut f, clone(assembly), n_place)
+    }
+}
+
 // The simulated assembly record's recipe R (None models an assembly record with no R,
 // which Store-opening launches refuse with no fallback; 9431 §3.6).
 pub fn installed_recipe(mut f: Fake, take assembly: Bytes, take recipe: Option[Bytes]) {

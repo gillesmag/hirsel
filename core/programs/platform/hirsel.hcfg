@@ -232,6 +232,10 @@ pkg_v1.Package(
                 "platform@1/platform/bucket_activation_witness_distinguishes_prepared",
                 TestRun(root_limit: Some(134217728)),
             ),
+            (
+                "platform@1/platform/class_registry_survives_the_loss_of_node_state",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("platform@1/platform/replaced_catalog", TestRun(root_limit: Some(134217728))),
             (
                 "platform@1/platform/catalog_refusal_ends_attachment",
