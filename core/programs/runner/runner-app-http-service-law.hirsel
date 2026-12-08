@@ -236,15 +236,18 @@ fn svc_callback(
     tx: LocalTx,
 ) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let path = std.http.path(req)
-    if path == b"/who" || path == b"/missing" || path == b"/stolen" {
+    if path == b"/who" || path == b"/missing" {
         let answer = local.call(tx, svc_who_entry(), (), 1000u32)
         if let Ok(Returned(Ok(subject))) = view answer {
             return svc_text(200u16, clone(subject))
         }
         return std.http.empty_reply(svc_status(answer), false)
     }
-    if path == b"/add" {
+    if path == b"/add" || path == b"/stolen" {
         let answer = local.call(tx, svc_add_entry(), 5u32, 1000u32)
+        if let Ok(Refused(NotAllowed)) = view answer {
+            return svc_text(403u16, b"not_allowed")
+        }
         let status = svc_status(answer)
         return svc_text(status, string.into_bytes(string.from("total=\(svc_total(answer))")))
     }
@@ -527,8 +530,8 @@ fn svc_http(
     )
 }
 
-// `/stolen`, registered in another app with the same provider, principal and callees as
-// the destination slot, then moved into this one.
+// `/stolen` takes slot zero in its own app. The receiving app's `/add` holds
+// slot zero with the same provider, principal and callees.
 fn svc_stolen(r: Random, sources: SvcSources) -> HttpHandlerRoute[SvcApp] {
     let (to, _reports): (Sender[SvcReport], Receiver[SvcReport]) = channel.new(1u64)
     let mut donor = svc_http(svc_seed(take to), list.new())
@@ -554,8 +557,8 @@ fn svc_config(
     list.push(mut managed, svc_stolen(r, sources))
     let mut app = svc_http(take seed, take managed)
     for path in [
-        "/who",
         "/add",
+        "/who",
         "/revoke",
         "/release",
         "/unlisted",
@@ -656,6 +659,29 @@ fn svc_expect(
     }
 }
 
+// Both paths call the same increment. Restoring the valid authority must add
+// exactly five to the last observed total, exposing any write by the refused call.
+fn svc_refused_authority_write(
+    n: Net,
+    c: Clock,
+    addr: Addr,
+    mode: Latest[u32],
+    path: String,
+    prior: u32,
+) waits {
+    svc_expect(n, c, addr, path, "guest", 403u16, b"not_allowed")
+    latest.publish(mode, arc.new(0u32))
+    svc_expect(
+        n,
+        c,
+        addr,
+        "/add",
+        "guest",
+        200u16,
+        string.as_bytes(string.from("total=\(prior + 5u32)")),
+    )
+}
+
 fn svc_end(take served: fixture.Fixture, take sources: SvcSources) waits {
     app_http_law_end(take served)
     let SvcSources(service: take service, missing: take missing, tasks: take running) = take sources
@@ -688,18 +714,19 @@ fn app_http_service_callback_authority(
     let addr = app_http_law_addr(served)
     svc_expect(n, c, addr, "/who", "guest", 200u16, b"service")
     svc_expect(n, c, addr, "/sibling", "guest", 200u16, b"guest")
+    svc_expect(n, c, addr, "/sibling", "member", 200u16, b"member")
     svc_expect(n, c, addr, "/add", "guest", 200u16, b"total=5")
     for path in ["/unlisted", "/ingress", "/kind", "/mode", "/missing"] {
         svc_expect(n, c, addr, path, "guest", 403u16, b"")
     }
     // Another principal, the anonymous issuer and a token the binder rejects.
+    let mut total = 5u32
     for wrong in [2u32, 3u32, 4u32] {
         latest.publish(mode, arc.new(wrong))
         svc_expect(n, c, addr, "/who", "guest", 403u16, b"")
-        svc_expect(n, c, addr, "/add", "guest", 403u16, b"total=0")
+        svc_refused_authority_write(n, c, addr, mode, "/add", total)
+        total += 5u32
     }
-    latest.publish(mode, arc.new(0u32))
-    svc_expect(n, c, addr, "/add", "guest", 200u16, b"total=10")
     svc_end(take served, take sources)
     Ok(())
 }
@@ -878,12 +905,14 @@ fn app_http_service_route_keeps_its_policy(
     trace_sink: Telemetry,
 ) -> Result[(), ()] waits {
     let (to, _reports): (Sender[SvcReport], Receiver[SvcReport]) = channel.new(8u64)
-    let sources = svc_sources(tasks, latest.new(arc.new(0u32)))
+    let mode = latest.new(arc.new(0u32))
+    let sources = svc_sources(tasks, mode)
     let config = svc_config(c, r, tasks, n, trace_sink, sources, svc_seed(take to), false)
     let served = result.unwrap(fixture.start(take config, 5000u64))
     let addr = app_http_law_addr(served)
-    svc_expect(n, c, addr, "/stolen", "guest", 403u16, b"")
     svc_expect(n, c, addr, "/who", "guest", 200u16, b"service")
+    svc_expect(n, c, addr, "/add", "guest", 200u16, b"total=5")
+    svc_refused_authority_write(n, c, addr, mode, "/stolen", 5u32)
     svc_end(take served, take sources)
     Ok(())
 }
