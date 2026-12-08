@@ -29,7 +29,14 @@ pub(super) fn gap(
     let start = left.map_or(0, |i| i + 1);
     let mut docs = smallvec::SmallVec::<[Doc; 8]>::new();
     let mut previous = left.map(|i| tree.tokens[i as usize]);
-    let mut item_boundary = matches!(layout, Gap::Items);
+    // An authored blank line already separates the items. In particular,
+    // a marker immediately after an item can precede that separation.
+    let mut item_boundary = matches!(layout, Gap::Items)
+        && left.is_some_and(|left| {
+            !tree.tokens[left as usize..=right as usize]
+                .windows(2)
+                .any(|pair| blank(source, pair[0], pair[1]))
+        });
     for &comment in &tree.tokens[start as usize..right as usize] {
         debug_assert!(comment.kind.is_trivia());
         if previous.is_some() && !comment.line_before {

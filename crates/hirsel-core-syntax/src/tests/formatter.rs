@@ -399,6 +399,37 @@ fn formatter_anchors_verbatim_bytes_around_generated_whitespace_and_commas() {
 }
 
 #[test]
+fn formatter_preserves_hero_markers_and_keeps_the_result_with_the_parameter_closer() {
+    let input = "\
+// hero:begin
+pub fn save(mut tx: store.Tx, notes: Notes, _who: runner.Caller, take note: (u32, Note)) -> Result[
+    (), String] {
+    Ok(())
+}
+// hero:end
+
+fn notes_table(notes: Notes) -> Notes { clone(notes) }
+";
+    let expected = "\
+// hero:begin
+pub fn save(
+    mut tx: store.Tx,
+    notes: Notes,
+    _who: runner.Caller,
+    take note: (u32, Note),
+) -> Result[(), String] {
+    Ok(())
+}
+// hero:end
+
+fn notes_table(notes: Notes) -> Notes {
+    clone(notes)
+}
+";
+    assert_eq!(formatted(input, ParseMode::Source), expected);
+}
+
+#[test]
 fn formatter_uses_the_header_suffix_to_choose_parameter_layout() {
     let name = "n".repeat(70);
     let input = format!("pub fn make[T,](value: {name}, next: T) -> Result[T, Failure] waits");
