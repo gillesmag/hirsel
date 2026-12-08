@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from perf_board import output, wire
-from perf_board.nightly import OUTCOMES
+from perf_board.nightly import CROSS_PLACE_ROWS, OUTCOMES, row_metrics
 
 
 SEVERITY = ("failed", "timed-out", "startup-failed", "refused", "unavailable",
@@ -53,7 +53,7 @@ def nightly(state):
     try:
         report = json.loads((state / "nightly/latest.json").read_bytes())
     except FileNotFoundError:
-        return "Nightly · 0 rows admitted · awaiting the first qualified run"
+        return "Nightly · 0 rows admitted · awaiting the first qualified run\n\n" + cross_place({})
     admitted = wire.count(report["admitted"], "admitted rows")
     measured = wire.count(report["measured"], "measured rows")
     previous = report["admitted_week_ago"]
@@ -68,7 +68,24 @@ def nightly(state):
         rows = wire.count(frames["rows"], "Frames rows")
         over = wire.count(report["frames_over"]["head"], "head frames over budget")
         fields.append(f"Frames {paired}/{rows} paired, {over} over budget")
-    return f"Nightly · {' · '.join(fields)} · admitted a week ago {previous}"
+    return f"Nightly · {' · '.join(fields)} · admitted a week ago {previous}\n\n" + cross_place(
+        report.get("cross_place", {}))
+
+
+def cross_place(results):
+    wire.object_fields(results, set(), CROSS_PLACE_ROWS)
+    lines = ["| Workload | Disk p50 / p99 | Streamed Bucket p50 / p99 |", "| --- | ---: | ---: |"]
+    for row, name in CROSS_PLACE_ROWS.items():
+        metrics = results.get(row)
+        if metrics is None:
+            lines.append(f"| {name} | Awaiting qualified measurement | Awaiting qualified measurement |")
+            continue
+        wire.object_fields(metrics, row_metrics(row))
+        def display(backing):
+            p50, p99 = (wire.count(metrics[f"{backing}_p{p}_ns"], "cross-Place latency") for p in (50, 99))
+            return f"{p50 / 1000:,.1f} / {p99 / 1000:,.1f} µs"
+        lines.append(f"| {name} | {display('disk')} | {display('bucket')} |")
+    return "\n".join(lines)
 
 
 def publish(store, catalog, destination, *, wait=True):

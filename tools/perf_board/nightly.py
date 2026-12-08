@@ -23,6 +23,12 @@ PAIR_COUNT = 5
 QUALIFY_COUNT = 3
 LEASE_SECONDS = 20 * 60
 
+CROSS_PLACE_ROWS = {
+    "cross-place/read-only": "Cross-Place read-only call",
+    "cross-place/recovered-write": "Cross-Place recovered write",
+}
+CROSS_PLACE_BACKINGS = ("disk", "bucket")
+
 
 def i9_host():
     host = os.environ.get("HIRSEL_I9_HOST", "")
@@ -33,6 +39,12 @@ def i9_host():
 
 def row_metrics(row):
     """The metrics a row's sample carries, with how each is compared."""
+    if row in CROSS_PLACE_ROWS:
+        names = ["p50_ns", "p99_ns"]
+        if row == "cross-place/recovered-write":
+            names += ["caller_started_p50_ns", "callee_wire_p50_ns", "caller_fold_p50_ns",
+                      "transport_p50_ns", "durable_path_p50_ns"]
+        return {f"{backing}_{name}": RATIO for backing in CROSS_PLACE_BACKINGS for name in names}
     if not row.startswith("frames/"):
         return {"wall": RATIO, "cycles": RATIO, "peak_rss": RATIO}
     return {"over": COUNT} if row.endswith("/over_budget") else {"work_ns": RATIO}
@@ -89,6 +101,15 @@ def pair_document(raw):
                     continue
                 wire.require(type(value) in (float, int) and math.isfinite(value) and value > 0
                              and (metric == "wall" or type(value) is int), "invalid physical measurement")
+            if row in CROSS_PLACE_ROWS:
+                metrics = sample["metrics"]
+                for backing in CROSS_PLACE_BACKINGS:
+                    p50 = metrics[f"{backing}_p50_ns"]
+                    wire.require(metrics[f"{backing}_p99_ns"] >= p50, "cross-Place p99 is below p50")
+                    if row == "cross-place/recovered-write":
+                        transport = metrics[f"{backing}_transport_p50_ns"]
+                        durable = metrics[f"{backing}_durable_path_p50_ns"]
+                        wire.require(transport + durable == p50, "cross-Place latency split does not match p50")
     if is_control:
         wire.require(len({arm["kit_sha256"] for arm in receipt["arms"].values()}) == 1,
                      "control arms must use the same exact kit")
@@ -297,6 +318,13 @@ def _frames_over(pairs):
             for arm in ("base", "head")}
 
 
+def _cross_place(pairs, readings):
+    """Report head latency in ns, as the median of the five qualified windows."""
+    return {row: {metric: median(pair["arms"]["head"]["samples"][row]["metrics"][metric] for pair in pairs)
+                  for metric in row_metrics(row)}
+            for row in CROSS_PLACE_ROWS if row in readings}
+
+
 def summarize(state, night, base, head, outcome, files, *, reason=None, waits=(), kits=None):
     """Record one night. `base` is the head of the last complete or rebased night, None before the first."""
     day = date.fromisoformat(night)
@@ -348,6 +376,7 @@ def summarize(state, night, base, head, outcome, files, *, reason=None, waits=()
                   "waits": list(waits), "kits": kits}
         if outcome == "complete":
             result["frames_over"] = _frames_over(pairs)
+            result["cross_place"] = _cross_place(pairs, readings)
         retain_pairs(root, pairs)
         if retired:
             atomic_write_json(root / "admission.json", policy)

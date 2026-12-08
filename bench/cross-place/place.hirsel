@@ -1,0 +1,251 @@
+const N_PLACE: u64 = 1048576u64
+
+type Backing = Directory(Dir) | Bucket
+
+pub fn disk(
+    d: Dir,
+    n: Net,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    telemetry: Telemetry,
+) -> Result[(), Exit] waits {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        c,
+        code.describe(workload.register),
+        code.describe(workload.schema),
+        code.describe(serve_disk),
+    )? else {
+        return Ok(())
+    }
+    prepare(Directory(d), n, c, r, tasks, a, process, errors, telemetry)
+}
+
+pub fn bucket(
+    n: Net,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    telemetry: Telemetry,
+) -> Result[(), Exit] waits {
+    let Some(
+        _,
+    ) = runner.launch_factory(
+        c,
+        code.describe(workload.register),
+        code.describe(workload.schema),
+        code.describe(serve_bucket),
+    )? else {
+        return Ok(())
+    }
+    prepare(Bucket, n, c, r, tasks, a, process, errors, telemetry)
+}
+
+fn seat() -> runner.Backing {
+    runner
+        .seat(runner.SeatTuning(
+        lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        level: runner.FLEET_BUCKET_LEVEL,
+        op_ms: 3750u64,
+        cache: None,
+    ))
+}
+
+fn serve_disk(
+    d: Dir,
+    n: Net,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    telemetry: Telemetry,
+) -> Result[(), Exit] waits {
+    serve(Directory(d), n, c, r, tasks, a, process, errors, telemetry)
+}
+
+fn serve_bucket(
+    n: Net,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    telemetry: Telemetry,
+) -> Result[(), Exit] waits {
+    serve(Bucket, n, c, r, tasks, a, process, errors, telemetry)
+}
+
+fn settings(
+    backing: Backing,
+    n: Net,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    a: Args,
+    t: Telemetry,
+) -> Result[runner.PlaceSetup[workload.Seed, workload.Tables, ()], runner.MainError] {
+    let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())
+    session.n_granted = 131072u64
+    Ok(runner.PlaceSetup(
+        startup: None,
+        backing: match backing {
+            Directory(d) => runner.disk_backing(d),
+            Bucket => seat(),
+        },
+        sizes: store.default_settings(),
+        selection: runner.launch_selection(a) ?=> Usage,
+        place: code.describe(workload.register),
+        n_place: N_PLACE,
+        schema: code.describe(workload.schema),
+        session: take session,
+        max_sessions: 4u64,
+        proxies: list.new(),
+        publisher_bytes: Some(67108864u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks,
+        clock: c,
+        random: r,
+        telemetry: t,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 2000u64),
+        trigger_entries: workload.entries(),
+        idle: None,
+        http: None,
+        members: None,
+    ))
+}
+
+fn prepare(
+    backing: Backing,
+    n: Net,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    t: Telemetry,
+) -> Result[(), Exit] waits {
+    runner.store_place(
+        process,
+        errors,
+        tasks,
+        scoped fn() -> Result[
+            runner.PlaceSetup[workload.Seed, workload.Tables, ()],
+            runner.MainError,
+        ] {
+            settings(backing, n, c, r, tasks, a, t)
+        },
+    )
+}
+
+fn identity() -> runner.Caller {
+    store.Caller(issuer: 2u8, subject: b"cross-place-benchmark")
+}
+
+fn bind(
+    _grant: workload.Seed,
+    _presented: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
+    Ok(Named(runner.BoundCaller(caller: identity(), expires_at_ms: None)))
+}
+
+fn call_mint(
+    seed: workload.Seed,
+    _h: workload.Tables,
+    _request: (),
+) -> Result[workload.Seed, Capacity] {
+    Ok(workload.Seed(clock: seed.clock, worker: channel.sender(seed.worker)))
+}
+
+fn attempt_mint(
+    seed: workload.Seed,
+    h: workload.Tables,
+    _ctx: runner.TriggerContext,
+) -> Result[workload.Seed, Capacity] {
+    call_mint(seed, h, ())
+}
+
+fn serve(
+    backing: Backing,
+    n: Net,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    a: Args,
+    process: Process,
+    errors: Stderr,
+    t: Telemetry,
+) -> Result[(), Exit] waits {
+    let (to, inbox): (Sender[workload.Request], Receiver[workload.Request]) = channel.new(1u64)
+    let worker = workload.Worker(inbox: take inbox, tasks, net: n, clock: c, random: r)
+    let running = task.spawn(tasks, bytes 16777216u64, take worker, workload.exchange)
+    let result = runner.serve_main(
+        process,
+        errors,
+        tasks,
+        scoped fn(take stop: Receiver[()]) -> Result[runner.Ended, runner.MainError] waits {
+            let setup = settings(backing, n, c, r, tasks, a, t)?
+            let mut entries = runner.triggers.empty_entries()
+            result
+                .unwrap(runner.triggers.allow(
+                mut entries,
+                result.unwrap(runner.triggers.granted(code.describe(workload.read_turn))),
+            ))
+            let grants = runner.Grants(
+                attempt: Some(runner.Mint(
+                    seed: workload.Seed(clock: c, worker: channel.sender(to)),
+                    mint: attempt_mint,
+                    mint_bytes: 65536u64,
+                    mint_steps: runner.DEFAULT_STEPS,
+                )),
+                call: Some(runner.CallMint(
+                    mint: runner.Mint(
+                        seed: workload.Seed(clock: c, worker: channel.sender(to)),
+                        mint: call_mint,
+                        mint_bytes: 65536u64,
+                        mint_steps: runner.DEFAULT_STEPS,
+                    ),
+                    entries: take entries,
+                )),
+                claim: None,
+                bind: Some(runner.Mint(
+                    seed: workload.Seed(clock: c, worker: channel.sender(to)),
+                    mint: call_mint,
+                    mint_bytes: 65536u64,
+                    mint_steps: runner.DEFAULT_STEPS,
+                )),
+            )
+            let served = runner.place_config(
+                take setup,
+                Some(runner.wire(code.describe(bind), 4096u64, runner.DEFAULT_STEPS)),
+                Some(take grants),
+                Some(identity()),
+            )
+                ?=> Start
+            Ok(
+                runner.serve_installed(
+                    a,
+                    take served,
+                    take stop,
+                    result.unwrap(runner.status_root()),
+                    errors,
+                )
+                    ?=> Start,
+            )
+        },
+    )
+    let _ = task.cancel_join(take running)
+    take result
+}

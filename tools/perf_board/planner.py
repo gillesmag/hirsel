@@ -22,7 +22,7 @@ from perf_board.nightly import (COUNT, PAIR_COUNT, QUALIFY_COUNT, admit, anchor,
                                 i9_host, pair_receipt, read_json, row_metrics, summarize, windows)
 
 ROOT = Path(__file__).resolve().parents[2]
-KITS = ("awfy", "langarena", "frames")
+KITS = ("awfy", "langarena", "frames", "cross-place")
 TARGET = "root//bench/perf-canary:board-"
 PREP_DEADLINE = time(20, 0)
 LAST_START = time(23, 35)
@@ -266,6 +266,7 @@ def write_plans(directory, store, reservation, base, head, orders):
     arms = {}
     for arm, commit in (("base", base), ("head", head)):
         pins = wire.decode((store / commit / "pins.json").read_bytes())
+        wire.object_fields(pins, set(KITS))
         if places[arm] == arm:
             for name in KITS:
                 (directory / arm / name).mkdir(parents=True)
@@ -346,8 +347,9 @@ class Planner:
 
     def produce(self, commit, run):
         """HEAD's kits in the store with their pins, built unless a qualify already stored them today."""
-        if (self.store / commit / "pins.json").exists():
-            return wire.decode((self.store / commit / "pins.json").read_bytes())
+        cached = read_json(self.store / commit / "pins.json", {})
+        if cached.keys() == set(KITS):
+            return cached
         run.mkdir(parents=True, exist_ok=True)
         built = self.kiln.build(commit, run)
         perf_pair, _ = _pair_tools()
@@ -435,8 +437,8 @@ class Planner:
                     raise Ended("rebased", "base kits missing")
                 first = ["base", "head"] if now.date().toordinal() % 2 == 0 else ["head", "base"]
                 orders = [first if index % 2 == 0 else first[::-1] for index in range(PAIR_COUNT)]
-                plans = write_plans(evidence / "plans", self.store, self.reservation(), base, head, orders)
                 try:
+                    plans = write_plans(evidence / "plans", self.store, self.reservation(), base, head, orders)
                     results = [preflight(plan, evidence) for plan in plans]
                     wire.require(all(result == results[0] for result in results)
                                  and (results[0]["base"], results[0]["head"]) == (base, head),

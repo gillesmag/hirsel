@@ -1,0 +1,132 @@
+fn call[A: codec, R: codec](
+    mut client: runner.client.Client,
+    entry: runner.client.Callee[A, R],
+    take arg: A,
+    operation: String,
+) -> R waits {
+    let runner.client.Replied(
+        answer: take answer,
+        ..,
+    ) = result.unwrap(runner.client.call(mut client, entry, take arg, workload.DEADLINE_MS))
+    match take answer {
+        Returned(take value) => take value,
+        Failed(fault) => unexpected(operation, "failed", fault),
+        Refused(reason) => unexpected(operation, "refused", reason),
+        Abandoned => fail("cross-Place probe: call abandoned"),
+    }
+}
+
+fn unexpected[T: codec](operation: String, outcome: String, reason: T) -> Never {
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(std.codec.of(), mut raw, reason))
+    let mut message = string.from("cross-Place probe: ")
+    string.push(mut message, operation)
+    string.push(mut message, " ")
+    string.push(mut message, outcome)
+    string.push(mut message, " with Wire code ")
+    std.hex.encode(mut message, raw)
+    fail(take message)
+}
+
+fn write_turn(
+    mut caller: runner.client.Client,
+    clock: Clock,
+    take turn: workload.Turn,
+) -> workload.WriteSample waits {
+    let id = result
+        .unwrap(call(
+        mut caller,
+        runner.client.transact_entry(code.describe(workload.schedule)),
+        take turn,
+        "schedule",
+    ))
+    let cutoff = host.mono_ns(clock) + 10000000000u64
+    let poll = runner.client.unrecovered_entry(code.describe(workload.poll))
+    loop {
+        let now = host.mono_ns(clock)
+        assert(now < cutoff)
+        host.sleep_until(clock, now + 10000000u64)
+        if let Some(take ready) = result.unwrap(call(mut caller, poll, id, "poll")) {
+            return take ready
+        }
+    }
+}
+
+fn number[A: integer](a: Args, index: u64) -> A {
+    let Some(value) = args.get(a, index) else {
+        fail("cross-Place probe: missing argument")
+    }
+    result.unwrap(int.parse(value))
+}
+
+fn receipt(out: Stdout, take label: String, fields: List[u64]) waits {
+    let mut line = take label
+    for field in fields {
+        string.push(mut line, " ")
+        string.push_u64(mut line, field)
+    }
+    string.push(mut line, "\n")
+    result.unwrap(stdout.write(out, line))
+}
+
+pub fn main(
+    a: Args,
+    n: Net,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    out: Stdout,
+) -> Result[(), Exit] waits {
+    assert(args.len(a) == 4u64)
+    let port: u16 = number(a, 0u64)
+    let remote: u16 = number(a, 1u64)
+    let warmup: u64 = number(a, 2u64)
+    let samples: u64 = number(a, 3u64)
+    let read = runner.client.granted_entry(code.describe(workload.read_turn))
+    let schedule = runner.client.transact_entry(code.describe(workload.schedule))
+    let poll = runner.client.unrecovered_entry(code.describe(workload.poll))
+    let keys: List[
+        Bytes,
+    ] = [
+        runner.client.entry_key(read),
+        runner.client.entry_key(schedule),
+        runner.client.entry_key(poll),
+    ]
+    let mut caller = workload.dial(tasks, n, c, r, port, keys)
+    let total = warmup + samples
+    let seeded = write_turn(mut caller, c, workload.Turn(port: remote, next: 1u64))
+    assert(seeded.reply.value == 1u64)
+    for i in 0u64 .. total {
+        let reply = call(mut caller, read, workload.Turn(port: remote, next: 0u64), "read")
+        assert(reply.value == 1u64)
+        if i >= warmup {
+            receipt(out, "read", [reply.started, reply.ended, reply.version])
+        }
+    }
+    for i in 0u64 .. total {
+        let next = i + 2u64
+        let got = write_turn(mut caller, c, workload.Turn(port: remote, next: next))
+        assert(got.reply.value == next)
+        if i >= warmup {
+            receipt(
+                out,
+                "write",
+                [
+                    got.started,
+                    got.reply.started,
+                    got.reply.ended,
+                    got.ended,
+                    got.caller_before,
+                    got.caller_after,
+                    got.reply.version,
+                    got.reply.value,
+                ],
+            )
+        }
+    }
+    let final = call(mut caller, read, workload.Turn(port: remote, next: total), "final read")
+    assert(final.value == total + 1u64)
+    receipt(out, "done", [total])
+    runner.client.close(take caller)
+    Ok(())
+}

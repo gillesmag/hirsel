@@ -1,0 +1,26 @@
+pkg_v1.Package(
+    name: "local/cross_place",
+    version: "1.0.0",
+    min_hirsel: "0.4.4",
+    charge: ChargeV1,
+    sources: [
+        ("place.hirsel", "place"),
+        ("probe.hirsel", "probe"),
+        ("workload.hirsel", "workload"),
+    ],
+    dependencies: [
+        (
+            "s3",
+            Published(
+                package: "hirsel.ai/s3",
+                major: 1,
+                root: "sha256:5ee77195717c1e92beee4ebc5e130ef7c2488ec2f906b2156f1e1b932eb1ec99",
+                locator: Registry("https://pkg.hirsel.ai"),
+                authority: [Net, Clock, Random, Tasks, Secret, Cred],
+            ),
+        ),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        ("store", Toolchain(package: "store", major: 1, authority: [])),
+        ("runner", Toolchain(package: "runner", major: 1, authority: [])),
+    ],
+)

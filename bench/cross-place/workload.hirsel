@@ -1,0 +1,280 @@
+pub const DEADLINE_MS: u32 = 5000
+
+pub type Turn: codec + send {
+    port: u16,
+    next: u64,
+}
+
+pub type WireSample: codec + send {
+    value: u64,
+    started: u64,
+    ended: u64,
+    version: u64,
+}
+
+pub type WriteSample: codec + send {
+    reply: WireSample,
+    started: u64,
+    ended: u64,
+    caller_before: u64,
+    caller_after: u64,
+}
+
+pub type Failed: codec + send = Sequence | Attempt
+
+pub type Tables: shareable + send {
+    value: store.Cell[u64],
+    triggers: runner.triggers.Tables,
+    steps: runner.steps.Tables,
+}
+
+pub type Request: send {
+    turn: Turn,
+    write: bool,
+    reply: Sender[Option[WireSample]],
+}
+
+pub type Seed: send {
+    clock: Clock,
+    worker: Sender[Request],
+}
+
+pub fn schema(mut d: store.Declare) -> Result[Tables, store.Error] {
+    let value = store.declare_cell(mut d, "value", std.codec.of_u64())?
+    let triggers = runner.triggers.declare_tables(mut d)?
+    let steps = runner.steps.declare_tables(mut d, clone(triggers))?
+    Ok(Tables(value: take value, triggers: take triggers, steps: take steps))
+}
+
+pub fn read(
+    mut tx: store.Tx,
+    tables: Tables,
+    _who: runner.Caller,
+    take _arg: u64,
+) -> Result[u64, Failed] {
+    Ok(current_value(tx, tables))
+}
+
+fn current_value(tx: store.Tx, tables: Tables) -> u64 {
+    match result.unwrap(store.cell_fetch(tx, tables.value)) {
+        Some(current) => current,
+        None => 0u64,
+    }
+}
+
+pub fn write(
+    mut tx: store.Tx,
+    tables: Tables,
+    _who: runner.Caller,
+    take next: u64,
+) -> Result[u64, Failed] {
+    if next != current_value(tx, tables) + 1u64 {
+        return Error(Sequence)
+    }
+    result.unwrap(store.cell_set(mut tx, tables.value, next))
+    Ok(next)
+}
+
+pub fn dial(
+    tasks: Tasks,
+    net: Net,
+    clock: Clock,
+    random: Random,
+    port: u16,
+    keys: List[Bytes],
+) -> runner.client.Client waits {
+    result
+        .unwrap(runner.client.client_at(
+        tasks,
+        runner.client.worker_cost(SocketWorkers),
+        net,
+        clock,
+        random,
+        keys,
+        std.wsock.defaults(std.http_origin.native_origin()),
+        std.net.localhost(port),
+        b"127.0.0.1",
+        Anonymous,
+        None,
+        5000u64,
+    ))
+}
+
+fn wire_call(
+    mut client: runner.client.Client,
+    entry: runner.client.Callee[u64, Result[u64, Failed]],
+    clock: Clock,
+    next: u64,
+) -> Option[WireSample] waits {
+    let started = host.mono_ns(clock)
+    let reply = runner.client.call(mut client, entry, next, DEADLINE_MS)
+    let ended = host.mono_ns(clock)
+    match take reply {
+        Ok(runner.client.Replied(answer: Returned(Ok(value)), version: version)) => {
+            Some(WireSample(value: value, started, ended, version))
+        },
+        _ => None,
+    }
+}
+
+pub type Worker: send {
+    inbox: Receiver[Request],
+    tasks: Tasks,
+    net: Net,
+    clock: Clock,
+    random: Random,
+}
+
+pub fn exchange(take worker: Worker) waits {
+    let reading = runner.client.unrecovered_entry(code.describe(read))
+    let writing = runner.client.transact_entry(code.describe(write))
+    let keys: List[Bytes] = [runner.client.entry_key(reading), runner.client.entry_key(writing)]
+    let Ok(take first) = channel.receive(worker.inbox) else {
+        return
+    }
+    let port = first.turn.port
+    let mut client = dial(worker.tasks, worker.net, worker.clock, worker.random, port, keys)
+    answer(mut client, reading, writing, worker.clock, port, take first)
+    while let Ok(take req) = channel.receive(worker.inbox) {
+        answer(mut client, reading, writing, worker.clock, port, take req)
+    }
+    runner.client.close(take client)
+}
+
+fn answer(
+    mut client: runner.client.Client,
+    reading: runner.client.Callee[u64, Result[u64, Failed]],
+    writing: runner.client.Callee[u64, Result[u64, Failed]],
+    clock: Clock,
+    port: u16,
+    take req: Request,
+) waits {
+    assert(req.turn.port == port)
+    let entry: runner.client.Callee[u64, Result[u64, Failed]] = if req.write {
+        clone(writing)
+    } else {
+        clone(reading)
+    }
+    let sample = wire_call(mut client, take entry, clock, req.turn.next)
+    result.unwrap(channel.send(req.reply, take sample))
+}
+
+fn request(seed: Seed, take turn: Turn, mutate: bool) -> Option[WireSample] waits {
+    let (to, from): (Sender[Option[WireSample]], Receiver[Option[WireSample]]) = channel.new(1u64)
+    result
+        .unwrap(channel.send(seed.worker, Request(turn: take turn, write: mutate, reply: take to)))
+    result.unwrap(channel.receive(from))
+}
+
+pub fn read_turn(
+    seed: Seed,
+    _caller: runner.Caller,
+    take turn: Turn,
+) -> Result[WireSample, Capacity] waits {
+    Ok(option.unwrap(request(seed, take turn, false)))
+}
+
+fn effect(seed: Seed, _id: Bytes, take turn: Turn) -> Option[Result[WireSample, Failed]] waits {
+    match request(seed, take turn, true) {
+        Some(take reply) => Some(Ok(take reply)),
+        None => None,
+    }
+}
+
+fn caller_version(ctx: runner.TriggerContext) -> u64 waits {
+    let (_, take snapshot) = result.unwrap(runner.trigger_snapshot(ctx))
+    store.version(snapshot)
+}
+
+pub fn write_turn(
+    seed: Seed,
+    ctx: runner.TriggerContext,
+    _caller: runner.Caller,
+    take turn: Turn,
+) -> Result[Result[WriteSample, Failed], Capacity] waits {
+    if runner.triggers.number(runner.trigger_attempt(ctx)) != 1u64 {
+        return Ok(Error(Attempt))
+    }
+    let caller_before = caller_version(ctx)
+    let started = host.mono_ns(seed.clock)
+    let delivered = runner.steps.deliver(ctx, seed, take turn, code.describe(effect), None)
+    let ended = host.mono_ns(seed.clock)
+    let caller_after = caller_version(ctx)
+    match take delivered {
+        Ok(
+            take reply,
+        ) => Ok(Ok(WriteSample(reply: take reply, started, ended, caller_before, caller_after))),
+        Error(_) => Ok(Error(Attempt)),
+    }
+}
+
+pub fn entries() -> runner.triggers.Entries {
+    let mut allowed = runner.triggers.empty_entries()
+    result
+        .unwrap(runner.triggers.allow(
+        mut allowed,
+        result.unwrap(runner.triggers.granted_attempt(code.describe(write_turn))),
+    ))
+    take allowed
+}
+
+pub fn schedule(
+    mut tx: store.Tx,
+    tables: Tables,
+    _caller: runner.Caller,
+    take turn: Turn,
+) -> Result[runner.triggers.Id, Failed] {
+    let target = result.unwrap(runner.triggers.granted_attempt(code.describe(write_turn)))
+    Ok(result
+        .unwrap(runner.steps.schedule(
+        mut tx,
+        tables.steps,
+        entries(),
+        target,
+        turn,
+        1u64,
+        AfterCommit,
+    )))
+}
+
+pub fn poll(
+    mut tx: store.Tx,
+    tables: Tables,
+    _caller: runner.Caller,
+    take id: runner.triggers.Id,
+) -> Result[Option[WriteSample], Failed] {
+    match result.unwrap(runner.triggers.fetch_outcome(tx, tables.triggers, id)) {
+        None => Ok(None),
+        Some(Returned(take raw)) => {
+            let codec: std.codec.Codec[Result[WriteSample, Failed]] = std.codec.of()
+            match result.unwrap(std.codec.decode(codec, raw)) {
+                Ok(take value) => Ok(Some(take value)),
+                Error(error) => Error(error),
+            }
+        },
+        Some(_) => Error(Attempt),
+    }
+}
+
+pub fn register(mut reg: runner.Registry[Seed, Tables]) -> Result[(), runner.RegisterError] {
+    runner.use_trigger_tables(
+        mut reg,
+        fn(h: Tables) -> runner.triggers.Tables {
+            clone(h.triggers)
+        },
+    )
+    runner.steps.register(
+        mut reg,
+        fn(h: Tables) -> runner.steps.Tables {
+            clone(h.steps)
+        },
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )?
+    runner.transact_unrecovered(mut reg, code.describe(read), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut reg, code.describe(write), 65536u64, runner.DEFAULT_STEPS)?
+    runner.granted(mut reg, code.describe(read_turn), 65536u64, runner.DEFAULT_STEPS)?
+    runner.granted_attempt(mut reg, code.describe(write_turn), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_recovered(mut reg, code.describe(schedule), 65536u64, runner.DEFAULT_STEPS)?
+    runner.transact_unrecovered(mut reg, code.describe(poll), 65536u64, runner.DEFAULT_STEPS)
+}

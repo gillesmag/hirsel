@@ -86,7 +86,7 @@ def python_gates(out, reads, root):
                             visibility=["//bench/perf-canary:"],
                             srcs=bench_sources(
                                 globs=[
-                                    "bench/awfy/**", "bench/structures/**", "bench/wire/**", "core/langarena/**",
+                                    "bench/awfy/**", "bench/cross-place/**", "bench/structures/**", "bench/wire/**", "core/langarena/**",
                                     "core/tools/*.py", "core/programs/checkbox/**", "core/programs/checkbox_rules/*",
                                     "core/programs/wasm_numbers/*", "core/programs/store/*.hirsel", "core/programs/claim_rule/*.hirsel",
                                     "core/programs/store/hirsel.hcfg", "core/programs/claim_rule/hirsel.hcfg", "core/programs/runner/**/*.hirsel",
@@ -231,8 +231,9 @@ def python_gates(out, reads, root):
          + ["core/tools/" + name + ".py" for name in ("bench_cpus", "case_progress", "contract_exec", "langarena",
                                                      "measure", "measurement_artifacts", "scratch_xdg",
                                                      "std_contracts", "std_native", "timing_shield")]
-         + ["bench/structures/structures_bench.py", "tools/perf_board/controller.py",
-            "tools/perf_board/nightly.py", "tools/perf_board/output.py",
+         + ["bench/cross-place/cross_place_bench.py", "bench/structures/structures_bench.py",
+            "tools/perf_board/controller.py", "tools/perf_board/nightly.py", "tools/perf_board/output.py",
+            "tools/perf_board/render.py",
             "tools/perf_board/planner.py", "tools/perf_board/wire.py", tools_lib_map["tools/lib/__init__.py"],
             tools_lib_map["tools/lib/atomic.py"],
             "tools/loopback_peer.py", "tools/perf_producer.py", "tools/perf_board_guest.py",

@@ -31,7 +31,8 @@ import awfy_measure  # noqa: E402
 from perf_board import nightly  # noqa: E402
 from perf_language import PINS, cases_for  # noqa: E402
 import perf_pair  # noqa: E402
-from perf_board import controller, planner, wire  # noqa: E402
+from perf_pair import cross_place_bench  # noqa: E402
+from perf_board import controller, planner, render, wire  # noqa: E402
 
 loader = SourceFileLoader("perf_i9_lease", str(ROOT / "tools/perf-i9-lease"))
 lease_tool = module_from_spec(spec_from_loader(loader.name, loader))
@@ -112,7 +113,18 @@ def frames_kit(kit, commit):
     lock(kit, "frames", {}, {"frames": identity}, RELEASE, images)
 
 
-KITS = {"awfy": awfy_kit, "langarena": langarena_kit, "frames": frames_kit}
+def cross_place_kit(kit, commit):
+    images = [kit / "toolchain/hirsel", kit / "probe"]
+    for image in images:
+        executable(image, commit)
+    recipes = kit / "recipes.json"
+    recipes.write_text(json.dumps({"disk": "4" * 64, "bucket": "5" * 64}))
+    manifest = {"suite": "cross-place", "peers": {}, "identities": cross_place_bench.METHOD,
+                "files": {p.relative_to(kit).as_posix(): digest_file(p) for p in [*images, recipes]}}
+    (kit / "kit.json").write_text(json.dumps(manifest))
+
+
+KITS = {"awfy": awfy_kit, "langarena": langarena_kit, "frames": frames_kit, "cross-place": cross_place_kit}
 
 
 def produce(plans, commit):
@@ -154,6 +166,16 @@ class PairInputsTest(unittest.TestCase):
         plan = write_plan(self.plans, self.base, head)
         with self.assertRaisesRegex(ValueError, pattern):
             perf_pair.acquire(plan, None, preflight=True)
+
+    def test_cross_place_kit_includes_both_paired_rows(self):
+        _, cases = perf_pair.inputs(self.plans, {"commit": HEAD, "kits": self.head})
+        self.assertEqual([row for row in cases if row.startswith("cross-place/")],
+                         ["cross-place/read-only", "cross-place/recovered-write"])
+        self.assertIn("frames/240hz/over_budget", cases)
+        self.assertIn("awfy/Richards", cases)
+        kit = self.plans / self.head["cross-place"]["path"]
+        (kit / "probe").write_text("different image")
+        self.refused(self.head, "tree")
 
     def test_r1_head_arm_pointing_at_the_base_frames_kit_is_refused(self):
         # Bug: the planner cross-wires kit directories and the night reports base against base as no regression.
@@ -227,6 +249,71 @@ class Night:
 
 ROW, OTHER, COUNTED = "awfy/Richards", "awfy/Towers", "frames/240hz/over_budget"
 C1, C2 = "c1" * 32, "c2" * 32
+
+
+class CrossPlaceTest(unittest.TestCase):
+    @staticmethod
+    def trace():
+        return ("read 1000 3000 7\nread 4000 7000 7\n"
+                "write 10000 12000 15000 18000 19 21 9 3\n"
+                "write 20000 23000 28000 31000 24 26 10 4\ndone 3\n")
+
+    def test_probe_parser_refuses_partial_or_invalid_commit_and_time_sequences(self):
+        trace = self.trace()
+        for bad in (trace.removesuffix("done 3\n"), trace.replace("7000 7", "7000 8"),
+                    trace.replace("19 21", "19 20"), trace.replace("26 10", "26 12"),
+                    trace.replace("23000 28000", "28000 23000")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                cross_place_bench.parse(bad, 2, 1)
+
+    def test_cross_place_receipts_render_both_backings_beside_existing_rows(self):
+        read, write = "cross-place/read-only", "cross-place/recovered-write"
+        lines = cross_place_bench.parse(self.trace(), 2, 1)
+        self.assertEqual(lines[read], {"p50_ns": 2000, "p99_ns": 3000})
+        self.assertEqual(lines[write], {
+            "p50_ns": 8000, "p99_ns": 11000, "caller_started_p50_ns": 2000,
+            "callee_wire_p50_ns": 3000, "caller_fold_p50_ns": 3000,
+            "transport_p50_ns": 2000, "durable_path_p50_ns": 6000,
+        })
+        metrics = {row: {f"{backing}_{name}": val * factor
+                         for backing, factor in (("disk", 1), ("bucket", 2))
+                         for name, val in parts.items()} for row, parts in lines.items()}
+        metrics.update({ROW: RATIO, COUNTED: {"over": 0}})
+        night = Night(self, {row: (C1, E1, dict.fromkeys(fields, 0), 0.03)
+                             for row, fields in metrics.items()})
+        samples = {row: sample(C1, fields) for row, fields in metrics.items()}
+        for index in range(nightly.PAIR_COUNT):
+            night.window(index, samples, samples)
+        record = night.record()
+        self.assertEqual((record["admitted"], record["measured"]), (4, 4))
+        self.assertEqual(record["families"]["cross-place"], {"rows": 2, "paired": 2})
+        self.assertEqual(record["cross_place"], {read: metrics[read], write: metrics[write]})
+        page = render.nightly(night.state)
+        self.assertIn("Frames 1/1 paired, 0 over budget", page)
+        self.assertIn("| Cross-Place read-only call | 2.0 / 3.0 µs | 4.0 / 6.0 µs |", page)
+        self.assertIn("| Cross-Place recovered write | 8.0 / 11.0 µs | 16.0 / 22.0 µs |", page)
+
+    def test_cross_place_admission_requires_valid_windows_for_both_backings(self):
+        night = Night(self, {})
+        row = "cross-place/read-only"
+        reading = {"disk_p50_ns": 2000, "disk_p99_ns": 3000, "bucket_p50_ns": 4000, "bucket_p99_ns": 6000}
+        samples = {row: sample(C1, reading)}
+        for index in range(nightly.QUALIFY_COUNT):
+            control = receipt(index, samples, samples)
+            control.update(head=BASE, mode="aa")
+            control["arms"]["head"]["kit_sha256"] = control["arms"]["base"]["kit_sha256"]
+            path = night.state / f"control-{index}.json"
+            path.write_bytes(wire.canonical(control))
+            night.files.append(path)
+        reading["bucket_p99_ns"] = 3999
+        path.write_bytes(wire.canonical(control))
+        with self.assertRaisesRegex(ValueError, "p99 is below p50"):
+            nightly.admit(night.state, row, planner.bounds(row), night.files)
+        self.assertEqual(night.admitted(), {})
+        reading["bucket_p99_ns"] = 6000
+        path.write_bytes(wire.canonical(control))
+        admission = nightly.admit(night.state, row, planner.bounds(row), night.files)
+        self.assertEqual(admission["spreads"], dict.fromkeys(reading, 0.0))
 
 
 class LedgerRulesTest(unittest.TestCase):
@@ -665,6 +752,16 @@ class PlannerTest(unittest.TestCase):
         record = planned(night, E5, failure="build 1: root//bench/perf-canary:board-frames").run()
         self.assertEqual((record["outcome"], record["base"], record["head"]), ("producer-failed", C3, E5))
 
+    def test_base_without_cross_place_kit_rebases_without_retiring_existing_rows(self):
+        night = self.night()
+        plan = planned(night, BASE)
+        pins = plan.produce(BASE, night.root / "evidence/base-build")
+        del pins["cross-place"]
+        (plan.store / BASE / "pins.json").write_bytes(wire.canonical(pins))
+        record = planned(night, HEAD).run()
+        self.assertEqual((record["outcome"], record["retired"], record["admitted"]), ("rebased", [], 1))
+        self.assertEqual(list(night.admitted()), [ROW])
+
     def test_r10_an_incomparable_base_rebases_and_a_broken_head_does_not(self):
         # Bug: the nightly stalls forever on one incomparable commit; or a broken HEAD kit silently skips an
         # interval.
@@ -770,6 +867,7 @@ def fixture_ssh(box, command, **options):
                 if entry.name == "tools/perf-i9-lease":
                     assert entry.mode & 0o111
                     (root / "staged-lease").write_bytes(archive.extractfile(entry).read())
+        options["stdin"].read()
         return subprocess.CompletedProcess(command, 0)
     if " --preflight " in command:
         assert f"tools-{commit}/bench/awfy/perf_pair.py" in command, command

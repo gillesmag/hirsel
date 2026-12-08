@@ -197,3 +197,15 @@ def perf_board_kits():
             visibility = ["//:"],
             remote = True,
         )
+    native.genrule(
+        name = "board-cross-place",
+        srcs = {
+            "source": "//:perf-board-kit-sources",
+            "toolchain": "//:hirsel-toolchain",
+        },
+        cmd = 'python3 "$SRCDIR/source/bench/cross-place/cross_place_bench.py" prepare "$SRCDIR/toolchain" "$OUT"',
+        out = "kit",
+        exec_compatible_with = [_kit_budget("cross-place")],
+        visibility = ["//:"],
+        remote = True,
+    )

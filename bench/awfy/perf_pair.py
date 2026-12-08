@@ -10,18 +10,20 @@ import sys
 
 import awfy_measure
 import build
-from bench_cpus import sibling_cpus
+from bench_cpus import sibling_cpus, smt_activity
 from perf_language import PINS, cases_for, evidence, runtime_id, runtime_metrics
 import receipt
 
 sys.path.insert(0, str(build.ROOT / "tools"))
+sys.path.insert(0, str(build.ROOT / "bench/cross-place"))
+import cross_place_bench
 from perf_board import wire
 from perf_board.nightly import PAIR_SCHEMA, i9_host, row_metrics
 from perf_board_guest import calibrate
 from perf_producer import digest
 import pair_frames
 
-KITS = ("awfy", "langarena", "frames")
+KITS = ("awfy", "langarena", "frames", "cross-place")
 
 
 def tree_digest(kit):
@@ -70,6 +72,9 @@ def inputs(root, arm):
         if name == "frames":
             plans |= pair_frames.inputs(kit, locked)
             continue
+        if name == "cross-place":
+            plans |= cross_place_bench.inputs(kit, locked)
+            continue
         wire.require(locked["peers"][name] == PINS[name], "foreign workload fixture")
         release = locked["release"]
         for suite, identities in locked["identities"].items():
@@ -98,7 +103,8 @@ def inputs(root, arm):
                     "cwd": str(directory), "line_marker": True})
     inventory = ("awfy/", "pool/", "arena/", "frames/")
     wire.require(all(any(name.startswith(prefix) for name in plans) for prefix in inventory)
-                 and tuple(name for name in plans if name.startswith("frames/")) == pair_frames.ROWS,
+                 and tuple(name for name in plans if name.startswith("frames/")) == pair_frames.ROWS
+                 and tuple(name for name in plans if name.startswith("cross-place/")) == tuple(cross_place_bench.ROWS),
                  "nightly kit omitted an expected workload family")
     return digest(manifests), plans
 
@@ -156,9 +162,13 @@ def acquire(plan, destination, *, preflight=False, started_at=None, expected_pla
         output.mkdir()
         samples = {}
         frames = {}
+        cross_place = {}
         for index, (case, (contract, identity)) in enumerate(cases.items()):
             if case.startswith("frames/"):
                 frames[case] = contract
+                continue
+            if case in cross_place_bench.ROWS:
+                cross_place[case] = contract
                 continue
             fields = {"contract": contract}
             location = output / f"{index:03d}"
@@ -175,6 +185,13 @@ def acquire(plan, destination, *, preflight=False, started_at=None, expected_pla
         frames_kit = request_kit(plan, request["arms"][name], "frames")
         observed = pair_frames.observe(frames_kit, output / "frames", env, cpu, min(place_cpus), siblings)
         samples |= {row: {"contract": contract} | observed[row] for row, contract in frames.items()}
+        cross_kit = request_kit(plan, request["arms"][name], "cross-place")
+        place_cpu = min(place_cpus)
+        cross_siblings = sibling_cpus((cpu, place_cpu))
+        observed = cross_place_bench.observe(
+            cross_kit, output / "cross-place", env, place_cpu=place_cpu,
+            activity=lambda backing: smt_activity(cross_siblings, f"cross-place/{backing}"))
+        samples |= {row: {"contract": contract} | observed[row] for row, contract in cross_place.items()}
         arms[name] = {"kit_sha256": kit_id, "release_platform": "//tools/buck2:release", "samples": samples}
     result = {"schema": PAIR_SCHEMA, "lease": request["lease"], "base": base, "head": head,
               "mode": "aa" if base == head else "ab", "host": host, "boot": boot,

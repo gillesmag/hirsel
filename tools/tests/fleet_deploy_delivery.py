@@ -193,6 +193,26 @@ def enroll_host(worker, receipt):
     assert answer[:4] == struct.pack("<I", 16), "Fleet enrollment failed"
 
 
+def register_catalog_group(hirsel, control, manifest, name, recipe, code, env):
+    """Create the controlling catalog's group row and leave release admission held."""
+    context = control / "context.hcfg"
+    binding = deploy_fixture(manifest, name, address())
+    held = subprocess.run(
+        [hirsel, "deploy", "--recipe", recipe, "--code-store", code, *binding,
+         "--context", context, "--approve", "held", "--wait", "--json"],
+        env=env, capture_output=True, text=True, timeout=60)
+    plan = json.loads(held.stdout)
+    assert held.returncode == 75 and plan["outcome"]["kind"] == "AwaitDecision", plan
+    assert plan["result"]["facts"]["stage"] == "creation", plan
+    decision = f'host_v1.Decision(plan_digest: "{plan["result"]["plan_digest"]}", verdict: Approve, entries: [])'
+    approved = subprocess.run(
+        [hirsel, "op", "decide", plan["operation"]["id"], "--context", context, "--decision", "-",
+         "--wait", "--json"], env=env, input=decision, capture_output=True, text=True, timeout=60)
+    waiting = json.loads(approved.stdout)
+    assert approved.returncode == 75 and waiting["outcome"]["kind"] == "AwaitDecision", waiting
+    assert waiting["result"]["facts"]["stage"] == "admission", waiting
+
+
 def place_host(control, catalog, group, place, expected="taken", *, target=2):
     """Read the recorded host delivery after the controlling catalog accepts placement."""
     operator = control / "operator.sock"
@@ -506,18 +526,7 @@ def drill(hirsel, work, recipe, code, credentials=True):
                                       env=env, placed=not credentials, exit=exit)
             if credentials:
                 # The controller Catalog stamps Placement with the incarnation of its own group row.
-                context = str(control / "context.hcfg")
-                controller_binding = deploy_fixture(work / f"catalog-{name}", name, address())
-                held = run("deploy", "--recipe", recipe, "--code-store", str(code), *controller_binding,
-                           "--context", context, "--approve", "held", "--wait", "--json", code=75)
-                assert held["outcome"]["kind"] == "AwaitDecision", held
-                plan = held["result"]
-                assert plan["facts"]["stage"] == "creation", plan
-                decision = f'host_v1.Decision(plan_digest: "{plan["plan_digest"]}", verdict: Approve, entries: [])'
-                approved = run("op", "decide", held["operation"]["id"], "--context", context,
-                               "--decision", "-", "--wait", "--json", code=75, stdin=decision)
-                assert approved["outcome"]["kind"] == "AwaitDecision", approved
-                assert approved["result"]["facts"]["stage"] == "admission", approved
+                register_catalog_group(hirsel, control, work / f"catalog-{name}", name, recipe, code, env)
             return admitted
 
         incarnation = enroll()
