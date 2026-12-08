@@ -920,7 +920,7 @@ pub(in crate::request) fn run_compiler(
                 None,
                 PackageInput::Discover(package_mode, store),
                 remote.clone(),
-                Arc::clone(&verdict_epochs),
+                std::sync::Arc::clone(&verdict_epochs),
                 None,
                 None,
                 Some(&mut run),
