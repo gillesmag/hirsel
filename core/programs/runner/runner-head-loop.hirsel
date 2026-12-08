@@ -654,29 +654,19 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
             },
             Some(BackupCommand(take command)) => {
                 let BackupCommand(
-                    target: target,
+                    target,
                     attempt: take attempt,
                     fork,
+                    existing,
                     answer: take host_result,
                 ) = box.unbox(take command)
                 let backed: Result[
-                    store.ExportCopy,
+                    BackupWork,
                     store.DeployError,
                 ] = if state.closed || option.is_some(state.pause) {
                     Error(AttemptBusy)
                 } else {
-                    match fork {
-                        Some(
-                            (id, allowance),
-                        ) => store.begin_fork_directory_capture(
-                            mut head.db,
-                            target,
-                            take attempt,
-                            id,
-                            allowance,
-                        ),
-                        None => store.begin_backup(mut head.db, target, take attempt),
-                    }
+                    prepare_host_backup(mut head.db, target, take attempt, fork, existing)
                 }
                 if let Error(Store(Poisoned(e))) = backed {
                     return Error(Poisoned(e))

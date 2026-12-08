@@ -1606,7 +1606,7 @@ supplied byte allowance while the head keeps serving. These are private Runner
 lifecycle commands, not caller operations or broker authentication. The host owns
 class approval, authenticated job relay, the durable point and expected child ID,
 and publication after verified seating (STORE-SPEC §§12.11.11, 15.3). The holder answers a successful Directory capture with
-`PlaceForkCaptured(attempt, store_hi, store_lo, head)`. Both holder operations
+`PlaceForkCaptured(attempt, store_hi, store_lo, head)`. A redelivered capture validates the original EXPORT stamp against the serving StoreId and attempt, syncs its directory entry, and returns the original head. An incomplete capture stays charged for cleanup. Both holder operations
 return `PlaceForkRefused(attempt, refusal)` for a refused job, using the
 `places.ensure_from` refusal bytes. An operator backup retains its own reply.
 

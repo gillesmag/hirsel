@@ -1,3 +1,33 @@
+fn require_fork_directory(db: Db, expected: StoreId) -> Result[(), DeployError] {
+    if identity(db) != expected {
+        return Error(Store(Foreign))
+    }
+    if !is_disk(db) || object_writer_open(db) {
+        return Error(UnsupportedResidency)
+    }
+    deploy_result(healthy(db))
+}
+
+// EXPORT is written last. A redelivered capture can acknowledge its original
+// head even after the writer advances. Planning still verifies the copied data.
+pub fn saved_fork_directory_capture(
+    db: Db,
+    target: Dir,
+    attempt: Bytes,
+    expected: StoreId,
+) -> Result[ExportStamp, DeployError] waits {
+    require_fork_directory(db, expected)?
+    let stamp = read_export_stamp(target)?
+    if stamp.attempt != attempt || stamp.store_hi != expected.hi || stamp.store_lo != expected.lo {
+        return Error(ExportMismatch)
+    }
+    let mut marker = host.open(target, "EXPORT", Read) ?=> |why| Scratch(Io(why))
+    host.sync(mut marker) ?=> |why| Scratch(Io(why))
+    host.close(take marker) ?=> |why| Scratch(Io(why))
+    host.sync_dir(target) ?=> |why| Scratch(Io(why))
+    Ok(take stamp)
+}
+
 // A stamped backup owns one verified MANIFEST and exact journal bounds. Hash
 // and parse only the named bytes, including the complete containing segment.
 fn restore_segment_hash(mut f: HostFile, path: String, end: u64) -> Result[u64, Error] waits {

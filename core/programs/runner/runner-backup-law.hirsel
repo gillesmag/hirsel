@@ -41,6 +41,14 @@ fn backup_law_drive(
     deploy_law_send(mut control, clone(capture))
     let r2 = backup_law_reply(replies)
     // The caller loses the successful reply and redelivers the original command.
+    deploy_law_send(
+        mut control,
+        HostCaptureForkDirectory(other.hi, other.lo, backup_law_attempt(2u8), 268435456),
+    )
+    match backup_law_reply(replies) {
+        PlaceForkRefused(tag, reason) if tag == backup_law_attempt(2u8) && reason == b"\x04" => (),
+        _ => fail("the saved capture was disclosed to the wrong Store"),
+    }
     deploy_law_send(mut control, take capture)
     let replay = backup_law_reply(replies)
     deploy_law_send(mut control, HostBackup(b"short"))
@@ -203,14 +211,13 @@ fn runner_online_backup_copies_without_stopping_head(
         fail("second online backup produced wrong metadata or collided directory")
     }
     match take replay {
-        PlaceForkRefused(again, reason) if again == tag && reason == b"\x0a" => (),
         PlaceForkCaptured(
             again,
             hi,
             lo,
             head,
         ) if again == tag && hi == hi2 && lo == lo2 && head == head2 => (),
-        _ => fail("Directory capture replay did not reuse or preserve the first export"),
+        _ => fail("Directory capture replay did not acknowledge the completed export"),
     }
     let mut scratch_entries: List[std.dir.Entry] = list.new()
     result.unwrap(std.dir.list(scratch_dir, mut scratch_entries, None))

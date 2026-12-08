@@ -14,7 +14,31 @@ pub type BackupCommand: send {
     target: Dir,
     attempt: Bytes,
     fork: Option[(store.StoreId, u64)],
-    answer: Sender[Result[store.ExportCopy, store.DeployError]],
+    existing: bool,
+    answer: Sender[Result[BackupWork, store.DeployError]],
+}
+
+pub type BackupWork: send = CopyBackup(store.ExportCopy) | SavedCapture(store.ExportStamp)
+
+fn prepare_host_backup(
+    mut db: store.Db,
+    target: Dir,
+    take attempt: Bytes,
+    fork: Option[(store.StoreId, u64)],
+    existing: bool,
+) -> Result[BackupWork, store.DeployError] waits {
+    if let Some((id, _)) = fork {
+        if existing {
+            return Ok(SavedCapture(store.saved_fork_directory_capture(db, target, attempt, id)?))
+        }
+    }
+    let job = match fork {
+        Some(
+            (id, allowance),
+        ) => store.begin_fork_directory_capture(mut db, target, take attempt, id, allowance)?,
+        None => store.begin_backup(mut db, target, take attempt)?,
+    }
+    Ok(CopyBackup(take job))
 }
 
 // Called only by the launcher's private lifecycle stream, never an application op.
@@ -55,14 +79,16 @@ fn host_backup(
         return Error(ExportMismatch)
     }
     let mut name = string.with_capacity(64u64)
+    let mut existing = false
     let opened = if option.is_some(fork) {
         string.push(mut name, "backup-fork-")
         std.hex.encode(mut name, attempt)
-        // A lost reply leaves this attempt's physical allowance on disk.
-        // Refuse redelivery until the host reconciles and removes the capture.
         match host.mkdir(scratch, name) {
             Ok(()) => host.open_dir(scratch, name),
-            Error(Exists) => return Error(AttemptBusy),
+            Error(Exists) => {
+                existing = true
+                host.open_dir(scratch, name)
+            },
             Error(e) => Error(e),
         }
     } else {
@@ -76,12 +102,13 @@ fn host_backup(
     let response = host_head(
         head,
         scoped fn(
-            take answer: Sender[Result[store.ExportCopy, store.DeployError]],
+            take answer: Sender[Result[BackupWork, store.DeployError]],
         ) -> Result[HeadInput, Capacity] {
             let payload = BackupCommand(
                 target: target,
                 attempt: clone(attempt),
                 fork,
+                existing,
                 answer: take answer,
             )
             let command = box.new(take payload)
@@ -89,13 +116,18 @@ fn host_backup(
         },
     )
     let Some(take started) = take response else {
-        let _ = std.dir.remove_all(scratch, name)
+        if !existing {
+            let _ = std.dir.remove_all(scratch, name)
+        }
         return Error(AttemptBusy)
     }
     let job = match take started {
-        Ok(take job_copy) => take job_copy,
+        Ok(CopyBackup(take job_copy)) => take job_copy,
+        Ok(SavedCapture(take stamp)) => return Ok((take stamp, take name)),
         Error(why) => {
-            let _ = std.dir.remove_all(scratch, name)
+            if !existing {
+                let _ = std.dir.remove_all(scratch, name)
+            }
             return Error(take why)
         },
     }
@@ -159,9 +191,10 @@ fn directory_capture_reply(
     allowance: u64,
 ) -> HostReply waits {
     match host_backup(head, scratch, attempt, Some((expected, allowance))) {
-        Ok(
-            (stamp, _),
-        ) => PlaceForkCaptured(clone(attempt), stamp.store_hi, stamp.store_lo, stamp.head),
+        Ok((stamp, _)) => match host.sync_dir(scratch) {
+            Ok(()) => PlaceForkCaptured(clone(attempt), stamp.store_hi, stamp.store_lo, stamp.head),
+            Error(why) => fork_holder_refused(attempt, Scratch(Io(why))),
+        },
         Error(take why) => fork_holder_refused(attempt, take why),
     }
 }

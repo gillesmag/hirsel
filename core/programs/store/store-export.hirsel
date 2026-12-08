@@ -278,12 +278,7 @@ pub fn begin_fork_directory_capture(
     expected: StoreId,
     allowance: u64,
 ) -> Result[ExportCopy, DeployError] waits {
-    if identity(db) != expected {
-        return Error(Store(Foreign))
-    }
-    if !is_disk(db) || object_writer_open(db) {
-        return Error(UnsupportedResidency)
-    }
+    require_fork_directory(db, expected)?
     scratch_result(require_writable_directory(target, "Store backup target"))?
     begin_copy(mut db, Target(target), take attempt, None, Some(allowance))
 }
