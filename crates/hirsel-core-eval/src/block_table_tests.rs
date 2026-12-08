@@ -62,10 +62,8 @@ fn removing_a_record_preserves_the_identity_of_the_moved_record() {
 
 #[test]
 fn block_identity_exhaustion_stops_instead_of_wrapping() {
-    let mut blocks = Blocks {
-        next: u32::MAX as usize,
-        ..Blocks::default()
-    };
+    let mut blocks = Blocks::default();
+    blocks.next = u32::MAX as usize;
     let fault = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| blocks.insert(block())))
         .unwrap_err();
     assert_eq!(
