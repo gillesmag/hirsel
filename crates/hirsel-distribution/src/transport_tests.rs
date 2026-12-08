@@ -339,6 +339,35 @@ impl Read for InterruptAfterFirstChunk {
 }
 
 #[test]
+fn asset_mirror_refuses_https_redirect() {
+    let tag: Tag = "1.1.0-rc.10".parse().unwrap();
+    let path = "/mirror/v1.1.0-rc.10/hirsel-launcher-x86_64-unknown-linux-gnu";
+    let state = Arc::new(ServerState::new(path.into()));
+    let port = serve_tls("trusted", TRUSTED_CERT, TRUSTED_KEY, state.clone());
+    *state.trusted_port.lock().unwrap() = port;
+    let source = ReleaseSource::pinned_https_with_roots(
+        &format!("https://localhost:{port}/mirror"),
+        trust_only(TRUSTED_CA),
+    )
+    .unwrap();
+    let result = source.asset(&tag, "hirsel-launcher-x86_64-unknown-linux-gnu");
+    let seen = state.take_requests();
+    assert_eq!(
+        seen,
+        [RequestRecord {
+            listener: "trusted",
+            path: path.into(),
+            authorization: None,
+        }]
+    );
+    let Err(failure) = result else {
+        panic!("HTTPS mirror followed a redirect");
+    };
+    assert_eq!(failure.code, Code::Unavailable);
+    assert!(failure.detail.contains("mirror refused HTTP redirect 302"));
+}
+
+#[test]
 fn release_transport() {
     let rc2: Tag = "1.1.0-rc.2".parse().unwrap();
     let rc10: Tag = "1.1.0-rc.10".parse().unwrap();
@@ -379,11 +408,30 @@ fn release_transport() {
     *state.plain_port.lock().unwrap() = plain_port;
     *state.trusted_port.lock().unwrap() = trusted_port;
 
-    let trusted = ReleaseSource::pinned_https_with_roots(
-        &format!("https://localhost:{trusted_port}"),
-        trust_only(TRUSTED_CA),
-    )
-    .unwrap();
+    let trusted = ReleaseSource::published();
+    use ureq::{SendBody, http::Request, middleware::MiddlewareNext};
+    trusted.set_test_agent(
+        Agent::config_builder()
+            .proxy(None)
+            .tls_config(trust_only(TRUSTED_CA))
+            .middleware(
+                move |mut request: Request<SendBody>, next: MiddlewareNext<'_>| {
+                    if request.uri().host() == Some("github.com") {
+                        let path = request
+                            .uri()
+                            .path()
+                            .strip_prefix("/hirsel-lang/hirsel/releases/download")
+                            .unwrap();
+                        *request.uri_mut() = format!("https://localhost:{trusted_port}{path}")
+                            .parse()
+                            .unwrap();
+                    }
+                    next.handle(request)
+                },
+            )
+            .build()
+            .new_agent(),
+    );
 
     // 1. Chunked transfer + compressed size limit over real loopback TLS.
     state.set_scenario(Scenario::Chunked);

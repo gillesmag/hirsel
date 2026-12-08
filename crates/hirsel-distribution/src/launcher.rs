@@ -7,6 +7,8 @@ pub use generations::compiler_lease;
 pub(crate) use generations::observed;
 mod maintenance;
 pub(crate) use maintenance::remove_managed;
+#[cfg(test)]
+mod mirror_laws;
 mod output;
 mod ownership;
 mod pin;
@@ -136,7 +138,13 @@ impl<'a> Authority<'a> {
             provenance: source,
         }
     }
+
+    pub(crate) fn with_assets(&self, assets: &'a ReleaseSource) -> Self {
+        Self { assets, ..*self }
+    }
 }
+
+pub(crate) const DOWNLOAD_BASE: &str = "HIRSEL_DOWNLOAD_BASE";
 
 pub(crate) fn prune_managed(locked: &crate::Locked) -> Result<bool> {
     if fsx::read_record::<crate::Owner>(locked.state(), "owner.json")?.is_some_and(|o| o.v == 2) {
@@ -253,8 +261,15 @@ pub fn with_tagged_compiler<T>(
     core: (u32, u32, u32),
     use_compiler: impl FnOnce(&Tag, &Path, Digest) -> Result<T>,
 ) -> Result<T> {
+    if env::var_os("HIRSEL_OFFLINE").as_deref() == Some(OsStr::new("1")) {
+        return Err(Failure::new(
+            Code::ReleaseMissing,
+            "published toolchain tag discovery is unavailable offline",
+        ));
+    }
     let source = ReleaseSource::published();
-    let authority = Authority::production(&source);
+    let mirror = download_mirror()?;
+    let authority = Authority::production(&source).with_assets(mirror.as_ref().unwrap_or(&source));
     let (major, minor, patch) = core;
     let name = format!("{major}.{minor}.{patch}");
     let (body, length) = source.get(
@@ -360,10 +375,21 @@ fn tag_discovery_uses_one_exact_non_rolling_core() {
 }
 
 pub fn run() -> Result<i32> {
-    let published = crate::ReleaseSource::published();
-    let authority = Authority::production(&published);
     let args: Vec<_> = env::args_os().skip(1).collect();
+    let mirror = match download_mirror() {
+        Ok(mirror) => mirror,
+        Err(error) => return startup_json_failure(&args, &error).ok_or(error),
+    };
+    let published = crate::ReleaseSource::published();
+    let authority =
+        Authority::production(&published).with_assets(mirror.as_ref().unwrap_or(&published));
     run_with(&authority, args)
+}
+
+fn download_mirror() -> Result<Option<ReleaseSource>> {
+    env::var_os(DOWNLOAD_BASE)
+        .map(|base| ReleaseSource::mirror(&base, DOWNLOAD_BASE))
+        .transpose()
 }
 
 /// Emit a structured v2 `Envelope` (or `StreamRecord::end` for streaming commands) on startup

@@ -124,14 +124,23 @@ named `hirsel-launcher-<host>`. An empty array describes a historical archive wi
 The installer and `hirsel upgrade` refuse a record that has no launcher for the host.
 Check a helper's SHA-256 against its role and host before execution, including on a cache hit.
 
-Construct asset URLs from the fixed HTTPS base of the record's class, the canonical tag, and
+By default, construct asset URLs from the fixed HTTPS base of the record's class, the canonical tag, and
 the bound basename, encoding each path segment. The base of a tagged record is
 `https://github.com/hirsel-lang/hirsel/releases/download/`. The base of a rolling record is
 `https://dl.hirsel.ai/assets/`. A rolling release publishes its host archives, their helpers
-and `SHA256SUMS` there, and nothing else. A signed URL, path,
-user information or alternate authority cannot override that origin. Transport must bound
-redirects and response sizes, require HTTPS throughout and withhold credentials from redirected
-origins. Stream-check both compressed size and digest before archive admission. Refuse any
+and `SHA256SUMS` there, and nothing else. Published transport bounds redirects and response
+sizes, requires HTTPS throughout and withholds credentials from redirected origins.
+
+The managed launcher accepts an operator-selected `HIRSEL_DOWNLOAD_BASE` for asset
+bytes. The private install worker accepts an explicit `--asset-base`<!-- doc-ref: external --> with the same
+syntax and precedence over the environment variable. Append the canonical tag and
+bound basename to an HTTPS base and refuse all redirects. For a local
+`file://` base, open the bound basename as a regular file beneath the pinned
+physical directory. The mirror supplies no statements, grants, provenance, or
+credentials. An explicit mirror failure ends the operation. The external
+bootstrap script still requires an exact `HIRSEL_VERSION` when an install uses a mirror.
+
+Stream-check both compressed size and digest before archive admission. Refuse any
 disagreement with the requested tag, pinned payload digest, trusted tag history or expected
 source commit. A frozen exact lookup takes cached authorization and envelope bytes plus the pin.
 It performs no transport or channel lookup.

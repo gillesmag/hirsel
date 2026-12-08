@@ -150,6 +150,9 @@ main() {
 
     pin=${HIRSEL_VERSION-}
     base=${HIRSEL_DOWNLOAD_BASE-}
+    if [ "${HIRSEL_DOWNLOAD_BASE+x}" = x ] && [ -z "$base" ]; then
+        invalid 'HIRSEL_DOWNLOAD_BASE must be HTTPS or an absolute file URL'
+    fi
     if [ "${HIRSEL_VERSION+x}" = x ]; then
         check_version "$pin" || invalid 'HIRSEL_VERSION must be an exact SemVer version'
     fi
@@ -167,13 +170,18 @@ main() {
         ''|https://*) ;;
         file:///*)
             local_release=${base#file://}
+            local_path=${local_release%/}
+            case "$local_path/" in
+                *\?*|*\#*|*%*|*\\*|*//*|*/./*|*/../*)
+                    invalid 'local release must name an absolute physical directory' ;;
+            esac
             if [ ! -d "$local_release" ] || [ -L "$local_release" ]; then
                 invalid 'local release must name an absolute real directory'
             fi
             # Use the physical directory only if the caller named that directory.
             physical=$(CDPATH='' cd -P "$local_release" && pwd -P) ||
                 invalid 'cannot open local release directory'
-            [ "$physical" = "${local_release%/}" ] ||
+            [ "$physical" = "${local_path:-/}" ] ||
                 invalid 'local release must name an absolute real directory'
             ;;
         *) invalid 'HIRSEL_DOWNLOAD_BASE must be HTTPS or an absolute file URL' ;;
@@ -226,7 +234,7 @@ main() {
     if [ -n "${HIRSEL_INSTALL_DIR-}" ]; then set -- "$@" --prefix "$HIRSEL_INSTALL_DIR"; fi
     if [ -n "$no_modify" ]; then set -- "$@" "$no_modify"; fi
     if [ -n "$pin" ]; then set -- "$@" --version "$pin"; fi
-    if [ -n "$base" ]; then set -- "$@" --asset-base "$base"; fi
+    if [ "$mode" = install ] && [ -n "$base" ]; then set -- "$@" --asset-base "$base"; fi
     if [ -n "$channel" ]; then set -- "$@" --channel "$channel"; fi
     if [ -n "$intent" ]; then set -- "$@" "$intent"; fi
     run_worker "$@"

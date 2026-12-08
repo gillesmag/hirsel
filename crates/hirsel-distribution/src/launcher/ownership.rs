@@ -123,7 +123,11 @@ pub(super) fn asset(release: &Release) -> Result<&(String, Digest)> {
     })
 }
 
-fn image(authority: &super::Authority<'_>, release: &Release, offline: bool) -> Result<Vec<u8>> {
+pub(super) fn image(
+    authority: &super::Authority<'_>,
+    release: &Release,
+    offline: bool,
+) -> Result<Vec<u8>> {
     let (name, digest) = asset(release)?;
     if offline {
         return Err(Failure::new(
@@ -134,7 +138,7 @@ fn image(authority: &super::Authority<'_>, release: &Release, offline: bool) -> 
     let (body, length) = authority.assets.asset(&release.tag, name)?;
     let bytes = crate::transport::metadata(body, length, 64 << 20, name)?;
     if Digest::of(&bytes) != *digest {
-        return Err(Failure::integrity("launcher checksum mismatch"));
+        return Err(Failure::integrity(format!("{name} checksum mismatch")));
     }
     Ok(bytes)
 }
@@ -181,7 +185,11 @@ pub(super) fn bootstrap(
             "prefix already has another default",
         ));
     }
-    let bytes = image(authority, release, offline)?;
+    let public = home.join("bin/hirsel");
+    let installed = || verify(home, &public).is_ok_and(|existing| existing == *digest);
+    let bytes = (!installed())
+        .then(|| image(authority, release, offline))
+        .transpose()?;
     let _lease = super::generations::ensure(home, release, offline, authority)?;
     super::activate(home, release, prior, authority)?;
     let locked = super::lock(home, false)?.ok_or_else(external)?;
@@ -192,10 +200,10 @@ pub(super) fn bootstrap(
             "default changed during bootstrap",
         ));
     }
-    if let Ok(existing) = verify(home, &home.join("bin/hirsel"))
-        && existing == *digest
-    {
+    if installed() {
         return Ok(());
     }
+    let bytes = bytes
+        .ok_or_else(|| Failure::new(Code::StaleInstall, "launcher changed during bootstrap"))?;
     publish(&locked, &bytes, *digest, false)
 }

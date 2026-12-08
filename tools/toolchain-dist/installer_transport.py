@@ -134,7 +134,8 @@ status = work / "curl-status"
 seen_worker = work / "worker-seen"
 base_env = {key: value for key, value in os.environ.items()
             if key.lower() not in ("http_proxy", "https_proxy", "all_proxy", "no_proxy", "curl_ca_bundle")}
-base_env.update(HIRSEL_DOWNLOAD_BASE="", TMPDIR=str(temp), TEST_CA=str(pki / "trusted.pem"),
+base_env.pop("HIRSEL_DOWNLOAD_BASE", None)
+base_env.update(TMPDIR=str(temp), TEST_CA=str(pki / "trusted.pem"),
                 PLAIN_PORT=str(ports["plain"]), CURL_STATUS=str(status),
                 WORKER_SEEN=str(seen_worker))
 

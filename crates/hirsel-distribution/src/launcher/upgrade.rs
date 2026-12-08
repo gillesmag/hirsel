@@ -51,7 +51,7 @@ pub(super) fn run(
         _ => None,
     });
     let channel = Channel::select(tag.map(String::as_str), named)?;
-    ownership::check_owner(home, executable)?;
+    let launcher = ownership::check_owner(home, executable)?;
     let state = state(home)?;
     let default = default_release(state.as_ref())?
         .ok_or_else(|| Failure::new(Code::StaleInstall, "no default toolchain"))?
@@ -103,6 +103,9 @@ pub(super) fn run(
             let _lease = if let Some(lease) = retained {
                 lease
             } else {
+                if !invocation.offline && ownership::asset(&selected)?.1 != launcher {
+                    ownership::image(authority, &selected, false)?;
+                }
                 generations::ensure(home, &selected, invocation.offline, authority)?
             };
             activate(home, &selected, Some(default), authority)?;

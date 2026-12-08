@@ -5,7 +5,7 @@
 use crate::{
     Channel, Failure, Locked, PathPolicy, ReleaseSource, Result, Status, display_path,
     install::shell_quote,
-    launcher::{self, Authority, Bootstrap, Extent},
+    launcher::{self, Authority, Bootstrap, DOWNLOAD_BASE, Extent},
 };
 use std::{ffi::OsString, path::PathBuf};
 
@@ -19,10 +19,10 @@ Stop running Hirsel processes before maintenance. The writer lock does not stop 
 /// Run the production worker with `args` (without argv[0]) and return its
 /// exit status.
 pub fn main(args: Vec<OsString>) -> i32 {
-    let result = source(&args).and_then(|source| {
-        let authority = Authority::production(&source);
-        run(args, &authority)
-    });
+    let published = ReleaseSource::published();
+    let authority = Authority::production(&published);
+    let default = std::env::var_os(DOWNLOAD_BASE);
+    let result = run_with_base(args, &authority, default.as_deref());
     match result {
         Ok(code) => code,
         Err(failure) => {
@@ -45,9 +45,27 @@ pub fn main(args: Vec<OsString>) -> i32 {
 /// Run one worker verb under `authority`. The qualification executable
 /// enters here with its harness's release root.
 pub fn run(args: Vec<OsString>, authority: &Authority<'_>) -> Result<i32> {
+    run_with_base(args, authority, None)
+}
+
+fn run_with_base(
+    args: Vec<OsString>,
+    authority: &Authority<'_>,
+    default: Option<&std::ffi::OsStr>,
+) -> Result<i32> {
     let mut args = args.into_iter();
     match args.next().as_ref().and_then(|verb| verb.to_str()) {
-        Some("install") => install(options(args)?, authority),
+        Some("install") => {
+            let options = options(args)?;
+            let mirror = match options.asset_base.as_deref() {
+                Some(base) => Some(ReleaseSource::mirror(base, "asset-base")?),
+                None => default
+                    .map(|base| ReleaseSource::mirror(base, DOWNLOAD_BASE))
+                    .transpose()?,
+            };
+            let authority = authority.with_assets(mirror.as_ref().unwrap_or(authority.assets));
+            install(options, &authority)
+        }
         Some("prune") => prune(options(args)?),
         Some("uninstall") => uninstall(options(args)?),
         Some("--help" | "-h") if args.len() == 0 => {
@@ -67,7 +85,7 @@ struct Options {
     prefix: Option<PathBuf>,
     no_modify_path: bool,
     quiesced: bool,
-    asset_base: Option<String>,
+    asset_base: Option<OsString>,
 }
 
 fn options(args: impl Iterator<Item = OsString>) -> Result<Options> {
@@ -95,7 +113,7 @@ fn options(args: impl Iterator<Item = OsString>) -> Result<Options> {
         match flag.as_str() {
             "--prefix" => options.prefix = Some(value()?.into()),
             "--version" => options.version = Some(text()?),
-            "--asset-base" => options.asset_base = Some(text()?),
+            "--asset-base" => options.asset_base = Some(value()?),
             "--check" => options.check = true,
             "--dry-run" => options.dry_run = true,
             "--channel" => options.channel = Some(text()?),
@@ -120,27 +138,6 @@ fn prefix(options: &Options) -> Result<PathBuf> {
     let home = hirsel_dirs::home()
         .ok_or_else(|| Failure::input("prefix", "HOME is not an absolute path; pass --prefix"))?;
     Ok(home.join(".hirsel"))
-}
-
-/// Launcher images and archives come from `--asset-base` when the script
-/// names one. Signed records always come from the published catalog.
-fn source(args: &[OsString]) -> Result<ReleaseSource> {
-    let base = args
-        .iter()
-        .position(|arg| arg == "--asset-base")
-        .and_then(|at| args.get(at + 1))
-        .map(|base| {
-            base.to_str()
-                .ok_or_else(|| Failure::input("asset-base", "--asset-base must be UTF-8"))
-        })
-        .transpose()?;
-    match base {
-        None => Ok(ReleaseSource::published()),
-        Some(base) => match base.strip_prefix("file://") {
-            Some(directory) => ReleaseSource::pinned_directory(directory.as_ref()),
-            None => ReleaseSource::pinned_https(base),
-        },
-    }
 }
 
 fn install(options: Options, authority: &Authority<'_>) -> Result<i32> {

@@ -119,6 +119,8 @@ expect 2 --prune --quiesced
 (HIRSEL_VERSION='1.2.3/other' expect 2)
 (HIRSEL_VERSION='1.2.3+' expect 2)
 (HIRSEL_VERSION='' expect 2)
+(HIRSEL_DOWNLOAD_BASE='' expect 2)
+(HIRSEL_DOWNLOAD_BASE="file://$work/release/../release" expect 2)
 for arch in x86_64 aarch64; do
     (HOST_ARCH=$arch LIBC='musl' expect 1)
     (HOST_ARCH=$arch LIBC='glibc 2.27' expect 1)

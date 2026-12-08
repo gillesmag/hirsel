@@ -222,6 +222,17 @@ freshness checks and self-update. An unknown argument boundary also forbids tran
 An offline miss names the requested release, host and preinstallation command. Manager
 commands have no lock, so they take `--offline` and refuse `--locked` and `--frozen`.
 
+Set `HIRSEL_DOWNLOAD_BASE` to choose where the managed launcher reads release
+archives and launcher images. An HTTPS mirror serves
+`BASE/<canonical-tag>/<asset-basename>` without redirects. A local mirror serves
+`file:///absolute/physical/directory/<asset-basename>` from a flat directory.
+The mirror supplies bytes checked against the published signed release record.
+Release discovery, catalog, trust grants and provenance use their published sources.
+Unset the variable to use the published asset source. An empty or invalid value
+is an input error. A missing or corrupt mirror asset fails the operation without
+a public download. Retained verified generations remain usable, and offline
+commands only use admitted local state or the explicit offline archive import.
+
 | Manager command | Effect |
 |---|---|
 | `hirsel toolchain install SPEC` | Verify and publish a generation alongside the default. |
@@ -326,7 +337,7 @@ checks the local owner before accessing release metadata. Each option may
 appear once. The mode options are mutually exclusive, as are the release
 options. A pin accepts an exact SemVer 2.0 version with an optional leading
 `v`. Check and dry-run resolve the selected host asset and verify its checksum
-row. They download no toolchain archive and make no changes to the prefix.
+row. They download no release assets and make no changes to the prefix.
 
 By default Hirsel reads the published stable channel, falling back to the
 latest release if stable is absent. `--channel latest` reads the latest channel
@@ -373,6 +384,9 @@ inventory before renaming the generation into its physical directory.
 Activation verifies the retained tree, compares the previous default under
 the lock and atomically replaces the default decision. A concurrent writer
 gets exit 75. A changed default invalidates an outstanding upgrade plan.
+When an online upgrade needs a new generation and the selected launcher
+digest differs from the active one, it verifies the selected launcher image
+before activation. `hirsel toolchain self-update` replaces the public launcher.
 
 The launcher holds a shared lease across exec. A managed compiler acquires
 a lease on startup and passes it to its children. Collection needs an
