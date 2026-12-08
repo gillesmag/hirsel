@@ -126,7 +126,7 @@ pub fn plan_directory_fork(
     work: Dir,
     c: Clock,
     request: Opening,
-    expected: StoreId,
+    expected: (StoreId, Bytes),
     target: RestoreTarget,
     capture_bytes: u64,
     verify: fn(Db) -> Result[RestoreRelease, Error] waits,
@@ -134,7 +134,7 @@ pub fn plan_directory_fork(
     let inventory = Some(cell.new(capture_bytes))
     restore_debit(inventory, restore_scratch_size(from, inventory)?)?
     let mut room = cell.get(option.unwrap(take inventory))
-    let selected = plan_backup_restore_bounded(from, target, Some(expected), mut room)?
+    let selected = plan_backup_restore_bounded(from, target, Some(clone(expected)), mut room)?
     let RestorePresent(chosen) = selected else {
         return Ok(take selected)
     }
@@ -212,7 +212,7 @@ type BackupRestoreBase {
 
 fn read_backup_restore_base(
     d: Dir,
-    expected: Option[StoreId],
+    expected: Option[(StoreId, Bytes)],
     mut room: u64,
 ) -> Result[BackupRestoreBase, DeployError] waits {
     let stamp_size = scratch_result(failure_result_from_rep(manifest
@@ -220,8 +220,8 @@ fn read_backup_restore_base(
         .size
     restore_spend(mut room, stamp_size)?
     let stamp = read_export_stamp(d)?
-    if let Some(parent) = expected {
-        if stamp.store_hi != parent.hi || stamp.store_lo != parent.lo {
+    if let Some((parent, attempt)) = expected {
+        if stamp.store_hi != parent.hi || stamp.store_lo != parent.lo || stamp.attempt != attempt {
             return Error(Store(Foreign))
         }
     }
@@ -249,7 +249,7 @@ fn read_backup_restore_base(
 fn plan_backup_restore_bounded(
     d: Dir,
     target: RestoreTarget,
-    expected: Option[StoreId],
+    expected: Option[(StoreId, Bytes)],
     mut room: u64,
 ) -> Result[RestoreResolution, DeployError] waits {
     let base = read_backup_restore_base(d, expected, mut room)?

@@ -97,7 +97,7 @@ fn fleet_finishes_only_the_reserved_unclaimed_fork(
         fork_law_dir(parent),
         clock,
         opening,
-        source,
+        (source, unhex(KID_A)),
         Latest,
         budget.capture,
         runner.verified_fork_release,

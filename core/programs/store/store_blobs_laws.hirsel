@@ -799,7 +799,7 @@ fn fork_directory_keeps_direct_blob_pin_without_parent(
         work,
         c,
         opening,
-        id,
+        (id, nonce),
         Latest,
         budget.capture,
         plain_restore_release,

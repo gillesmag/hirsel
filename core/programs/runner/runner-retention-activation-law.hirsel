@@ -400,7 +400,7 @@ fn restored_bucket_runs_old_release_with_current_retention(
         planning,
         c,
         options,
-        id,
+        (id, backup_law_attempt(2)),
         Latest,
         268435456,
         verified_fork_release,

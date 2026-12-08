@@ -25,7 +25,51 @@ fn test_fork_directory_founder_refuses_successor(
     )?
     let _ = export_fork_directory(take capture, budget.capture)?
     release_export(mut source_db, nonce)
+    let other_dir = disk_test_directory(d)
+    let other_nonce = b"fork-journal-002"
+    let other = begin_fork_directory_capture(
+        mut source_db,
+        other_dir,
+        clone(other_nonce),
+        id,
+        budget.capture,
+    )?
+    let _ = export_fork_directory(take other, budget.capture)?
+    release_export(mut source_db, other_nonce)
     deploy_result(close(take source_db))?
+    let future = Version(0, 0xffffffffffffffffu64)
+    let Future(
+        _,
+    ) = plan_directory_fork(
+        tasks,
+        other_dir,
+        work,
+        c,
+        opening,
+        (id, clone(other_nonce)),
+        future,
+        budget.capture,
+        plain_restore_release,
+    )? else {
+        fail("matching capture did not report the future version")
+    }
+    let Error(
+        Store(Foreign),
+    ) = plan_directory_fork(
+        tasks,
+        capture_dir,
+        work,
+        c,
+        opening,
+        (id, other_nonce),
+        future,
+        budget.capture,
+        plain_restore_release,
+    ) else {
+        fail("another capture of the same parent exposed its selection")
+    }
+    assert(deploy_result(b6_dir_empty(work))?)
+    assert(deploy_result(b6_dir_empty(child))?)
     let RestorePresent(
         point,
     ) = plan_directory_fork(
@@ -34,7 +78,7 @@ fn test_fork_directory_founder_refuses_successor(
         work,
         c,
         opening,
-        id,
+        (id, nonce),
         Latest,
         budget.capture,
         plain_restore_release,
