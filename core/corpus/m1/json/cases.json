@@ -15,6 +15,14 @@
     "variant": "print"
   },
   {
+    "name": "indexed-subobject",
+    "input": "inputs/indexed-subobject.txt",
+    "variant": "print",
+    "layouts": [
+      "matched"
+    ]
+  },
+  {
     "name": "error",
     "input": "inputs/error.txt",
     "variant": "normal"

@@ -188,9 +188,21 @@ pub fn push_json(mut s: String, x: Json) {
     )
 }
 
+/// Appends JSON indented by two spaces, preserving member order, duplicates and number spellings.
+/// Like `push_json`, Capacity preserves completed appends. Alloc: GROWTH of s.
+pub fn push_pretty(mut s: String, x: Json) {
+    write(
+        mut s,
+        true,
+        scoped fn(w: json.Writer, mut w_out: String) {
+            write_document(w, mut w_out, x, 0, false)
+        },
+    )
+}
+
 /// Indents two spaces with the ObjectIndex duplicate policy. Capacity preserves completed appends.
 /// Alloc: GROWTH of s plus an index per object. Cost: O(encoded bytes) plus indexing.
-pub fn push_pretty(mut s: String, x: Json) {
+pub fn push_pretty_indexed(mut s: String, x: Json) {
     write(
         mut s,
         true,

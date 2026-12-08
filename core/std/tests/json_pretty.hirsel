@@ -1,0 +1,31 @@
+// RFC 8259: whitespace is the only difference from compact document rendering.
+// expect: run pretty_preserves_members() = true
+fn pretty_preserves_members() -> bool {
+    region r {
+        let doc = result
+            .unwrap(json.parse(
+            r,
+            "{\"x\":1.00,\"other\":[{\"y\":-0,\"z\":0,\"\\u0079\":2e+0}],\"\\u0078\":3}",
+        ))
+        let mut pretty = string.new()
+        json.push_pretty(mut pretty, doc)
+        pretty
+            == "{\n  \"x\": 1.00,\n  \"other\": [\n    {\n      \"y\": -0,\n      \"z\": 0,\n      \"y\": 2e+0\n    }\n  ],\n  \"x\": 3\n}"
+    }
+}
+
+// Indexed pretty keeps the first key position and the last value, recursively.
+// expect: run indexed_pretty_uses_last_value() = true
+fn indexed_pretty_uses_last_value() -> bool {
+    region r {
+        let doc = result
+            .unwrap(json.parse(
+            r,
+            "{\"x\":1.00,\"other\":[{\"y\":-0,\"z\":0,\"\\u0079\":2e+0}],\"\\u0078\":3}",
+        ))
+        let mut indexed = string.new()
+        json.push_pretty_indexed(mut indexed, doc)
+        indexed
+            == "{\n  \"x\": 3,\n  \"other\": [\n    {\n      \"y\": 2e+0,\n      \"z\": 0\n    }\n  ]\n}"
+    }
+}

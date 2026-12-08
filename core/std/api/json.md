@@ -21,6 +21,13 @@ numeric node as a finite binary64. `pointer` resolves an RFC 6901 JSON Pointer
 to a view of the selected node. The empty pointer selects the root. Invalid
 pointers, missing paths and ambiguous duplicate keys return None.
 
+`push_json(mut out, doc)` writes compact JSON. `push_pretty(mut out, doc)`
+adds two-space indentation and line breaks. Both preserve member order,
+duplicate names, array order and number spellings. `push_pretty_indexed`
+uses `ObjectIndex` at each object instead: it emits each decoded key at its
+first position, with its last value. This intentionally changes documents
+with duplicate names and allocates an index per object.
+
 `push_canonical(mut out, doc)` appends [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)
 JSON with no whitespace. It orders decoded object keys by UTF-16 code units at
 all depths, preserves array order, and escapes only quotes, backslashes and

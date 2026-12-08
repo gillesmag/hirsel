@@ -27,7 +27,7 @@ fn parse(r: Region, s: String, number: u64) -> Result[std.json.Json in r, m1.sup
 // Return owned output, so a result view never outlives a local ObjectIndex.
 fn query(mut out: String, j: std.json.Json, path: String, at: u64) -> Result[(), m1.support.Error] {
     if at > string.byte_len(path) {
-        std.json.push_pretty(mut out, j)
+        std.json.push_pretty_indexed(mut out, j)
         return Ok(())
     }
     let end = match string.find(path, at, "/") {
@@ -77,7 +77,7 @@ fn document(
         }
         let root = parse(doc, s, number)?
         let mut pretty = string.new()
-        std.json.push_pretty(mut pretty, root)
+        std.json.push_pretty_indexed(mut pretty, root)
         let mut answer = m1.support.name("query", number, "=")
         query(mut answer, root, path, 1)?
         string.push(mut answer, "\n")

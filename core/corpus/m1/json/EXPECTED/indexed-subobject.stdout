@@ -1,0 +1,16 @@
+query1={
+  "y": 2e+0,
+  "z": 0
+}
+{
+  "x": 3,
+  "other": [
+    {
+      "y": 2e+0,
+      "z": 0
+    }
+  ]
+}
+documents=1 pretty-bytes=72 sum=3562
+acquire=document1
+release=document1
