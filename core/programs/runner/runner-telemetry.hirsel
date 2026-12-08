@@ -134,6 +134,8 @@ pub const PLACE_IDLE_STOP: u32 = 7
 
 pub const PLACE_END: u32 = 8
 
+pub const HTTP_REQUEST: u32 = 10
+
 /// The names `runner_names` registers first, in id order.
 pub fn runner_name_texts() -> List[String] {
     let mut texts: List[String] = list.with_capacity(9)
@@ -179,7 +181,111 @@ pub fn runner_names() -> std.telemetry.Names {
     if calls.name.id != WIRE_CALLS_NAME || calls.first.index != 0 {
         fail("runner_names: wire.calls must be the first counter after the record names")
     }
+    let _ = std.telemetry.name(mut r, "http.request")
     r
+}
+
+// The registered route ordinal names the router entry, including parameterized routes.
+// Only known method tokens get a number. Extension methods share 0.
+fn http_trace_method(method: Bytes) -> u8 noalloc {
+    match method {
+        verb if verb == string.as_bytes("GET") => 1,
+        verb if verb == string.as_bytes("POST") => 2,
+        verb if verb == string.as_bytes("HEAD") => 3,
+        verb if verb == string.as_bytes("PUT") => 4,
+        verb if verb == string.as_bytes("DELETE") => 5,
+        verb if verb == string.as_bytes("PATCH") => 6,
+        verb if verb == string.as_bytes("OPTIONS") => 7,
+        verb if verb == string.as_bytes("CONNECT") => 8,
+        verb if verb == string.as_bytes("TRACE") => 9,
+        _ => 0,
+    }
+}
+
+fn open_http_request[G: send, H: shareable + inert + send, A: send](
+    mut own: HttpContext[G, H, A],
+    input: Bytes,
+    head: std.http1.Head,
+) -> Option[std.http.RequestTrace] noalloc {
+    let (sink, at) = if let Some(mut trace) = own.trace {
+        (trace.t?, trace_root(mut trace.ids))
+    } else {
+        return None
+    }
+    telemetry.open(sink, std.telemetry.span_id(at))
+    Some(std.http.RequestTrace(
+        facts: std.http.RequestFacts(
+            route: None,
+            status: 0,
+            request_bytes: 0,
+            response_bytes: 0,
+            binding: Unattempted,
+        ),
+        context: std.http.RequestTraceContext(
+            sink,
+            at,
+            linked: front_traceparent(input, head),
+            method: http_trace_method(list.slice(input, head.method.start, head.method.end)),
+        ),
+        finish: close_http_request,
+    ))
+}
+
+fn close_http_request(
+    trace: std.http.RequestTraceContext,
+    facts: std.http.RequestFacts,
+    end: std.http.RequestEnd,
+) noalloc {
+    let name = telemetry.Name(id: HTTP_REQUEST)
+    let end_code: u8 = match end {
+        Completed => 0,
+        Transferred => 5,
+        PeerLost => 1,
+        TimedOut => 2,
+        AuthExpired => 3,
+        Draining => 4,
+    }
+    let (binding, issuer): (u8, u8) = match facts.binding {
+        Unattempted => (0, 0),
+        Bound(n) => (1, n),
+        Refused => (2, 0),
+    }
+    let status = facts.status
+    let named = if (end_code != 0 && end_code != 5) || status >= 400 {
+        std.telemetry.failed(name)
+    } else {
+        name
+    }
+    let context = std.telemetry.w3c(trace.at)
+    // The exporter's span header is trace id, span id, flags, parent id (zero for a
+    // root) and span kind (2 for Server). Align the facts to the next word.
+    let mut record: Inline[u64, 12] = [0; 12]
+    record[0] = inline.word_le(context, 0)
+    record[1] = inline.word_le(context, 8)
+    record[2] = inline.word_le(context, 16)
+    record[3] = int.widen(context[24])
+    record[4] = 2u64 << 8
+    record[5] = match facts.route {
+        Some(index) => index,
+        None => 0xFFFFFFFFFFFFFFFFu64,
+    }
+    record[6] = facts.request_bytes
+    record[7] = facts.response_bytes
+    record[
+        8
+    ] = int.widen(status)
+        | int.widen(trace.method) << 16
+        | int.widen(binding) << 24
+        | int.widen(issuer) << 32
+        | int.widen(end_code) << 40
+    // Public ingress links to the inbound trace. It always starts a new root.
+    if let Some(link) = trace.linked {
+        let inbound = std.telemetry.w3c(link)
+        record[9] = inline.word_le(inbound, 0)
+        record[10] = inline.word_le(inbound, 8)
+        record[11] = inline.word_le(inbound, 16)
+    }
+    telemetry.close(trace.sink, std.telemetry.span_id(trace.at), named, record)
 }
 
 // The result tag a record closed by a finalizer carries.

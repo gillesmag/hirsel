@@ -32,7 +32,7 @@ const CONFIG: Config = Config {
 const RETAINED: usize = 512;
 const SNAPSHOT_BYTES: u64 = 2 << 20;
 const FILE: &str = "trace.json";
-const NAMES: [&str; 9] = [
+const NAMES: [&str; 11] = [
     "wire.call",
     "store.txn",
     "trigger.fire",
@@ -42,6 +42,8 @@ const NAMES: [&str; 9] = [
     "place.wake",
     "place.idle_stop",
     "place.end",
+    "wire.calls",
+    "http.request",
 ];
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -329,6 +331,9 @@ impl Reader {
             }
         } else {
             row.fields = runner_fields(kind, id, body);
+            if kind == "span" && id == 10 && body.len() == 96 {
+                row.trace = Some(hex::encode(&body[..16]));
+            }
             if kind == "event" && matches!(id, 3 | 4) {
                 row.parent = word::<8>(body, 0).map(u64::from_le_bytes);
             }
@@ -398,6 +403,18 @@ fn runner_fields(kind: &str, name: usize, body: &[u8]) -> Value {
         ("span", 6, 3) => json!({
             "status":if body[2] == 0 { "Stopped" } else { "Serving" },
             "woken":body[0] != 0, "migrated":body[1] != 0,
+        }),
+        ("span", 10, 96) => json!({
+            "route_ordinal":wide(40).filter(|n| *n != u64::MAX),
+            "request_bytes":wide(48),
+            "response_bytes":wide(56),
+            "status":word::<2>(body, 64).map(u16::from_le_bytes).filter(|n| *n != 0),
+            "method":status(66, &["Other", "GET", "POST", "HEAD", "PUT", "DELETE", "PATCH", "OPTIONS", "CONNECT", "TRACE"]),
+            "binding":status(67, &["Unattempted", "Bound", "Refused"]),
+            "issuer":(body[67] == 1).then_some(body[68]),
+            "end":status(69, &["Completed", "PeerLost", "TimedOut", "AuthExpired", "Draining", "Transferred"]),
+            "linked_trace":body[72..88].iter().any(|&b| b != 0).then(|| hex::encode(&body[72..88])),
+            "linked_span":word::<8>(body, 88).map(u64::from_be_bytes).filter(|n| *n != 0),
         }),
         ("event", 3 | 4, 16) => json!({"entry_ordinal":small(8).filter(|n| *n != u32::MAX)}),
         ("event", 7, 8) => json!({"idle_ms":wide(0).map(|n| n.to_string())}),

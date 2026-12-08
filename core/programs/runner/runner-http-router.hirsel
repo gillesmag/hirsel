@@ -70,6 +70,7 @@ pub opaque type HttpContext[G: send, H: shareable + inert + send, A: send]: send
     front: Option[HttpFrontLink],
     // This connection's holds on the service policies, by slot.
     services: List[ServicePolicy],
+    trace: Option[HeadTelemetry],
 }
 
 pub type HttpConnection[
@@ -143,6 +144,7 @@ pub fn http_connection[G: send, H: shareable + inert + send, A: send](
         sessions: None,
         front: None,
         services: list.new(),
+        trace: None,
     )
     std.http.PlannedState(shared: arc.new(take shared), connection: take connection)
 }
@@ -869,12 +871,14 @@ fn http_generated_handler[G: send, H: shareable + inert + send, A: send](
         binding.arg_max,
     ) {
         Ok(take admit) => take admit,
-        Error(
-            take problem,
-        ) => return Ok(Reply(
-            http_binding_error(req, binding.mode == Stream, take problem, routes.policy)?,
-        )),
+        Error(take problem) => {
+            std.http.request_binding(mut resp, Refused)
+            return Ok(Reply(
+                http_binding_error(req, binding.mode == Stream, take problem, routes.policy)?,
+            ))
+        },
     }
+    std.http.request_binding(mut resp, Bound(context.caller.issuer))
     let work = match open_http_session(conn.sessions, context.caller, conn.clock, deadline) {
         Ok(take tag) => take tag,
         Error(status) => return Ok(Reply(http_reply(status, "", false, None, false)?)),
@@ -1163,21 +1167,29 @@ fn http_keyed_handler[G: send, H: shareable + inert + send, A: send](
         horizon,
     ) {
         Ok(take derived) => take derived,
-        Error(
-            OutOfBytes(_),
-        ) => return Ok(Reply(
-            http_reply(503u16, "", false, Some(routes.policy.binding_retry_s), false)?,
-        )),
-        Error(take fault) => return Ok(Reply(http_fault(fault, false)?)),
+        Error(OutOfBytes(_)) => {
+            std.http.request_binding(mut resp, Refused)
+            return Ok(Reply(
+                http_reply(503u16, "", false, Some(routes.policy.binding_retry_s), false)?,
+            ))
+        },
+        Error(take fault) => {
+            std.http.request_binding(mut resp, Refused)
+            return Ok(Reply(http_fault(fault, false)?))
+        },
     }
     if host.mono_ns(conn.clock) >= horizon {
         return Ok(Reply(http_refusal(Deadline, retry_s)?))
     }
     let derived = match take classified {
         Ok(take claim) => take claim,
-        Error(why) => return Ok(Reply(http_bind_refusal(why, routes.policy)?)),
+        Error(why) => {
+            std.http.request_binding(mut resp, Refused)
+            return Ok(Reply(http_bind_refusal(why, routes.policy)?))
+        },
     }
     let Claimed(caller: take caller, key: take claim_key) = take derived
+    std.http.request_binding(mut resp, Bound(caller.issuer))
     if list.len(claim_key) == 0 || list.len(claim_key) > 255 {
         return Ok(Reply(http_reply(400u16, "", false, None, false)?))
     }

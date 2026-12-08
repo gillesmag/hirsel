@@ -737,7 +737,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
         },
         None => None
     }
-    let rebind = match prepare_place_http(db, mut reg, app_http, running_grants) {
+    let rebind = match prepare_place_http(db, mut reg, app_http, running_grants, mut tel) {
         Ok(Some(take running)) => {
             let HeadHttp(
                 source: take routes,

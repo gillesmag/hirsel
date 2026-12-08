@@ -9,11 +9,12 @@ pub opaque scoped type Body {
     remaining: Option[u64],
     body_max: u64,
     read_control: View[ReadControl],
+    binding: RequestBinding,
 }
 
 type Demand: send =
     Read(Bytes)
-    | Render(Box[Response])
+    | Render(Box[Response], RequestBinding)
     | Chunk(Bytes)
     | Written(Bytes, bool)
     | LendBody(Box[BodyLoan])
@@ -47,7 +48,11 @@ type WireBody: send {
     committed: bool,
     route_claimed: bool,
     abandoned_upload: bool,
-    output_failed: bool
+    output_failed: bool,
+    upload_disconnected: bool,
+    status: u16,
+    response_bytes: u64,
+    binding: RequestBinding
 }
 
 pub type Responder = Body
@@ -222,6 +227,7 @@ fn refill_body(
         Ok(0) => match body_eof(mut b.decoder) {
             Ok(()) => Ok(()),
             Error(e) => {
+                b.upload_disconnected = true
                 b.fault = Some(e)
                 Error(e)
             },
@@ -230,9 +236,13 @@ fn refill_body(
         Error(TimedOut) => Error(body_fault(mut b, timeout_status)),
         Error(Aborted) => {
             task.check_cancel()
+            b.upload_disconnected = true
             Error(body_fault(mut b, 400))
         },
-        Error(_) => Error(body_fault(mut b, 400)),
+        Error(_) => {
+            b.upload_disconnected = true
+            Error(body_fault(mut b, 400))
+        },
     }
 }
 

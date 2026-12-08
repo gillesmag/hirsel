@@ -82,6 +82,11 @@ the factory gives each connection `channel.sender(calls)` and shares the
 read-only part with `arc.share(table)`. `serve_connection_ingress` does the same over
 an `Ingress`, and a `serve_planned` server keeps the sender in its per-connection `C`.
 
+`serve_planned_traced` lets the connection context open a trace when the complete
+request head arrives. Its socket owner calls the trace's finish function once
+with the request outcome and payload counts. A route may use `request_binding`
+to record the outcome of an authorization binding it already performed.
+
 ```hirsel
 type Pages: shareable + send { titles: Map[String, String] }
 

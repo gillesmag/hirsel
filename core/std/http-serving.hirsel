@@ -498,6 +498,7 @@ type HeadState[P: shareable + send, X: shareable + send, C: send, E: send]: send
     bind: fn(mut E, take Arc[X], take C),
     unbind: fn(mut E) -> Option[C],
     done: Option[fn(C, RequestEnd) waits],
+    request_trace: Option[fn(mut C, Bytes, http1.Head) -> Option[RequestTrace] noalloc],
     promotion: Sender[Leaving[P, C]],
     retires: bool
 }
@@ -585,11 +586,12 @@ fn unbind_head[P: shareable + send, S: shareable + send, C: send](
 fn invoke_planned[P: shareable + send, S: shareable + send, C: send](
     take job: Invocation[PlannedState[S, C]],
     head: BoundHead[P, S, C],
+    mut binding: RequestBinding,
 ) -> Result[Answer, HandlerError] waits {
     let Some(state) = head.bound else {
         fail("missing head state")
     }
-    run_handler(take job, state)
+    run_handler(take job, state, mut binding)
 }
 
 fn notify_planned[P: shareable + send, S: shareable + send, C: send](
@@ -658,6 +660,7 @@ fn planned_connection[S: shareable + send, P: shareable + send, C: send](
     let run: fn(
         take Invocation[PlannedState[S, C]],
         BoundHead[P, S, C],
+        mut RequestBinding,
     ) -> Result[Answer, HandlerError] waits = invoke_planned
     let notify: fn(
         fn(PlannedState[S, C], RequestEnd) waits,
@@ -789,7 +792,7 @@ fn bytes_for_connection(cfg: Config) -> u64 noalloc {
         + 64
         + bytes[Pull]
         + 288
-        + bytes[(Box[()], Result[Answer, HandlerError])]
+        + bytes[(Box[()], Result[Answer, HandlerError], RequestBinding)]
     read_bytes + write_bytes + 8192 + 1024 + order.max(exchange, 248u64) + cfg.handler_bytes
 }
 
@@ -967,6 +970,32 @@ pub fn serve_planned[P: shareable + send, S: shareable + send, C: send, Q: send,
     serving: PlanServing[P, S, C, Q, U],
     take incoming: Option[Receiver[u64]],
 ) -> Result[(), ServeError] waits {
+    serve_planned_traced(
+        take ingress,
+        c,
+        tasks,
+        err,
+        take cfg,
+        take plans,
+        serving,
+        None,
+        take incoming,
+    )
+}
+
+/// Serves a planned connection with a trace factory that sees the parsed head.
+/// The socket owner settles the trace after the response, or when the request ends.
+pub fn serve_planned_traced[P: shareable + send, S: shareable + send, C: send, Q: send, U: send](
+    take ingress: Ingress,
+    c: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    take cfg: Config,
+    take plans: Latest[P],
+    serving: PlanServing[P, S, C, Q, U],
+    request_trace: Option[fn(mut C, Bytes, http1.Head) -> Option[RequestTrace] noalloc],
+    take incoming: Option[Receiver[u64]],
+) -> Result[(), ServeError] waits {
     // One allowance covers the context, its channel slot and its guard, the same sum
     // planned_supervisor_bytes reserves for each connection.
     let Some(fixed) = planned_connection_bytes() else {
@@ -1018,6 +1047,7 @@ pub fn serve_planned[P: shareable + send, S: shareable + send, C: send, Q: send,
             bind: bind_planned,
             unbind: unbind_head,
             done: serving.request_done,
+            request_trace,
             promotion: take tx,
             retires,
         )

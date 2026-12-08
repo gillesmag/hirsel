@@ -265,3 +265,51 @@ fn webhook_executes_trigger_on_http_head(
     }
     Ok(())
 }
+
+// The native ring observer runs this entry through the installed Front.
+@test
+pub fn http_request_span_exchange(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    let (ack, seen): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let served = result
+        .unwrap(fixture.start(webhook_trigger_config(c, r, tasks, n, take ack, trace_sink), 5000))
+    let addr = option.unwrap(fixture.status(served).addr)
+    let trace = b"traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\n"
+    let ok = webhook_law_request(n, c, addr, b"/hook", trace, b"{\"test\":1}")
+    assert(ok.status == 201 && ok.committed && list.len(ok.body) == 3)
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 2000))
+    assert(result.unwrap(channel.receive_until(seen, until)) == 1)
+    let refused = http_law_exchange(
+        n,
+        c,
+        addr,
+        b"POST /hook HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: 1\r\n\r\n{",
+    )
+    assert(refused.status == 415 && !refused.committed && refused.body == b"")
+    let (take input, take out) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut upload = take out
+    http_law_write(
+        mut upload,
+        b"POST /hook HTTP/1.1\r\nHost: a\r\nContent-Type: application/json\r\nContent-Length: 9\r\nExpect: 100-continue\r\n\r\n",
+        until,
+    )
+    let mut interim: Bytes = list.with_capacity(128)
+    let mut reply = take input
+    while list.len(interim) < 25 {
+        let available = 128 - list.len(interim)
+        assert(result.unwrap(host.recv_bounded(mut reply, mut interim, available, until)) > 0)
+    }
+    assert(interim == b"HTTP/1.1 100 Continue\r\n\r\n")
+    discard_http_span_peer(take reply, take upload)
+    match result.unwrap(fixture.end(take served, 5000)) {
+        Stopped(_) => Ok(()),
+        _ => fail("the Place did not stop in order"),
+    }
+}
+
+fn discard_http_span_peer(take _reader: ReadHalf, take _writer: WriteHalf) {}

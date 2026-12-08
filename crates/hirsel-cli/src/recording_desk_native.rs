@@ -506,6 +506,136 @@ fn telemetry_replay_regenerates_live_records() {
     }
 }
 
+/// A real Front exchange emits exactly one completed server span, even on refusal
+/// or when the client disappears during upload.
+#[test]
+#[ignore = "explicit native integration target"]
+fn http_request_spans_settle_at_the_front() {
+    use hirsel_rt_kernel::telemetry::{Config, Mapping, Record};
+    use std::os::fd::AsFd;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let driver = root
+        .join(std::env::var_os("HIRSEL_DEV_TEST_DRIVER").unwrap())
+        .canonicalize()
+        .unwrap();
+    let work = tempfile::tempdir().unwrap();
+    for engine in ["cranelift", "llvm"] {
+        let images = work.path().join(engine);
+        let link = Command::new(&driver)
+            .current_dir(&root)
+            .env("HIRSEL_JOBS", "2")
+            .env("HIRSEL_NO_RESIDENT", "1")
+            .args([
+                "test",
+                "core/programs/runner",
+                "--libraries",
+                "core",
+                "--source-core",
+                "--source-std",
+                "--exact",
+                "runner@1/runner/http_request_span_exchange",
+                "--backend",
+                engine,
+                "--link-only",
+                "--runtime",
+            ])
+            .arg(root.join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap()))
+            .arg("-o")
+            .arg(&images)
+            .output()
+            .unwrap();
+        assert!(link.status.success(), "{engine}: {link:?}");
+        let mut files = std::fs::read_dir(images)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.file_type().unwrap().is_file());
+        let image = files.next().expect("linked span law").path();
+        assert!(files.next().is_none());
+
+        let config = Config {
+            units: 16,
+            tied: 4,
+            ring_bytes: 4096,
+            open_spans: 16,
+            counters: 16,
+            histograms: 16,
+        };
+        let writer = Mapping::create(config).unwrap();
+        let reader = Mapping::open(writer.as_fd(), Some(config)).unwrap();
+        let mut command = Command::new(image);
+        command.env(hirsel_core_ids::launch::TEST_MANIFEST_GRANTS_ENV, "1");
+        let _fd = crate::tape_cli::telemetry::attach(&mut command, writer.as_fd()).unwrap();
+        let result = command.output().unwrap();
+        assert!(result.status.success(), "{engine}: {result:?}");
+
+        let mut spans = Vec::new();
+        let region = reader.region();
+        for i in 0..region.sinks() {
+            let sink = region.sink(i).unwrap();
+            assert_eq!(sink.unreported().dropped, [0, 0]);
+            sink.drain(|record| {
+                if let Record::Span {
+                    name,
+                    id,
+                    start,
+                    end,
+                    body,
+                } = record
+                    && name & 0x7fff_ffff == 10
+                {
+                    assert!(start.is_some_and(|start| start <= end));
+                    spans.push((name, id, body.to_vec()));
+                }
+            });
+        }
+        assert_eq!(spans.len(), 3, "{engine}: {spans:?}");
+        let mut ids = spans.iter().map(|(_, id, _)| *id).collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 3);
+        let mut outcomes = Vec::new();
+        for (name, id, body) in spans {
+            assert_eq!(u64::from_be_bytes(body[16..24].try_into().unwrap()), id);
+            assert!(body[..16].iter().any(|byte| *byte != 0));
+            assert_eq!(body[33], 2); // Server
+            let word = |at| u64::from_le_bytes(body[at..at + 8].try_into().unwrap());
+            let status = u16::from_le_bytes(body[64..66].try_into().unwrap());
+            assert_eq!(word(40), 0); // First registered route, POST /hook
+            assert_eq!(body[66], 2); // POST
+            if status == 201 {
+                assert_eq!(
+                    &body[72..96],
+                    &[
+                        0x4b, 0xf9, 0x2f, 0x35, 0x77, 0xb3, 0x4d, 0xa6, 0xa3, 0xce, 0x92, 0x9d,
+                        0x0e, 0x0e, 0x47, 0x36, 0x00, 0xf0, 0x67, 0xaa, 0x0b, 0xa9, 0x02, 0xb7,
+                    ]
+                );
+                assert_ne!(&body[..16], &body[72..88]);
+            }
+            outcomes.push((
+                status,
+                name >> 31,
+                word(48),
+                word(56),
+                body[67],
+                body[68],
+                body[69],
+            ));
+        }
+        outcomes.sort_unstable();
+        assert_eq!(
+            outcomes,
+            [
+                (0, 1, 0, 0, 0, 0, 1),
+                (201, 0, 10, 3, 1, 9, 0),
+                (415, 1, 1, 0, 1, 9, 0)
+            ],
+            "{engine}"
+        );
+    }
+}
+
 /// TEL-L11 extends recording's durable-byte differential. The exporter drains
 /// the first completed span while the host is still waiting to checkpoint.
 #[test]

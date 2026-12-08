@@ -214,6 +214,7 @@ type HttpPrepared[G: send, H: shareable + inert + send, A: send]: send {
     claims: Option[Sender[MintRequest[(), G]]],
     relay_key: u64,
     relay_sizing: (u64, u64, u64),
+    trace: Option[HeadTelemetry],
 }
 
 // Everything the app HTTP front reads from one registration. Each request head binds
@@ -477,6 +478,7 @@ fn prepare_place_http[G: send, H: shareable + inert + send, A: send](
     mut reg: Registry[G, H],
     app: Option[HeadHttp[G, H, A]],
     grants: Option[PlaceGrants[G]],
+    mut tel: HeadTelemetry,
 ) -> Result[Option[HttpSizing], StartError] waits {
     let Some(head) = app else {
         return Ok(None)
@@ -505,6 +507,10 @@ fn prepare_place_http[G: send, H: shareable + inert + send, A: send](
         claims: take claims,
         relay_key: sizing.relay_key,
         relay_sizing: sizing.relay_sizing,
+        trace: match tel.t {
+            Some(sink) => Some(HeadTelemetry(t: Some(sink), ids: fork_ids(mut tel.ids))),
+            None => None,
+        },
     )
     // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
     let _ = channel.try_send(head.prepared, box.new(take ready))
@@ -1000,6 +1006,7 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
         claims: take claims,
         relay_key,
         relay_sizing,
+        trace: take trace,
     ) = box.unbox(take boxed)
     let (
         take endpoint,
@@ -1080,6 +1087,7 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
         stream_queue: funds.stream_queue,
         stop: take stop,
         services: take policies,
+        trace: take trace,
     )
     let run: fn(
         take HttpPlaceFront[G, H, A],
@@ -1326,6 +1334,7 @@ type HttpPlaceFront[G: send, H: shareable + inert + send, A: send]: send {
     stream_queue: u64,
     stop: Receiver[u64],
     services: List[ServicePolicy],
+    trace: Option[HeadTelemetry],
 }
 
 fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
@@ -1357,6 +1366,7 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
         stream_queue,
         stop: take stop,
         services: policies,
+        trace: take trace,
     ) = take job
     let has_subscriptions = {
         let first = latest.read(generations)
@@ -1380,6 +1390,10 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
         None
     }
     let raw_drive = state.drive
+    let serving_ids = match take trace {
+        Some(HeadTelemetry(t: sink, ids: take ids)) => Some((sink, cell.new(take ids))),
+        None => None,
+    }
     let inbox_size = 1u64 + stream_queue
     // Per-connection context `C`: holds app state, grants, relay, sessions, claims and the
     // link to the serving task, never a generation plan. Each parsed request head binds the
@@ -1425,6 +1439,21 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
                 serve: channel.sender(released),
             )),
             services: copy_policies(policies),
+            trace: match view serving_ids {
+                Some(
+                    (sink, source),
+                ) => Some(HeadTelemetry(
+                    t: sink,
+                    ids: cell.with(
+                        source,
+                        (),
+                        fn(mut root: Ids, take _unit: ()) -> Ids {
+                            fork_ids(mut root)
+                        },
+                    ),
+                )),
+                None => None,
+            },
         )
     }
     let make_stream: scoped[view] fn(
@@ -1491,7 +1520,7 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
         retired: Some(retire),
         make_session: None,
     )
-    let served = std.http.serve_planned(
+    let served = std.http.serve_planned_traced(
         http_front.ingress(take front),
         clock,
         tasks,
@@ -1499,6 +1528,7 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
         take http,
         take generations,
         serving,
+        Some(open_http_request),
         Some(take stop),
     )
         ?=> Transport

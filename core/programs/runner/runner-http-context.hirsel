@@ -296,10 +296,12 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](
         route.arg_max,
     ) {
         Ok(take identity) => take identity,
-        Error(
-            take problem,
-        ) => return Ok(Reply(http_binding_error(req, false, take problem, routes.policy)?)),
+        Error(take problem) => {
+            std.http.request_binding(mut resp, Refused)
+            return Ok(Reply(http_binding_error(req, false, take problem, routes.policy)?))
+        },
     }
+    std.http.request_binding(mut resp, Bound(context.caller.issuer))
     let work = match open_http_session(conn.sessions, context.caller, conn.clock, deadline) {
         Ok(take tag) => take tag,
         Error(status) => return Ok(Reply(http_reply(status, "", false, None, false)?)),

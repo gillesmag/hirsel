@@ -195,6 +195,7 @@ fn promote_upgrade[U: send, R: send, K: send](
         wake: channel.sender(tx),
         slot: PromotedChild(vacant),
         armed: false,
+        trace: None,
     ) {
         Ok(take x) => take x,
         Error(_) => {
@@ -322,6 +323,7 @@ fn promote_stream[Q: send, R: send, K: send](
         wake: channel.sender(tx),
         slot: PromotedChild(vacant),
         armed: false,
+        trace: None,
     ) {
         Ok(take x) => take x,
         Error(_) => {
@@ -447,7 +449,10 @@ fn follow_pending[R: send](follow: List[Option[R]], at: u64, needs: fn(R) -> boo
 const RETIRE_TASK_BYTES: u64 = 4096
 
 fn completion_bytes() -> Option[u64] noalloc {
-    charge.block(bytes[(Sender[ChildSlot], Sender[ConnectionSignal], ChildSlot, bool)], 0u64)
+    charge.block(
+        bytes[(Sender[ChildSlot], Sender[ConnectionSignal], ChildSlot, bool, Option[RequestTrace])],
+        0u64,
+    )
 }
 
 fn retire_task_bytes() -> Option[u64] noalloc {
@@ -475,6 +480,7 @@ fn spawn_retirement[R: send](
         wake: channel.sender(wake),
         slot,
         armed: false,
+        trace: None,
     ) {
         Ok(take made) => take made,
         Error(_) => return Error(()),

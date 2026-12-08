@@ -135,8 +135,10 @@ resource type Completion: send {
     done: Sender[ChildSlot],
     wake: Sender[ConnectionSignal],
     slot: ChildSlot,
-    armed: bool
+    armed: bool,
+    trace: Option[RequestTrace]
 } drop(completion) {
+    finish_request_trace(mut completion.trace, PeerLost)
     if completion.armed {
         // try_send-drop-ok: done_tx reserves one completion slot per live child
         let _ = channel.try_send(completion.done, completion.slot)
@@ -232,7 +234,11 @@ fn shared_connection[S: shareable + send](
     take opening: ConnectionStart[S, ()],
     take state: Arc[S],
 ) waits {
-    let run: fn(take Invocation[S], Arc[S]) -> Result[Answer, HandlerError] waits = invoke_shared
+    let run: fn(
+        take Invocation[S],
+        Arc[S],
+        mut RequestBinding,
+    ) -> Result[Answer, HandlerError] waits = invoke_shared
     let notify: fn(fn(S, RequestEnd) waits, Arc[S], RequestEnd) waits = notify_shared
     let unbound: Option[HeadState[(), (), (), Arc[S]]] = None
     let mut held = Some(take state)
@@ -241,7 +247,11 @@ fn shared_connection[S: shareable + send](
 }
 
 fn owned_connection[S: send](take opening: ConnectionStart[S, ()], take state: Box[S]) waits {
-    let run: fn(take Invocation[S], Box[S]) -> Result[Answer, HandlerError] waits = invoke_owned
+    let run: fn(
+        take Invocation[S],
+        Box[S],
+        mut RequestBinding,
+    ) -> Result[Answer, HandlerError] waits = invoke_owned
     let notify: fn(fn(S, RequestEnd) waits, Box[S], RequestEnd) waits = notify_owned
     let unbound: Option[HeadState[(), (), (), Box[S]]] = None
     let mut held = Some(take state)
@@ -256,7 +266,7 @@ fn plain_connection[S: send, E: send, P: shareable + send, X: shareable + send, 
     mut state: Option[E],
     take binding: Option[HeadState[P, X, C, E]],
     mut context: Option[C],
-    run: fn(take Invocation[S], E) -> Result[Answer, HandlerError] waits,
+    run: fn(take Invocation[S], E, mut RequestBinding) -> Result[Answer, HandlerError] waits,
     notify: fn(fn(S, RequestEnd) waits, E, RequestEnd) waits,
     finish_route: fn(fn(S), E),
 ) waits {
@@ -309,6 +319,7 @@ fn plain_connection[S: send, E: send, P: shareable + send, X: shareable + send, 
         mut context,
         inbox,
         channel.sender(completion.done),
+        mut completion.trace,
         slot,
         signal,
         request_done,
@@ -360,13 +371,14 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
     mut context: Option[C],
     inbox: Sender[ConnectionSignal],
     done_tx: Sender[ChildSlot],
+    mut trace: Option[RequestTrace],
     slot: u64,
     signal: Option[DrainSignal],
     request_done: Option[fn(S, RequestEnd) waits],
     take exchange_target: Option[ExchangeTarget],
     tasks: Tasks,
     reports: Sender[http_diagnostics.Note],
-    invoke: fn(take Invocation[S], E) -> Result[Answer, HandlerError] waits,
+    invoke: fn(take Invocation[S], E, mut RequestBinding) -> Result[Answer, HandlerError] waits,
     notify: fn(fn(S, RequestEnd) waits, E, RequestEnd) waits,
     finish_route: fn(fn(S), E),
 ) -> u64 waits {
@@ -416,8 +428,12 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
             let Some(take carried) = replace(mut context, None) else {
                 fail("missing connection context")
             }
+            let mut connection_context = take carried
+            if let Some(start_trace) = head_state.request_trace {
+                trace = start_trace(mut connection_context, input, head)
+            }
             if let Some(mut held) = state {
-                (head_state.bind)(mut held, (head_state.state)(snapshot), take carried)
+                (head_state.bind)(mut held, (head_state.state)(snapshot), take connection_context)
             } else {
                 fail("missing head state")
             }
@@ -432,6 +448,10 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
                     clock.deadline_after_ms(host.mono_ns(c), cfg.write_ms),
                     signal,
                 )
+                if let Some(mut active) = trace {
+                    active.facts.status = 400
+                }
+                finish_request_trace(mut trace, Completed)
                 break
             }
         }
@@ -450,6 +470,10 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
                         slot,
                         first,
                     )
+                    if let Some(mut active) = trace {
+                        active.facts.status = status
+                    }
+                    finish_request_trace(mut trace, Completed)
                     break
                 },
             }
@@ -457,6 +481,10 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
             if next_source != current_source {
                 if !change_source(inbox, slot, attributed) {
                     reply_head_error(mut writer, 503, c, cfg.write_ms, signal, inbox, slot, first)
+                    if let Some(mut active) = trace {
+                        active.facts.status = 503
+                    }
+                    finish_request_trace(mut trace, Completed)
                     break
                 }
                 current_source = next_source
@@ -467,6 +495,10 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
             Ok(p) => p,
             Error(status) => {
                 reply_head_error(mut writer, status, c, cfg.write_ms, signal, inbox, slot, first)
+                if let Some(mut active) = trace {
+                    active.facts.status = status
+                }
+                finish_request_trace(mut trace, Completed)
                 break
             },
         }
@@ -491,6 +523,10 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
             Ok(f) => f,
             Error(e) => {
                 reply_head_error(mut writer, e.status, c, cfg.write_ms, signal, inbox, slot, first)
+                if let Some(mut active) = trace {
+                    active.facts.status = e.status
+                }
+                finish_request_trace(mut trace, Completed)
                 break
             },
         }
@@ -532,12 +568,17 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
                 route_claimed: false,
                 abandoned_upload: false,
                 output_failed: false,
+                upload_disconnected: false,
+                status: 0,
+                response_bytes: 0,
+                binding: Unattempted,
             )
             let (
                 take decision,
                 take restored,
             ) = handle(
                 take wire_body,
+                mut trace,
                 head,
                 policy,
                 frame,
@@ -603,6 +644,22 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
                 BudgetRefused(_) => (false, None),
                 MoveSocket(take route, take offer) => (false, Some((take route, take offer))),
             }
+            if let Some(mut active) = trace {
+                active
+                    .facts = RequestFacts(
+                    route: active.facts.route,
+                    status: body.status,
+                    request_bytes: body.decoder.decoded,
+                    response_bytes: body.response_bytes,
+                    binding: body.binding,
+                )
+            }
+            let trace_end = if body.upload_disconnected {
+                PeerLost
+            } else {
+                ending
+            }
+            finish_request_trace(mut trace, trace_end)
             let WireBody(
                 input: take backing,
                 writer: take next_writer,
@@ -1579,6 +1636,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
                         wake: channel.sender(tx),
                         slot: HttpChild(vacant),
                         armed: true,
+                        trace: None,
                     ) {
                         Ok(take x) => take x,
                         Error(_) => {
