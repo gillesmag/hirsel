@@ -256,7 +256,7 @@ flags! {
     LogicalChargeReport ["--logical-charge-report"] "FILE" => "Instrument root logical reservation; unsuitable for timings.";
     Cc ["--cc"] "PROGRAM" => "Select the C linker driver for this request.";
     Emit ["--emit"] "exe|staticlib|module|recipe|wasm" => "Select the output kind (wasm for the compute target, otherwise exe). Recipe emission requires build and --code-store.";
-    Target ["--target"] "TRIPLE" => "Select the full target triple. Build and sdk ts accept wasm32-unknown-unknown.";
+    Target ["--target"] "TRIPLE" => "Select a target by triple. Build, sdk ts, and cache info also accept wasm32 for wasm32-unknown-unknown.";
     CoreIr ["--coreir"] => "Export linked checked CoreIR, layouts and source annexes as JSON.";
     Emulator ["--emulator"] "FILE" => "Run through this explicit QEMU user executable.";
     Sysroot ["--sysroot"] "DIR" => "Use this QEMU runtime sysroot with --emulator.";

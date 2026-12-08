@@ -92,6 +92,15 @@ impl BuildTarget {
         Self::Wasm32,
     ];
 
+    /// Resolve a CLI target spelling to its canonical build target.
+    pub fn from_cli(spelling: &str) -> Option<Self> {
+        if spelling == "wasm32" || spelling == Self::Wasm32.triple() {
+            Some(Self::Wasm32)
+        } else {
+            Target::from_triple(spelling).map(Self::Native)
+        }
+    }
+
     pub const fn index(self) -> usize {
         match self {
             Self::Native(target) => target.index(),

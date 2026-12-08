@@ -4,6 +4,7 @@ use crate::definition_path;
 use hirsel_config_schema::install_layout;
 use hirsel_core_driver::compute::{ComputeKit, ComputeProfile};
 use hirsel_core_ids::DefPath;
+use hirsel_core_layout::BuildTarget;
 use hirsel_pkg::package_dir::{Grants, PackageDir};
 use hirsel_pkg::package_lock::Mode;
 use hirsel_pkg::package_workspace::Workspace;
@@ -16,7 +17,7 @@ use std::fs;
 type Error = Box<dyn std::error::Error>;
 
 pub(super) fn is_target(target: &str) -> bool {
-    matches!(target, "wasm32" | "wasm32-unknown-unknown")
+    BuildTarget::from_cli(target) == Some(BuildTarget::Wasm32)
 }
 
 pub(super) fn sdk(

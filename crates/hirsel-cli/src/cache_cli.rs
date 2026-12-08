@@ -3,6 +3,7 @@
 use hirsel_cli_args::{CacheOption, Request};
 use hirsel_core_driver::Backend;
 use hirsel_core_driver::remote::{self, Capabilities};
+use hirsel_core_layout::BuildTarget;
 use hirsel_distribution::Digest;
 use hirsel_pkg::package_workspace::Workspace;
 use hirsel_pkg_registry::package_lock::Lock;
@@ -45,12 +46,9 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
         match option {
             CacheOption::WorkingDirectory(dir) => directory = dir.into(),
             CacheOption::Target(target) => {
-                if hirsel_core_layout::Target::from_triple(&target).is_none()
-                    && target != "wasm32-unknown-unknown"
-                {
-                    return Err(format!("unknown target {target}").into());
-                }
-                targets.insert(target);
+                let target = BuildTarget::from_cli(&target)
+                    .ok_or_else(|| format!("unknown target {target}"))?;
+                targets.insert(target.triple().to_owned());
             }
             CacheOption::Release => release = true,
             CacheOption::Backend(engine) => backend = Some(engine.parse::<Backend>()?),

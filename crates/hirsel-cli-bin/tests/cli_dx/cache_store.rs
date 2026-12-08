@@ -83,6 +83,71 @@ impl Home {
     }
 }
 
+#[test]
+fn cache_info_canonicalizes_the_wasm32_alias() {
+    let home = Home::new();
+    fs::write(
+        home.path("work/hirsel.hcfg"),
+        r#"pkg_v1.Package(
+            name: "local/cache_target",
+            version: "1.0.0",
+            min_hirsel: "0.5.0",
+            charge: ChargeV1,
+            sources: [("main.hirsel", "main")],
+            dependencies: [],
+        )"#,
+    )
+    .unwrap();
+    fs::write(home.path("work/main.hirsel"), "pub fn main() {}\n").unwrap();
+    fs::create_dir(home.path("depot")).unwrap();
+    fs::create_dir(home.path("config/hirsel")).unwrap();
+    let depot = format!("file://{}", home.path("depot").display());
+    // RFC 8032 test vector public key. Cache info needs a trusted builder.
+    let builder = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    fs::write(
+        home.path("config/hirsel/config.hcfg"),
+        format!(
+            r#"user_v1.Config(routes: [], cache: Some(Remote(
+                url: {depot:?},
+                trusted: [{builder:?}],
+                trusted_checkers: [], trusted_testers: [], verdict_epochs: [],
+                settings: Some(RemoteSettings(record_bytes: Some(4096),
+                    blob_bytes: Some(4096), work_bytes: Some(65536))),
+            )))"#
+        ),
+    )
+    .unwrap();
+    let store = home.path("cache/store");
+    let run = |args: &[&str]| home.hirsel(store.to_str().unwrap(), args);
+    let lock = run(&["lock", "."]);
+    assert!(lock.status.success(), "{lock:?}");
+    let info = |targets: &[&str]| {
+        let mut args = vec!["cache", "info", "--json"];
+        for target in targets {
+            args.extend(["--target", target]);
+        }
+        run(&args)
+    };
+    let key = |targets: &[&str]| {
+        let output = info(targets);
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["result"]["cache_key"].as_str().unwrap().to_owned()
+    };
+    let canonical = key(&["wasm32-unknown-unknown"]);
+    assert_eq!(key(&["wasm32"]), canonical);
+    assert_eq!(key(&["wasm32", "wasm32-unknown-unknown"]), canonical);
+    assert_ne!(key(&[]), canonical);
+
+    let refused = info(&["riscv64gc-unknown-linux-gnu"]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let report: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(
+        report["error"]["message"],
+        "unknown target riscv64gc-unknown-linux-gnu"
+    );
+}
+
 const FORMAT: &[u8] = b"hirsel store 1\n";
 
 /// A store in the cache layout with one pack per generation.
