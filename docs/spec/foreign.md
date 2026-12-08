@@ -199,6 +199,9 @@ with the JSON audit record. The review names the target, archive and link closur
 arrays for direct loads, transitive loads, indirect loads and executable allocations.
 Contained WebAssembly has no native archive row.
 
+These checks apply to the package's archive inputs, including when the output is a
+Hirsel [embed archive](embed.md#emb-1-output-kinds) that a host will link.
+
 A build whose checked reach (FFI-8) holds a foreign function of module `M` needs `M`'s
 archive for the build's target. With zero reached functions in `M`, the build selects no
 archive for it, even if it grants `Foreign` for `M`'s interface. Before the linker runs, and before any object is written

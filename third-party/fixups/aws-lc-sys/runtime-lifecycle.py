@@ -1,4 +1,4 @@
-"""Keep AWS-LC 0.47.0 free of Mach-O initializers on Apple arm64.
+"""Keep AWS-LC 0.47.0 within the Hirsel runtime's load and exit rules.
 
 A Hirsel Mach-O image carries no `__mod_init_func` or `__init_offsets` entries
 (docs/spec/foreign.md, the object-feature row). AWS-LC brings two:
@@ -14,7 +14,9 @@ A Hirsel Mach-O image carries no `__mod_init_func` or `__init_offsets` entries
   instead, so they still run at exit and the image imports nothing new (the
   link kit's libSystem exports `__cxa_atexit`, not `atexit`).
 
-Linux and other targets compile the same code as upstream.
+On Linux, retain the constructor and destructors, but detect CPU capabilities
+without the OPENSSL_ia32cap/OPENSSL_armcap environment overrides. An embed
+runtime must not read the host's environment (EMB-3).
 """
 
 import hashlib
@@ -22,6 +24,10 @@ from pathlib import Path
 import sys
 
 PINNED = {
+    "aws-lc/crypto/fipsmodule/cpucap/cpu_intel.c":
+        "c48e87873debc9c15e159e4af280dcb5785942edf0bd1a8e39006799072e3ee3",
+    "aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_linux.c":
+        "2943796cf7dba39f43841674e43dc1af7efa30157081e6494d9daef269d17716",
     "aws-lc/crypto/fipsmodule/cpucap/cpucap.c":
         "302ca6040731b8510c7688bdbb0c95a89a7f32d73d31622f4487f687b7519192",
     "aws-lc/crypto/fipsmodule/cpucap/internal.h":
@@ -35,7 +41,7 @@ PINNED = {
 
 def replace_once(text: str, old: str, new: str, path: str) -> str:
     if text.count(old) != 1:
-        raise SystemExit(f"{path}: expected one {old!r}. Recheck Apple initializers.")
+        raise SystemExit(f"{path}: expected one {old!r}. Recheck runtime lifecycle fixups.")
     return text.replace(old, new)
 
 
@@ -67,13 +73,35 @@ def at_exit(name: str) -> str:
             "  }\n")
 
 
+def remove_linux_cpu_overrides(texts: dict[str, str]) -> None:
+    intel = "aws-lc/crypto/fipsmodule/cpucap/cpu_intel.c"
+    helper = "// handle_cpu_env applies the value"
+    declaration = "extern uint8_t OPENSSL_cpucap_initialized;"
+    override = "  const char *env1, *env2;"
+    end = "\n}\n\n#endif  // !OPENSSL_NO_ASM"
+    for old, new in (
+        (helper, "#if !defined(OPENSSL_LINUX)\n" + helper),
+        (declaration, "#endif\n\n" + declaration),
+        (override, "#if !defined(OPENSSL_LINUX)\n" + override),
+        (end, "\n#endif" + end),
+    ):
+        texts[intel] = replace_once(texts[intel], old, new, intel)
+
+    arm = "aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_linux.c"
+    before, override = texts[arm].split("  // OPENSSL_armcap is a 32-bit")
+    initialized = "  OPENSSL_cpucap_initialized = 1;"
+    _, after = override.split(initialized)
+    texts[arm] = before + initialized + after
+
+
 def main(crate: Path) -> None:
     texts = {}
     for path, digest in PINNED.items():
         original = (crate / path).read_bytes()
         if hashlib.sha256(original).hexdigest() != digest:
-            raise SystemExit(f"AWS-LC {path} changed. Recheck Apple initializers.")
+            raise SystemExit(f"AWS-LC {path} changed. Recheck runtime lifecycle fixups.")
         texts[path] = original.decode("utf-8")
+    remove_linux_cpu_overrides(texts)
 
     cpucap = "aws-lc/crypto/fipsmodule/cpucap/internal.h"
     texts[cpucap] = replace_once(
