@@ -177,7 +177,7 @@ The bounds are:
   and a body may rely on it: a value of type `T: inert` carries no authority, so an owning
   closure may capture it ([LANG-14](language.md#lang-14-captures)).
 - `noalloc_drop`: exactly the types whose cleanup reaches no finalizer other than `noalloc`
-  ones ([LANG-8](language.md#lang-8-signatures)). It is computed, never declared on a type;
+  ones ([LANG-8](language.md#lang-8-signatures)). It is computed, never granted by a declaration;
   every `plain` type has it, and a generic type has it when the arguments its cleanup reaches
   do. On a type parameter it is a bound the argument must have: a `noalloc` function that may
   drop a `T`, or a value that holds one, writes `[T: noalloc_drop]`. A parameter bounded
@@ -206,9 +206,14 @@ instance has a declared bound exactly when each type argument that the fields me
 same rule gives the built-in rows of [core](core.md#built-in-types) their "when T", and an
 opaque type's published summary carries which parameters condition each bound, without
 its fields. A refusal is reported at the field whose type breaks the bound. A type without a declaration of `shareable`, `send`, `key`, `ordered` or `codec` does
-not have it, plain types' `shareable` and `send` excepted. `plain`, `inert`, `packed` and `streamable` are never
-declared on a type: they are computed, and one written after a type's name is refused here, at
-that bound.
+not have it, plain types' `shareable` and `send` excepted.
+
+`plain`, `inert`, `noalloc_drop`, `packed` and `streamable` are never granted by a declaration.
+Written after a type's name, each asserts an independently computed property, including on
+an alias's expanded right-hand side. It must hold for every instantiation allowed by the
+parameters' written requirements, not just those satisfying a conditional nominal promise.
+A false assertion is refused at the written bound; a true one changes no published bound,
+dictionary or layout.
 
 ```hirsel
 type Leaf: shareable + send { n: List[u64] }

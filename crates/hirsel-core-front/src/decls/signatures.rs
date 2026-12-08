@@ -73,6 +73,9 @@ impl File {
         }
         for mut check in self.pending.iter().cloned() {
             match &mut check {
+                Pending::Assertion { .. } => {
+                    unreachable!("a function signature has no data assertions")
+                }
                 Pending::Bound { ty, .. }
                 | Pending::NotScoped { ty, .. }
                 | Pending::Array { ty, .. }

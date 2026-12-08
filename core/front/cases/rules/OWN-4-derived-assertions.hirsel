@@ -1,0 +1,41 @@
+// expect: accept
+// expect: kind Tagged plain
+// expect: size Tagged 8
+// expect: run checked(7) = 7
+type Tagged: plain + inert + noalloc_drop + packed + streamable {
+    n: u64
+}
+
+type Bag: inert {
+    xs: List[u64]
+}
+
+type CellValue[T: inert]: inert {
+    v: T
+}
+
+type Tag[T]: inert {
+    n: u64
+}
+
+type Alias[T: inert]: inert = CellValue[T]
+
+resource type Quiet: noalloc_drop {
+    id: u64
+} drop(x) noalloc {}
+
+type QuietChain: noalloc_drop {
+    values: List[Quiet]
+}
+
+@compact(u32)
+type Linked: packed = Leaf(u8) | Next(Link[Linked])
+
+fn identity[T: plain + inert + noalloc_drop + packed + streamable](x: T) -> T {
+    x
+}
+
+fn checked(n: u64) -> u64 {
+    let t = identity(Tagged(n: n));
+    t.n
+}

@@ -1,4 +1,4 @@
-// OWN-4, LANG-14, CONC-14: `inert` is the empty holds set (OWN-2), computed and never declared.
+// OWN-4, LANG-14, CONC-14: `inert` is the empty holds set (OWN-2), computed and never granted by a declaration.
 // An owning closure captures `T: inert` and `Wrap[T]` for it; `codec` implies `inert`, so a
 // body relies on it for `T: codec` and wires a generic flow item; a type that holds a
 // capability is not `inert`.
@@ -24,6 +24,6 @@ fn generic_port[T: plain + codec](mut f: Flow, input: Into[T]) -> Result[Port[T]
     flow.port(mut f, input, 1)
 }
 
-// expect: refuse OWN-4 at 5:14
 // expect: refuse LANG-12 at 21:43
+// expect: cause LANG-12 at 21:43 from 17:4
 // expect: compared LANG-12 at 21:43 | core@1/core/Clock | inert

@@ -54,7 +54,8 @@ fn bind_pending(pending: &mut [Pending], b: &mut impl Bind) -> Option<()> {
     for check in pending {
         match check {
             Pending::CallableResult { at, node, .. } => b.node(*at, node)?,
-            Pending::Array { site, .. }
+            Pending::Assertion { site, .. }
+            | Pending::Array { site, .. }
             | Pending::Root { site, .. }
             | Pending::Bound { site, .. }
             | Pending::NotScoped { site, .. }

@@ -35,6 +35,19 @@ pub(super) fn found(
 }
 
 #[test]
+fn derived_assertions_producer_cases() {
+    for case in [
+        "rules/OWN-4-derived-assertions",
+        "rules/OWN-4-derived-assertions-refused",
+        "decls/plain-declared",
+        "body/inert-bound",
+    ] {
+        let failures = super::run_case(&super::root().join(format!("cases/{case}.hirsel")));
+        assert!(failures.is_empty(), "{case}: {failures:?}");
+    }
+}
+
+#[test]
 fn shaped_example_refuses_with_its_asserted_detail() {
     let failures = super::run_case(&super::root().join("cases/body/diag-missing-arm.hirsel"));
     assert!(failures.is_empty(), "{}", failures.join("\n"));

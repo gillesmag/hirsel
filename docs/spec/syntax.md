@@ -260,7 +260,7 @@ generics    = "[", nonempty(generic), "]" ;
 generic     = name, [ ":", bounds ] | "in", name ;
 bounds      = bound-name, { "+", bound-name } ;
 bound-name  = "plain" | "shareable" | "send" | "cross" | "key" | "ordered" | "integer" | "float"
-            | "packed" | "streamable" | "codec" | "inert" ;
+            | "packed" | "streamable" | "codec" | "inert" | "noalloc_drop" ;
 outlives    = "where", place, ":", place, { ",", place, ":", place } ;
 type-def    = [ "resource" | "scoped" ], "type", name, [ generics ],
               [ ":", bounds, { former }, [ via ] ], [ "grant", "bytes", integer ],

@@ -411,7 +411,7 @@ else is. So every packed encoding has positive size and holds no capability, cal
 scoped, own or counted part: `()`, `Never`, callables, capabilities and `Inline` are not
 packed. The test reads every arm and field, those behind a sequence header included. It is
 **streamable** when it is packed and no `Link` appears in it at any depth, sequence elements
-included; `Link`'s empty holds set does not decide this. Both are computed bounds under OWN-4. `FixedSpan[T]` requires `T: plain`. A
+included; `Link`'s empty holds set does not decide this. Both are computed bounds under OWN-4. A type declaration may assert either encoding; writing it does not select an encoding or change layout. `FixedSpan[T]` requires `T: plain`. A
 compact type may contain itself through a sequence, whose header ends its layout (OWN-2),
 when every such cycle keeps its type arguments; inline it still may not.
 

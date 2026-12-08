@@ -1,3 +1,5 @@
-// expect: refuse OWN-4 at 3:9
-// OWN-4: `plain` is never declared.
-type P: plain { n: u64 }
+// expect: kind P plain
+// OWN-4: plain is checked, not granted.
+type P: plain {
+    n: u64
+}

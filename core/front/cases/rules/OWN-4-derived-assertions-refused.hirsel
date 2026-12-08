@@ -1,0 +1,32 @@
+type Bag: plain + plain { xs: List[u64] }
+type Open[T]: inert { v: T }
+type Conditional[T]: codec + inert { v: T }
+type Authority: plain + inert { dir: Dir }
+resource type Loud { id: u64 } drop(x) {}
+type LoudChain: noalloc_drop { xs: List[Loud] }
+@compact(u32) type Linked: packed + streamable = Leaf(u8) | Next(Link[Linked])
+type Alias: inert = Dir
+type Numeric: integer { n: u64 }
+// expect: refuse OWN-4 at 1:11
+// expect: refuse OWN-4 at 2:15
+// expect: refuse OWN-4 at 3:30
+// expect: refuse OWN-4 at 4:25
+// expect: refuse OWN-4 at 6:17
+// expect: refuse OWN-4 at 7:37
+// expect: refuse OWN-4 at 8:13
+// expect: refuse OWN-4 at 9:15
+// expect: cause OWN-4 at 1:11 from 1:27
+// expect: cause OWN-4 at 2:15 from 2:23
+// expect: cause OWN-4 at 3:30 from 3:38
+// expect: cause OWN-4 at 4:25 from 4:33
+// expect: cause OWN-4 at 6:17 from 6:32
+// expect: cause OWN-4 at 7:37 from 7:66
+// expect: cause OWN-4 at 8:13 from 8:21
+// expect: compared OWN-4 at 1:11 | own kind | plain
+// expect: compared OWN-4 at 2:15 | may hold resource, capability, scoped value, region, opaque owner, raw handle | inert
+// expect: compared OWN-4 at 3:30 | may hold resource, capability, scoped value, region, opaque owner, raw handle | inert
+// expect: compared OWN-4 at 4:25 | may hold capability | inert
+// expect: compared OWN-4 at 6:17 | cleanup may reach an admitting finalizer | noalloc_drop
+// expect: compared OWN-4 at 7:37 | no streamable encoding | streamable
+// expect: compared OWN-4 at 8:13 | may hold capability | inert
+// expect: compared OWN-4 at 9:15 | integer bound on a declaration in package app | numeric bound on a declaration's type parameter

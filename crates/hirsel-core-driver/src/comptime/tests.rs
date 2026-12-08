@@ -48,6 +48,81 @@ fn image_values_answer_library_constants_without_a_run() {
     );
 }
 
+#[test]
+fn derived_assertions_do_not_grant_image_bounds_or_mask_producer_edits() {
+    let lib = tempfile::tempdir().unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
+    let mut meter = Meter::new(false);
+    let words = ": plain + inert + noalloc_drop + packed + streamable";
+    let source =
+        format!("type Hidden {{ n: u64 }}\npub opaque type Tagged{words} {{ hidden: Hidden }}\n");
+    let mut summary = None;
+    for text in [source.replace(words, ""), source.clone()] {
+        let (product, image) = driver
+            .produce_image(library_request(&text, lib.path()), &mut meter)
+            .unwrap();
+        assert!(product.accepted(), "{:?}", product.diagnostics);
+        assert!(image.is_some());
+        let image = CoreImage::open(hirsel_compiler_id::IDENTITY, &lib.path().join("store"))
+            .unwrap()
+            .unwrap();
+        let rows = image.declarations().unwrap();
+        let hirsel_core_front::Def::Type(d) = rows.paths.get(&path("core@1/lib/Tagged")).unwrap()
+        else {
+            panic!()
+        };
+        let tagged = &rows.decls[d.index()];
+        assert_eq!(tagged.declared, 0);
+        let facts = (
+            tagged.summary.kind_fixed,
+            tagged.summary.holds,
+            tagged.summary.holds_params.clone(),
+            tagged.summary.drop_admits,
+            tagged.summary.bound_params.clone(),
+            tagged.summary.encoding,
+            tagged.summary.encoding_params.clone(),
+            tagged.summary.recipe.clone(),
+        );
+        if let Some(first) = &summary {
+            assert_eq!(first, &facts);
+        }
+        summary = Some(facts);
+        let mut req = request(
+            "fn use_all[T: plain + inert + noalloc_drop + packed + streamable](t: T) -> T { t }\nfn use_tag(t: lib.Tagged) -> lib.Tagged { use_all(t) }\n",
+            app.path(),
+        );
+        req.library = LibraryInput::Image(image);
+        let product = Driver::new(hirsel_compiler_id::IDENTITY)
+            .check(req, &mut meter)
+            .unwrap();
+        assert!(product.accepted(), "{:?}", product.diagnostics);
+    }
+    let bad = source.replace("n: u64", "n: own fn()");
+    for product in [
+        driver
+            .check(library_request(&bad, lib.path()), &mut meter)
+            .unwrap(),
+        {
+            let fresh = tempfile::tempdir().unwrap();
+            let (p, image) = Driver::new(hirsel_compiler_id::IDENTITY)
+                .produce_image(library_request(&bad, fresh.path()), &mut meter)
+                .unwrap();
+            assert!(image.is_none());
+            p
+        },
+    ] {
+        assert!(
+            product
+                .diagnostics
+                .iter()
+                .any(|r| r.rule == "OWN-4" && r.message.contains("cannot assert `inert`")),
+            "{:?}",
+            product.diagnostics
+        );
+    }
+}
+
 /// The k-th assertion of a module, its files in index order and each file's items
 /// in order, is `_$k` (PROG-10): the failing one here is the third, `_$2`.
 #[test]

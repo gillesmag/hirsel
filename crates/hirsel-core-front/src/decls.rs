@@ -1,6 +1,7 @@
 //! Declarations: one published summary per type declaration (OWN-2), computed once in
 //! dependency order, and one checked signature per function (LANG-8). No body is read.
 
+mod assertions;
 mod named_types;
 mod noalloc;
 mod signatures;
@@ -31,13 +32,13 @@ pub const ENCODED: u16 = PACKED | STREAMABLE;
 const FIXED_ENCODING: u16 = 512;
 /// A declared conditional codec promise (OWN-4, SEM-10).
 pub const CODEC: u16 = 1024;
-/// An empty holds set (OWN-2, OWN-4): computed like `plain`, never declared on a type.
+/// An empty holds set (OWN-2, OWN-4): computed like `plain`, not granted by a declaration.
 /// `codec`, `integer` and `float` imply it through [`param_holds`].
 pub const INERT: u16 = 2048;
 /// May move to another unit (CONC-2); every `cross` type is `send`.
 pub const CROSS: u16 = 4096;
 /// Cleanup reaches no finalizer other than `noalloc` functions (OWN-4, LANG-8): computed
-/// like `inert`, never declared on a type.
+/// like `inert`, not granted by a declaration.
 pub const NOALLOC_DROP: u16 = 8192;
 /// A declared bound set closed under implication (OWN-4): `integer` and `float` imply
 /// every bound all their admitted types have, and `streamable` implies `packed`.
@@ -346,6 +347,12 @@ pub struct FnDecl {
 /// A check deferred until every summary exists.
 #[derive(Clone)]
 pub(crate) enum Pending {
+    /// A producer obligation, never a nominal promise or a condition on consumers.
+    Assertion {
+        decl: DeclId,
+        bit: u16,
+        site: Site,
+    },
     /// `ty` must have `bounds` (LANG-12, OWN-4 for counted payloads).
     Bound {
         ty: TyId,
@@ -483,28 +490,7 @@ impl Program<'_> {
                         NodeKind::Cold => cold = true,
                         NodeKind::Generics => generics = self.generics(at, c),
                         NodeKind::Bounds => {
-                            for &b in item.tree.children(c) {
-                                let t = item.tree.node(b).token.unwrap();
-                                let bit = bound_bit(item.tree.token_text(item.text, t));
-                                if bit & (PLAIN | INERT | NOALLOC_DROP | ENCODED) != 0 {
-                                    self.refusals.push(refusal(
-                                        "OWN-4",
-                                        self.site(at, b),
-                                        "plain, inert, noalloc_drop, packed and streamable are computed, never declared",
-                                    ));
-                                }
-                                if bit == CODEC
-                                    && (compact.is_some()
-                                        || matches!(
-                                            root.kind,
-                                            NodeKind::ResourceType | NodeKind::ScopedType
-                                        ))
-                                {
-                                    self.refusals.push(refusal("OWN-4", self.site(at, b),
-                                        "a resource, region or scoped definition cannot declare codec"));
-                                }
-                                declared |= implied(bit);
-                            }
+                            declared |= self.declaration_bounds(at, c, compact.is_some());
                         }
                         NodeKind::Drop => drop = Some(c),
                         NodeKind::Literal
@@ -1390,8 +1376,10 @@ impl Program<'_> {
         let pending = std::mem::take(&mut self.pending);
         let mut columns = crate::columns_check::Types::default();
         let mut column_parameters = std::collections::BTreeSet::new();
+        let mut assertions = vec![];
         for p in pending {
             match p {
+                Pending::Assertion { decl, bit, site } => assertions.push((decl, bit, site)),
                 Pending::ColumnsType { ty, site } => {
                     if let Err(message) =
                         columns.check(&self.decls, &mut self.types, ty, &mut column_parameters)
@@ -1536,6 +1524,7 @@ impl Program<'_> {
         }
         self.check_validation_hooks();
         self.check_signatures();
+        self.check_assertions(&assertions);
     }
 
     /// Kind and inline parameters, reading only fields held inline (OWN-2). Re-entering
