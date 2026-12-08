@@ -237,6 +237,7 @@ fn query_lookup(raw_target: Bytes, key: String) -> (Result[bool, QueryError], St
         route: view entry.pattern,
         route_tag: 0,
         peer: IpPeer(net.LOCALHOST_V4),
+        attributed_ip: None,
         inline_body: None,
         deadline: 0,
         relay_end: 0,
@@ -345,7 +346,7 @@ fn http_typed_response_contract() -> bool waits {
     let payload: json.Format[Bytes] = result.unwrap(json.typed())
     let wide: json.Format[u64] = result.unwrap(json.typed())
     let real: json.Format[f64] = result.unwrap(json.typed())
-    let interop: json.Format[u64] = result.unwrap(json.interop())
+    let interop: json.Format[u64] = result.unwrap(json.interop(IgnoreUnknown))
     typed_response_matches(text, "é\n/\"\\\u{001f}", "\"é\\u000A/\\\"\\\\\\u001F\"")
         && typed_response_matches(payload, b"M", "\"TQ==\"")
         && typed_response_matches(wide, 18446744073709551615u64, "\"18446744073709551615\"")

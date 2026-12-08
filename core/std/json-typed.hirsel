@@ -14,7 +14,9 @@ pub type JsonPlan: shareable + send {
     profile: Profile
 }
 
-pub type Profile: key = Strict | Interop
+pub type UnknownMembers: key = RejectUnknown | IgnoreUnknown
+
+pub type Profile: key = Strict | External(UnknownMembers)
 
 pub type Shape: shareable + send =
     Atom(u8)
@@ -71,9 +73,9 @@ pub fn typed[T: codec]() -> Result[Format[T], TypedError] {
     prepare(Strict)
 }
 
-/// Prepares the external-API JSON profile of T.
-pub fn interop[T: codec]() -> Result[Format[T], TypedError] {
-    prepare(Interop)
+/// Prepares external JSON for T with the given policy for unknown record members.
+pub fn interop[T: codec](members: UnknownMembers) -> Result[Format[T], TypedError] {
+    prepare(External(members))
 }
 
 /// An annotation must select a schema object by RFC 6901 JSON Pointer.
@@ -97,7 +99,7 @@ fn prepare[T: codec](profile: Profile) -> Result[Format[T], TypedError] {
 }
 
 fn uses_codec_key_check(plan: JsonPlan) -> bool noalloc {
-    if plan.profile == Strict {
+    if !json_schema.external_shape(plan.profile) {
         return false
     }
     let mut found = false
@@ -114,7 +116,6 @@ fn uses_codec_key_check(plan: JsonPlan) -> bool noalloc {
     found
 }
 
-/// Prepares a schema and its encoded defaults for B-4 wire values.
 pub fn prepare_schema(
     take description: codec.Schema,
     profile: Profile,
@@ -588,7 +589,7 @@ fn read_sequence(
 }
 
 pub fn string_map(plan: JsonPlan, key: u64) -> bool noalloc {
-    plan.profile == Interop
+    json_schema.external_shape(plan.profile)
         && match plan.shapes[key] {
             Atom(13) => true,
             _ => false,
@@ -738,10 +739,9 @@ fn read_record(
                     marks,
                     mark_end: list.len(d.marks),
                 )
+            } else if json_schema.rejects_unknown(plan.profile) {
+                return Error(typed_input_issue(s, d, member_at, UnknownMember))
             } else {
-                if plan.profile == Strict {
-                    return Error(typed_input_issue(s, d, member_at, UnknownMember))
-                }
                 remember_member(s, mut ignored, string.from(name), member_at, d)?
                 skip_typed(s, depth + 1, mut d)?
             }
@@ -1495,7 +1495,7 @@ fn next_piece(
                     return end_piece(mut cursor, One(b'}'), 1u64)
                 }
                 let mut shape = fields[field].shape
-                if plan.profile == Interop {
+                if json_schema.external_shape(plan.profile) {
                     if let Optional(child) = plan.shapes[plan.facts[shape].form] {
                         if binary_read(codec.take_tag(binary, mut cursor.pos, 2))? == 0 {
                             cursor.frames[top] = (code, state + 2)

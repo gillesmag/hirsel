@@ -791,8 +791,8 @@ fn write_wire_validates_utf8() -> bool waits {
     let str_schema = result.unwrap(codec.describe(str_codec))
     let map_schema = result.unwrap(codec.describe(map_codec))
     let strict_str = result.unwrap(json.prepare_schema(clone(str_schema), Strict))
-    let interop_str = result.unwrap(json.prepare_schema(take str_schema, Interop))
-    let interop_map = result.unwrap(json.prepare_schema(clone(map_schema), Interop))
+    let interop_str = result.unwrap(json.prepare_schema(take str_schema, External(IgnoreUnknown)))
+    let interop_map = result.unwrap(json.prepare_schema(clone(map_schema), External(IgnoreUnknown)))
     let strict_map = result.unwrap(json.prepare_schema(take map_schema, Strict))
     let bad_ff = b"\x02\x00\x00\x00\xff\xfe"
     let bad_mid = b"\x04\x00\x00\x00ab\x80c"
@@ -808,7 +808,7 @@ fn write_wire_validates_utf8() -> bool waits {
         && wire_utf8_offset(interop_map, map_bad_second) == Some(22)
         && wire_utf8_offset(strict_map, map_bad_first) == Some(8)
     // Valid String and Interop Map[String, u64] still stream identically to push_typed.
-    let interop_fmt: json.Format[Map[String, u64]] = result.unwrap(json.interop())
+    let interop_fmt: json.Format[Map[String, u64]] = result.unwrap(json.interop(IgnoreUnknown))
     let mut m: Map[String, u64] = map.new()
     map.insert(mut m, string.from("hé"), 1u64)
     map.insert(mut m, string.from("k"), 2u64)
@@ -927,7 +927,7 @@ type TupleRecord: codec {
 
 // expect: run typed_json_tuple_products() = true
 fn typed_json_tuple_products() -> bool {
-    let record: json.Format[TupleRecord] = result.unwrap(json.interop())
+    let record: json.Format[TupleRecord] = result.unwrap(json.interop(IgnoreUnknown))
     let value = TupleRecord(payload: WithPair((17, true)), nested: ((23,), false))
     let canonical = "{\"payload\":{\"WithPair\":[17,true]},\"nested\":[[23],false]}"
     if !profile_law(
@@ -1465,8 +1465,8 @@ fn interop_record_commas(format: json.Format[InteropRecord]) -> bool {
     typed_text(format, value) == "{\"b\":7,\"d\":false}"
 }
 
-fn interop_numbers_and_maps() -> bool {
-    let map_format: json.Format[Map[String, u64]] = result.unwrap(json.interop())
+fn interop_numbers_and_maps(members: json.UnknownMembers) -> bool {
+    let map_format: json.Format[Map[String, u64]] = result.unwrap(json.interop(members))
     let value = result
         .unwrap(json.from_string(map_format, "{\"z\":18446744073709551615,\"a\":0}", 65536))
     let encoded = typed_text(map_format, value)
@@ -1478,7 +1478,7 @@ fn interop_numbers_and_maps() -> bool {
         Error(Input(7, path, DuplicateMember)) => path == "/a",
         _ => false,
     }
-    let i64_format: json.Format[i64] = result.unwrap(json.interop())
+    let i64_format: json.Format[i64] = result.unwrap(json.interop(members))
     let minimum = result.unwrap(json.from_string(i64_format, "-9223372036854775808", 65536))
     let quoted = match json.from_string(i64_format, "\"1\"", 65536) {
         Error(Input(0, _, ExpectedValue)) => true,
@@ -1488,7 +1488,7 @@ fn interop_numbers_and_maps() -> bool {
         Error(Input(0, _, InvalidNumber)) => true,
         _ => false,
     }
-    let other_map: json.Format[Map[u8, bool]] = result.unwrap(json.interop())
+    let other_map: json.Format[Map[u8, bool]] = result.unwrap(json.interop(members))
     let pairs = result.unwrap(json.from_string(other_map, "[[4,true]]", 65536))
     encoded == "{\"z\":18446744073709551615,\"a\":0}"
         && decoded
@@ -1501,18 +1501,18 @@ fn interop_numbers_and_maps() -> bool {
 }
 
 fn interop_closed() -> bool {
-    let outcome: json.Format[Result[bool, ()]] = result.unwrap(json.interop())
+    let outcome: json.Format[Result[bool, ()]] = result.unwrap(json.interop(IgnoreUnknown))
     let extra = match json.from_string(outcome, "{\"ok\":true,\"x\":null}", 65536) {
         Error(Input(11, path, UnknownMember)) => path == "/x",
         _ => false,
     }
-    let choice: json.Format[ProfileSum] = result.unwrap(json.interop())
+    let choice: json.Format[ProfileSum] = result.unwrap(json.interop(IgnoreUnknown))
     let invalid = match json.from_string(choice, "{\"Missing\":null}", 65536) {
         Error(Input(1, path, UnknownMember)) => path == "/Missing",
         _ => false,
     }
-    let real: json.Format[f64] = result.unwrap(json.interop())
-    let small: json.Format[f32] = result.unwrap(json.interop())
+    let real: json.Format[f64] = result.unwrap(json.interop(IgnoreUnknown))
+    let small: json.Format[f32] = result.unwrap(json.interop(IgnoreUnknown))
     let named = match json.from_string(real, "\"NaN\"", 65536) {
         Error(Input(0, _, ExpectedValue)) => true,
         _ => false,
@@ -1537,10 +1537,11 @@ fn interop_closed() -> bool {
 
 // expect: run typed_json_interop_contract() = true
 fn typed_json_interop_contract() -> bool {
-    let format: json.Format[InteropRecord] = result.unwrap(json.interop())
+    let format: json.Format[InteropRecord] = result.unwrap(json.interop(IgnoreUnknown))
     interop_ignored_members(format)
         && interop_record_commas(format)
-        && interop_numbers_and_maps()
+        && interop_numbers_and_maps(IgnoreUnknown)
+        && interop_numbers_and_maps(RejectUnknown)
         && interop_closed()
 }
 
@@ -2000,11 +2001,8 @@ type SchemaMembers: codec {
 
 // Evaluate the draft 2020-12 keywords used by the record membership cases.
 fn schema_admits_members(root: json.Json, schema: json.Json, value: json.Json) -> bool {
-    let reference = match json.pointer(schema, "/$ref") {
-        Some(node) => json.as_text(node),
-        None => None,
-    }
-    if let Some(name) = reference {
+    if let Some(node) = json.pointer(schema, "/$ref") {
+        let name = option.unwrap(json.as_text(node))
         let target = option.unwrap(json.pointer(root, string.slice(name, 1, string.byte_len(name))))
         return schema_admits_members(root, target, value)
     }
@@ -2085,9 +2083,10 @@ fn check_schema_member_cases(format: json.Format[SchemaMembers], admits_extra: b
 
 // expect: run typed_json_schema_contract() = true
 fn typed_json_schema_contract() -> bool {
-    check_schema_member_cases(result.unwrap(json.interop()), true)
+    check_schema_member_cases(result.unwrap(json.interop(IgnoreUnknown)), true)
+    check_schema_member_cases(result.unwrap(json.interop(RejectUnknown)), false)
     check_schema_member_cases(result.unwrap(json.typed()), false)
-    let format: json.Format[SchemaRecord] = result.unwrap(json.interop())
+    let format: json.Format[SchemaRecord] = result.unwrap(json.interop(IgnoreUnknown))
     let schema = schema_text(format)
     region r {
         let doc = result.unwrap(json.parse(r, schema))

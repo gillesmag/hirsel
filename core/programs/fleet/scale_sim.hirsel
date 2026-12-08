@@ -298,7 +298,7 @@ fn place_violation(p: SimPlace) -> Option[String] {
 fn check_place_step[T: codec](mut checks: PlaceChecks, p: SimPlace, input: T) {
     checks.steps += 1
     if let Some(reason) = place_violation(p) {
-        let format: std.json.Format[T] = result.unwrap(std.json.interop())
+        let format: std.json.Format[T] = result.unwrap(std.json.interop(IgnoreUnknown))
         let mut msg = "scale_sim invariant: "
         string.push(
             mut msg, "\(reason) script=\(checks.script) step=\(checks.steps) place=\(p.place_id) input=",

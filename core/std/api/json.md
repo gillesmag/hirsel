@@ -105,11 +105,13 @@ order. The writer uses `\u00XX` for control characters and shortest round-trip
 decimal digits at the original float width. It preserves negative zero.
 Named nonfinite values are JSON strings.
 
-Use `json.interop()` to prepare the external-API profile for T. It uses the
-same 64-container limit, including containers in ignored record members.
-Records skip unknown members and reject duplicate names, including escaped
-spellings and duplicate names inside skipped values. Result member names and
-sum variant names remain strict. Records omit fields whose value is None.
+Use `json.interop(RejectUnknown)` or `json.interop(IgnoreUnknown)` to prepare
+external JSON for T. `RejectUnknown` refuses an extra record member at its key's
+byte offset and JSON Pointer. `IgnoreUnknown` consumes and discards the value,
+still checking syntax, the same 64-container bound, and duplicate names,
+including escape-equivalent spellings. Result and sum tags remain closed.
+Both external plans read optional and defaulted fields the same way and omit
+fields whose value is None on write.
 
 `i64` and `u64` use bare exact decimals. `Map[String, V]` uses a JSON object,
 preserves insertion order on write and wire order on read, and rejects
@@ -132,12 +134,12 @@ The caller supplies bytes produced by T's codec. In particular, a buffer
 with repeated map keys can pass the writer's framing check and lies outside
 this contract. Every reader must enforce its own byte limit on untrusted input.
 
-Both profiles support structural scalars, Bytes, lists, maps, tuples, records,
+All three plans support structural scalars, Bytes, lists, maps, tuples, records,
 sums, options and results. Format preparation saves the logical size of each
 reachable shape. An active cycle, a codec `via` shape, or a layout walk that
 needs more than 128 active shapes yields `UnsupportedFormat` when quoted.
 Recursive decoders can allocate continuation lists, and a user-defined
-`from` can allocate or reject a value. Interop also refuses to quote a
+`from` can allocate or reject a value. Both external plans refuse to quote a
 record with a declared default on an optional field. The canonical writer
 can omit that field and the reader can install the default. These formats
 remain available to the bounded reader. If a layout, count or sum needed for
@@ -178,9 +180,10 @@ selects the schema for the record's `query` field. Escape `~` as `~0` and
 appears twice, the call returns `UnknownAnnotation` or `DuplicateAnnotation`
 and leaves `out` intact.
 
-Record schemas from `typed()` set `additionalProperties` to false. Its decoder
-rejects extra members. Record schemas from `interop()` omit
-`additionalProperties`, and its decoder skips extra members. Fields with a
+Record schemas from `typed()` and `interop(RejectUnknown)` set
+`additionalProperties` to false. `interop(IgnoreUnknown)` omits that keyword
+for records. String maps in either external plan still use the map value's
+schema for `additionalProperties`. Fields with a
 declared default and optional fields may be absent. Unit variants are tag
 strings. Payload variants are single-member objects keyed by the tag, and
 multi-field payloads are fixed-length arrays in declaration order. A Result

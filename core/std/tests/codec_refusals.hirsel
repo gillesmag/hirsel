@@ -273,7 +273,7 @@ type KeywordWire: codec {
 fn codec_keyword_field_names() -> bool {
     let x = KeywordWire(type: Some("tag"), bytes: 7)
     let KeywordWire(type: kind, bytes: n) = view x
-    let f: json.Format[KeywordWire] = result.unwrap(json.interop())
+    let f: json.Format[KeywordWire] = result.unwrap(json.interop(IgnoreUnknown))
     let c: codec.Codec[KeywordWire] = codec.of()
     let wire = unhex("01000000 03000000 746167 07")
     let input = "{\"bytes\":7,\"type\":\"tag\"}"

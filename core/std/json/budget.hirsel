@@ -67,7 +67,7 @@ fn layout(
         Record(fields) => {
             let mut width = 0u64
             for field in fields {
-                if plan.profile == Interop {
+                if json_schema.external_shape(plan.profile) {
                     if let Optional(_) = plan.shapes[field.shape] {
                         if let Some(_) = codec.schema_default(plan.description, id, field.name) {
                             return Error(UnsupportedFormat)
@@ -302,7 +302,7 @@ fn budget_value(
             let live = price(int.checked_add(parts, list.len(fields)))?
             b.parts = order.max(b.parts, live)
             for field in fields {
-                if plan.profile == Interop {
+                if json_schema.external_shape(plan.profile) {
                     if let Optional(_) = plan.shapes[field.shape] {
                         b.reorder = b.reorder || codec.schema_word(binary, b.pos) == 0
                     }

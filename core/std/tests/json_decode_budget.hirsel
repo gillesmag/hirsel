@@ -41,7 +41,7 @@ type QuoteRow: codec {
 fn quoted_growth_boundaries() -> bool {
     let lists: json.Format[List[List[u16]]] = result.unwrap(json.typed())
     let pairs: json.Format[List[Map[String, Bytes]]] = result.unwrap(json.typed())
-    let objects: json.Format[List[Map[String, Bytes]]] = result.unwrap(json.interop())
+    let objects: json.Format[List[Map[String, Bytes]]] = result.unwrap(json.interop(IgnoreUnknown))
     let sizes: Inline[u64, 18] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65]
     for n in sizes {
         let mut words: List[u16] = list.new()
@@ -76,7 +76,8 @@ fn quoted_record_and_atoms() -> bool {
     list.push(mut choices, Some(Several(false, take data)))
     let v = QuoteRow(name: string.from("quoted\n\""), items: take choices, fallback: None)
     let strict: json.Format[QuoteRow] = result.unwrap(json.typed())
-    let interop: json.Format[QuoteRow] = result.unwrap(json.interop())
+    let interop: json.Format[QuoteRow] = result.unwrap(json.interop(IgnoreUnknown))
+    let closed: json.Format[QuoteRow] = result.unwrap(json.interop(RejectUnknown))
     let atoms: json.Format[
         ((), bool, char, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64),
     ] = result.unwrap(json.typed())
@@ -104,6 +105,7 @@ fn quoted_record_and_atoms() -> bool {
     small
         && quoted(strict, v)
         && quoted(interop, v)
+        && quoted(closed, v)
         && quoted(
             atoms,
             (
@@ -141,7 +143,7 @@ fn make_label(take value: String) -> Result[QuoteVia, ()] {
 // expect: run quoted_refusals() = true
 fn quoted_refusals() -> bool {
     let recursive: json.Format[QuoteTree] = result.unwrap(json.typed())
-    let via: json.Format[List[QuoteVia]] = result.unwrap(json.interop())
+    let via: json.Format[List[QuoteVia]] = result.unwrap(json.interop(IgnoreUnknown))
     let plain: json.Format[u32] = result.unwrap(json.typed())
     let structural = match json.typed_decode_budget(recursive, b"\x00\x00\x00\x00") {
         Error(UnsupportedFormat) => true,

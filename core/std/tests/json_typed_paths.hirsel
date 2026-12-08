@@ -32,8 +32,144 @@ fn typed_json_error_pointers() -> bool {
     bad_escape && duplicate && unknown && duplicate_map_key_precedes_value()
 }
 
+type ExternalInner: codec {
+    n: u64,
+    count: u8 = 7,
+    note: Option[String]
+}
+
+type ExternalOuter: codec {
+    inner: ExternalInner
+}
+
+// expect: run external_record_policy() = true
+fn external_record_policy() -> bool {
+    let closed: json.Format[ExternalOuter] = result.unwrap(json.interop(RejectUnknown))
+    let open: json.Format[ExternalOuter] = result.unwrap(json.interop(IgnoreUnknown))
+    let strict: json.Format[ExternalOuter] = result.unwrap(json.typed())
+    let extra = "{ \"inner\": {\"n\":9007199254740993,\"x/y\":0} }"
+    let rejected = match json.from_string(closed, extra, 65536) {
+        Error(Input(33, path, UnknownMember)) => path == "/inner/x~1y",
+        _ => false,
+    }
+    let accepted = result.unwrap(json.from_string(open, extra, 65536))
+    let canonical = "{\"inner\":{\"n\":9007199254740993,\"count\":7}}"
+    let closed_value = result.unwrap(json.from_string(closed, canonical, 65536))
+    let strict_value = result
+        .unwrap(json.from_string(strict, "{\"inner\":{\"n\":\"9007199254740993\"}}", 65536))
+    let strict_extra = match json.from_string(
+        strict,
+        "{\"inner\":{\"n\":\"9007199254740993\",\"x/y\":0}}",
+        65536,
+    ) {
+        Error(Input(_, path, UnknownMember)) => path == "/inner/x~1y",
+        _ => false,
+    }
+    rejected
+        && accepted.inner.n == 9007199254740993
+        && accepted.inner.count == 7
+        && option.is_none(accepted.inner.note)
+        && strict_value.inner.n == 9007199254740993
+        && result.is_err(json.from_string(strict, canonical, 65536))
+        && strict_extra
+        && external_record_output(open, accepted, canonical)
+        && external_record_output(closed, closed_value, canonical)
+}
+
+fn external_record_output(
+    format: json.Format[ExternalOuter],
+    value: ExternalOuter,
+    expected: String,
+) -> bool {
+    let mut binary: Bytes = list.new()
+    let _ = result.unwrap(json.encode_wire(mut binary, format, value))
+    let measured = result.unwrap(json.typed_length(format, binary))
+    let mut out = string.new()
+    result.unwrap(json.push_typed(mut out, format, value, mut binary))
+    out == expected && measured == string.byte_len(expected) && external_record_schema(format, out)
+}
+
+fn external_record_schema(format: json.Format[ExternalOuter], emitted: String) -> bool {
+    let mut wire: Bytes = list.new()
+    result.unwrap(json.schema(mut wire, format, list.new()))
+    let source = result.unwrap(string.from_utf8(take wire))
+    region r {
+        let schema = result.unwrap(json.parse(r, source))
+        let value = result.unwrap(json.parse(r, emitted))
+        let Some(n_schema) = json.pointer(schema, "/properties/inner/properties/n") else {
+            return false
+        }
+        let Some(kind) = json.pointer(n_schema, "/type") else {
+            return false
+        }
+        let Some(lower) = json.pointer(n_schema, "/minimum") else {
+            return false
+        }
+        let Some(upper) = json.pointer(n_schema, "/maximum") else {
+            return false
+        }
+        let Some(n) = json.pointer(value, "/inner/n") else {
+            return false
+        }
+        let Some(kind_name) = json.as_text(kind) else {
+            return false
+        }
+        let actual = option.unwrap(json.as_u64(n))
+        kind_name == "integer"
+            && actual >= option.unwrap(json.as_u64(lower))
+            && actual <= option.unwrap(json.as_u64(upper))
+    }
+}
+
+type CheckedInner: codec via ExternalInner(to: checked_inner_wire, from: check_inner) {
+    wire: ExternalInner
+}
+
+fn checked_inner_wire(x: CheckedInner) -> View[ExternalInner] in x {
+    view x.wire
+}
+
+fn check_inner(take wire: ExternalInner) -> Result[CheckedInner, ()] {
+    if wire.n == 0 {
+        return Error(())
+    }
+    Ok(CheckedInner(wire: take wire))
+}
+
+type ViaOuter: codec {
+    inner: CheckedInner
+}
+
+// expect: run external_members_reach_via() = true
+fn external_members_reach_via() -> bool {
+    let closed: json.Format[ViaOuter] = result.unwrap(json.interop(RejectUnknown))
+    let open: json.Format[ViaOuter] = result.unwrap(json.interop(IgnoreUnknown))
+    let extra = "{\"inner\":{\"n\":1,\"x/y\":0}}"
+    let refused = match json.from_string(closed, extra, 65536) {
+        Error(Input(16, path, UnknownMember)) => path == "/inner/x~1y",
+        _ => false,
+    }
+    let ignored = match json.from_string(open, extra, 65536) {
+        Ok(v) => checked_inner_wire(v.inner).n == 1,
+        _ => false,
+    }
+    let predicate_control = result.is_err(check_inner(ExternalInner(n: 0, count: 7, note: None)))
+    refused
+        && ignored
+        && predicate_control
+        && via_predicate_fails(closed)
+        && via_predicate_fails(open)
+}
+
+fn via_predicate_fails(format: json.Format[ViaOuter]) -> bool {
+    match json.from_string(format, "{\"inner\":{\"n\":0}}", 65536) {
+        Error(Input(9, path, CodecValue(Value(_)))) => path == "/inner",
+        _ => false,
+    }
+}
+
 fn duplicate_map_key_precedes_value() -> bool {
-    let format: json.Format[Map[String, u16]] = result.unwrap(json.interop())
+    let format: json.Format[Map[String, u16]] = result.unwrap(json.interop(IgnoreUnknown))
     let invalid = "{\"a~/b\":1,\"a~\\u002fb\":false}"
     let valid = "{\"a~/b\":1,\"a~\\u002fb\":2}"
     let earlier = match json.from_string(format, invalid, 65536) {

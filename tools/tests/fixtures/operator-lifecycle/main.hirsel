@@ -130,7 +130,7 @@ fn rolled_back(s: Ledger) -> bool {
 pub fn main(input: Stdin) -> Result[(), Exit] waits {
     let mut raw: Bytes = list.new()
     result.unwrap(std.io.read_all(input, mut raw))
-    let format: std.json.Format[List[Entry]] = result.unwrap(std.json.interop())
+    let format: std.json.Format[List[Entry]] = result.unwrap(std.json.interop(IgnoreUnknown))
     let entries = result.unwrap(std.json.decode_typed(format, take raw, 1048576u64))
     assert(list.len(entries) > 0)
     let mut trace: List[std.model.Seen[Command, Observation]] = list.new()

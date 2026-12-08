@@ -63,7 +63,7 @@ fn render_scalar(
         5 => write_unsigned(w, int.widen(json.binary_read(codec.take_u32(binary, mut pos))?)),
         6 => {
             let value = json.binary_read(codec.take_u64(binary, mut pos))?
-            if profile == Interop {
+            if json_schema.external_shape(profile) {
                 write_unsigned(w, value)
             } else {
                 glyph(w, b'"')?
@@ -76,7 +76,7 @@ fn render_scalar(
         9 => write_signed(w, int.widen(json.binary_read(codec.take_i32(binary, mut pos))?)),
         10 => {
             let value = json.binary_read(codec.take_i64(binary, mut pos))?
-            if profile == Interop {
+            if json_schema.external_shape(profile) {
                 write_signed(w, value)
             } else {
                 glyph(w, b'"')?
@@ -132,7 +132,7 @@ fn write_nonfinite(
     w: GlyphWriter,
     v: f64,
 ) -> Result[(), json.TypedWriteError] noalloc {
-    if profile == Interop {
+    if json_schema.external_shape(profile) {
         return Error(NonFinite)
     }
     let bits = float.to_bits64(v)

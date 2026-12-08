@@ -232,7 +232,9 @@ pub fn main(
             return Error(Exit(status: 2u8))
         }
         let rep = placement_sim.run(cfg.hosts, cfg.script)
-        let format: std.json.Format[placement_sim.Gate] = result.unwrap(std.json.interop())
+        let format: std.json.Format[
+            placement_sim.Gate,
+        ] = result.unwrap(std.json.interop(IgnoreUnknown))
         let mut text_out = string.new()
         let mut scratch: Bytes = list.new()
         result.unwrap(std.json.push_typed(mut text_out, format, rep, mut scratch))
