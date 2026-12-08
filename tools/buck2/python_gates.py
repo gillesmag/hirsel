@@ -231,7 +231,8 @@ def python_gates(out, reads, root):
          + ["core/tools/" + name + ".py" for name in ("bench_cpus", "case_progress", "contract_exec", "langarena",
                                                      "measure", "measurement_artifacts", "scratch_xdg",
                                                      "std_contracts", "std_native", "timing_shield")]
-         + ["bench/structures/structures_bench.py", "tools/perf_board/nightly.py", "tools/perf_board/output.py",
+         + ["bench/structures/structures_bench.py", "tools/perf_board/controller.py",
+            "tools/perf_board/nightly.py", "tools/perf_board/output.py",
             "tools/perf_board/planner.py", "tools/perf_board/wire.py", tools_lib_map["tools/lib/__init__.py"],
             tools_lib_map["tools/lib/atomic.py"],
             "tools/loopback_peer.py", "tools/perf_producer.py", "tools/perf_board_guest.py",
@@ -281,7 +282,8 @@ def python_gates(out, reads, root):
          + ["crates/hirsel-core-driver/src/test_eval.rs"]),
     ]
     for target, script, inputs in python_units:
-        out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=exporter if product[0] in inputs else {}))
+        files_env = perf_test_git if target == "test-perf-nightly" else exporter if product[0] in inputs else {}
+        out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=files_env))
     out.append("\n" + call("hirsel_script_test", name="test-ci-cadence", script="tools/ci/test_cadence.py", needs_llvm=False,
                            data=["tools/ci/cadence.py", "tools/ci/tiers.py"],
                            files_env={"HIRSEL_TEST_GIT": "//tools/buck2/native-toolchain:git"}))
