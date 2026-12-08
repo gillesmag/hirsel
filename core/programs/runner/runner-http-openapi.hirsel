@@ -113,78 +113,85 @@ fn openapi_binding(
     } else {
         (output.root, output.root)
     }
-    openapi_reply(mut doc, op, queries, index, binding.ok_status, ok, "ok")
-    if transactional {
-        string.push(mut doc, ",")
-        openapi_reply(mut doc, op, queries, index, binding.error_status, error_case, "error")
-    }
-    for (
-        status,
-        description,
-    ) in [
+    openapi_success(mut doc, op, queries, index, ok)
+    let mut responses: List[
+        (u16, String),
+    ] = [
         (400u16, "Bad request"),
         (401u16, "Rejected credential"),
         (403u16, "Not allowed or Caller changed"),
-        (404u16, "Unknown route"),
+        (404u16, "Unknown route or entry"),
         (408u16, "Body deadline"),
-        (409u16, "Abandoned, retry the same key"),
         (410u16, "History unavailable"),
         (413u16, "Body too large"),
         (415u16, "Unsupported media type"),
-        (422u16, "Request mismatch"),
-        (500u16, "Fault"),
-        (502u16, "In doubt"),
-        (503u16, "Capacity"),
+        (500u16, "Fault or reserved issuer"),
+        (503u16, "Capacity or unavailable"),
         (504u16, "Send deadline"),
-    ] {
-        if transactional && status == binding.error_status {
-            continue
+    ]
+    if transactional {
+        list.push(mut responses, (409u16, "Abandoned, retry the same key"))
+        list.push(mut responses, (422u16, "Request mismatch"))
+        list.push(mut responses, (502u16, "In doubt"))
+        let mut has_error_status = false
+        for (status, _) in responses {
+            has_error_status = has_error_status || status == binding.error_status
         }
-        string.push(mut doc, ",\"")
-        string.push_u64(mut doc, int.widen(status))
-        string.push(mut doc, "\":{\"description\":")
-        std.json.push_quoted(mut doc, description)
-        if status == 409u16 || status == 503u16 {
-            string.push(
-                mut doc,
-                ",\"headers\":{\"Retry-After\":{\"schema\":{\"type\":\"integer\",\"minimum\":0",
-            )
-            if status == 409u16 {
-                string.push(mut doc, ",\"const\":")
-                string.push_u64(mut doc, policy.refusal_retry_s)
-            }
-            string.push(mut doc, "}}}")
+        if !has_error_status {
+            list.push(mut responses, (binding.error_status, ""))
         }
-        string.push(mut doc, "}")
+    }
+    if binding.mode == Subscribe {
+        list.push(mut responses, (406u16, "Event stream media required"))
+    }
+    list.sort(
+        mut responses,
+        fn(a: (u16, String), b: (u16, String)) -> Order {
+            std.order.compare(a.0, b.0)
+        },
+    )
+    for (status, runtime) in responses {
+        openapi_error(
+            mut doc,
+            op,
+            index,
+            status,
+            error_case,
+            transactional && status == binding.error_status,
+            runtime,
+            policy,
+        )
     }
     string.push(mut doc, "}}")
 }
 
-fn openapi_reply(
+fn openapi_commit_headers(mut doc: String, mode: Mode) {
+    string.push(
+        mut doc,
+        "\"Idempotent-Outcome\":{\"schema\":{\"type\":\"string\",\"const\":\"committed\"}},\"Idempotent-Replayed\":{\"schema\":{\"type\":\"string\",\"const\":\"true\"}},\"Hirsel-Position\":{\"schema\":{\"type\":\"string\"}}",
+    )
+    if mode == Keyed {
+        string.push(
+            mut doc,
+            ",\"Hirsel-Dedup-Until\":{\"schema\":{\"type\":\"string\",\"pattern\":\"^(0|[1-9][0-9]*|never)$\"}}",
+        )
+    }
+}
+
+fn openapi_success(
     mut doc: String,
     op: HttpOperation,
     queries: List[HttpQueryPlan],
     index: u64,
-    status: u16,
     root: u64,
-    role: String,
 ) {
     string.push(mut doc, "\"")
-    string.push_u64(mut doc, int.widen(status))
-    string.push(mut doc, "\":{\"description\":")
-    std.json.push_quoted(
-        mut doc,
-        if role == "ok" {
-            "Result"
-        } else {
-            "Application error or protocol refusal"
-        },
-    )
+    string.push_u64(mut doc, int.widen(op.binding.ok_status))
+    string.push(mut doc, "\":{\"description\":\"Result\"")
     if op.binding.mode == Stream || op.binding.mode == Keyed {
-        string.push(
-            mut doc,
-            ",\"headers\":{\"Idempotent-Outcome\":{\"schema\":{\"type\":\"string\",\"const\":\"committed\"}},\"Idempotent-Replayed\":{\"schema\":{\"type\":\"string\",\"const\":\"true\"}}}",
-        )
+        string.push(mut doc, ",\"headers\":{")
+        openapi_commit_headers(mut doc, op.binding.mode)
+        string.push(mut doc, "}")
     }
     string.push(mut doc, ",\"content\":{")
     if op.binding.mode == Subscribe {
@@ -194,9 +201,267 @@ fn openapi_reply(
         if op.kind == Query {
             openapi_query_schema(mut doc, queries[option.unwrap(op.query)], index)
         } else {
-            openapi_schema(mut doc, op.output, root, index, role)
+            openapi_schema(mut doc, op.output, root, index, "ok")
         }
         string.push(mut doc, "}}}")
+    }
+}
+
+fn openapi_runtime_json(status: u16, mode: Mode, kind: Kind) -> List[String] {
+    match status {
+        400u16 => {
+            let mut schemas: List[
+                String,
+            ] = [
+                "{\"type\":\"object\",\"required\":[\"refused\",\"kind\"],\"properties\":{\"refused\":{\"const\":\"malformed\"},\"kind\":{\"type\":\"integer\",\"minimum\":0}}}",
+                "{\"type\":\"object\",\"required\":[\"refused\",\"limit\",\"actual\"],\"properties\":{\"refused\":{\"const\":\"subject_too_long\"},\"limit\":{\"const\":64},\"actual\":{\"type\":\"integer\",\"minimum\":65}}}",
+                "{\"type\":\"object\",\"required\":[\"refused\"],\"properties\":{\"refused\":{\"const\":\"freshness\"}}}",
+            ]
+            if mode == Stream {
+                list.push(
+                    mut schemas,
+                    "{\"type\":\"object\",\"required\":[\"refused\",\"expected\"],\"properties\":{\"refused\":{\"const\":\"idempotency_key\"},\"expected\":{\"type\":\"string\"}}}",
+                )
+            }
+            if mode == Stream || kind == Query || kind == Event {
+                list.push(
+                    mut schemas,
+                    "{\"type\":\"object\",\"required\":[\"refused\",\"now\"],\"properties\":{\"refused\":{\"const\":\"stream_future\"},\"now\":{\"type\":\"integer\",\"minimum\":0}}}",
+                )
+            }
+            take schemas
+        },
+        403u16 => if mode == Stream {
+            [
+                "{\"type\":\"object\",\"required\":[\"refused\"],\"properties\":{\"refused\":{\"const\":\"fenced\"}}}",
+            ]
+        } else {
+            list.new()
+        },
+        422u16 => [
+            "{\"type\":\"object\",\"required\":[\"refused\"],\"properties\":{\"refused\":{\"const\":\"request_mismatch\"}}}",
+        ],
+        500u16 => [
+            "{\"type\":\"object\",\"required\":[\"fault\",\"kind\"],\"properties\":{\"fault\":{\"const\":\"raised\"},\"kind\":{\"type\":\"integer\",\"minimum\":0}}}",
+            "{\"type\":\"object\",\"required\":[\"fault\",\"requested\",\"available\"],\"properties\":{\"fault\":{\"const\":\"out_of_bytes\"},\"requested\":{\"type\":\"integer\",\"minimum\":0},\"available\":{\"type\":\"integer\",\"minimum\":0}}}",
+            "{\"type\":\"object\",\"required\":[\"fault\",\"reply_max\",\"size\"],\"properties\":{\"fault\":{\"const\":\"reply_max\"},\"reply_max\":{\"type\":\"integer\",\"minimum\":0},\"size\":{\"type\":\"integer\",\"minimum\":0}}}",
+            "{\"type\":\"object\",\"required\":[\"fault\",\"steps\"],\"properties\":{\"fault\":{\"const\":\"out_of_time\"},\"steps\":{\"type\":\"integer\",\"minimum\":0}}}",
+            "{\"type\":\"object\",\"required\":[\"fault\",\"name\"],\"properties\":{\"fault\":{\"const\":\"conflict\"},\"name\":{\"type\":\"string\"}}}",
+            "{\"type\":\"object\",\"required\":[\"fault\"],\"properties\":{\"fault\":{\"enum\":[\"gone\",\"depth\",\"codec\"]}}}",
+            "{\"type\":\"object\",\"required\":[\"refused\",\"issuer\"],\"properties\":{\"refused\":{\"const\":\"reserved_issuer\"},\"issuer\":{\"const\":1}}}",
+        ],
+        502u16 => [
+            "{\"type\":\"object\",\"required\":[\"outcome\"],\"properties\":{\"outcome\":{\"const\":\"in_doubt\"}}}",
+        ],
+        503u16 => if kind == Query || kind == Event {
+            [
+                "{\"type\":\"object\",\"required\":[\"refused\"],\"properties\":{\"refused\":{\"const\":\"reset\"}}}",
+                "{\"type\":\"object\",\"required\":[\"refused\",\"applied\"],\"properties\":{\"refused\":{\"const\":\"behind\"},\"applied\":{\"type\":\"string\"}}}",
+                "{\"type\":\"object\",\"required\":[\"refused\",\"limit\"],\"properties\":{\"refused\":{\"const\":\"subscription_read_bytes\"},\"limit\":{\"type\":\"integer\",\"minimum\":0}}}",
+                "{\"type\":\"object\",\"required\":[\"refused\",\"requested\",\"available\"],\"properties\":{\"refused\":{\"const\":\"budget\"},\"requested\":{\"type\":\"string\"},\"available\":{\"type\":\"string\"}}}",
+            ]
+        } else {
+            list.new()
+        },
+        _ => list.new(),
+    }
+}
+
+fn openapi_error(
+    mut doc: String,
+    op: HttpOperation,
+    index: u64,
+    status: u16,
+    root: u64,
+    application: bool,
+    runtime: String,
+    policy: operator.HttpPolicy,
+) {
+    let mode = op.binding.mode
+    let durable = mode == Stream || mode == Keyed
+    let has_runtime = runtime != ""
+    let schemas = openapi_runtime_json(status, mode, op.kind)
+    let empty = has_runtime && status != 422u16 && status != 502u16
+    string.push(mut doc, ",\"")
+    string.push_u64(mut doc, int.widen(status))
+    string.push(mut doc, "\":{\"description\":")
+    let mut description = string.new()
+    if application {
+        string.push(mut description, "Application error (Hirsel-Result: error)")
+    }
+    if has_runtime {
+        if application {
+            string.push(mut description, " or ")
+        }
+        string.push(mut description, runtime)
+        if empty {
+            string.push(mut description, " (empty body possible)")
+        }
+    }
+    std.json.push_quoted(mut doc, description)
+
+    let commit = application || durable && status == 500u16
+    let refusal = durable
+        && list.contains([400u16, 403u16, 404u16, 410u16, 422u16, 503u16, 504u16], status)
+    let retry = status == 409u16 || status == 503u16
+    let now = status == 400u16 && (mode == Stream || op.kind == Query || op.kind == Event)
+    if commit || status == 502u16 || refusal || retry || now {
+        string.push(mut doc, ",\"headers\":{")
+        let mut comma = false
+        if application {
+            string.push(
+                mut doc,
+                "\"Hirsel-Result\":{\"schema\":{\"type\":\"string\",\"const\":\"error\"}}",
+            )
+            comma = true
+        }
+        if commit {
+            openapi_header_separator(mut doc, mut comma)
+            openapi_commit_headers(mut doc, mode)
+        } else if status == 502u16 {
+            openapi_header_separator(mut doc, mut comma)
+            string.push(
+                mut doc,
+                "\"Idempotent-Replayed\":{\"schema\":{\"type\":\"string\",\"const\":\"true\"}}",
+            )
+        }
+        if refusal {
+            openapi_header_separator(mut doc, mut comma)
+            string.push(mut doc, "\"Hirsel-Refused\":{\"schema\":{\"type\":\"string\"}}")
+        }
+        if retry {
+            openapi_header_separator(mut doc, mut comma)
+            string.push(mut doc, "\"Retry-After\":{\"schema\":{\"type\":\"integer\",\"minimum\":0")
+            if status == 409u16 {
+                string.push(mut doc, ",\"const\":")
+                string.push_u64(mut doc, policy.refusal_retry_s)
+            }
+            string.push(mut doc, "}}")
+        }
+        if now {
+            openapi_header_separator(mut doc, mut comma)
+            string.push(
+                mut doc,
+                "\"Hirsel-Now\":{\"schema\":{\"type\":\"string\",\"pattern\":\"^(0|[1-9][0-9]*)$\"}}",
+            )
+        }
+        string.push(mut doc, "}")
+    }
+
+    if application || list.len(schemas) != 0u64 {
+        string.push(mut doc, ",\"content\":{\"application/json\":{\"schema\":")
+        let alternatives = application && has_runtime || list.len(schemas) > 1u64
+        if alternatives {
+            string.push(mut doc, "{\"anyOf\":[")
+        }
+        if application {
+            openapi_schema(mut doc, op.output, root, index, "error")
+        }
+        for i in 0 .. list.len(schemas) {
+            if application || i != 0u64 {
+                string.push(mut doc, ",")
+            }
+            string.push(mut doc, schemas[i])
+        }
+        if alternatives {
+            string.push(mut doc, "]}")
+        }
+        string.push(mut doc, "}}")
+    }
+
+    string.push(mut doc, ",\"x-hirsel-outcomes\":[")
+    if application {
+        openapi_outcome(
+            mut doc,
+            "application-error",
+            "error",
+            "json",
+            "committed",
+            "The application status schedules no retry",
+        )
+    }
+    if has_runtime {
+        if application {
+            string.push(mut doc, ",")
+        }
+        openapi_runtime_outcomes(mut doc, status, mode, empty, list.len(schemas) != 0u64)
+    }
+    string.push(mut doc, "]}")
+}
+
+fn openapi_header_separator(mut doc: String, mut comma: bool) {
+    if comma {
+        string.push(mut doc, ",")
+    }
+    comma = true
+}
+
+fn openapi_outcome(
+    mut doc: String,
+    origin: String,
+    marker: String,
+    body: String,
+    commit: String,
+    retry: String,
+) {
+    string.push(mut doc, "{\"origin\":")
+    std.json.push_quoted(mut doc, origin)
+    string.push(mut doc, ",\"hirselResult\":")
+    std.json.push_quoted(mut doc, marker)
+    string.push(mut doc, ",\"body\":")
+    std.json.push_quoted(mut doc, body)
+    string.push(mut doc, ",\"commit\":")
+    std.json.push_quoted(mut doc, commit)
+    string.push(mut doc, ",\"retry\":")
+    std.json.push_quoted(mut doc, retry)
+    string.push(mut doc, "}")
+}
+
+fn openapi_runtime_outcomes(mut doc: String, status: u16, mode: Mode, empty: bool, json: bool) {
+    let (origin, commit, retry) = match status {
+        409u16 => ("abandoned", "unconfirmed", "Retry with the same key after Retry-After"),
+        500u16 => (
+            "fault",
+            if mode == Stream || mode == Keyed {
+                "possible, as reported by Idempotent-Outcome"
+            } else {
+                "none"
+            },
+            "A committed fault completes the delivery",
+        ),
+        502u16 => ("in-doubt", "unconfirmed", "Resolve with the same key"),
+        503u16 => (
+            "capacity",
+            "unconfirmed",
+            if mode == Stream {
+                "Retry the same position after any Retry-After delay"
+            } else if mode == Keyed {
+                "Retry the same claim after any Retry-After delay"
+            } else {
+                "Honor Retry-After when present"
+            },
+        ),
+        _ => (
+            "refused",
+            "none for a proven refusal of this attempt",
+            if mode == Stream {
+                "Follow the refusal for the attempt identified by Hirsel-Refused"
+            } else {
+                "Follow the particular refusal"
+            },
+        ),
+    }
+    let body = if empty && json {
+        "json or empty"
+    } else if empty {
+        "empty"
+    } else {
+        "json"
+    }
+    openapi_outcome(mut doc, origin, "absent", body, commit, retry)
+    if status == 500u16 {
+        string.push(mut doc, ",")
+        openapi_outcome(mut doc, "refused", "absent", "json", "none", "Correct the issuer")
     }
 }
 

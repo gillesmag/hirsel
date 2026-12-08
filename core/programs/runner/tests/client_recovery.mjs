@@ -361,7 +361,7 @@ export async function realRecoveryLaws(runtime, compiler, executable, sdk) {
       assertMarkedRetry(fault, key);
       const fresh = await h.client('http', {fetch: fault.fetch});
       assert.deepEqual(await fresh.client.callHttp(want[0], bump(23)), {
-        tag: 'Returned', value: {status: 201, body: '23', committed: true, replayed: false},
+        tag: 'Returned', value: {status: 201, body: '23', applicationError: false, committed: true, replayed: false},
       });
       assert.equal(fault.posts.length, 3);
       assert.notEqual(fault.posts[2], key);

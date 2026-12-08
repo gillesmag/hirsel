@@ -1149,9 +1149,12 @@ describe (exit 2) and prevents startup.
    require B-4 forms. GET permits no Body fields.
 5. Argument and result schemas must have B-4 forms and pass B-5's analysis. On failure
    identify the opcode or cycle.
-6. Query Read and Subscribe require success status 200. Compute and Stream accept 200 or
-   201. Application error status lies in 400–499. Stream bindings of one entry must agree on
-   both statuses in one registry. A mismatch names both ops.
+6. Query Read, Query Subscribe and Event Subscribe require success status 200.
+   Compute Read and recovered Transact Stream and Keyed accept 200, 201 or 202.
+   A 202 carries the application's typed result. It starts no background work and creates
+   no polling route. Transact application error statuses span 400–599. For other entry
+   kinds the unused error field stays in 400–499. Stream bindings of one entry must agree
+   on both statuses. A mismatch names both ops.
 7. Build all routes together under HTTP-11's conflict rule.
 
 Describe appends a u32 little-endian binding count after its tables. Each binding is encoded
@@ -1230,8 +1233,9 @@ Decode replies as `Result[R,E]` for transact, R for compute and the B-11 envelop
 reads. The Place writes JSON with exact Content-Length, using `out_cap` and a depth stack
 `J = 16 bytes × JSON depth limit` already in C. There is no per-reply allocation or
 `Capacity` failure. A reply exceeding that depth gives 500 `{"fault":"depth"}` over HTTP.
-The durable outcome and its WebSocket delivery are unaffected. The Front may replace the
-wire framing under B-14 after the Place has encoded the JSON.
+Other codec failures give 500 `{"fault":"codec"}`. Both faults preserve the durable outcome
+and its WebSocket delivery. The Front may replace the wire framing under B-14 after the
+Place has encoded the JSON.
 
 At bind the schema must bound JSON length by `a·n + b` for n consumed codec bytes. This
 sizes the write deadline and SSE length bound. Charge a bool at 5 bytes, integers by their
@@ -1291,11 +1295,16 @@ cleanup to finish. Reopen reclaims unreachable anonymous rows.
 | Store `Error(Full)` | 503 with the refusal retry delay |
 | `Returned(Ok(r))` or compute R | `ok_status` with r in JSON |
 | Successful query | B-9 or B-11 |
-| `Returned(Error(e))` | `error_status` with e in JSON |
+| `Returned(Error(e))` | `error_status` with e in JSON and `Hirsel-Result: error` |
 | `Failed(Raised(k))`, `Failed(OutOfBytes(_))`, `Failed(OutOfTime(_))`, `Failed(Gone)` | 500 `{"fault":"<variant>", ...}` |
 | `Failed(Conflict(name))` | 500 `{"fault":"conflict","name":<JSON string>}` carrying the conflict name |
 | `Failed(ReplyMax(over))` | 500 `{"fault":"reply_max","reply_max":<u64>,"size":<u64>}`: the reply passed the entry's `reply_max` |
 | `InDoubt` | 502 `{"outcome":"in_doubt"}`. Retry with the same key. |
+
+The generated router sets `Hirsel-Result: error` once after measuring the typed JSON for a
+returned application error, including on replay. A codec or depth fallback emits its 500
+fault body without this header. The header identifies the body branch. Commitment and
+retry follow the delivery metadata. Edge response overlays cannot supply this header.
 
 On a Stream binding, every authoritative commit carries `Idempotent-Outcome: committed`,
 including an application error. Only this marker advances the generated client's
@@ -1461,11 +1470,17 @@ mapping and B-5's reply encoding.
 The TypeScript client exports one function per binding. Stream calls use the alias and share
 the WebSocket SDK's [durable installation store](sdk.md#shared-client-runtime). Across
 transports one installation never reuses a position for a different request. After a crash a
-pending call retains its bytes and identity. Use B-4's Maps and B-9's row envelopes.
+pending call retains its bytes and identity. Stream and Keyed clients decode the error
+branch of the registered Result when the status matches `error_status` and
+`Hirsel-Result` equals `error`. Durable Stream delivery still requires
+`Idempotent-Outcome: committed`. Use B-4's Maps and B-9's row envelopes.
 
 Serve deterministic immutable OpenAPI bytes at `GET /.hirsel/openapi.json`. The document
 describes B-4 schemas, row envelopes, Idempotency-Key, Authorization, B-7 responses, keyed
-claim header names and K-6's retention extensions.
+claim header names and K-6's retention extensions. Each numeric status has one response
+object. A collision lists the headers from all outcomes and uses `anyOf` for alternative
+JSON schemas, which can accept the same body. `x-hirsel-outcomes` describes each origin,
+the presence of `Hirsel-Result`, possible empty bodies, commitment and retry behavior.
 
 ### B-11: One-shot reads
 

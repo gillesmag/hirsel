@@ -109,6 +109,7 @@ fn edge_field_allowed(name: Bytes) -> bool {
         && name != b"content-encoding"
         && name != b"content-range"
         && name != b"retry-after"
+        && name != b"hirsel-result"
 }
 
 type CompiledEdgePeer: shareable + send {

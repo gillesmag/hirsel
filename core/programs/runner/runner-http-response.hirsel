@@ -271,12 +271,16 @@ fn http_json_reply(
     offset: u64,
     plan: Arc[std.json.JsonPlan],
     root: u64,
+    application_error: bool,
     replayed: bool,
 ) -> Result[std.http.Response, std.http.HandlerError] {
     match std.http.response_json(status, take data, offset, arc.share(plan), root) {
         Ok(take response) => {
             let mut reply = take response
             std.http.content_type(mut reply, ApplicationJson)?
+            if application_error {
+                std.http.header(mut reply, b"Hirsel-Result", b"error")?
+            }
             if replayed {
                 std.http.header(mut reply, b"Idempotent-Replayed", b"true")?
             }
@@ -348,17 +352,21 @@ fn http_render_stream(
         let Outcome(ok, error_case) = plan.shapes[plan.facts[plan.root].form] else {
             fail("transact result plan has a Result shape")
         }
-        let status = if tag_value == 0u32 {
-            binding.ok_status
+        let application_error = tag_value == 1u32
+        let (status, root) = if application_error {
+            (binding.error_status, error_case)
         } else {
-            binding.error_status
+            (binding.ok_status, ok)
         }
-        let root = if tag_value == 0u32 {
-            ok
-        } else {
-            error_case
-        }
-        let mut reply = http_json_reply(status, take payload, offset, plan, root, replayed)?
+        let mut reply = http_json_reply(
+            status,
+            take payload,
+            offset,
+            plan,
+            root,
+            application_error,
+            replayed,
+        )?
         http_mark_outcome(mut reply, req, binding.mode, expires, position)?
         return Ok(take reply)
     }

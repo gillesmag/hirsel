@@ -2,6 +2,8 @@ use super::stubs::stub_path;
 use super::*;
 use hirsel_core_syntax::{ParseMode, format_generated};
 
+mod http_contract;
+
 /// Whitespace-insensitive containment: line breaks belong to the printer, so
 /// generated declarations are matched over their token text.
 trait Has {
@@ -597,7 +599,9 @@ fn sdk_event_entry_contract() {
         steps: 1000,
         defaults: vec![],
     });
+    http_contract::add_http_transactions(&mut extended);
     write_with_frame(&extended, frame, &first.path().join("place-http")).unwrap();
+    extended.exported.truncate(1);
     extended.bindings.clear();
     let protocol = place.join("protocol");
     write_ts_protocol(frame, &protocol).unwrap();

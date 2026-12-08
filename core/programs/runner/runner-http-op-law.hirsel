@@ -74,18 +74,42 @@ fn http_op_read(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError
     )
 }
 
-fn http_op_original(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
+fn http_op_register(
+    mut r: Registry[(), HttpLawHandles],
+    ok: u16,
+    error: u16,
+) -> Result[(), RegisterError] {
     transact_recovered(mut r, code.describe(http_op_increment), 65536u64, DEFAULT_STEPS)?
-    let first = http_op_binding(r, "keep", "/old", 201u16)
+    let mut first = http_op_binding(r, "keep", "/old", ok)
+    first.error_status = error
     bind(mut r, take first)?
-    let second = http_op_binding(r, "remove", "/remove", 201u16)
+    let mut second = http_op_binding(r, "remove", "/remove", ok)
+    second.error_status = error
     bind(mut r, take second)?
     http_op_read(mut r)
 }
 
+fn http_op_original(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
+    http_op_register(mut r, 201u16, 422u16)
+}
+
+fn http_op_compute(take input: HttpOpInput) -> Result[u64, Capacity] {
+    Ok(string.byte_len(input.name))
+}
+
+fn http_op_accepted(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
+    http_op_register(mut r, 202u16, 503u16)?
+    compute(mut r, code.describe(http_op_compute), 65536u64, DEFAULT_STEPS)?
+    let mut read = http_op_binding(r, "measure", "/measure", 202u16)
+    read.entry = http_law_key(r.t.exported[2u64])
+    read.mode = Read
+    bind(mut r, take read)
+}
+
 fn http_op_moved(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
     transact_recovered(mut r, code.describe(http_op_increment), 65536u64, DEFAULT_STEPS)?
-    let first = http_op_binding(r, "keep", "/new", 201u16)
+    let mut first = http_op_binding(r, "keep", "/new", 202u16)
+    first.error_status = 503u16
     bind(mut r, take first)?
     http_op_read(mut r)
 }
@@ -94,9 +118,41 @@ fn http_op_gone(mut _r: Registry[(), HttpLawHandles]) -> Result[(), RegisterErro
     Ok(())
 }
 
+fn http_op_openapi_law(document: String) {
+    region parsed {
+        let api = result.unwrap(std.json.parse(parsed, document))
+        let Some(Obj(responses)) = std.json.pointer(api, "/paths/~1old/post/responses") else {
+            fail("L-op missing responses for the registered route")
+        }
+        if std.json.has_duplicates(std.json.index(responses)) {
+            fail("L-op OpenAPI repeated a numeric response key")
+        }
+        let response = option.unwrap(std.json.pointer(api, "/paths/~1old/post/responses/503"))
+        let schema = option
+            .unwrap(std.json.pointer(response, "/content/application~1json/schema/anyOf/0/type"))
+        if std.json.as_text(schema) != Some("null")
+            || option
+                .is_some(std.json.pointer(response, "/content/application~1json/schema/anyOf/1"))
+            || !option.is_some(std.json.pointer(response, "/headers/Hirsel-Result"))
+            || !option.is_some(std.json.pointer(response, "/headers/Retry-After")) {
+            fail(
+                "L-op OpenAPI did not describe the application JSON and separate empty capacity reply",
+            )
+        }
+        for (index, expected) in [(0u64, "application-error"), (1u64, "capacity")] {
+            let origin = option
+                .unwrap(std.json.pointer(response, "/x-hirsel-outcomes/\(index)/origin"))
+            if std.json.as_text(origin) != Some(expected) {
+                fail("L-op OpenAPI lost a response outcome")
+            }
+        }
+    }
+}
+
 fn http_op_bad_status(mut r: Registry[(), HttpLawHandles]) -> Result[(), RegisterError] {
-    http_op_original(mut r)?
-    let wrong = http_op_binding(r, "other", "/other", 200u16)
+    http_op_accepted(mut r)?
+    let mut wrong = http_op_binding(r, "other", "/other", 202u16)
+    wrong.error_status = 500u16
     bind(mut r, take wrong)
 }
 
@@ -476,7 +532,25 @@ fn http_op_drive(take d: HttpOpDrive) waits {
             if api.status != 200u16 {
                 fail("L-op OpenAPI route did not serve the registry")
             }
-            let _ = result.unwrap(std.json.size(document))
+            http_op_openapi_law(document)
+            let measured = http_law_post(
+                net,
+                clock,
+                address,
+                "/measure",
+                b"token",
+                stream,
+                0u64,
+                b"{\"name\":\"abc\"}",
+                1000u32,
+            )
+            if measured.status != 202u16
+                || measured.body != b"\"3\""
+                || measured.application_error
+                || measured.committed {
+                fail("L-op a Compute 202 lost its typed result")
+            }
+
             let first = http_law_post(
                 net,
                 clock,
@@ -499,10 +573,11 @@ fn http_op_drive(take d: HttpOpDrive) waits {
                 b"{\"name\":\"saved\"}",
                 1000u32,
             )
-            if first.status != 201u16
+            if first.status != 202u16
                 || first.body != b"\"1\""
                 || first.replayed
-                || second.status != 201u16
+                || first.application_error
+                || second.status != 202u16
                 || second.body != first.body
                 || !second.replayed {
                 fail("L-op two operations changed a single store identity")
@@ -534,6 +609,27 @@ fn http_op_drive(take d: HttpOpDrive) waits {
                 || after_at <= 1u64 {
                 fail("L-op B-13 a read after a write did not see it")
             }
+            for (route, replayed) in [("/old", false), ("/.hirsel/op/remove", true)] {
+                let error_reply = http_law_post(
+                    net,
+                    clock,
+                    address,
+                    route,
+                    b"token",
+                    http_law_stream(birth, 1u32),
+                    0u64,
+                    b"{\"name\":\"rejected\"}",
+                    1000u32,
+                )
+                if error_reply.status != 503u16
+                    || error_reply.body != b"null"
+                    || !error_reply.application_error
+                    || !error_reply.committed
+                    || error_reply.replayed != replayed
+                    || option.is_some(error_reply.retry_after) {
+                    fail("L-op the typed 503 or its replay became a capacity response")
+                }
+            }
         },
         1u8 => {
             let fenced = http_law_post_with_caller(
@@ -564,7 +660,7 @@ fn http_op_drive(take d: HttpOpDrive) waits {
                 b"{}",
                 1000u32,
             )
-            if retried.status != 201u16 || !retried.replayed || retried.body != b"\"1\"" {
+            if retried.status != 202u16 || !retried.replayed || retried.body != b"\"1\"" {
                 fail("L-op moving the live route changed its alias identity")
             }
             let stopped = http_law_post(
@@ -592,7 +688,7 @@ fn http_op_drive(take d: HttpOpDrive) waits {
                 b"{}",
                 1000u32,
             )
-            if current.status != 201u16 || current.replayed || current.body != b"\"2\"" {
+            if current.status != 202u16 || current.replayed || current.body != b"\"2\"" {
                 fail("L-op the Caller fence or removed alias consumed the new Caller's position")
             }
         },
@@ -608,7 +704,7 @@ fn http_op_drive(take d: HttpOpDrive) waits {
                 b"{}",
                 1000u32,
             )
-            if retry.status != 201u16 || retry.body != b"\"1\"" || !retry.replayed {
+            if retry.status != 202u16 || retry.body != b"\"1\"" || !retry.replayed {
                 fail("L-op the gone alias did not replay with its previous status and default")
             }
             let fresh = http_law_post(
@@ -730,7 +826,7 @@ fn test_l_op(
         invalid.op = "created-query"
         invalid.path = "/created-query"
         invalid.mode = mode
-        invalid.ok_status = 201u16
+        invalid.ok_status = 202u16
         if let Error(
             InvalidBinding(BindError(op: op, check: Status)),
         ) = bind(mut with_query, take invalid) {
@@ -738,8 +834,42 @@ fn test_l_op(
                 fail("L-op query status refusal omitted its operation name")
             }
         } else {
-            fail("L-op admitted a 201 query result")
+            fail("L-op admitted a 202 query result")
         }
+    }
+    for (
+        ok,
+        error,
+    ) in [
+        (204u16, 503u16),
+        (205u16, 503u16),
+        (206u16, 503u16),
+        (302u16, 503u16),
+        (202u16, 600u16),
+    ] {
+        let mut invalid = http_op_binding(with_query, "status", "/status", ok)
+        invalid.error_status = error
+        if let Error(
+            InvalidBinding(BindError(check: Status, ..)),
+        ) = bind(mut with_query, take invalid) {} else {
+            fail("L-op admitted an out-of-range Transact binding status")
+        }
+    }
+    let mut wrong_ok = http_op_binding(with_query, "status", "/status", 201u16)
+    wrong_ok.error_status = 503u16
+    if let Error(
+        InvalidBinding(BindError(check: StreamStatus("keep"), ..)),
+    ) = bind(mut with_query, take wrong_ok) {} else {
+        fail("L-op admitted a disagreeing success status")
+    }
+    let mut overlay = edge_default_policy()
+    overlay.headers = [EdgeField(name: "x-result", value: "error")]
+    if !is_compilable_policy(overlay) {
+        fail("L-op the control response overlay was refused")
+    }
+    overlay.headers = [EdgeField(name: "hirsel-result", value: "error")]
+    if is_compilable_policy(overlay) {
+        fail("L-op Edge could overlay the application result marker")
     }
     let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
     let directory = result.unwrap(host.mkdtemp(parent, mut name))
@@ -750,7 +880,7 @@ fn test_l_op(
         r,
         tasks,
         n,
-        code.describe(http_op_original),
+        code.describe(http_op_accepted),
         0u8,
         birth,
         trace_sink,

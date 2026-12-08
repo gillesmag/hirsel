@@ -10,7 +10,7 @@ import { decimalU64, streamHex } from './persistence.js';
  * @import {Refusal} from './protocol/frame.js'
  */
 /**
- * @typedef {{ status: number; body: string; committed: boolean; replayed: boolean; position?: string }} HttpReply
+ * @typedef {{ status: number; body: string; applicationError: boolean; committed: boolean; replayed: boolean; position?: string }} HttpReply
  */
 /**
  * @typedef {HttpReply & { refusal?: string; at?: bigint; retention?: bigint }} HttpAttempt
@@ -49,6 +49,7 @@ export async function sendHttp(options, credential, request, id, p, caller, sign
     });
     const marker = /^([a-z_]+);key=(.+)$/.exec(result.headers.get('Hirsel-Refused') ?? '');
     return { status: result.status, body: await result.text(),
+        applicationError: result.headers.get('Hirsel-Result') === 'error',
         committed: result.headers.get('Idempotent-Outcome') === 'committed',
         replayed: result.headers.get('Idempotent-Replayed') === 'true',
         position: result.headers.get('Hirsel-Position') ?? undefined,

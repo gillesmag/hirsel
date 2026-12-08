@@ -1,6 +1,12 @@
+type HttpStatusError: codec {
+    fault: String,
+    kind: u32,
+}
+
 type HttpStatusScript: shareable + send {
     binding: HttpBinding,
     reply: Arc[std.json.JsonPlan],
+    deep_reply: Arc[std.json.JsonPlan],
 }
 
 fn http_script_answer(position: u64) -> Outcome {
@@ -20,7 +26,15 @@ fn http_script_answer(position: u64) -> Outcome {
         12u64 => Failed(Gone),
         13u64 => InDoubt,
         14u64 => Returned(b"\x00\x00\x00\x00\x09\x00\x00\x00\x00\x00\x00\x00"),
-        _ => Returned(b"\x01\x00\x00\x00\x10\x00\x00\x00request_mismatch"),
+        18u64 => {
+            let mut deep: Bytes = b"\x01\x00\x00\x00"
+            for _ in 0 .. 22u64 {
+                list.append(mut deep, b"\x00\x00\x00\x00\x01\x00\x00\x00")
+            }
+            list.append(mut deep, b"\x01\x00\x00\x00")
+            Returned(take deep)
+        },
+        _ => Returned(b"\x01\x00\x00\x00\x06\x00\x00\x00raised\x07\x00\x00\x00"),
     }
 }
 
@@ -34,11 +48,28 @@ fn http_status_script(
         return Ok(Reply(http_identity_refusal()?))
     }
     let bytes_out = relay_encode(http_script_answer(position))
+    let mut binding: HttpBinding = clone(state.binding)
+    if position == 15u64 || position == 16u64 {
+        binding.error_status = 500u16
+    }
+    if position == 17u64 {
+        binding.error_status = 503u16
+    }
+    let plan = if position == 18u64 {
+        arc.share(state.deep_reply)
+    } else {
+        arc.share(state.reply)
+    }
     let response = http_render_stream(
         req,
-        state.binding,
-        state.reply,
-        RelayOutcome(payload: take bytes_out, replayed: position == 14u64, expires: None, at: None),
+        binding,
+        plan,
+        RelayOutcome(
+            payload: take bytes_out,
+            replayed: position == 14u64 || position == 16u64,
+            expires: None,
+            at: None,
+        ),
         None,
         operator.http_defaults().refusal_retry_s,
     )?
@@ -55,7 +86,10 @@ fn http_status_serve(take seed: HttpStatusListener) waits {
     let HttpStatusListener(listener: take listener, clock, tasks) = take seed
     let registered = result.unwrap(placed(code.describe(http_law_place), HTTP_LAW_PLACE_BYTES))
     let binding: HttpBinding = clone(registered.t.bindings[0u64].binding)
-    let reply_plan = result.unwrap(bind_shape(registered.t.exported[0u64].described.result))
+    let codec: std.codec.Codec[Result[u64, HttpStatusError]] = std.codec.of()
+    let deep_codec: std.codec.Codec[Result[u64, HttpLawLongVariant]] = std.codec.of()
+    let reply_plan = http_law_json_plan(codec)
+    let deep_reply = arc.new(http_law_json_plan(deep_codec))
     let mut builder: std.router.Builder[HttpStatusScript] = std.router.builder()
     result
         .unwrap(std.router.add_tagged(
@@ -67,7 +101,11 @@ fn http_status_serve(take seed: HttpStatusListener) waits {
     ))
     let mut listeners: List[Listener] = list.with_capacity(1u64)
     list.push(mut listeners, take listener)
-    let state = HttpStatusScript(binding: take binding, reply: arc.new(take reply_plan))
+    let state = HttpStatusScript(
+        binding: take binding,
+        reply: arc.new(take reply_plan),
+        deep_reply: take deep_reply,
+    )
     result
         .unwrap(std.http.serve(
         Listeners(take listeners, None),
@@ -119,14 +157,18 @@ fn test_l14(c: Clock, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         (500u16, b"{\"fault\":\"gone\"}", false, true),
         (502u16, b"{\"outcome\":\"in_doubt\"}", false, false),
         (200u16, b"\"9\"", false, true),
-        (422u16, b"{\"refused\":\"request_mismatch\"}", false, true),
+        (500u16, b"{\"fault\":\"raised\",\"kind\":7}", false, true),
+        (500u16, b"{\"fault\":\"raised\",\"kind\":7}", false, true),
+        (503u16, b"{\"fault\":\"raised\",\"kind\":7}", false, true),
+        (500u16, b"{\"fault\":\"depth\"}", false, true),
     ] {
         let got = http_law_post(n, c, addr, "/status", b"", stream, position, b"", 1000u32)
         if got.status != status
             || got.body != body
             || (got.retry_after == Some(1u64)) != retry
             || got.committed != committed
-            || got.replayed != (position == 14u64) {
+            || got.application_error != (position >= 15u64 && position <= 17u64)
+            || got.replayed != (position == 14u64 || position == 16u64) {
             fail("L14 status, response JSON or header differs from B-7")
         }
         position += 1u64

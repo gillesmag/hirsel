@@ -4,6 +4,7 @@ import type { Refusal } from './protocol/frame.js';
 export interface HttpReply {
     status: number;
     body: string;
+    applicationError: boolean;
     committed: boolean;
     replayed: boolean;
     position?: string;

@@ -27,6 +27,7 @@ fn http_law_answer(take read_half: ReadHalf, until: Until) -> HttpLawReply waits
     }
     let mut replayed = false
     let mut committed = false
+    let mut application_error = false
     let mut retry_after: Option[u64] = None
     let mut dedup_until: Option[Bytes] = None
     let mut marker: Option[Bytes] = None
@@ -39,6 +40,13 @@ fn http_law_answer(take read_half: ReadHalf, until: Until) -> HttpLawReply waits
         }
         if std.http1.equal_ascii(name, b"Idempotent-Outcome") {
             committed = list.slice(received, field.value.start, field.value.end) == b"committed"
+        }
+        if std.http1.equal_ascii(name, b"Hirsel-Result") {
+            if application_error
+                || list.slice(received, field.value.start, field.value.end) != b"error" {
+                fail("HTTP law received an invalid Hirsel-Result header")
+            }
+            application_error = true
         }
         if std.http1.equal_ascii(name, b"Retry-After") {
             retry_after = http_law_decimal(list.slice(received, field.value.start, field.value.end))
@@ -70,6 +78,7 @@ fn http_law_answer(take read_half: ReadHalf, until: Until) -> HttpLawReply waits
     }
     HttpLawReply(
         status: parsed.status,
+        application_error,
         outcome: take decoded,
         replayed: replayed,
         committed: committed,

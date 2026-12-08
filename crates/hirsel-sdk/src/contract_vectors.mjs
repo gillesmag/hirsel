@@ -36,3 +36,50 @@ assert.throws(() => StepInput.decode(Uint8Array.of(255,255,255,255)));
 // The package metadata and the step module name one qualified contract.
 assert.match(clientContractDigest, /^[0-9a-f]{64}$/);
 assert.equal(JSON.parse(readFileSync('protocol/package.json')).clientContractDigest, clientContractDigest);
+
+// Generated bindings decode the branch marker independently of HTTP status
+// and of the durable client's delivery verdict.
+const {bindHttp, bindDirectHttp} = await import('../place-http/http.js');
+const {sendHttp, httpVerdict} = await import('../client/delivery.js');
+const endpoint = 'https://example.test';
+let response;
+const fetch = async () => response();
+const caller = {issuer: 7, subject: Uint8Array.of(65)};
+const id = {t: 1n, n: 2n};
+const options = {url: endpoint, fetch};
+const stream = bindHttp({
+  async callHttp(_want, request) {
+    const attempt = await sendHttp(options, undefined, request, id, 0n, caller, new AbortController().signal);
+    assert.equal(httpVerdict(attempt, attempt.refusal).tag, 'Committed');
+    return {tag: 'Returned', value: attempt};
+  },
+}, options);
+const keyed = bindDirectHttp(options);
+
+for (const [status, call, headers] of [
+  [500, stream.stream500, {'Idempotent-Outcome': 'committed', 'Idempotent-Replayed': 'true'}],
+  [503, stream.stream503, {'Idempotent-Outcome': 'committed'}],
+  [500, keyed.keyed500, {}],
+  [503, keyed.keyed503, {}],
+]) {
+  const body = '{"fault":"raised","kind":7}';
+  response = () => new Response(body, {status, headers: {...headers, 'Hirsel-Result': 'error'}});
+  const returned = await call(undefined);
+  assert.equal(returned.applicationError, true);
+  assert.equal(returned.replayed, headers['Idempotent-Replayed'] === 'true');
+  assert.deepEqual(returned.value, {tag: 'Error', value: {fault: 'raised', kind: 7}});
+  assert.equal(returned.error, undefined);
+  response = () => new Response(body, {status, headers});
+  const failed = await call(undefined);
+  assert.equal(failed.applicationError, false);
+  assert.deepEqual(failed.error, {tag: 'Fault', code: 'raised'});
+  assert.equal(failed.value, undefined);
+  response = () => new Response('"9"', {status: 202, headers});
+  assert.deepEqual((await call(undefined)).value, {tag: 'Ok', value: 9n});
+}
+response = () => new Response(null, {status: 503, headers: {'Retry-After': '1'}});
+assert.deepEqual((await keyed.keyed503(undefined)).error, {tag: 'Unavailable'});
+response = () => new Response('null', {status: 503, headers: {'Hirsel-Result': 'error'}});
+const uncommitted = await sendHttp(options, undefined, {path: '/stream503'}, id, 0n, caller, new AbortController().signal);
+assert.equal(uncommitted.applicationError, true);
+assert.deepEqual(httpVerdict(uncommitted, undefined), {tag: 'Retry', proven: false});

@@ -245,26 +245,23 @@ function readResult(binding, reply) {
     if (reply.status === 503) return {tag: 'Unavailable'};
     return {tag: 'HttpStatus'};
   };
+  const transactional = binding.mode === 'stream' || binding.mode === 'keyed';
+  const success = reply.status === binding.okStatus && !reply.applicationError;
+  const applicationError = transactional && reply.status === binding.errorStatus && reply.applicationError;
   if ((binding.mode === 'stream' && !reply.committed) ||
-      (reply.status !== binding.okStatus && !(reply.committed && reply.status === binding.errorStatus))) {
+      (!success && !applicationError) || reply.body.length === 0) {
     return {...reply, error: error()};
   }
-  if (reply.body.length === 0) return reply;
   const [root, definitions] = binding.result;
   const value = JSON.parse(reply.body);
-  if (binding.mode === 'stream') {
+  if (transactional) {
     const result = /** @type {[17, CodecShape, CodecShape]} */ (root[0] === 19 ?
       (/** @type {CodecDefinition[]} */ (definitions))[/** @type {number} */ (root[1])].body : root);
-    if (reply.status === binding.okStatus) {
-      return {...reply, value: {tag: 'Ok', value: convert(result[1], definitions, value, false)}};
-    }
-    if (reply.status === binding.errorStatus) {
-      return {...reply, value: {tag: 'Error', value: convert(result[2], definitions, value, false)}};
-    }
-  } else if (reply.status === binding.okStatus) {
-    return {...reply, value: binding.query ? readQuery(binding, value) : convert(root, definitions, value, false)};
+    return applicationError
+      ? {...reply, value: {tag: 'Error', value: convert(result[2], definitions, value, false)}}
+      : {...reply, value: {tag: 'Ok', value: convert(result[1], definitions, value, false)}};
   }
-  return reply;
+  return {...reply, value: binding.query ? readQuery(binding, value) : convert(root, definitions, value, false)};
 }
 
 /**
@@ -305,7 +302,9 @@ export function makeHttpBinding(binding) {
       const position = response.headers.get('Hirsel-Position') ?? undefined;
       if (position !== undefined) bookmark.advance(sent, position);
       return readResult(binding, {status: response.status, body: await response.text(),
-        committed: false, replayed: false, position});
+        applicationError: response.headers.get('Hirsel-Result') === 'error',
+        committed: response.headers.get('Idempotent-Outcome') === 'committed',
+        replayed: response.headers.get('Idempotent-Replayed') === 'true', position});
     },
   });
 }

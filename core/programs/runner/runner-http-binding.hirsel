@@ -105,10 +105,20 @@ fn validate_http_address(
     if !binding_mode(kind, found.mode, found.method) {
         return Error(Mode)
     }
-    if (kind == Query || kind == Event) && found.ok_status != 200u16
-        || (found.ok_status != 200u16 && found.ok_status != 201u16)
+    let ok_max = if kind == Query || kind == Event {
+        200u16
+    } else {
+        202u16
+    }
+    let error_max = if kind == Transact {
+        599u16
+    } else {
+        499u16
+    }
+    if found.ok_status < 200u16
+        || found.ok_status > ok_max
         || found.error_status < 400u16
-        || found.error_status > 499u16 {
+        || found.error_status > error_max {
         return Error(Status)
     }
     if found.method == Get

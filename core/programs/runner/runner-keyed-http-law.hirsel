@@ -43,6 +43,7 @@ fn keyed_http_bind_increment(
     transact_recovered(mut r, code.describe(http_op_increment), 65536u64, DEFAULT_STEPS)?
     let mut binding = http_op_binding(r, "increment", "/old", 201u16)
     binding.mode = Keyed
+    binding.error_status = 500u16
     bind_keyed(
         mut r,
         take binding,
@@ -1097,6 +1098,9 @@ fn keyed_held_post(take job: KeyedHeldPost) waits {
         dedup_until: take until,
     ) = take job
     let reply = http_law_post(net, clock, address, "/old", b"token", stream, 0u64, data, 1000u32)
+    if reply.application_error != (status == 500u16) {
+        fail("keyed returned error marker differs from its result branch")
+    }
     keyed_http_expect(
         reply,
         status,
@@ -1105,6 +1109,46 @@ fn keyed_held_post(take job: KeyedHeldPost) waits {
         Some(take until),
         "a send got another claim's outcome across expiry",
     )
+}
+
+fn keyed_500_openapi(document: String) {
+    region parsed {
+        let api = result.unwrap(std.json.parse(parsed, document))
+        let Some(Obj(responses)) = std.json.pointer(api, "/paths/~1old/post/responses") else {
+            fail("Keyed OpenAPI omitted the registered route's responses")
+        }
+        if std.json.has_duplicates(std.json.index(responses)) {
+            fail("Keyed OpenAPI repeated a numeric response key")
+        }
+        let response = option.unwrap(std.json.pointer(api, "/paths/~1old/post/responses/500"))
+        let schema = option
+            .unwrap(std.json.pointer(response, "/content/application~1json/schema/anyOf"))
+        for (
+            path,
+            expected,
+        ) in [
+            ("/0/type", "null"),
+            ("/1/properties/fault/const", "raised"),
+            ("/6/properties/fault/enum/1", "depth"),
+            ("/6/properties/fault/enum/2", "codec"),
+            ("/7/properties/refused/const", "reserved_issuer"),
+        ] {
+            let item = option.unwrap(std.json.pointer(schema, path))
+            if std.json.as_text(item) != Some(expected) {
+                fail("Keyed OpenAPI lost a typed error or runtime 500 body")
+            }
+        }
+        for header in [
+            "Hirsel-Result",
+            "Idempotent-Outcome",
+            "Idempotent-Replayed",
+            "Hirsel-Dedup-Until",
+        ] {
+            if !option.is_some(std.json.pointer(response, "/headers/\(header)")) {
+                fail("Keyed OpenAPI lost a possible outcome header")
+            }
+        }
+    }
 }
 
 fn keyed_held_drive(take job: KeyedHorizonDrive) waits {
@@ -1153,6 +1197,27 @@ fn keyed_held_drive(take job: KeyedHorizonDrive) waits {
         stop: None,
     )
     let server = task.spawn(tasks, bytes 4194304u64, take server_job, http_op_serve)
+    let HttpLawReply(
+        status,
+        body: take body,
+        ..,
+    ) = http_law_request(
+        "GET",
+        net,
+        time,
+        address,
+        "/.hirsel/openapi.json",
+        b"",
+        http_law_stream(birth, 0u32),
+        0u64,
+        b"",
+        1000u32,
+        None,
+    )
+    if status != 200u16 {
+        fail("Keyed OpenAPI was unavailable")
+    }
+    keyed_500_openapi(result.unwrap(string.from_utf8(take body)))
     // A commits "1" at 100, expiring at 10100. Its Told is held after the
     // commit, so A's delivery is still owed when the claim expires.
     let first = task.spawn(
@@ -1174,7 +1239,7 @@ fn keyed_held_drive(take job: KeyedHorizonDrive) waits {
     let answer_to = l15_forward(head, during, l15_head_request(waiting))
     let told = result.unwrap(channel.receive(held_from))
     // At 10100 the same key with other arguments is a new claim: the entry
-    // refuses the name, a committed 422 under error_status, expiring at 20100.
+    // refuses the name, a committed 500 under error_status, expiring at 20100.
     clock.set_wall(mut wall, 10100u64)
     let second = task.spawn(
         tasks,
@@ -1185,7 +1250,7 @@ fn keyed_held_drive(take job: KeyedHorizonDrive) waits {
             address,
             stream: http_law_stream(birth, 1u32),
             data: b"{\"name\":\"other\"}",
-            status: 422u16,
+            status: 500u16,
             body: b"null",
             dedup_until: b"20100",
         ),

@@ -1257,8 +1257,14 @@ export async function laws(codec, only, mutant, entries, http, corpus) {
     requests[0].reply.resolve(committed('stale'));await settle();
     assert.equal(completed,false);
     assert.deepEqual(h.storage.raw,before);
-    requests[1].reply.resolve(committed('fresh'));
-    assert.deepEqual(await result,{tag:'Returned',value:{status:200,body:'fresh',committed:true,replayed:false}});
+    requests[1].reply.resolve({
+      status:503,text:async()=>'{"fault":"raised"}',
+      headers:new Headers({'Idempotent-Outcome':'committed','Hirsel-Result':'error'}),
+    });
+    assert.deepEqual(await result,{tag:'Returned',value:{
+      status:503,body:'{"fault":"raised"}',applicationError:true,committed:true,replayed:false,
+    }});
+    assert.equal(requests.length,2,'a committed application 503 completes the pending delivery');
 
     const ws=h.client.call(want,bytes(3),x=>x);
     await settle();
