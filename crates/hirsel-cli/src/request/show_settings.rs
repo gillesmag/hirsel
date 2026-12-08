@@ -96,6 +96,7 @@ pub(super) fn run(
         "settings": {
             "root_bytes": flags.root_limit,
             "workers": flags.workers,
+            "native_instance_limit": flags.instance_limit,
             "place_bytes": flags.n_place,
             "stack_bytes": flags.stack_reserve,
             "recording": flags.recording_build,

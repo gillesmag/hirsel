@@ -87,7 +87,8 @@ impl std::str::FromStr for Backend {
         }
     }
 }
-pub const DEFAULT_INSTANCE_LIMIT: usize = 65_536;
+pub const DEFAULT_INSTANCE_LIMIT: usize =
+    hirsel_config_schema::launch::DEFAULT_NATIVE_INSTANCE_LIMIT as usize;
 
 pub use stop::NativeStop;
 /// The libLLVM an LLVM object's key takes (`tool_inputs::llvm_library`):

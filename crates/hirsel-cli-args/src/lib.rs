@@ -595,7 +595,7 @@ commands! {
     "debug", "debug <bundle>", "Write what a debugger reads about a build.";
         Simple(NoOption), Namespace: HELP;
     "debug bundle", "debug bundle [package-dir] --out FILE [--entry DEFINITION] [--target TRIPLE]", "Write the debug bundle of an entry: its CoreIR, debug map and source.";
-        Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, DebugOut, Entry, Target, Libraries, Store, HELP;
+        Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, DebugOut, Entry, Target, Libraries, Store, HELP, Setting as Repeatable;
     "tape", "tape <capture|export|inspect|replay>", "Request, export or replay recordings.";
         Simple(NoOption), Namespace: HELP;
     "tape capture", "tape capture GROUP --for DURATION [--context NAME] [--json]", "Ask the selected host to record a group for the given duration.";

@@ -1,6 +1,72 @@
 use super::*;
 
 #[test]
+fn native_instance_budget_applies_again_on_the_warm_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let libraries = workspace.join("core").canonicalize().unwrap();
+    let runtime = workspace
+        .join(std::env::var_os("HIRSEL_CORE_RT_ARCHIVE").unwrap())
+        .canonicalize()
+        .unwrap();
+    std::fs::write(
+        root.join("main.hirsel"),
+        "fn status() -> u8 { 7u8 }\npub fn main() -> Result[(), Exit] { Error(Exit(status: status())) }\n",
+    )
+    .unwrap();
+    let run = |args: &[&str], limit| {
+        Command::new(hirsel_bin())
+            .current_dir(&root)
+            .env("HIRSEL_NO_RESIDENT", "1")
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_RUNTIME_DIR", root.join("run"))
+            .args(args)
+            .arg("--libraries")
+            .arg(&libraries)
+            .arg("--set")
+            .arg(format!("build.native.instance_limit={limit}"))
+            .output()
+            .unwrap()
+    };
+    let build = [
+        "build",
+        ".",
+        "--json",
+        "--runtime",
+        runtime.to_str().unwrap(),
+    ];
+    for (limit, expected) in [(1, 2), (64, 0), (1, 2)] {
+        let output = run(&build, limit);
+        assert_eq!(output.status.code(), Some(expected), "{}", stdout(&output));
+        if expected == 2 {
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            let [diagnostic] = report["diagnostics"].as_array().unwrap().as_slice() else {
+                panic!("{report}");
+            };
+            assert_eq!(diagnostic["kind"], "resource", "{report}");
+            let message = diagnostic["message"].as_str().unwrap();
+            assert!(message.contains("past the limit of 1"), "{message}");
+            assert!(message.contains("build.native.instance_limit"), "{message}");
+        } else {
+            let program = Command::new(root.join("program")).output().unwrap();
+            assert_eq!(program.status.code(), Some(7));
+        }
+    }
+    let bundle = ["debug", "bundle", ".", "--out", "selected.hirsel-debug"];
+    let refused = run(&bundle, 1);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(
+        stderr(&refused).contains("past the limit of 1"),
+        "{refused:?}"
+    );
+    assert!(!root.join("selected.hirsel-debug").exists());
+    let accepted = run(&bundle, 64);
+    assert!(accepted.status.success(), "{accepted:?}");
+    assert!(root.join("selected.hirsel-debug").is_file());
+}
+
+#[test]
 fn forced_checker_panics_report_the_phase_and_request() {
     let dir = tempfile::tempdir().unwrap();
     for (number, phase) in ["parse", "resolve", "front", "ir"].into_iter().enumerate() {

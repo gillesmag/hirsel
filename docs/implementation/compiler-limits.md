@@ -27,10 +27,9 @@ with an exact primary site and a message carrying the measured amount and the li
 | resolver | `RESOLVE_NESTING_LIMIT` (384) expression depth | the expression past the limit |
 | checker type size | per declaration's full expansion: `TYPE_NODES` (65,536) nodes, `TYPE_DEPTH` (256) types on its longest path; `LAYOUT_BYTES` (3,932,160, FAIL-17's single-frame ceiling) native bytes of a declared type without parameters | the declaration past the limit |
 | front layout | the engine's 64-bit native size range | the field whose placement passes it |
-| instance collection | `NativeOptions.instance_limit` (65 536 in the CLI) | the definition of the instance past the limit |
+| native instance collection | `build.native.instance_limit` / `NativeOptions.instance_limit` (65,536 by default) for one entry walk | the definition of the instance past the limit |
 
-`check --json` and `build --json` carry them in their document's `result`, in a
-`resources` array of `{primary, message}`; stderr prints `resource <module> <start>..<end>: <message>`.
+`check --json` and `build --json` carry them in `diagnostics` with kind `resource`.
 The command exits **2**, as for an incomplete outcome; a rule refusal exits 1.
 "0 gaps" in census reports counts only unbuilt features: the instance limit is not a
 gap stop.

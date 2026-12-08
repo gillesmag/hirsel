@@ -823,7 +823,10 @@ impl CheckProduct {
         {
             resources.push(ResourceRefusal {
                 primary: h.site,
-                message: format!("instance collection resource refusal: {stop}"),
+                message: format!(
+                    "instance collection resource refusal: {}",
+                    stop.native_message()
+                ),
                 budget: hirsel_core_front::ResourceBudget::new(
                     limit as u128 + 1,
                     limit as u64,

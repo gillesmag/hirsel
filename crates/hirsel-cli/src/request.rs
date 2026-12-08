@@ -119,6 +119,7 @@ fn run_compiler_request(
         mut root_limit,
         stack_reserve,
         mut workers,
+        instance_limit,
         emulator,
         sysroot,
         mut target,
@@ -417,7 +418,7 @@ fn run_compiler_request(
         options.output_kind = output_kind;
         options.require_entry_grants = output_kind == OutputKind::Executable;
         options.standalone = standalone;
-        flags::bind_cache(&mut options, &remote, &verdict_epochs);
+        flags::bind_native_request(&mut options, &remote, &verdict_epochs, instance_limit);
         options.backend = flags::recipe_backend(recipe.launch.backend, backend)?;
         options.optimize =
             release || (matches!(options.backend, Backend::Llvm) && backend.is_none());
@@ -660,7 +661,7 @@ fn run_compiler_request(
             options.require_entry_grants =
                 recipe_command && !emit_recipe && output_kind == OutputKind::Executable;
             options.standalone = standalone;
-            flags::bind_cache(&mut options, &remote, &verdict_epochs);
+            flags::bind_native_request(&mut options, &remote, &verdict_epochs, instance_limit);
             if release {
                 options.backend = Backend::Llvm;
                 options.optimize = true;
@@ -829,7 +830,7 @@ fn run_compiler_request(
         let reached = match &prepared {
             Some(Ok(options)) if use_recipe => product.reachable_recipe(entry, options)?,
             Some(Ok(options)) => product.reachable(entry, options.instance_limit)?,
-            _ => product.reachable(entry, hirsel_core_driver::native::DEFAULT_INSTANCE_LIMIT)?,
+            _ => product.reachable(entry, instance_limit)?,
         };
         if let Some(hirsel_core_driver::NativeStop::ForeignRecording { reason, site }) =
             reached.recording_stop(&product, entry)?
@@ -859,7 +860,7 @@ fn run_compiler_request(
         reach = Some(match &prepared {
             Some(Ok(options)) if use_recipe => product.reachable_recipe(entry, options)?,
             Some(Ok(options)) => product.reachable_objects(entry, options)?,
-            _ => product.reachable(entry, hirsel_core_driver::native::DEFAULT_INSTANCE_LIMIT)?,
+            _ => product.reachable(entry, instance_limit)?,
         });
     }
     let accepted = reach
@@ -870,7 +871,7 @@ fn run_compiler_request(
         return conclude(Outcome::Exit(0));
     }
     if accepted && let Some(out) = &bundle_out {
-        debug_bundle::answer(&product, selected_entry.as_ref(), &target, out)?;
+        debug_bundle::answer(&product, &selected_entry, instance_limit, &target, out)?;
         return conclude(Outcome::Exit(0));
     }
     let native_options = if native_command && accepted {
@@ -958,8 +959,7 @@ fn run_compiler_request(
     let mut stopped = None;
     let mut module_unsupported = None;
     let mut undelivered = None; // A stored build whose output write failed (D3).
-    let native = if native_command && accepted {
-        let options = native_options.as_ref().unwrap();
+    let native = if let Some(options) = native_options.as_ref() {
         let entry = selected_entry
             .as_ref()
             .ok_or("build/run requires an entry")?;

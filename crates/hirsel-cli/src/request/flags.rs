@@ -54,6 +54,7 @@ pub(super) struct CompilerFlags {
     pub(super) schema_limits: Option<hirsel_data::SchemaLimits>,
     pub(super) stack_reserve: Option<u64>,
     pub(super) workers: Option<u32>,
+    pub(super) instance_limit: usize,
     pub(super) emulator: Option<PathBuf>,
     pub(super) sysroot: Option<PathBuf>,
     pub(super) target: String,
@@ -93,6 +94,7 @@ impl CompilerFlags {
         let mut settings = settings::Assignments::default();
         let mut flags = Self {
             place_timeout: Duration::from_millis(settings::PLACE_TIMEOUT_MS),
+            instance_limit: hirsel_core_driver::native::DEFAULT_INSTANCE_LIMIT,
             target: hirsel_core_driver::host::HOST_TARGET.triple().to_owned(),
             ..Self::default()
         };
@@ -471,10 +473,15 @@ impl CompilerFlags {
         } else {
             settings::BUILD_ROOT
         })?;
-        if matches!(command, "build" | "run" | "tape replay" | "test") {
+        let native = matches!(command, "build" | "run" | "tape replay" | "test");
+        if native {
             flags.workers = settings
                 .number(settings::BUILD_WORKERS)?
                 .map(|workers| workers as u32);
+        }
+        let eval_only = flags.test_schedule.engines == [Engine::Eval];
+        if (native || command == "debug bundle") && !eval_only && flags.recipe_root.is_none() {
+            flags.instance_limit = settings::native_instance_limit(&mut settings)?;
         }
         if matches!(command, "build" | "run") {
             flags.n_place = settings.number(settings::PLACE_BYTES)?;
@@ -574,13 +581,15 @@ pub(super) fn remote_session(
     Ok((remote, epochs))
 }
 
-pub(super) fn bind_cache(
+pub(super) fn bind_native_request(
     options: &mut hirsel_core_driver::NativeOptions,
     remote: &Option<std::sync::Arc<hirsel_core_driver::remote::Remote>>,
     verdict_epochs: &std::collections::BTreeMap<String, u64>,
+    instance_limit: usize,
 ) {
     options.remote = remote.clone();
     options.verdict_epochs = verdict_epochs.clone();
+    options.instance_limit = instance_limit;
 }
 
 fn stack_reserve(bytes: u64, target: &str, recipe: bool) -> Result<u64, String> {

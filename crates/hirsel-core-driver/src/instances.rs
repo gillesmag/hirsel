@@ -115,6 +115,16 @@ impl InstanceStop {
         self.resource_bound().map(|(next, _, _)| next)
     }
 
+    pub(crate) fn native_message(&self) -> String {
+        match self {
+            Self::Resource { .. } => format!(
+                "{self}. Choose the native instance limit with `--set {}=N`",
+                hirsel_config_schema::launch::NATIVE_INSTANCE_LIMIT.key
+            ),
+            _ => self.to_string(),
+        }
+    }
+
     pub(crate) fn resource_bound(&self) -> Option<(&Identity, usize, &'static str)> {
         match self {
             Self::Resource { next, limit } => Some((next, *limit, "instances")),

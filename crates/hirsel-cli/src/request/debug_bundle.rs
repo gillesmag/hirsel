@@ -29,12 +29,12 @@ pub(super) fn out(
 /// Write `entry`'s bundle to `out` and print its revision and path.
 pub(super) fn answer(
     product: &CheckProduct,
-    entry: Option<&DefPath>,
+    entry: &Option<DefPath>,
+    limit: usize,
     target: &str,
     out: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let entry = entry.ok_or("debug bundle requires an entry")?;
-    let limit = hirsel_core_driver::native::DEFAULT_INSTANCE_LIMIT;
+    let entry = entry.as_ref().ok_or("debug bundle requires an entry")?;
     let bundle = product.debug_bundle(entry, limit, target)?;
     debug_bundle::write(out, &bundle)?;
     println!("{} {}", bundle.revision, out.display());

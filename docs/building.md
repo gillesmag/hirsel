@@ -443,7 +443,9 @@ queue limits, and timing. See [pooled rooms](spec/webrtc.md#rtc-10-pooled-rooms)
 When a program exceeds an implementation ceiling — parser or resolver nesting depth,
 64-bit native layout range, or the per-build monomorphized instance limit (65,536 by
 default) — `hirsel check` and `hirsel build` report a resource refusal ([program limits](spec/programs.md))
-and exit **2** (rule refusals exit **1**). In `--json` mode these appear under the
-document's `result.resources` array as `{primary, message}`. See
+and exit **2** (rule refusals exit **1**). In `--json` mode the document lists them in
+`diagnostics` with kind `resource`. Set `--set build.native.instance_limit=N` to
+choose the count for a source-native entry walk in build, run, test, tape replay,
+or `hirsel debug bundle`. Recursive type growth keeps its separate bound. See
 [internal compiler limits](implementation/compiler-limits.md) for parser guard and stack-budget
 details.

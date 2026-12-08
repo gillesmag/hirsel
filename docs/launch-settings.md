@@ -74,6 +74,14 @@ Accepts a `u64` in bytes from 288 through 18446744073709551615. Development Plac
 
 Sets the executable's root allowance. The limit contributes to its identity. A managed Store writer funds its archive worker from this allowance.
 
+<a id="build-native-instance-limit"></a>
+
+## `build.native.instance_limit`
+
+Accepts a `u64` in instances from 1 through 4294967295. Defaults to 65536 instances.
+
+Bounds the number of reached instances in one source-native entry walk. Applies to build, run, native test, source tape replay and debug bundle. Recursive instantiation has its own bound.
+
 <a id="build-stack-reserve-bytes"></a>
 
 ## `build.stack.reserve_bytes`

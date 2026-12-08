@@ -1314,7 +1314,7 @@ sorted target set, build-settings fingerprint, and SHA-256 of the exact
 workspace lock bytes. The default target is the host. Pass repeatable
 `--target TRIPLE`, `--backend ENGINE`, `--release` and build `--set KEY=VALUE`
 choices to describe the job. Settings cover the backend, release mode,
-root limit, stack reservation, Place allowance and recording, including
+root limit, native instance limit, stack reservation, Place allowance and recording, including
 the workspace members' declared launch settings. An ordinary source edit
 with unchanged lock and settings preserves the lookup key. Each record's
 compilation key still decides each hit.

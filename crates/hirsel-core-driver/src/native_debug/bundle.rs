@@ -78,7 +78,7 @@ impl CheckProduct {
         let mut instances = InstanceSet::for_reach().for_target(Some(layout));
         let reached = self
             .instances_into([root.clone()], limit, &mut instances)
-            .map_err(|stop| io::Error::other(stop.to_string()))?;
+            .map_err(|stop| io::Error::other(stop.native_message()))?;
         self.bind_foreign_addresses(&mut instances)?;
         let mut items = std::collections::BTreeSet::new();
         for identity in &reached {

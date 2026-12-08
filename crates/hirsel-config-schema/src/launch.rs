@@ -37,6 +37,7 @@ impl Number {
 const ROOT_MIN: u64 = 288;
 const TIME_MS_MAX: u64 = u64::MAX / 1_000_000;
 pub const DEVELOPMENT_ROOT: u64 = 64 * 1024 * 1024;
+pub const DEFAULT_NATIVE_INSTANCE_LIMIT: u32 = 65_536;
 pub const DEV_PLACE_ROOT: u64 = 1536 * 1024 * 1024;
 pub const TEST_DEFAULT_ROOT: u64 = 64 * 1024 * 1024;
 pub const PLACE_DEFAULT_BYTES: u64 = 16 * 1024 * 1024;
@@ -53,6 +54,20 @@ pub const BUILD_ROOT: Number = Number {
     omitted: "Required for release builds.",
     effect: "Sets the executable's root allowance. The limit contributes to its identity. A managed Store writer funds its archive worker from this allowance.",
 };
+pub const NATIVE_INSTANCE_LIMIT: Number = Number {
+    key: "build.native.instance_limit",
+    unit: "instances",
+    min: 1,
+    max: u32::MAX as u64,
+    default: Some(DEFAULT_NATIVE_INSTANCE_LIMIT as u64),
+    omitted: "",
+    effect: "Bounds the number of reached instances in one source-native entry walk. Applies to build, run, native test, source tape replay and debug bundle. Recursive instantiation has its own bound.",
+};
+pub fn native_instance_limit(assignments: &mut Assignments) -> Result<usize, String> {
+    Ok(assignments
+        .number(NATIVE_INSTANCE_LIMIT)?
+        .unwrap_or(u64::from(DEFAULT_NATIVE_INSTANCE_LIMIT)) as usize)
+}
 pub const STACK_RESERVE: Number = Number {
     key: "build.stack.reserve_bytes",
     unit: "bytes",
@@ -713,6 +728,7 @@ pub const NUMERIC: &[Number] = &[
     SCHEMA_NODES,
     SCHEMA_DEPTH,
     BUILD_ROOT,
+    NATIVE_INSTANCE_LIMIT,
     STACK_RESERVE,
     BUILD_WORKERS,
     TEST_ROOT,

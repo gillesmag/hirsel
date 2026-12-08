@@ -67,6 +67,7 @@ fn info(cap: Capabilities, options: Vec<CacheOption>) -> Result<serde_json::Valu
         assignments.number(launch::STACK_RESERVE)?,
         assignments.number(launch::PLACE_BYTES)?,
         assignments.recording()?,
+        launch::native_instance_limit(&mut assignments)?,
     );
     assignments.finish()?;
     let archive = crate::operator_cli::upgrade::resolve_install(false)?

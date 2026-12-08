@@ -43,7 +43,7 @@ impl fmt::Display for NativeStop {
         match self {
             Self::Resource(r) => write!(f, "resource: {}", r.message),
             Self::Check(s) => write!(f, "check: {s}"),
-            Self::Instances(s) => write!(f, "instances: {s}"),
+            Self::Instances(s) => write!(f, "instances: {}", s.native_message()),
             Self::Entry(s) => write!(f, "entry: {s}"),
             Self::ForeignRecording { reason, .. } => write!(f, "refused: {reason}"),
             Self::Archive(error) => error.fmt(f),
