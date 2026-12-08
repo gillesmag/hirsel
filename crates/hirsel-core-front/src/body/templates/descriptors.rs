@@ -87,38 +87,19 @@ impl Substitution<'_> {
         Ok(self.static_row(bytes))
     }
 
-    /// A `CarrierKind::Static` or constant of a `code.type_text` site: this instance's
-    /// text, or its length.
     pub(super) fn type_text(
         &mut self,
-        inst: &mut Inst,
-        template: &GenericTemplate,
+        recipes: &IdentityRecipes,
+        to: AddressId,
+        data: &mut StaticId,
+        len: &mut u64,
     ) -> Result<(), String> {
-        let sites = &template.descriptors.type_texts;
-        let site = match inst {
-            Inst::Carrier {
-                to,
-                kind: hirsel_core_ir::CarrierKind::Static { .. },
-            } => sites.iter().find(|s| s.carrier == *to),
-            Inst::Const { result, .. } => sites.iter().find(|s| s.length == *result),
-            _ => return Ok(()),
-        };
-        let Some(site) = site else {
-            return Ok(());
-        };
-        let text = site
-            .recipe
-            .render_text(&self.names)
-            .ok_or("a type text's type argument names a region")?;
-        match inst {
-            Inst::Carrier {
-                kind: hirsel_core_ir::CarrierKind::Static { data, .. },
-                ..
-            } => *data = self.static_row(text.into_bytes()),
-            Inst::Const { bits, .. } => *bits = text.len() as u64,
-            _ => unreachable!(
-                "locally recorded descriptor placeholders are static carriers or length constants"
-            ),
+        if let Some(recipe) = recipes.type_texts.get(&to) {
+            let text = recipe
+                .render_text(&self.names)
+                .ok_or("a type text's type argument names a region")?;
+            *len = text.len() as u64;
+            *data = self.static_row(text.into_bytes());
         }
         Ok(())
     }

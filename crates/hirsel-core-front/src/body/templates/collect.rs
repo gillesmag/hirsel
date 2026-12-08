@@ -7,16 +7,7 @@ use super::*;
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct IdentityRecipes {
     pub functions: BTreeMap<FuncId, crate::identity::DescriptorRecipe>,
-    pub type_texts: Vec<TypeTextSite>,
-}
-
-/// A `code.type_text` site: the `CarrierKind::Static` at `carrier` and the
-/// length constant at `length` hold its instance's text.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct TypeTextSite {
-    pub carrier: AddressId,
-    pub length: ValueId,
-    pub recipe: crate::identity::DescriptorRecipe,
+    pub type_texts: BTreeMap<AddressId, crate::identity::DescriptorRecipe>,
 }
 
 /// A symbolic layout row. Tuples and structural variants take the scope of

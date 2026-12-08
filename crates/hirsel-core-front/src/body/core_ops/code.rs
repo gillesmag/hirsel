@@ -99,31 +99,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return None;
         };
         let to = self.identity_carrier_slot(result, n)?;
-        let length = self.value(Ty::Scalar(Scalar::U64));
-        let (data, bits) = if crate::types::has_param(&self.t, ty) {
-            self.descriptor_recipes
-                .type_texts
-                .push(crate::body::templates::TypeTextSite {
-                    carrier: to,
-                    length,
-                    recipe,
-                });
+        let (data, len) = if crate::types::has_param(&self.t, ty) {
+            self.descriptor_recipes.type_texts.insert(to, recipe);
             (self.e.static_bytes(&[0]), 1)
         } else {
             let text = recipe.render_text(&[]).expect("closed type text");
             (self.e.static_bytes(text.as_bytes()), text.len() as u64)
         };
         self.inst(
-            Inst::Const {
-                result: length,
-                bits,
-            },
-            n,
-        );
-        self.inst(
             Inst::Carrier {
                 to,
-                kind: CarrierKind::Static { data, len: bits },
+                kind: CarrierKind::Static { data, len },
             },
             n,
         );

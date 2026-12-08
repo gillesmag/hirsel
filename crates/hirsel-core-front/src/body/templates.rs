@@ -8,7 +8,7 @@ use hirsel_core_layout::{Body as ShapeBody, FieldTy, FuncRef};
 use std::collections::BTreeMap;
 
 mod collect;
-pub use collect::{GenericTemplate, IdentityRecipes, TypeRecipe, TypeTextSite};
+pub use collect::{GenericTemplate, IdentityRecipes, TypeRecipe};
 
 /// Potential codec hooks are recorded without creating a constrained function
 /// instance. Once closed, a recipe is admitted only when all its arguments are codec.
@@ -894,10 +894,9 @@ fn fill(
     for inst in &mut body.insts {
         match inst {
             Inst::Carrier {
-                kind: hirsel_core_ir::CarrierKind::Static { .. },
-                ..
-            }
-            | Inst::Const { .. } => s.type_text(inst, template)?,
+                to,
+                kind: CarrierKind::Static { data, len },
+            } => s.type_text(&template.descriptors, *to, data, len)?,
             Inst::LayoutConst { query, .. } => {
                 struct MapQuery<'a, 'b>(&'a mut Substitution<'b>);
                 impl hirsel_core_layout::RefMap for MapQuery<'_, '_> {
