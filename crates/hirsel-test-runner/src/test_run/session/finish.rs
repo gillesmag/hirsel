@@ -211,6 +211,36 @@ impl TestSession {
     }
 }
 
+impl Units {
+    pub(super) fn write_outputs(
+        &self,
+        report: &mut Report,
+        test: &DefPath,
+        seed: Option<u64>,
+        engine: Engine,
+        output: &std::process::Output,
+    ) -> Option<PathBuf> {
+        let dir = self.outputs.as_deref()?;
+        if report.outputs_error.is_some() {
+            return None;
+        }
+        // Each engine's runs write under DIR/ENGINE when more than one is selected.
+        let engine_dir = self.engines.then(|| dir.join(engine.name()));
+        match crate::test_run::streams::write(
+            engine_dir.as_deref().unwrap_or(dir),
+            test,
+            seed,
+            output,
+        ) {
+            Ok(stderr) => Some(stderr),
+            Err(error) => {
+                report.outputs_error = Some(error);
+                None
+            }
+        }
+    }
+}
+
 /// The JSON verdict shared by direct package runs and workspace member runs.
 pub fn json_report(
     passed: bool,

@@ -1958,7 +1958,9 @@ Every unsuccessful run carries the same two facts on both outputs:
   `site` and `detail` (the `fail` text, the unwrap detail or the capacity request), and
   `causes` lists any further causes in the same shape. Otherwise `kind` is `error`
   (the program's `error: TEXT`, TEXT in `detail`), `exit` (another status, `status N`),
-  `run_stop` (the stop's name), `not_started` (the reason), `signal` (`signal N`),
+  `run_stop` (the stop's name), `not_started` (the reason), `signal` (the signal
+  number and its name when known, such as `signal: 11 (SIGSEGV)`, in `detail`;
+  the numeric `signal` is also a field of `failure`),
   `timed_out`, `stopped` (the runner stopped the run; `site` names a recording refusal
   site), `unobserved` (the run ended successfully but the law rows `--laws` asked for
   could not be observed; the cause in `detail`) or `failure` (a failure with no cause
@@ -1982,7 +1984,9 @@ Every unsuccessful run carries the same two facts on both outputs:
   reported as `timed_out`, since a deadline is no evidence that the result changed.
 
 A test's stderr never enters the JSON report outside a `nondeterministic` failure; the
-terminal row still shows it.
+terminal row still shows it. For a run that ends with `signal` or `exit`,
+`--test-outputs DIR` also names the saved stderr file on the terminal and in the
+JSON row's `stderr_path` (including when that run contradicts a recorded pass).
 
 The terminal summary groups failures of the same test and engine by the kind
 and full site of the first cause with a site. When the cause chain has no site,

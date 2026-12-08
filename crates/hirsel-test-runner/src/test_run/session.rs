@@ -889,17 +889,7 @@ impl Units {
         let repro = self.repro.line(&test, seed, several.then_some(engine));
         let mut row = match result {
             Ok((outcome, source)) => {
-                // Each engine's runs write under DIR/ENGINE.
-                let outputs = match &self.outputs {
-                    Some(dir) if several => Some(dir.join(engine.name())),
-                    dir => dir.clone(),
-                };
-                if let Some(dir) = &outputs
-                    && report.outputs_error.is_none()
-                    && let Err(error) = super::streams::write(dir, &test, seed, &outcome.output)
-                {
-                    report.outputs_error = Some(error);
-                }
+                let stderr_path = self.write_outputs(report, &test, seed, engine, &outcome.output);
                 let passed = outcome.passed();
                 let wall_ms =
                     (source == Source::Executed).then(|| outcome.wall_time.as_secs_f64() * 1000.0);
@@ -931,6 +921,7 @@ impl Units {
                 if !passed {
                     row["failure"] = failure::of_outcome(&outcome);
                     row["repro"] = repro.into();
+                    failure::attach_stderr_path(&mut row, stderr_path, json);
                 }
                 if let Some(state) = outcome.corpus {
                     row["property_corpus"] = state.into();
