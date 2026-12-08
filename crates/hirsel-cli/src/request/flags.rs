@@ -617,7 +617,7 @@ pub(super) fn refuse_for_recipes(
 }
 
 /// `build.workers` from the flags or the workspace app's launch settings, for
-/// the commands that start a unit pool; refused for recipes and embedded images.
+/// the commands that start a unit pool. Other products refuse explicit settings.
 pub(super) fn workers(
     command: &str,
     app: &Option<hirsel_pkg::package_dir::PackageDir>,
@@ -626,19 +626,19 @@ pub(super) fn workers(
     output_kind: OutputKind,
 ) -> Result<Option<u32>, String> {
     use crate::launch_settings as settings;
-    let workers = match app {
+    if emit_recipe || output_kind != OutputKind::Executable {
+        return match workers {
+            None => Ok(None),
+            Some(_) if emit_recipe => Err("build.workers is unavailable for recipes".into()),
+            Some(_) => Err("build.workers is unavailable for embedded images".into()),
+        };
+    }
+    match app {
         Some(app) if matches!(command, "build" | "run" | "tape replay" | "test") => {
-            settings::merge(settings::BUILD_WORKERS.key, workers, app.launch.workers)?
+            settings::merge(settings::BUILD_WORKERS.key, workers, app.launch.workers)
         }
-        _ => workers,
-    };
-    if emit_recipe && workers.is_some() {
-        return Err("build.workers is unavailable for recipes".into());
+        _ => Ok(workers),
     }
-    if output_kind != OutputKind::Executable && workers.is_some() {
-        return Err("build.workers is unavailable for embedded images".into());
-    }
-    Ok(workers)
 }
 
 /// The recipe's backend, refusing a `--backend` that differs from it.

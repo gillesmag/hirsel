@@ -96,7 +96,7 @@ Sets the virtual size of each task stack above its guard page. A value that is n
 
 Accepts a `u64` in workers from 1 through 1024. Defaults to max(1, C - P), where C is the CPUs the process may run on when it starts and P is the pinned foreign interfaces in its reach.
 
-Sets the worker count of a standalone executable's unit pool. Absent from the executable's identity, the recipe and every pass key. Refused for embedded images and Places.
+Sets the worker count of a standalone executable's unit pool. Absent from the executable's identity, the recipe and every pass key. Recipes and embedded images ignore the manifest's worker count and refuse explicit assignments. Place launches use their host's worker settings.
 
 <a id="tests-root-limit"></a>
 

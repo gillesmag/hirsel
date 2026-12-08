@@ -1,6 +1,78 @@
 use super::*;
 
 #[test]
+fn recipe_ignores_manifest_workers_and_refuses_explicit_workers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let libraries = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../core")
+        .canonicalize()
+        .unwrap();
+    std::fs::write(
+        root.join("main.hirsel"),
+        "pub fn main() -> Result[(), Exit] { Ok(()) }\n",
+    )
+    .unwrap();
+    let manifest = |workers: &str| {
+        std::fs::write(
+            root.join("hirsel.hcfg"),
+            format!(
+                r#"pkg_v1.Package(
+                    name: "local/worker_probe",
+                    version: "1.0.0",
+                    min_hirsel: "0.5.0",
+                    charge: ChargeV1,
+                    sources: [("main.hirsel", "main")],
+                    dependencies: [],
+                    {workers}
+                )"#
+            ),
+        )
+        .unwrap();
+    };
+    let build = |extra: &[&str]| {
+        Command::new(hirsel_bin())
+            .current_dir(&root)
+            .env("HIRSEL_NO_RESIDENT", "1")
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_RUNTIME_DIR", root.join("run"))
+            .args([
+                "build",
+                ".",
+                "--emit",
+                "recipe",
+                "--code-store",
+                "code",
+                "--json",
+            ])
+            .arg("--libraries")
+            .arg(&libraries)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let recipe = || {
+        let output = build(&[]);
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let hash = report["result"]["recipe"].as_str().unwrap();
+        assert_eq!(hash.len(), 64, "{report}");
+        hash.to_owned()
+    };
+    manifest("");
+    let expected = recipe();
+    manifest("build: Some(Build(workers: Some(2))),");
+    assert_eq!(recipe(), expected);
+    let refused = build(&["--set", "build.workers=2"]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(
+        format!("{}{}", stdout(&refused), stderr(&refused))
+            .contains("build.workers is unavailable for recipes"),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn native_instance_budget_applies_again_on_the_warm_store() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();

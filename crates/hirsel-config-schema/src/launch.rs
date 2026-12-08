@@ -84,7 +84,7 @@ pub const BUILD_WORKERS: Number = Number {
     max: 1024,
     default: None,
     omitted: "Defaults to max(1, C - P), where C is the CPUs the process may run on when it starts and P is the pinned foreign interfaces in its reach.",
-    effect: "Sets the worker count of a standalone executable's unit pool. Absent from the executable's identity, the recipe and every pass key. Refused for embedded images and Places.",
+    effect: "Sets the worker count of a standalone executable's unit pool. Absent from the executable's identity, the recipe and every pass key. Recipes and embedded images ignore the manifest's worker count and refuse explicit assignments. Place launches use their host's worker settings.",
 };
 /// The task stack reserve a build of a target whose pages are `page` bytes maps.
 pub fn stack_reserve(value: Option<u64>, page: u64) -> Result<u64, String> {

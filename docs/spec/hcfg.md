@@ -514,7 +514,7 @@ Assembly from `--recipe` reads the allowance from the recipe.
 The CLI can supply `--set build.workers=N` when the manifest omits it, and supplying both is refused.
 A value outside 1 to 1024 is refused and never clamped.
 The count is absent from the executable's identity, the recipe and every pass key, so two builds that differ only in it share their compiled content.
-A build of an embedded image or a Place refuses the setting, because neither starts workers of its own.
+Recipe emission and embedded-image builds ignore the manifest's worker count and refuse an explicit `--set build.workers=N`. A Place uses its host's worker settings.
 
 ### Compute
 
