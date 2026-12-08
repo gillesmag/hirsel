@@ -1775,3 +1775,82 @@ fn law_fleet_dev_two_node_roles_and_restart(
     let _ = std.dir.remove_all(parent, dir_name)
     Ok(())
 }
+
+/// bug: The bucket ignores an explicit connection allowance or opens its listener
+/// when the configured task grants wrap or cannot be funded.
+/// oracle: With one connection admitted, a request on that connection gets the
+/// bucket's own response and a second connection gets HTTP 503. With an overflowing
+/// HTTP grant or an unfundable Store grant, the server refuses before opening the Store.
+@test
+fn local_bucket_http_respects_startup_capacity(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+) -> Result[(), String] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let root = result.unwrap(host.mkdtemp(parent, mut name))
+    let key = http_seal("startup-capacity-fixture")
+    for (
+        share,
+        conns,
+        message,
+    ) in [
+        (67108864u64, 18446744073709551615u64, "max_connections"),
+        (2147483648u64, 1u64, "store_share_bytes"),
+    ] {
+        let mut engine = local_bucket.default_config(
+            "cap",
+            "us-east-1",
+            "AKIACAP",
+            secret.share(key),
+        )
+        engine.store_share = share
+        let attempted = local_bucket.start_server(
+            tasks,
+            net,
+            root,
+            clock,
+            random,
+            http_server_cfg(take engine, conns),
+            std.net.localhost(0u16),
+        )
+        let Error(InvalidConfig(why)) = take attempted else {
+            fail("unfundable bucket configuration did not refuse")
+        }
+        assert(string.starts_with(why, message))
+        let Error(_) = host.stat(root, "index") else {
+            fail("the rejected profile opened the Store")
+        }
+    }
+
+    let engine = local_bucket.default_config("cap", "us-east-1", "AKIACAP", secret.share(key))
+    let server = result
+        .unwrap(local_bucket.start_server(
+        tasks,
+        net,
+        root,
+        clock,
+        random,
+        http_server_cfg(take engine, 1u64),
+        std.net.localhost(0u16),
+    ))
+    let addr = local_bucket.server_addr(server)
+    let due = http_deadline(clock, 10000u64)
+    let mut first = result.unwrap(std.http_client.open(net, addr, "localhost", clock, due))
+    let request = std.http_client.Request(
+        method: "GET",
+        target: "/cap/object",
+        headers: list.new(),
+        body: Fixed(0u64),
+    )
+    result.unwrap(std.http_client.start(mut first, take request, due))
+    result.unwrap(std.http_client.finish_request(mut first, 1048576u64))
+    assert(std.http_client.status(std.http_client.head(first)) != 503u16)
+    let (status, _) = raw_http_call(net, clock, addr, "GET", "/cap/other", list.new(), list.new())
+    assert(status == 503u16)
+    std.http_client.close(take first)
+    result.unwrap(local_bucket.stop_server(take server))
+    Ok(())
+}

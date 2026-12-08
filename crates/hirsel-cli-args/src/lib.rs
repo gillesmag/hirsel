@@ -505,7 +505,8 @@ commands! {
     "fleet", "fleet <control|status|drain|remove|invite|revoke|bucket|dev|sim>", "Run a Fleet controller, local multi-node dev cluster, ask it, or simulate a Fleet.";
         Simple(NoOption), Namespace: HELP;
     "fleet dev", "fleet dev [start|status|stop|reset|snapshot NAME|fork FROM TO|rewind NAME] [--state DIR] [--nodes N] [--port PORT] [--no-fsync] [--json]", "Run or control an unprivileged multi-node local Fleet dev cluster over a shared loopback local_bucket with objects-cache=0 and distinct role credentials.";
-        [FleetDev] Fleet(FleetOption), Many: HELP, FleetState as Once, FleetNodes as Once, FleetPort as Once, FleetNoFsync as Once, Json as Once;
+        [FleetDev] Fleet(FleetOption), Many: HELP, FleetState as Once, FleetNodes as Once, FleetPort as Once,
+            FleetStoreShareBytes as Once, FleetHandlerBytes as Once, FleetMaxConnections as Once, FleetNoFsync as Once, Json as Once;
         exits Finite [] forwards;
     "fleet control", "fleet control --state DIR --listen IP:PORT [--founder]", "Run the Fleet controller in the foreground. It keeps the roster and the control table in STATE/store, reads its identity from STATE/identity, and answers operators on STATE/fleet.sock.";
         Fleet(FleetOption), None: HELP, FleetState as Once, FleetListen as Once, FleetFounder as Once;

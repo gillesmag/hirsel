@@ -100,7 +100,21 @@ type StartupSpec: send {
     fsync: bool,
     recover_days: u32,
     max_body: u64,
+    store_share_bytes: u64,
+    handler_bytes: Option[u64],
+    max_connections: u64,
     principals: List[local_bucket.Principal],
+}
+
+fn positive_limit(name: String, text: String) -> Result[u64, String] {
+    if let Ok(value) = int.parse_uint(text, 10u32) {
+        if value != 0u64 {
+            return Ok(value)
+        }
+    }
+    let mut why = string.from(name)
+    string.push(mut why, " expects a positive u64")
+    Error(take why)
 }
 
 fn parse_startup(input: Stdin, mut pending: Bytes) -> Result[StartupSpec, String] waits {
@@ -110,6 +124,9 @@ fn parse_startup(input: Stdin, mut pending: Bytes) -> Result[StartupSpec, String
     let mut fsync = true
     let mut recover_days = local_bucket.DEFAULT_NONCURRENT_DAYS
     let mut max_body = local_bucket.DEFAULT_MAX_BODY
+    let mut store_share_bytes = local_bucket.DEFAULT_STORE_SHARE
+    let mut handler_bytes: Option[u64] = None
+    let mut max_connections = local_bucket.DEFAULT_MAX_CONNECTIONS
     let mut principals: List[local_bucket.Principal] = list.new()
     let mut saw_start = false
 
@@ -167,6 +184,12 @@ fn parse_startup(input: Stdin, mut pending: Bytes) -> Result[StartupSpec, String
                 return Error(string.from("max_body must be nonzero"))
             }
             max_body = mb
+        } else if cmd == "store_share_bytes" {
+            store_share_bytes = positive_limit(cmd, rest)?
+        } else if cmd == "handler_bytes" {
+            handler_bytes = Some(positive_limit(cmd, rest)?)
+        } else if cmd == "max_connections" {
+            max_connections = positive_limit(cmd, rest)?
         } else if cmd == "principal" {
             let Some((ak, sk)) = string.split_once(rest, " ") else {
                 return Error(string.from("principal expects ACCESS_KEY SECRET_KEY"))
@@ -229,7 +252,10 @@ fn parse_startup(input: Stdin, mut pending: Bytes) -> Result[StartupSpec, String
         port: port,
         fsync: fsync,
         recover_days: recover_days,
-        max_body: max_body,
+        max_body,
+        store_share_bytes,
+        handler_bytes,
+        max_connections,
         principals: take principals,
     ))
 }
@@ -252,6 +278,9 @@ pub fn main(
         fsync: spec_fsync,
         recover_days: spec_recover_days,
         max_body: spec_max_body,
+        store_share_bytes,
+        handler_bytes,
+        max_connections,
         principals: take spec_principals,
     ) = match parse_startup(input, mut pending) {
         Ok(take s) => take s,
@@ -280,11 +309,14 @@ pub fn main(
         exists_status: 412u16,
         max_body: spec_max_body,
         fsync: spec_fsync,
-        store_share: local_bucket.DEFAULT_STORE_SHARE,
+        store_share: store_share_bytes,
     )
     let mut srv_cfg = local_bucket.default_server_config(take engine_cfg)
-    srv_cfg.max_connections = 16u64
-    srv_cfg.handler_bytes = order.min(spec_max_body, 4194304u64) + 1048576u64
+    srv_cfg.max_connections = max_connections
+    srv_cfg.handler_bytes = match handler_bytes {
+        Some(allowance) => allowance,
+        None => order.min(spec_max_body, 4194304u64) + 1048576u64,
+    }
     let server = match local_bucket.start_server(
         tasks,
         net,

@@ -67,16 +67,16 @@ type EngineJob: send {
     config: Config,
     cmd_rx: Receiver[ServerCmd],
     ready_tx: Sender[Result[Dir, EngineError]],
+    start: Receiver[()],
 }
 
 type HttpJob: send {
-    listener: Listener,
+    start: Receiver[(Listener, Dir)],
     clock: Clock,
     tasks: Tasks,
     http_cfg: std.http.Config,
     routes: std.router.Router[ConnState],
     cmd_tx: Sender[ServerCmd],
-    blobs_dir: Dir,
     stop_rx: Receiver[u64],
 }
 
@@ -113,7 +113,11 @@ fn run_engine_owner(take job: EngineJob) -> Result[(), EngineError] waits {
         config: take config,
         cmd_rx: take cmd_rx,
         ready_tx: take ready_tx,
+        start: take start,
     ) = take job
+    if let Error(_) = channel.receive(start) {
+        return Ok(())
+    }
     let mut engine = match open(tasks, root, clock, random, take config) {
         Ok(take e) => {
             let bdir = engine_blobs_dir(e)
@@ -492,15 +496,17 @@ fn build_s3_router(body_cap: u64) -> std.router.Router[ConnState] {
 
 fn run_http_server(take job: HttpJob) -> Result[(), std.http.ServeError] waits {
     let HttpJob(
-        listener: take listener,
+        start: take start,
         clock,
         tasks,
         http_cfg: take http_cfg,
         routes: take routes,
         cmd_tx: take cmd_tx,
-        blobs_dir,
         stop_rx: take stop_rx,
     ) = take job
+    let Ok((take listener, blobs_dir)) = channel.receive(start) else {
+        return Ok(())
+    }
     let mut listeners: List[Listener] = list.with_capacity(1u64)
     list.push(mut listeners, take listener)
     let make: scoped[view] fn() -> ConnState = fn() -> ConnState {
@@ -564,17 +570,35 @@ pub fn start_server(
     } else {
         engine_cfg.store_share
     }
-    let (take listener, at) = match host.listen(net, bind_addr, 128u16) {
-        Ok(pair) => pair,
-        Error(_) => return Error(InvalidConfig(string.from("failed to listen on bind_addr"))),
+    let Some(
+        engine_budget,
+    ) = int.checked_add(store_share, order.min(body_cap, 16777216u64) * 2u64 + 33554432u64) else {
+        return Error(InvalidConfig(string.from(
+            "store_share_bytes overflows the engine task grant",
+        )))
+    }
+    let Some(handler_budget) = int.checked_add(eff_handler_bytes, 131072u64) else {
+        return Error(InvalidConfig(string.from("handler_bytes overflows the HTTP task grant")))
+    }
+    let Some(connection_budget) = int.checked_mul(max_conns, handler_budget) else {
+        return Error(InvalidConfig(string.from(
+            "max_connections and handler_bytes overflow the HTTP task grant",
+        )))
+    }
+    let Some(http_budget) = int.checked_add(connection_budget, 4194304u64) else {
+        return Error(InvalidConfig(string.from(
+            "max_connections and handler_bytes overflow the HTTP task grant",
+        )))
     }
     let (cmd_tx, cmd_rx): (Sender[ServerCmd], Receiver[ServerCmd]) = channel.new(64u64)
+    let (engine_start, engine_wait): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (
         ready_tx,
         ready_rx,
     ): (Sender[Result[Dir, EngineError]], Receiver[Result[Dir, EngineError]]) = channel.new(1u64)
-    let engine_budget = store_share + order.min(body_cap, 16777216u64) * 2u64 + 33554432u64
-    let engine_task = task.spawn(
+    let Ok(
+        take engine_task,
+    ) = task.try_spawn(
         tasks,
         bytes engine_budget,
         EngineJob(
@@ -585,19 +609,13 @@ pub fn start_server(
             config: take engine_cfg,
             cmd_rx: take cmd_rx,
             ready_tx: take ready_tx,
+            start: take engine_wait,
         ),
         run_engine_owner,
-    )
-    let blobs_dir = match channel.receive(ready_rx) {
-        Ok(Ok(dir)) => dir,
-        Ok(Error(take e)) => {
-            let _ = task.join(take engine_task)
-            return Error(take e)
-        },
-        Error(_) => {
-            let _ = task.join(take engine_task)
-            return Error(InvalidConfig(string.from("engine task exited before ready")))
-        },
+    ) else {
+        return Error(InvalidConfig(string.from(
+            "store_share_bytes: engine task grant cannot be funded",
+        )))
     }
 
     let mut http_cfg = std.http.defaults()
@@ -628,22 +646,58 @@ pub fn start_server(
 
     let routes = build_s3_router(body_cap)
     let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-    let http_budget = max_conns * (eff_handler_bytes + 131072u64) + 4194304u64
-    let http_task = task.spawn(
+    let (
+        http_start,
+        http_wait,
+    ): (Sender[(Listener, Dir)], Receiver[(Listener, Dir)]) = channel.new(1u64)
+    let Ok(
+        take http_task,
+    ) = task.try_spawn(
         tasks,
         bytes http_budget,
         HttpJob(
-            listener: take listener,
+            start: take http_wait,
             clock: clock,
             tasks: tasks,
             http_cfg: take http_cfg,
             routes: take routes,
             cmd_tx: channel.sender(cmd_tx),
-            blobs_dir: blobs_dir,
             stop_rx: take stop_rx,
         ),
         run_http_server,
-    )
+    ) else {
+        drop(take engine_start)
+        let _ = task.join(take engine_task)
+        return Error(InvalidConfig(string.from(
+            "max_connections and handler_bytes: HTTP task grant cannot be funded",
+        )))
+    }
+    // Both tasks have their grants before the socket opens or the Store starts.
+    let Ok((take listener, at)) = host.listen(net, bind_addr, 128u16) else {
+        drop(take engine_start)
+        drop(take http_start)
+        let _ = task.join(take engine_task)
+        let _ = task.join(take http_task)
+        return Error(InvalidConfig(string.from("failed to listen on bind_addr")))
+    }
+    let _ = channel.send(engine_start, ())
+    let blobs_dir = match channel.receive(ready_rx) {
+        Ok(Ok(dir)) => dir,
+        outcome => {
+            drop(take http_start)
+            let _ = task.join(take engine_task)
+            let _ = task.join(take http_task)
+            match take outcome {
+                Ok(Error(take error)) => return Error(take error),
+                _ => return Error(InvalidConfig(string.from("engine task exited before ready"))),
+            }
+        },
+    }
+    if let Error(_) = channel.send(http_start, (take listener, blobs_dir)) {
+        let _ = task.join(take http_task)
+        let _ = stop_engine(cmd_tx, take engine_task)
+        return Error(InvalidConfig(string.from("HTTP task exited before ready")))
+    }
     Ok(ServerHandle(
         addr: at,
         endpoint: format_loopback_endpoint(at.port),
@@ -670,6 +724,13 @@ pub fn stop_server(take handle: ServerHandle) -> Result[(), EngineError] waits {
     // Closed means the http task already exited, so the join below has nothing left to drain.
     let _ = channel.try_send(stop_tx, deadline)
     let _ = task.join(take http_task)
+    stop_engine(cmd_tx, take engine_task)
+}
+
+fn stop_engine(
+    cmd_tx: Sender[ServerCmd],
+    take engine_task: Task[Result[(), EngineError]],
+) -> Result[(), EngineError] waits {
     let (
         reply_tx,
         reply_rx,

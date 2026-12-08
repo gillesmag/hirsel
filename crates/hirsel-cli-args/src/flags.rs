@@ -238,6 +238,9 @@ flags! {
     FleetFounder ["--founder"] => "Initialize founder identity on first start and enable founder enrollment.";
     FleetListen ["--listen"] "IP:PORT" => "UDP address of the controller's Fleet links.";
     FleetPlace ["--place"] "P" => "Fleet Place number.";
+    FleetStoreShareBytes ["--store-share-bytes"] "N" => "Fund the local bucket Store with N bytes.";
+    FleetHandlerBytes ["--handler-bytes"] "N" => "Fund each local bucket HTTP handler with N bytes.";
+    FleetMaxConnections ["--max-connections"] "N" => "Limit the local bucket to N concurrent connections.";
     FleetNodes ["--nodes"] "N" => "Number of local Fleet nodes to run (default 2).";
     FleetPort ["--port"] "PORT" => "Loopback TCP port for the shared local_bucket S3 service (default 0).";
     FleetNoFsync ["--no-fsync"] => "Dev-only opt-out disabling fsync on local_bucket (logged at startup).";

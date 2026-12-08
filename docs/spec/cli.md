@@ -45,6 +45,14 @@ installs and starts the system service. The defaults are `--state /var/lib/hirse
 (for example `--ports 8080`) installs only the HTTP socket unit for deployments
 behind a TLS-terminating load balancer or ingress. Passing `--fleet-listen IP:PORT`
 installs a managed founder controller unit (`hirsel-fleet-control.service`) running
+`hirsel fleet dev start` accepts `--store-share-bytes N`, `--handler-bytes N`
+and `--max-connections N` for its loopback bucket. Each takes a positive integer.
+The defaults are 64 MiB for the Store, 16 connections, and the smaller of the
+body limit and 4 MiB plus 1 MiB per handler. The daemon accepts the same values
+as `store_share_bytes`, `handler_bytes` and `max_connections` on its startup pipe.
+Startup fails if the resulting task grants overflow or cannot be funded. A
+running daemon is reused only when its profile matches.
+
 `hirsel fleet control --state DIR --listen IP:PORT --founder` and starts
 `hirsel host run` with `--external-controller` so `hirsel.service` waits on its
 `fleet.sock`. An external founder with `--fleet-listen` requires the bucket coordinates and

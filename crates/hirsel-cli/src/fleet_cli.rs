@@ -131,7 +131,12 @@ pub(crate) fn controller(
             FleetOption::Wait(limit) => wait = Some(Some(limit)),
             FleetOption::WaitErased => wait = Some(None),
             FleetOption::Json => json = true,
-            FleetOption::FleetNodes(_) | FleetOption::FleetPort(_) | FleetOption::FleetNoFsync => {
+            FleetOption::FleetNodes(_)
+            | FleetOption::FleetPort(_)
+            | FleetOption::FleetStoreShareBytes(_)
+            | FleetOption::FleetHandlerBytes(_)
+            | FleetOption::FleetMaxConnections(_)
+            | FleetOption::FleetNoFsync => {
                 return Err(format!("{name} does not accept fleet dev options").into());
             }
         }

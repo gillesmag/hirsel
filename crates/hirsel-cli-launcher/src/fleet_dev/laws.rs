@@ -452,3 +452,83 @@ fn daemon_socket_handles_reset_and_live_reuse_protocol() {
     assert_eq!(live_owner(&state).unwrap(), None);
     let _ = server.join();
 }
+
+#[test]
+fn installed_local_bucket_distinguishes_capacity_profiles() {
+    use std::net::{Ipv4Addr, TcpStream};
+    use std::process::Stdio;
+
+    let bin = std::env::var_os(LOCAL_BUCKET_BIN_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let install = std::env::var_os("HIRSEL_PLACE_TEST_INSTALL").unwrap();
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(install)
+                .join("libexec/hirsel/local_bucket")
+        });
+    let bin = bin.canonicalize().unwrap();
+    let request = |port| {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream
+            .write_all(b"GET /fleet-dev/item HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let mut stream = BufReader::new(stream);
+        let mut status = String::new();
+        stream.read_line(&mut status).unwrap();
+        let status: u16 = status.split_whitespace().nth(1).unwrap().parse().unwrap();
+        (stream, status)
+    };
+    let default = LocalFleetProfile::default();
+    let constrained = LocalFleetProfile {
+        store_share_bytes: Some(48 << 20),
+        handler_bytes: Some(2 << 20),
+        max_connections: Some(1),
+        ..default.clone()
+    };
+    for (profile, full) in [(&default, false), (&constrained, true)] {
+        let state = tempfile::tempdir().unwrap();
+        let (bucket, _) = LocalBucketProcess::start(state.path(), profile, &bin).unwrap();
+        let (first, ordinary) = request(bucket.port);
+        assert_ne!(ordinary, 503);
+        let (second, status) = request(bucket.port);
+        assert_eq!(status, if full { 503 } else { ordinary });
+        drop((first, second));
+        bucket.shutdown().unwrap();
+    }
+
+    let state = tempfile::tempdir().unwrap();
+    let overflowing = LocalFleetProfile {
+        handler_bytes: Some(u64::MAX),
+        ..constrained
+    };
+    match LocalBucketProcess::start(state.path(), &overflowing, &bin) {
+        Ok((bucket, _)) => {
+            bucket.shutdown().unwrap();
+            panic!("local_bucket accepted an overflowing handler grant");
+        }
+        Err(error) => assert!(error.to_string().contains("handler_bytes"), "{error}"),
+    }
+    assert!(!state.path().join("bucket/port.json").exists());
+    assert!(!state.path().join("bucket/index").exists());
+
+    let mut malformed = crate::child_env::command(&bin, crate::child_env::Kind::Helper)
+        .current_dir(state.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    malformed
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"max_connections 0\nSTART\n")
+        .unwrap();
+    let output = malformed.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(64));
+    let stdout = std::str::from_utf8(&output.stdout).unwrap();
+    assert!(stdout.starts_with("ERROR max_connections"), "{stdout}");
+}

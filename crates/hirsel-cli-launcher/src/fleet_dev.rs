@@ -70,6 +70,19 @@ pub(crate) struct LocalFleetProfile {
     pub idle_ms: u64,
     pub(crate) place_host_max: u64,
     pub(crate) recover_days: u32,
+    pub(crate) store_share_bytes: Option<u64>,
+    pub(crate) handler_bytes: Option<u64>,
+    pub(crate) max_connections: Option<u64>,
+}
+
+impl LocalFleetProfile {
+    fn bucket_limits(&self) -> [(&'static str, Option<u64>); 3] {
+        [
+            ("store_share_bytes", self.store_share_bytes),
+            ("handler_bytes", self.handler_bytes),
+            ("max_connections", self.max_connections),
+        ]
+    }
 }
 
 impl Default for LocalFleetProfile {
@@ -87,6 +100,9 @@ impl Default for LocalFleetProfile {
             idle_ms: DEFAULT_IDLE_MS,
             place_host_max: DEFAULT_PLACE_HOST_MAX,
             recover_days: DEFAULT_RECOVER_DAYS,
+            store_share_bytes: None,
+            handler_bytes: None,
+            max_connections: None,
         }
     }
 }
@@ -364,6 +380,11 @@ pub(crate) fn validate_profile(
     cache_dir: Option<&Path>,
     bucket_root: Option<&Path>,
 ) -> Result<(), Error> {
+    for (name, value) in profile.bucket_limits() {
+        if value == Some(0) {
+            return Err(format!("{name} must be positive").into());
+        }
+    }
     if profile.nodes == 0 {
         return Err("--nodes must be at least 1".into());
     }
@@ -559,6 +580,13 @@ pub fn run(invocation: Request<FleetOption>) -> Result<(), Error> {
     let mut explicit_state: Option<String> = None;
     let mut nodes: Option<u64> = None;
     let mut port: Option<u16> = None;
+    let mut profile = LocalFleetProfile::default();
+    let positive = |name, raw: String| -> Result<u64, Error> {
+        raw.parse::<u64>()
+            .ok()
+            .filter(|&value| value > 0)
+            .ok_or_else(|| format!("{name} expects a positive u64").into())
+    };
     let mut no_fsync = false;
     let mut json = false;
     for opt in invocation.options {
@@ -574,6 +602,15 @@ pub fn run(invocation: Request<FleetOption>) -> Result<(), Error> {
             FleetOption::FleetPort(raw) => {
                 let p: u16 = raw.parse().map_err(|_| "--port expects a u16 port")?;
                 port = Some(p);
+            }
+            FleetOption::FleetStoreShareBytes(raw) => {
+                profile.store_share_bytes = Some(positive("--store-share-bytes", raw)?);
+            }
+            FleetOption::FleetHandlerBytes(raw) => {
+                profile.handler_bytes = Some(positive("--handler-bytes", raw)?);
+            }
+            FleetOption::FleetMaxConnections(raw) => {
+                profile.max_connections = Some(positive("--max-connections", raw)?);
             }
             FleetOption::FleetNoFsync => no_fsync = true,
             FleetOption::Json => json = true,
@@ -592,6 +629,14 @@ pub fn run(invocation: Request<FleetOption>) -> Result<(), Error> {
 
     use hirsel_cli_output::{ContractMode, Effect};
     let sub = args.first().map(String::as_str).unwrap_or("start");
+    if sub != "start"
+        && profile
+            .bucket_limits()
+            .iter()
+            .any(|(_, value)| value.is_some())
+    {
+        return Err("local bucket capacity flags require fleet dev start".into());
+    }
     let envelope = || {
         let mut env = crate::operator_cli::helper_output::envelope("fleet dev");
         if sub == "status" {
@@ -625,7 +670,6 @@ pub fn run(invocation: Request<FleetOption>) -> Result<(), Error> {
     };
     match sub {
         "start" => {
-            let mut profile = LocalFleetProfile::default();
             if let Some(n) = nodes {
                 profile.nodes = n;
             }

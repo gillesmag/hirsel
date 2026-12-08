@@ -115,6 +115,11 @@ impl LocalBucketProcess {
         writeln!(stdin, "port {requested}")?;
         writeln!(stdin, "fsync {}", if profile.fsync { 1 } else { 0 })?;
         writeln!(stdin, "recover_days {}", profile.recover_days)?;
+        for (name, value) in profile.bucket_limits() {
+            if let Some(value) = value {
+                writeln!(stdin, "{name} {value}")?;
+            }
+        }
         for role in creds.all() {
             writeln!(
                 stdin,
