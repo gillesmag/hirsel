@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 fn grant(g: G) -> String {
     match g {
+        G::Places { parameter, class } => format!("Places:{parameter}={class}"),
         G::Dir(p) => format!("Dir={p}"),
         G::ReadOnlyDir(p) => format!("ReadOnlyDir={p}"),
         G::Loader(pool) => format!("Loader={pool}"),
@@ -158,6 +159,9 @@ fn ceiling(grants: Vec<G>) -> Result<Vec<CeilingBinding>, Error> {
             None,
             [request.file].into_iter().chain(request.names).collect(),
         );
+    }
+    for (parameter, class) in grants.delegated_places {
+        push(Kind::Places, Some(parameter), vec![class]);
     }
     for secret in grants.secrets {
         push(

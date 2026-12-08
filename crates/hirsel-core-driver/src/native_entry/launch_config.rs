@@ -89,9 +89,21 @@ fn places(parameters: &[hirsel_core_net::LaunchParameter]) -> Option<hirsel_laun
             seed: parameters
                 .iter()
                 .any(|p| p.kind() == GrantKind::Seed && p.is_granted()),
+            called: (0u64..)
+                .zip(parameters)
+                .filter(|(_, param)| {
+                    matches!(
+                        param.binding,
+                        hirsel_core_net::LaunchBinding::DelegatedPlaces(_)
+                    )
+                })
+                .map(|(position, param)| (position, param.name.clone()))
+                .collect(),
             params: (0u64..)
                 .zip(parameters)
-                .filter(|(_, requirement)| requirement.kind() == GrantKind::Places)
+                .filter(|(_, requirement)| {
+                    matches!(requirement.binding, hirsel_core_net::LaunchBinding::Places)
+                })
                 .map(|(position, requirement)| (position, requirement.name.clone()))
                 .collect(),
         })

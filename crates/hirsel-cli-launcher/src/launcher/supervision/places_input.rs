@@ -25,7 +25,7 @@ impl Input {
         Some(start.saturating_add(u64::from(ms) * 1_000_000))
     }
 
-    pub(super) fn next(&mut self, conn: &mut Conn) -> io::Result<Option<Vec<u8>>> {
+    pub(super) fn next(&mut self, conn: &mut Conn) -> io::Result<Option<(Vec<u8>, Option<u64>)>> {
         let mut buffer = [0; 8192];
         loop {
             let bytes = &conn.input;
@@ -52,17 +52,21 @@ impl Input {
                 }
             };
             if bytes.len() == target {
+                let cutoff = self.deadline(bytes);
                 self.first_ns = None;
                 let mut frame = std::mem::take(&mut conn.input);
                 frame.drain(..8);
-                return Ok(Some(frame));
+                return Ok(Some((frame, cutoff)));
             }
             let n = buffer.len().min(target - bytes.len());
             match conn.stream.read(&mut buffer[..n]) {
                 Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
                 Ok(n) => {
                     if bytes.is_empty() {
-                        self.first_ns = Some(hirsel_host_tools::monotonic_ns()?);
+                        self.first_ns = Some(
+                            hirsel_rt_kernel::host::clock::monotonic_ns()
+                                .ok_or_else(|| io::Error::other("host clock unavailable"))?,
+                        );
                     }
                     conn.input.extend_from_slice(&buffer[..n]);
                 }

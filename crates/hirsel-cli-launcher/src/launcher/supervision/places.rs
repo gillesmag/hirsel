@@ -29,6 +29,8 @@ pub(in crate::launcher) struct PlacesStream {
     next: u64,
     /// The request the host has not answered yet.
     asked: Option<u64>,
+    call_cutoff: Option<u64>,
+    writing_call: bool,
 }
 
 impl PlacesStream {
@@ -39,6 +41,8 @@ impl PlacesStream {
             grants,
             next: 0,
             asked: None,
+            call_cutoff: None,
+            writing_call: false,
         }
     }
 
@@ -54,9 +58,12 @@ impl PlacesStream {
     /// parameter of the image, or names none and is not a seed request, is answered here.
     fn read(&mut self, child: &Child, notices: &mut Vec<ChildNotice>) {
         self.conn.flush();
+        if self.conn.output.is_empty() {
+            self.writing_call = false;
+        }
         if self.asked.is_none() && self.conn.output.is_empty() && !self.conn.closed {
             match self.input.next(&mut self.conn) {
-                Ok(Some(body)) => self.ask(child, body, notices),
+                Ok(Some((body, cutoff))) => self.ask(child, body, cutoff, notices),
                 Ok(None) => (),
                 Err(_) => self.input.close(&mut self.conn),
             }
@@ -66,21 +73,60 @@ impl PlacesStream {
     }
 
     fn deadline(&self) -> Option<u64> {
-        self.input.deadline(&self.conn.input)
+        self.call_cutoff
+            .or_else(|| self.input.deadline(&self.conn.input))
     }
 
-    fn ask(&mut self, child: &Child, body: Vec<u8>, notices: &mut Vec<ChildNotice>) {
+    fn ask(
+        &mut self,
+        child: &Child,
+        mut body: Vec<u8>,
+        cutoff: Option<u64>,
+        notices: &mut Vec<ChildNotice>,
+    ) {
         let n = self.next;
-        self.next += 1;
-        let param = match request_param(&body) {
-            None => return self.reply(&[UNAVAILABLE]),
-            Some(Some(position)) => match self.grants.params.iter().find(|(at, _)| *at == position)
+        let Some(next) = n.checked_add(1) else {
+            return self.input.close(&mut self.conn);
+        };
+        self.next = next;
+        let param = if body.first() == Some(&input::CALL) {
+            let Some(slot) = body.get(1..9) else {
+                return self.reply(&[22]);
+            };
+            let position = u64::from_le_bytes(slot.try_into().expect("eight bytes"));
+            let Some((_, name)) = self.grants.called.iter().find(|(at, _)| *at == position) else {
+                return self.reply(&[DENIED]);
+            };
+            if !matches!(child.role, super::super::session::Role::Serving(_)) {
+                return self.reply(&[DENIED]);
+            }
+            let Some(raw) = body.get(13..21) else {
+                return self.reply(&[22]);
+            };
+            if u64::from_le_bytes(raw.try_into().expect("eight bytes")) != (body.len() - 21) as u64
             {
-                Some((_, name)) => name.clone(),
-                None => return self.reply(&[DENIED]),
-            },
-            Some(None) if body[0] == SEED && self.grants.seed => String::new(),
-            Some(None) => return self.reply(&[DENIED]),
+                return self.reply(&[22]);
+            }
+            let end = cutoff.expect("call frames carry the first-byte deadline");
+            if hirsel_rt_kernel::tasks::clock::monotonic_ns() >= end {
+                return self.reply(&[20]);
+            }
+            let name = name.clone();
+            body.splice(9..13, end.to_le_bytes());
+            self.call_cutoff = Some(end);
+            name
+        } else {
+            match request_param(&body) {
+                None => return self.reply(&[UNAVAILABLE]),
+                Some(Some(position)) => {
+                    match self.grants.params.iter().find(|(at, _)| *at == position) {
+                        Some((_, name)) => name.clone(),
+                        None => return self.reply(&[DENIED]),
+                    }
+                }
+                Some(None) if body[0] == SEED && self.grants.seed => String::new(),
+                Some(None) => return self.reply(&[DENIED]),
+            }
         };
         self.asked = Some(n);
         notices.push(ChildNotice::Event(Event::PlacesAsked(
@@ -97,18 +143,36 @@ impl PlacesStream {
             return;
         }
         self.asked = None;
-        self.reply(reply);
+        if let Some(end) = self.call_cutoff.take() {
+            self.writing_call = true;
+            if hirsel_rt_kernel::tasks::clock::monotonic_ns() >= end
+                || !super::super::session::valid_hub_reply(reply)
+            {
+                self.reply(&[24]);
+            } else {
+                self.reply(reply);
+            }
+        } else {
+            self.reply(reply);
+        }
         self.read(child, notices);
     }
 
     /// A new session: the host will not answer the request it had, so the child hears
     /// `Unavailable` and may call again.
     fn abandon(&mut self) {
-        if self.deadline().is_some() {
+        if self.input.deadline(&self.conn.input).is_some()
+            || self.writing_call && !self.conn.output.is_empty()
+        {
             self.input.close(&mut self.conn);
         }
         if self.asked.take().is_some() {
-            self.reply(&[UNAVAILABLE]);
+            let tag = if self.call_cutoff.take().is_some() {
+                24
+            } else {
+                UNAVAILABLE
+            };
+            self.reply(&[tag]);
             self.conn.flush();
             self.conn.paused = false;
         }
@@ -231,7 +295,14 @@ impl ChildSupervisor {
             if let Some(stream) = self.places_of(&child)
                 && stream.deadline() == Some(end)
             {
-                stream.input.close(&mut stream.conn);
+                if stream.call_cutoff.take().is_some() {
+                    stream.asked = None;
+                    stream.reply(&[24]);
+                    stream.conn.flush();
+                    stream.conn.paused = !stream.conn.output.is_empty();
+                } else {
+                    stream.input.close(&mut stream.conn);
+                }
                 stream.conn.watch()?;
             }
         }
@@ -315,110 +386,5 @@ impl ChildSupervisor {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::request_param;
-
-    fn frame(parts: &[&[u8]]) -> Vec<u8> {
-        parts.concat()
-    }
-
-    #[test]
-    fn only_attributed_hub_grant_checks_reach_the_catalog() {
-        use super::{Child, ChildNotice, Conn, Event, PlacesStream};
-        use crate::launcher::ready::Readiness;
-        use crate::launcher::session::{Group, Role};
-        use std::io::{Read, Write};
-        use std::os::unix::net::UnixStream;
-
-        let child = Child {
-            group: Group {
-                name: "hub".into(),
-                incarnation: 7,
-            },
-            role: Role::Serving(23),
-        };
-        let poll = Readiness::new().unwrap();
-        let (mut client, server) = UnixStream::pair().unwrap();
-        client.set_nonblocking(true).unwrap();
-        let mut relay = PlacesStream::new(
-            Conn::new(&poll, server).unwrap(),
-            hirsel_launch::PlacesService {
-                params: vec![(3, "books".into())],
-                seed: false,
-            },
-        );
-        let mut events = Vec::new();
-        let slot = 3u64.to_le_bytes();
-        let missing = 4u64.to_le_bytes();
-        let word = 0u64.to_le_bytes();
-        let bytes = 1u64.to_le_bytes();
-        let tag_size = 5u64.to_le_bytes();
-        let raw = frame(&[
-            &[8],
-            &bytes,
-            b"d",
-            &word,
-            &bytes,
-            b"s",
-            &[0],
-            &slot,
-            &word,
-            &word,
-        ]);
-        let grant =
-            |param: &[u8]| frame(&[&[128], &tag_size, b"books", &word, param, &word, &word]);
-        let bound_slot = frame(&[&[9], &slot, &0u32.to_le_bytes(), &word]);
-        let begin =
-            |param: &[u8]| frame(&[&[129], &tag_size, b"birth", &word, param, &word, &word]);
-        for refused in [
-            frame(&[&[4], &word, &word]),
-            raw,
-            bound_slot,
-            grant(&missing),
-            begin(&missing),
-        ] {
-            client
-                .write_all(&(refused.len() as u64).to_le_bytes())
-                .unwrap();
-            client.write_all(&refused).unwrap();
-            relay.read(&child, &mut events);
-            let mut answer = [0; 9];
-            client.read_exact(&mut answer).unwrap();
-            assert_eq!(answer, [1, 0, 0, 0, 0, 0, 0, 0, 4]);
-            assert!(events.is_empty());
-        }
-        for (i, approved) in [grant(&slot), begin(&slot)].into_iter().enumerate() {
-            client
-                .write_all(&(approved.len() as u64).to_le_bytes())
-                .unwrap();
-            client.write_all(&approved).unwrap();
-            relay.read(&child, &mut events);
-            let number = 5 + i as u64;
-            assert!(
-                matches!(events.as_slice(), [ChildNotice::Event(Event::PlacesAsked(c, n, name, actual))]
-            if c == &child && *n == number && name == "books" && actual == &approved)
-            );
-            events.clear();
-            relay.answered(&child, number, &[10], &mut events);
-        }
-    }
-
-    /// The launcher finds the position where the client's encoder put it, after a request
-    /// of each kind, and refuses a frame cut inside a field.
-    #[test]
-    fn request_param_follows_each_request_kind() {
-        let one = 1u64.to_le_bytes();
-        let two = 2u64.to_le_bytes();
-        let five = 5u64.to_le_bytes();
-        let ensure = frame(&[&[1], &one, b"k", &two, b"sd", &five, &0u64.to_le_bytes()]);
-        assert_eq!(request_param(&ensure), Some(Some(5)));
-        let list = frame(&[&[3], &[1], &one, b"a", &two, &five]);
-        assert_eq!(request_param(&list), Some(Some(5)));
-        let retire_none = frame(&[&[7], &one, b"k", &[0], &five]);
-        assert_eq!(request_param(&retire_none), Some(Some(5)));
-        let retire_some = frame(&[&[7], &one, b"k", &[1], &two, b"id", &five]);
-        assert_eq!(request_param(&retire_some), Some(Some(5)));
-        assert_eq!(request_param(&[4]), Some(None));
-        assert_eq!(request_param(&ensure[..10]), None);
-    }
-}
+#[path = "places_laws.rs"]
+mod tests;

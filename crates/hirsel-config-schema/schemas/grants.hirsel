@@ -18,6 +18,7 @@ pub type Grant: codec =
     | Loader(String)
     | ReadOnlyDir(String)
     | Telemetry
+    | Places(parameter: String, class: String)
 
 pub type NetRule: codec =
     Listen(cidr: String, first_port: u16, last_port: u16)

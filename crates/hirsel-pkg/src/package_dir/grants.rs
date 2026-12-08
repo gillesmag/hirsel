@@ -13,6 +13,7 @@ use std::error::Error;
 #[derive(Clone, Default)]
 pub struct Grants {
     pub directories: Vec<String>,
+    pub delegated_places: BTreeMap<String, String>,
     plain: BTreeSet<Kind>,
     pub net_rules: Vec<GrantRule>,
     pub unix_roots: BTreeMap<String, String>,
@@ -34,6 +35,21 @@ impl Grants {
         }
     }
 
+    pub fn delegate(&mut self, parameter: String, class: String) -> Result<(), String> {
+        if parameter.is_empty() || class.is_empty() {
+            return Err("a delegated Places grant requires a parameter and target class".into());
+        }
+        match self.delegated_places.entry(parameter) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(class);
+                Ok(())
+            }
+            std::collections::btree_map::Entry::Occupied(_) => {
+                Err("a Places parameter can be granted only once".into())
+            }
+        }
+    }
+
     fn loader(&mut self, pool: &str) -> Result<(), String> {
         if !hirsel_core_ids::launch::valid_pool_name(pool) {
             return Err(
@@ -47,7 +63,12 @@ impl Grants {
 
     /// Add one `--grant` value.
     pub fn grant(&mut self, value: &str) -> Result<(), Box<dyn Error>> {
-        if let Some(path) = value.strip_prefix("ReadOnlyDir=") {
+        if let Some(binding) = value.strip_prefix("Places:") {
+            let (parameter, class) = binding
+                .split_once('=')
+                .ok_or("expected Places:PARAM=CLASS")?;
+            self.delegate(parameter.into(), class.into())?;
+        } else if let Some(path) = value.strip_prefix("ReadOnlyDir=") {
             self.directories
                 .push(hirsel_core_ids::launch::read_only_dir_slot(path)?);
         } else if value == "ReadOnlyDir" {
@@ -168,7 +189,8 @@ impl Grants {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.directories.is_empty()
+        self.delegated_places.is_empty()
+            && self.directories.is_empty()
             && self.mask() == 0
             && self.secrets.is_empty()
             && self.creds.is_empty()
@@ -183,7 +205,7 @@ impl serde::Serialize for Grants {
         use serde::ser::SerializeStruct as _;
 
         // Test run identities hash these fields, in this order.
-        let mut row = serializer.serialize_struct("Grants", 11)?;
+        let mut row = serializer.serialize_struct("Grants", 12)?;
         row.serialize_field("directories", &self.directories)?;
         row.serialize_field("mask", &self.mask())?;
         row.serialize_field("net_rules", &self.net_rules)?;
@@ -195,6 +217,7 @@ impl serde::Serialize for Grants {
         row.serialize_field("exec", &self.exec)?;
         row.serialize_field("env", &self.env)?;
         row.serialize_field("sim_providers", &self.sim_providers)?;
+        row.serialize_field("delegated_places", &self.delegated_places)?;
         row.end()
     }
 }
@@ -223,6 +246,7 @@ pub(super) fn directory(dir: D) -> Result<String, String> {
 
 pub fn non_dir(g: O) -> G {
     match g {
+        O::Places { parameter, class } => G::Places { parameter, class },
         O::Loader(pool) => G::Loader(pool),
         O::Clock => G::Clock,
         O::Telemetry => G::Telemetry,
@@ -334,6 +358,7 @@ pub fn decode(values: impl IntoIterator<Item = G>) -> Result<Grants, String> {
     let mut net = net::NetGrant::default();
     for value in values {
         match value {
+            G::Places { parameter, class } => out.delegate(parameter, class)?,
             G::Loader(pool) => out.loader(&pool)?,
             G::Clock => {
                 out.plain.insert(Kind::Clock);

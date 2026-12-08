@@ -717,6 +717,7 @@ impl Wire for Launch {
 
 #[path = "session_host.rs"]
 mod session_host;
+pub(in crate::launcher) use session_host::valid_hub_reply;
 pub use session_host::{
     DeskAsker, DeskBoundary, DeskNote, DeskTarget, HorizonTime, HorizonTimeAnswer,
     SignedHorizonTime,

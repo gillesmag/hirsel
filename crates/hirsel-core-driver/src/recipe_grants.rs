@@ -189,6 +189,19 @@ pub(crate) fn refuse_unmatched_grants(
         })
         .or_else(|| {
             options
+                .delegated_places
+                .keys()
+                .find(|name| {
+                    parameters
+                        .iter()
+                        .filter(|p| p.name == **name && p.ty == "core@1/places/Places")
+                        .count()
+                        != 1
+                })
+                .map(|name| format!("--grant Places:{name}"))
+        })
+        .or_else(|| {
+            options
                 .secret_grants
                 .iter()
                 .find(|grant| {

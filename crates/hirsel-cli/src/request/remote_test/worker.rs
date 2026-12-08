@@ -113,6 +113,7 @@ pub(super) fn validate_grants(
         || !grants.loader_pools.is_empty()
         || !grants.secrets.is_empty()
         || !grants.creds.is_empty()
+        || !grants.delegated_places.is_empty()
     {
         return Err("target test needs a host grant unavailable to the remote runner".into());
     }

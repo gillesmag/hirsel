@@ -81,7 +81,10 @@ pub enum LaunchBinding {
     /// A `Loader` parameter: its resolved pool designation, or `None` when unbound.
     Loader(Option<String>),
     /// One of the 11 mask-granted capability kinds, with whether the launch grants it.
-    Masked { kind: MaskedGrant, granted: bool },
+    Masked {
+        kind: MaskedGrant,
+        granted: bool,
+    },
     /// `Args` is always supplied by the host.
     Args,
     /// A `Foreign[I]` parameter (verified granted before constructing a launch plan).
@@ -90,6 +93,7 @@ pub enum LaunchBinding {
     Exec,
     /// A `Places` parameter served by the launcher's `places` stream.
     Places,
+    DelegatedPlaces(String),
     /// A `places.Seed` parameter served by the launcher's `places` stream.
     Seed,
     /// `TelemetrySource`, supplied by the host to the Telemetry Unit.
@@ -107,7 +111,7 @@ impl LaunchBinding {
             Self::Args => GrantKind::Args,
             Self::Foreign => GrantKind::Foreign,
             Self::Exec => GrantKind::Exec,
-            Self::Places => GrantKind::Places,
+            Self::Places | Self::DelegatedPlaces(_) => GrantKind::Places,
             Self::Seed => GrantKind::Seed,
             Self::TelemetrySource => GrantKind::TelemetrySource,
         }
@@ -124,6 +128,7 @@ impl LaunchBinding {
             | Self::Foreign
             | Self::Exec
             | Self::Places
+            | Self::DelegatedPlaces(_)
             | Self::Seed
             | Self::TelemetrySource => true,
         }

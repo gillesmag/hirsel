@@ -23,6 +23,7 @@ pub(super) fn launch_options(
     options.grant_mask = 0;
     options.net_rules.clear();
     options.unix_roots.clear();
+    options.delegated_places.clear();
     options.secret_grants.clear();
     options.cred_grants.clear();
     options.foreign_grants.clear();
@@ -105,6 +106,15 @@ pub(super) fn launch_options(
                     options.env_patterns =
                         Some(hirsel_core_net::EnvPatterns::parse(patterns).ok_or_else(invalid)?);
                     options.grant_mask |= 1 << kind as u8;
+                }
+                _ => return Err(invalid()),
+            },
+            GrantKind::Places => match values.as_slice() {
+                [] => (),
+                [target] if !target.is_empty() && !options.delegated_places.contains_key(name) => {
+                    options
+                        .delegated_places
+                        .insert(name.clone(), target.clone());
                 }
                 _ => return Err(invalid()),
             },

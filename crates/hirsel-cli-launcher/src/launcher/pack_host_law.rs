@@ -453,6 +453,7 @@ impl Images for SeedModules {
                 module: path.clone(),
             });
             image.services.places = Some(hirsel_launch::PlacesService {
+                called: Vec::new(),
                 params: Vec::new(),
                 seed: true,
             });

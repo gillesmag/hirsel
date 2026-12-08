@@ -254,6 +254,7 @@ pub type NonDirGrant: codec =
     | Exec(policy: String, profiles: List[String])
     | Loader(String)
     | Telemetry
+    | Places(parameter: String, class: String)
 
 /// One static-asset directory staged read-only under the group's working directory on deploy.
 pub type Asset: codec {

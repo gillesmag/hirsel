@@ -149,6 +149,7 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         grant_mask,
         net_rules,
         unix_roots,
+        delegated_places,
         secret_grants,
         cred_grants,
         foreign_grants,
@@ -191,6 +192,9 @@ fn native_tuple(options: &NativeOptions) -> io::Result<Vec<u8>> {
         toolchain.image,
         toolchain.environment,
     ))?;
+    if !delegated_places.is_empty() {
+        tuple.extend(encode(&("hirsel.delegated-places.v1", delegated_places))?);
+    }
     if let Some(entry) = sizing {
         tuple.extend(encode(&("hirsel.sizing-entry.v1", entry))?);
     }

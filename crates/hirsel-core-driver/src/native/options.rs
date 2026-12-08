@@ -181,6 +181,7 @@ pub struct NativeOptions {
     pub grant_mask: u64,
     pub net_rules: Vec<hirsel_core_net::GrantRule>,
     pub unix_roots: std::collections::BTreeMap<String, String>,
+    pub delegated_places: std::collections::BTreeMap<String, String>,
     pub secret_grants: Vec<hirsel_core_net::SecretGrant>,
     /// `Cred` grants, one per named `main` parameter (TLS-7).
     pub cred_grants: Vec<hirsel_core_net::CredGrant>,
@@ -243,6 +244,7 @@ impl NativeOptions {
         self.grant_mask = grants.mask();
         self.net_rules.clone_from(&grants.net_rules);
         self.unix_roots.clone_from(&grants.unix_roots);
+        self.delegated_places.clone_from(&grants.delegated_places);
         self.secret_grants.clone_from(&grants.secrets);
         self.cred_grants.clone_from(&grants.creds);
         self.foreign_grants.clone_from(&grants.foreign);
@@ -341,6 +343,7 @@ impl NativeOptions {
             grant_mask: 0,
             net_rules: vec![],
             unix_roots: Default::default(),
+            delegated_places: Default::default(),
             secret_grants: vec![],
             cred_grants: vec![],
             foreign_grants: BTreeSet::new(),

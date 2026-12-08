@@ -251,6 +251,7 @@ pub fn policy(
     (
         &[hirsel_core_net::SecretGrant],
         &[hirsel_core_net::CredGrant],
+        &std::collections::BTreeMap<String, String>,
     ),
     Option<&hirsel_core_net::EnvPatterns>,
     &[String],
@@ -266,7 +267,11 @@ pub fn policy(
         options.root_limit,
         options.grant_mask,
         (&options.net_rules, &options.unix_roots),
-        (&options.secret_grants, &options.cred_grants),
+        (
+            &options.secret_grants,
+            &options.cred_grants,
+            &options.delegated_places,
+        ),
         options.env_patterns.as_ref(),
         &options.directories,
         &options.foreign_grants,
@@ -293,6 +298,11 @@ pub fn launch_plan(
     use hirsel_core_net::{LaunchBinding, LaunchParameter, MaskedGrant};
     crate::native::recipe_grants::refuse_unmatched_grants(identity, parameters, options)?;
     crate::native::recipe_grants::refuse_ungranted_foreign(parameters, options)?;
+    if !options.delegated_places.is_empty() && (options.recording || options.replay.is_some()) {
+        return Err(NativeStop::Entry(
+            "recording a delegated Places slot is unsupported".into(),
+        ));
+    }
     let mut ordinals = [0u64; hirsel_pkg::grant::GRANT_NAMES.len()];
     let mut matched_secrets = 0usize;
     let mut matched_creds = 0usize;
@@ -356,7 +366,10 @@ pub fn launch_plan(
                 GrantKind::Args => LaunchBinding::Args,
                 GrantKind::Foreign => LaunchBinding::Foreign,
                 GrantKind::Exec => LaunchBinding::Exec,
-                GrantKind::Places => LaunchBinding::Places,
+                GrantKind::Places => match options.delegated_places.get(&p.name) {
+                    Some(target) => LaunchBinding::DelegatedPlaces(target.clone()),
+                    None => LaunchBinding::Places,
+                },
                 GrantKind::Seed => LaunchBinding::Seed,
                 GrantKind::TelemetrySource => LaunchBinding::TelemetrySource,
                 other => LaunchBinding::Masked {

@@ -186,6 +186,17 @@ impl ChildSupervisor {
         assembly_bytes: [u8; 32],
         image: &super::Image,
     ) -> Result<(), String> {
+        if let Mode::Serving(_, serve) = &launch.mode
+            && image
+                .services
+                .places
+                .as_ref()
+                .is_some_and(|p| !p.called.is_empty())
+            && (!matches!(serve.room, super::super::session::ServingRoom::Required(_))
+                || launch.recording.is_some())
+        {
+            return Err("a called slot requires an unrecorded serving class assignment".into());
+        }
         let supplied = match &launch.mode {
             Mode::Serving(_, serve) if assembly_bytes != crate::launcher::CERTS_ASSEMBLY => {
                 serve.recipe

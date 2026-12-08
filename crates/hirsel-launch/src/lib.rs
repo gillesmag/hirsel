@@ -23,7 +23,10 @@ const MACHO_SECTION: &str = "__hirsel_launch";
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct PlacesService {
+    /// Manager roots and installed called slots occupy disjoint parameter positions.
     pub params: Vec<(u64, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub called: Vec<(u64, String)>,
     pub seed: bool,
 }
 
@@ -71,7 +74,17 @@ impl Services {
             .map(|(_, name)| name.as_str())
     }
 
+    pub fn require_unhosted_places(&self) -> io::Result<()> {
+        if self.places.as_ref().is_some_and(|p| !p.called.is_empty()) {
+            return Err(io::Error::other(
+                "a called Places slot requires a serving class assignment",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn direct(&self, command: &mut Command) -> io::Result<()> {
+        self.require_unhosted_places()?;
         self.designate(command)?;
         self.resolver.direct(command)
     }

@@ -276,6 +276,7 @@ fn spawn_child(
     ];
     let mut front = None;
     let services = hirsel_launch::services(Path::new(command.get_program()))?;
+    services.require_unhosted_places()?;
     services.designate(&mut command)?;
     let ceiling = services.resolver;
     // A dev child inherits no directory slots, so the first inherited descriptor is free.

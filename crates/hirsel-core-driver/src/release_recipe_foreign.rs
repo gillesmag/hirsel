@@ -464,6 +464,12 @@ fn bindings(
                 .iter()
                 .map(hirsel_core_net::EnvPatterns::text)
                 .collect(),
+            GrantKind::Places => options
+                .delegated_places
+                .get(&param.name)
+                .cloned()
+                .into_iter()
+                .collect(),
             GrantKind::Secret => options
                 .secret_grants
                 .iter()

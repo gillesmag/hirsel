@@ -61,9 +61,9 @@ impl HubCalls {
         if call.arg.len() > 65536 {
             return Admission::Refuse(21);
         }
-        match hirsel_host_tools::monotonic_ns() {
-            Ok(now) if now >= call.end_ns => return Admission::Refuse(20),
-            Err(_) => return Admission::Refuse(5),
+        match hirsel_rt_kernel::host::clock::monotonic_ns() {
+            Some(now) if now >= call.end_ns => return Admission::Refuse(20),
+            None => return Admission::Refuse(5),
             _ => (),
         }
         let length = 128

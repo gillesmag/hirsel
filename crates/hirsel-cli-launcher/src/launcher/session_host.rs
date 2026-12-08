@@ -32,6 +32,14 @@ fn get_counts(r: &mut Reader<'_>) -> io::Result<Vec<u32>> {
 
 const HUB_PAYLOAD_MAX: usize = 65_536;
 
+pub(in crate::launcher) fn valid_hub_reply(reply: &[u8]) -> bool {
+    match reply {
+        [0, payload @ ..] => payload.len() <= HUB_PAYLOAD_MAX,
+        [3 | 4 | 5 | 10 | 20..=24] => true,
+        _ => false,
+    }
+}
+
 impl Wire for HubCall {
     fn put(&self, w: &mut Writer) {
         self.ticket.put(w);
@@ -849,10 +857,8 @@ impl Wire for HostReply {
             30 => {
                 let ticket = HubTicket::get(r)?;
                 let reply = r.slice()?;
-                match reply {
-                    [0, payload @ ..] if payload.len() <= HUB_PAYLOAD_MAX => (),
-                    [3 | 4 | 5 | 10 | 20..=24] => (),
-                    _ => return Err(malformed("Hub answer")),
+                if !valid_hub_reply(reply) {
+                    return Err(malformed("Hub answer"));
                 }
                 Self::HubAnswer(ticket, reply.to_vec())
             }
