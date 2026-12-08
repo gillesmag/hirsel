@@ -227,6 +227,9 @@ pub fn stream_message(
     data: Bytes,
 ) -> Result[(), MoveError] waits {
     let decoded = stream_frame(mut d.frames, from, incarnation, data)
+    if let Some(ForkSourceAsk(q, sig)) = decoded {
+        return answer_fork_source(c, d, db, mut hub, from, incarnation, q, sig)
+    }
     if let Some(HorizonReleaseAsk(release)) = decoded {
         let outcome = seat_horizon_release(mut c, mut d, mut db, hub, from, incarnation, release)?
         send_stream(mut hub, from, HorizonReleaseReply(clone(release.request), take outcome))

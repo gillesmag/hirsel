@@ -1,0 +1,137 @@
+fn fork_source_lookup(
+    c: Control,
+    d: Deliveries,
+    db: store.Db,
+    hub: host_links.HostLinks,
+    from: u64,
+    incarnation: u64,
+    q: platform.operator.ForkSourceQuery,
+    signature: Bytes,
+) -> Result[Option[platform.operator.ForkSourceState], MoveError] waits {
+    if !host_links.can_configure(hub)
+        || q.node != from
+        || q.incarnation != incarnation
+        || q.fleet != d.signer.public
+        || q.job_generation == 0
+        || q.group_incarnation == 0
+        || q.allocation_attempt >= platform.operator.PLACE_ATTEMPT_SPAN
+        || string.byte_len(q.group) == 0
+        || string.byte_len(q.group) > GROUP_BYTES
+        || list.len(signature) != 64 {
+        return Ok(None)
+    }
+    let Some(
+        HorizonClassScope(hub_name, hub_inc, param, class_inc),
+    ) = platform.operator.decode_horizon_scope(q.scope) else {
+        return Ok(None)
+    }
+    let Some(member) = host_links.member(hub, from) else {
+        return Ok(None)
+    }
+    if member.status != Serving
+        || placement_incarnation(c, member) != incarnation
+        || hub_inc == 0
+        || class_inc == 0 {
+        return Ok(None)
+    }
+    let snap = store.snapshot(db)
+    let reader = store.reader(db) ?=> |_| Storage
+    let Some(key) = store.get(reader, snap, d.tables.catalog_keys, from) ?=> |_| Storage else {
+        return Ok(None)
+    }
+    if !ed25519.verify(key, platform.operator.fork_source_message(q), signature) {
+        return Ok(None)
+    }
+    if store.get(reader, snap, c.tables.revoked_buckets, from) ?=> |_| Storage != None {
+        return Ok(Some(ForkSourceMissing))
+    }
+    let request = platform.operator.place_request(
+        q.fleet,
+        from,
+        q.group,
+        q.group_incarnation,
+        q.allocation_attempt,
+    )
+    let p = platform.operator.place_number(request)
+    let requested = HostRequest(node: from, request: take request)
+    if store.get(reader, snap, c.tables.host_requested, p) ?=> |_| Storage != Some(requested)
+        || option.is_some(store.get(reader, snap, c.tables.removals, p) ?=> |_| Storage)
+        || option.is_some(
+            store.get(reader, snap, c.tables.class_removal_requests, p) ?=> |_| Storage,
+        ) {
+        return Ok(Some(ForkSourceMissing))
+    }
+    let Some(row) = store.get(reader, snap, c.tables.places, p) ?=> |_| Storage else {
+        return Ok(Some(ForkSourceMissing))
+    }
+    let Some(seat) = store.get(reader, snap, c.tables.class_seats, p) ?=> |_| Storage else {
+        return Ok(Some(ForkSourceMissing))
+    }
+    let binding = view seat.binding
+    let group_key = registration_key(from, GroupRegistration(string.from(q.group)))
+    let Some(
+        reg,
+    ) = store.get(reader, snap, c.tables.registrations, group_key) ?=> |_| Storage else {
+        return Ok(Some(ForkSourceMissing))
+    }
+    let parent = platform.operator.RegisteredParent(
+        hub: string.from(hub_name),
+        param: string.from(param),
+    )
+    if reg.incarnation != incarnation
+        || reg.facts != Some(RegisteredGroup(q.group_incarnation, Some(parent)))
+        || binding.catalog != from
+        || binding.place != p
+        || binding.child != q.group
+        || binding.group_incarnation != q.group_incarnation
+        || binding.hub != hub_name
+        || binding.param != param
+        || row.scope != Some(clone(q.scope)) {
+        return Ok(Some(ForkSourceMissing))
+    }
+    let Some(id) = row.head_store else {
+        return Ok(Some(ForkNoHistory))
+    }
+    if id != q.expected {
+        return Ok(Some(ForkSourceMissing))
+    }
+    let k = view row.kernel
+    if k.frozen
+        || k.barrier != BarrierClear
+        || list.len(k.open_permits) != 0
+        || k.known_head.pair.epoch == 0 {
+        return Ok(Some(ForkSourceBusy))
+    }
+    let Some(holder) = host_links.member(hub, k.incumbent_node) else {
+        return Ok(Some(ForkSourceBusy))
+    }
+    if (holder.status != Serving && holder.status != Draining)
+        || placement_incarnation(c, holder) != k.incumbent_incarnation
+        || store.get(reader, snap, c.tables.revoked_buckets, k.incumbent_node) ?=> |_| Storage
+            != None {
+        return Ok(Some(ForkSourceBusy))
+    }
+    Ok(Some(ForkHolder(p, k.incumbent_node, k.incumbent_incarnation, k.known_head.pair.epoch)))
+}
+
+fn answer_fork_source(
+    c: Control,
+    d: Deliveries,
+    db: store.Db,
+    mut hub: host_links.HostLinks,
+    from: u64,
+    incarnation: u64,
+    query: platform.operator.ForkSourceQuery,
+    signature: Bytes,
+) -> Result[(), MoveError] waits {
+    let answer = match fork_source_lookup(c, d, db, hub, from, incarnation, query, signature) {
+        Ok(Some(take found)) => take found,
+        Ok(None) => return Ok(()),
+        Error(Storage) => ForkSourceUnavailable,
+        Error(take why) => return Error(take why),
+    }
+    let signed = sign_bytes(d.signer, platform.operator.fork_source_reply_message(query, answer))
+        ?=> |_| Storage
+    send_stream(mut hub, from, ForkSourceReply(clone(query), take answer, take signed))
+    Ok(())
+}

@@ -1,0 +1,195 @@
+// The Catalog asks over its enrolled link. Its independent observer is the
+// returned Fleet signature and the writer's actual Store identity and head.
+fn found_source_store(
+    cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+    which: u64,
+) -> store.StoreId waits {
+    let at = place_bucket(cl.network, cl.port, cl.key, which)
+    let client = result
+        .unwrap(live.place_client(
+        place_bucket(cl.network, cl.port, cl.key, which),
+        cl.tasks,
+        clock,
+        random,
+    ))
+    let mut opts = store.writer_opening(Bucket(Lanes(at.lanes)), at.share, clone(at.sizes))
+    opts.settings.create = Some(true)
+    let opened = result
+        .unwrap(store.open_authority(
+        cl.tasks,
+        store.object_authority(take client, "bucket", at.op_ms),
+        clock,
+        random,
+        opts,
+    ))
+    let id = store.identity(opened)
+    result.unwrap(store.close(take opened))
+    id
+}
+
+fn register_fork_child(
+    mut cl: MoveCluster,
+    c: Clock,
+    r: Random,
+    key: Secret,
+    group: String,
+    place: u64,
+) waits {
+    let order = option.unwrap(live.delivery(cl.deliveries, cl.db, place))
+    let binding = platform.operator.ClassSeatBinding(
+        place,
+        catalog: 1,
+        incarnation: 6,
+        generation: order.order.generation,
+        hub: "hub",
+        param: "p",
+        child: string.from(group),
+        group_incarnation: 1,
+        revision: 1,
+        delete: false,
+    )
+    let mut signature: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(
+        key,
+        Ed25519,
+        r,
+        platform.operator.class_seat_message(binding),
+        mut signature,
+    ))
+    relay_registration(
+        mut cl,
+        c,
+        r,
+        platform.operator.RegistrationRow(
+            at: GroupRegistration(string.from(group)),
+            version: 1,
+            facts: Some(RegisteredGroup(
+                1,
+                Some(platform.operator.RegisteredParent(hub: "hub", param: "p")),
+            )),
+            class_seat: Some(platform.operator.SignedClassSeat(
+                binding,
+                assignment_signature: clone(order.signature),
+                signature: take signature,
+                retirement: None,
+            )),
+        ),
+    )
+}
+
+fn ask_fork_source(
+    mut cl: MoveCluster,
+    c: Clock,
+    r: Random,
+    key: Secret,
+    query: platform.operator.ForkSourceQuery,
+) -> platform.operator.ForkSourceState waits {
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(key, Ed25519, r, platform.operator.fork_source_message(query), mut sig))
+    let start = host.mono_ns(c)
+    let first = list.len(cl.wires1)
+    live.send_stream(mut cl.b.hub, 0, ForkSourceAsk(clone(query), take sig))
+    loop {
+        move_step(mut cl, c, r)
+        for i in first .. list.len(cl.wires1) {
+            if let ForkSourceReply(echo, state, signature) = cl.wires1[i] {
+                if echo == query
+                    && ed25519.verify(
+                        unhex(FLEET_PUBLIC),
+                        platform.operator.fork_source_reply_message(query, state),
+                        signature,
+                    ) {
+                    return clone(state)
+                }
+            }
+        }
+        check_time(c, start, "no signed source answer for this exact query")
+    }
+}
+
+@test
+fn fleet_fork_source_requires_the_current_class_seat(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let key = want_key(mut cl, random)
+    for (name, request, place) in [("kid-a", KID_A, KID_A_PLACE), ("kid-b", KID_B, KID_B_PLACE)] {
+        send_want(mut cl, signed_want(key, random, name, request, place))
+        await_grants(mut cl, clock, random, place, 1)
+        register_fork_child(mut cl, clock, random, key, name, place)
+    }
+    let a = found_source_store(cl, clock, random, KID_A_PLACE)
+    let b = found_source_store(cl, clock, random, KID_B_PLACE)
+    let start = host.mono_ns(clock)
+    while live.route(cl.control, cl.db, KID_A_PLACE) != Some((1u64, 1u64))
+        || live.route(cl.control, cl.db, KID_B_PLACE) != Some((1u64, 1u64)) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "controller did not observe the source heads")
+    }
+    let query = platform.operator.ForkSourceQuery(
+        fleet: unhex(FLEET_PUBLIC),
+        node: 1,
+        incarnation: 6,
+        group: "kid-a",
+        group_incarnation: 1,
+        allocation_attempt: 0,
+        scope: class_scope(),
+        expected: a,
+        attempt: [23; 16],
+        job_generation: 1,
+    )
+    let mut other_pub: Bytes = list.with_capacity(32)
+    let other_key = law_attestation(random, mut other_pub)
+    law_enroll_catalog(mut cl, 2, take other_pub)
+    let mut impostor = clone(query)
+    impostor.attempt = [42; 16]
+    let mut other_sig: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(
+        other_key,
+        Ed25519,
+        random,
+        platform.operator.fork_source_message(impostor),
+        mut other_sig,
+    ))
+    live.send_stream(mut cl.b.hub, 0, ForkSourceAsk(clone(impostor), take other_sig))
+    for _ in 0u64 .. 2 {
+        assert(
+            ask_fork_source(mut cl, clock, random, key, query) == ForkHolder(KID_A_PLACE, 1, 6, 1),
+        )
+    }
+    let mut wrong = clone(query)
+    wrong.expected = b
+    assert(ask_fork_source(mut cl, clock, random, key, wrong) == ForkSourceMissing)
+    wrong.group = "kid-b"
+    assert(ask_fork_source(mut cl, clock, random, key, wrong) == ForkHolder(KID_B_PLACE, 1, 6, 1))
+    wrong.scope = platform.operator.encode_horizon_scope(HorizonClassScope("hub", 1, "other", 2))
+    assert(ask_fork_source(mut cl, clock, random, key, wrong) == ForkSourceMissing)
+    // A reply lost before withdrawal cannot authorize another lookup after it.
+    relay_registration(
+        mut cl,
+        clock,
+        random,
+        platform.operator.RegistrationRow(
+            at: GroupRegistration("kid-a"),
+            version: 2,
+            facts: None,
+            class_seat: None,
+        ),
+    )
+    assert(ask_fork_source(mut cl, clock, random, key, query) == ForkSourceMissing)
+    for wire in cl.wires1 {
+        if let ForkSourceReply(echo, _, _) = wire {
+            assert(echo.attempt != impostor.attempt)
+        }
+    }
+    assert(held_count(cl) == 2 && stored_generations(cl, KID_A_PLACE) == (1u64, 1u64))
+    move_done(take cl)
+}

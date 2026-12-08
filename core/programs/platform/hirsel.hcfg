@@ -57,6 +57,7 @@ pkg_v1.Package(
         ("supervision.hirsel", "supervision"),
         ("supervisor_main.hirsel", "supervisor_main"),
         ("operator.hirsel", "operator"),
+        ("operator-fork-source.hirsel", "operator"),
         ("platform_main.hirsel", "platform_main"),
         ("places-harness.hirsel", "places_harness"),
         ("store-tool.hirsel", "store_tool"),

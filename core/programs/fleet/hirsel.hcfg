@@ -18,6 +18,7 @@ pkg_v1.Package(
         ("live_removal.hirsel", "live"),
         ("live_retained.hirsel", "live"),
         ("live_restore.hirsel", "live"),
+        ("fork-source.hirsel", "live"),
         ("live_sweep.hirsel", "live"),
         ("steering.hirsel", "steering"),
         ("live_assign.hirsel", "live"),
@@ -201,6 +202,7 @@ pkg_v1.Package(
             ("move_inventory_laws.hirsel", "laws"),
             ("place_turn_laws.hirsel", "laws"),
             ("place_want_laws.hirsel", "laws"),
+            ("fork_source_laws.hirsel", "laws"),
             ("link_want_laws.hirsel", "fleet_link"),
             ("move_deploy_laws.hirsel", "laws"),
             ("live_test_helpers.hirsel", "live"),
@@ -993,6 +995,22 @@ pkg_v1.Package(
             ),
             (
                 "hirsel.ai/fleet@1/laws/fleet_delivers_the_pinned_horizon_prefix",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceNonDir([
+                        Clock,
+                        Random,
+                        Tasks,
+                        Net(Resolve("127.0.0.1")),
+                        Net(Listen(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(Connect(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpBind(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                        Net(UdpSend(cidr: "127.0.0.0/8", first_port: 0, last_port: 65535)),
+                    ])),
+                ),
+            ),
+            (
+                "hirsel.ai/fleet@1/laws/fleet_fork_source_requires_the_current_class_seat",
                 TestRun(
                     root_limit: Some(268435456),
                     grant_change: Some(ReplaceNonDir([
