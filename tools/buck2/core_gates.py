@@ -41,6 +41,14 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
 
     lsp = "crates/hirsel-cli/src/lsp"
     out.append("\n" + call(
+        "hirsel_test", name="hirsel-lsp-unittest", crate="lsp_unit",
+        crate_root=f"{lsp}/unit_tests.rs",
+        srcs=[f"{lsp}/{name}.rs" for name in ("unit_tests", "documents", "file_uri", "semantic_tokens")],
+        features=[], deps=["//:hirsel-core-syntax", "//third-party:bytes",
+                           "//third-party:serde", "//third-party:serde_json"],
+        manifest_dir=".", package_name="hirsel-lsp-unit", version="0.0.0", edition="2024",
+    ))
+    out.append("\n" + call(
         "hirsel_binary", name="edit-latency", bin_name="edit-latency", crate="edit_latency",
         crate_root="core/tools/edit_latency.rs",
         srcs=["core/tools/edit_latency.rs", "core/tools/edit_latency/dev.rs",

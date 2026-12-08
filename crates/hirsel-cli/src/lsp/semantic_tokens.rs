@@ -3,10 +3,6 @@ use hirsel_core_syntax::{Symbols, TokenKind, lex};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-#[cfg(test)]
-#[path = "semantic_tokens_tests.rs"]
-mod tests;
-
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
     Keyword,
