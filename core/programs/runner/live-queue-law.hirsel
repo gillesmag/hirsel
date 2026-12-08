@@ -147,10 +147,10 @@ fn q2b_next_call(
     }
 }
 
-fn offline_queue_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
-    let (take inbox, clock) = take job
-    // Connection 1: expect head of queue 1 (arg 0x01, p=0) and head of queue 2 (arg 0xaa, p=0).
-    // Answer queue 2 immediately, drop connection 1 while queue 1's head is unsettled!
+fn offline_queue_peer(
+    take job: (Inbox[std.wsock.Dial], Clock, Sender[store.StreamId], Receiver[()], bool),
+) waits {
+    let (take inbox, clock, take seen, take cut, close_only) = take job
     let (take r1, take w1, take out1) = q2b_handshake(inbox, clock, 2u8, b"bound-q1")
     let mut r = take r1
     let mut w = take w1
@@ -162,57 +162,53 @@ fn offline_queue_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
     } else {
         (take second, take first)
     }
-    if q1_item.p != 0u64 || q2_item.p != 0u64 || q1_item.stream == q2_item.stream {
-        fail("queues did not bind independent streams at p=0")
-    }
-    if q2_item.arg != b"\xaa" {
-        fail("queue 2 head argument mismatch")
-    }
-    // Answer queue 2 at version 1, then close connection 1 leaving q1_item unsettled!
-    let mut done_q2: List[runner.Done] = list.new()
-    list.push(
-        mut done_q2,
-        runner.Done(stream: q2_item.stream, p: 0u64, outcome: Returned(q2b_encode_ok(170u8))),
-    )
+    assert(q1_item.arg == b"\x01" && q2_item.arg == b"\xaa")
+    assert(q1_item.p == 0u64 && q2_item.p == 0u64 && q1_item.stream != q2_item.stream)
+    let done_q2: List[
+        runner.Done,
+    ] = [runner.Done(stream: q2_item.stream, p: 0u64, outcome: Returned(q2b_encode_ok(170u8)))]
     send_wire_frame(
         mut w,
         mut out,
         clock,
         Batch(1u64, Holder, 0u64, list.new(), take done_q2, list.new()),
     )
-    // Close connection 1 cleanly by dropping r/w/out.
+    let primer: List[
+        runner.Done,
+    ] = [runner.Done(stream: q1_item.stream, p: 0u64, outcome: Returned(q2b_encode_ok(11u8)))]
+    send_wire_frame(
+        mut w,
+        mut out,
+        clock,
+        Batch(2u64, Holder, 0u64, list.new(), take primer, list.new()),
+    )
+    let next = q2b_next_call(mut r, mut w, mut out, clock)
+    if next.stream != q1_item.stream || next.p != 1u64 || next.arg != b"\x02" {
+        fail("second queued intent did not dispatch at the primer's next position")
+    }
+    send_wire_frame(
+        mut w,
+        mut out,
+        clock,
+        Batch(2u64, Holder, 0u64, list.new(), list.new(), list.new()),
+    )
+    result.unwrap(channel.send(seen, next.stream))
+    result.unwrap(channel.receive(cut))
     let _ = (take r, take w, take out)
-    // Connection 2: q1_item MUST resend at exact (q1_item.stream, p=0, arg=0x01).
+    if close_only {
+        return
+    }
     let (take r2, take w2, take out2) = q2b_handshake(inbox, clock, 2u8, b"bound-q1")
     let mut r2m = take r2
     let mut w2m = take w2
     let mut out2m = take out2
     let resent = q2b_next_call(mut r2m, mut w2m, mut out2m, clock)
-    if resent.stream != q1_item.stream || resent.p != 0u64 || resent.arg != b"\x01" {
-        fail("reconnect did not resend exact (stream, p=0, arg) for unsettled head")
+    if resent.stream != next.stream || resent.p != next.p || resent.arg != next.arg {
+        fail("reconnect changed the unsettled position or arguments")
     }
-    // Answer q1[0] at version 2.
-    let mut d1: List[runner.Done] = list.new()
-    list.push(
-        mut d1,
-        runner.Done(stream: resent.stream, p: 0u64, outcome: Returned(q2b_encode_ok(11u8))),
-    )
-    send_wire_frame(
-        mut w2m,
-        mut out2m,
-        clock,
-        Batch(2u64, Holder, 0u64, list.new(), take d1, list.new()),
-    )
-    // Now queue 1 head advances to arg 0x02 at exact (stream, p=1).
-    let next2 = q2b_next_call(mut r2m, mut w2m, mut out2m, clock)
-    if next2.stream != q1_item.stream || next2.p != 1u64 || next2.arg != b"\x02" {
-        fail("second intent in queue did not dispatch at p=1 after settlement")
-    }
-    let mut d2: List[runner.Done] = list.new()
-    list.push(
-        mut d2,
-        runner.Done(stream: next2.stream, p: 1u64, outcome: Returned(q2b_encode_ok(22u8))),
-    )
+    let d2: List[
+        runner.Done,
+    ] = [runner.Done(stream: next.stream, p: 1u64, outcome: Returned(q2b_encode_ok(22u8)))]
     send_wire_frame(
         mut w2m,
         mut out2m,
@@ -238,16 +234,29 @@ fn offline_queue_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
     let _ = wire_client.receive(mut r2m, mut w2m, mut out2m, clock, Never)
 }
 
-/// bug: offline submits fail before Ready, reorder within a queue, assign positions before dispatch, or lose/duplicate an unsettled head across reconnect.
-/// oracle: 3 intents submitted to default queue + 1 to a second queue while offline (StateOpen); after connect, queue 2 settles while queue 1 drops unsettled at p=0; after reconnect queue 1 resends exact (stream, p=0, 0x01), then dispatches 0x02 at p=1 and 0x03 at p=2 strictly after each settlement, delivering all 4 Fates with exact delivery versions and emptying pending(s).
+/// Queued transactions keep their wire position through a cut, and a lost local send owes no keyed call.
 @test
 pub fn live_offline_queue_bind_settle_and_order(
     tasks: Tasks,
     clock: Clock,
     random: Random,
 ) -> Result[(), ()] waits {
+    offline_queue_receipt(tasks, clock, random, false)
+    offline_queue_receipt(tasks, clock, random, true)
+    offline_local_receipt(tasks, clock, random)
+    Ok(())
+}
+
+fn offline_queue_receipt(tasks: Tasks, clock: Clock, random: Random, close_only: bool) waits {
     let (dialer, take inbox) = result.unwrap(std.wsock.dials(4u64))
-    let peer = task.spawn(tasks, bytes 1048576u64, (take inbox, clock), offline_queue_peer)
+    let (seen_tx, seen_rx): (Sender[store.StreamId], Receiver[store.StreamId]) = channel.new(1u64)
+    let (cut_tx, cut_rx): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let peer = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        (take inbox, clock, take seen_tx, take cut_rx, close_only),
+        offline_queue_peer,
+    )
     let (wake_tx, wake_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let mut access = default_access(Dial(dialer), Anonymous)
     access.auto_connect = false
@@ -300,15 +309,17 @@ pub fn live_offline_queue_bind_settle_and_order(
     if !ok_arg {
         fail("authorized argument read lost offline intent bytes")
     }
-    // Now trigger connect; actor will connect, handle connection 1 drop, reconnect, and settle all 4.
     let _ = result.unwrap(submit_reconnect(mut s))
+    let stream = result.unwrap(channel.receive_until(seen_rx, At(clock, until)))
     let mut settled_versions: Map[u64, u64] = map.new()
+    let mut cut = false
     while map.len(settled_versions) < 4u64 {
         match pull(mut s, limits.hard) {
             Page(take p) => {
                 if let UnitBatch(_, _, _, fates) = publication(p).unit {
                     for f in fates {
                         if let FateRunner(Returned(_), ver) = f.outcome {
+                            assert(!map.contains(settled_versions, f.intent.id))
                             map.insert(mut settled_versions, f.intent.id, ver)
                         }
                     }
@@ -320,6 +331,20 @@ pub fn live_offline_queue_bind_settle_and_order(
             Empty => {
                 let _ = result.unwrap(channel.receive_until(wake_rx, At(clock, until)))
             },
+        }
+        if !cut && offline_sent(pending(s), i2, 1u64) {
+            if close_only {
+                let report = close(take s)
+                assert(list.len(report.owed) == 1u64)
+                let owed = report.owed[0u64]
+                assert(owed.caller == store.Caller(issuer: 2u8, subject: b"bound-q1"))
+                assert(owed.intent == i2 && owed.stream == stream && owed.p == 1u64)
+                result.unwrap(channel.send(cut_tx, ()))
+                result.unwrap(task.join(take peer))
+                return
+            }
+            result.unwrap(channel.send(cut_tx, ()))
+            cut = true
         }
     }
     let check_ver = fn(m: Map[u64, u64], id: IntentId, want: u64) -> bool {
@@ -339,7 +364,7 @@ pub fn live_offline_queue_bind_settle_and_order(
     }
     let _ = close(take s)
     result.unwrap(task.join(take peer))
-    Ok(())
+    assert(cut)
 }
 
 fn retained_failures_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
@@ -947,4 +972,137 @@ pub fn live_anonymous_caller_switch(
     let _ = close(take s)
     result.unwrap(task.join(take peer))
     Ok(())
+}
+
+fn offline_sent(pending: List[PendingIntent], id: IntentId, position: u64) -> bool noalloc {
+    for f in pending {
+        if f.intent == id {
+            if let PhaseSent(p) = f.phase {
+                return p == position
+            }
+        }
+    }
+    false
+}
+
+fn offline_local_peer(take job: (Inbox[std.wsock.Dial], Clock, Sender[u64], Receiver[()])) waits {
+    let (take inbox, clock, take seen, take cut) = take job
+    let (take input, take writer, take outbound) = q2b_handshake(inbox, clock, 2u8, b"local")
+    let mut r = take input
+    let mut w = take writer
+    let mut out = take outbound
+    let id = loop {
+        if let Call(
+            keyed,
+            local,
+        ) = result.unwrap(wire_client.receive(mut r, mut w, mut out, clock, Never)) {
+            assert(list.len(keyed) == 0u64 && list.len(local) == 1u64)
+            assert(local[0u64].slot == 2u32 && local[0u64].arg == b"\x04")
+            break local[0u64].id
+        }
+    }
+    send_wire_frame(
+        mut w,
+        mut out,
+        clock,
+        Batch(1u64, Holder, 0u64, list.new(), list.new(), list.new()),
+    )
+    result.unwrap(channel.send(seen, id))
+    result.unwrap(channel.receive(cut))
+}
+
+fn offline_local_receipt(tasks: Tasks, clock: Clock, random: Random) waits {
+    let (dialer, take inbox) = result.unwrap(std.wsock.dials(4u64))
+    let (seen_tx, seen_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let (cut_tx, cut_rx): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let peer = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        (take inbox, clock, take seen_tx, take cut_rx),
+        offline_local_peer,
+    )
+    let (wake_tx, wake_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let mut access = default_access(Dial(dialer), Anonymous)
+    access.auto_connect = false
+    let limits = default_limits(Anonymous)
+    let mut s = result
+        .unwrap(open_notifying(
+        tasks,
+        clock,
+        random,
+        take access,
+        limits,
+        q2b_binding(),
+        wake_tx,
+        1u64,
+        posted_wake(),
+    ))
+    let _ = result.unwrap(submit_reconnect(mut s))
+    wait_until_ready(mut s, wake_rx, clock)
+    let (_, intent) = result.unwrap(submit_call(mut s, 2u32, b"\x04", None, None))
+    let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64))
+    let id = result.unwrap(channel.receive_until(seen_rx, until))
+    assert(id == 1u64)
+    let mut cut = false
+    let mut unknown = 0u64
+    while unknown == 0u64 {
+        match pull(mut s, limits.hard) {
+            Page(take p) => {
+                if let UnitGap(_, _, _, fates) = publication(p).unit {
+                    for fate in fates {
+                        assert(fate.intent == intent)
+                        if let FateLocallyUnknown = fate.outcome {
+                            unknown += 1u64
+                        }
+                    }
+                }
+                release(take p)
+            },
+            Notice(_) => {},
+            NeedBudget(_) => fail("unexpected NeedBudget"),
+            Empty => {
+                let _ = result.unwrap(channel.receive_until(wake_rx, until))
+            },
+        }
+        if !cut && offline_sent(pending(s), intent, 0u64) {
+            result.unwrap(channel.send(cut_tx, ()))
+            cut = true
+        }
+    }
+    let report = close(take s)
+    assert(cut && unknown == 1u64 && list.len(report.owed) == 0u64)
+    assert(list.len(report.retained) == 1u64 && report.retained[0u64].intent == intent)
+    if let PhaseRetained(FateLocallyUnknown) = report.retained[0u64].phase {} else {
+        fail("lost local call was not retained as LocallyUnknown")
+    }
+    result.unwrap(task.join(take peer))
+    offline_local_transition(intent, id)
+}
+
+fn offline_local_transition(intent: IntentId, id: u64) {
+    let caller = store.Caller(issuer: 2u8, subject: b"local")
+    let mut flights: List[
+        StoredFlight,
+    ] = [
+        StoredFlight(
+            intent,
+            queue: b"q",
+            order: 1u64,
+            slot: 2u32,
+            entry_key: b"q2b_unrec",
+            arg: b"\x04",
+            submitted_mono_ns: 0u64,
+            deadline_ms: None,
+            deadline_mono_ns: None,
+            state: FlightLocalSent(clone(caller), id),
+        ),
+    ]
+    let fates = disconnect_flights(mut flights)
+    assert(list.len(flights) == 1u64 && list.len(fates) == 1u64)
+    assert(flights[0u64].intent == intent && fates[0u64].intent == intent)
+    if let FlightRetained(Some(owner), FateLocallyUnknown) = flights[0u64].state {
+        assert(owner == caller)
+    } else {
+        fail("loss did not retain the local transaction without its coordinates")
+    }
 }
