@@ -150,9 +150,9 @@ fn hub_fork_frame(
         Some(Ok(ForkAnswered(take reply))) => take reply,
         Some(
             Ok(BeginFork(take handoff)),
-        ) => match send_hub_fork(mut up_w, mut up_r, class.param, handoff, approval.withdrawal) {
-            Some(reply) if reply == b"\x0a" => take reply,
-            _ => hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE),
+        ) => match send_hub_fork(head, mut up_w, mut up_r, class, handoff, approval.withdrawal) {
+            Some(take reply) => take reply,
+            None => hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE),
         },
         _ => hub_place_tag_reply(PLACE_REPLY_UNAVAILABLE),
     }
@@ -470,16 +470,17 @@ fn replay_hub_forks(
         if current.destination != handoff.destination || current.grant != handoff.grant {
             continue
         }
-        if let None = send_hub_fork(mut w, mut r, param, current, serial) {
+        if let None = send_hub_fork(head, mut w, mut r, class, current, serial) {
             return false
         }
     }
 }
 
 fn send_hub_fork(
+    head: Sender[HeadInput],
     mut w: WriteHalf,
     mut r: ReadHalf,
-    param: u32,
+    class: PlaceClassBound,
     work: ForkHandoff,
     withdrawal: u64,
 ) -> Option[Bytes] waits {
@@ -491,7 +492,7 @@ fn send_hub_fork(
     let mut frame: Bytes = b"\x81"
     hub_put_bytes(mut frame, body)
     list.put_word_le(mut frame, withdrawal)
-    list.put_word_le(mut frame, (int.widen(param) : u64))
+    list.put_word_le(mut frame, (int.widen(class.param) : u64))
     list.put_word_le(mut frame, 0u64)
     match view work.grant.template {
         None => list.put_word_le(mut frame, 0u64),
@@ -500,7 +501,46 @@ fn send_hub_fork(
             hub_put_bytes(mut frame, template)
         },
     }
-    hub_exchange_upstream(mut w, mut r, frame)
+    let reply = hub_exchange_upstream(mut w, mut r, frame)?
+    if reply == b"\x0a" {
+        return Some(take reply)
+    }
+    if list.len(reply) < 42
+        || reply[0u64] != 130u8
+        || list.slice(reply, 1, 33) != sha256_bytes(body)
+        || list.word_le(reply, 33) != withdrawal {
+        return Some(b"\x05")
+    }
+    // Only definitive refusals returned before reserving any Catalog work
+    // may release the Hub birth. Transport and authority errors leave it pending.
+    let reason = clone(list.slice(reply, 41, list.len(reply)))
+    if reason != b"\x0d"
+        && reason != b"\x0e"
+        && !(list.len(reason) == 10 && reason[0u64] == 1u8 && reason[1u64] == 1u8) {
+        return Some(b"\x05")
+    }
+    let removed = host_head(
+        head,
+        scoped fn(
+            take done: Sender[Result[RegistryRemove, store.Error]],
+        ) -> Result[HeadInput, Capacity] {
+            Ok(PlaceRegistryCommand(box
+                .new(RegistryRemoveOp(
+                clone(class),
+                clone(work.key),
+                string.from(work.destination),
+                Some(clone(work)),
+                take done,
+            ))))
+        },
+    )
+    let Some(Ok(RemovedChild(take place, take handed))) = take removed else {
+        return Some(b"\x05")
+    }
+    match hub_retire_on_upstream(head, mut w, mut r, class.param, take place, take handed) {
+        RetireDone => Some(take reason),
+        _ => Some(b"\x05"),
+    }
 }
 
 fn fork_refused_reply(why: places.ForkRefused) -> Bytes {

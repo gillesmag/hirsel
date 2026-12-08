@@ -643,9 +643,20 @@ pub fn place_registry_remove(
     key: Bytes,
     expected: String,
 ) -> Result[RegistryRemove, store.Error] waits {
+    remove_registry_birth(mut db, class, key, expected, None)
+}
+
+fn remove_registry_birth(
+    mut db: store.Db,
+    class: PlaceClassBound,
+    key: Bytes,
+    expected: String,
+    pending: Option[ForkHandoff],
+) -> Result[RegistryRemove, store.Error] waits {
     let (class_table, child_table) = place_registry(db)?
     let names = store.place_names(db)?
     let owed = store.place_retirements(db)?
+    let local_store = store.identity(db)
     let outcome = store.run(
         mut db,
         None,
@@ -657,6 +668,8 @@ pub fn place_registry_remove(
             store.copy_env(key),
             store.copy_env(names),
             store.copy_env(owed),
+            store.copy_env(pending),
+            local_store,
         ),
         fn(mut tx, env) -> Result[(String, Option[Bytes]), RemoveAbort] {
             let Some(found) = store.fetch(tx, env.0, env.2) ?=> RemoveStore else {
@@ -675,6 +688,21 @@ pub fn place_registry_remove(
             }
             if child.class != env.2 || child.key != env.4 {
                 return Error(RemoveDone(RemoveDenied))
+            }
+            if let Some(work) = view env.7 {
+                let Pending(intent, grant) = view child.fate else {
+                    return Error(RemoveDone(RemoveDenied))
+                }
+                if rec.store != env.8
+                    || grant.hub_store != rec.store
+                    || rec.fence != grant.fence
+                    || grant != work.grant
+                    || child.handed != Some(clone(grant.catalog))
+                    || child.seed != work.seed
+                    || intent.attempt != work.intent.attempt
+                    || place_key_from(grant.class_tag, rec.secret, work.birth, work.key) != place {
+                    return Error(RemoveDone(RemoveDenied))
+                }
             }
             let name = (env.2, clone(env.4))
             match view child.fate {
@@ -1051,7 +1079,13 @@ pub type PlaceRegistryOp: send =
         Sender[Result[ForkDecision, store.Error]],
     )
     | RegistryNextForkOp(Option[String], Sender[Result[Option[ForkHandoff], store.Error]])
-    | RegistryRemoveOp(PlaceClassBound, Bytes, String, Sender[Result[RegistryRemove, store.Error]])
+    | RegistryRemoveOp(
+        PlaceClassBound,
+        Bytes,
+        String,
+        Option[ForkHandoff],
+        Sender[Result[RegistryRemove, store.Error]],
+    )
     | RegistryListOp(
         PlaceClassBound,
         Option[String],
@@ -1125,11 +1159,11 @@ fn handle_place_registry(
             // try_send-drop-ok: requester-owned reply
             let _ = channel.try_send(reply, take answer)
         },
-        RegistryRemoveOp(take class, take key, take expected, take reply) => {
+        RegistryRemoveOp(take class, take key, take expected, take pending, take reply) => {
             let res = if map.contains(fences, place_class_number(class.tag)) {
                 Error(Conflict("class retirement decision"))
             } else {
-                place_registry_remove(mut db, class, take key, take expected)
+                remove_registry_birth(mut db, class, take key, take expected, pending)
             }
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take res)
@@ -1656,6 +1690,7 @@ fn hub_handle_frame(
                     clone(bound),
                     option.unwrap(replace(mut key_arg, None)),
                     string.from(expected),
+                    None,
                     take done,
                 ))))
             },

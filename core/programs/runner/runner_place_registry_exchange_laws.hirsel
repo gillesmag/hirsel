@@ -1277,3 +1277,83 @@ fn pending_fork_owns_one_birth_after_lost_handoff(
     assert(new_birth != handoff.destination)
     store.close(take again)
 }
+
+@test
+fn prepin_refusal_releases_only_the_answered_birth(
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let mut db = store.memory(
+        c,
+        r,
+        store.writer_opening(Memory, 268435456u64, store.default_settings()),
+    )?
+    let declared = store.declare(db, Migrate)?
+    let mut stage = store.finish_migration(db, take declared)?
+    stage_place_registry(mut stage)?
+    store.install_activation(mut db, take stage)?
+    let class = place_class(0u32, place_class_tag("hub", "repos"), 2u32)
+    reconcile_place_registry(mut db, r, [clone(class)])?
+    let RegistryCreated(
+        parent,
+    ) = place_registry_ensure(mut db, class, b"r-1", b"", None, 256, 1024)? else {
+        fail("missing source")
+    }
+    let owner = exchange_bytes(16, 1)
+    let ChildLive(_) = exchange_host_child(mut db, parent, owner) else {
+        fail("source was not handed")
+    }
+    let grant = exchange_fork_grant(db, class, owner, None)
+    let mut prior = b""
+    for key in [b"r-2", b"r-3"] {
+        let request = scoped_fork_request(key, b"r-1", 0)
+        let (
+            lost,
+            asks,
+        ) = exchange_registry_turn(mut db, n, tasks, class, [clone(request)], [clone(grant), b""])
+        assert(lost == [b"\x05"] && list.len(asks) == 2)
+        let mut at = 1u64
+        let handoff = option.unwrap(hub_places_field(asks[1], mut at))
+        // Private refusal tag, digest of the handoff, serial sampled by the Hub, public reason.
+        let mut refusal: Bytes = b"\x82"
+        list.append(mut refusal, sha256_bytes(handoff))
+        list.put_word_le(mut refusal, 0u64)
+        list.push(mut refusal, 14u8)
+        if list.len(prior) != 0 {
+            let (
+                denied,
+                delivered,
+            ) = exchange_registry_turn(
+                mut db,
+                n,
+                tasks,
+                class,
+                [clone(request)],
+                [clone(grant), clone(prior), clone(grant), clone(prior)],
+            )
+            assert(denied == [b"\x05"] && list.len(delivered) == 4)
+            let RegistryFull(
+                2,
+            ) = place_registry_ensure(mut db, class, b"spare", b"", None, 256, 1024)? else {
+                fail("another birth's refusal released this slot")
+            }
+        }
+        let (
+            answered,
+            sent,
+        ) = exchange_registry_turn(
+            mut db,
+            n,
+            tasks,
+            class,
+            [clone(request)],
+            [clone(grant), b"\x0a", clone(grant), clone(refusal), b"\x00\x00"],
+        )
+        assert(answered == [b"\x0e"] && list.len(sent) == 5 && sent[4][0u64] == 7u8)
+        assert(list.len(place_registry_list(db, class, None, 4, [], None)?) == 1)
+        prior = take refusal
+    }
+    store.close(take db)
+}

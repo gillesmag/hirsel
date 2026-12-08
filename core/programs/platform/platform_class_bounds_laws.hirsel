@@ -509,6 +509,20 @@ fn catalog_records_one_hidden_fork_after_repeated_handoff(
         open_place_answer(r, hub, 41) == Some(b"\x04") && catalog_version(r) == before,
         "an unapproved handoff changed the Catalog",
     )
+    let mut missing = clone(job)
+    missing.intent.source = runner.place_key_from(repos_tag(), fixed_test_secret(), 4, b"r-4")
+    missing.intent.parent_key = b"r-4"
+    open_place_ask(mut r, hub, 48, begin_fork_frame(missing, approval.withdrawal))
+    let refusal = option.unwrap(open_place_answer(r, hub, 48))
+    expect(
+        list.len(refusal) == 42
+            && refusal[0u64] == 130u8
+            && list.slice(refusal, 1, 33) == digest_of(plan_bytes(missing))
+            && list.word_le(refusal, 33) == approval.withdrawal
+            && refusal[41u64] == 13u8
+            && catalog_version(r) == before,
+        "the source miss did not identify this uncharged handoff",
+    )
     open_place_ask(mut r, hub, 42, begin_fork_frame(job, approval.withdrawal))
     expect(
         open_place_answer(r, hub, 42) == Some(b"\x0a") && catalog_version(r) > before,

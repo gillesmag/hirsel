@@ -116,15 +116,20 @@ fn begin_catalog_fork(
             Ok(b"\x0a")
         },
     )
-    match decided(mut h, take made) {
-        Ok(take ans) => take ans,
+    let reason = match decided(mut h, take made) {
+        Ok(take ans) => return take ans,
         Error(Unknown) => b"\x0d",
         Error(Missing("source Store")) | Error(Missing("source activation")) => b"\x0e",
-        Error(Exists) => b"\x02",
-        Error(Retiring) => b"\x03",
+        Error(Exists) => return b"\x02",
+        Error(Retiring) => return b"\x03",
         Error(Full(Groups(_, maximum))) => publish_full(1u8, maximum),
-        _ => place_unavailable(),
+        _ => return place_unavailable(),
     }
+    let mut reply: Bytes = b"\x82"
+    list.append(mut reply, digest_of(field_bytes(frame.raw, field)))
+    list.put_word_le(mut reply, serial)
+    list.append(mut reply, reason)
+    take reply
 }
 
 fn withdraw_catalog_fork(
