@@ -56,6 +56,9 @@ directory that other users cannot write. This requires `host.operator_listen` in
 service, updates Hirsel-managed unit files in place when options or the binary
 path change, and refuses to overwrite foreign unit files. `hirsel host ready [--state DIR]`
 runs as `ExecStartPost` and fails immediately if `$MAINPID` exits before readiness.
+The external controller unit uses `hirsel host ready --fleet-only` to wait for its
+Fleet status response before the host starts. If the controller refuses to start,
+`hirsel up` reports the refusal from that invocation's journal when available.
 The host reads `/etc/hirsel/host.hcfg` if present.
 The service account owns the local operator socket in the state directory.
 

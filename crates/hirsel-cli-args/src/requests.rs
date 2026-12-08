@@ -289,6 +289,7 @@ pub enum HostOption {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostReadyOption {
     HostState(String),
+    FleetOnly,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

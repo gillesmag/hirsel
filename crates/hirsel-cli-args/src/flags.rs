@@ -229,6 +229,7 @@ flags! {
     UpUnits ["--units"] "DIR" => "Systemd unit directory (default /etc/systemd/system).";
     UpPorts ["--ports"] "HTTP[,HTTPS[,QUIC]]" => "Public edge ports. Defaults to 80,443,443. Pass HTTP alone behind TLS-terminating ingress.";
     UpFleetListen ["--fleet-listen"] "IP:PORT" => "Install a managed founder Fleet controller unit listening on IP:PORT.";
+    FleetOnly ["--fleet-only"] => "Wait for an external Fleet controller without waiting for the host catalog.";
     ExternalController ["--external-controller"] => "Do not start the embedded Fleet controller; a separate controller unit owns fleet.sock.";
     WakePhases ["--hirsel-wake-phases"] => "Emit monotonic cold-wake phase timelines and Store-open replay counters.";
     FleetFounder ["--founder"] => "Initialize founder identity on first start and enable founder enrollment.";

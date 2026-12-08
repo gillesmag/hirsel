@@ -380,15 +380,15 @@ fn bare_box_host_entrypoints() {
         ]
     );
 
-    let Action::Invoke(Invocation::HostReady(ready)) =
-        parse(&["host", "ready", "--state", "/var/lib/cenote"]).unwrap()
-    else {
+    let ready_args = ["host", "ready", "--state", "/a", "--fleet-only"];
+    let Action::Invoke(Invocation::HostReady(ready)) = parse(&ready_args).unwrap() else {
         panic!("expected host ready invocation");
     };
-    assert_eq!(
-        ready.options,
-        vec![HostReadyOption::HostState("/var/lib/cenote".into())]
-    );
+    let expected = [
+        HostReadyOption::HostState("/a".into()),
+        HostReadyOption::FleetOnly,
+    ];
+    assert_eq!(ready.options, expected);
     assert!(parse(&["host", "ready", "--state", "/a", "--state", "/b"]).is_err());
 
     let Action::Invoke(Invocation::Fleet(fleet_ctl)) = parse(&[

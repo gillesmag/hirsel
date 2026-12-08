@@ -407,8 +407,8 @@ commands! {
         [OperatorKeys] OperatorKeys(OperatorKeysOption), None: HELP, Context as Once, Json as Once;
     "host operators revoke", "host operators revoke FINGERPRINT [--context NAME] [--json]", "Revoke the operator key with this SHA-256 fingerprint.";
         [OperatorRevoke] OperatorRevoke(OperatorKeysOption), One: HELP, Context as Once, Json as Once;
-    "host ready", "host ready [--state DIR]", "Wait for the system service's catalog and Fleet controller.";
-        HostReady(HostReadyOption), None: HostState as Once, HELP;
+    "host ready", "host ready [--state DIR] [--fleet-only]", "Wait for the system service's catalog and Fleet controller.";
+        HostReady(HostReadyOption), None: HostState as Once, FleetOnly as Once, HELP;
     "host adopt", "host adopt @RESTORE.json --as hirsel.hcfg [--assembly HEX] [--code-source PATH] [--plan] [--wait] [--context NAME|/FILE] [--json]", "Admit a verified restored child as a new group.";
         [Deploy] Adopt(AdoptOption), One: HELP, Setting as Repeatable, AdoptSpec as Once, AdoptAssembly as Once, AdoptCodeSource as Once, Plan as Once, Wait as Once, Context as Once, RequestId as Once, Json as Once;
     "host retire", "host retire --group NAME@INCARNATION [--delete-store] [--plan] [--context NAME|/FILE] [--json]", "Propose retiring this exact incarnation, keeping its store unless --delete-store is given.";

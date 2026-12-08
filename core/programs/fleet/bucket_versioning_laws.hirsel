@@ -103,6 +103,53 @@ fn refused_with(
     }
 }
 
+/// oracle: A policy error, an invalid XML response and an access denial refuse
+/// controller startup before it reads the head or writes a claim. Only the
+/// access denial gives the operator an IAM hint.
+@test
+fn fleet_bucket_inspection_distinguishes_malformed_policy_from_access_denied(
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    refused_with(
+        s3.sim.Answers(
+            versioning: s3.sim.Answer(status: 200, body: BV_VERSIONED),
+            lifecycle: s3.sim.Answer(
+                status: 400,
+                body: "<Error><Code>MalformedPolicy</Code></Error>",
+            ),
+        ),
+        7,
+        "the Fleet bucket bucket cannot be inspected: GetBucketLifecycleConfiguration: S3 answered HTTP 400 (MalformedPolicy)",
+        75u8,
+        tasks,
+        c,
+    )
+    refused_with(
+        s3.sim.Answers(
+            versioning: s3.sim.Answer(status: 200, body: BV_VERSIONED),
+            lifecycle: s3.sim.Answer(status: 200, body: "<LifecycleConfiguration>"),
+        ),
+        7,
+        "the Fleet bucket bucket cannot be inspected: GetBucketLifecycleConfiguration: malformed S3 lifecycle XML or rules",
+        75u8,
+        tasks,
+        c,
+    )
+    refused_with(
+        s3.sim.Answers(
+            versioning: s3.sim.Answer(status: 200, body: BV_VERSIONED),
+            lifecycle: s3.sim.Answer(status: 403, body: "<Error><Code>AccessDenied</Code></Error>"),
+        ),
+        7,
+        "the Fleet bucket bucket cannot be inspected: S3 denied GetBucketLifecycleConfiguration (HTTP 401 or 403); check s3:GetLifecycleConfiguration on the controller credential",
+        78u8,
+        tasks,
+        c,
+    )
+    Ok(())
+}
+
 /// oracle: SPEC 9424 §12.2's table and law 26. A standby on a bucket whose versioning is
 /// `Suspended` or off; with no covering noncurrent expiry (none at all, only a
 /// newer-versions count, delete markers kept, or a tag-filtered rule); whose noncurrent
@@ -122,8 +169,6 @@ fn fleet_refuses_a_bucket_that_keeps_no_versions(c: Clock, tasks: Tasks) -> Resu
     let versions = "the Fleet bucket bucket does not keep versions: enable bucket versioning"
     let frees =
         "the Fleet bucket bucket never frees deleted data: add a lifecycle rule that expires noncurrent versions"
-    let blind =
-        "the Fleet bucket bucket cannot be inspected: grant the controller s3:GetBucketVersioning and s3:GetLifecycleConfiguration"
     refused_with(VersioningSuspended, 7, versions, 78u8, tasks, c)
     refused_with(VersioningOff, 7, versions, 78u8, tasks, c)
     refused_with(NoNoncurrentRule, 7, frees, 78u8, tasks, c)
@@ -211,8 +256,14 @@ fn fleet_refuses_a_bucket_that_keeps_no_versions(c: Clock, tasks: Tasks) -> Resu
         tasks,
         c,
     )
-    refused_with(InspectionDenied, 7, blind, 78u8, tasks, c)
-    refused_with(InspectionUnknown, 7, blind, 75u8, tasks, c)
+    refused_with(
+        InspectionUnknown,
+        7,
+        "the Fleet bucket bucket cannot be inspected: GetBucketVersioning: S3 answered HTTP 501 (NotImplemented)",
+        75u8,
+        tasks,
+        c,
+    )
     let opened = start_on(Protected, 7, tasks, c)
     if let Some(why) = view opened.refused {
         fail("a protected bucket was refused: \(bucket_text(bv_guard(7), why))")

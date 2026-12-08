@@ -14,6 +14,7 @@ pub const STATE: &str = "/var/lib/hirsel";
 pub(crate) const KEY_CONFIG: &str = "/var/lib/hirsel-credentials";
 pub(crate) const DEFAULT_UNITS: &str = "/etc/systemd/system";
 pub(crate) const FLEET_CONTROL_UNIT: &str = "hirsel-fleet-control.service";
+const HOST_UNIT: &str = "hirsel.service";
 const HTTP_SOCKET: &str = "hirsel-http.socket";
 const MANAGED_HEADER: &str = "# Managed by hirsel up\n";
 const INVITATION_WAIT: Duration = Duration::from_secs(5);
@@ -204,6 +205,18 @@ fn run(program: &str, args: &[&str]) -> Result<(), Error> {
     Ok(())
 }
 
+fn read_system_tool(program: &str, args: &[&str]) -> Result<String, Error> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a fixed system tool, run in the operator's own session"
+    )]
+    let output = Command::new(program).args(args).output()?;
+    if !output.status.success() {
+        return Err(format!("{program} {} exited {}", args.join(" "), output.status).into());
+    }
+    Ok(String::from_utf8(output.stdout)?)
+}
+
 fn is_hirsel_managed_unit(name: &str, existing: &[u8]) -> bool {
     if existing.starts_with(MANAGED_HEADER.as_bytes()) {
         return true;
@@ -375,6 +388,8 @@ fn units(
 Description=Hirsel Fleet controller
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=60s
+StartLimitBurst=5
 
 [Service]
 Type=exec
@@ -385,7 +400,9 @@ StateDirectoryMode=0700
 WorkingDirectory={working_dir}
 UMask=0077
 Restart=always
+RestartPreventExitStatus=2 64 65 66 78
 RestartSec=2
+StandardError=journal
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
@@ -396,6 +413,7 @@ ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectClock=yes
 ExecStart="{exe_escaped}" fleet control --state "{state_escaped}" --listen {listen} --founder
+ExecStartPost="{exe_escaped}" host ready --state "{state_escaped}" --fleet-only
 
 [Install]
 WantedBy=multi-user.target
@@ -462,12 +480,9 @@ WantedBy=multi-user.target
 }
 
 fn socket_properties(unit: &str) -> Result<String, Error> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a fixed system tool, run in the operator's own session"
-    )]
-    let output = Command::new("/usr/bin/systemctl")
-        .args([
+    read_system_tool(
+        "/usr/bin/systemctl",
+        &[
             "show",
             "-p",
             "ActiveState",
@@ -478,12 +493,8 @@ fn socket_properties(unit: &str) -> Result<String, Error> {
             "-p",
             "BindIPv6Only",
             unit,
-        ])
-        .output()?;
-    if !output.status.success() {
-        return Err(format!("systemctl show {unit} exited {}", output.status).into());
-    }
-    Ok(String::from_utf8(output.stdout)?)
+        ],
+    )
 }
 
 fn active_listener(
@@ -790,9 +801,13 @@ pub fn install(options: &[hirsel_cli_args::UpOption]) -> Result<(), Error> {
     ensure_custom_state_dir(&config.state, joined, hirsel_user, |path, uid, gid| {
         std::os::unix::fs::lchown(path, Some(uid), Some(gid))
     })?;
-    reconcile::reconcile_units(dir, &desired, changes, |args| {
-        run("/usr/bin/systemctl", args)
-    })?;
+    reconcile::reconcile_units(
+        dir,
+        &desired,
+        changes,
+        |args| run("/usr/bin/systemctl", args),
+        read_system_tool,
+    )?;
     if let Some(path) = &config.invitation {
         read_invitation(&config.state, INVITATION_WAIT)?.save(path)?;
     }

@@ -1,8 +1,9 @@
-use super::{Error, FLEET_CONTROL_UNIT, HTTP_SOCKET, fs, install_file, is_hirsel_managed_unit};
+use super::{
+    Error, FLEET_CONTROL_UNIT, HOST_UNIT, HTTP_SOCKET, fs, install_file, is_hirsel_managed_unit,
+};
 use std::io::{self, Write};
 use std::path::Path;
 
-const HOST_UNIT: &str = "hirsel.service";
 const PENDING_RESTARTS: &str = ".hirsel-up-pending-restarts";
 const OPTIONAL_UNITS: &[&str] = &[
     "hirsel-https.socket",
@@ -98,11 +99,46 @@ fn record_restarts<'a>(
     Ok(restarts)
 }
 
+fn controller_start_error(
+    error: Error,
+    read: &mut impl FnMut(&str, &[&str]) -> Result<String, Error>,
+) -> Error {
+    let refusal = read(
+        "/usr/bin/systemctl",
+        &[
+            "show",
+            "--property=InvocationID",
+            "--value",
+            FLEET_CONTROL_UNIT,
+        ],
+    )
+    .and_then(|id| {
+        read(
+            "/usr/bin/journalctl",
+            &[
+                "--boot",
+                "--no-pager",
+                "--output=cat",
+                "--lines=1",
+                "--grep=^hirsel fleet control: ",
+                &format!("_SYSTEMD_INVOCATION_ID={}", id.trim()),
+            ],
+        )
+    });
+    if let Ok(refusal) = refusal
+        && !refusal.trim().is_empty()
+    {
+        return format!("{error}\n{}", refusal.trim_end()).into();
+    }
+    format!("{error}\n\nhint: inspect `journalctl -u {FLEET_CONTROL_UNIT}`").into()
+}
+
 pub(super) fn reconcile_units(
     dir: &Path,
     desired: &[(String, String)],
     changes: UnitChanges,
     mut systemctl: impl FnMut(&[&str]) -> Result<(), Error>,
+    mut read: impl FnMut(&str, &[&str]) -> Result<String, Error>,
 ) -> Result<(), Error> {
     // Record the restart before changing the files. A retry can see matching
     // files while systemd still has an old socket or service process.
@@ -118,8 +154,15 @@ pub(super) fn reconcile_units(
     if sockets_changed {
         systemctl(&["stop", HTTP_SOCKET])?;
     }
-    if restarts.contains(&FLEET_CONTROL_UNIT) {
-        systemctl(&["restart", FLEET_CONTROL_UNIT])?;
+    let with_fleet = desired.iter().any(|(name, _)| name == FLEET_CONTROL_UNIT);
+    if with_fleet {
+        let action = if restarts.contains(&FLEET_CONTROL_UNIT) {
+            "restart"
+        } else {
+            "start"
+        };
+        systemctl(&[action, FLEET_CONTROL_UNIT])
+            .map_err(|error| controller_start_error(error, &mut read))?;
     }
     let host_action = if sockets_changed || restarts.is_empty() {
         "start"
@@ -129,7 +172,7 @@ pub(super) fn reconcile_units(
     systemctl(&[host_action, HOST_UNIT]).map_err(|error| {
         format!("{error}; inspect journalctl -u hirsel.service and the hirsel socket units")
     })?;
-    if desired.iter().any(|(name, _)| name == FLEET_CONTROL_UNIT) {
+    if with_fleet {
         systemctl(&["enable", FLEET_CONTROL_UNIT])?;
     }
     systemctl(&["enable", HOST_UNIT])?;

@@ -227,15 +227,15 @@ pub(crate) fn controller(
     crate::operator::check_state(std::path::Path::new("."))?;
     if name == "fleet control" {
         let state = std::path::Path::new(".");
-        if founder {
-            crate::launcher::found::serve_founder(state, &arguments[0])?;
+        let code = if founder {
+            crate::launcher::found::serve_founder(state, &arguments[0])?
         } else {
             if !state.join("identity/key.der").is_file() {
                 return Err("fleet control needs the controller identity".into());
             }
-            crate::launcher::found::serve(state, &arguments[0])?;
-        }
-        return Ok(crate::request::Outcome::Exit(0));
+            crate::launcher::found::serve(state, &arguments[0])?
+        };
+        return Ok(Outcome::Exit(code));
     }
     Ok(Outcome::Launch(Launch {
         image: helper.clone(),

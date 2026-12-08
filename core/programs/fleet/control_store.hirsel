@@ -154,15 +154,17 @@ pub type BucketGuard: send {
     recover_days: u64
 }
 
-// The §12.2 row a bucket fails. `Uninspectable(denied: true)` is a 401/403 denial;
-// `Uninspectable(denied: false)` is an unanswered inspection (transient, exit 75).
+pub type BucketInspection: send = BucketVersioning | BucketLifecycle
+
+// The §12.2 row a bucket fails, with the operation and cause when inspection fails.
 pub type BucketWhy: send =
     KeepsNoVersions
     | NeverFrees
     | KeepsFor(u32)
     | ExpiresCurrent(Option[String])
     | MovesCode(Option[String])
-    | Uninspectable(denied: bool)
+    | InspectionDenied(BucketInspection)
+    | InspectionFailed(BucketInspection, s3.Error)
 
 pub type ControlOpen = Unsafe(BucketWhy) | Unopened(store.Error)
 
@@ -180,8 +182,8 @@ pub fn check_bucket(
     match s3.inspect_versioning(mut client, s3.deadline_after_ms(client, op_ms)) {
         Enabled => (),
         Suspended | Off => return Error(KeepsNoVersions),
-        Denied => return Error(Uninspectable(denied: true)),
-        Unknown(_) => return Error(Uninspectable(denied: false)),
+        Denied => return Error(InspectionDenied(BucketVersioning)),
+        Unknown(take e) => return Error(InspectionFailed(BucketVersioning, take e)),
     }
     let rules = match s3.inspect_retention(
         mut client,
@@ -189,8 +191,8 @@ pub fn check_bucket(
         s3.deadline_after_ms(client, op_ms),
     ) {
         Answered(take found) => take found,
-        Denied => return Error(Uninspectable(denied: true)),
-        Unknown(_) => return Error(Uninspectable(denied: false)),
+        Denied => return Error(InspectionDenied(BucketLifecycle)),
+        Unknown(take e) => return Error(InspectionFailed(BucketLifecycle, take e)),
     }
     let Some(days) = rules.noncurrent_days else {
         return Error(NeverFrees)
@@ -239,8 +241,61 @@ pub fn code_prefix(fleet_prefix: String) -> String {
 /// inspection did not answer, and 78 for every definite refusal (§12.2).
 pub fn bucket_exit(why: BucketWhy) -> u8 noalloc {
     match why {
-        Uninspectable(denied: false) => 75u8,
+        InspectionFailed(..) => 75u8,
         _ => 78u8,
+    }
+}
+
+fn inspection_operation(inspection: BucketInspection) -> String {
+    match inspection {
+        BucketVersioning => "GetBucketVersioning",
+        BucketLifecycle => "GetBucketLifecycleConfiguration",
+    }
+}
+
+fn inspection_permission(inspection: BucketInspection) -> String {
+    match inspection {
+        BucketVersioning => "s3:GetBucketVersioning",
+        BucketLifecycle => "s3:GetLifecycleConfiguration",
+    }
+}
+
+fn inspection_error(inspection: BucketInspection, e: s3.Error) -> String {
+    let reason = match e {
+        Fatal(reason) | Retriable(reason) | Uncertain(reason) => reason,
+        TooLarge => return "S3 reply was too large",
+        NotFound => return "S3 reported NotFound",
+        Precondition => return "S3 refused a precondition",
+    }
+    match reason {
+        Status(status, code) => {
+            // Only include an S3 code token, never raw endpoint response text.
+            if list.len(code) > 0 && list.len(code) <= 80 {
+                for ch in code {
+                    if !int.is_ascii_alpha(ch)
+                        && !int.is_ascii_digit(ch)
+                        && ch != b'-'
+                        && ch != b'_' {
+                        return "S3 answered HTTP \(status)"
+                    }
+                }
+                let name = result.unwrap(string.from_utf8(clone(code)))
+                return "S3 answered HTTP \(status) (\(name))"
+            }
+            "S3 answered HTTP \(status)"
+        },
+        Malformed => match inspection {
+            BucketVersioning => "malformed S3 versioning XML",
+            BucketLifecycle => "malformed S3 lifecycle XML or rules",
+        },
+        Deadline | Http(Deadline) => "S3 inspection deadline elapsed",
+        Cancelled | Http(Cancelled) => "S3 inspection was cancelled",
+        Net(_) | Http(Connect(_)) | Http(Write(_)) | Http(Receive(_)) => "S3 transport failed",
+        Http(MalformedHead) | Http(BodyFraming) => "malformed S3 HTTP reply",
+        Http(_) => "S3 HTTP exchange failed",
+        CredentialRefresh(_) => "S3 credential refresh failed",
+        Source(_) => "S3 request source failed",
+        Lanes => "no S3 request lane became available before the deadline",
     }
 }
 
@@ -281,12 +336,19 @@ pub fn bucket_text(g: BucketGuard, why: BucketWhy) -> String {
             string.push(mut out, g.prefix)
             string.push(mut out, "code/: no rule may transition or expire it")
         },
-        Uninspectable(
-            ..,
-        ) => string.push(
-            mut out,
-            " cannot be inspected: grant the controller s3:GetBucketVersioning and s3:GetLifecycleConfiguration",
-        ),
+        InspectionDenied(inspection) => {
+            let op = inspection_operation(inspection)
+            let permission = inspection_permission(inspection)
+            // Hirsel gap: the S3 client's Denied omits the response's exact status and code.
+            string.push(
+                mut out, " cannot be inspected: S3 denied \(op) (HTTP 401 or 403); check \(permission) on the controller credential",
+            )
+        },
+        InspectionFailed(inspection, e) => {
+            let op = inspection_operation(inspection)
+            let detail = inspection_error(inspection, e)
+            string.push(mut out, " cannot be inspected: \(op): \(detail)")
+        },
     }
     take out
 }
@@ -633,14 +695,21 @@ fn recheck_bucket(
         Ok(()) => {
             control.unprotected = None
         },
-        Error(Uninspectable(..)) => {
+        Error(why) if bucket_inspection_failed(why) => {
             let mut line = string.from("hirsel fleet control: ")
-            string.push(mut line, bucket_text(g, Uninspectable(denied: false)))
+            string.push(mut line, bucket_text(g, why))
             string.push(mut line, "\n")
             let _ = stderr.write(err, line)
         },
         Error(take why) => {
             control.unprotected = Some(bucket_text(g, why))
         },
+    }
+}
+
+fn bucket_inspection_failed(why: BucketWhy) -> bool noalloc {
+    match why {
+        InspectionDenied(_) | InspectionFailed(..) => true,
+        _ => false,
     }
 }

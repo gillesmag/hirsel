@@ -245,6 +245,13 @@ fn units_generate_founder_fleet_controller_unit_and_wiring() {
     assert!(fleet.contains(
         "ExecStart=\"/opt/hirsel/bin/hirsel\" fleet control --state \"/var/lib/cenote\" --listen 10.0.0.10:7443 --founder\n"
     ));
+    let (unit, service) = fleet.split_once("\n[Service]\n").unwrap();
+    assert!(unit.contains("\nStartLimitIntervalSec=60s\n"));
+    assert!(unit.contains("\nStartLimitBurst=5\n"));
+    assert!(service.contains("\nRestartPreventExitStatus=2 64 65 66 78\n"));
+    assert!(service.contains(
+        "\nExecStartPost=\"/opt/hirsel/bin/hirsel\" host ready --state \"/var/lib/cenote\" --fleet-only\n"
+    ));
 
     let svc = &generated["hirsel.service"];
     let bucket_settings = "PassEnvironment=HIRSEL_FLEET_BUCKET_ENDPOINT HIRSEL_FLEET_BUCKET_REGION HIRSEL_FLEET_BUCKET_NAME HIRSEL_FLEET_BUCKET_PREFIX\n";
@@ -408,7 +415,7 @@ fn host_ready_fast_fails_when_mainpid_exits_and_succeeds_when_catalog_and_fleet_
         .spawn()
         .unwrap();
     let child_pid = child.id() as libc::pid_t;
-    let main_proc = MainProcess::from_pid(child_pid).unwrap();
+    let main_proc = MainProcess::from_pid(child_pid, HOST_UNIT).unwrap();
     let started = Instant::now();
     let err = ready_loop(
         state.path(),
@@ -430,7 +437,7 @@ fn host_ready_fast_fails_when_mainpid_exits_and_succeeds_when_catalog_and_fleet_
     );
 
     // Reaped PID fails immediately in MainProcess::from_pid too.
-    let already_dead = MainProcess::from_pid(child_pid).unwrap_err();
+    let already_dead = MainProcess::from_pid(child_pid, HOST_UNIT).unwrap_err();
     assert!(
         already_dead.to_string().contains(&child_pid.to_string()),
         "expected dead PID in diagnostic: {already_dead}"
@@ -466,7 +473,7 @@ fn host_ready_fast_fails_when_mainpid_exits_and_succeeds_when_catalog_and_fleet_
         stop_srv.store(true, Ordering::Relaxed);
     });
 
-    let self_proc = MainProcess::from_pid(std::process::id() as libc::pid_t).unwrap();
+    let self_proc = MainProcess::from_pid(std::process::id() as libc::pid_t, HOST_UNIT).unwrap();
     let mut probed = false;
     ready_loop(
         state.path(),
@@ -557,6 +564,65 @@ fn legacy_sockets_pass_live_port_preflight() {
 }
 
 #[test]
+fn up_surfaces_an_exit_two_controller_refusal_before_starting_the_host() {
+    const REFUSAL: &str = "hirsel fleet control: the Fleet bucket test cannot be inspected: grant the controller s3:GetBucketVersioning and s3:GetLifecycleConfiguration";
+    const INVOCATION: &str = "b17298aaec614dbf89d500ee81e56a51";
+    let dir = tempfile::tempdir().unwrap();
+    let desired = units(
+        Path::new("/opt/hirsel/bin/hirsel"),
+        Path::new(STATE),
+        Ports::DEFAULT,
+        false,
+        Some("127.0.0.1:7443".parse().unwrap()),
+    )
+    .unwrap();
+    let changes = unit_changes(dir.path(), &desired).unwrap();
+    let error = reconcile_units(
+        dir.path(),
+        &desired,
+        changes,
+        |args| match args {
+            ["daemon-reload"] | ["stop", HTTP_SOCKET] => Ok(()),
+            ["restart", FLEET_CONTROL_UNIT] => {
+                Err("Controller start job failed with status=2/INVALIDARGUMENT".into())
+            }
+            _ => panic!("started or enabled a service after controller refusal: {args:?}"),
+        },
+        |program, args| match (program, args) {
+            (
+                "/usr/bin/systemctl",
+                [
+                    "show",
+                    "--property=InvocationID",
+                    "--value",
+                    FLEET_CONTROL_UNIT,
+                ],
+            ) => Ok(format!("{INVOCATION}\n")),
+            (
+                "/usr/bin/journalctl",
+                [
+                    "--boot",
+                    "--no-pager",
+                    "--output=cat",
+                    "--lines=1",
+                    "--grep=^hirsel fleet control: ",
+                    invocation,
+                ],
+            ) => {
+                assert_eq!(*invocation, format!("_SYSTEMD_INVOCATION_ID={INVOCATION}"));
+                Ok(format!("{REFUSAL}\n"))
+            }
+            _ => panic!("unexpected diagnostic command: {program} {args:?}"),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("Controller start job failed with status=2/INVALIDARGUMENT\n{REFUSAL}")
+    );
+}
+
+#[test]
 fn interrupted_upgrade_restarts_changed_units_and_then_becomes_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let exe = Path::new("/opt/hirsel/bin/hirsel");
@@ -581,7 +647,9 @@ fn interrupted_upgrade_restarts_changed_units_and_then_becomes_idempotent() {
     .unwrap();
     let reconcile = |systemctl: &mut dyn FnMut(&[&str]) -> Result<(), Error>| {
         let changes = unit_changes(dir.path(), &desired)?;
-        reconcile_units(dir.path(), &desired, changes, systemctl)
+        reconcile_units(dir.path(), &desired, changes, systemctl, |_, _| {
+            panic!("unexpected controller diagnostic request")
+        })
     };
     let err = reconcile(&mut |args| {
         assert_eq!(args, ["daemon-reload"]);
@@ -798,16 +866,22 @@ fn inactive_host_replaces_surviving_sockets_and_disables_removed_units() {
     let changes = unit_changes(dir.path(), &desired).unwrap();
     let fleet_unit = dir.path().join(FLEET_CONTROL_UNIT);
     let mut commands = Vec::new();
-    reconcile_units(dir.path(), &desired, changes, |args| {
-        if args.ends_with(&[FLEET_CONTROL_UNIT]) {
-            assert!(fleet_unit.is_file(), "{args:?} requires the installed unit");
-        }
-        if args == ["daemon-reload"] {
-            assert!(!fleet_unit.exists());
-        }
-        commands.push(args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>());
-        Ok(())
-    })
+    reconcile_units(
+        dir.path(),
+        &desired,
+        changes,
+        |args| {
+            if args.ends_with(&[FLEET_CONTROL_UNIT]) {
+                assert!(fleet_unit.is_file(), "{args:?} requires the installed unit");
+            }
+            if args == ["daemon-reload"] {
+                assert!(!fleet_unit.exists());
+            }
+            commands.push(args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>());
+            Ok(())
+        },
+        |_, _| panic!("unexpected controller diagnostic request"),
+    )
     .unwrap();
     assert_eq!(
         commands,

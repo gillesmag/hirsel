@@ -126,7 +126,7 @@ pub(super) struct Controller {
     state: std::path::PathBuf,
     _bootstrap: File,
     watch: Watch,
-    process: spawn::Spawned,
+    process: Option<spawn::Spawned>,
     dns_right: Option<SecretDelivery>,
     seal: super::control_session::Conn,
     vault: crate::sealed_store::Vault,
@@ -260,7 +260,7 @@ impl Controller {
             state: state.to_owned(),
             _bootstrap: bootstrap,
             watch,
-            process,
+            process: Some(process),
             dns_right,
             seal,
             vault,
@@ -328,25 +328,40 @@ impl Controller {
 }
 impl Drop for Controller {
     fn drop(&mut self) {
-        let _ = self.process.signal(libc::SIGKILL);
-        let _ = wait_pid(self.process.pid());
+        if let Some(process) = &self.process {
+            let _ = process.signal(libc::SIGKILL);
+            let _ = wait_pid(process.pid());
+        }
     }
 }
 
-pub fn serve(state: &Path, listen: &str) -> Result<(), Error> {
+pub fn serve(state: &Path, listen: &str) -> Result<i32, Error> {
     serve_with(state, listen, false)
 }
 
-pub fn serve_founder(state: &Path, listen: &str) -> Result<(), Error> {
+pub fn serve_founder(state: &Path, listen: &str) -> Result<i32, Error> {
     serve_with(state, listen, true)
 }
 
-fn serve_with(state: &Path, listen: &str, serves_founder: bool) -> Result<(), Error> {
+fn serve_with(state: &Path, listen: &str, serves_founder: bool) -> Result<i32, Error> {
     let poll = Readiness::new()?;
     let mut controller = Controller::start(&poll, state, listen, serves_founder, None)?;
     let mut events = [super::ready::ReadyEvent::EMPTY; 8];
     loop {
         let count = poll.wait(None, &mut events)?;
-        controller.turn(&poll, &events[..count])?;
+        let events = &events[..count];
+        if controller.watch.fired(events) {
+            // Keep the worker's exit code so systemd can distinguish refusal from retry.
+            let status = wait_pid(controller.process.as_ref().unwrap().pid())?;
+            let process = controller.process.take();
+            drop(controller);
+            drop(process);
+            let _ = writeln!(
+                hirsel_guard::output::stderr().lock(),
+                "Fleet controller exited ({status})"
+            );
+            return Ok(status.code().filter(|&code| code != 0).unwrap_or(1));
+        }
+        controller.turn(&poll, events)?;
     }
 }

@@ -1,6 +1,6 @@
 //! Wait for the installed system service's catalog and Fleet controller,
 //! failing immediately if the service's `$MAINPID` exits early.
-use super::{Error, READY_POLL_INTERVAL, STATE, validate_abs_dir};
+use super::{Error, FLEET_CONTROL_UNIT, HOST_UNIT, READY_POLL_INTERVAL, STATE, validate_abs_dir};
 use crate::host::{ProcessLiveness, inspect_process};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,10 +13,11 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 pub(super) struct MainProcess {
     pid: libc::pid_t,
     starttime: Option<u64>,
+    unit: &'static str,
 }
 
 impl MainProcess {
-    fn from_env() -> Result<Option<Self>, Error> {
+    fn from_env(unit: &'static str) -> Result<Option<Self>, Error> {
         let Some(raw) = std::env::var_os("MAINPID") else {
             return Ok(None);
         };
@@ -27,21 +28,23 @@ impl MainProcess {
         if pid <= 0 {
             return Err(format!("invalid MAINPID value {text:?}").into());
         }
-        Self::from_pid(pid).map(Some)
+        Self::from_pid(pid, unit).map(Some)
     }
 
-    pub(super) fn from_pid(pid: libc::pid_t) -> Result<Self, Error> {
+    pub(super) fn from_pid(pid: libc::pid_t, unit: &'static str) -> Result<Self, Error> {
         match inspect_process(pid)? {
-            ProcessLiveness::Alive { starttime } => Ok(Self { pid, starttime }),
-            ProcessLiveness::Exited(Some(state)) => Err(format!(
-                "hirsel host service main process (PID {pid}) exited (state {state}) before becoming ready; inspect journalctl -u hirsel.service"
-            )
-            .into()),
-            ProcessLiveness::Exited(None) => Err(format!(
-                "hirsel host service main process (PID {pid}) exited before becoming ready; inspect journalctl -u hirsel.service"
-            )
-            .into()),
+            ProcessLiveness::Alive { starttime } => Ok(Self {
+                pid,
+                starttime,
+                unit,
+            }),
+            ProcessLiveness::Exited(state) => Err(Self::exited(pid, unit, state)),
         }
+    }
+
+    fn exited(pid: libc::pid_t, unit: &str, state: Option<char>) -> Error {
+        let detail = state.map_or_else(String::new, |state| format!(" (state {state})"));
+        format!("{unit} main process (PID {pid}) exited{detail} before becoming ready; inspect journalctl -u {unit}").into()
     }
 
     pub(super) fn check_alive(&self) -> Result<(), Error> {
@@ -51,23 +54,13 @@ impl MainProcess {
                     && current != initial
                 {
                     return Err(format!(
-                        "hirsel host service main process (PID {}) exited (PID reused) before becoming ready; inspect journalctl -u hirsel.service",
-                        self.pid
-                    )
-                    .into());
+                        "{} main process (PID {}) exited (PID reused) before becoming ready; inspect journalctl -u {}",
+                        self.unit, self.pid, self.unit
+                    ).into());
                 }
                 Ok(())
             }
-            ProcessLiveness::Exited(Some(state)) => Err(format!(
-                "hirsel host service main process (PID {}) exited (state {state}) before becoming ready; inspect journalctl -u hirsel.service",
-                self.pid
-            )
-            .into()),
-            ProcessLiveness::Exited(None) => Err(format!(
-                "hirsel host service main process (PID {}) exited before becoming ready; inspect journalctl -u hirsel.service",
-                self.pid
-            )
-            .into()),
+            ProcessLiveness::Exited(state) => Err(Self::exited(self.pid, self.unit, state)),
         }
     }
 }
@@ -180,21 +173,47 @@ pub(super) fn ready_loop(
 }
 
 /// ExecStartPost runs as the service UID. A completed start has answers from
-/// both durable stores. The manager owns the service startup deadline, and an
+/// the stores served by the unit. The manager owns the startup deadline, and an
 /// early exit of `$MAINPID` fails immediately instead of waiting for timeout.
 pub fn ready(options: &[hirsel_cli_args::HostReadyOption]) -> Result<(), Error> {
+    use hirsel_cli_args::HostReadyOption;
     let mut state = PathBuf::from(STATE);
+    let mut fleet_only = false;
     for option in options {
-        let hirsel_cli_args::HostReadyOption::HostState(dir) = option;
-        state = validate_abs_dir(dir, "--state", true)?;
+        match option {
+            HostReadyOption::HostState(dir) => state = validate_abs_dir(dir, "--state", true)?,
+            HostReadyOption::FleetOnly => fleet_only = true,
+        }
     }
-    let main_process = MainProcess::from_env()?;
+    let unit = if fleet_only {
+        FLEET_CONTROL_UNIT
+    } else {
+        HOST_UNIT
+    };
+    let main_process = MainProcess::from_env(unit)?;
     let mut helper: Option<PathBuf> = None;
-    ready_loop(&state, main_process.as_ref(), READY_POLL_INTERVAL, |dir| {
+    let mut fleet_ready = |dir: &Path| {
         let path = match &helper {
             Some(path) => path,
             None => helper.insert(crate::operator_cli::installed("fleet_ask")?),
         };
         probe_fleet_status(dir, path, main_process.as_ref())
-    })
+    };
+    if fleet_only {
+        loop {
+            if let Some(main) = &main_process {
+                main.check_alive()?;
+            }
+            if fleet_ready(&state)? {
+                return Ok(());
+            }
+            std::thread::sleep(READY_POLL_INTERVAL);
+        }
+    }
+    ready_loop(
+        &state,
+        main_process.as_ref(),
+        READY_POLL_INTERVAL,
+        fleet_ready,
+    )
 }
