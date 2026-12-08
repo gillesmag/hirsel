@@ -73,6 +73,7 @@ exec sleep 30"#;
         exchange(&mut launcher, &mut host, Request::Hello),
         Event::Inventory(vec![], vec![], vec![])
     );
+    let first_session = launcher.session.inventoried().unwrap();
     let bind = Request::Bind(group(), "127.0.0.1:0".into());
     let bound = exchange(&mut launcher, &mut host, bind);
     let address = launcher.listener_addr(&group()).unwrap();
@@ -89,6 +90,7 @@ exec sleep 30"#;
         launcher.turn(Duration::from_millis(20)).unwrap();
     }
     let mut host = connect(&mut launcher);
+    assert!(launcher.session.inventoried().is_none());
     let live = ChildState {
         child: serving(1),
         phase: Phase::Started,
@@ -100,6 +102,7 @@ exec sleep 30"#;
         exchanges(&mut launcher, &mut host, Request::Hello, 2),
         [Event::Inventory(vec![live], vec![], vec![]), owed()]
     );
+    assert_ne!(launcher.session.inventoried().unwrap(), first_session);
 
     // An end no host saw stays in the inventory until a host acknowledges it.
     write_frame(&mut host, &Request::Kill(serving(1))).unwrap();

@@ -28,6 +28,7 @@ pub(super) enum GroupAdmitState {
 }
 
 mod control;
+mod dev;
 #[cfg(test)]
 mod fixtures;
 mod front;
@@ -80,7 +81,7 @@ struct Process {
     /// A Hub's `places` stream (RUNNER-SPEC §14.5 "The places relay").
     places: Option<places::PlacesStream>,
     /// A dedicated serving child's sink region, let go when the process is.
-    _telemetry: Option<super::telemetry::Lease>,
+    telemetry: Option<spawn::ChildTelemetry>,
     stderr: Option<super::stderr_tail::StderrTail>,
 }
 
@@ -150,6 +151,8 @@ pub(super) struct ChildSupervisor {
     fronts: front::Fronts,
     pack_config: Option<std::sync::Arc<packed::PackConfig>>,
     named_packs: std::collections::BTreeMap<String, packed::PackHost>,
+    dev_workdir: Option<PathBuf>,
+    pub(super) dev_trace: Option<crate::dev_telemetry::Session>,
     pub(super) bucket: Option<super::seat::Credentials>,
     pub(super) flight: Option<super::flight::Recorder>,
     #[cfg(test)]
@@ -217,6 +220,8 @@ impl ChildSupervisor {
             fronts: front::Fronts::default(),
             pack_config: None,
             named_packs: Default::default(),
+            dev_workdir: None,
+            dev_trace: None,
             bucket: None,
             flight: None,
             #[cfg(test)]

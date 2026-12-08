@@ -187,10 +187,10 @@ def _dev_fixture_cache_impl(ctx):
         'mkdir -p "$5"; cache="$(cd "$5" && pwd)"; work="$scratch"',
         'export LLVM_SYS_231_PREFIX="$(cd "$6" && pwd)" TMPDIR="$work/tmp"; mkdir -p "$TMPDIR"',
         '/bin/sh "$testdata/dev_fixture.sh" "$libraries" "$testdata" "$work/workspace"',
-        'dev="$work/workspace/runner/.hirsel-dev"; mkdir -p "$dev/stores/1"; cd "$work/workspace"',
+        'dev="$work/workspace/runner/.hirsel-dev"; mkdir -p "$dev/stores/1/app"; cd "$work/workspace"',
         'build() {',
         '  sed "s/DEV_FIXTURE_RELEASE: u64 = 0u64/DEV_FIXTURE_RELEASE: u64 = $1u64/" "$testdata/dev_place.hirsel" > "$work/workspace/runner/dev_place.hirsel"',
-        '  XDG_CACHE_HOME="$cache" XDG_STATE_HOME="$cache/state" "$compiler" build "$work/workspace/runner" --store "$dev/compiler" --dir "$dev/stores/1"'
+        '  XDG_CACHE_HOME="$cache" XDG_STATE_HOME="$cache/state" "$compiler" build "$work/workspace/runner" --store "$dev/compiler" --dir "$dev/stores/1/app"'
         + ' --backend "$2" --source-core --source-std --runtime "$runtime" --libraries "$work/workspace/libraries"'
         + ' --set build.root_limit=1610612736 --set place.n_place=8388608'
         + ' --grant Clock --grant Random --grant Telemetry --grant Tasks --grant Process --grant Stderr --grant "Net=Listen 127.0.0.1/32 0-65535"'
@@ -254,6 +254,7 @@ def _place_test_install_impl(ctx):
         'mkdir -p "$root/libexec/hirsel"; cp "$7/supervisor" "$root/libexec/hirsel/supervisor"',
         'cp "$8" "$root/libexec/hirsel/pack_host"; cp "$9/store_desk" "$root/libexec/hirsel/store_desk"',
         'cp "${10}/local_bucket" "$root/libexec/hirsel/local_bucket"',
+        'cp "${11}/fleet_control" "${12}/fleet_janitor" "$root/libexec/hirsel/"',
         '"$compiler" toolchain-images "$root"',
     ])
     llvm = ctx.attrs._llvm[DefaultInfo].default_outputs[0]
@@ -265,6 +266,8 @@ def _place_test_install_impl(ctx):
                  ctx.attrs._supervisor[DefaultInfo].default_outputs[0],
                  ctx.attrs.pack_host[DefaultInfo].default_outputs[0], ctx.attrs._store_desk[DefaultInfo].default_outputs[0],
                  ctx.attrs._local_bucket[DefaultInfo].default_outputs[0],
+                 ctx.attrs._fleet_control[DefaultInfo].default_outputs[0],
+                 ctx.attrs._fleet_janitor[DefaultInfo].default_outputs[0],
                  hidden = ctx.attrs._llvm_libraries[DefaultInfo].default_outputs),
         env = _product_env(ctx),
         category = "place_test_install",
@@ -277,6 +280,8 @@ _place_test_install = rule(
         "pack_host": attrs.dep(),
         "_local_bucket": attrs.dep(default = "root//:toolchain-helpers[local_bucket]"),
         "_store_desk": attrs.dep(default = "root//:toolchain-helpers[store_desk]"),
+        "_fleet_control": attrs.dep(default = "root//:toolchain-helpers[fleet_control]"),
+        "_fleet_janitor": attrs.dep(default = "root//:toolchain-helpers[fleet_janitor]"),
         "product_jobs": attrs.int(),
         "hirsel": attrs.dep(),
         "runtime": attrs.dep(),

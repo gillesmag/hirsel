@@ -1,6 +1,6 @@
 use crate::launch_settings::DevTiming;
 use crate::launcher::{
-    dev::{self as launcher, DevChild, DevIngress, Open, Packed, Packing},
+    dev::{self as launcher, DevChild, Open, Packed, Packing},
     session::{HostReply, InstallRefusal, PlaceReady, Status},
     store_open::{CurrentStore, StoreId},
 };
@@ -154,9 +154,7 @@ struct Supervisor<'a> {
     options: &'a Options,
     directory: &'a directory::Directory,
     listener: TcpListener,
-    /// Started for the member's first Place that serves in a process of its own.
-    ingress: Option<DevIngress>,
-    /// Started for the member's first packed Place.
+    /// The Catalog and launcher for the member's serving Place.
     packed: Option<Packed>,
     /// The arguments that build the cycle's image as an executable.
     executable_args: Vec<String>,
@@ -204,68 +202,23 @@ impl<'a> Supervisor<'a> {
         store: Option<StoreId>,
         version: Option<u64>,
     ) -> Result<Open, Error> {
-        if image.packed.is_some() {
-            return self.open_packed(image, store, version);
+        if image.is_place() {
+            return self.open_catalogued(image, store, version);
         }
         let executable = self.directory.image(image.reference.number);
-        if image.describe.is_none() {
-            let mut child = launcher::start_plain(
-                launcher::plain(&executable, &self.options.arguments),
-                &self.options.workdir,
-                &self.listener,
-                self.options.timing,
-                self.places(&executable)?,
-            )?;
-            if let Some(status) = child.exited()? {
-                self.ended(status)?;
-                return Ok(Open::Unproved(format!(
-                    "program exited during launch: {status:?}"
-                )));
-            }
-            return Ok(Open::Ready(Some(child), None));
-        }
-        self.directory.verify_path()?;
-        let generation = image.reference.number;
-        let command = launcher::command(
-            &executable,
-            self.options.n_place,
-            store,
-            Some(generation),
-            None,
-            &self.options.arguments,
-        );
-        // The harness and the ingress are separate fields, borrowed apart below.
-        let places = match self.places(&executable)? {
-            Some(_) => self.places.get(),
-            None => None,
-        };
-        let ingress = match &mut self.ingress {
-            Some(ingress) => ingress,
-            ingress => ingress.insert(DevIngress::start(
-                self.options.platform_host.as_deref(),
-                &self.directory.root,
-                crate::launcher::place_key(&self.options.name),
-            )?),
-        };
-        Ok(launcher::open(
-            command,
+        let mut child = launcher::start_plain(
+            launcher::plain(&executable, &self.options.arguments),
             &self.options.workdir,
-            (ingress, &self.listener, generation),
-            &self.directory.root.join("scratch"),
-            self.directory.store_fd(),
-            |ready| {
-                ready.check_registration(
-                    version,
-                    store,
-                    self.options.n_place,
-                    image.reference.identity,
-                )
-            },
+            &self.listener,
             self.options.timing,
-            places,
-            Some(self.telemetry.clone()),
-            stopped,
-        )?)
+            self.places(&executable)?,
+        )?;
+        if let Some(status) = child.exited()? {
+            return Ok(Open::Unproved(format!(
+                "program exited during launch: {status:?}"
+            )));
+        }
+        Ok(Open::Ready(Some(child), None))
     }
 
     fn serve(
@@ -447,7 +400,7 @@ impl<'a> Supervisor<'a> {
             && active.child.is_none()
             && let Some(packed) = &mut self.packed
         {
-            packed.stop(&stopped)?;
+            packed.stop()?;
         }
         Ok(())
     }
@@ -490,15 +443,6 @@ impl<'a> Supervisor<'a> {
             Some(packed) => packed.turn()?,
             None => None,
         };
-        // A Place whose ingress ended has no Front left. It is stopped and started again.
-        if let Some(ingress) = &mut self.ingress
-            && ingress.lost()?
-            && let Some(Serving {
-                child: Some(child), ..
-            }) = &self.active
-        {
-            child.stop();
-        }
         let ended = match self.active.as_mut() {
             Some(Serving {
                 child: Some(child), ..
@@ -612,14 +556,14 @@ impl<'a> Supervisor<'a> {
         &mut self,
         candidate: Image,
         generation: directory::Generation<'a>,
-        current: CurrentStore,
+        (store, activation, predecessor): (StoreId, u64, [u8; 32]),
         old: Option<ImageRef>,
     ) -> Result<(), Error> {
         let pending = Pending {
             old,
-            predecessor: current.binding,
+            predecessor,
             new: candidate.reference,
-            store: current.id,
+            store,
             installed: None,
         };
         self.directory.sync_image(candidate.reference.number)?;
@@ -645,21 +589,12 @@ impl<'a> Supervisor<'a> {
         } else {
             self.directory.image(candidate.reference.number)
         };
-        let command = launcher::command(
-            &executable,
-            self.options.n_place,
-            Some(current.id),
-            None,
-            Some(current.binding),
+        let image = crate::launcher::Image::dev_executable(&executable, self.options.n_place)?;
+        self.ensure_place_launcher()?;
+        let reply = self.packed.as_mut().expect("launched Catalog").install(
+            image,
             &self.options.arguments,
-        );
-        let reply = launcher::install(
-            command,
-            &self.options.workdir,
-            &self.directory.root.join("scratch"),
-            self.directory.store_fd(),
-            self.options.timing,
-            self.places(&executable)?,
+            (store, activation, predecessor),
             stopped,
         );
         if stopped() {
@@ -674,7 +609,7 @@ impl<'a> Supervisor<'a> {
                 };
                 self.locator.pending = Some(pending);
                 self.directory.save(&self.locator)?;
-                if let Err(error) = self.try_reopen(candidate, Some(current.id), Some(version))? {
+                if let Err(error) = self.try_reopen(candidate, Some(store), Some(version))? {
                     self.broken("start failed", &error);
                     self.pending(pending, error);
                 }
@@ -724,24 +659,19 @@ impl<'a> Supervisor<'a> {
         }
         if let Some(active) = &self.active {
             // An edit of a packed Place stages in its serving Runner.
-            if active.child.is_none() && candidate.packed.is_some() {
+            if active.image.packed.is_some() && candidate.packed.is_some() {
                 self.stage(candidate, generation)?;
                 return Ok(false);
             }
             let old = active.image.reference;
-            if let Some(id) = active.store().0
+            if let (Some(id), Some(activation)) = active.store()
                 && candidate.describe.is_some()
                 && old.identity != candidate.reference.identity
             {
                 self.migrate(
                     candidate,
                     generation,
-                    CurrentStore {
-                        id,
-                        binding: old.identity,
-                        n_place: self.options.n_place,
-                        claimed: false,
-                    },
+                    (id, activation, old.identity),
                     Some(old),
                 )?;
                 return Ok(false);
@@ -755,17 +685,23 @@ impl<'a> Supervisor<'a> {
             .filter(|_| candidate.is_place())
             .map_or((None, None), |(_, selection)| selection);
         self.stop_place()?;
-        let packed = candidate.packed.is_some();
         match self.open(&mut candidate, store, version) {
             Ok(Open::Ready(child, proof)) => self.serve(candidate, child, proof, Some(generation)),
-            Ok(Open::Refused(HostReply::Current(_, read))) if version.is_none() || packed => {
+            Ok(Open::Refused(HostReply::Current(activation, read)))
+                if version.is_none_or(|expected| expected == activation) =>
+            {
                 match CurrentStore::read(&read) {
                     Ok(current) if current.binding != candidate.reference.identity => {
                         let old = self
                             .locator
                             .active
                             .filter(|old| old.identity == current.binding);
-                        self.migrate(candidate, generation, current, old)
+                        self.migrate(
+                            candidate,
+                            generation,
+                            (current.id, activation, current.binding),
+                            old,
+                        )
                     }
                     Ok(_) => {
                         self.broken(
@@ -941,7 +877,6 @@ fn serve_place(
         options: &options,
         directory: &directory,
         listener,
-        ingress: None,
         packed: None,
         executable_args: Vec::new(),
         public: address,

@@ -14,6 +14,7 @@ pkg_v1.Package(
     sources: [
         ("platform.hirsel", "platform"),
         ("platform-deploy.hirsel", "platform"),
+        ("platform-dev.hirsel", "platform"),
         ("host-settings.hirsel", "platform"),
         ("host-policy.hirsel", "platform"),
         ("platform-driver.hirsel", "platform"),

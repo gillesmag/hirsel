@@ -47,6 +47,16 @@ pub fn with_socket_path<T: Send>(
     operation(&path)
 }
 
+pub(crate) fn connect_socket(
+    directory: &std::path::Path,
+    name: &str,
+) -> std::io::Result<std::os::unix::net::UnixStream> {
+    let dir = std::fs::File::open(directory)?;
+    with_socket_path(&dir, std::path::Path::new(name), |socket| {
+        std::os::unix::net::UnixStream::connect(socket)
+    })
+}
+
 /// The installed system service separates its launcher from the workload subtree.
 #[cfg(target_os = "linux")]
 pub(crate) fn workload_delegation(member: &std::path::Path) -> Option<&std::path::Path> {

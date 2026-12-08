@@ -1,14 +1,10 @@
 use super::PackageLaw;
-use crate::launcher::{
-    dev::{self, Open},
-    session::{HostReply, InstallRefusal},
-    store_open::StoreId,
-};
+use crate::launcher::store_open::StoreId;
 use serde_json::Value;
 use std::{
     fs::{self, File},
     io::{Read, Write},
-    net::{TcpListener, TcpStream},
+    net::TcpStream,
     os::{
         fd::AsRawFd,
         unix::fs::{MetadataExt, symlink},
@@ -53,13 +49,9 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// The install laws execute each generation's seed/probe and interrupt its install process.
-    /// A loopback UDP bind grant selects the dedicated executor for those generations.
+    /// A loopback UDP bind grant selects the dedicated executor for install laws.
     fn dedicated() -> Self {
         Self {
-            // The source driver links the standalone fault fixture against the host libc,
-            // where the install law can interpose the reply write and Store lock.
-            compiler: place_starter::input("HIRSEL_DEV_TEST_DRIVER"),
             dev_args: &[
                 "--grant",
                 "Net=Listen 127.0.0.1/32 0-65535;UdpBind 127.0.0.1/32 32000-32000",
@@ -213,7 +205,7 @@ impl Fixture {
 
     fn wait_unlocked(&self) {
         let deadline = Instant::now() + Duration::from_secs(5);
-        let lock = File::open(self.store().join("LOCK")).unwrap();
+        let lock = File::open(self.store()).unwrap();
         loop {
             // SAFETY: the descriptor belongs to the fixture and is held only for this check.
             if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
@@ -221,94 +213,34 @@ impl Fixture {
             }
             assert!(
                 Instant::now() < deadline,
-                "parent death did not release LOCK"
+                "parent death did not release the Store supervisor lock"
             );
             std::thread::sleep(Duration::from_millis(20));
         }
     }
 
-    fn probe(
-        &self,
-        executable: &Path,
-        expected: Option<StoreId>,
-        version: u64,
-        value: u64,
-    ) -> StoreId {
-        let store = File::open(self.store()).unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let scratch = self.law.path("runner/.hirsel-dev/scratch");
-        let description = crate::sdk_command::describe_at(
-            executable,
-            ALLOWANCE,
-            Duration::from_secs(10),
-            Some(self.law.dir.path()),
+    fn probe(&self, dev: &Dev, version: u64, value: u64) -> StoreId {
+        let address = diff_law::dev_public_address(dev);
+        let mut socket = TcpStream::connect(&address).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        write!(
+            socket,
+            "GET /hirsel/status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
         )
         .unwrap();
-        let (_, binding) = hirsel_sdk::Describe::read_with_identity(&description).unwrap();
-        let mut ingress =
-            dev::DevIngress::start(Some(&place_starter::platform_host()), &scratch, None).unwrap();
-        let Open::Ready(child, Some(proof)) = dev::open(
-            dev::command(executable, ALLOWANCE, expected, Some(1), None, &[]),
-            self.law.dir.path(),
-            (&mut ingress, &listener, 1),
-            &scratch,
-            store.as_raw_fd(),
-            |ready| ready.check_registration(Some(version), expected, ALLOWANCE, binding),
-            crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap(),
-            None,
-            None,
-            || false,
-        )
-        .unwrap() else {
-            panic!("plain reopen failed for {}", executable.display());
-        };
-        assert_eq!(proof.version, version);
-        let get = |path| {
-            let mut socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-            socket
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            write!(
-                socket,
-                "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-            )
-            .unwrap();
-            let mut answer = String::new();
-            socket.read_to_string(&mut answer).unwrap();
-            assert!(answer.starts_with("HTTP/1.1 200 "), "{path}: {answer}");
-            answer.split_once("\r\n\r\n").unwrap().1.to_owned()
-        };
-        let status: Value = serde_json::from_str(&get("/hirsel/status")).unwrap();
+        let mut response = String::new();
+        socket.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
+        let status: Value =
+            serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
         assert_eq!(status["phase"], "ready");
         assert_eq!(status["n_place"], ALLOWANCE);
-        drop(child);
-        let read = Command::new(executable)
-            .arg("read-fixture")
-            .output()
-            .unwrap();
-        assert!(
-            String::from_utf8_lossy(&read.stderr).contains(&format!("fixture value {value}\n")),
-            "{}",
-            String::from_utf8_lossy(&read.stderr)
-        );
-        (proof.store_hi, proof.store_lo)
-    }
-
-    fn install(&self, image: &Path, id: StoreId, predecessor: &Value) -> Option<HostReply> {
-        let store = File::open(self.store()).unwrap();
-        let scratch = self.law.path("runner/.hirsel-dev/scratch");
-        let digest = serde_json::from_value(predecessor["identity"].clone()).unwrap();
-        let command = dev::command(image, ALLOWANCE, Some(id), None, Some(digest), &[]);
-        dev::install(
-            command,
-            self.law.dir.path(),
-            &scratch,
-            store.as_raw_fd(),
-            crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap(),
-            None,
-            || false,
-        )
-        .unwrap()
+        assert!(dev.log().contains(&format!("activation {version},")));
+        let read = diff_law::dev_call_entry(self, &address, "runner/dev_fixture_read", &[]);
+        assert_eq!(read["value"].as_u64(), Some(value));
+        loopback_law::store_id(&self.store())
     }
 
     fn vectors(&self) {
@@ -444,81 +376,58 @@ fn logged_version(log: &str) -> u64 {
         .unwrap()
 }
 
-fn seed_old(fixture: &Fixture) -> (Value, PathBuf, StoreId) {
+fn seed_old(fixture: &Fixture) -> (Value, StoreId) {
     let mut old = fixture.dev("old", &[]);
     old.wait_for(PUBLIC);
     let old_ref = fixture.state()[2]["active"].clone();
-    let old_image = fixture.executable(&old_ref);
-    let first = old.stop();
-    assert!(first.contains("activation 1,"));
-    let seeded = Command::new(&old_image)
-        .arg("seed-fixture")
-        .output()
-        .unwrap();
-    assert!(
-        seeded.status.success(),
-        "{}",
-        String::from_utf8_lossy(&seeded.stderr)
-    );
-    let id = fixture.probe(&old_image, None, 1, 271828);
-    // Dev prunes a generation once a later one supersedes it, so the outside writer that
-    // reinstalls the predecessor holds its own copy of the image.
-    let held = fixture.law.path("predecessor");
-    fs::create_dir_all(&held).unwrap();
-    let held = held.join("place");
-    fs::copy(&old_image, &held).unwrap();
-    (old_ref, held, id)
+    let address = diff_law::dev_public_address(&old);
+    diff_law::dev_call_entry(fixture, &address, "runner/dev_fixture_seed", &[]);
+    let id = fixture.probe(&old, 1, 271828);
+    old.stop();
+    (old_ref, id)
 }
 
-fn activate_release_two(fixture: &Fixture, old_ref: &Value) -> (Value, PathBuf, u64) {
+fn activate_release_two(fixture: &Fixture, old_ref: &Value, id: StoreId) -> (Value, Vec<u8>, u64) {
     fixture.release(2);
     let mut changed = fixture.dev("changed", &[]);
     changed.wait_for(PUBLIC);
     let new_ref = fixture.state()[2]["active"].clone();
-    let new_image = fixture.executable(&new_ref);
+    let new_image = fs::read(fixture.executable(&new_ref)).unwrap();
     assert_ne!(old_ref["identity"], new_ref["identity"]);
-    let changed = changed.stop();
-    let version: u64 = changed
-        .split_once("installed activation ")
-        .unwrap()
-        .1
-        .lines()
-        .next()
-        .unwrap()
-        .parse()
-        .unwrap();
+    let log = changed.log();
+    let version = logged_version(&log);
     assert!(version > 1);
-    assert!(changed.contains(&format!("activation {version},")));
-    // Dev prunes a generation once a later one supersedes it (such as a backend switch),
-    // so preserve a copy of the release-two image for later comparison and install checks.
-    let held = fixture.law.path("release-two");
-    fs::create_dir_all(&held).unwrap();
-    let held = held.join("place");
-    fs::copy(&new_image, &held).unwrap();
-    (new_ref, held, version)
+    assert!(log.contains(&format!("installed activation {version}\n")));
+    assert_eq!(fixture.probe(&changed, version, 271830), id);
+    changed.stop();
+    (new_ref, new_image, version)
 }
 
-fn restore_predecessor(
-    fixture: &Fixture,
-    old_ref: &Value,
-    old_image: &Path,
-    new_ref: &Value,
-    new_image: &Path,
-    id: StoreId,
-) {
-    // A non-dev writer can install after a dev supervisor stops its predecessor.
-    let old_version = match fixture.install(old_image, id, new_ref) {
-        Some(HostReply::Installed(version, false)) => version,
-        reply => panic!("outside writer did not install: {reply:?}"),
-    };
-    let binding: Vec<u8> = serde_json::from_value(old_ref["identity"].clone()).unwrap();
+fn restore_predecessor(fixture: &Fixture, old_ref: &Value, id: StoreId, activation: u64) -> u64 {
+    // A second dev workspace installs OLD through the Catalog with the same Store selected.
+    // The first workspace still holds its own saved locator for NEW.
+    let outside = Fixture::dedicated();
+    let store = fixture.store();
+    let mut dev = outside.dev("outside-writer", &["--store", store.to_str().unwrap()]);
+    dev.wait_for(PUBLIC);
+    let log = dev.log();
+    let old_version = logged_version(&log);
+    assert!(old_version > activation);
+    assert!(log.contains(&format!("installed activation {old_version}\n")));
     assert_eq!(
-        fixture.install(new_image, id, new_ref),
-        Some(HostReply::InstallRefused(InstallRefusal::Predecessor(
-            binding
-        )))
+        outside.state()[2]["active"]["identity"],
+        old_ref["identity"]
     );
-    assert_eq!(fixture.probe(old_image, Some(id), old_version, 271828), id);
+    assert_eq!(loopback_law::store_id(&store), id);
+    let read = diff_law::dev_call_entry(
+        &outside,
+        &diff_law::dev_public_address(&dev),
+        "runner/dev_fixture_read",
+        &[],
+    );
+    assert_eq!(read["value"].as_u64(), Some(271828));
+    dev.stop();
+    old_version
 }
 
 #[test]
@@ -530,7 +439,7 @@ fn package_dev_s1_recovers_before_state_publication_and_after_refused_edits() {
     fixture.wait_unlocked();
     assert!(!fixture.law.path("runner/.hirsel-dev/state.json").exists());
 
-    let (old_ref, old_image, id) = seed_old(&fixture);
+    let (old_ref, id) = seed_old(&fixture);
 
     let mut live = fixture.dev("live", &[]);
     live.wait_for(PUBLIC);
@@ -550,15 +459,15 @@ fn package_dev_s1_recovers_before_state_publication_and_after_refused_edits() {
     // A schema that faults over describe's empty store names the migration.
     fixture.release(3);
     live.wait_for("still serving: Migrate: the migration faulted");
+    assert_eq!(fixture.probe(&live, 1, 271828), id);
     live.stop();
-    assert_eq!(fixture.probe(&old_image, Some(id), 1, 271828), id);
 }
 
 #[test]
 fn package_dev_s1_recovers_before_store_install() {
     let fixture = Fixture::dedicated();
     fixture.prepare_faults();
-    let (old_ref, old_image, id) = seed_old(&fixture);
+    let (old_ref, id) = seed_old(&fixture);
 
     fixture.release(2);
     let (before_cut, cut) = fixture.fault("before-cut", "hold-before");
@@ -566,55 +475,59 @@ fn package_dev_s1_recovers_before_store_install() {
     fixture.wait_unlocked();
     let mut recovered = fixture.dev("before-recovered", &[]);
     recovered.wait_for("OLD reopened");
+    assert_eq!(fixture.probe(&recovered, 1, 271828), id);
     assert!(!recovered.stop().contains("installed activation"));
-    assert_eq!(fixture.probe(&old_image, Some(id), 1, 271828), id);
 
     let (mut lost_before, cut) = fixture.fault("lost-before", "exit-before");
     lost_before.wait_for("OLD reopened");
     assert!(cut.exists());
+    assert_eq!(fixture.probe(&lost_before, 1, 271828), id);
     assert!(!lost_before.stop().contains("installed activation"));
-    assert_eq!(fixture.probe(&old_image, Some(id), 1, 271828), id);
-    activate_release_two(&fixture, &old_ref);
+    activate_release_two(&fixture, &old_ref, id);
 }
 
 #[test]
 fn package_dev_s1_persistence_and_fencing() {
     let fixture = Fixture::dedicated();
-    let (old_ref, old_image, id) = seed_old(&fixture);
-    let (new_ref, new_image, version) = activate_release_two(&fixture, &old_ref);
+    let (old_ref, id) = seed_old(&fixture);
+    let (new_ref, new_image, version) = activate_release_two(&fixture, &old_ref, id);
 
     let mut same = fixture.dev("same", &[]);
     same.wait_for(PUBLIC);
+    assert_eq!(fixture.probe(&same, version, 271830), id);
     let same = same.stop();
     assert!(same.contains(&format!("activation {version},")));
     assert!(!same.contains("installed activation"));
-    assert_eq!(fixture.probe(&new_image, Some(id), version, 271830), id);
 
     let mut backend = fixture.dev("backend", &["--backend", "llvm"]);
     backend.wait_for(PUBLIC);
     let backend_ref = fixture.state()[2]["active"].clone();
     let backend_image = fixture.executable(&backend_ref);
     assert_eq!(backend_ref["identity"], new_ref["identity"]);
-    assert_ne!(
-        fs::read(backend_image).unwrap(),
-        fs::read(&new_image).unwrap()
-    );
+    assert_ne!(fs::read(backend_image).unwrap(), new_image);
+    assert_eq!(fixture.probe(&backend, version, 271830), id);
     let backend = backend.stop();
     assert_eq!(logged_version(&backend), version);
     assert!(!backend.contains("installed activation"));
 
-    restore_predecessor(&fixture, &old_ref, &old_image, &new_ref, &new_image, id);
+    let outside = restore_predecessor(&fixture, &old_ref, id, version);
+    let mut recovered = fixture.dev("outside-recovered", &[]);
+    recovered.wait_for(PUBLIC);
+    let new_version = logged_version(&recovered.log());
+    assert!(new_version > outside);
+    assert_eq!(fixture.probe(&recovered, new_version, 271830), id);
+    assert!(recovered.stop().contains("installed activation"));
 }
 
 #[test]
 fn package_dev_s1_recovers_after_store_install() {
     let fixture = Fixture::dedicated();
     fixture.prepare_faults();
-    let (old_ref, old_image, id) = seed_old(&fixture);
-    let (new_ref, new_image, _) = activate_release_two(&fixture, &old_ref);
-    restore_predecessor(&fixture, &old_ref, &old_image, &new_ref, &new_image, id);
+    let (old_ref, id) = seed_old(&fixture);
+    let (new_ref, _, version) = activate_release_two(&fixture, &old_ref, id);
+    let outside = restore_predecessor(&fixture, &old_ref, id, version);
 
-    let lock = File::open(fixture.store().join("LOCK")).unwrap();
+    let lock = File::open(fixture.store()).unwrap();
     // SAFETY: acquire a writer lock on the test's own store for the held case.
     assert_eq!(
         unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
@@ -622,7 +535,7 @@ fn package_dev_s1_recovers_after_store_install() {
     );
     let mut held = fixture.dev("held", &[]);
     assert_eq!(held.status().code(), Some(2));
-    assert!(held.log().contains("Held"));
+    assert!(held.log().contains("already supervising store"));
     drop(lock);
 
     let (after_cut, cut) = fixture.fault("after-cut", "hold-after");
@@ -634,18 +547,10 @@ fn package_dev_s1_recovers_after_store_install() {
     recovered.wait_for(PUBLIC);
     let after_ref = fixture.state()[2]["active"].clone();
     assert_eq!(after_ref["identity"], new_ref["identity"]);
-    let after = recovered.stop();
-    assert!(!after.contains("installed activation"));
-    let after_version = logged_version(&after);
-    assert_eq!(
-        fixture.probe(
-            &fixture.executable(&after_ref),
-            Some(id),
-            after_version,
-            271830
-        ),
-        id
-    );
+    let after_version = logged_version(&recovered.log());
+    assert!(after_version > outside);
+    assert_eq!(fixture.probe(&recovered, after_version, 271830), id);
+    assert!(!recovered.stop().contains("installed activation"));
 
     // Release 4 keeps the schema and distinguishes its read from release 2.
     fixture.release(4);
@@ -654,17 +559,10 @@ fn package_dev_s1_recovers_after_store_install() {
     assert!(cut.exists());
     let lost_ref = fixture.state()[2]["active"].clone();
     assert_ne!(lost_ref["identity"], after_ref["identity"]);
-    let lost = lost_after.stop();
-    assert!(!lost.contains("installed activation"));
-    assert_eq!(
-        fixture.probe(
-            &fixture.executable(&lost_ref),
-            Some(id),
-            logged_version(&lost),
-            271832
-        ),
-        id
-    );
+    let lost_version = logged_version(&lost_after.log());
+    assert!(lost_version > after_version);
+    assert_eq!(fixture.probe(&lost_after, lost_version, 271832), id);
+    assert!(!lost_after.stop().contains("installed activation"));
 }
 
 #[test]
@@ -675,7 +573,8 @@ fn package_dev_public_identity_vectors() {
 #[test]
 fn package_dev_s1_excludes_conflicting_store_supervisors() {
     let fixture = Fixture::new();
-    let supplied = fixture.law.path("supplied");
+    // The selected directory can exceed the platform's Unix socket path limit.
+    let supplied = fixture.law.path(&"supplied".repeat(16));
     fs::create_dir(&supplied).unwrap();
     fs::write(supplied.join("original"), b"user file").unwrap();
     let supplied = supplied.to_str().unwrap();
@@ -701,6 +600,9 @@ fn package_dev_s1_excludes_conflicting_store_supervisors() {
         ],
     );
     external.wait_for(PUBLIC);
+    let at = diff_law::dev_public_address(&external);
+    diff_law::dev_call_entry(&fixture, &at, "runner/dev_fixture_seed", &[]);
+    let id = loopback_law::store_id(Path::new(supplied));
     let other_server = fixture.law.path("store");
     let runtime = fixture.law.path("other-runtime");
     fs::create_dir(&runtime).unwrap();
@@ -713,6 +615,17 @@ fn package_dev_s1_excludes_conflicting_store_supervisors() {
     let error = String::from_utf8_lossy(&conflict.stderr);
     assert!(error.contains("already supervising store"), "{error}");
     external.stop();
+    let mut reopened = fixture.dev("supplied-reopened", &["--store", supplied]);
+    reopened.wait_for(PUBLIC);
+    assert_eq!(loopback_law::store_id(Path::new(supplied)), id);
+    let read = diff_law::dev_call_entry(
+        &fixture,
+        &diff_law::dev_public_address(&reopened),
+        "runner/dev_fixture_read",
+        &[],
+    );
+    assert_eq!(read["value"].as_u64(), Some(271828));
+    reopened.stop();
     assert_eq!(
         fs::read(Path::new(supplied).join("original")).unwrap(),
         b"user file"
@@ -731,7 +644,7 @@ fn package_dev_s1_store_ownership() {
     original.wait_for(PUBLIC);
     original.stop();
     let store = fixture.store();
-    let lock = File::open(store.join("LOCK")).unwrap();
+    let lock = File::open(&store).unwrap();
     let inode = lock.metadata().unwrap().ino();
     // SAFETY: this descriptor points to this test's store lock.
     assert_eq!(
@@ -773,7 +686,7 @@ fn package_dev_s1_store_ownership() {
     later.wait_for(PUBLIC);
     later.stop();
 
-    assert_eq!(fs::metadata(store.join("LOCK")).unwrap().ino(), inode);
+    assert_eq!(fs::metadata(&store).unwrap().ino(), inode);
     assert!(fs::symlink_metadata(new_store).unwrap().is_symlink());
     assert_eq!(fs::read(stores.join("3/keep")).unwrap(), b"unowned");
     assert!(stores.join("4/keep.hirsel").is_file());
@@ -793,14 +706,13 @@ fn package_dev_releases_held_runs() {
     fixture.prepare_faults();
     let mut old = fixture.dev("old", &[]);
     old.wait_for(PUBLIC);
-    let old_image = fixture.executable(&fixture.state()[2]["active"]);
-    old.stop();
-    let seeded = Command::new(&old_image).arg("seed-held").output().unwrap();
-    assert!(
-        seeded.status.success(),
-        "{}",
-        String::from_utf8_lossy(&seeded.stderr)
+    diff_law::dev_call_entry(
+        &fixture,
+        &diff_law::dev_public_address(&old),
+        "runner/dev_fixture_seed_held",
+        &[],
     );
+    old.stop();
 
     // A hot redeploy: the loop serves OLD, then the source changes under it.
     let (mut live, cut) = fixture.fault("held-live", "hold-after");
@@ -820,34 +732,35 @@ fn package_dev_releases_held_runs() {
 
     // The install committed and NEW's head has not started: read the settled row.
     let new_ref = fixture.state()[2]["pending"]["new"].clone();
-    let new_image = fixture.executable(&new_ref);
     let identity: Vec<u8> = serde_json::from_value(new_ref["identity"].clone()).unwrap();
     let identity = hirsel_core_ids::hex::encode(&identity);
-    let held = |image: &Path| {
-        let read = Command::new(image)
-            .args(["read-held", &identity])
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&read.stderr).into_owned();
-        assert!(read.status.success(), "{stderr}");
-        stderr
-            .lines()
-            .find_map(|line| line.strip_prefix("held "))
-            .unwrap_or_else(|| panic!("no held line: {stderr}"))
-            .to_owned()
+    let held = |dev: &Dev| {
+        let answer = diff_law::dev_call_entry(
+            &fixture,
+            &diff_law::dev_public_address(dev),
+            "runner/dev_fixture_read_held",
+            &["--identity", &identity],
+        );
+        answer["value"].as_str().unwrap().to_owned()
     };
+
+    // Recover NEW with trigger execution paused by the fixture so we can inspect
+    // the row the install committed before another attempt can change it.
+    let mut inspect = fixture.dev("held-inspect", &["--", "inspect-held"]);
+    inspect.wait_for(PUBLIC);
     assert_eq!(
-        held(&new_image),
+        held(&inspect),
         "waiting=true parked=false cancel=false stamped=true attempt=1 due=7"
     );
+    assert!(!inspect.stop().contains("installed activation"));
 
-    // Dev recovers through a plain reopen of NEW, which serves, and installs nothing again.
     let mut recovered = fixture.dev("held-recovered", &[]);
     recovered.wait_for(PUBLIC);
     assert_eq!(
         fixture.state()[2]["active"]["identity"],
         new_ref["identity"]
     );
+    assert_eq!(held(&recovered), "returned=2002");
     assert!(!recovered.stop().contains("installed activation"));
 }
 

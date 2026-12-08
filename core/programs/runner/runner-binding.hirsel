@@ -464,6 +464,10 @@ fn launch_env() -> LaunchEnv {
     )
 }
 
+fn managed_store_launch(env: LaunchEnv) -> bool noalloc {
+    env.wake || option.is_some(env.install) || option.is_some(env.predecessor)
+}
+
 // RUNNER-SPEC §14.6: the one source of a Bucket open's ClaimAuth. A managed
 // launch (a wake or install child, the only launches the runtime gives a move
 // envelope) takes the envelope's auth and nothing else: auth on the Options or
@@ -472,7 +476,7 @@ fn launch_env() -> LaunchEnv {
 // a managed launch keeps the auth it put on its backing.
 fn launch_open_auth(mut opening: store.Opening) -> Result[(), store.Error] {
     let env = launch_env()
-    if env.wake || env.install != None {
+    if managed_store_launch(env) {
         opening.claim_auth = match env.move_envelope {
             Some(payload) => decode_claim_auth(launch_bytes(payload))?,
             None => None,

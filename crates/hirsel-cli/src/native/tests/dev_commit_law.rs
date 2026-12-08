@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn dev_save_pack_commit_budget() {
     let mut fixture = Fixture::dedicated();
-    let (seeded, _, store) = seed_old(&fixture);
+    let (seeded, store) = seed_old(&fixture);
     fixture.trace_commit = true;
     let mut dev = fixture.dev("pack-budget", &["--set", "host.dev.rescan=3600000"]);
     dev.wait_for(PUBLIC);
@@ -71,7 +71,7 @@ fn dev_save_pack_commit_budget() {
     let new = fixture.state()[2]["active"].clone();
     assert!(new["number"].as_u64().unwrap() > old["number"].as_u64().unwrap());
     assert_ne!(new["identity"], old["identity"]);
-    let log = dev.stop();
+    let log = dev.log();
     let changed = work_since(start, &log);
     assert!(changed["compiled"].as_u64().unwrap() > 0, "{changed}");
     assert_eq!(changed["linked"], true, "{changed}");
@@ -84,8 +84,6 @@ fn dev_save_pack_commit_budget() {
         .unwrap()
         .parse()
         .unwrap();
-    assert_eq!(
-        fixture.probe(&fixture.executable(&new), Some(store), version, 271832),
-        store
-    );
+    assert_eq!(fixture.probe(&dev, version, 271832), store);
+    dev.stop();
 }

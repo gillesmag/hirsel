@@ -12,7 +12,7 @@ use crate::fleet_dev::{
 use crate::launch_settings::Assignments;
 
 use super::ready::{READ, Readiness, ReadyEvent, Watch};
-use super::{seat, session::Seat};
+use super::{Images, Launcher, found::Controller, seat, session::Seat};
 
 type Error = Box<dyn std::error::Error>;
 
@@ -24,7 +24,7 @@ pub(super) struct Bucket {
 }
 
 impl Bucket {
-    pub(super) fn start(
+    fn start(
         poll: &Readiness,
         state: &Path,
         profile: &LocalFleetProfile,
@@ -94,6 +94,30 @@ impl Bucket {
                 "local_bucket stopped; inspect its service log",
             ));
         }
+        Ok(())
+    }
+}
+
+impl<I: Images> Launcher<I> {
+    pub(super) fn start_local_bucket(
+        &mut self,
+        state: &Path,
+        profile: &LocalFleetProfile,
+    ) -> Result<(), Error> {
+        let (bucket, worker) = Bucket::start(&self.poll, state, profile)?;
+        self.supervisor.bucket = Some(worker);
+        self.local_bucket = Some(bucket);
+        Ok(())
+    }
+
+    pub(super) fn start_founder(&mut self, state: &Path, listen: &str) -> Result<(), Error> {
+        self.controller = Some(Controller::start(
+            &self.poll,
+            state,
+            listen,
+            true,
+            self.local_bucket.as_ref(),
+        )?);
         Ok(())
     }
 }

@@ -5,7 +5,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     os::{
-        fd::{AsRawFd, RawFd},
+        fd::AsRawFd,
         unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
@@ -61,6 +61,10 @@ impl Generation<'_> {
     }
 
     pub(super) fn keep(mut self) {
+        self.preserve();
+    }
+
+    pub(super) fn preserve(&mut self) {
         self.kept = true;
     }
 }
@@ -328,6 +332,10 @@ impl Directory {
             )
             .into());
         }
+        if store.join("LOCK").try_exists()? {
+            return Err("a Directory dev Store cannot open on local_bucket. Use hirsel dev --fresh or choose a new --store directory".into());
+        }
+        crate::launcher::private_dir(store.join("app"))?;
         let directory = Self {
             root,
             store,
@@ -370,10 +378,6 @@ impl Directory {
             );
         }
         Ok(())
-    }
-
-    pub(super) fn store_fd(&self) -> RawFd {
-        self.store_dir.as_raw_fd()
     }
 
     pub(super) fn verify(&self, sources: &[PathBuf]) -> Result<(), Error> {
@@ -545,15 +549,18 @@ fn retire(path: &Path, runtime: &Path) -> io::Result<()> {
     if !try_lock(&supervisor)? || !try_lock(&dir)? {
         return Ok(());
     }
-    let lock = open_regular(&path.join("LOCK"), true)?;
-    if !try_lock(&lock)? {
-        return Ok(());
+    // A prior toolchain's Directory Store may still have an outside writer.
+    let mut store_lock = None;
+    match open_regular(&path.join("LOCK"), false) {
+        Ok(lock) if try_lock(&lock)? => store_lock = Some(lock),
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
     }
     if id(&open_dir(path)?)? != (device, inode) || !owned(&dir, path)? {
         return Ok(());
     }
-    // Detach the pathname before removing contents, so new writers cannot open
-    // it. A file already opened under that path still sees the same LOCK.
+    // Detach the pathname while the directory and supervisor locks are held.
     let retired = tempfile::Builder::new()
         .prefix(".retired-")
         .tempdir_in(path.parent().expect("store has a parent"))?;
@@ -579,6 +586,7 @@ fn retire(path: &Path, runtime: &Path) -> io::Result<()> {
     fs::remove_dir_all(detached)?;
     // Unlink while holding `supervisor`: the store directory inode is already gone.
     let unlinked = unlink_if_exists(&supervisor_path);
+    drop(store_lock);
     drop(supervisor);
     unlinked
 }

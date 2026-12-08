@@ -358,7 +358,7 @@ impl SeatRights {
     }
 
     /// Whether this seat carries a streamed Fleet journal slot right.
-    fn has_journal(&self) -> bool {
+    pub(crate) fn has_journal(&self) -> bool {
         self.journal_data
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -437,7 +437,7 @@ pub fn receive(pipe: OwnedFd) -> io::Result<Vec<(u64, Secret)>> {
 }
 
 /// Runs once before any worker or guest code. Without the launcher's designation this
-/// process holds no secret right. Only a serving wake can take journal streams.
+/// process holds no secret right. Only a Store-opening launch can take journal streams.
 /// # Safety
 /// No other thread exists, and the launcher transferred the designated descriptor.
 pub(crate) unsafe fn bootstrap(

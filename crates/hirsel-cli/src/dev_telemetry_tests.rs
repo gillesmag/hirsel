@@ -1,5 +1,8 @@
 use super::super::control;
-use hirsel_cli_launcher::dev_telemetry::{Reader, Session};
+use hirsel_cli_launcher::{
+    dev_telemetry::{Reader, Session},
+    launcher::spawn::layout::Dev,
+};
 use hirsel_rt_kernel::telemetry::{self, Mapping};
 use serde_json::{Value, json};
 use std::{
@@ -27,9 +30,9 @@ fn dev_telemetry_cli_reads_retained_records_after_source_closes() {
     let session =
         Session::start(&state, "test-session".into(), "test-place".into(), false).unwrap();
     let mut command = Command::new("unused");
-    let mut slots = Vec::new();
-    let mut reader = Reader::attach(session, &mut command, &mut slots).unwrap();
-    let writer = Mapping::open(slots[0].0.as_fd(), None).unwrap();
+    let (mut reader, writer) =
+        Reader::attach(session, &mut command, Dev::Telemetry as i32).unwrap();
+    let writer = Mapping::open(writer.as_fd(), None).unwrap();
     let region = writer.region();
     let head = region.sink(0).unwrap();
     let worker = region.sink(1).unwrap();
@@ -115,9 +118,9 @@ fn dev_telemetry_cli_reads_retained_records_after_source_closes() {
         .spawn()
         .unwrap();
     let mut lines = io::BufReader::new(follow.stdout.take().unwrap()).lines();
-    let mut writer_slots = Vec::new();
-    let mut live_reader = Reader::attach(snapshot, &mut command, &mut writer_slots).unwrap();
-    let live_writer = Mapping::open(writer_slots[0].0.as_fd(), None).unwrap();
+    let (mut live_reader, writer) =
+        Reader::attach(snapshot, &mut command, Dev::Telemetry as i32).unwrap();
+    let live_writer = Mapping::open(writer.as_fd(), None).unwrap();
     let live_region = live_writer.region();
     let sink = live_region.sink(0).unwrap();
     sink.emit(7, &300u64.to_le_bytes(), 200);

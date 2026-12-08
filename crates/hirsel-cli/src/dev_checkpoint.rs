@@ -1,13 +1,13 @@
 //! `hirsel dev checkpoint NAME` and `hirsel dev restore NAME`. The supervisor stops the
 //! active Place, so its Store closes at a clean cut, copies the Store's files, and opens
 //! the same release again. Checkpoints live in `.hirsel-dev/checkpoints/NAME`.
-use super::{CONTROL_POLL, Serving, Supervisor, directory::MARKER, stopped};
+use super::{CONTROL_POLL, Supervisor, stopped};
 use hirsel_cli_output::{Envelope, Failure};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File, OpenOptions},
     io,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
     path::Path,
     sync::{
         Arc, Mutex,
@@ -78,21 +78,16 @@ impl Supervisor<'_> {
                 "the serving Place has no persistent Store".into(),
             ));
         }
-        let Serving { image, child, .. } = self.active.take().expect("serving Place");
+        let image = self.active.as_ref().expect("serving Place").image.reference;
         self.stop_place().map_err(failed)?;
-        match child {
-            // Dropping the child stops it within the stop grace and reaps it.
-            Some(child) => drop(child),
-            None => {
-                if let Some(packed) = &mut self.packed {
-                    packed.stop(&stopped).map_err(failed)?;
-                }
-            }
-        }
+        // Stop the bucket, controller and Catalog before copying their durable state.
+        drop(self.packed.take());
+        let image = self.retained(image).map_err(failed)?;
+        let fleet = self.directory.store.join("fleet");
         let copied = if job.restore {
-            restore(&saved, &self.directory.store)
+            restore(&saved, &fleet)
         } else {
-            save(&self.directory.store, &checkpoints, &job.name)
+            save(&fleet, &checkpoints, &job.name)
         };
         // A restored Store is a copy of this or an earlier Store, at an earlier version.
         let expected = if job.restore { None } else { store };
@@ -115,45 +110,49 @@ fn save(store: &Path, checkpoints: &Path, name: &str) -> io::Result<Copied> {
     remove(&partial)?;
     fs::create_dir(&partial)?;
     let copied = copy_tree(store, &partial)?;
-    let target = checkpoints.join(name);
-    match hirsel_durable_publish::durable_publish(&partial, &target) {
-        Ok(()) => {}
+    publish(&partial, &checkpoints.join(name))?;
+    Ok(copied)
+}
+
+/// The saved Catalog and bucket state become visible together.
+fn restore(saved: &Path, fleet: &Path) -> io::Result<Copied> {
+    let parent = fleet.parent().expect("the Fleet state has a parent");
+    let staging = tempfile::Builder::new()
+        .prefix(".restore-")
+        .tempdir_in(parent)?;
+    let partial = staging.path().join("fleet");
+    crate::launcher::private_dir(partial.clone())?;
+    let copied = copy_tree(saved, &partial)?;
+    publish(&partial, fleet)?;
+    Ok(copied)
+}
+
+fn publish(partial: &Path, target: &Path) -> io::Result<()> {
+    match hirsel_durable_publish::durable_publish(partial, target) {
+        Ok(()) => Ok(()),
         Err(error)
             if matches!(
                 error.kind(),
                 io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::AlreadyExists
             ) =>
         {
-            // The old checkpoint leaves only once the exchange is durable, so a crash
-            // keeps one whole checkpoint under `name`.
             #[expect(
                 clippy::disallowed_methods,
-                reason = "durable exchange by hand: the refused durable_publish synced the copy; the parent is synced below"
+                reason = "durable exchange by hand: the refused durable_publish synced the copy; both parents are synced below"
             )]
             rustix::fs::renameat_with(
                 rustix::fs::CWD,
-                &partial,
+                partial,
                 rustix::fs::CWD,
-                &target,
+                target,
                 rustix::fs::RenameFlags::EXCHANGE,
             )?;
-            hirsel_durable_publish::sync_dir(checkpoints)?;
-            remove(&partial)?;
+            hirsel_durable_publish::sync_dir(target.parent().expect("the target has a parent"))?;
+            hirsel_durable_publish::sync_dir(partial.parent().expect("the copy has a parent"))?;
+            remove(partial)
         }
-        Err(error) => return Err(error),
+        Err(error) => Err(error),
     }
-    Ok(copied)
-}
-
-/// Replaces every file of `store`, except its dev ownership marker, with `saved`'s.
-fn restore(saved: &Path, store: &Path) -> io::Result<Copied> {
-    for entry in fs::read_dir(store)? {
-        let entry = entry?;
-        if entry.file_name() != MARKER {
-            remove(&entry.path())?;
-        }
-    }
-    copy_tree(saved, store)
 }
 
 fn remove(path: &Path) -> io::Result<()> {
@@ -168,21 +167,19 @@ fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Copies the tree under `from` into the existing directory `to`, skipping the dev
-/// ownership marker, which names one directory's inode.
+/// Copies a stopped local Fleet. Its socket nodes have no durable state.
 fn copy_tree(from: &Path, to: &Path) -> io::Result<Copied> {
     let mut copied = Copied::Reflink;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
-        if entry.file_name() == MARKER {
-            continue;
-        }
         let source = entry.path();
         let target = to.join(entry.file_name());
         let meta = fs::symlink_metadata(&source)?;
         let kind = if meta.is_dir() {
-            fs::create_dir(&target)?;
+            crate::launcher::private_dir(target.clone())?;
             copy_tree(&source, &target)?
+        } else if meta.file_type().is_socket() {
+            continue;
         } else if meta.is_file() {
             copy_file(&source, &target, meta.mode())?
         } else {

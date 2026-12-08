@@ -458,6 +458,7 @@ pub opaque type Host {
     // waits for them, so a restart's binds send it once and not once per resolved listen.
     binding: Map[String, ()],
     journal: JournalState,
+    package_dev: bool,
     scheduler: BackgroundScheduler,
     due_registers: Map[String, u64],
     due_streams: Map[u64, u64],
@@ -1080,6 +1081,9 @@ fn wake_cause(
     now: Now,
     mut out: List[launcher.Request],
 ) -> Result[(), Refused] waits {
+    if dev_group(h, name) {
+        return Ok(())
+    }
     let g = group_row(h, name)? ?=> |_| Unknown
     if !open_child_runnable(h, g)? {
         return Error(Denied("the class no longer holds the child's template"))
@@ -1622,7 +1626,16 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         ) => reconcile(mut h, children, readable, held, now, mut out),
         Launched(_, Pending) => (),
         Launched(c, Started) => launched(mut h, c),
+        Launched(c, Exited(_)) if dev_child(h, c) => {
+            dev_released(mut h, c)
+            list.push(mut out, Acknowledge(clone(c)))
+        },
         Launched(c, Exited(fin)) => ended(mut h, c, fin, now, mut out),
+        Refused(c, _) if dev_child(h, c) => dev_released(mut h, c),
+        Ended(c, _) if dev_child(h, c) => {
+            dev_released(mut h, c)
+            list.push(mut out, Acknowledge(clone(c)))
+        },
         Refused(c, why) => {
             refused(mut h, c, why, now, mut out)
             roll_class_child(mut h, c.group.name, None, mut out)
@@ -1665,6 +1678,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
             take frame,
         ) => places_asked(mut h, c, n, param, take frame, mut out),
         PlaceSought(key) => sought(mut h, key, now, mut out),
+        Placed(c, reply) if dev_child(h, c) => dev_placed(mut h, c, reply),
         Placed(c, reply) => {
             if let Install(gen) = c.role {
                 cold_class_reply(mut h, c.group, gen, reply, now, mut out)
@@ -1770,6 +1784,10 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         PlaceDropped(place, incarnation) => {
             let _ = place_dropped(mut h, place, incarnation, mut out)
         },
+        DevRegister(id, address) => dev_register(mut h, id, address, mut out),
+        DevLaunch(id, assembly, args, mode) => dev_launch(mut h, id, assembly, args, mode, mut out),
+        DevAccept(id, c, ready) => dev_accept(mut h, id, c, ready, mut out),
+        DevEdit(id, c, command) => dev_edit(mut h, id, c, command, mut out),
     }
     notify(mut h)
     notify_upgrades(mut h, mut out)

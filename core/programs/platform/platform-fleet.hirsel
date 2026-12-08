@@ -1347,6 +1347,7 @@ fn accept(
     )
     let stream_plan = active_stream_plan(h)
     let stream_due = map.contains(h.due_streams, a.place)
+    let development = dev_group(h, a.group)
     let made = {
         let t = view h.t
         store.run(
@@ -1362,6 +1363,7 @@ fn accept(
                 a.node,
                 store.copy_env(genesis_signature),
                 (store.copy_env(stream_plan), stream_due),
+                development,
             ),
             fn(mut tx, call_env) -> Result[Accepted, Refused] {
                 if let Some(
@@ -1527,7 +1529,7 @@ fn accept(
                     let _ = due_push(mut tx, call_env.3, DueRegister(string.from(call_env.0)))?
                     return Ok(AcceptedSeat)
                 }
-                if !clean {
+                if !clean || call_env.9 {
                     return Ok(AcceptedOnly)
                 }
                 if let Some(recipe) = view found.class_template {

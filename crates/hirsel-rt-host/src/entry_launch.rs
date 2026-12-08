@@ -184,6 +184,7 @@ pub(super) struct LaunchOptions<'a> {
     pub(super) install_child: Option<u64>,
     pub(super) move_envelope: Vec<u8>,
     pub(super) dev_store: bool,
+    pub(super) dev_install: bool,
     pub(super) install_predecessor: Option<[u8; 32]>,
     pub(super) idle_ms: Option<u64>,
     pub(super) store_id: Option<(u64, u64)>,
@@ -288,6 +289,7 @@ pub(super) unsafe fn parse<'a, const OUTPUT_ONLY: bool>(
     let mut install_child = None;
     let mut move_envelope = None;
     let mut dev_store = false;
+    let mut dev_install = false;
     let mut install_predecessor = None;
     let mut idle_ms = None;
     let mut store_id = None;
@@ -386,6 +388,10 @@ pub(super) unsafe fn parse<'a, const OUTPUT_ONLY: bool>(
                 return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
             }
             install_predecessor = Some(prepare_hex(value)?);
+        } else if argument == b"--hirsel-dev-install" {
+            dev_install = true;
+            prefix += 1;
+            break;
         } else if argument == b"--hirsel-dev-store" {
             dev_store = true;
             prefix += 1;
@@ -505,7 +511,7 @@ pub(super) unsafe fn parse<'a, const OUTPUT_ONLY: bool>(
         }
         prefix += 1;
     }
-    if move_envelope.is_some() && !wake && install_child.is_none() {
+    if move_envelope.is_some() && !wake && install_child.is_none() && !dev_install {
         return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
     }
     let allowance = launch_allowance.or(image_allowance);
@@ -529,6 +535,7 @@ pub(super) unsafe fn parse<'a, const OUTPUT_ONLY: bool>(
         install_child,
         move_envelope: move_envelope.unwrap_or_default(),
         dev_store,
+        dev_install,
         install_predecessor,
         idle_ms,
         store_id,
@@ -613,7 +620,9 @@ impl LaunchOptions<'_> {
             || (!self.wake && (self.idle_ms.is_some() || self.witness.is_some()))
             || (self.store_id.is_some() && (self.describe_mode || preparing))
             || (self.install_predecessor.is_some()
-                && (self.store_id.is_none() || (self.dev_store == self.install_child.is_some())))
+                && (self.store_id.is_none()
+                    || !(self.dev_store || self.dev_install || self.install_child.is_some())))
+            || (self.dev_install && self.install_predecessor.is_none())
             || (self.dev_store
                 && (self.wake || self.describe_mode || preparing || directories == 0))
         {

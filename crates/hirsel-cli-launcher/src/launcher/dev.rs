@@ -3,7 +3,6 @@ use crate::launcher::spawn::layout::Dev;
 use hirsel_launch::places::Harness;
 use ingress::{Ingress, Notice, WAKE_WAITERS};
 use session::{HostCommand, PlaceReady, write_frame};
-use std::io::Seek;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -12,8 +11,11 @@ use crate::launch_settings::DevTiming;
 
 use super::store_open::StoreId;
 
+#[path = "dev_catalog.rs"]
+mod catalog;
 #[path = "dev_desk.rs"]
 mod desk;
+pub(super) use catalog::CatalogLink;
 use desk::PackedDesk;
 #[path = "dev_images.rs"]
 mod images;
@@ -49,8 +51,6 @@ enum Role<'a> {
     Plain(&'a TcpListener),
     /// A Place that serves its Front session over the Store at this descriptor.
     Serving(&'a Path, RawFd, Option<dev_telemetry::Session>),
-    /// A predecessor install over the Store at this descriptor.
-    Install(RawFd),
 }
 
 /// Dev's ingress Execution (docs/spec/launch.md "Ingress rights"). It holds the Front of
@@ -256,18 +256,7 @@ fn spawn_child(
     timing: DevTiming,
     places: Option<&Harness>,
 ) -> io::Result<DevChild> {
-    // The session's own toolchain names (a launcher's descriptors, scratch, tape, asset
-    // tree and activation) belong to whatever started this session, never to this child:
-    // drop them all, then set this child's.
-    let inherited: Vec<_> = command
-        .get_envs()
-        .filter_map(|(name, value)| value.and(name.to_str()))
-        .filter(|name| hirsel_core_net::toolchain_name(name) && !crate::child_env::runtime(name))
-        .map(str::to_owned)
-        .collect();
-    for name in inherited {
-        command.env_remove(name);
-    }
+    strip_launch_environment(&mut command);
     command.env("HIRSEL_HOST_PID", std::process::id().to_string());
     let null = File::open("/dev/null")?;
     let mut slots = vec![
@@ -293,7 +282,7 @@ fn spawn_child(
             slots.push((above_launch_slots(listener.as_raw_fd())?, Dev::Listener));
             command.env("LISTEN_FDS", "1");
         }
-        Role::Serving(_, store, _) | Role::Install(store) => {
+        Role::Serving(_, store, _) => {
             slots.push((above_launch_slots(store)?, Dev::Store));
         }
     }
@@ -319,7 +308,11 @@ fn spawn_child(
     };
     let listening = matches!(role, Role::Plain(_));
     let telemetry = if let Role::Serving(_, _, Some(session)) = role {
-        dev_telemetry::Reader::attach(session, &mut command, &mut slots)
+        dev_telemetry::Reader::attach(session, &mut command, Dev::Telemetry as RawFd)
+            .map(|(reader, fd)| {
+                slots.push((fd, Dev::Telemetry));
+                reader
+            })
             .inspect_err(|error| eprintln!("hirsel dev: cannot attach telemetry: {error}"))
             .ok()
     } else {
@@ -376,7 +369,7 @@ pub fn plain(executable: &Path, arguments: &[String]) -> Command {
 /// `hirsel dev` runs the program in the developer's own session, as `hirsel run` does, so
 /// it is given that session's environment (less the toolchain's own names, which
 /// `spawn_child` drops): `spawn::start` passes only the names set here.
-fn session(executable: &Path) -> Command {
+pub(super) fn session(executable: &Path) -> Command {
     #[expect(
         clippy::disallowed_methods,
         reason = "hirsel dev runs the program in the developer's session, as hirsel run does; spawn_child drops the toolchain's names"
@@ -384,6 +377,21 @@ fn session(executable: &Path) -> Command {
     let mut command = Command::new(executable);
     command.envs(std::env::vars_os());
     command
+}
+
+pub(super) fn strip_launch_environment(command: &mut Command) {
+    // The session's own toolchain names (a launcher's descriptors, scratch, tape, asset
+    // tree and activation) belong to whatever started this session, never to this child:
+    // drop them all, then set this child's.
+    let inherited: Vec<_> = command
+        .get_envs()
+        .filter_map(|(name, value)| value.and(name.to_str()))
+        .filter(|name| hirsel_core_net::toolchain_name(name) && !crate::child_env::runtime(name))
+        .map(str::to_owned)
+        .collect();
+    for name in inherited {
+        command.env_remove(name);
+    }
 }
 
 pub fn start_plain(
@@ -497,38 +505,6 @@ pub fn open(
     Ok(Open::Unproved("place did not send an open reply".into()))
 }
 
-pub fn install(
-    command: Command,
-    workdir: &Path,
-    scratch: &Path,
-    store_fd: RawFd,
-    timing: DevTiming,
-    places: Option<&Harness>,
-    stopped: impl Fn() -> bool,
-) -> io::Result<Option<HostReply>> {
-    // HostReply::PlaceInstallRefused(InstallPredecessor) holds a 32-byte digest.
-    const PROOF_BYTES: u64 = 44;
-    let mut proof = tempfile::tempfile_in(scratch)?;
-    let mut child = spawn_child(
-        command,
-        workdir,
-        Role::Install(store_fd),
-        proof.as_raw_fd(),
-        timing,
-        places,
-    )?;
-    while !stopped() {
-        if let Some(status) = child.exited()? {
-            proof.rewind()?;
-            let mut bytes = Vec::new();
-            proof.take(PROOF_BYTES + 1).read_to_end(&mut bytes)?;
-            return Ok(places::install_reply(&bytes, status, None));
-        }
-        std::thread::sleep(timing.poll);
-    }
-    Ok(None)
-}
-
 impl Image {
     /// Whether the image's run takes the `places` stream, which only a host answers.
     pub fn needs_places(&self) -> bool {
@@ -541,6 +517,7 @@ pub enum Packing {
     /// The Place opened, or staged and published the candidate: its report and Describe.
     Ready(PlaceReady),
     Staged(u64, Vec<u8>),
+    Cold,
     Refused(HostReply),
     Unproved(String),
 }
@@ -552,10 +529,8 @@ pub enum Packing {
 pub struct Packed {
     launcher: Launcher<DevImages>,
     images: DevImages,
-    group: Group,
     /// The serving child, once a start of it opened.
     child: Option<Child>,
-    generation: u64,
     desk: Option<PackedDesk>,
     timing: DevTiming,
     _staged: Option<tempfile::TempDir>,
@@ -564,15 +539,18 @@ pub struct Packed {
 impl Packed {
     /// A launcher in `state` that serves on `listener` through the platform host at
     /// `program`, or the one embedded in this executable, as its ingress.
+    #[expect(clippy::too_many_arguments, reason = "package dev launch context")]
     pub fn start(
+        compiler: hirsel_core_ids::CompilerIdentity,
         state: &Path,
         listener: &TcpListener,
         key: Option<&str>,
-        store_fd: RawFd,
         workdir: &Path,
         program: Option<&Path>,
         timing: DevTiming,
-    ) -> io::Result<Self> {
+        telemetry: dev_telemetry::Session,
+        stopped: impl Fn() -> bool,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let (staged, program) = match program {
             Some(program) => (None, std::path::absolute(program)?),
             None => match embedded_host::stage()? {
@@ -581,7 +559,8 @@ impl Packed {
                     return Err(io::Error::new(
                         io::ErrorKind::NotFound,
                         "the executable has no embedded platform host",
-                    ));
+                    )
+                    .into());
                 }
             },
         };
@@ -599,30 +578,24 @@ impl Packed {
             || Ok(opened),
             cgroup::delegated,
         )?;
-        launcher.supervise_ingress(program, ingress, None, Vec::new(), WAKE_WAITERS)?;
+        launcher.supervise_ingress(program.clone(), ingress, None, Vec::new(), WAKE_WAITERS)?;
         let pack_host = crate::operator_cli::installed("pack_host")
             .map_err(|error| io::Error::other(error.to_string()))?;
-        launcher.supervisor.supervise_dev_pack_host(
-            pack_host,
-            state,
-            above_launch_slots(store_fd)?,
-            crate::host::spawn::open_cwd(workdir)?,
-        );
-        let group = Group {
-            name: "dev".into(),
-            incarnation: 1,
-        };
-        launcher.bind_listener(group.clone(), listener.try_clone()?, key);
-        match launcher.take_events().as_slice() {
-            [Event::Bound(_, _)] => {}
-            events => return Err(io::Error::other(format!("dev bind: {events:?}"))),
-        }
+        launcher
+            .supervisor
+            .supervise_dev_pack_host(pack_host, state.clone(), workdir)?;
+        launcher.supervisor.dev_trace = Some(telemetry);
+        launcher.start_package_catalog(compiler, &state, program, listener, key)?;
+        let address = listener.local_addr()?.to_string();
+        launcher.ask_package_catalog(
+            |id| Event::DevRegister(id, address.clone()),
+            timing,
+            &stopped,
+        )?;
         Ok(Self {
             launcher,
             images,
-            group,
             child: None,
-            generation: 0,
             desk: None,
             timing,
             _staged: staged,
@@ -637,6 +610,9 @@ impl Packed {
     /// when a stage or publication is waiting for its own answer.
     fn events(&mut self) -> Vec<Event> {
         self.launcher
+            .dev
+            .as_mut()
+            .expect("package dev Catalog")
             .take_events()
             .into_iter()
             .filter_map(|event| match event {
@@ -659,6 +635,7 @@ impl Packed {
             desk.forward(|command| self.launcher.supervisor.send_command(child, command));
         }
         self.launcher.turn(Duration::ZERO)?;
+        self.launcher.supervisor.drain_dev_trace();
         let mut ended = None;
         for event in self.events() {
             if let Event::Ended(child, end) = event
@@ -673,15 +650,14 @@ impl Packed {
     }
 
     /// The Place's serving child's next answer, or why it gave none.
-    /// A child `cold` replaced ends before its replacement answers.
     fn answer(
         &mut self,
         child: &Child,
-        cold: bool,
         stopped: &impl Fn() -> bool,
     ) -> io::Result<Result<HostReply, String>> {
         let deadline = Instant::now() + self.timing.ready;
         while !stopped() && Instant::now() < deadline {
+            let mut answer = None;
             for event in self.events() {
                 match event {
                     Event::Placed(c, reply)
@@ -691,18 +667,21 @@ impl Packed {
                                 HostReply::WriteAck(_) | HostReply::WakeReport(_)
                             ) =>
                     {
-                        return Ok(Ok(reply));
+                        answer.get_or_insert(Ok(reply));
                     }
                     Event::Refused(c, why) if &c == child => {
                         self.child = None;
-                        return Ok(Err(format!("start refused: {why:?}")));
+                        answer.get_or_insert_with(|| Err(format!("start refused: {why:?}")));
                     }
-                    Event::Ended(c, end) if &c == child && !cold => {
+                    Event::Ended(c, end) if &c == child => {
                         self.child = None;
-                        return Ok(Err(format!("place ended: {:?}", end.status)));
+                        answer.get_or_insert_with(|| Err(format!("place ended: {:?}", end.status)));
                     }
                     _ => {}
                 }
+            }
+            if let Some(answer) = answer {
+                return Ok(answer);
             }
             let wait = self
                 .timing
@@ -723,43 +702,35 @@ impl Packed {
         validate: impl FnOnce(&PlaceReady) -> Result<(), Box<dyn std::error::Error>>,
         stopped: impl Fn() -> bool,
     ) -> io::Result<Packing> {
-        self.stop(&stopped)?;
+        self.stop()?;
         let digest = image.digest;
+        let packed = image.place().is_some();
         self.images.insert(image);
-        self.generation += 1;
-        let generation = self.generation;
-        let launch = Launch {
-            group: self.group.clone(),
-            assembly: digest.to_vec(),
-            args: arguments.to_vec(),
-            mode: session::Mode::Serving(
-                generation,
-                session::Serve {
-                    activation,
-                    idle: 0,
-                    candidate: None,
-                    store_id: store,
-                    witness: None,
-                    move_envelope: Vec::new(),
-                    // Dev's Packed only serves packed images: no process fallback.
-                    room: session::ServingRoom::Required(crate::operator::Room::Pool(
-                        self.group.name.clone(),
-                    )),
-                    horizon: Vec::new(),
-                    recipe: None,
-                    classes: Vec::new(),
-                },
-            ),
-            recording: None,
-            assets: None,
-            place: None,
-            seat: None,
-            memory: None,
+        let mode = session::Mode::Serving(
+            0,
+            session::Serve {
+                activation,
+                idle: 0,
+                candidate: None,
+                store_id: store,
+                witness: None,
+                move_envelope: Vec::new(),
+                room: session::ServingRoom::Required(if packed {
+                    crate::operator::Room::Pool("dev".into())
+                } else {
+                    crate::operator::Room::Process
+                }),
+                horizon: Vec::new(),
+                recipe: None,
+                classes: Vec::new(),
+            },
+        );
+        let child = self.launch(digest, arguments, mode, &stopped)?;
+        let session::Role::Serving(_) = child.role else {
+            return Err(io::Error::other("the Catalog approved another launch role"));
         };
-        let child = launch.child();
-        self.launcher.handle(Request::Start(launch));
         self.child = Some(child.clone());
-        let answer = self.answer(&child, false, &stopped)?;
+        let answer = self.answer(&child, &stopped)?;
         let ready = match answer {
             Ok(HostReply::Opened(ready)) => ready,
             Ok(
@@ -768,41 +739,98 @@ impl Packed {
                 | HostReply::StoreMismatch(..)
                 | HostReply::Deposed(..)),
             ) => {
-                self.stop(&stopped)?;
+                self.stop()?;
                 return Ok(Packing::Refused(reply));
             }
             Ok(reply) => {
-                self.stop(&stopped)?;
+                self.stop()?;
                 return Ok(Packing::Unproved(format!(
                     "unexpected open reply: {reply:?}"
                 )));
             }
             Err(why) => {
-                self.stop(&stopped)?;
+                self.stop()?;
                 return Ok(Packing::Unproved(why));
             }
         };
         if let Err(why) = validate(&ready) {
-            self.stop(&stopped)?;
+            self.stop()?;
             return Ok(Packing::Unproved(why.to_string()));
         }
-        self.launcher
-            .handle(Request::SelectServing(child.clone(), generation));
-        self.accept_store(child);
+        self.accept_store(&child, &ready, &stopped)?;
         self.images.retain(digest);
         Ok(Packing::Ready(ready))
     }
 
-    fn accept_store(&mut self, child: Child) {
+    /// Run a predecessor install on a dedicated child with a Catalog journal grant.
+    pub fn install(
+        &mut self,
+        image: Image,
+        arguments: &[String],
+        (store, activation, predecessor): (StoreId, u64, [u8; 32]),
+        stopped: impl Fn() -> bool,
+    ) -> io::Result<Option<HostReply>> {
+        self.stop()?;
+        let digest = image.digest;
+        self.images.insert(image);
+        let mode = session::Mode::Install(
+            0,
+            session::InstallKind::Class {
+                activation,
+                store,
+                binding: predecessor.to_vec(),
+                candidate: Vec::new(),
+                horizon: Vec::new(),
+                recipe: None,
+            },
+            Vec::new(),
+        );
+        let child = self.launch(digest, arguments, mode, &stopped)?;
+        self.child = Some(child.clone());
+        let result = self.answer(&child, &stopped)?;
+        self.stop()?;
+        match result {
+            Ok(reply) => Ok(Some(reply)),
+            Err(_) if stopped() => Ok(None),
+            Err(why) => Err(io::Error::other(why)),
+        }
+    }
+
+    fn launch(
+        &mut self,
+        digest: [u8; 32],
+        arguments: &[String],
+        mode: session::Mode,
+        stopped: &impl Fn() -> bool,
+    ) -> io::Result<Child> {
         self.launcher
-            .handle(Request::Command(child.clone(), HostCommand::StoreAccepted));
+            .ask_package_catalog(
+                |id| Event::DevLaunch(id, digest.to_vec(), arguments.to_vec(), mode.clone()),
+                self.timing,
+                stopped,
+            )?
+            .ok_or_else(|| io::Error::other("the dev Catalog approved no launch"))
+    }
+
+    fn accept_store(
+        &mut self,
+        child: &Child,
+        ready: &PlaceReady,
+        stopped: &impl Fn() -> bool,
+    ) -> io::Result<()> {
+        self.launcher.ask_package_catalog(
+            |id| Event::DevAccept(id, child.clone(), ready.clone()),
+            self.timing,
+            stopped,
+        )?;
         if self.timing.desk_timeline_bytes > 0 {
             self.launcher.supervisor.send_command(
-                &child,
+                child,
                 &HostCommand::DeskTimeline(self.timing.desk_timeline_bytes),
             );
         }
         self.desk = Some(PackedDesk::new());
+        Ok(())
     }
 
     /// Stage `image` over the serving Place's `activation`, whose Store holds
@@ -820,60 +848,45 @@ impl Packed {
             .ok_or_else(|| io::Error::other("no packed place serves"))?;
         let digest = image.digest;
         self.images.insert(image);
-        self.launcher.handle(Request::Command(
-            child.clone(),
-            HostCommand::Stage {
-                revision,
-                digest: digest.to_vec(),
-                target,
-                store,
-                activation,
-                predecessor: predecessor.to_vec(),
-                max_pause_ms: self.timing.ready.as_millis() as u64,
-            },
-        ));
-        let mut cold = false;
-        loop {
-            match self.answer(&child, cold, &stopped)? {
-                Ok(HostReply::Staged(version, describe)) if !cold => {
-                    return Ok(Packing::Staged(version, describe));
-                }
-                // Other grants: the launcher stops the head and starts the candidate in
-                // its place, under the same child.
-                Ok(HostReply::Refused(why)) if !cold && why.ends_with("replaced cold") => {
-                    cold = true;
-                }
-                Ok(HostReply::Opened(ready)) if cold => {
-                    let generation = self.generation;
-                    self.launcher
-                        .handle(Request::SelectServing(child.clone(), generation));
-                    self.accept_store(child);
-                    self.images.retain(digest);
-                    return Ok(Packing::Ready(ready));
-                }
-                Ok(reply @ HostReply::InstallRefused(_)) if !cold => {
-                    return Ok(Packing::Refused(reply));
-                }
-                Ok(HostReply::Refused(why))
-                    if !cold && matches!(why.as_str(), "StageBusy" | "StageExpired") =>
-                {
-                    return Ok(Packing::Refused(HostReply::Refused(why)));
-                }
-                Ok(reply) => return Ok(Packing::Unproved(format!("{reply:?}"))),
-                Err(why) => return Ok(Packing::Unproved(why)),
+        let command = HostCommand::Stage {
+            revision,
+            digest: digest.to_vec(),
+            target,
+            store,
+            activation,
+            predecessor: predecessor.to_vec(),
+            max_pause_ms: self.timing.ready.as_millis() as u64,
+        };
+        self.launcher.ask_package_catalog(
+            |id| Event::DevEdit(id, child.clone(), command.clone()),
+            self.timing,
+            &stopped,
+        )?;
+        Ok(match self.answer(&child, &stopped)? {
+            Ok(HostReply::Staged(version, describe)) => Packing::Staged(version, describe),
+            Ok(HostReply::Refused(why))
+                if why == "the replacement names other grants than its head" =>
+            {
+                Packing::Cold
             }
-        }
+            Ok(reply @ HostReply::InstallRefused(_)) => Packing::Refused(reply),
+            Ok(HostReply::Refused(why)) if matches!(why.as_str(), "StageBusy" | "StageExpired") => {
+                Packing::Refused(HostReply::Refused(why))
+            }
+            Ok(reply) => Packing::Unproved(format!("{reply:?}")),
+            Err(why) => Packing::Unproved(why),
+        })
     }
 
     /// Stop the serving child, if one serves, and wait for its end.
-    pub fn stop(&mut self, stopped: &impl Fn() -> bool) -> io::Result<()> {
+    pub fn stop(&mut self) -> io::Result<()> {
         self.desk = None;
         let Some(child) = self.child.clone() else {
             return Ok(());
         };
         self.launcher.handle(Request::Stop(child.clone()));
         let deadline = Instant::now() + self.timing.stop_grace;
-        while self.child.is_some() && Instant::now() < deadline && !stopped() {
+        while self.child.is_some() && Instant::now() < deadline {
             if self.turn()?.is_some() {
                 return Ok(());
             }
@@ -885,8 +898,7 @@ impl Packed {
             while Instant::now() < deadline {
                 self.launcher.wait_turn(Some(self.timing.poll))?;
                 if self
-                    .launcher
-                    .take_events()
+                    .events()
                     .iter()
                     .any(|e| matches!(e, Event::Ended(c, _) if c == &child))
                 {
@@ -902,8 +914,11 @@ impl Packed {
             .child
             .clone()
             .ok_or_else(|| io::Error::other("no packed place serves"))?;
-        self.launcher
-            .handle(Request::Command(child.clone(), HostCommand::Published));
+        self.launcher.ask_package_catalog(
+            |id| Event::DevEdit(id, child.clone(), HostCommand::Published),
+            self.timing,
+            &stopped,
+        )?;
         let deadline = Instant::now() + self.timing.ready;
         loop {
             for event in self.events() {
@@ -932,8 +947,12 @@ impl Packed {
         }
     }
 
-    /// The process that serves the Place: the pack host.
+    /// The dedicated child or pack host that serves the Place.
     pub fn pid(&self) -> libc::pid_t {
-        self.launcher.pack_host_pid().unwrap_or(0)
+        self.child
+            .as_ref()
+            .and_then(|child| self.launcher.supervisor.dedicated_pid(child))
+            .or_else(|| self.launcher.pack_host_pid())
+            .unwrap_or(0)
     }
 }

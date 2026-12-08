@@ -23,7 +23,9 @@ pub(super) use crate::host::spawn::{ExecPoll, PendingSpawn, Spawned, StartOutcom
 /// Only verified application children receive the executable in this slot.
 pub(crate) const IMAGE_FD: RawFd = Application::Image as RawFd;
 
+mod journal;
 pub mod layout;
+use journal::{APPLICATION_JOURNAL, push_journal};
 use layout::{Application, Destination, FdTable, Stdio, StoreControl};
 
 #[path = "spawn/packed_prepare.rs"]
@@ -220,6 +222,11 @@ pub(super) fn front_session_pair<D: Destination>(
     Ok(front)
 }
 
+pub(super) enum ChildTelemetry {
+    Host { _lease: super::telemetry::Lease },
+    Dev(crate::dev_telemetry::Reader),
+}
+
 /// Prepared resources for a child whose exec acknowledgement is pending or just completed.
 pub(super) struct PreparedChild {
     pub(super) opener: Option<super::local_opener::Lease>,
@@ -235,43 +242,9 @@ pub(super) struct PreparedChild {
     /// A Hub's `places` stream, with each `Places` parameter's position and name.
     pub(super) places: Option<super::supervision::PlacesStream>,
     /// A dedicated serving child's sink region.
-    pub(super) telemetry: Option<super::telemetry::Lease>,
+    pub(super) telemetry: Option<ChildTelemetry>,
     /// The tail of a child's standard error, logged if it fails.
     pub(super) stderr: Option<super::stderr_tail::StderrTail>,
-}
-
-const APPLICATION_JOURNAL: [Application; 3] = [
-    Application::JournalData,
-    Application::JournalControl,
-    Application::JournalObject,
-];
-
-/// Hand a seated child its journal slot (data, control, object link) at `targets` and the
-/// seat rights that name each descriptor, so its seat opens streamed.
-fn push_journal<D: Destination>(
-    slot: &super::journal::SlotStreams,
-    targets: [D; 3],
-    slots: &mut Vec<(OwnedFd, D)>,
-    rights: &mut Vec<hirsel_core_net::secret_rights::SecretRight>,
-) -> io::Result<()> {
-    use hirsel_core_net::secret_rights::{
-        FLEET_SEAT, SEAT_JOURNAL_CONTROL, SEAT_JOURNAL_DATA, SEAT_JOURNAL_OBJECT, SecretRight,
-        label,
-    };
-    let [data, control, object] = targets;
-    for (fd, target, field) in [
-        (slot.data.as_raw_fd(), data, SEAT_JOURNAL_DATA),
-        (slot.control.as_raw_fd(), control, SEAT_JOURNAL_CONTROL),
-        (slot.object.as_raw_fd(), object, SEAT_JOURNAL_OBJECT),
-    ] {
-        slots.push((above_launch_slots(fd)?, target));
-        rights.push(SecretRight {
-            label: label(FLEET_SEAT, field),
-            policy: "fd".into(),
-            material: target.number().to_string().into_bytes().into(),
-        });
-    }
-    Ok(())
 }
 
 /// Start only the installed Runner helper, with the selected Store and group scratch
@@ -339,6 +312,7 @@ pub(super) fn spawn_store_control(
                 StoreControl::JournalControl,
                 StoreControl::JournalObject,
             ],
+            launch.memory.unwrap_or(u64::MAX),
             &mut slots,
             &mut rights,
         )?;
@@ -421,6 +395,7 @@ pub(super) fn spawn_child(
     bucket: Option<&super::seat::Credentials>,
     journal: Option<super::journal::SlotStreams>,
     assets: Option<OwnedFd>,
+    dev: Option<(&Path, &crate::dev_telemetry::Session)>,
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
     // An edge child works in the edge's own state; a seated Place works in
@@ -431,22 +406,24 @@ pub(super) fn spawn_child(
     // Store, whatever path its first `Dir` names (a seated start's seat backs its Store).
     // A program that is not a Place has no Store, and its runtime refuses one.
     let name = &launch.group.name;
+    let dev_workdir = dev.map(|(workdir, _)| workdir);
     let holds_store = image.place
         && image.edge.is_none()
         && launch.seat.is_none()
         && matches!(&launch.mode, Mode::Install(..) | Mode::Serving(..));
-    let (workdir, shown) = match (&image.edge, launch.place) {
-        (Some(edge), _) => {
+    let (workdir, shown) = match (&image.edge, launch.place, dev_workdir) {
+        (None, Some(_), Some(path)) => (platform::open_cwd(path)?, path.to_owned()),
+        (Some(edge), _, _) => {
             std::fs::create_dir_all(&edge.state)?;
             (platform::open_cwd(&edge.state)?, edge.state.clone())
         }
-        (None, Some((place, incarnation))) => open_place(place, incarnation)?,
-        (None, None) if matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..)) => {
+        (None, Some((place, incarnation)), None) => open_place(place, incarnation)?,
+        (None, None, _) if matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..)) => {
             std::fs::create_dir_all(scratch)?;
             (platform::open_cwd(scratch)?, scratch.to_path_buf())
         }
-        (None, None) if holds_store => (groups.create_store(name)?, groups.path(name)?),
-        (None, None) => (groups.create(name)?, groups.path(name)?),
+        (None, None, _) if holds_store => (groups.create_store(name)?, groups.path(name)?),
+        (None, None, _) => (groups.create(name)?, groups.path(name)?),
     };
     let (path, file) = match &image.artifact {
         Artifact::Executable { path, file } => (path, file),
@@ -495,7 +472,7 @@ pub(super) fn spawn_child(
     let shown = std::path::absolute(&shown)?;
     let kind = if matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..)) {
         crate::child_env::Kind::Inspection
-    } else if image.edge.is_some() {
+    } else if image.edge.is_some() || dev_workdir.is_some() {
         crate::child_env::Kind::Helper
     } else {
         crate::child_env::make_xdg_bases(workdir.as_fd(), &shown)?;
@@ -504,7 +481,13 @@ pub(super) fn spawn_child(
             workdir: &shown,
         }
     };
-    let mut command = crate::child_env::command(path, kind);
+    let mut command = if dev_workdir.is_some() {
+        let mut command = super::dev::session(path);
+        super::dev::strip_launch_environment(&mut command);
+        command
+    } else {
+        crate::child_env::command(path, kind)
+    };
     if image.edge.is_none() {
         protected.designate(&mut command);
     }
@@ -640,18 +623,13 @@ pub(super) fn spawn_child(
                 &mut opener,
             )?);
             if let Some(slot) = &journal {
-                use hirsel_core_net::secret_rights::{
-                    FLEET_SEAT, SEAT_WORKSPACE_CEILING, SecretRight, label,
-                };
-                // A dedicated streamed seat funds its phases from its own process, up
-                // to the class line's `memory_bytes` (packing.md "Packed Places").
-                let ceiling = launch.memory.unwrap_or(u64::MAX);
-                rights.push(SecretRight {
-                    label: label(FLEET_SEAT, SEAT_WORKSPACE_CEILING),
-                    policy: "text".into(),
-                    material: ceiling.to_string().into_bytes().into(),
-                });
-                push_journal(slot, APPLICATION_JOURNAL, &mut slots, &mut rights)?;
+                push_journal(
+                    slot,
+                    APPLICATION_JOURNAL,
+                    launch.memory.unwrap_or(u64::MAX),
+                    &mut slots,
+                    &mut rights,
+                )?;
             }
             let control = if resolver.needed() {
                 resolver.start(&mut command, Some(&theirs))?
@@ -728,7 +706,13 @@ pub(super) fn spawn_child(
                 &mut opener,
             )?);
             if let Some(slot) = &journal {
-                push_journal(slot, APPLICATION_JOURNAL, &mut slots, &mut rights)?;
+                push_journal(
+                    slot,
+                    APPLICATION_JOURNAL,
+                    launch.memory.unwrap_or(u64::MAX),
+                    &mut slots,
+                    &mut rights,
+                )?;
             }
             if resolver.needed() {
                 let channel = resolver.start(&mut command, None)?;
@@ -755,11 +739,15 @@ pub(super) fn spawn_child(
                 }
             };
             command.args(&image.prefix).arg(&n_place);
-            launch_arguments(
-                &mut command,
-                format!("--hirsel-install-child={selection}"),
-                &launch.args,
-            );
+            if dev_workdir.is_some() && matches!(kind, InstallKind::Class { .. }) {
+                launch_arguments(&mut command, "--hirsel-dev-install", &launch.args);
+            } else {
+                launch_arguments(
+                    &mut command,
+                    format!("--hirsel-install-child={selection}"),
+                    &launch.args,
+                );
+            }
             command.env("HIRSEL_HOST_PID", host_pid.to_string());
             let class_install = matches!(kind, InstallKind::Class { .. });
             install_target = Some(if class_install { 0 } else { selection.max(1) });
@@ -814,14 +802,26 @@ pub(super) fn spawn_child(
         slots.push((above_launch_slots(source_fd)?, target));
     }
     let serving = matches!(launch.mode, Mode::Serving(..));
-    let telemetry = super::telemetry::inherit(
-        sinks.filter(|_| serving),
-        super::telemetry::Kind::Dedicated,
-        Application::Telemetry,
-        &launch.group.name,
-        &mut command,
-        &mut slots,
-    )?;
+    let telemetry = if let Some((_, session)) = dev.filter(|_| serving) {
+        let slot = Application::Telemetry;
+        crate::dev_telemetry::Reader::attach(session.clone(), &mut command, slot.number())
+            .map(|(reader, fd)| {
+                slots.push((fd, slot));
+                ChildTelemetry::Dev(reader)
+            })
+            .inspect_err(|error| eprintln!("hirsel dev: cannot attach telemetry: {error}"))
+            .ok()
+    } else {
+        super::telemetry::inherit(
+            sinks.filter(|_| serving),
+            super::telemetry::Kind::Dedicated,
+            Application::Telemetry,
+            &launch.group.name,
+            &mut command,
+            &mut slots,
+        )?
+        .map(|_lease| ChildTelemetry::Host { _lease })
+    };
     let verified_image = match file {
         ImageFile::Verified(file) => {
             let parent = std::process::id();

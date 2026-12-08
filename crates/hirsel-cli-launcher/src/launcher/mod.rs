@@ -264,6 +264,7 @@ pub struct Launcher<I> {
     telemetry: Option<telemetry::Unit>,
     remote_operator: Option<operator_remote::Remote>,
     local_bucket: Option<loopback::Bucket>,
+    dev: Option<dev::CatalogLink>,
     _stamp: runtime_stamp::RuntimeStampGuard,
     _lock: File,
 }
@@ -393,6 +394,7 @@ impl<I: Images> Launcher<I> {
             telemetry: None,
             remote_operator: None,
             local_bucket: None,
+            dev: None,
             _stamp: stamp,
             _lock: lock,
         })
@@ -409,7 +411,7 @@ impl<I: Images> Launcher<I> {
         self.objects.reserve(attempt, objects);
     }
 
-    /// The events not yet sent, for a caller that drives the launcher without a session.
+    #[cfg(test)]
     pub(crate) fn take_events(&mut self) -> Vec<Event> {
         self.session.take_events()
     }
@@ -494,10 +496,6 @@ impl<I: Images> Launcher<I> {
         self.session.control_fd()
     }
 
-    fn emit(&mut self, event: Event) {
-        self.session.emit(event);
-    }
-
     fn apply_notices(&mut self, notices: Vec<ChildNotice>) {
         for notice in notices {
             match notice {
@@ -505,7 +503,7 @@ impl<I: Images> Launcher<I> {
                     if let Event::Refused(child, _) = &event {
                         self.supervisor.record_refusal(child);
                     }
-                    self.session.emit(event);
+                    self.emit(event);
                 }
                 ChildNotice::ClaimReleased(child) => self.supervisor.release_claim(&child),
                 ChildNotice::Reply(child, HostReply::HubAnswer(ticket, body)) => {
@@ -558,7 +556,7 @@ impl<I: Images> Launcher<I> {
                         {
                             self.supervisor.record_answer(&child, &reply);
                         }
-                        self.session.emit(Event::Placed(child, reply));
+                        self.emit(Event::Placed(child, reply));
                     }
                 }
                 ChildNotice::Exited(child) => {
@@ -577,10 +575,7 @@ impl<I: Images> Launcher<I> {
     pub fn handle(&mut self, request: Request) {
         match request {
             Request::Hello => self.hello(),
-            Request::Bind(group, address) => {
-                let event = self.supervisor.bind(&self.poll, group, &address);
-                self.emit(event);
-            }
+            Request::Bind(group, address) => self.bind_group(group, &address),
             Request::Close(group) => {
                 let event = self.supervisor.close(group);
                 self.emit(event);
@@ -688,6 +683,7 @@ impl<I: Images> Launcher<I> {
             Request::JournalDecision(transfer, child, reason) => {
                 self.journal_decision(transfer, child, reason);
             }
+            Request::DevResult(id, child, why) => self.dev_result(id, child, why),
         }
     }
 

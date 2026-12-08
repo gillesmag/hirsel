@@ -363,7 +363,7 @@ impl Journal {
             .program
             .as_ref()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no installed fleet_janitor"))?;
-        let mut catalog = UnixStream::connect(self.cwd.join(SOCKET))?;
+        let mut catalog = crate::host::connect_socket(&self.cwd, SOCKET)?;
         catalog.write_all(&session.to_le_bytes())?;
         let (mut start, rights) = IngressStart::pair()?;
         let mut command = command(program)?;

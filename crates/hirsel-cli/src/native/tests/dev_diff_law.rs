@@ -59,7 +59,12 @@ pub(super) fn dev_public_address(dev: &Dev) -> String {
         .to_owned()
 }
 
-pub(super) fn dev_call_entry(fixture: &Fixture, address: &str, entry: &str, args: &[&str]) {
+pub(super) fn dev_call_entry(
+    fixture: &Fixture,
+    address: &str,
+    entry: &str,
+    args: &[&str],
+) -> serde_json::Value {
     let mut cmd = Command::new(&fixture.compiler);
     cmd.args([
         "call",
@@ -81,6 +86,8 @@ pub(super) fn dev_call_entry(fixture: &Fixture, address: &str, entry: &str, args
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
 }
 
 #[test]

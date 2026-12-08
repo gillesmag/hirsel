@@ -128,6 +128,7 @@ impl OsProcess {
                 install_child,
                 move_envelope,
                 dev_store,
+                dev_install,
                 install_predecessor,
                 idle_ms,
                 store_id,
@@ -243,15 +244,14 @@ impl OsProcess {
                 .as_ref()
                 .map(|ops| ops.receive_rights)
                 .or_else(|| ops.cred_ops.as_ref().map(|ops| ops.receive_rights))
-                .or_else(|| {
-                    net_ops
-                        .filter(|_| !installing && !dry_run)
-                        .map(|ops| ops.receive_rights)
-                });
+                .or_else(|| net_ops.filter(|_| !dry_run).map(|ops| ops.receive_rights));
             let seat = match receiver {
-                Some(receive) => receive(wake)?,
+                Some(receive) => receive(wake || installing && !ops.place_ops.is_null())?,
                 None => None,
             };
+            if dev_install && !seat.as_ref().is_some_and(|seat| seat.has_journal()) {
+                return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
+            }
             let receive_launch = net_ops
                 .map(|ops| ops.receive_launch)
                 .or_else(|| ops.cred_ops.as_ref().map(|ops| ops.receive_launch))

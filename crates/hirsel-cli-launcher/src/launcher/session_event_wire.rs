@@ -270,4 +270,15 @@ session_wire!(Event, "event tag", w, r;
         => Self::ForkRan(Attempt::get(r)?, r.u64()?, r.bytes()?),
     40 => PlaceDropped(place, incarnation) { w.u64(*place); w.u64(*incarnation); }
         => Self::PlaceDropped(r.u64()?, r.u64()?),
+    42 => DevRegister(sequence, listen) { w.u64(*sequence); w.bytes(listen.as_bytes()); }
+        => Self::DevRegister(r.u64()?, r.string()?),
+    43 => DevLaunch(sequence, assembly, args, mode) {
+        w.u64(*sequence); w.bytes(assembly); w.strings(args); mode.put(w);
+    } => Self::DevLaunch(r.u64()?, r.bytes()?, r.strings()?, Mode::get(r)?),
+    44 => DevAccept(sequence, child, ready) {
+        w.u64(*sequence); child.put(w); ready.put(w);
+    } => Self::DevAccept(r.u64()?, Child::get(r)?, PlaceReady::get(r)?),
+    45 => DevEdit(sequence, child, command) {
+        w.u64(*sequence); child.put(w); command.put(w);
+    } => Self::DevEdit(r.u64()?, Child::get(r)?, HostCommand::get(r)?),
 );

@@ -27,7 +27,7 @@ use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 struct Running {
@@ -109,9 +109,8 @@ pub(super) struct PackConfig {
     memory_limit: u64,
     cwd: PathBuf,
     protected: hirsel_rt_host::os::launcher_paths::LauncherPaths,
-    dev_store: Option<OwnedFd>,
     /// Dev's working directory, which its Place runs in instead of a group directory.
-    dev_workdir: Option<OwnedFd>,
+    dev_workdir: Option<(OwnedFd, PathBuf)>,
     sinks: Option<Sinks>,
 }
 
@@ -230,7 +229,6 @@ impl PackConfig {
             ),
             cwd,
             protected,
-            dev_store: None,
             dev_workdir: None,
             sinks,
         }
@@ -355,7 +353,7 @@ impl PackHost {
         std::fs::create_dir_all(&scratch)?;
         // The pack host receives the Place or group directory as a right, never a path.
         let (workdir, shown) = match (&self.config.dev_workdir, launch.place) {
-            (Some(dev), _) => (dev.try_clone()?, self.config.cwd.clone()),
+            (Some((dev, shown)), _) => (dev.try_clone()?, shown.clone()),
             (None, Some((place, incarnation))) => open_place(place, incarnation)?,
             (None, None) if launch.seat.is_none() => (
                 groups.create_store(&launch.group.name)?,
@@ -366,13 +364,11 @@ impl PackHost {
                 groups.path(&launch.group.name)?,
             ),
         };
-        // A Place without a seat holds its Store in its group's directory, whatever path
-        // its first `Dir` names; dev's Place holds it in dev's pinned directory.
-        let store = match &self.config.dev_store {
-            Some(dev) => Some(dev.try_clone()?),
-            None if launch.seat.is_none() => Some(workdir.try_clone()?),
-            None => None,
-        };
+        let store = launch
+            .seat
+            .is_none()
+            .then(|| workdir.try_clone())
+            .transpose()?;
         crate::child_env::make_xdg_bases(workdir.as_fd(), &shown)?;
         let (ours, theirs) = UnixStream::pair()?;
         let (front, place) = UnixStream::pair()?;
@@ -527,9 +523,8 @@ impl ChildSupervisor {
         &mut self,
         program: PathBuf,
         cwd: PathBuf,
-        store: OwnedFd,
-        workdir: OwnedFd,
-    ) {
+        workdir: &Path,
+    ) -> io::Result<()> {
         // Dev sets no `host.max_places`: its pack host keeps a helper's default limit.
         let mut pack = PackConfig::new(
             program,
@@ -539,9 +534,10 @@ impl ChildSupervisor {
             self.sinks.clone(),
             self.protected.clone(),
         );
-        pack.dev_store = Some(store);
-        pack.dev_workdir = Some(workdir);
+        pack.dev_workdir = Some((crate::host::spawn::open_cwd(workdir)?, workdir.to_owned()));
+        self.dev_workdir = Some(workdir.to_owned());
         self.pack_config = Some(std::sync::Arc::new(pack));
+        Ok(())
     }
 
     pub(super) fn packs(&self) -> impl Iterator<Item = &PackHost> {
@@ -721,6 +717,7 @@ impl ChildSupervisor {
                     order,
                     pack.launches
                         .get(child)
+                        .filter(|_| pack.config.dev_workdir.is_none())
                         .map(|head| cold_launch(head, command, image)),
                 )
             }

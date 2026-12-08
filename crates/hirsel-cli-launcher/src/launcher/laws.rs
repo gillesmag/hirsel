@@ -858,7 +858,7 @@ fn hosted(rig: &mut Rig, script: &str) -> PathBuf {
         program,
         vec![],
         state,
-        operator,
+        Some(operator),
         Default::default(),
         None,
     ));

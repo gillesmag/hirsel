@@ -168,7 +168,11 @@ impl ChildSupervisor {
                 StartCheck::Refused(Refusal::Image(format!("assembly {assembly}: {why}")))
             }
             Ok(image) => {
-                if let Err(why) = Self::check_launched_recipe(launch, assembly_bytes, &image) {
+                // Package dev Images are admitted by the local build. They have
+                // no Fleet assembly record or retention recipe.
+                if self.dev_workdir.is_none()
+                    && let Err(why) = Self::check_launched_recipe(launch, assembly_bytes, &image)
+                {
                     self.release_claim(&child);
                     return StartCheck::Refused(Refusal::Image(why));
                 }
@@ -306,6 +310,7 @@ impl ChildSupervisor {
                     self.bucket.as_ref(),
                     journal,
                     assets,
+                    self.dev_workdir.as_deref().zip(self.dev_trace.as_ref()),
                     #[cfg(test)]
                     self.stderr.as_ref(),
                 )
@@ -437,7 +442,7 @@ impl ChildSupervisor {
             install_target: prepared.install_target.take(),
             triggers: prepared.triggers.take(),
             places,
-            _telemetry: prepared.telemetry.take(),
+            telemetry: prepared.telemetry.take(),
             stderr: prepared.stderr.take(),
         };
         self.children.insert(
@@ -544,6 +549,7 @@ impl ChildSupervisor {
             self.tokens.remove(&conn.watch.token());
             drop(conn);
         }
+        process.drain_dev_trace(true);
         self.end_stderr(child, process.stderr.take(), status);
         let report = process.report.ended(status);
         let (saved_install, output_events) = read_child_outputs(

@@ -61,7 +61,7 @@ fn telemetry_exit_64_reaches_the_operator_socket() {
         program,
         args,
         state.clone(),
-        listener,
+        Some(listener),
         policy,
         rig.launcher.sinks(),
     ));

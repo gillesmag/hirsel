@@ -311,13 +311,11 @@ pub fn run(
             Ok(root)
         },
     )?;
-    launcher.supervisor.bucket = if let Some(profile) = &local_profile {
-        let (bucket, worker) = super::loopback::Bucket::start(&launcher.poll, &state, profile)?;
-        launcher.local_bucket = Some(bucket);
-        Some(worker)
+    if let Some(profile) = &local_profile {
+        launcher.start_local_bucket(&state, profile)?;
     } else {
-        bucket
-    };
+        launcher.supervisor.bucket = bucket;
+    }
     launcher.supervisor.flight = super::flight::Recorder::from_host(
         file.as_ref()
             .and_then(|host| host.registry_readiness.as_ref()),
@@ -396,37 +394,7 @@ pub fn run(
             }
             (None, None) => unreachable!("platform host has operator socket"),
         };
-        let mut args = vec![
-            OsString::from("ctl"),
-            name.to_owned(),
-            OsString::from(max_places.to_string()),
-            OsString::from(idle_ms.to_string()),
-            operator_name,
-        ];
-        bootstrap::configure_host(
-            &mut args,
-            policy,
-            compiler,
-            bounds,
-            fleet_listen.as_deref(),
-            launcher
-                .supervisor
-                .bucket
-                .as_ref()
-                .map(|bucket| bucket.preview()),
-        );
-        args.push(OsString::from(if journal_config.is_some() {
-            "streamed"
-        } else {
-            "-"
-        }));
-        args.push(OsString::from(policy.fleet_background.to_string()));
-        let score_window_s = crate::operator_cli::fleet_settings::score_window_s()?;
-        args.push(OsString::from(score_window_s.to_string()));
-        args.push(OsString::from(
-            crate::host::host_memory_capacity_bytes().to_string(),
-        ));
-        if let Some(listen) = fleet_listen {
+        if let Some(listen) = fleet_listen.as_deref() {
             let link = crate::operator_cli::installed("fleet_link")?;
             if !link.is_file() {
                 return Err(format!(
@@ -442,6 +410,7 @@ pub fn run(
                 state.clone(),
             ));
         }
+        let streamed = journal_config.is_some();
         if let Some(config) = journal_config {
             let janitor = crate::operator_cli::installed("fleet_janitor")?;
             if !janitor.is_file() {
@@ -454,26 +423,26 @@ pub fn run(
             }
             launcher.supervise_journal(janitor, config, state.clone());
         }
-        // The host's one Dir is STATE/catalog; it creates the catalog store inside it.
-        crate::host::wsl_storage::create_store_dir_all(&state.join("catalog"))?;
-        launcher.bootstrap = Some(bootstrap::Bootstrap::new(
+        launcher.supervise_catalog(
             program,
-            args,
             state.clone(),
-            operator_listener,
+            name.to_owned(),
+            (operator_name, Some(operator_listener)),
             policy,
-            launcher.sinks(),
-        ));
+            bootstrap::CatalogSettings {
+                compiler,
+                bounds,
+                max_places,
+                idle_ms,
+                fleet_listen: fleet_listen.as_deref(),
+                streamed,
+                package_dev: false,
+            },
+        )?;
     }
     if single_box {
         let listen = controller_listen.as_deref().unwrap_or("127.0.0.1:7443");
-        launcher.controller = Some(super::found::Controller::start(
-            &launcher.poll,
-            &state,
-            listen,
-            true,
-            launcher.local_bucket.as_ref(),
-        )?);
+        launcher.start_founder(&state, listen)?;
     }
     loop {
         launcher.wait_turn(None)?;

@@ -281,7 +281,8 @@ def build_driver(destination, inputs):
                           HIRSEL_LINK_KIT=str(kit))
         place_test_install(compiler, inputs, install, helper_env, pack_host)
         for name, folder in (("platform_main", "platform-host"), ("supervisor", "supervisor"),
-                             ("store_desk", "store_desk"), ("local_bucket", "local_bucket")):
+                             ("store_desk", "store_desk"), ("local_bucket", "local_bucket"),
+                             ("fleet_control", "fleet_control"), ("fleet_janitor", "fleet_janitor")):
             subprocess.run(
                 ["python3", ROOT / "tools/toolchain-dist/toolchain_programs.py", "helper",
                  ROOT / "tools/toolchain-dist/product.hcfg", install,
@@ -297,7 +298,7 @@ def seed_dev_cache(compiler, cache, env):
         subprocess.run(["/bin/sh", testdata / "dev_fixture.sh", ROOT / "core", testdata, work],
                        check=True)
         dev = work / "runner/.hirsel-dev"
-        (dev / "stores/1").mkdir(parents=True)
+        (dev / "stores/1/app").mkdir(parents=True)
         source = (testdata / "dev_place.hirsel").read_text()
         for release, backend in ((0, "cranelift"), (1, "cranelift"), (2, "cranelift"),
                                  (3, "cranelift"), (2, "llvm")):
@@ -306,7 +307,7 @@ def seed_dev_cache(compiler, cache, env):
             ))
             subprocess.run(
                 [compiler, "build", work / "runner", "--store", dev / "compiler",
-                 "--dir", dev / "stores/1", "--backend", backend, "--source-core", "--source-std",
+                 "--dir", dev / "stores/1/app", "--backend", backend, "--source-core", "--source-std",
                  "--runtime", env["HIRSEL_CORE_RT_ARCHIVE"], "--libraries", work / "libraries",
                  "--set", "build.root_limit=1610612736", "--set", "place.n_place=8388608",
                  "--grant", "Clock", "--grant", "Random", "--grant", "Telemetry",
@@ -427,12 +428,16 @@ def run_driver(source, inputs, shard=0, shards=1):
         raise SystemExit(f"Empty shard {shard} of {shards} for {len(all_cases)} driver cases")
     with tempfile.TemporaryDirectory(prefix="hirsel-ci-dev-cache-") as cache:
         env["HIRSEL_DEV_TEST_CACHE"] = cache
-        package_dev = any(case.startswith("native::tests::dev_laws::package_dev_") for case, _, _ in cases)
+        package_dev = any(
+            case.startswith("native::tests::dev_laws::")
+            and case.rsplit("::", 1)[-1].startswith("package_dev_")
+            for case, _, _ in cases
+        )
         if package_dev:
             seed_dev_cache(source / "compiler", cache, env)
         install = Path(cache) / "place-install"
         env["HIRSEL_PLACE_TEST_INSTALL"] = str(install)
-        uses_place_install = any(case.startswith((PLACE_STARTER, "launcher::spawn::tests::"))
+        uses_place_install = any(case.startswith((PLACE_STARTER, "native::tests::dev_laws::zero_drop::", "launcher::spawn::tests::"))
                                  or case in (
                                      "launcher::laws::assembly_with_a_place_module_is_served_by_the_pack_host",
                                      "fleet_dev::laws::installed_local_bucket_reopens_named_snapshot",
@@ -440,7 +445,7 @@ def run_driver(source, inputs, shard=0, shards=1):
         if package_dev or uses_place_install:
             place_test_install(source / "compiler", inputs, install, env, source / "pack_host")
             libexec = install / "libexec/hirsel"
-            for helper in ("supervisor", "store_desk", "local_bucket"):
+            for helper in ("supervisor", "store_desk", "local_bucket", "fleet_control", "fleet_janitor"):
                 shutil.copy2(source / helper / helper, libexec / helper)
         failures = 0
         # Some tests launch the driver or mutate process state. Give each

@@ -242,32 +242,28 @@ impl Reader {
     pub fn attach(
         session: Session,
         command: &mut Command,
-        slots: &mut Vec<(OwnedFd, crate::launcher::spawn::layout::Dev)>,
-    ) -> io::Result<Self> {
+        target: RawFd,
+    ) -> io::Result<(Self, OwnedFd)> {
         let fd = Mapping::create(CONFIG)?;
         let mapping = Mapping::open(fd.as_fd(), Some(CONFIG))?;
-        slots.push((
-            crate::launcher::above_launch_slots(fd.as_raw_fd())?,
-            crate::launcher::spawn::layout::Dev::Telemetry,
-        ));
+        let inherited = crate::launcher::above_launch_slots(fd.as_raw_fd())?;
         command.env(
             TELEMETRY_SINK_ENV,
-            format!(
-                "{}:{}",
-                std::process::id(),
-                crate::launcher::spawn::layout::Dev::Telemetry as RawFd
-            ),
+            format!("{}:{target}", std::process::id()),
         );
         // A serving restart can reuse a generation. Each reader needs its own span namespace.
         static NEXT_SOURCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let source = NEXT_SOURCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(Self {
-            mapping,
-            session,
-            source,
-            buffer: vec![0; CONFIG.ring_bytes as usize],
-            admission: AdmissionCounts::default(),
-        })
+        Ok((
+            Self {
+                mapping,
+                session,
+                source,
+                buffer: vec![0; CONFIG.ring_bytes as usize],
+                admission: AdmissionCounts::default(),
+            },
+            inherited,
+        ))
     }
 
     pub fn drain(&mut self, ended: bool) -> io::Result<()> {

@@ -158,17 +158,48 @@ impl<'a> Supervisor<'a> {
         found.ok_or_else(|| "the Place module was not admitted".into())
     }
 
-    pub(super) fn open_packed(
+    pub(super) fn ensure_place_launcher(&mut self) -> Result<(), Error> {
+        if self.packed.is_none() {
+            self.directory.verify_path()?;
+            self.packed = Some(Packed::start(
+                self.options.compiler,
+                &self.directory.store.join("fleet"),
+                &self.listener,
+                crate::launcher::place_key(&self.options.name),
+                &self.options.workdir,
+                self.options.platform_host.as_deref(),
+                self.options.timing,
+                self.telemetry.clone(),
+                stopped,
+            )?);
+        }
+        Ok(())
+    }
+
+    fn launch_image(&self, image: &mut Image) -> Result<crate::launcher::Image, Error> {
+        if image.packed.is_some() {
+            self.host_image(image)
+        } else {
+            let path = self.directory.image(image.reference.number);
+            Ok(crate::launcher::Image::dev_executable(
+                &path,
+                self.options.n_place,
+            )?)
+        }
+    }
+
+    pub(super) fn open_catalogued(
         &mut self,
         image: &mut Image,
         store: Option<StoreId>,
         version: Option<u64>,
     ) -> Result<Open, Error> {
         self.directory.verify_path()?;
-        let host = self.host_image(image)?;
+        self.ensure_place_launcher()?;
+        let host = self.launch_image(image)?;
         let expected = image.reference.identity;
         let n_place = self.options.n_place;
-        let check = move |version: Option<u64>, store: Option<StoreId>| {
+        let check = |version: Option<u64>, store: Option<StoreId>| {
             move |ready: &PlaceReady| -> Result<(), Error> {
                 let (_, identity) = Describe::read_with_identity(&ready.describe)?;
                 if expected != UNREPORTED && identity != expected {
@@ -178,47 +209,32 @@ impl<'a> Supervisor<'a> {
             }
         };
         let arguments = &self.options.arguments;
-        let packed = match &mut self.packed {
-            Some(packed) => packed,
-            packed => packed.insert(Packed::start(
-                &self.directory.root.join("launcher"),
-                &self.listener,
-                crate::launcher::place_key(&self.options.name),
-                self.directory.store_fd(),
-                &self.options.workdir,
-                self.options.platform_host.as_deref(),
-                self.options.timing,
-            )?),
-        };
-        let mut opened = packed.open(
+        let mut opened = self.packed.as_mut().expect("launched Catalog").open(
             host,
             arguments,
             (store, version.unwrap_or(0)),
             check(version, store),
             stopped,
         )?;
-        // A Store this session has not opened is at its own activation: reopen it there.
+        if matches!(opened, Packing::Refused(HostReply::Deposed(..))) && !stopped() {
+            // A lost predecessor install may have advanced the Catalog's own claim.
+            let host = self.launch_image(image)?;
+            opened = self.packed.as_mut().expect("launched Catalog").open(
+                host,
+                arguments,
+                (store, version.unwrap_or(0)),
+                check(version, store),
+                stopped,
+            )?;
+        }
         if version.is_none()
             && let Packing::Refused(HostReply::Current(current, read)) = &opened
             && let Ok(found) = CurrentStore::read(read)
             && store.is_none_or(|store| store == found.id)
         {
             let (current, id) = (*current, found.id);
-            let mut found = Image::module(
-                self.options.compiler,
-                &self.directory.image(image.reference.number),
-                &self.directory.code(),
-                image.reference.number,
-                image.reference.root_limit,
-                &mut self.admission.borrow_mut(),
-            )?;
-            let host = found
-                .packed
-                .take()
-                .and_then(|found| found.host)
-                .ok_or("the Place module was not admitted")?;
-            let packed = self.packed.as_mut().expect("started above");
-            let reopened = packed.open(
+            let host = self.launch_image(image)?;
+            let reopened = self.packed.as_mut().expect("launched Catalog").open(
                 host,
                 arguments,
                 (Some(id), current),
@@ -237,7 +253,9 @@ impl<'a> Supervisor<'a> {
             }
             Packing::Refused(reply) => Open::Refused(reply),
             Packing::Unproved(why) => Open::Unproved(why),
-            Packing::Staged(..) => Open::Unproved("a start answered as a stage".into()),
+            Packing::Staged(..) | Packing::Cold => {
+                Open::Unproved("a start answered as a stage".into())
+            }
         })
     }
 
@@ -245,7 +263,7 @@ impl<'a> Supervisor<'a> {
     pub(super) fn stage(
         &mut self,
         mut candidate: Image,
-        generation: directory::Generation<'a>,
+        mut generation: directory::Generation<'a>,
     ) -> Result<(), Error> {
         let active = self.active.as_ref().expect("a packed Place serves");
         let Some(proof) = active.proof.clone() else {
@@ -266,7 +284,7 @@ impl<'a> Supervisor<'a> {
         let digest = stageable.digest;
         self.locator.pending = Some(pending);
         self.directory.save(&self.locator)?;
-        generation.keep();
+        generation.preserve();
         self.current.lock().unwrap().switching(true);
         let packed = self.packed.as_mut().expect("a packed Place serves");
         let staged = packed.stage(host, facts, (store, proof.version, old.identity), stopped);
@@ -318,6 +336,12 @@ impl<'a> Supervisor<'a> {
                 self.broken("stage refused", format!("{reply:?}"));
                 Ok(())
             }
+            Packing::Cold => self.migrate(
+                candidate,
+                generation,
+                (store, proof.version, old.identity),
+                Some(old),
+            ),
             Packing::Unproved(why) => self.recover_stage(pending, why),
         }
     }

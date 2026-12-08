@@ -189,7 +189,7 @@ pub(crate) fn build_replay_wrapper(
         }
         other => {
             return Err(format!(
-                "{other} entries cannot be speculatively replayed; use hirsel dev --record and tape replay"
+                "{other} entries require a recorded run and hirsel tape replay"
             ));
         }
     }

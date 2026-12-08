@@ -363,6 +363,7 @@ pub enum Request {
     /// Remove the Place directory of Place P at seat incarnation I.
     DropPlace(u64, u64),
     RunFork(Group, Group, Attempt, u64, Vec<u8>),
+    DevResult(u64, Option<Child>, String),
 }
 
 /// What the host says of a key under which no Place is live.
@@ -463,6 +464,10 @@ pub enum Event {
     /// Nothing is left of the Place directory `DropPlace` named.
     PlaceDropped(u64, u64),
     ForkRan(Attempt, u64, Vec<u8>),
+    DevRegister(u64, String),
+    DevLaunch(u64, Vec<u8>, Vec<String>, Mode),
+    DevAccept(u64, Child, PlaceReady),
+    DevEdit(u64, Child, HostCommand),
 }
 
 /// A certificate row the ingress did not install: its name, the certificate Place snapshot
@@ -921,6 +926,11 @@ session_wire!(Request, "request tag", w, r;
         => Self::RunFork(Group::get(r)?, Group::get(r)?, Attempt::get(r)?, r.u64()?, r.bytes()?),
     36 => DropPlace(place, incarnation) { w.u64(*place); w.u64(*incarnation); }
         => Self::DropPlace(r.u64()?, r.u64()?),
+    38 => DevResult(sequence, child, error) {
+        w.u64(*sequence);
+        w.option(child, |w, child| child.put(w));
+        w.bytes(error.as_bytes());
+    } => Self::DevResult(r.u64()?, r.option(Child::get)?, r.string()?),
 );
 
 #[path = "session_event_wire.rs"]

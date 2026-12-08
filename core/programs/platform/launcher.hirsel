@@ -535,6 +535,7 @@ pub type Request: codec + send =
     // nothing, and the host asks again at its next start.
     | DropPlace(u64, u64)
     | RunFork(Group, Group, Attempt, u64, Bytes)
+    | DevResult(u64, Option[Child], String)
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no
 // Place is registered under it (never registered, or removed), the Place is registered and
@@ -657,6 +658,11 @@ pub type Event: codec + send =
     // Nothing is left of the Place directory `DropPlace(P, I)` named.
     | PlaceDropped(u64, u64)
     | ForkRan(Attempt, u64, Bytes)
+    // Package dev requests travel on the same private session as child reports.
+    | DevRegister(u64, String)
+    | DevLaunch(u64, Bytes, List[String], Mode)
+    | DevAccept(u64, Child, runner.PlaceReady)
+    | DevEdit(u64, Child, runner.HostCommand)
 
 /// A certificate row the ingress did not install: its name, the certificate Place snapshot
 /// version whose answer carried it, and the reason.
@@ -1232,6 +1238,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         StartJournal(..) => (),
         JournalDecision(..) => (),
         RunFork(..) => (),
+        DevResult(..) => (),
         EraseSeat(..) => (),
         // A test answers `PlaceDropped` itself, as `StoreDeleted`.
         DropPlace(_, _) => (),

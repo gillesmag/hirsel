@@ -72,6 +72,71 @@ pub(super) fn configure_host(
     );
 }
 
+pub(super) struct CatalogSettings<'a> {
+    pub(super) compiler: hirsel_core_ids::CompilerIdentity,
+    pub(super) bounds: crate::operator::Bounds,
+    pub(super) max_places: u64,
+    pub(super) idle_ms: u64,
+    pub(super) fleet_listen: Option<&'a str>,
+    pub(super) streamed: bool,
+    pub(super) package_dev: bool,
+}
+
+impl<I: super::Images> super::Launcher<I> {
+    pub(super) fn supervise_catalog(
+        &mut self,
+        program: PathBuf,
+        state: PathBuf,
+        control_name: OsString,
+        (operator_name, operator): (OsString, Option<UnixListener>),
+        policy: HostPolicy,
+        settings: CatalogSettings<'_>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut args = vec![
+            OsString::from("ctl"),
+            control_name,
+            OsString::from(settings.max_places.to_string()),
+            OsString::from(settings.idle_ms.to_string()),
+            operator_name,
+        ];
+        configure_host(
+            &mut args,
+            policy,
+            settings.compiler,
+            settings.bounds,
+            settings.fleet_listen,
+            self.supervisor
+                .bucket
+                .as_ref()
+                .map(|bucket| bucket.preview()),
+        );
+        args.push(OsString::from(if settings.streamed {
+            "streamed"
+        } else {
+            "-"
+        }));
+        args.push(OsString::from(policy.fleet_background.to_string()));
+        let score_window_s = crate::operator_cli::fleet_settings::score_window_s()?;
+        args.push(OsString::from(score_window_s.to_string()));
+        args.push(OsString::from(
+            crate::host::host_memory_capacity_bytes().to_string(),
+        ));
+        if settings.package_dev {
+            args.push(OsString::from("package-dev"));
+        }
+        crate::host::wsl_storage::create_store_dir_all(&state.join("catalog"))?;
+        self.bootstrap = Some(Bootstrap::new(
+            program,
+            args,
+            state,
+            operator,
+            policy,
+            self.sinks(),
+        ));
+        Ok(())
+    }
+}
+
 /// What the launcher does once the host has ended.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Next {
@@ -120,7 +185,7 @@ pub(super) struct Bootstrap {
     program: PathBuf,
     args: Vec<OsString>,
     cwd: PathBuf,
-    operator: UnixListener,
+    operator: Option<UnixListener>,
     uid: u32,
     sinks: Option<Sinks>,
     schedule: Schedule,
@@ -146,7 +211,7 @@ impl Bootstrap {
         program: PathBuf,
         args: Vec<OsString>,
         cwd: PathBuf,
-        operator: UnixListener,
+        operator: Option<UnixListener>,
         policy: HostPolicy,
         sinks: Option<Sinks>,
     ) -> Self {
@@ -189,24 +254,38 @@ impl Bootstrap {
         use std::os::unix::fs::FileTypeExt;
         // These listeners belong to the Catalog. A dead Catalog leaves their
         // socket nodes behind, even when this launcher is itself a replacement.
-        for name in [LINK_SOCKET, super::journal::SOCKET] {
+        let own_operator = self
+            .operator
+            .is_none()
+            .then_some(hirsel_bundled::OPERATOR_SOCKET);
+        for name in [
+            Some(LINK_SOCKET),
+            Some(super::journal::SOCKET),
+            own_operator,
+        ]
+        .into_iter()
+        .flatten()
+        {
             let path = self.cwd.join(name);
             if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_socket()) {
                 std::fs::remove_file(path)?;
             }
         }
-        let mut command = command(&self.program, self.uid);
+        let mut command = if self.operator.is_some() {
+            command(&self.program, self.uid)
+        } else {
+            crate::child_env::command(&self.program, crate::child_env::Kind::Helper)
+        };
         command.args(&self.args);
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
             (above_launch_slots(null.as_raw_fd())?, Catalog::Stdin),
             (above_launch_slots(libc::STDOUT_FILENO)?, Catalog::Stdout),
             (above_launch_slots(libc::STDERR_FILENO)?, Catalog::Stderr),
-            (
-                above_launch_slots(self.operator.as_raw_fd())?,
-                Catalog::Operator,
-            ),
         ];
+        if let Some(operator) = &self.operator {
+            slots.push((above_launch_slots(operator.as_raw_fd())?, Catalog::Operator));
+        }
         let lease = telemetry::inherit(
             self.sinks.as_ref(),
             Kind::CatalogHost,

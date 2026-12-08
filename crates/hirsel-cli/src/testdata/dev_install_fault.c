@@ -6,7 +6,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/file.h>
 #include <unistd.h>
 
 #ifdef __APPLE__
@@ -58,12 +57,12 @@ static void interrupt_at(const char *step) {
 #endif
 }
 
-int OBSERVE(flock)(int fd, int operation) {
-    int (*next)(int, int) = REAL(flock, int (*)(int, int));
-    int result = next(fd, operation);
-    if (result == 0 && (operation & LOCK_EX) != 0 && install_process())
+// This process has received the Catalog's install order. Stop before it
+// can claim the streamed Store or change its activation.
+__attribute__((constructor))
+static void before_install(void) {
+    if (getenv("LAW_DEV_FAULT") && install_process())
         interrupt_at("before");
-    return result;
 }
 
 ssize_t OBSERVE(write)(int fd, const void *data, size_t len) {
@@ -86,6 +85,6 @@ int OBSERVE(rename)(const char *from, const char *to) {
 #ifdef __APPLE__
 __attribute__((used, section("__DATA,__interpose")))
 static const struct { const void *replacement, *original; } hooks[] = {
-    {observe_flock, flock}, {observe_write, write}, {observe_rename, rename},
+    {observe_write, write}, {observe_rename, rename},
 };
 #endif

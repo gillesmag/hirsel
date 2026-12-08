@@ -232,6 +232,7 @@ pub(super) struct ControlSession {
     session: Option<Conn>,
     out: Vec<Event>,
     ordered: Option<Request>,
+    inventoried: Option<u64>,
 }
 
 impl ControlSession {
@@ -289,6 +290,7 @@ impl ControlSession {
             self.session = Some(conn);
             self.out.clear();
             self.ordered = None;
+            self.inventoried = None;
             true
         } else {
             false
@@ -376,6 +378,15 @@ impl ControlSession {
 
     pub(super) fn clear_out(&mut self) {
         self.out.clear();
+        self.inventoried = None;
+    }
+
+    pub(super) fn inventory_queued(&mut self) {
+        self.inventoried = self.session.as_ref().map(|conn| conn.watch.token());
+    }
+
+    pub(super) fn inventoried(&self) -> Option<u64> {
+        self.inventoried
     }
 
     /// Queue and flush outbound events to the active session. Returns `true` if the
@@ -385,6 +396,7 @@ impl ControlSession {
         if self.peer_closed() {
             self.session = None;
             self.ordered = None;
+            self.inventoried = None;
             true
         } else {
             false
@@ -400,6 +412,7 @@ impl ControlSession {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn take_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.out)
     }
@@ -460,6 +473,7 @@ impl<I: super::Images> super::Launcher<I> {
             return false;
         };
         self.emit(Event::Inventory(children, cold, cutovers));
+        self.session.inventory_queued();
         if self
             .telemetry
             .as_ref()

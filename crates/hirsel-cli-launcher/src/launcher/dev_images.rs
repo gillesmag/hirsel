@@ -1,4 +1,32 @@
-use super::{BTreeMap, BTreeSet, Image, Images, io};
+use super::{Artifact, BTreeMap, BTreeSet, Image, ImageFile, Images, io};
+use std::{fs::File, path::Path};
+
+impl Image {
+    pub fn dev_executable(path: &Path, n_place: u64) -> io::Result<Self> {
+        let mut file = File::open(path)?;
+        let mut hash = hirsel_core_ids::sha256::Sha256Writer::default();
+        io::copy(&mut file, &mut hash)?;
+        let digest = hash.finish();
+        let services = hirsel_launch::read_services(&file)?;
+        Ok(Self {
+            sealed: Vec::new(),
+            artifact: Artifact::Executable {
+                path: path.to_owned(),
+                file: ImageFile::Verified(file),
+            },
+            services,
+            digest,
+            assembly: digest,
+            recipe: None,
+            n_place,
+            place: true,
+            recording: false,
+            prefix: Vec::new(),
+            edge: None,
+            env: None,
+        })
+    }
+}
 
 /// What dev's launcher serves: the packed images of the member's Place, by assembly. A
 /// dev image's assembly is its module digest.

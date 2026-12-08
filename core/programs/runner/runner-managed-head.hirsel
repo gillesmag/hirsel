@@ -383,8 +383,14 @@ fn open_selected(
     if class_install_projection() {
         return open_selected_for(take backing, options, tasks, clock, random, true)
     }
-    let env = launch_env()
-    open_selected_for(take backing, options, tasks, clock, random, env.wake || env.install != None)
+    open_selected_for(
+        take backing,
+        options,
+        tasks,
+        clock,
+        random,
+        managed_store_launch(launch_env()),
+    )
 }
 
 fn open_selected_for(

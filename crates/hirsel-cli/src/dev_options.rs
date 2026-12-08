@@ -273,7 +273,7 @@ impl Options {
             directory.root.join("compiler").into(),
         ]
         .into_iter()
-        .chain(self.grants(&directory.store, inputs))
+        .chain(self.grants(&directory.store.join("app"), inputs))
         .chain(emit.iter().cloned())
         .chain(["--output".into(), output.into()])
         .map(|arg| {

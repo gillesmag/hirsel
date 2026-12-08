@@ -94,7 +94,7 @@ fn identity(state: &Path) -> Result<(), Error> {
 pub(crate) fn prepare_sockets(state: &Path) -> io::Result<()> {
     for name in ["fleet.sock", "placement.sock"] {
         let path = state.join(name);
-        match UnixStream::connect(&path) {
+        match crate::host::connect_socket(state, name) {
             Ok(_) => {
                 return Err(io::Error::new(
                     io::ErrorKind::AddrInUse,

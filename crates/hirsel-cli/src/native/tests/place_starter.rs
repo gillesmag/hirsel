@@ -298,8 +298,8 @@ fn packed_dev_keeps_the_selected_store_on_a_body_edit() {
         .arg(&selected);
     let mut dev = launch_dev(&law, command);
     dev.wait_for("\"service\":\"public\"");
-    let lock = selected.join("LOCK");
-    let inode = fs::metadata(&lock).unwrap().ino();
+    let catalog_dir = selected.join("fleet/catalog");
+    let inode = fs::metadata(&catalog_dir).unwrap().ino();
     let first = law.path("app/.hirsel-dev/gen/1/place");
     hirsel_mod::Module::parse(&fs::read(first).unwrap()).expect("dev served a packed Place");
     assert!(!law.path("app/LOCK").exists());
@@ -331,7 +331,7 @@ fn packed_dev_keeps_the_selected_store_on_a_body_edit() {
         catalog.lines().any(|line| line == "table notes: 0 rows"),
         "{catalog}"
     );
-    assert_eq!(fs::metadata(lock).unwrap().ino(), inode);
+    assert_eq!(fs::metadata(catalog_dir).unwrap().ino(), inode);
     assert!(!law.path("app/LOCK").exists());
     dev.stop();
 }
@@ -476,26 +476,12 @@ pub(super) fn fixture_command(fixture: &super::Fixture, verb: &str) -> Command {
 }
 
 pub(super) fn keyed_place_wire(fixture: &super::Fixture) {
-    // The active generation is a Place module. Run the fixture's seed action
-    // through a standalone build of the same program and its declared grants.
-    let seed = fixture.law.path("seed-place");
-    checked(
-        fixture_command(fixture, "build")
-            .arg("--store")
-            .arg(fixture.law.path("runner/.hirsel-dev/compiler"))
-            .arg("--output")
-            .arg(&seed),
-    );
-    checked(
-        Command::new(&seed)
-            .arg("seed-fixture")
-            .current_dir(fixture.store()),
-    );
     let mut dev = fixture.dev("keyed", &[]);
     dev.wait_for(PUBLIC);
     let image = fixture.executable(&fixture.state()[2]["active"]);
     let stdout = fs::read_to_string(&dev.output).unwrap();
     let public = address(&stdout, PUBLIC);
+    super::diff_law::dev_call_entry(fixture, &public, "runner/dev_fixture_seed", &[]);
     // The session serving `image` answers its Describe; a generation it does not
     // serve is refused rather than described from the session's release.
     let sdk = |image: &Path| {

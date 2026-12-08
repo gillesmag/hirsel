@@ -63,19 +63,27 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 impl super::Image {
-    /// Another handle on a packed image, for an `Images` that answers it more than once.
+    /// Retain an admitted image for an `Images` that answers more than once.
     pub fn copy(&self) -> Option<Self> {
-        let super::Artifact::Packed(place) = &self.artifact else {
-            return None;
-        };
-        Some(Self {
-            sealed: self.sealed.clone(),
-            artifact: super::Artifact::Packed(super::PackedRelease {
+        let artifact = match &self.artifact {
+            super::Artifact::Packed(place) => super::Artifact::Packed(super::PackedRelease {
                 code: place.code.clone(),
                 root: place.root,
                 decoded_bytes: place.decoded_bytes,
                 module: place.module.clone(),
             }),
+            super::Artifact::Executable {
+                path,
+                file: super::ImageFile::Verified(file),
+            } if self.sealed.is_empty() => super::Artifact::Executable {
+                path: path.clone(),
+                file: super::ImageFile::Verified(file.try_clone().ok()?),
+            },
+            _ => return None,
+        };
+        Some(Self {
+            sealed: self.sealed.clone(),
+            artifact,
             services: self.services.clone(),
             digest: self.digest,
             assembly: self.assembly,

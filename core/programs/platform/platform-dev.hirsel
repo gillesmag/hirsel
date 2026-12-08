@@ -1,0 +1,347 @@
+// A package dev session supplies locally built images. The Catalog owns their
+// launch generations, the selected Store and the journal claim.
+const DEV_GROUP: String = "dev"
+
+type DevLaunchRow: codec + send {
+    launch: launcher.Launch,
+    staged: Option[runner.HostCommand]
+}
+
+pub fn enable_package_dev(mut h: Host) {
+    h.package_dev = true
+}
+
+fn dev_group(h: Host, name: String) -> bool noalloc {
+    h.package_dev && name == DEV_GROUP
+}
+
+fn dev_child(h: Host, c: launcher.Child) -> bool noalloc {
+    dev_group(h, c.group.name)
+}
+
+fn dev_finish(
+    id: u64,
+    result: Result[Option[launcher.Child], Refused],
+    mut out: List[launcher.Request],
+) {
+    let reply: launcher.Request = match result {
+        Ok(child) => DevResult(id, clone(child), ""),
+        Error(why) => DevResult(id, None, refused_text(why)),
+    }
+    list.push(mut out, take reply)
+}
+
+fn dev_register(mut h: Host, id: u64, address: String, mut out: List[launcher.Request]) waits {
+    let r = dev_register_group(mut h, address, mut out)
+    dev_finish(id, take r, mut out)
+}
+
+fn dev_register_group(
+    mut h: Host,
+    address: String,
+    mut out: List[launcher.Request],
+) -> Result[Option[launcher.Child], Refused] waits {
+    if !h.package_dev || !h.journal.enabled {
+        return Error(Denied("package dev requires a streamed Catalog"))
+    }
+    if !h.binds_sent || option.is_none(enrolled(h)) {
+        return Error(Busy(0))
+    }
+    if option.is_none(group_row(h, DEV_GROUP)?) {
+        let reqs = add_group(
+            mut h,
+            NewGroup(
+                name: DEV_GROUP,
+                tenant: DEV_GROUP,
+                author: Trusted,
+                listen: string.from(address),
+                fronts: list.new(),
+                memory: None,
+                assembly: list.new(),
+                activation: 0,
+                args: list.new(),
+                record: None,
+            ),
+        )?
+        for take req in take reqs {
+            list.push(mut out, take req)
+        }
+    }
+    let g = group_row(h, DEV_GROUP)? ?=> |_| Unknown
+    if option.is_none(group_place(h, DEV_GROUP)?) {
+        // This Catalog belongs to a one-Place local Fleet. All retries request
+        // the same controller order for this incarnation.
+        let mut request: Bytes = b"pkg-dev\x00"
+        list.put_word_le(mut request, g.incarnation)
+        forward_placement(
+            mut h,
+            0,
+            operator.Placement(
+                request: take request,
+                group: DEV_GROUP,
+                place: 1,
+                allowed: Some([1u64]),
+                move_existing: false,
+                room: Pool(DEV_GROUP),
+                scope: list.new(),
+            ),
+        )
+        return Error(Busy(0))
+    }
+    if !journal_offer_ready(h, DEV_GROUP)? {
+        note_journal_stream_need(mut h, DEV_GROUP)
+        return Error(Busy(0))
+    }
+    Ok(None)
+}
+
+fn dev_launch(
+    mut h: Host,
+    id: u64,
+    assembly: Bytes,
+    args: List[String],
+    mode: launcher.Mode,
+    mut out: List[launcher.Request],
+) waits {
+    let r = dev_intent(mut h, assembly, args, mode, mut out)
+    dev_finish(id, take r, mut out)
+}
+
+fn dev_intent(
+    mut h: Host,
+    assembly: Bytes,
+    args: List[String],
+    mode: launcher.Mode,
+    mut out: List[launcher.Request],
+) -> Result[Option[launcher.Child], Refused] waits {
+    if !dev_group(h, DEV_GROUP) || list.len(assembly) != 32 {
+        return Error(Denied("invalid package dev launch"))
+    }
+    if !h.binds_sent || h.failed || !journal_offer_ready(h, DEV_GROUP)? {
+        note_journal_stream_need(mut h, DEV_GROUP)
+        return Error(Busy(0))
+    }
+    let g = group_row(h, DEV_GROUP)? ?=> |_| Unknown
+    let old = wake_row(h, DEV_GROUP) ?=> |_| Missing("dev launch generation")
+    let mut live = vol_read(h, DEV_GROUP)
+    if option.is_some(live.run) || option.is_some(live.class_install) {
+        return Error(Busy(old.gen))
+    }
+    let backing = launch_seat(h, DEV_GROUP, g.incarnation)?
+    if option.is_none(backing.place) || option.is_none(backing.seat) {
+        return Error(Denied("package dev has no signed Fleet seat"))
+    }
+    let gen = old.gen + 1
+    let approved: launcher.Mode = match mode {
+        ServingMode(_, supplied) => {
+            if option.is_some(supplied.store_id) && supplied.store_id != g.store_id {
+                return Error(Denied("package dev Store changed"))
+            }
+            let mut selected = clone(supplied)
+            selected.move_envelope = start_claim(g)
+            selected.horizon = clone(backing.horizon)
+            selected.store_id = g.store_id
+            live
+                .run = Some(Run(
+                gen,
+                phase: Requested,
+                selected: launcher.Selection(
+                    activation: selected.activation,
+                    assembly: clone(assembly),
+                ),
+                planned_bytes: 0,
+            ))
+            ServingMode(gen, take selected)
+        },
+        InstallMode(_, ClassInstall(activation, hi, lo, binding, candidate, _, recipe), _) => {
+            if g.store_id != Some((hi, lo)) || activation == 0 || list.len(binding) != 32 {
+                return Error(Denied("package dev install has no matching predecessor"))
+            }
+            live.class_install = Some(gen)
+            InstallMode(
+                gen,
+                ClassInstall(
+                    activation,
+                    hi,
+                    lo,
+                    clone(binding),
+                    clone(candidate),
+                    clone(backing.horizon),
+                    clone(recipe),
+                ),
+                start_claim(g),
+            )
+        },
+        _ => return Error(Denied("invalid package dev launch role")),
+    }
+    let launch = launcher.Launch(
+        group: group_of(DEV_GROUP, g.incarnation),
+        assembly: clone(assembly),
+        args: clone(args),
+        mode: take approved,
+        recording: None,
+        assets: None,
+        place: backing.place,
+        seat: clone(backing.seat),
+        memory: None,
+    )
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(t), store.copy_env(launch), gen),
+            fn(mut tx, e) -> Result[(), Refused] {
+                st(store.put(
+                    mut tx,
+                    e.0.dev_launches,
+                    DEV_GROUP,
+                    DevLaunchRow(launch: clone(e.1), staged: None),
+                ))?
+                st(store.put(mut tx, e.0.wake, DEV_GROUP, WakeRow(wake: Clean(None), gen: e.2)))
+            },
+        )
+    }
+    decided(mut h, take made)?
+    let child = launcher.Child(group: clone(launch.group), role: launcher.role_of(launch.mode))
+    vol_put(mut h, DEV_GROUP, take live)
+    list.push(mut out, Start(take launch))
+    Ok(Some(take child))
+}
+
+fn dev_accept(
+    mut h: Host,
+    id: u64,
+    c: launcher.Child,
+    ready: runner.PlaceReady,
+    mut out: List[launcher.Request],
+) waits {
+    let r = dev_accept_open(mut h, c, ready, mut out)
+    dev_finish(id, take r, mut out)
+}
+
+fn dev_accept_open(
+    mut h: Host,
+    c: launcher.Child,
+    ready: runner.PlaceReady,
+    mut out: List[launcher.Request],
+) -> Result[Option[launcher.Child], Refused] waits {
+    let Serving(gen) = c.role else {
+        return Error(Denied("package dev only accepts a serving generation"))
+    }
+    let live = vol_read(h, DEV_GROUP)
+    let Some(run) = view live.run else {
+        return Error(Unknown)
+    }
+    if !dev_child(h, c) || run.gen != gen || option.is_none(current(h, c)) {
+        return Error(Denied("the package dev generation changed"))
+    }
+    let claim = opened_claim(ready)
+    if option.is_none(claim) {
+        return Error(Denied("package dev requires a streamed Store claim"))
+    }
+    let assembly = clone(run.selected.assembly)
+    let now = h.observed_mono_ns
+    record_store(mut h, DEV_GROUP, c.group.incarnation, ready, true, gen, claim, false)?
+    set_run(
+        mut h,
+        DEV_GROUP,
+        Some(Run(
+            gen,
+            phase: Ready(now),
+            selected: launcher.Selection(activation: ready.version, assembly: take assembly),
+            planned_bytes: 0,
+        )),
+    )
+    list.push(mut out, Command(clone(c), HostStoreAccepted))
+    list.push(mut out, SelectServing(clone(c), gen))
+    Ok(None)
+}
+
+fn dev_edit(
+    mut h: Host,
+    id: u64,
+    c: launcher.Child,
+    command: runner.HostCommand,
+    mut out: List[launcher.Request],
+) waits {
+    let r = dev_edit_intent(mut h, c, command, mut out)
+    dev_finish(id, take r, mut out)
+}
+
+fn dev_edit_intent(
+    mut h: Host,
+    c: launcher.Child,
+    command: runner.HostCommand,
+    mut out: List[launcher.Request],
+) -> Result[Option[launcher.Child], Refused] waits {
+    let Serving(gen) = c.role else {
+        return Error(Denied("package dev edits require a serving generation"))
+    }
+    if !dev_child(h, c) || run_gen(h, DEV_GROUP) != Some(gen) || option.is_none(current(h, c)) {
+        return Error(Denied("the package dev generation changed"))
+    }
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(t), store.copy_env(c), store.copy_env(command)),
+            fn(mut tx, e) -> Result[(), Refused] {
+                let mut row = st(store.fetch(tx, e.0.dev_launches, DEV_GROUP))? ?=> |_| Unknown
+                let selected_child = launcher.Child(
+                    group: clone(row.launch.group),
+                    role: launcher.role_of(row.launch.mode),
+                )
+                if !launcher.same_child(selected_child, e.1) {
+                    return Error(Denied("the package dev intent changed"))
+                }
+                match view e.2 {
+                    HostStage(_, _, _, hi, lo, _, _, _) => {
+                        let g = st(store.fetch(tx, e.0.groups, DEV_GROUP))? ?=> |_| Unknown
+                        if g.store_id != Some((hi, lo)) {
+                            return Error(Denied("the package dev edit selected another Store"))
+                        }
+                        row.staged = Some(clone(e.2))
+                    },
+                    HostPublished if option.is_some(row.staged) => {
+                        row.staged = None
+                    },
+                    _ => return Error(Denied("no such package dev edit")),
+                }
+                st(store.put(mut tx, e.0.dev_launches, DEV_GROUP, take row))
+            },
+        )
+    }
+    decided(mut h, take made)?
+    list.push(mut out, Command(clone(c), clone(command)))
+    Ok(None)
+}
+
+fn dev_released(mut h: Host, child: launcher.Child) {
+    let mut live = vol_read(h, DEV_GROUP)
+    match child.role {
+        Serving(gen) if run_gen(h, DEV_GROUP) == Some(gen) => {
+            live.run = None
+        },
+        Install(gen) if live.class_install == Some(gen) => {
+            live.class_install = None
+        },
+        _ => return,
+    }
+    vol_put(mut h, DEV_GROUP, take live)
+}
+
+fn dev_placed(mut h: Host, child: launcher.Child, reply: runner.HostReply) waits {
+    if let PlaceDeposed(epoch, holder, origin) = reply {
+        let _ = place_deposed_for(
+            mut h,
+            DEV_GROUP,
+            child.group.incarnation,
+            child.role,
+            epoch,
+            holder,
+            origin,
+        )
+    }
+}
