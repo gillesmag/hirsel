@@ -491,14 +491,12 @@ pub(crate) fn execute_dump(
     bytes_written += summary_json.len() as u64;
     files_written += 1;
 
-    let staged_path = staging.keep();
-    if let Err(err) = fs::rename(&staged_path, destination) {
-        let _ = fs::remove_dir_all(&staged_path);
-        return Err(DocsError::Io(format!(
+    hirsel_durable_publish::durable_publish_new(staging.path(), destination).map_err(|err| {
+        DocsError::Io(format!(
             "publish staged docs dump to {}: {err}",
             destination.display()
-        )));
-    }
+        ))
+    })?;
 
     Ok(DumpOutput {
         destination: destination.display().to_string(),

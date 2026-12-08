@@ -10,7 +10,7 @@ use hirsel_core_ids::{CompilerIdentity, ContentHash, DefPath};
 use std::{
     fs::{File, OpenOptions},
     os::unix::fs::OpenOptionsExt,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 type Error = Box<dyn std::error::Error>;
@@ -132,7 +132,7 @@ fn build_candidate(
     cache: &Path,
     libraries: Option<&str>,
 ) -> Result<ContentHash, Error> {
-    let mut command = Command::new(compiler);
+    let mut command = hirsel_cli_launcher::compiler_command(compiler);
     command
         .args(["build", candidate, "--emit", "recipe", "--code-store"])
         .arg(code)

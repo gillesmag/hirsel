@@ -147,6 +147,11 @@ impl Kind<'_> {
     }
 }
 
+/// Build a compiler command with only the compiler's allowed environment.
+pub fn compiler_command(program: impl AsRef<OsStr>) -> Command {
+    command(program, Kind::Compiler)
+}
+
 /// `program` with an environment of exactly the names `kind` inherits from this process,
 /// and an application's own XDG bases.
 pub fn command(program: impl AsRef<OsStr>, kind: Kind) -> Command {

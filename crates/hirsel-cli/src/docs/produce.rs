@@ -240,8 +240,7 @@ pub fn produce(
     if final_dir.exists() {
         fs::remove_dir_all(&final_dir)?;
     }
-    let staged_path = staging.keep();
-    fs::rename(&staged_path, &final_dir)?;
+    hirsel_durable_publish::durable_publish(staging.path(), &final_dir)?;
 
     Ok(ProduceSummary {
         docs_dir: final_dir.display().to_string(),

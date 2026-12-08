@@ -52,6 +52,21 @@ fn private_child(parent: &File, name: &str) -> io::Result<File> {
     Ok(open_beneath(parent.as_fd(), name)?.into())
 }
 
+// The caller has synced the staged contents. Use only the open parent directories
+// to publish the name and sync both parents before acknowledging the move.
+fn publish_synced_at(from: &File, staged: &str, to: &File, target: &str) -> io::Result<()> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "durable_publish between retained descriptors: callers sync contents, this helper syncs parents"
+    )]
+    rustix::fs::renameat(from, staged, to, target)?;
+    to.sync_all()?;
+    if from.as_raw_fd() != to.as_raw_fd() {
+        from.sync_all()?;
+    }
+    Ok(())
+}
+
 // Before any source grant or child output, bind this attempt's owner and generation.
 // The two groups, approved selector and pinned plan have independent identities.
 fn bind_job(
@@ -118,7 +133,7 @@ fn bind_job(
         )?);
         staged.write_all(&next)?;
         staged.sync_all()?;
-        rustix::fs::renameat(root, "scope.tmp", root, "scope")?;
+        return publish_synced_at(root, "scope.tmp", root, "scope");
     }
     root.sync_all()
 }
@@ -137,12 +152,11 @@ fn capture_for(state: &File, root: &File, source: &Group, attempt: &[u8; 16]) ->
         hirsel_core_ids::hex::encode(source.name.as_bytes()),
         source.incarnation
     );
-    let dir = open_beneath(scratch.as_fd(), group)?;
+    let dir = File::from(open_beneath(scratch.as_fd(), group)?);
     let name = format!("backup-fork-{}", hirsel_core_ids::hex::encode(attempt));
     let _capture = open_beneath(dir.as_fd(), &name)?;
-    rustix::fs::renameat(&dir, name.as_str(), root, "capture")?;
-    root.sync_all()?;
-    File::from(dir).sync_all()?;
+    // The holder's Store export synced the completed capture before replying.
+    publish_synced_at(&dir, &name, root, "capture")?;
     Ok(open_beneath(root.as_fd(), "capture")?.into())
 }
 

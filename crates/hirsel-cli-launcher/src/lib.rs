@@ -6,6 +6,7 @@
 extern crate hirsel_cli_output;
 
 mod child_env;
+pub use child_env::compiler_command;
 pub mod describe;
 pub mod dev_client;
 pub mod dev_telemetry;
