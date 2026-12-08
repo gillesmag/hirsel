@@ -55,7 +55,9 @@ hirsel dev
 
 Open the loopback sign-in link that dev prints and add a note. Dev generates the
 web SDK, rebuilds as you save edits and keeps the last working build serving if
-an edit fails. Press Ctrl-C in the dev terminal to stop it.
+an edit fails. If dev refuses a schema edit or a query stops returning results,
+see [Change a table or query](PLACES.md#change-a-table-or-query). Press Ctrl-C in
+the dev terminal to stop it.
 
 ## Deploy a Place
 

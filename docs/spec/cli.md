@@ -47,7 +47,9 @@ behind a TLS-terminating load balancer or ingress. Passing `--fleet-listen IP:PO
 installs a managed founder controller unit (`hirsel-fleet-control.service`) running
 `hirsel fleet control --state DIR --listen IP:PORT --founder` and starts
 `hirsel host run` with `--external-controller` so `hirsel.service` waits on its
-`fleet.sock`. Passing `--invitation FILE` creates a mode-0600 pairing invitation once
+`fleet.sock`. An external founder with `--fleet-listen` requires the bucket coordinates and
+sealed credentials in [Fleet founding](fleet.md#flt-3-control-place-fleet1-and-controller-takeover).
+Passing `--invitation FILE` creates a mode-0600 pairing invitation once
 the service is ready. The invoking user owns the file (root under `sudo`). Use a
 directory that other users cannot write. This requires `host.operator_listen` in
 `/etc/hirsel/host.hcfg`. Repeating `hirsel up` preserves an unchanged running
@@ -69,12 +71,11 @@ To stop an installed host and all its public sockets, run
 To join an existing Fleet, run `sudo hirsel up --join <hj1_…>` on a fresh host.
 Use the single-use token printed by `hirsel fleet invite` on the controller. The
 host generates its link key locally, pins the controller from the token, and
-installs the assigned node identity before starting the service. When the Fleet
-uses a Bucket, the controller encrypts the worker credential to the joining
-host. Before it first contacts the controller, the host makes its keys and listen
-address durable under `/var/lib/hirsel-credentials`, so every attempt with the
-token presents the same binding. When the controller's answer does not arrive, the
-command exits 75, and repeating it with the same token finishes the same
+installs the assigned node identity before starting the service. The controller encrypts
+the bucket worker credential to the joining host. Before it first contacts the controller,
+the host makes its keys and listen address durable under `/var/lib/hirsel-credentials`, so
+every attempt with the token presents the same binding. When the controller's answer does
+not arrive, the command exits 75, and repeating it with the same token finishes the same
 enrollment, including after a kill or a failure at any later step. Repeating the
 command with the same token on the installed host preserves the running service
 and its keys. An expired token, or one spent on another host, cannot install
@@ -490,12 +491,13 @@ If the target group is already active at the exact submitted recipe and desired 
 
 For `hirsel deploy --wait`, the observer defaults to a ten-minute idle deadline. Use `--wait=DURATION` to set the idle window. Matching progress replies renew the window. An idle deadline detaches the observer and leaves the operation on the host.
 
-The host binds a loopback listener on an available port. Each group runs in, and keeps its
-local store in, its group directory `STATE/groups/LEAF`, which the launcher derives from the
-group's name ([launch.md "Group directories"](launch.md)), and a recorded group's tapes in its
-`recordings`. Operator settings `deploy.listen` and `deploy.arguments` select these local
-bindings globally or per member (`deploy.<field>.MEMBER`). No setting chooses a group's
-directory, moves its local store out of it or sends its tapes elsewhere.
+The host binds a loopback listener on an available port. The launcher derives
+`STATE/groups/LEAF` from the group's name and keeps local runtime files and recordings there
+([launch.md "Group directories"](launch.md#group-directories)). A Fleet Place opens its Store
+through its seated bucket and journal. Operator settings `deploy.listen` and
+`deploy.arguments` select these local bindings globally or per member
+(`deploy.<field>.MEMBER`). No setting chooses a group's directory, moves its local store out
+of it or sends its tapes elsewhere.
 Use `--set deploy.memory_bytes.MEMBER=BYTES` to set the release allowance for a stack member or a
 standalone package's full name. Dev uses the same setting and checked declaration. `deploy.target` selects an explicit
 target triple. `deploy.arguments` takes a JSON array of additional host-local arguments.
