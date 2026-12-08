@@ -1,0 +1,147 @@
+// The launcher opens the capture read-only. For planning the writable directory is
+// private scratch. For founding and recovery it is the exclusive destination.
+pub type DirectoryForkStep: codec + send =
+    SelectFork(store.StoreId, places.ForkAt, Inline[u8, 16])
+    | FoundFork(store.ForkRestorePlan)
+    | RecoverFork(store.ForkRestorePlan)
+
+pub type DirectoryForkJob: codec + send {
+    generation: u64,
+    resident: u64,
+    capture: u64,
+    reseal: u64,
+    step: DirectoryForkStep,
+}
+
+pub type DirectoryForkOutcome: codec + send =
+    ForkSelected(store.ForkRestorePlan)
+    | ForkVerified(store.ForkRestorePlan, Bytes)
+    | ForkNeedsCapture
+    | ForkRefusal(places.ForkRefused)
+
+pub type DirectoryForkAnswer: codec + send {
+    generation: u64,
+    outcome: DirectoryForkOutcome,
+}
+
+fn directory_fork_refusal(take e: store.DeployError) -> places.ForkRefused {
+    match e {
+        ForkPhysicalBytes => Full(ForkPhysicalBytes),
+        AttemptBusy | Store(Held) | Scratch(Held) => Busy,
+        UnsupportedResidency | Store(Unsupported(_)) => Unsupported,
+        Store(Foreign) => Denied,
+        Scratch(Exists("restore target")) => Conflict,
+        Store(BelowFloor) => Target(BelowFloor),
+        Store(Missing("restored activation")) => NoHistory,
+        ExportMismatch
+            | Store(Corrupt(_))
+            | Store(NotCurrent(_))
+            | Store(Missing(_))
+            | Store(Changed(_)) => Damaged,
+        _ => Unavailable,
+    }
+}
+
+fn directory_fork_step(
+    capture: Dir,
+    target: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    job: DirectoryForkJob,
+) -> Result[DirectoryForkOutcome, places.ForkRefused] waits {
+    let mut options = store.writer_opening(Directory, job.resident, store.default_settings())
+    options.settings.create = Some(false)
+    if let SelectFork(parent, at, attempt) = view job.step {
+        let selector: store.RestoreTarget = match at {
+            Latest => Latest,
+            Version(v) => Version(0, v),
+            At(t) => At(0, t),
+        }
+        let mut nonce: Bytes = list.with_capacity(16)
+        for i in 0u64 .. 16 {
+            list.push(mut nonce, attempt[i])
+        }
+        let selected = store.plan_directory_fork(
+            tasks,
+            capture,
+            target,
+            c,
+            options,
+            (parent, take nonce),
+            selector,
+            job.capture,
+            verified_fork_release,
+        )
+            ?=> directory_fork_refusal
+        let point = match take selected {
+            RestorePresent(take p) => take p,
+            Past(_) => return Error(Target(Past)),
+            Future(_) => return Error(Target(Future)),
+            NoData => return Error(Target(NoData)),
+            InGap(_, _) => return Error(Target(InGap)),
+            BelowFloor(_) => return Error(Target(BelowFloor)),
+            VersionAbsent => return Error(Target(VersionAbsent)),
+        }
+        let child = store.fork_restore_identity(r, parent) ?=> |_| Unavailable
+        return Ok(ForkSelected(store.ForkRestorePlan(point: take point, child, attempt)))
+    }
+    let (plan, recover) = match job.step {
+        FoundFork(p) => (clone(p), false),
+        RecoverFork(p) => (clone(p), true),
+        SelectFork(..) => return Error(Unavailable),
+    }
+    if plan.point.branch != 0 || plan.point.token.capture_attempt != plan.attempt {
+        return Error(Denied)
+    }
+    let source: Option[store.RestoreSource] = if recover {
+        None
+    } else {
+        Some(StampedBackup(capture))
+    }
+    let receipt = match found_class_directory(
+        tasks,
+        take source,
+        target,
+        c,
+        r,
+        options,
+        plan,
+        store.ForkRestoreBytes(capture: job.capture, reseal: job.reseal),
+    ) {
+        Ok(take saved) => take saved,
+        Error(Store(NotFound)) if recover => return Ok(ForkNeedsCapture),
+        Error(take e) => return Error(directory_fork_refusal(take e)),
+    }
+    let Some(
+        take raw,
+    ) = store.inspect_fork_directory(
+        tasks,
+        target,
+        c,
+        options,
+        receipt,
+        job.reseal,
+        verified_fork_release,
+        current_description,
+    )
+        ?=> directory_fork_refusal else {
+        return Error(Damaged)
+    }
+    Ok(ForkVerified(take plan, take raw))
+}
+
+pub fn run_directory_fork(
+    capture: Dir,
+    target: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    job: DirectoryForkJob,
+) -> DirectoryForkAnswer waits {
+    let outcome = match directory_fork_step(capture, target, c, r, tasks, job) {
+        Ok(take found) => take found,
+        Error(why) => ForkRefusal(why),
+    }
+    DirectoryForkAnswer(generation: job.generation, outcome: take outcome)
+}

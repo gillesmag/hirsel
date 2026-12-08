@@ -81,6 +81,9 @@
     "libexec/hirsel/bucket_open": {
       "contents": "the Hirsel sealed-backup Bucket restore helper, linked with the shipped runtime archive"
     },
+    "libexec/hirsel/directory_fork": {
+      "contents": "the private Directory fork worker, linked with the shipped runtime archive"
+    },
     "libexec/hirsel/code_publish": {
       "contents": "the Fleet code prefix publisher, linked with the shipped runtime archive"
     },

@@ -4,6 +4,7 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [
         ("runner-claim-origin.hirsel", "runner"),
+        ("runner-directory-fork-job.hirsel", "runner"),
         ("runner-restored-release.hirsel", "runner"),
         ("runner-place-registry.hirsel", "runner"),
         ("runner-place-fork.hirsel", "runner"),

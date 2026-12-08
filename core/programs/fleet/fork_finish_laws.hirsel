@@ -285,3 +285,135 @@ fn fleet_finishes_only_the_reserved_unclaimed_fork(
     assert(detach.store == Some(plan.child) && detach.auth.expect != None)
     move_done(take cl)
 }
+
+fn fork_law_values(mut d: store.Declare) -> Result[store.Table[u64, u64], store.Error] {
+    let declared = store.declare_table(mut d, "values", std.codec.key_u64(), std.codec.of_u64())?
+    store.finish(mut d, take declared)
+}
+
+fn fork_law_value(
+    mut db: store.Db,
+    table: store.Table[u64, u64],
+    value: u64,
+) -> Result[(), store.Error] waits {
+    let Committed(
+        done,
+    ) = store.run(
+        mut db,
+        None,
+        (store.copy_env(table), value),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 0u64, e.1)
+        },
+    )? else {
+        fail("value did not commit")
+    }
+    store.durable(mut db, done.ticket)
+}
+
+@test
+fn directory_fork_recovers_the_selected_release(
+    d: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let parent = fork_law_dir(d)
+    let old = fork_law_dir(d)
+    let id = fork_law_source(parent, old, clock, random, tasks)
+    let opening = store.writer_opening(Directory, 268435456u64, store.default_settings())
+    let mut db = store.open(tasks, parent, clock, random, opening)?
+    let rows = store.bind_declaration(mut db, Migrate, fork_law_values)?
+    fork_law_value(mut db, rows, 11)?
+    let selected = store.version(store.snapshot(db))
+    let desc = runner.current_description(db)?
+    let capture = fork_law_dir(d)
+    let mut attempt: Bytes = list.with_capacity(16)
+    list.fill(mut attempt, 16u64, 42u8)
+    let started = result
+        .unwrap(store.begin_fork_directory_capture(mut db, capture, clone(attempt), id, 268435456))
+    let _ = result.unwrap(store.export_fork_directory(take started, 268435456))
+    store.release_export(mut db, attempt)
+    fork_law_value(mut db, rows, 22)?
+    store.close(take db)?
+    let scratch = fork_law_dir(d)
+    let child = fork_law_dir(d)
+    let mut job = runner.DirectoryForkJob(
+        generation: 1,
+        resident: 268435456,
+        capture: 268435456,
+        reseal: 268435456,
+        step: SelectFork(id, Version(selected + 100), [42; 16]),
+    )
+    let ForkRefusal(
+        Denied,
+    ) = runner.run_directory_fork(old, scratch, clock, random, tasks, job).outcome else {
+        fail("older capture of the same parent disclosed a selector result")
+    }
+    let ForkRefusal(
+        Target(Future),
+    ) = runner.run_directory_fork(capture, scratch, clock, random, tasks, job).outcome else {
+        fail("matching capture failed to distinguish a future version")
+    }
+    job.step = SelectFork(id, Version(selected), [42; 16])
+    let ForkSelected(
+        plan,
+    ) = runner.run_directory_fork(capture, scratch, clock, random, tasks, job).outcome else {
+        fail("matching capture did not select the committed value")
+    }
+    assert(plan.child != id && plan.point.main_version == selected)
+    // The pinned plan survives the lost founder answer. Recovery gets an empty source directory.
+    let empty = fork_law_dir(d)
+    job.step = RecoverFork(clone(plan))
+    let occupied = fork_law_dir(d)
+    result.unwrap(host.mkdir(occupied, "another-job"))
+    let ForkRefusal(
+        Conflict,
+    ) = runner.run_directory_fork(empty, occupied, clock, random, tasks, job).outcome else {
+        fail("recovery asked for the parent to found an occupied destination")
+    }
+    let _ = result.unwrap(host.open_dir(occupied, "another-job"))
+    let ForkNeedsCapture = runner.run_directory_fork(empty, child, clock, random, tasks, job)
+        .outcome else {
+        fail("empty destination did not ask for its pinned source")
+    }
+    job.step = FoundFork(clone(plan))
+    let ForkVerified(
+        _,
+        raw,
+    ) = runner.run_directory_fork(capture, child, clock, random, tasks, job).outcome else {
+        fail("founder refused its capture")
+    }
+    assert(Some(clone(raw)) == desc)
+    job.capture = 0
+    job.generation = 2
+    job.step = RecoverFork(clone(plan))
+    let runner.DirectoryForkAnswer(
+        generation: 2,
+        outcome: ForkVerified(restored, again),
+    ) = runner.run_directory_fork(empty, child, clock, random, tasks, job) else {
+        fail("completed foundation needed the withdrawn source")
+    }
+    assert(restored.child == plan.child && restored.point.token == plan.point.token && again == raw)
+    let mut wrong = plan
+    wrong.child = store.fork_restore_identity(random, plan.child)?
+    job.step = RecoverFork(take wrong)
+    let ForkRefusal(
+        Denied,
+    ) = runner.run_directory_fork(empty, child, clock, random, tasks, job).outcome else {
+        fail("readback accepted another child StoreId")
+    }
+    let mut actual = store.open(tasks, child, clock, random, opening)?
+    let values = store.bind_declaration(mut actual, Open, fork_law_values)?
+    assert(store.identity(actual) == plan.child && runner.current_description(actual)? == desc)
+    assert(store.get(store.reader(actual)?, store.snapshot(actual), values, 0u64)? == Some(11u64))
+    fork_law_value(mut actual, values, 33)?
+    store.close(take actual)?
+    let mut original = store.open(tasks, parent, clock, random, opening)?
+    let originals = store.bind_declaration(mut original, Open, fork_law_values)?
+    assert(
+        store.get(store.reader(original)?, store.snapshot(original), originals, 0u64)?
+            == Some(22u64),
+    )
+    store.close(take original)
+}

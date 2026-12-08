@@ -760,6 +760,26 @@ fn restore_reserved_key(d: Dir) -> Result[Option[types.StoreKey], DeployError] w
     Ok(Some(id))
 }
 
+fn read_restore_fence(
+    to: Dir,
+    origin: manifest.RestoreOrigin,
+    expected: Option[types.StoreKey],
+) -> Result[StoreId, DeployError] waits {
+    let bytes_in = scratch_result(failure_result_from_rep(manifest.disk_read_file(
+        to,
+        "EXPORT",
+        RESTORE_FENCE_READ_ROOM,
+    )))?
+    let (id, take fence) = match manifest.disk_read_page_manifest("EXPORT", bytes_in) {
+        Ok(take decoded) => take decoded,
+        Error(_) => return Error(Scratch(Exists("restore target"))),
+    }
+    if !restore_same_origin(fence, origin) || (expected != None && expected != Some(id)) {
+        return Error(Scratch(Exists("restore target")))
+    }
+    Ok(store_key_from_rep(id))
+}
+
 fn reserve_restore_child(
     to: Dir,
     work: String,
@@ -769,19 +789,7 @@ fn reserve_restore_child(
     expected: Option[types.StoreKey],
 ) -> Result[(StoreId, bool), DeployError] waits {
     if deploy_result(failure_result_from_rep(journal.disk_exists(to, "EXPORT")))? {
-        let bytes_in = scratch_result(failure_result_from_rep(manifest.disk_read_file(
-            to,
-            "EXPORT",
-            RESTORE_FENCE_READ_ROOM,
-        )))?
-        let (id, take fence) = match manifest.disk_read_page_manifest("EXPORT", bytes_in) {
-            Ok(take decoded) => take decoded,
-            Error(_) => return Error(Scratch(Exists("restore target"))),
-        }
-        if !restore_same_origin(fence, origin) || (expected != None && expected != Some(id)) {
-            return Error(Scratch(Exists("restore target")))
-        }
-        return Ok((store_key_from_rep(id), false))
+        return Ok((read_restore_fence(to, origin, expected)?, false))
     }
     if deploy_result(failure_result_from_rep(manifest.manifest_exists(to)))? {
         if let Some(_) = expected {
@@ -998,6 +1006,28 @@ pub fn found_directory_restore(
         scratch_result(failure_result_from_rep(manifest.disk_io(host.close(take lock))))?
     }
     let Some(take selected) = take source else {
+        // Only an empty destination or this plan's unfinished reservation needs the parent.
+        let mut room = budget.reseal
+        restore_spend(mut room, restore_fence_workspace())?
+        let origin = restore_origin_for(plan.point, plan.attempt)
+        let expected = store_key_to_rep(plan.child)
+        if deploy_result(failure_result_from_rep(journal.disk_exists(to, "EXPORT")))? {
+            let _ = read_restore_fence(to, origin, Some(expected))?
+        } else {
+            let work = restore_work_name(origin)?
+            match host.open_dir(to, work) {
+                Ok(staging) => {
+                    restore_check_initial_files(to, work)?
+                    if let Some(reserved) = restore_reserved_key(staging)? {
+                        if reserved != expected {
+                            return Error(Store(Foreign))
+                        }
+                    }
+                },
+                Error(NotFound) => transfer_result(transfer.require_empty(to, "restore target"))?,
+                Error(problem) => return Error(Scratch(Io(problem))),
+            }
+        }
         return Error(Store(NotFound))
     }
     let mut src = take selected
@@ -1029,8 +1059,64 @@ fn verify_directory_foundation(
     verify: fn(Db) -> Result[RestoreRelease, Error] waits,
     room: Option[core.Cell[u64]],
 ) -> Result[(), DeployError] waits {
+    inspect_directory_image(
+        tasks,
+        to,
+        c,
+        options,
+        receipt,
+        verify,
+        fn(_db: Db) -> Result[(), Error] {
+            Ok(())
+        },
+        room,
+    )
+}
+
+// Observe the verified, still-unseated image under its lock. An ordinary writer
+// open can create a successor journal, invalidating a later destination-only retry.
+pub fn inspect_fork_directory[T: send](
+    tasks: Tasks,
+    to: Dir,
+    c: Clock,
+    request: Opening,
+    receipt: Restored,
+    reseal_bytes: u64,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+    inspect: fn(Db) -> Result[T, Error] waits,
+) -> Result[T, DeployError] waits {
+    let options = SelectedOpening(clone(request))
+    let (_, poll_ns) = restore_lock_settings(options)?
+    let lock = deploy_result(failure_result_from_rep(journal.disk_lock(to, c, 0, poll_ns)))?
+    if deploy_result(failure_result_from_rep(journal.disk_exists(to, "EXPORT")))? {
+        return Error(AttemptBusy)
+    }
+    let evidence = inspect_directory_image(
+        tasks,
+        to,
+        c,
+        options,
+        receipt,
+        verify,
+        inspect,
+        Some(cell.new(reseal_bytes)),
+    )
+    scratch_result(failure_result_from_rep(manifest.disk_io(host.close(take lock))))?
+    evidence
+}
+
+fn inspect_directory_image[T: send](
+    tasks: Tasks,
+    to: Dir,
+    c: Clock,
+    options: RestoreFunding,
+    receipt: Restored,
+    verify: fn(Db) -> Result[RestoreRelease, Error] waits,
+    inspect: fn(Db) -> Result[T, Error] waits,
+    room: Option[core.Cell[u64]],
+) -> Result[T, DeployError] waits {
     restore_debit(room, restore_scratch_size(to, room)?)?
-    let job = (to, c, clone(options), receipt, verify)
+    let job = (to, c, clone(options), receipt, verify, inspect)
     if let Some(grant) = room {
         fork_work(tasks, cell.get(grant), take job, read_directory_foundation)
     } else {
@@ -1038,10 +1124,17 @@ fn verify_directory_foundation(
     }
 }
 
-fn read_directory_foundation(
-    take job: (Dir, Clock, RestoreFunding, Restored, fn(Db) -> Result[RestoreRelease, Error] waits),
-) -> Result[(), DeployError] waits {
-    let (to, c, take options, receipt, verify) = take job
+fn read_directory_foundation[T: send](
+    take job: (
+        Dir,
+        Clock,
+        RestoreFunding,
+        Restored,
+        fn(Db) -> Result[RestoreRelease, Error] waits,
+        fn(Db) -> Result[T, Error] waits,
+    ),
+) -> Result[T, DeployError] waits {
+    let (to, c, take options, receipt, verify, inspect) = take job
     let (id, take m) = deploy_result(read_page_manifest_file(to))?
     let point = receipt.point
     if id != receipt.child || !restore_same_origin(m, restore_origin_for(point, receipt.attempt)) {
@@ -1112,7 +1205,8 @@ fn read_directory_foundation(
             }
         },
     )?
-    check_fork_release(recovered.db, point, verify)
+    check_fork_release(recovered.db, point, verify)?
+    deploy_result(inspect(recovered.db))
 }
 
 pub fn restore_attempt(r: Random) -> Inline[u8, 16] {

@@ -1035,6 +1035,13 @@ pkg_v1.Package(
                 ),
             ),
             (
+                "hirsel.ai/fleet@1/laws/directory_fork_recovers_the_selected_release",
+                TestRun(
+                    root_limit: Some(268435456),
+                    grant_change: Some(ReplaceAll([Dir("."), Clock, Random, Tasks])),
+                ),
+            ),
+            (
                 "hirsel.ai/fleet@1/laws/fleet_finishes_only_the_reserved_unclaimed_fork",
                 TestRun(
                     root_limit: Some(268435456),

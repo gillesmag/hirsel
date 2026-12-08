@@ -369,6 +369,13 @@ product_v1.Product(
         ),
         ("store_erase", Helper(entry: "store_tool/erase_seat", grants: [Clock, Random, Tasks])),
         (
+            "directory_fork",
+            Helper(
+                entry: "store_tool/directory_fork",
+                grants: [Clock, Random, Tasks, Stdin, Stdout, ReadOnlyDir("{fd}/8"), Dir("{fd}/9")],
+            ),
+        ),
+        (
             "code_publish",
             Helper(
                 entry: "store_tool/code_publish",

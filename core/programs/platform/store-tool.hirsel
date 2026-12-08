@@ -354,6 +354,37 @@ pub fn erase_seat(clock: Clock, random: Random, tasks: Tasks) -> Result[(), Exit
     )
 }
 
+// The private launcher supplies a read-only capture and one exclusive work directory.
+pub fn directory_fork(
+    capture: Dir,
+    target: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    input: Stdin,
+    out: Stdout,
+) -> Result[(), Exit] waits {
+    // All job fields are fixed width or enum tags. One extra byte detects oversize input.
+    let mut raw: Bytes = list.with_capacity(1025)
+    while list.len(raw) < 1025 {
+        let n = stdin.read(input, mut raw, Never) ?=> |_| Exit(status: 74)
+        if n == 0 {
+            break
+        }
+    }
+    if list.len(raw) == 1025 {
+        return Error(Exit(status: 64))
+    }
+    let decoder: std.codec.Codec[runner.DirectoryForkJob] = std.codec.of()
+    let job = std.codec.decode(decoder, raw) ?=> |_| Exit(status: 64)
+    let result = runner.run_directory_fork(capture, target, clock, random, tasks, job)
+    let encoder: std.codec.Codec[runner.DirectoryForkAnswer] = std.codec.of()
+    let mut answer: Bytes = list.new()
+    std.codec.encode(encoder, mut answer, result) ?=> |_| Exit(status: 74)
+    stdout.write_bytes(out, answer) ?=> |_| Exit(status: 74)
+    Ok(())
+}
+
 // The publish helper (fleet.md FLT-6): the job on standard input, the host's code store
 // read-only at `code`, and a client on the seat the launcher gave it, scoped to the code
 // prefix. Exit 0 means the recipe is at the prefix; a failure writes its reason to stdout.
