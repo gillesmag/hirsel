@@ -1,16 +1,9 @@
 #!/bin/bash
-# Give a hosted runner the systemd user manager and delegated cgroup v2 subtree the host sentinel's
-# tests run in (NEW-REDS-5350: //:core-evaluator-cgroup, //:hirsel-compiler-unittest and the
-# `requires-user-scope` leaves need both).
+# Run the shard with a systemd user manager and delegated cgroup v2 controllers for
+# //:core-evaluator-cgroup, //:hirsel-compiler-unittest and the `requires-user-scope` leaves.
 #
-#   user_tree.sh provision     start the runner user's manager and export its bus to later steps
-#   user_tree.sh run CMD...    run CMD from a cgroup under the manager's app.slice, as on the host
-#
-# The tests probe what the sentinel has: their process's parent cgroup delegates `memory` and `pids`
-# and its cgroup.procs is writable (hirsel-compiler's CgroupGuard), and `systemd-run --user --scope`
-# can adopt them. A step shell starts in the runner's system cgroup, which the unprivileged manager
-# cannot adopt from, so `run` moves itself into the manager's tree with sudo before CMD starts. A
-# failed probe is an `::error::` and CMD still runs, so the other leaves keep their verdicts.
+#   user_tree.sh provision   start the user manager on a hosted runner
+#   user_tree.sh run CMD...  join app.slice, with elevation only when HOSTED_RUNNER=true
 set -euo pipefail
 uid=$(id -u)
 export XDG_RUNTIME_DIR="/run/user/$uid"
@@ -19,6 +12,14 @@ app="/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service/app.slice"
 
 memlock() {
   echo "memlock: ulimit -l $(ulimit -l); $(grep 'Max locked memory' /proc/self/limits)"
+}
+
+join_leaf() {
+  if [[ "${HOSTED_RUNNER:-}" == true ]]; then
+    echo $$ | sudo tee "$leaf/cgroup.procs" > /dev/null
+  else
+    echo $$ > "$leaf/cgroup.procs"
+  fi
 }
 
 case "${1:-}" in
@@ -41,11 +42,16 @@ case "${1:-}" in
   run)
     shift
     (( $# )) || { echo 'usage: user_tree.sh run CMD...' >&2; exit 2; }
+    user_group=${app#/sys/fs/cgroup}
+    if [[ "${HOSTED_RUNNER:-}" != true && $(< /proc/self/cgroup) != "0::${user_group%/app.slice}"/* ]]; then
+      echo '::error::user_tree.sh: start the self-hosted runner in its systemd user manager'
+      exit 1
+    fi
     problem=""
     leaf="$app/hirsel-ci-$$"
     if echo '+memory +pids' > "$app/../cgroup.subtree_control" &&
       echo '+memory +pids' > "$app/cgroup.subtree_control" &&
-      mkdir "$leaf" && echo $$ | sudo tee "$leaf/cgroup.procs" > /dev/null; then
+      mkdir "$leaf" && join_leaf; then
       # Replay CgroupGuard::try_create_under on the parent the tests will use.
       probe="$app/hirsel-probe-$$"
       { grep -qw memory "$app/cgroup.subtree_control" && grep -qw pids "$app/cgroup.subtree_control" &&

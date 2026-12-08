@@ -47,6 +47,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Install host dependencies
+        if: ${{ runner.environment == 'github-hosted' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap lld python3-venv strace zstd
@@ -55,11 +56,22 @@ jobs:
             cp -L -- /bin/cat "$RUNNER_TEMP/hirsel-cat"
             sudo install -m 0755 -- "$RUNNER_TEMP/hirsel-cat" /bin/cat
           fi
-          [[ -f /bin/cat && -x /bin/cat && ! -L /bin/cat ]]
           # The profiler laws sample their own children, as on the host sentinel; the image's 4 refuses it.
           sudo sysctl -w kernel.perf_event_paranoid=-1
           # Delegated-cgroup and user-scope laws run in the user manager's tree, as on the host.
           tools/ci/user_tree.sh provision
+      - name: Check host prerequisites for the shard
+        run: |
+          command -v bwrap ld.lld strace zstd
+          python3 -m ensurepip --version
+          [[ -f /bin/cat && -x /bin/cat && ! -L /bin/cat ]] || {
+            echo '::error::The Exec law needs /bin/cat to be a regular executable'
+            exit 1
+          }
+          [[ $(< /proc/sys/kernel/perf_event_paranoid) == -1 ]] || {
+            echo '::error::The profiler laws need kernel.perf_event_paranoid=-1'
+            exit 1
+          }
       - name: Cache Cargo downloads
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -71,7 +83,7 @@ jobs:
           restore-keys: linux-ci-cargo-v1-${{ runner.arch }}-
       # A shard's Buck outputs outgrow the stock runner disk (run 47501757532: 3 of 16 shards).
       - name: Free the hosted runner disk
-        if: ${{ env.TIER_N_RE != 'true' }}
+        if: ${{ runner.environment == 'github-hosted' }}
         run: tools/toolchain-dist/free-runner-disk
       - name: Prepare pinned build tools
         run: |
@@ -86,6 +98,8 @@ jobs:
           printf '\n[buck2]\ndaemon_idle_timeout_s = 18300\n' >> .buckconfig.local
       # Every known red runs here too; the verdict job separates known from new reds.
       - name: Run the shard's universe leaves
+        env:
+          HOSTED_RUNNER: ${{ runner.environment == 'github-hosted' }}
         run: |
           mkdir -p "$RUNNER_TEMP/verdicts"
           tools/ci/user_tree.sh run tools/toolchain-dist/full-tests -j 4 --keep-going --shard ${{ matrix.shard }}/16 \
@@ -94,9 +108,15 @@ jobs:
       # 47501757532 (5 shards) and 47531014473 (shard 1); this keeps the evidence either way.
       - name: Report the runner disk
         if: ${{ always() }}
+        env:
+          HOSTED_RUNNER: ${{ runner.environment == 'github-hosted' }}
         run: |
           df -h / /tmp "$RUNNER_TEMP"
-          sudo timeout 600 du -xsh buck-out /tmp "$RUNNER_TEMP" 2> /dev/null || true
+          if [[ "$HOSTED_RUNNER" == true ]]; then
+            sudo timeout 600 du -xsh buck-out /tmp "$RUNNER_TEMP" 2> /dev/null || true
+          else
+            timeout 600 du -xsh buck-out /tmp "$RUNNER_TEMP" 2> /dev/null || true
+          fi
       - name: Keep the shard's verdicts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -126,6 +146,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install host dependencies
+        if: ${{ runner.environment == 'github-hosted' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap lld python3-venv strace zstd
@@ -200,6 +221,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install host dependencies
+        if: ${{ runner.environment == 'github-hosted' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y lld python3-venv zstd
@@ -259,6 +281,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install host dependencies
+        if: ${{ runner.environment == 'github-hosted' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y lld python3-venv zstd
@@ -322,6 +345,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install host dependencies
+        if: ${{ runner.environment == 'github-hosted' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y lld python3-venv zstd

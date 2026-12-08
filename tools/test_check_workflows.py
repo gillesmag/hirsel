@@ -220,12 +220,8 @@ class CiReachCensusTests(unittest.TestCase):
              "if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event_name == 'workflow_dispatch' }}",
              'Recheck provisional native-only laws on the evaluator'),
             ('proofs-tla',
-             '  proofs-tla:\n    # The Store, Runner and Fleet model cells of each area changed since TESTED (every cell without\n'
-             '    # a base). A plan failure still runs them; ci/main then reports job:plan.\n'
-             '    needs: plan\n    if: ${{ !cancelled() && !inputs.release_cut }}',
-             '  proofs-tla:\n    # The Store, Runner and Fleet model cells of each area changed since TESTED (every cell without\n'
-             '    # a base). A plan failure still runs them; ci/main then reports job:plan.\n'
-             '    needs: plan\n    if: ${{ !cancelled() }}',
+             '    if: ${{ !cancelled() && !inputs.release_cut }}\n    uses: ./.github/workflows/formal-proofs.yml',
+             '    if: ${{ !cancelled() }}\n    uses: ./.github/workflows/formal-proofs.yml',
              'both call formal-proofs.yml'),
         ):
             with self.subTest(label=label):

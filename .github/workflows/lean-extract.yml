@@ -61,7 +61,7 @@ jobs:
             echo run=true >> "$GITHUB_OUTPUT"
           fi
       - name: Install host dependencies
-        if: ${{ steps.lean.outputs.run == 'true' }}
+        if: ${{ steps.lean.outputs.run == 'true' && runner.environment == 'github-hosted' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y lld python3-venv zstd

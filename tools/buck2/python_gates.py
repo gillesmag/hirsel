@@ -211,8 +211,6 @@ def python_gates(out, reads, root):
         ("test-pool-usage", "tools/tests/pool_usage.py", ["//tools/buck2:pool_usage.py", "//tools/buck2:event_logs.py", "//tools/buck2:action_sizes_from_log.py"]),
         ("test-sizes-from-usage", "tools/tests/test_sizes_from_usage.py", ["//tools/buck2:test_sizes_from_usage.py", "//tools/buck2:event_logs.py"]),
         ("test-check-target", "tools/test_check_target.py", ["tools/check_target.py", "tools/check_file_lengths.py", "//tools/buck2:defs.bzl"]),
-        ("test-check-workflows", "tools/test_check_workflows.py", ["tools/check_workflows.py", "tools/check_ci_reach.py",
-                                                                  "tools/ci/cadence.py", "tools/ci/tiers.py"]),
         ("test-check-pool-budgets", "tools/test_check_pool_budgets.py", ["tools/check_pool_budgets.py", "tools/check_file_lengths.py"]),
         ("test-io-measure", "core/tools/test_io_measure.py", ["core/tools/io_measure.py", "core/tools/langarena.py",
                                                              "core/tools/measurement_artifacts.py"] + std_inputs),
@@ -285,6 +283,10 @@ def python_gates(out, reads, root):
     for target, script, inputs in python_units:
         files_env = perf_test_git if target == "test-perf-nightly" else exporter if product[0] in inputs else {}
         out.append("\n" + call("hirsel_script_test", name=target, script=script, data=inputs, files_env=files_env))
+    workflow_tools = ["tools/check_workflows.py", "tools/check_ci_reach.py", "tools/ci/cadence.py", "tools/ci/tiers.py"]
+    out.append("\n" + call("hirsel_script_test", name="test-check-workflows", script="tools/test_check_workflows.py",
+                           data=Raw('glob([".github/workflows/*.yml", ".github/workflows/*.yaml"]) + '
+                                    + starlark(workflow_tools))))
     out.append("\n" + call("hirsel_script_test", name="test-ci-cadence", script="tools/ci/test_cadence.py", needs_llvm=False,
                            data=["tools/ci/cadence.py", "tools/ci/tiers.py"],
                            files_env={"HIRSEL_TEST_GIT": "//tools/buck2/native-toolchain:git"}))
