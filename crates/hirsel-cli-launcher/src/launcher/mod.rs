@@ -635,6 +635,9 @@ impl<I: Images> Launcher<I> {
                 self.collection(Collection::End);
                 self.emit(Event::Collected(0));
             }
+            Request::ReapFork(source, target, attempt, generation, hi, lo, fenced) => {
+                self.reap_fork(source, target, attempt, generation, (hi, lo), fenced)
+            }
             Request::RunFork(source, target, attempt, generation, job) => {
                 self.run_fork(source, target, attempt, generation, job)
             }

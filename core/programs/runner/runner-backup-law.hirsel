@@ -51,6 +51,20 @@ fn backup_law_drive(
     }
     deploy_law_send(mut control, take capture)
     let replay = backup_law_reply(replies)
+    let tag = backup_law_attempt(2u8)
+    for (id, valid) in [(other, false), (expected, true), (expected, true)] {
+        deploy_law_send(mut control, HostFenceForkCapture(id.hi, id.lo, clone(tag)))
+        let response = backup_law_reply(replies)
+        match take response {
+            PlaceForkFenced(
+                a,
+                hi,
+                lo,
+            ) if valid && a == tag && hi == expected.hi && lo == expected.lo => (),
+            PlaceForkRefused(a, why) if !valid && a == tag && why == b"\x04" => (),
+            _ => fail("holder fence did not identify the drained capture and Store"),
+        }
+    }
     deploy_law_send(mut control, HostBackup(b"short"))
     let r3 = backup_law_reply(replies)
     // Closing the control stream ends the reader and then the head.

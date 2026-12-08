@@ -3,6 +3,7 @@ pub opaque type Tables {
     name_generations: store.Table[String, u64],
     groups: store.Table[String, GroupRow],
     fork_jobs: store.Table[String, ForkJob],
+    fork_cleanup: store.Table[Bytes, ForkCleanup],
     directory_forks: store.Table[Bytes, DirectoryFork],
     restored_groups: store.Table[u64, RestoredLaunch],
     standalone_buckets: store.Table[u64, launcher.Seat],
@@ -113,6 +114,12 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
         )?,
         groups: declared(mut d, "platform.groups", std.codec.key_string(), std.codec.of())?,
         fork_jobs: declared(mut d, "platform.fork_jobs", std.codec.key_string(), std.codec.of())?,
+        fork_cleanup: declared(
+            mut d,
+            "platform.fork_cleanup",
+            std.codec.key_bytes(),
+            std.codec.of(),
+        )?,
         directory_forks: declared(
             mut d,
             "platform.directory_forks",

@@ -36,6 +36,7 @@ pub type HeadInput: send =
     | ReadStreamTime(Sender[StreamTime], Option[store.Position])
     | ReadStreamLatest(LatestAsk)
     | BackupCommand(Box[BackupCommand])
+    | ForkCaptureFence(Sender[store.StoreId])
     | SettleForkCommand(store.StoreId, Sender[Result[store.ForkObservation, store.DeployError]])
     | ReleaseExport(Bytes, Sender[()])
     | OpenSession(Box[SessionOpen])
@@ -641,6 +642,11 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     mut state.class_decision_epoch,
                     box.unbox(take op),
                 )?
+                continue
+            },
+            Some(ForkCaptureFence(take answer)) => {
+                // try_send-drop-ok: requester-owned reply
+                let _ = channel.try_send(answer, store.identity(head.db))
                 continue
             },
             Some(SettleForkCommand(expected, take answer)) => {

@@ -207,7 +207,13 @@ fn release_queued_fork(mut tx: store.Tx, t: Tables, place: String) -> Result[(),
         // Its durable artifact row owns the physical charges until the reaper
         // has drained the issuer and verified that its scratch is gone.
         let nonce = bytebuf.view_inline(job.handoff.intent.attempt, 0, 16)
-        if option.is_none(st(store.fetch(tx, t.directory_forks, nonce))?) {
+        let artifact = st(store.fetch(tx, t.directory_forks, nonce))?
+        if let Some(work) = view artifact {
+            // A pinned unpublished Store needs retirement before giving up its seat.
+            if option.is_none(work.pinned) {
+                queue_fork_cleanup(mut tx, t, nonce, work)?
+            }
+        } else {
             u.fork_workers -= 1
             u.fork_capture_bytes -= job.capture_bytes
             u.fork_reseal_bytes -= job.reseal_bytes
@@ -812,6 +818,7 @@ fn cache_directory_fork(
             g.open_binding = Some(clone(launch.binding))
             st(store.put(mut tx, t.groups, e.2, clone(g)))?
             st(store.put(mut tx, t.restored_groups, g.incarnation, clone(launch)))?
+            queue_fork_cleanup(mut tx, t, nonce, artifact)?
             let _ = st(store.delete(mut tx, t.fork_jobs, e.2))?
             Ok((take g, true))
         },

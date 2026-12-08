@@ -636,3 +636,94 @@ fn place_directories_refuse_links_reap_older_and_drop_safely() {
     rig.until(|e| ended(e, &cb));
     rig.ask(Request::Acknowledge(cb));
 }
+
+#[test]
+fn fork_reaper_drains_the_worker_and_removes_only_attempt_scratch() {
+    use sha2::{Digest, Sha256};
+    let mut rig = rig(&[]);
+    let name = |c: char| format!("caaaaaaaa{}", c.to_string().repeat(32));
+    let source = Child {
+        group: Group {
+            name: name('b'),
+            incarnation: 7,
+        },
+        role: Role::Serving(1),
+    };
+    let target = Group {
+        name: name('c'),
+        incarnation: 8,
+    };
+    let tag = Sha256::digest(target.name.as_bytes());
+    let attempt = Attempt {
+        hi: u64::from_le_bytes(tag[..8].try_into().unwrap()),
+        lo: u64::from_le_bytes(tag[8..16].try_into().unwrap()),
+    };
+    let state = rig.dir.path().join("state");
+    let forks = state.join("forks");
+    let hex = hirsel_core_ids::hex::encode(&attempt.bytes());
+    let owned = forks.join(&hex);
+    let sibling = forks.join("01010101010101010101010101010101");
+    let group = state.join("groups").join(&target.name);
+    let capture = state
+        .join("scratch")
+        .join(format!(
+            "{}-7",
+            hirsel_core_ids::hex::encode(source.group.name.as_bytes())
+        ))
+        .join(format!("backup-fork-{hex}"));
+    for dir in [&owned, &sibling, &group, &capture] {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("payload"), b"retained").unwrap();
+    }
+    let mut scope = vec![0; 104];
+    let mut owner = Vec::new();
+    for g in [&source.group, &target] {
+        owner.extend((g.name.len() as u32).to_le_bytes());
+        owner.extend(g.name.as_bytes());
+        owner.extend(g.incarnation.to_le_bytes());
+    }
+    scope[..32].copy_from_slice(&Sha256::digest(owner));
+    scope[32..40].copy_from_slice(&2u64.to_le_bytes());
+    fs::write(owned.join("scope"), scope).unwrap();
+    let lease = fs::File::create(forks.join("worker.lock")).unwrap();
+    lease.lock().unwrap();
+    let req = Request::ReapFork(source.clone(), target.clone(), attempt, 2, 11, 12, false);
+    assert!(rig.ask(req.clone()).is_empty());
+    assert!(capture.join("payload").exists() && owned.join("payload").exists());
+    drop(lease);
+    let other = Child {
+        group: Group {
+            name: name('d'),
+            incarnation: 7,
+        },
+        role: Role::Serving(1),
+    };
+    rig.ask(Request::ReapFork(
+        other,
+        target.clone(),
+        attempt,
+        2,
+        11,
+        12,
+        false,
+    ));
+    // The following retry must be able to acquire the worker after a refused owner.
+    for _ in 0..2 {
+        let mut done = rig.ask(req.clone());
+        if done.is_empty() {
+            done = rig.until(|events| !events.is_empty());
+        }
+        assert_eq!(
+            done,
+            [Event::ForkReaped(
+                source.clone(),
+                target.clone(),
+                attempt,
+                2
+            )]
+        );
+        assert!(!owned.exists() && !capture.exists());
+        assert_eq!(fs::read(sibling.join("payload")).unwrap(), b"retained");
+        assert_eq!(fs::read(group.join("payload")).unwrap(), b"retained");
+    }
+}

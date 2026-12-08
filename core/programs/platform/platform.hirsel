@@ -1685,6 +1685,10 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
             PlaceForkCaptured(tag, hi, lo, head),
         ) => directory_captured(mut h, c, tag, store.StoreId(hi, lo), head, mut out),
         Placed(c, PlaceForkRefused(tag, why)) => directory_capture_refused(mut h, c, tag, why),
+        Placed(
+            c,
+            PlaceForkFenced(tag, hi, lo),
+        ) => capture_fenced(mut h, c, tag, store.StoreId(hi, lo), mut out),
         Placed(c, reply) => {
             if let Install(gen) = c.role {
                 cold_class_reply(mut h, c.group, gen, reply, now, mut out)
@@ -1777,6 +1781,12 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         AssetsFailed(a, why) => assets_failed(mut h, a, why),
         OperatorOffer(_, _, _) => (), // platform_main opens the private handoff.
         WorkloadsSampled(conn, take samples) => workloads_sampled(mut h, conn, take samples),
+        ForkReaped(
+            source,
+            target,
+            attempt,
+            gen,
+        ) => fork_reaped(mut h, source, target, attempt, gen),
         ForkRan(attempt, gen, raw) => directory_fork_ran(mut h, attempt, gen, raw, mut out),
         RestoreResult(conn, raw) => restore_reply(mut h, conn, raw),
         LinkEnded(incarnation, fin) => link_ended(mut h, incarnation, fin, now.mono_ns),
@@ -1795,48 +1805,6 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         DevAccept(id, c, ready) => dev_accept(mut h, id, c, ready, mut out),
         DevEdit(id, c, command) => dev_edit(mut h, id, c, command, mut out),
     }
-    notify(mut h)
-    notify_upgrades(mut h, mut out)
-    drain_later(mut h, mut out)
-    turned(mut h, take out)
-}
-
-// Due times and backoff retries that have come.
-pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
-    h.clock_s = now.wall_ms / 1000u64
-    h.observed_ms = now.wall_ms
-    h.observed_mono_ns = now.mono_ns
-    let mut out: List[launcher.Request] = list.new()
-    retry_pending_vol_ops(mut h, now, mut out)
-    retry_pending_store_ops(mut h, now, mut out)
-    capture_tick(mut h, now, mut out)
-    let mut retry: List[String] = list.new()
-    for (name, v) in h.vol {
-        if let Some(at) = v.retry_at {
-            if at <= now.mono_ns && retry_allowed(h, name) {
-                list.push(mut retry, string.from(name))
-            }
-        }
-    }
-    for name in retry {
-        // A refused Place request asks again; the wake re-enters `want_place`.
-        if place_retry_due(h, name) {
-            let mut v = vol_read(h, name)
-            v.failing = false
-            v.retry_at = None
-            vol_put(mut h, name, take v)
-            let _ = wake_cause(mut h, name, Due(now.wall_ms), now, mut out)
-            continue
-        }
-        retry_launch(mut h, name, now.mono_ns, mut out)
-    }
-    link_due(mut h, now.mono_ns, mut out)
-    expire_lookups(mut h, now.mono_ns, mut out)
-    expire_class_counts(mut h, now.mono_ns, mut out)
-    expire_admissions(mut h, now.wall_ms, mut out)
-    publish_expire(mut h, now.wall_ms, mut out)
-    due_wakes(mut h, now, mut out)
-    scheduler_step(mut h, mut out)
     notify(mut h)
     notify_upgrades(mut h, mut out)
     drain_later(mut h, mut out)

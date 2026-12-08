@@ -21,6 +21,7 @@ type BackgroundScheduler {
     stream_cursor: u64,
     // Rotating `fleet_due` sequence cursor over due `WantStream` entries.
     stream_due_after: u64,
+    fork_after: Option[Bytes],
     // Owed `DeleteStore` re-send cursor over `deleting`.
     retire_cursor: Option[String],
     // Owed `DropPlace` re-send cursor over `place_drops`, by `(place, seated_at)`.
@@ -38,6 +39,7 @@ fn scheduler_init(limit: u64) -> BackgroundScheduler {
         registration_cursor: None,
         stream_cursor: 0u64,
         stream_due_after: 0u64,
+        fork_after: None,
         retire_cursor: None,
         drop_cursor: None,
         in_flight_drops: list.new(),
@@ -428,4 +430,47 @@ fn evict_quiescent(mut h: Host) waits {
             let _ = map.remove(mut h.vol, name)
         }
     }
+}
+
+// Due times and backoff retries that have come.
+pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
+    h.clock_s = now.wall_ms / 1000u64
+    h.observed_ms = now.wall_ms
+    h.observed_mono_ns = now.mono_ns
+    let mut out: List[launcher.Request] = list.new()
+    retry_pending_vol_ops(mut h, now, mut out)
+    retry_pending_store_ops(mut h, now, mut out)
+    capture_tick(mut h, now, mut out)
+    let mut retry: List[String] = list.new()
+    for (name, v) in h.vol {
+        if let Some(at) = v.retry_at {
+            if at <= now.mono_ns && retry_allowed(h, name) {
+                list.push(mut retry, string.from(name))
+            }
+        }
+    }
+    for name in retry {
+        // A refused Place request asks again; the wake re-enters `want_place`.
+        if place_retry_due(h, name) {
+            let mut v = vol_read(h, name)
+            v.failing = false
+            v.retry_at = None
+            vol_put(mut h, name, take v)
+            let _ = wake_cause(mut h, name, Due(now.wall_ms), now, mut out)
+            continue
+        }
+        retry_launch(mut h, name, now.mono_ns, mut out)
+    }
+    link_due(mut h, now.mono_ns, mut out)
+    expire_lookups(mut h, now.mono_ns, mut out)
+    expire_class_counts(mut h, now.mono_ns, mut out)
+    expire_admissions(mut h, now.wall_ms, mut out)
+    publish_expire(mut h, now.wall_ms, mut out)
+    due_wakes(mut h, now, mut out)
+    schedule_fork_cleanup(mut h, mut out)
+    scheduler_step(mut h, mut out)
+    notify(mut h)
+    notify_upgrades(mut h, mut out)
+    drain_later(mut h, mut out)
+    turned(mut h, take out)
 }

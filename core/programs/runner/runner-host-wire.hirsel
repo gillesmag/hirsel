@@ -717,6 +717,27 @@ fn read_lifecycle_commands(take reader: HostReader, mut hub: HubIntake) -> () wa
             HostCaptureForkDirectory(hi, lo, attempt, allowance) => {
                 directory_capture_reply(head, scratch, store.StoreId(hi, lo), attempt, allowance)
             },
+            HostFenceForkCapture(hi, lo, take attempt) => {
+                // Captures on this lifecycle stream finish and release their lease before
+                // the reader can reach the barrier. A failed head read cannot certify drain.
+                if list.len(attempt) != 16u64 {
+                    PlaceRefused("fork attempt")
+                } else {
+                    let actual = host_head(
+                        head,
+                        scoped fn(take done: Sender[store.StoreId]) -> Result[HeadInput, Capacity] {
+                            Ok(ForkCaptureFence(take done))
+                        },
+                    )
+                    match actual {
+                        Some(
+                            id,
+                        ) if id.hi == hi && id.lo == lo => PlaceForkFenced(take attempt, hi, lo),
+                        Some(_) => PlaceForkRefused(take attempt, b"\x04"),
+                        None => PlaceForkRefused(take attempt, b"\x05"),
+                    }
+                }
+            },
             HostSettleForFork(hi, lo, attempt) => {
                 if list.len(attempt) != 16 {
                     PlaceRefused("fork attempt")
@@ -1216,6 +1237,7 @@ pub type HostCommand: codec + send =
     | HostRegistryCountsRelease(Bytes)
     | HostHubCall(HubTicket, String, u64, u64, String, Bytes, u64, u64, u64, u32, u64, Bytes)
     | HostHubCancel(HubTicket)
+    | HostFenceForkCapture(u64, u64, Bytes)
 
 // The host relays these messages between its prepare child and the serving head.
 // The launcher routes them by Child, including its incarnation and attempt.
@@ -1389,3 +1411,4 @@ pub type HostReply: codec + send =
     | PlaceMailboxDepth(u64, u64)
     | PlaceForkCaptured(Bytes, u64, u64, u64)
     | PlaceForkRefused(Bytes, Bytes)
+    | PlaceForkFenced(Bytes, u64, u64)

@@ -9,17 +9,19 @@ use super::group_dir::GroupDirs;
 use super::pipe;
 use super::place_dir::PlaceDirs;
 use super::ready::{READ, Readiness, Watch};
-use super::session::Event;
+use super::session::{Attempt, Child, Event, Group};
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
+use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Target {
     Group(String),
     Place(u64, u64),
+    Fork(Child, Group, Attempt, u64),
 }
 
 /// The deletions that run, each on its own thread so a large store does not hold the loop.
@@ -74,6 +76,41 @@ impl Deletions {
         }
     }
 
+    pub(super) fn reap_fork(
+        &mut self,
+        state: PathBuf,
+        source: Child,
+        target: Group,
+        attempt: Attempt,
+        generation: u64,
+        forks: File,
+        lease: File,
+    ) {
+        let key = Target::Fork(source.clone(), target.clone(), attempt, generation);
+        if !self.running.insert(key.clone()) {
+            return;
+        }
+        let (sender, waker, done) = (self.sender.clone(), self.waker.clone(), key.clone());
+        let spawned = std::thread::Builder::new()
+            .name("fork-reap".into())
+            .spawn(move || {
+                let removed = super::fork_job::reclaim_capture(
+                    &state,
+                    &source.group,
+                    &target,
+                    attempt,
+                    forks,
+                    lease,
+                )
+                .is_ok();
+                let _ = sender.send((done, removed));
+                admit::wake(&waker);
+            });
+        if spawned.is_err() {
+            self.running.remove(&key);
+        }
+    }
+
     /// Remove the Place tenancy leaf `STATE/places/<place>/<incarnation>` and its parent
     /// `STATE/places/<place>` when empty. A failed removal is answered with nothing.
     pub(super) fn drop_place(&mut self, place: u64, incarnation: u64) {
@@ -107,6 +144,9 @@ impl Deletions {
             self.running.remove(&target);
             if gone {
                 match target {
+                    Target::Fork(source, target, attempt, generation) => {
+                        events.push(Event::ForkReaped(source, target, attempt, generation))
+                    }
                     Target::Group(name) => events.push(Event::StoreDeleted(name)),
                     Target::Place(place, incarnation) => {
                         events.push(Event::PlaceDropped(place, incarnation))

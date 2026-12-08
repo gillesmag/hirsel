@@ -2,7 +2,29 @@ use super::*;
 
 #[test]
 fn holder_replies_bind_the_attempt() {
+    let reap = Request::ReapFork(serving(), group(), attempt(), 5, 11, 12, true);
+    let bytes = hex(
+        "2700000001000000670300000000000000010000000700000000000000010000006703000000000000000807060504030201181716151413121105000000000000000b000000000000000c0000000000000001",
+    );
+    assert_eq!(reap.encode(), bytes);
+    assert_eq!(Request::decode(&bytes).unwrap(), reap);
+    let reaped = Event::ForkReaped(serving(), group(), attempt(), 5);
+    let bytes = hex(
+        "2e0000000100000067030000000000000001000000070000000000000001000000670300000000000000080706050403020118171615141312110500000000000000",
+    );
+    assert_eq!(reaped.encode(), bytes);
+    assert_eq!(Event::decode(&bytes).unwrap(), reaped);
+    let barrier = Request::Command(serving(), HostCommand::FenceForkCapture(11, 12, [0xab; 16]));
+    let raw = hex(
+        "0700000001000000670300000000000000010000000700000000000000180000000b000000000000000c0000000000000010000000abababababababababababababababab",
+    );
+    assert_eq!(barrier.encode(), raw);
+    assert_eq!(Request::decode(&raw).unwrap(), barrier);
     for (event, raw) in [
+        (
+            Event::Placed(serving(), HostReply::ForkFenced([0xab; 16], 11, 12)),
+            "09000000010000006703000000000000000100000007000000000000002200000010000000abababababababababababababababab0b000000000000000c00000000000000",
+        ),
         (
             Event::Placed(serving(), HostReply::ForkCaptured([0xab; 16], 11, 12, 13)),
             "09000000010000006703000000000000000100000007000000000000002000000010000000abababababababababababababababab0b000000000000000c000000000000000d00000000000000",

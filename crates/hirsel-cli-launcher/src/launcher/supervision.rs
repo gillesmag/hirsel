@@ -1,5 +1,4 @@
-//! Child supervision: indexed listeners and children, pipelined Linux exec acknowledgement,
-//! pidfd/cgroup exit watching, serving child endpoints, and cold listener arrivals.
+//! Child lifecycle, listener arrivals, exec acknowledgment, and pidfd/cgroup exit watches.
 use super::control_session::ChildReport;
 use super::places::read_child_outputs;
 use super::ready::{CHANGE, NONE, READ, Readiness, ReadyEvent, Watch};
@@ -301,6 +300,14 @@ impl ChildSupervisor {
         {
             kept.mailbox_depth = Some((at, depth));
         }
+    }
+
+    pub(super) fn may_hold_fork_capture(&self, child: &Child) -> bool {
+        self.children.contains_key(child)
+            || self.draining.contains_key(child)
+            || self.failed_cleanup.contains_key(child)
+            || self.pending.contains_key(child)
+            || self.start_queue.contains_key(child)
     }
 
     fn group_live_count(&self, group: &Group) -> usize {

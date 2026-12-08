@@ -234,9 +234,9 @@ fn fork_attempt(reader: &mut Reader<'_>) -> io::Result<[u8; 16]> {
 impl HostCommand {
     pub(in crate::launcher) fn missing_endpoint(&self) -> HostReply {
         match self {
-            Self::SettleForFork(_, _, attempt) | Self::CaptureForkDirectory(_, _, attempt, _) => {
-                HostReply::ForkRefused(*attempt, vec![5])
-            }
+            Self::SettleForFork(_, _, attempt)
+            | Self::CaptureForkDirectory(_, _, attempt, _)
+            | Self::FenceForkCapture(_, _, attempt) => HostReply::ForkRefused(*attempt, vec![5]),
             _ => HostReply::Refused("the child has no live endpoint".into()),
         }
     }
@@ -398,6 +398,12 @@ impl Wire for HostCommand {
                 w.u32(23);
                 ticket.put(w);
             }
+            Self::FenceForkCapture(hi, lo, attempt) => {
+                w.u32(24);
+                w.u64(*hi);
+                w.u64(*lo);
+                w.bytes(attempt);
+            }
             Self::CaptureForkDirectory(hi, lo, attempt, allowance) => {
                 w.u32(19);
                 w.u64(*hi);
@@ -485,6 +491,7 @@ impl Wire for HostCommand {
             21 => Self::RegistryCountsRelease(r.bytes()?),
             22 => Self::HubCall(HubCall::get(r)?),
             23 => Self::HubCancel(HubTicket::get(r)?),
+            24 => Self::FenceForkCapture(r.u64()?, r.u64()?, fork_attempt(r)?),
             _ => return Err(malformed("host command tag")),
         })
     }
@@ -768,6 +775,12 @@ impl Wire for HostReply {
                 w.u64(*lo);
                 w.u64(*head);
             }
+            Self::ForkFenced(attempt, hi, lo) => {
+                w.u32(34);
+                w.bytes(attempt);
+                w.u64(*hi);
+                w.u64(*lo);
+            }
             Self::ForkRefused(attempt, reason) => {
                 w.u32(33);
                 w.bytes(attempt);
@@ -868,6 +881,7 @@ impl Wire for HostReply {
                 Self::HubAnswer(ticket, reply.to_vec())
             }
             31 => Self::MailboxDepth(r.u64()?, r.u64()?),
+            34 => Self::ForkFenced(fork_attempt(r)?, r.u64()?, r.u64()?),
             32 => Self::ForkCaptured(fork_attempt(r)?, r.u64()?, r.u64()?, r.u64()?),
             33 => {
                 let attempt = fork_attempt(r)?;

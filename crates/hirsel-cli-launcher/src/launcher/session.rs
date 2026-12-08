@@ -156,6 +156,7 @@ pub enum HostCommand {
     RegistryCountsRelease(Vec<u8>),
     HubCall(HubCall),
     HubCancel(HubTicket),
+    FenceForkCapture(u64, u64, [u8; 16]),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -267,6 +268,7 @@ pub enum HostReply {
     MailboxDepth(u64, u64),
     ForkCaptured([u8; 16], u64, u64, u64),
     ForkRefused([u8; 16], Vec<u8>),
+    ForkFenced([u8; 16], u64, u64),
 }
 
 pub use super::places::InstallRefusal;
@@ -364,6 +366,7 @@ pub enum Request {
     /// Remove the Place directory of Place P at seat incarnation I.
     DropPlace(u64, u64),
     RunFork(Group, Group, Attempt, u64, Vec<u8>),
+    ReapFork(Child, Group, Attempt, u64, u64, u64, bool),
     DevResult(u64, Option<Child>, String),
 }
 
@@ -465,6 +468,7 @@ pub enum Event {
     /// Nothing is left of the Place directory `DropPlace` named.
     PlaceDropped(u64, u64),
     ForkRan(Attempt, u64, Vec<u8>),
+    ForkReaped(Child, Group, Attempt, u64),
     DevRegister(u64, String),
     DevLaunch(u64, Vec<u8>, Vec<String>, Mode),
     DevAccept(u64, Child, PlaceReady),
@@ -923,6 +927,8 @@ session_wire!(Request, "request tag", w, r;
         Self::SampleWorkloads(conn, (0..n).map(|_| Child::get(r)).collect::<io::Result<_>>()?)
     },
     34 => DropCapture(a) { a.put(w); } => Self::DropCapture(Attempt::get(r)?),
+    39 => ReapFork(s, t, a, g, hi, lo, fenced) { s.put(w); t.put(w); a.put(w); w.u64(*g); w.u64(*hi); w.u64(*lo); w.bool(*fenced); }
+        => Self::ReapFork(Child::get(r)?, Group::get(r)?, Attempt::get(r)?, r.u64()?, r.u64()?, r.u64()?, r.bool()?),
     37 => RunFork(s, d, a, g, j) { s.put(w); d.put(w); a.put(w); w.u64(*g); w.bytes(j); }
         => Self::RunFork(Group::get(r)?, Group::get(r)?, Attempt::get(r)?, r.u64()?, r.bytes()?),
     36 => DropPlace(place, incarnation) { w.u64(*place); w.u64(*incarnation); }

@@ -1151,6 +1151,78 @@ fn exercise_directory_capture(
             fail("an old holder reply started a withdrawn job")
         }
     }
+    let mut expected_reap: Option[(launcher.Child, launcher.Group, launcher.Attempt, u64)] = None
+    for _ in 0u64 .. 2 {
+        for req in tick(mut again.h, again.now) {
+            if let ReapFork(source, target, nonce, generation, parent_hi, parent_lo, _) = req {
+                assert(
+                    source == holder
+                        && target.name == dest
+                        && nonce == attempt
+                        && parent_hi == hi
+                        && parent_lo == lo,
+                )
+                expected_reap = Some((clone(source), clone(target), nonce, generation))
+            }
+        }
+    }
+    let Some((source, target, nonce, generation)) = take expected_reap else {
+        fail("restart lost the private cleanup debt")
+    }
+    for (
+        peer,
+        id,
+        valid,
+    ) in [
+        (clone(hub), store.StoreId(hi, lo), false),
+        (clone(source), plan.child, false),
+        (clone(source), store.StoreId(hi, lo), true),
+    ] {
+        let version = catalog_version(again)
+        let cmds = apply(
+            mut again,
+            Got(Placed(clone(peer), PlaceForkFenced(clone(tag), id.hi, id.lo))),
+        )
+        let mut fenced = false
+        for cmd in cmds {
+            if let ReapFork(actual, dst, a, g, expected_hi, expected_lo, true) = cmd {
+                assert(
+                    actual == source
+                        && dst == target
+                        && a == nonce
+                        && g == generation
+                        && expected_hi == hi
+                        && expected_lo == lo,
+                )
+                fenced = true
+            }
+        }
+        assert((catalog_version(again) != version) == valid && fenced == valid)
+    }
+    for (
+        peer,
+        gen,
+        remaining,
+    ) in [
+        (clone(hub), generation, 1u64),
+        (clone(source), generation + 1, 1u64),
+        (clone(source), generation, 0u64),
+        (clone(source), generation, 0u64),
+    ] {
+        let _ = apply(mut again, Got(ForkReaped(clone(peer), clone(target), nonce, gen)))
+        let QuotaAnswer(
+            _,
+            _,
+            observed,
+        ) = observe_answer(mut again, QuotaGetAsk(string.from(job.grant.tenant))) else {
+            fail("cleanup charge unavailable")
+        }
+        assert(
+            observed.fork_workers == remaining
+                && observed.fork_capture_bytes == remaining * 3072
+                && observed.fork_reseal_bytes == remaining * 6144,
+        )
+    }
     result.unwrap(store.close(take db))
     close_rig(take again)
     Ok(())

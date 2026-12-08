@@ -1,0 +1,156 @@
+// A group owns its verified Store after first demand. A withdrawn pre-pin job
+// has no Store. In both cases the issuer and its private files must be drained
+// before another job can spend their allowance.
+type ForkCleanup: codec + send {
+    tenant: String,
+    source: launcher.Child,
+    target: launcher.Group,
+    expected: store.StoreId,
+    capture: u64,
+    reseal: u64,
+    fenced: bool,
+}
+
+fn queue_fork_cleanup(
+    mut tx: store.Tx,
+    t: Tables,
+    tag: Bytes,
+    work: DirectoryFork,
+) -> Result[(), Refused] {
+    let debt = ForkCleanup(
+        tenant: string.from(work.tenant),
+        source: clone(work.source),
+        target: clone(work.target),
+        expected: work.expected,
+        capture: work.capture,
+        reseal: work.reseal,
+        fenced: false,
+    )
+    st(store.put(mut tx, t.fork_cleanup, tag, take debt))?
+    let _ = st(store.delete(mut tx, t.directory_forks, tag))?
+    Ok(())
+}
+
+fn fork_cleanup_request(work: ForkCleanup, tag: Bytes, generation: u64) -> launcher.Request {
+    let a = launcher.Attempt(hi: list.word_le(tag, 0), lo: list.word_le(tag, 8))
+    ReapFork(
+        clone(work.source),
+        clone(work.target),
+        a,
+        generation,
+        work.expected.hi,
+        work.expected.lo,
+        work.fenced,
+    )
+}
+
+fn next_fork_cleanup(
+    h: Host,
+    after: Option[Bytes],
+) -> Result[Option[(Bytes, ForkCleanup)], Refused] waits {
+    let reader = st(store.reader(h.db))?
+    let first: store.Bound[Bytes] = match after {
+        Some(tag) => Excluded(clone(tag)),
+        None => Unbounded,
+    }
+    let mut scan = st(store.scan(
+        reader,
+        store.snapshot(h.db),
+        h.t.fork_cleanup,
+        take first,
+        Unbounded,
+    ))?
+    st(store.next(reader, mut scan))
+}
+
+// One outstanding attempt is enough to fill the launcher's Directory worker.
+// Rotate over debts so one unavailable holder cannot starve the next tenant.
+fn schedule_fork_cleanup(mut h: Host, mut out: List[launcher.Request]) waits {
+    if !h.binds_sent || h.failed {
+        return
+    }
+    match next_fork_cleanup(h, h.scheduler.fork_after) {
+        Ok(Some((take tag, work))) => {
+            list.push(mut out, fork_cleanup_request(work, tag, h.node.incarnation))
+            h.scheduler.fork_after = Some(take tag)
+        },
+        Ok(None) => {
+            h.scheduler.fork_after = None
+        },
+        Error(Store(Poisoned(_))) => fail_catalog(mut h),
+        Error(_) => (), // Retry from the same cursor with the debt still charged.
+    }
+}
+
+fn capture_fenced(
+    mut h: Host,
+    source: launcher.Child,
+    tag: Bytes,
+    id: store.StoreId,
+    mut out: List[launcher.Request],
+) waits {
+    if list.len(tag) != 16 {
+        return
+    }
+    let made = store.run(
+        mut h.db,
+        None,
+        (store.copy_env(h.t), store.copy_env(source), store.copy_env(tag), id),
+        fn(mut tx, e) -> Result[Option[ForkCleanup], Refused] {
+            let Some(take found) = st(store.fetch(tx, e.0.fork_cleanup, e.2))? else {
+                return Ok(None)
+            }
+            if found.source != e.1 || found.expected != e.3 {
+                return Ok(None)
+            }
+            let mut work = take found
+            if !work.fenced {
+                work.fenced = true
+                st(store.put(mut tx, e.0.fork_cleanup, e.2, clone(work)))?
+            }
+            Ok(Some(take work))
+        },
+    )
+    if let Ok(Some(work)) = decided(mut h, take made) {
+        list.push(mut out, fork_cleanup_request(work, tag, h.node.incarnation))
+    }
+}
+
+fn fork_reaped(
+    mut h: Host,
+    source: launcher.Child,
+    target: launcher.Group,
+    attempt: launcher.Attempt,
+    generation: u64,
+) waits {
+    if h.node.incarnation != generation {
+        return
+    }
+    let made = store.run(
+        mut h.db,
+        None,
+        (
+            store.copy_env(h.t),
+            store.copy_env(source),
+            store.copy_env(target),
+            attempt_bytes(attempt),
+        ),
+        fn(mut tx, e) -> Result[(), Refused] {
+            let t = view e.0
+            let Some(work) = st(store.fetch(tx, t.fork_cleanup, e.3))? else {
+                return Ok(())
+            }
+            if work.source != e.1 || work.target != e.2 {
+                return Ok(())
+            }
+            let mut u = usage_of(tx, t, work.tenant)?
+            u.fork_capture_bytes -= work.capture
+            u.fork_reseal_bytes -= work.reseal
+            u.fork_workers -= 1
+            st(store.put(mut tx, t.usage, work.tenant, take u))?
+            let _ = st(store.delete(mut tx, t.fork_cleanup, e.3))?
+            Ok(())
+        },
+    )
+    let _ = decided(mut h, take made)
+}

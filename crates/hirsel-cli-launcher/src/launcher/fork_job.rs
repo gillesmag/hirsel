@@ -67,6 +67,52 @@ fn publish_synced_at(from: &File, staged: &str, to: &File, target: &str) -> io::
     Ok(())
 }
 
+fn worker_lease(state: &Path) -> io::Result<(File, File)> {
+    let forks = private_child(&File::open(state)?, "forks")?;
+    let lease = File::from(rustix::fs::openat(
+        &forks,
+        "worker.lock",
+        OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::from_raw_mode(0o600),
+    )?);
+    lease.try_lock().map_err(io::Error::from)?;
+    Ok((forks, lease))
+}
+
+fn job_owner(source: &Group, target: &Group) -> [u8; 32] {
+    use super::session::{Wire, Writer};
+    use sha2::{Digest, Sha256};
+    let mut owner = Writer::default();
+    source.put(&mut owner);
+    target.put(&mut owner);
+    Sha256::digest(&owner.0).into()
+}
+
+fn read_scope(root: &File, owner: &[u8; 32], generation: u64) -> io::Result<Option<[u8; 104]>> {
+    let mut bytes = [0; 104];
+    let fd = match rustix::fs::openat(
+        root,
+        "scope",
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::NOENT) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let mut file = File::from(fd);
+    if file.metadata()?.len() != bytes.len() as u64 {
+        return Err(malformed("incomplete Directory fork scope"));
+    }
+    file.read_exact(&mut bytes)?;
+    if bytes[..32] != owner[..]
+        || u64::from_le_bytes(bytes[32..40].try_into().unwrap()) > generation
+    {
+        return Err(malformed("stale Directory fork scope"));
+    }
+    Ok(Some(bytes))
+}
+
 // Before any source grant or child output, bind this attempt's owner and generation.
 // The two groups, approved selector and pinned plan have independent identities.
 fn bind_job(
@@ -77,38 +123,10 @@ fn bind_job(
     step: u32,
     payload: &[u8],
 ) -> io::Result<()> {
-    use super::session::{Wire, Writer};
     use sha2::{Digest, Sha256};
-    let mut owner = Writer::default();
-    source.put(&mut owner);
-    target.put(&mut owner);
-    let owner = Sha256::digest(&owner.0);
-    // owner, generation, selector digest (zero if unseen), plan digest (zero if unpinned)
-    let mut saved = [0u8; 104];
+    let owner = job_owner(source, target);
+    let saved = read_scope(root, &owner, generation)?.unwrap_or([0; 104]);
     let mut next = saved;
-    let read = rustix::fs::openat(
-        root,
-        "scope",
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    );
-    match read {
-        Ok(fd) => {
-            let mut file = File::from(fd);
-            if file.metadata()?.len() != saved.len() as u64 {
-                return Err(malformed("incomplete Directory fork scope"));
-            }
-            file.read_exact(&mut saved)?;
-            if saved[..32] != owner[..]
-                || u64::from_le_bytes(saved[32..40].try_into().unwrap()) > generation
-            {
-                return Err(malformed("stale Directory fork scope"));
-            }
-            next = saved;
-        }
-        Err(rustix::io::Errno::NOENT) => (),
-        Err(e) => return Err(e.into()),
-    }
     let digest = Sha256::digest(payload);
     if step == 0 && next[72..] != [0; 32] {
         return Err(malformed("Directory fork already pinned"));
@@ -179,6 +197,110 @@ impl<I: super::Images> super::Launcher<I> {
     }
 }
 
+// Remove only the two private roots this fork could have written. The holder
+// barrier or its death closes the export writer. The same lock as RunFork
+// drains any founder which survived its launcher.
+pub(super) fn reclaim_capture(
+    state: &Path,
+    source: &Group,
+    target: &Group,
+    attempt: Attempt,
+    forks: File,
+    _lease: File,
+) -> io::Result<()> {
+    use super::group_dir::remove_entry;
+    use std::ffi::OsStr;
+    let key = hirsel_core_ids::hex::encode(&attempt.bytes());
+    let owner = job_owner(source, target);
+    let retired = format!("reap-{key}-{}", hirsel_core_ids::hex::encode(&owner));
+    match open_beneath(forks.as_fd(), &key) {
+        Ok(_) => {
+            // The reaper's directory name preserves ownership even if it dies
+            // after deleting scope and before removing the last directory.
+            publish_synced_at(&forks, &key, &forks, &retired)?;
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e),
+    }
+    let scratch = File::open(state.join("scratch"))?;
+    let group = format!(
+        "{}-{}",
+        hirsel_core_ids::hex::encode(source.name.as_bytes()),
+        source.incarnation
+    );
+    match open_beneath(scratch.as_fd(), group) {
+        Ok(dir) => {
+            let dir = File::from(dir);
+            remove_entry(dir.as_fd(), OsStr::new(&format!("backup-fork-{key}")))?;
+            dir.sync_all()?;
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e),
+    }
+    remove_entry(forks.as_fd(), OsStr::new(&retired))?;
+    forks.sync_all()
+}
+
+impl<I: super::Images> super::Launcher<I> {
+    pub(super) fn reap_fork(
+        &mut self,
+        source: super::session::Child,
+        target: Group,
+        attempt: Attempt,
+        generation: u64,
+        expected: (u64, u64),
+        fenced: bool,
+    ) {
+        use super::session::{HostCommand, Role};
+        use sha2::{Digest, Sha256};
+        if generation == 0
+            || !matches!(source.role, Role::Serving(_))
+            || source.group.name == target.name
+            || !matches!((class_tag(&source.group), class_tag(&target)), (Ok(left), Ok(right)) if left == right)
+            || Sha256::digest(target.name.as_bytes())[..16] != attempt.bytes()
+        {
+            return;
+        }
+        if !fenced && self.supervisor.may_hold_fork_capture(&source) {
+            self.command(
+                source,
+                &HostCommand::FenceForkCapture(expected.0, expected.1, attempt.bytes()),
+            );
+            return;
+        }
+        if self.forks.running.is_some() {
+            return;
+        }
+        if let Ok((forks, lease)) = worker_lease(&self.forks.state) {
+            let name = hirsel_core_ids::hex::encode(&attempt.bytes());
+            match open_beneath(forks.as_fd(), &name) {
+                Ok(root) => {
+                    if read_scope(
+                        &File::from(root),
+                        &job_owner(&source.group, &target),
+                        generation,
+                    )
+                    .is_err()
+                    {
+                        return;
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                Err(_) => return,
+            }
+            self.deleting.reap_fork(
+                self.forks.state.clone(),
+                source,
+                target,
+                attempt,
+                generation,
+                forks,
+                lease,
+            );
+        }
+    }
+}
+
 struct Running {
     child: spawn::Spawned,
     exit: Watch,
@@ -238,17 +360,7 @@ impl DirectoryForks {
             return Err(io::Error::from(io::ErrorKind::WouldBlock));
         }
         let state = File::open(&self.state)?;
-        let forks = private_child(&state, "forks")?;
-
-        // The helper inherits the lock. A surviving issuer also excludes its replacement
-        // after a launcher restart, independently of its reply channel.
-        let lease = File::from(rustix::fs::openat(
-            &forks,
-            "worker.lock",
-            OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-            Mode::from_raw_mode(0o600),
-        )?);
-        lease.try_lock().map_err(io::Error::from)?;
+        let (forks, lease) = worker_lease(&self.state)?;
         let root = private_child(&forks, &hirsel_core_ids::hex::encode(&attempt.bytes()))?;
         bind_job(&root, source, target, generation, step, &job[36..])?;
         let source_dir = if step == 2 {

@@ -902,7 +902,7 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         DropPlace(place, incarnation) => drop_place(mut a, place, incarnation, mut events),
         StartJournal(..) => (),
         JournalDecision(..) => (),
-        DevResult(..) => (),
+        DevResult(..) | ReapFork(..) => (),
         RestoreOperation(conn, _) => list.push(mut events, launcher.restore_unavailable(conn)),
     }
 }
