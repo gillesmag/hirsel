@@ -1,8 +1,8 @@
 //! The client contract's types. `hirsel sdk rust-protocol` writes this file.
 
 pub const CLIENT_CONTRACT_DIGEST: Option<&str> =
-    Some("d5a57e6fd820a074f3af9a8c60431ccbc2e1561c630387985f822ec05737cf87");
-pub const SUBPROTOCOL: &str = "hirsel.11";
+    Some("db63e89a50d20e1079d3b54615268f40bcc8965fab03685d1346d3da32607649");
+pub const SUBPROTOCOL: &str = "hirsel.12";
 
 crate::wire! {
     type RowKeyTable = u32;
@@ -253,6 +253,7 @@ crate::wire! {
         7 => HistoryUnavailable,
         8 => StreamFuture(f0: u64),
         9 => Behind(f0: StorePosition),
+        10 => RoomMembershipQuota(f0: u32),
     }
 }
 

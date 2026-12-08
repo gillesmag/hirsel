@@ -7,16 +7,6 @@ pub type RoomBounds: send {
     message: u32,
 }
 
-pub const STATE_MAX: u32 = 8192u32
-
-pub const MESSAGE_MAX: u32 = 32768u32
-
-pub const LIVE_MAX: u32 = 65536u32
-
-const ROOMS_PER_SESSION: u64 = 8u64
-
-pub const ROOM_ARGS_MAX: u64 = 1024u64
-
 type RoomCodecCheck = ValidRoomValue | MalformedRoomValue | RoomDecodeCapacity
 
 type RoomCodecs: send {
@@ -44,7 +34,7 @@ type RoomEntry: send {
 // which exist only once a room was declared.
 type RoomHooks {
     fold: fn(mut RoomPlan, RoomEntry),
-    close: fn(mut RoomPlan, WireConfig),
+    resolve: fn(RoomPlan, WireConfig, u64, List[SizeRoster]) -> Result[RoomEnvelope, StartError],
     shortage: fn(RoomPlan, WireConfig, u64) -> Option[Bound],
     schema: fn(Bytes, List[SlotSchema], RoomEntry) -> Result[Bytes, RegisterError],
     start: fn(
@@ -74,7 +64,7 @@ type RoomHooks {
 fn room_hooks() -> RoomHooks {
     RoomHooks(
         fold: fold_room_plan,
-        close: close_room_plan,
+        resolve: resolve_room_envelope,
         shortage: room_shortage,
         schema: encode_room_schema,
         start: spawn_room_relay,
@@ -145,10 +135,9 @@ pub fn room_via[
     steps: u64,
 ) -> Result[(), RegisterError] {
     if bounds.peers == 0u32
-        || bounds.state > STATE_MAX
-        || bounds.message > MESSAGE_MAX
-        || arg_limit > ROOM_ARGS_MAX
-        || room_live_minimum(bounds.state, bounds.message) > int.widen(LIVE_MAX) {
+        || arg_limit > int.widen(int.U32_MAX)
+        || room_live_minimum(bounds.state, bounds.message) > int.widen(int.U32_MAX)
+        || room_input_minimum(bounds, arg_limit) > int.widen(int.U32_MAX) {
         return Error(RoomBounds)
     }
     let Some(
@@ -192,6 +181,14 @@ pub fn room_via[
         steps,
         Primary,
         Some(box.new(take entry)),
+    )
+}
+
+fn room_input_minimum(bounds: RoomBounds, arg_limit: u64) -> u64 {
+    // Subscribe with three absent options, Set(Some) and direct Send(Some).
+    order.max(
+        28u64 + arg_limit,
+        order.max(16u64 + int.widen(bounds.state), 20u64 + int.widen(bounds.message)),
     )
 }
 
@@ -270,6 +267,8 @@ type RoomPlan: send {
     relay_bytes: u64,
     live_limit: u64,
     min_frame: u64,
+    input_frame: u64,
+    envelope: Option[RoomEnvelope],
     message: u64,
     roster: u64,
     per_sub: u64,
@@ -289,6 +288,8 @@ fn no_rooms() -> RoomPlan {
         relay_bytes: 0u64,
         live_limit: 0u64,
         min_frame: 0u64,
+        input_frame: 0u64,
+        envelope: None,
         message: 0u64,
         roster: 0u64,
         per_sub: 0u64,
@@ -364,18 +365,45 @@ fn fold_rooms[G: send, H: shareable + inert + send](r: Registry[G, H]) -> RoomPl
     plan
 }
 
-fn close_rooms(folded: RoomPlan, c: WireConfig) -> RoomPlan {
-    let mut plan = folded
-    let hooks = match plan.hooks {
-        Some(make) => make(),
-        None => return plan
-    }
-    (hooks.close)(mut plan, c)
-    plan
+pub opaque type RoomEnvelope: shareable + send {
+    members: u32,
+    live_bytes: u32,
+    blocks: u64,
+    ring_bytes: u64,
+    owners: u64,
+    owner_tokens: u64,
+    relay_tokens: u64,
+    per_sub: u64,
+    owner_bytes: u64,
+    grant_publisher_bytes: u64,
+    relay_floor: u64,
+    roster_floor: u64,
+    decode_max: u64,
+    message_max: u64,
 }
 
-fn plan_rooms[G: send, H: shareable + inert + send](r: Registry[G, H], c: WireConfig) -> RoomPlan {
-    close_rooms(fold_rooms(r), c)
+fn resolve_rooms(
+    folded: RoomPlan,
+    c: WireConfig,
+    network_owners: u64,
+    rosters: List[SizeRoster],
+) -> Result[Option[RoomEnvelope], StartError] {
+    let Some(make) = folded.hooks else {
+        return Ok(None)
+    }
+    let hooks = make()
+    Ok(Some((hooks.resolve)(folded, c, network_owners, rosters)?))
+}
+
+fn close_rooms(folded: RoomPlan, c: WireConfig, envelope: Option[RoomEnvelope]) -> RoomPlan {
+    let mut plan = folded
+    if let Some(e) = envelope {
+        plan.envelope = Some(e)
+        plan.live_limit = int.widen(e.live_bytes)
+        plan.owner_bytes = e.owner_bytes
+        plan.relay_bytes = c.n_relay
+    }
+    plan
 }
 
 fn fold_room_plan(mut plan: RoomPlan, registered: RoomEntry) {
@@ -384,26 +412,99 @@ fn fold_room_plan(mut plan: RoomPlan, registered: RoomEntry) {
     plan.decode = order.max(plan.decode, int.widen(order.max(bounds.state, bounds.message)))
     plan.message = order.max(plan.message, int.widen(bounds.message))
     plan.min_frame = order.max(plan.min_frame, room_live_minimum(bounds.state, bounds.message))
+    plan.input_frame = order.max(plan.input_frame, room_input_minimum(bounds, registered.arg_limit))
     plan.roster = order.max(plan.roster, registered.roster_bytes)
 }
 
-fn close_room_plan(mut plan: RoomPlan, c: WireConfig) {
-    if plan.roster != 0u64 {
-        plan.live_limit = order.min(int.widen(LIVE_MAX), c.socket.max_frame)
-        plan
-            .owner_bytes = room_session_charge(
-            plan.per_sub,
-            plan.message,
-            plan.decode,
-            plan.live_limit,
-            c.room_policy,
-        )
-        plan.relay_bytes = c.n_relay
+fn room_exceeds(take name: String, value: u64, limit: u64) -> StartError {
+    Exceeds(Bound(name: take name, value, limit))
+}
+
+fn resolve_room_envelope(
+    plan: RoomPlan,
+    c: WireConfig,
+    network: u64,
+    rosters: List[SizeRoster],
+) -> Result[RoomEnvelope, StartError] {
+    if network > WIRE_OWNER_LIMIT {
+        return Error(room_exceeds("max_sessions", network, WIRE_OWNER_LIMIT))
     }
+    if c.local_members > WIRE_OWNER_LIMIT {
+        return Error(room_exceeds("session.local_members", c.local_members, WIRE_OWNER_LIMIT))
+    }
+    let policy = c.room_policy
+    let owners = network + c.local_members
+    let live_bytes = order.min(int.widen(policy.live_bytes), c.socket.max_frame)
+    if plan.min_frame > live_bytes {
+        let field = if c.socket.max_frame <= int.widen(policy.live_bytes) {
+            "socket.max_frame"
+        } else {
+            "place.room_live_bytes"
+        }
+        return Error(room_exceeds(take field, plan.min_frame, live_bytes))
+    }
+    if plan.input_frame > c.socket.max_frame {
+        return Error(room_exceeds("socket.max_frame", plan.input_frame, c.socket.max_frame))
+    }
+    let owner_bytes = room_session_charge(
+        plan.per_sub,
+        plan.message,
+        plan.decode,
+        live_bytes,
+        policy,
+    )
+        ?=> |(value, limit)| room_exceeds("Room membership charge overflow", value, limit)
+    let mut demanded = 0u64
+    for roster in rosters {
+        if roster.peers == 0u32 {
+            return Error(Missing("Room roster peers"))
+        }
+        if roster.args > int.widen(int.U32_MAX) {
+            return Error(room_exceeds("Room roster arguments", roster.args, int.widen(int.U32_MAX)))
+        }
+        let one = checked_room_roster(
+            roster.args,
+            int.widen(roster.peers),
+            int.widen(roster.spokes),
+        )
+            ?=> |(value, limit)| room_exceeds("Room roster charge overflow", value, limit)
+        let Some(all) = int.checked_mul(roster.count, one) else {
+            return Error(room_exceeds(
+                "Room roster charge overflow",
+                roster.count,
+                int.U64_MAX / one,
+            ))
+        }
+        let Some(total) = int.checked_add(demanded, all) else {
+            return Error(room_exceeds("Room roster charge overflow", all, int.U64_MAX - demanded))
+        }
+        demanded = total
+    }
+    let roster_floor = order.max(demanded, plan.roster)
+    let fixed = room_relay_fixed_bytes(owners, policy)
+    let Some(relay_floor) = int.checked_add(fixed, roster_floor) else {
+        return Error(room_exceeds("Room roster charge overflow", roster_floor, int.U64_MAX - fixed))
+    }
+    Ok(RoomEnvelope(
+        members: policy.members,
+        live_bytes: int.narrow(live_bytes),
+        blocks: policy.blocks,
+        ring_bytes: policy.ring_bytes,
+        owners,
+        owner_tokens: policy.owner_tokens,
+        relay_tokens: policy.relay_tokens,
+        per_sub: plan.per_sub,
+        owner_bytes,
+        grant_publisher_bytes: room_grant_publisher_charge(int.widen(policy.members)),
+        relay_floor,
+        roster_floor,
+        decode_max: plan.decode,
+        message_max: plan.message,
+    ))
 }
 
 fn room_relay_charge(limit: u64, policy: RoomPolicy) -> u64 {
-    64u64 + option.unwrap(charge.seq(bytes[RoomRelayIn], policy.relay_tokens * limit))
+    option.unwrap(charge.channel(bytes[RoomRelayIn], policy.relay_tokens * limit))
 }
 
 // A decode of an n-byte value runs under 2n + 4 KiB (decode_room_value).
@@ -419,18 +520,19 @@ fn room_session_charge(
     decode: u64,
     frame_limit: u64,
     policy: RoomPolicy,
-) -> u64 {
+) -> Result[u64, (u64, u64)] {
+    let members: u64 = int.widen(policy.members)
     let live = option.unwrap(charge.boxed(bytes[RoomLiveBuffer]))
         + option.unwrap(charge.seq(1u64, frame_limit + 10u64))
-        + option.unwrap(charge.seq(bytes[RoomPartRange], ROOMS_PER_SESSION))
+        + option.unwrap(charge.seq(bytes[RoomPartRange], members))
     let desk = option.unwrap(charge.boxed(bytes[RoomDesk]))
         + 2u64 * live
         + option.unwrap(charge.seq(1u64, policy.ring_bytes))
         + 2u64 * option.unwrap(charge.seq(bytes[Box[RoomLiveBuffer]], 2u64))
-        + option.unwrap(charge.seq(bytes[Option[Box[RoomSeat]]], ROOMS_PER_SESSION))
+        + option.unwrap(charge.seq(bytes[Option[Box[RoomSeat]]], members))
         + option.unwrap(charge.channel(bytes[RoomOut], policy.owner_tokens))
         + option.unwrap(charge.latest())
-        + option.unwrap(charge.counted(bytes[RoomGrantSet]))
+        + room_grant_set_charge(members)
         + option
             .unwrap(charge.block(
             bytes[
@@ -441,11 +543,15 @@ fn room_session_charge(
     let block = option.unwrap(charge.boxed(bytes[RoomMsgBlock]))
         + option.unwrap(charge.seq(1u64, message))
     let owner = option.unwrap(charge.boxed(bytes[RoomOwner]))
-        + option.unwrap(charge.seq(bytes[Option[Box[RoomPen]]], ROOMS_PER_SESSION))
+        + option.unwrap(charge.seq(bytes[Option[Box[RoomPen]]], members))
         + option.unwrap(charge.seq(bytes[Box[RoomMsgBlock]], policy.blocks))
         + policy.blocks * block
         + room_decode_bytes(decode)
-    desk + owner + ROOMS_PER_SESSION * per_sub
+    let limit = (int.U64_MAX - desk - owner) / members
+    if per_sub > limit {
+        return Error((per_sub, limit))
+    }
+    Ok(desk + owner + members * per_sub)
 }
 
 fn room_membership_charge(bounds: RoomBounds, arg_limit: u64) -> u64 {
@@ -482,28 +588,21 @@ fn start_room_relay(
 }
 
 fn room_shortage(plan: RoomPlan, c: WireConfig, limit: u64) -> Option[Bound] {
-    if limit > WIRE_OWNER_LIMIT {
-        return Some(Bound(name: "max_sessions", value: limit, limit: WIRE_OWNER_LIMIT))
+    if c.n_granted > WIRE_SESSION_CEILING {
+        return Some(Bound(name: "session peak", value: c.n_granted, limit: WIRE_SESSION_CEILING))
     }
-    if c.local_members > WIRE_OWNER_LIMIT {
+    let fixed = wire_fixed_pool_bytes(c) + c.n_granted
+    let Some(peak) = int.checked_add(fixed, plan.owner_bytes) else {
         return Some(Bound(
-            name: "session.local_members",
-            value: c.local_members,
-            limit: WIRE_OWNER_LIMIT,
+            name: "session peak",
+            value: plan.owner_bytes,
+            limit: WIRE_SESSION_CEILING - order.min(fixed, WIRE_SESSION_CEILING),
         ))
     }
-    if plan.min_frame > plan.live_limit {
-        return Some(Bound(name: "socket.max_frame", value: plan.min_frame, limit: plan.live_limit))
-    }
-    let peak = int.saturating_add(
-        wire_fixed_pool_bytes(c),
-        int.saturating_add(c.n_granted, plan.owner_bytes),
-    )
     if peak > WIRE_SESSION_CEILING {
         return Some(Bound(name: "session peak", value: peak, limit: WIRE_SESSION_CEILING))
     }
-    let relay_fixed = room_relay_fixed_bytes(limit + c.local_members, c.room_policy)
-    let relay_min = relay_fixed + plan.roster
+    let relay_min = option.unwrap(plan.envelope).relay_floor
     if plan.relay_bytes < relay_min {
         return Some(Bound(name: "n_relay", value: relay_min, limit: plan.relay_bytes))
     }
@@ -526,7 +625,7 @@ fn spawn_room_relay(
         return Error(Exceeds(short))
     }
     // Every session and every in-process member has a desk (§4 "In-process members").
-    let owners = limit + c.local_members
+    let owners = option.unwrap(plan.envelope).owners
     let relay_fixed = room_relay_fixed_bytes(owners, c.room_policy)
     let (answer, reply): (Sender[Latest[RoundAt]], Receiver[Latest[RoundAt]]) = channel.new(1u64)
     if let Error(_) = send_input(pub_to, RoomRounds(take answer)) {
@@ -588,7 +687,10 @@ pub fn room_relay_bytes[G: send, H: shareable + inert + send, S: send, A: send](
     args: u64,
 ) -> Option[u64] {
     let local = config.session.local_members
-    if config.max_sessions > WIRE_OWNER_LIMIT || local > WIRE_OWNER_LIMIT || args > ROOM_ARGS_MAX {
+    if config.max_sessions > WIRE_OWNER_LIMIT
+        || local > WIRE_OWNER_LIMIT
+        || peers == 0u32
+        || args > int.widen(int.U32_MAX) {
         return None
     }
     let roster = room_roster_bytes(args, int.widen(peers), int.widen(spokes))?

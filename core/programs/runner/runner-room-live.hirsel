@@ -25,9 +25,9 @@ type RoomLiveBuffer: send {
     limit: u64,
 }
 
-fn room_live_buffer(limit: u64) -> RoomLiveBuffer {
+fn room_live_buffer(limit: u64, members: u64) -> RoomLiveBuffer {
     let data: Bytes = list.with_capacity(limit + 10u64)
-    let parts: List[RoomPartRange] = list.with_capacity(ROOMS_PER_SESSION)
+    let parts: List[RoomPartRange] = list.with_capacity(members)
     let mut buffer = RoomLiveBuffer(data: take data, parts: take parts, limit)
     room_live_clear(mut buffer)
     take buffer

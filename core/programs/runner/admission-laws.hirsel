@@ -1357,7 +1357,7 @@ pub fn law_wire_replacement_generation(tasks: Tasks, c: Clock, r: Random) -> boo
     )
     wire_deliver_content(mut owner, mut work, inbox)
     // RUNNER-SPEC §3 "Subscription instances" requires strictly increasing
-    // hirsel.11 sub ids: the replacement removes the old id and uses a fresh one.
+    // hirsel.12 sub ids: the replacement removes the old id and uses a fresh one.
     let _ = wire_step(mut owner, mut work, WClient(Unsubscribe(sub), 0u64))
     wire_flush_send(mut owner, mut work)
     wire_subscribed(

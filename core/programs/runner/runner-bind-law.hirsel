@@ -1578,23 +1578,23 @@ fn credential_canary_stays_out(
         5,
     ] = [
         (
-            b"Sec-WebSocket-Protocol: hirsel.11\r\nAuthorization: Bearer canary-30072-refused-kq7w\r\n",
+            b"Sec-WebSocket-Protocol: hirsel.12\r\nAuthorization: Bearer canary-30072-refused-kq7w\r\n",
             false,
         ),
         (
-            b"Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlZnVzZWQta3E3dw\r\n",
+            b"Sec-WebSocket-Protocol: hirsel.12, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlZnVzZWQta3E3dw\r\n",
             false,
         ),
         (
-            b"Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlbmV3ZWQtbTJ4ZA\r\nAuthorization: Bearer canary-30072-renewed-m2xd\r\n",
+            b"Sec-WebSocket-Protocol: hirsel.12, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlbmV3ZWQtbTJ4ZA\r\nAuthorization: Bearer canary-30072-renewed-m2xd\r\n",
             false,
         ),
         (
-            b"Sec-WebSocket-Protocol: hirsel.11\r\nAuthorization: Bearer canary-30072-renewed-m2xd\r\n",
+            b"Sec-WebSocket-Protocol: hirsel.12\r\nAuthorization: Bearer canary-30072-renewed-m2xd\r\n",
             true,
         ),
         (
-            b"Sec-WebSocket-Protocol: hirsel.11, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlbmV3ZWQtbTJ4ZA\r\n",
+            b"Sec-WebSocket-Protocol: hirsel.12, hirsel.bearer.Y2FuYXJ5LTMwMDcyLXJlbmV3ZWQtbTJ4ZA\r\n",
             true,
         ),
     ]

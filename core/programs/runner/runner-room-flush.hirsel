@@ -470,7 +470,7 @@ fn reconcile_room_senders(
     mut relay: RoomRelay,
     rounds: Latest[RoundAt],
     id: RoomSession,
-    position: u8,
+    position: u32,
 ) -> Option[u64] {
     let (found, held, cost) = {
         let member = room_desk_slot(relay, id, position)?
@@ -498,14 +498,14 @@ fn room_desk_flush(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSessio
         scoped fn(mut desk: Box[RoomDesk]) -> u64 {
             desk.due = false
             if list.len(desk.free) == 0u64 {
-                return ROOMS_PER_SESSION
+                return int.U64_MAX
             }
             desk.cursor
         },
     ) else {
         return
     }
-    if start_pos == ROOMS_PER_SESSION {
+    if start_pos == int.U64_MAX {
         return
     }
     room_refresh(mut relay, rounds, id)
@@ -524,11 +524,11 @@ fn room_desk_flush(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSessio
     room_live_clear(mut live)
     let mut cursor = start_pos
     let mut more = false
-    let occupied = room_desk_seats(relay, id)
-    for _ in 0 .. ROOMS_PER_SESSION {
+    let slots = room_desk_slots(relay, id)
+    for _ in 0 .. slots {
         let current = cursor
-        if occupied & (1u64 << current) == 0u64 {
-            cursor = (cursor + 1u64) % ROOMS_PER_SESSION
+        if option.is_none(room_desk_slot(relay, id, int.narrow(current))) {
+            cursor = (cursor + 1u64) % slots
             continue
         }
         let room_index = reconcile_room_senders(mut relay, rounds, id, int.narrow(current))
@@ -569,7 +569,7 @@ fn room_desk_flush(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSessio
             more = true
             break
         }
-        cursor = (cursor + 1u64) % ROOMS_PER_SESSION
+        cursor = (cursor + 1u64) % slots
     }
     room_ring_reclaim(mut ring)
     let mut filled = Some(take live)

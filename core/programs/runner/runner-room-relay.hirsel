@@ -3,10 +3,18 @@ pub type RoomRelaySettings {
     room_msg_blocks: Option[u64],
     /// Defaults to 65536 bytes, the size of each session's receive ring shared by all its rooms. A value from 65536 to 1048576 bytes is allowed; the owner reserves the whole ring inside the session ceiling, so a larger ring is a per-session cost the operator chooses.
     room_ring_bytes: Option[u64],
+    /// Defaults to 8. Positive maximum live room memberships per session. Each owner funds this many seats, pens and grant slots. The subscription ledger also applies its own max_subs. An additional room subscription receives RoomMembershipQuota with the session limit.
+    room_memberships: Option[u32],
+    /// Defaults to 65536. Positive requested Live frame ceiling in bytes. The socket frame ceiling can lower it. Every registered room must fit its largest state and message plus 171 bytes in one Live frame. Each owner funds two such buffers.
+    room_live_bytes: Option[u32],
 }
 
-pub opaque type RoomPolicy: shareable + send {
+pub opaque type RoomPolicy: key + shareable + send {
     assigned: bool,
+    members_assigned: bool,
+    live_assigned: bool,
+    members: u32,
+    live_bytes: u32,
     blocks: u64,
     owner_tokens: u64,
     relay_tokens: u64,
@@ -15,6 +23,15 @@ pub opaque type RoomPolicy: shareable + send {
 
 pub fn room_assigned(policy: RoomPolicy) -> bool {
     policy.assigned
+}
+
+// A resolved operator policy may be applied to a WireConfig and then reopened with the same settings.
+pub fn operator_room_policy(policy: RoomPolicy) -> RoomPolicy {
+    let mut selected = policy
+    selected.assigned = false
+    selected.members_assigned = false
+    selected.live_assigned = false
+    selected
 }
 
 pub fn room_block_ceiling() -> u64 {
@@ -36,12 +53,26 @@ pub fn room_policy(settings: RoomRelaySettings) -> Result[RoomPolicy, String] {
     if ring_bytes < ROOM_RING_MIN || ring_bytes > ROOM_RING_MAX {
         return Error("place.room_ring_bytes")
     }
+    let members = option.unwrap_or(settings.room_memberships, 8u32)
+    let live_bytes = option.unwrap_or(settings.room_live_bytes, 65536u32)
+    if members == 0u32 {
+        return Error("place.room_memberships")
+    }
+    if live_bytes == 0u32 {
+        return Error("place.room_live_bytes")
+    }
     Ok(RoomPolicy(
         assigned: option.is_some(settings.room_msg_blocks)
-            || option.is_some(settings.room_ring_bytes),
+            || option.is_some(settings.room_ring_bytes)
+            || option.is_some(settings.room_memberships)
+            || option.is_some(settings.room_live_bytes),
+        members_assigned: option.is_some(settings.room_memberships),
+        live_assigned: option.is_some(settings.room_live_bytes),
+        members,
+        live_bytes,
         blocks,
-        owner_tokens: 2u64 * ROOMS_PER_SESSION + blocks + 3u64,
-        relay_tokens: 2u64 * ROOMS_PER_SESSION + blocks + 5u64,
+        owner_tokens: 2u64 * int.widen(members) + blocks + 3u64,
+        relay_tokens: 2u64 * int.widen(members) + blocks + 5u64,
         ring_bytes,
     ))
 }
@@ -88,7 +119,7 @@ type RoomSeat: send {
 }
 
 type RoomCarrier: send {
-    room_slot: u8,
+    room_slot: u32,
     instance: u64,
     admission: u64,
     publish_epoch: u32,
@@ -140,7 +171,7 @@ type RoomDue: ordered + send {
 
 type RoomPeer: send {
     session: RoomSession,
-    seat: u8
+    seat: u32
 }
 
 // A roster's seats are `public` Join seats followed by the private Spoke seats.
@@ -396,38 +427,50 @@ fn room_unwait(mut relay: RoomRelay, before: Option[RoomPeer], after: Option[Roo
     }
 }
 
-// The bits of the desk's occupied seats.
-fn room_desk_seats(relay: RoomRelay, id: RoomSession) -> u64 {
+fn room_desk_slots(relay: RoomRelay, id: RoomSession) -> u64 {
     let Some(desk) = map.get(relay.desks, id) else {
         return 0u64
     }
-    let mut occupied = 0u64
-    for i in 0 .. ROOMS_PER_SESSION {
-        if option.is_some(desk.seats[i]) {
-            occupied = occupied | (1u64 << i)
-        }
-    }
-    occupied
+    list.len(desk.seats)
 }
 
 fn room_roster_bytes(args: u64, peers: u64, spokes: u64) -> Option[u64] {
-    let seats = int.checked_add(peers, spokes)?
-    let strips = int.checked_mul(peers, spokes)?
-    // List and map growth may hold both old and new roster slots and `room_at` entries while
-    // they move them. A `room_at` entry holds a copy of the roster's key.
-    let mut total = int.checked_mul(3u64, bytes[RoomRoster])?
-    for term in [
-        charge.map(bytes[RoomKey], bytes[u64], 3u64)?,
-        charge.seq(bytes[u8], args)?,
-        charge.seq(bytes[Option[RoomPeer]], seats)?,
-        charge.seq(bytes[Option[u32]], seats)?,
-        charge.seq(bytes[u8], args)?,
-        charge.seq(bytes[u32], strips)?,
-        charge.seq(bytes[u8], strips)?,
-    ] {
-        total = int.checked_add(total, term)?
+    match checked_room_roster(args, peers, spokes) {
+        Ok(total) => Some(total),
+        Error(_) => None,
     }
-    Some(total)
+}
+
+// Report the operand and its actual remaining allowance when a roster cannot be represented.
+fn checked_room_roster(args: u64, peers: u64, spokes: u64) -> Result[u64, (u64, u64)] {
+    let largest = order.max(args, order.max(peers, spokes))
+    let maximum: u64 = int.widen(int.U32_MAX)
+    if largest > maximum {
+        return Error((largest, maximum))
+    }
+    let seats = peers + spokes
+    let strips = peers * spokes
+    // Each private seat keeps a peer-id strip and a change strip for every public seat.
+    let width = bytes[u32]
+    let max_strip = (int.U64_MAX - 7u64) / width
+    if strips > max_strip {
+        return Error((strips, max_strip))
+    }
+    let mut total = 3u64 * bytes[RoomRoster]
+    for term in [
+        option.unwrap(charge.map(bytes[RoomKey], bytes[u64], 3u64)),
+        2u64 * option.unwrap(charge.seq(bytes[u8], args)),
+        option.unwrap(charge.seq(bytes[Option[RoomPeer]], seats)),
+        option.unwrap(charge.seq(bytes[Option[u32]], seats)),
+        option.unwrap(charge.seq(width, strips)),
+        option.unwrap(charge.seq(bytes[u8], strips)),
+    ] {
+        let Some(next) = int.checked_add(total, term) else {
+            return Error((term, int.U64_MAX - total))
+        }
+        total = next
+    }
+    Ok(total)
 }
 
 fn room_roster_fits(relay: RoomRelay, args: u64, peers: u64, spokes: u64) -> bool {
@@ -525,7 +568,7 @@ fn room_count_change(mut roster: RoomRoster, peer_index: u64) {
 fn room_desk_slot(
     relay: RoomRelay,
     id: RoomSession,
-    position: u8,
+    position: u32,
 ) -> Option[View[RoomSeat]] in relay {
     let desk = map.get(relay.desks, id)?
     let at: u64 = int.widen(position)
@@ -606,7 +649,7 @@ fn room_mark_changed(mut relay: RoomRelay, room_index: u64, peer_index: u64) {
     }
 }
 
-fn room_reconcile_seat(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession, index: u8) {
+fn room_reconcile_seat(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession, index: u32) {
     let at: u64 = int.widen(index)
     let (funded, applied, admission, peer_index) = {
         let Some(desk) = map.get(relay.desks, id) else {
@@ -684,7 +727,7 @@ fn room_reconcile_seat(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSe
     }
 }
 
-fn room_admit_seat(mut relay: RoomRelay, id: RoomSession, index: u8) -> bool {
+fn room_admit_seat(mut relay: RoomRelay, id: RoomSession, index: u32) -> bool {
     let (found, take allocate, peers, spokes, wanted, waiting) = {
         let Some(room_seat) = room_desk_slot(relay, id, index) else {
             return false
@@ -800,12 +843,12 @@ fn room_admit_seat(mut relay: RoomRelay, id: RoomSession, index: u8) -> bool {
 }
 
 fn room_refresh(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession) {
-    let occupied = room_desk_seats(relay, id)
-    for i in 0 .. ROOMS_PER_SESSION {
-        if occupied & (1u64 << i) == 0u64 {
+    let slots = room_desk_slots(relay, id)
+    for i in 0 .. slots {
+        if option.is_none(room_desk_slot(relay, id, int.narrow(i))) {
             continue
         }
-        let position: u8 = int.narrow(i)
+        let position: u32 = int.narrow(i)
         room_reconcile_seat(mut relay, rounds, id, position)
         let needs_order = match room_desk_slot(relay, id, position) {
             Some(
@@ -844,7 +887,7 @@ fn room_refresh(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession) 
     }
 }
 
-fn room_leave_seat(mut relay: RoomRelay, id: RoomSession, index: u8) {
+fn room_leave_seat(mut relay: RoomRelay, id: RoomSession, index: u32) {
     let mut removed: Option[Box[RoomSeat]] = None
     let at: u64 = int.widen(index)
     let _ = map.update(
@@ -935,9 +978,9 @@ fn locate_message_sender(
     relay: RoomRelay,
     id: RoomSession,
     block: RoomMsgBlock,
-) -> Option[(u8, u64, u64, u32)] {
+) -> Option[(u32, u64, u64, u32)] {
     let desk = map.get(relay.desks, id)?
-    for i in 0 .. ROOMS_PER_SESSION {
+    for i in 0 .. list.len(desk.seats) {
         let Some(room_seat) = desk.seats[i] else {
             continue
         }
@@ -1206,7 +1249,7 @@ fn rooms_owned(mut relay: RoomRelay, rounds: Latest[RoundAt], id: RoomSession) {
 }
 
 fn room_drop_desk(mut relay: RoomRelay, id: RoomSession) {
-    for i in 0 .. ROOMS_PER_SESSION {
+    for i in 0 .. room_desk_slots(relay, id) {
         room_leave_seat(mut relay, id, int.narrow(i))
     }
     if let Some(take removed) = map.remove(mut relay.desks, id) {

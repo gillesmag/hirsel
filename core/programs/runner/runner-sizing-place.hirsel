@@ -22,6 +22,7 @@ pub opaque type SizePlaceBinding {
     release: Bytes,
     n_place: u64,
     rooms: RoomPlan,
+    room_sources: (String, String),
     fixed: u64,
     // The head's park relay. The Store row charges it when its quote's plan starts a tiered
     // pager (store_park), so it follows the share the root funds; persistent says whether that
@@ -103,6 +104,22 @@ pub fn place_sizing_settled[G: send, H: shareable + inert + send, S: send, A: se
     for term in [fixed_head, claims, control, hub_reserve, n_place, PLACE_KEEP, OPERATE_OWN_BYTES] {
         fixed = size_sum("place", fixed, term)?
     }
+    let (
+        member_origin,
+        live_origin,
+    ) = operator.room_field_sources(settings, config.session.room_policy)
+    let room_sources = (
+        if config.session.room_policy.members_assigned {
+            "program"
+        } else {
+            window_setting_source(member_origin)
+        },
+        if config.session.room_policy.live_assigned {
+            "program"
+        } else {
+            window_setting_source(live_origin)
+        },
+    )
     let mut sized_wire: WireConfig = clone(config.session)
     sized_wire
         .room_policy = operator.room_at_open(settings, sized_wire.room_policy) ?=> size_wire_error
@@ -154,6 +171,7 @@ pub fn place_sizing_settled[G: send, H: shareable + inert + send, S: send, A: se
         release: take release,
         n_place,
         rooms,
+        room_sources: take room_sources,
         fixed,
         park_bytes: parked_head - fixed_head,
         persistent: persistent_backing(config.backing),
@@ -300,19 +318,34 @@ fn quote_size_place(
         demand,
         pins.place,
     )?
+    let publisher_floor = room_publisher_floor(sized_wire.rooms)
     let http = if let Some(app) = view binding.http {
-        Some(
-            size_http_server(
-                app.base,
-                request,
-                ladder,
-                app.demand,
-                app.server,
-                http_pins,
-                sized_wire.sessions,
-                binding.admission,
-            )?,
-        )
+        let mut app_pins = http_pins
+        app_pins.publisher_bytes = None
+        let mut http = size_http_server(
+            app.base,
+            request,
+            ladder,
+            app.demand,
+            app.server,
+            app_pins,
+            sized_wire.sessions,
+            binding.admission,
+        )?
+        let needed = size_sum(
+            "place.publisher_bytes",
+            http.budget.publisher_bytes,
+            publisher_floor,
+        )?
+        http
+            .budget
+            .publisher_bytes = size_allowance(
+            "place.publisher_bytes",
+            needed,
+            needed,
+            http_pins.publisher_bytes,
+        )?
+        Some(take http)
     } else {
         None
     }
@@ -320,7 +353,7 @@ fn quote_size_place(
         Some(app) => app.budget.publisher_bytes,
         None => size_allowance(
             "place.publisher_bytes",
-            1u64,
+            order.max(1u64, publisher_floor),
             1048576u64,
             http_pins.publisher_bytes,
         )?,
@@ -354,7 +387,7 @@ fn size_place_wire_charge(
     sized_wire: SizeWireQuote,
     admission: PlaceAdmission,
 ) -> Result[u64, SizeError] {
-    let rooms = close_rooms(binding.rooms, sized_wire.config)
+    let rooms = close_rooms(binding.rooms, sized_wire.config, sized_wire.rooms)
     Ok(
         room_serving_bytes(
             sized_wire.config,
@@ -425,7 +458,22 @@ fn add_size_place(
             task_result_bytes: binding.demand.task_result_bytes,
         ),
     )
-    add_size_owner_row(mut rows, place, "place.publisher", sizes.publisher_bytes)
+    let publisher = list.len(rows)
+    let room_grants = room_publisher_floor(sizes.wire.rooms)
+    add_size_owner_row(mut rows, place, "place.publisher", sizes.publisher_bytes - room_grants)
+    if let Some(e) = sizes.wire.rooms {
+        list.push(
+            mut rows,
+            SizeDebit(
+                path: "place.publisher.room_grants",
+                parent: Some(publisher),
+                multiplicity: e.owners,
+                own_bytes: e.grant_publisher_bytes,
+                grant: None,
+                task_result_bytes: None,
+            ),
+        )
+    }
     let app_sockets = if let Some(app) = view sizes.http {
         let need = place_http_server_need(app.transport, app.sessions, app.relay)
             ?=> size_place_capacity
@@ -464,12 +512,41 @@ fn add_size_place(
             pinned: option.is_some(pins.place.n_pool),
         ),
     )
+    let wire = list.len(rows)
     add_size_owner_row(
         mut rows,
         place,
         "place.wire",
-        size_place_wire_charge(binding, sizes.wire, sizes.admission)?,
+        size_place_wire_charge(binding, sizes.wire, sizes.admission)? -
+            size_room_wire_bytes(sizes.wire),
     )
+    if let Some(e) = sizes.wire.rooms {
+        let c = view sizes.wire.config
+        let source = if c.socket.max_frame <= int.widen(c.room_policy.live_bytes) {
+            "socket.max_frame"
+        } else {
+            "place.room_live_bytes"
+        }
+        let advisory = if int.widen(e.members) > c.max_subs {
+            " (max_subs limits simultaneous subscriptions)"
+        } else {
+            ""
+        }
+        let (member_source, live_source) = view binding.room_sources
+        let path = "place.wire.room_owner M=\(e.members) from \(member_source) max_subs=\(c.max_subs) F=\(e.live_bytes) from \(source) (requested from \(live_source)) required_live=\(binding.rooms.min_frame) required_input=\(binding.rooms.input_frame)\(advisory)"
+        list.push(
+            mut rows,
+            SizeDebit(
+                path: take path,
+                parent: Some(wire),
+                multiplicity: sizes.wire.sessions,
+                own_bytes: e.owner_bytes,
+                grant: None,
+                task_result_bytes: None,
+            ),
+        )
+        add_size_owner_row(mut rows, wire, "place.wire.room_relay_floor", e.relay_floor)
+    }
     list.push(
         mut pools,
         SizePool(
@@ -488,6 +565,13 @@ fn add_size_place(
     Ok(())
 }
 
+fn size_room_wire_bytes(wire: SizeWireQuote) -> u64 {
+    let Some(e) = wire.rooms else {
+        return 0u64
+    }
+    wire.sessions * e.owner_bytes + e.relay_floor
+}
+
 fn size_place_growth(
     binding: SizePlaceBinding,
     base: EffectivePlaceSizes,
@@ -500,7 +584,8 @@ fn size_place_growth(
         sized_wire.config.n_pool = grant
         return Ok(SizePoolGrowth(
             grant,
-            own_bytes: size_place_wire_charge(binding, sized_wire, base.admission)?,
+            own_bytes: size_place_wire_charge(binding, sized_wire, base.admission)? -
+                size_room_wire_bytes(sized_wire),
         ))
     }
     let grant = size_sum("store.share", pool.grant, quota)?
@@ -579,6 +664,8 @@ pub fn apply_place_settled[G: send, H: shareable + inert + send, S: send, A: sen
         || launch_n_place(config.n_place) != binding.n_place
         || before.wire_enabled != binding.wire_enabled
         || before.wire.socket.assembly_ms != binding.wire.socket.assembly_ms
+        || before.wire.room_policy != binding.wire.room_policy
+        || before.room_sources != binding.room_sources
         || before.sockets != binding.sockets
         || before.site != binding.site
         || before.fixed != binding.fixed

@@ -66,11 +66,15 @@ async function roomGrantTransitions({setup,ready,want,caller,bytes,complete,delt
   }
 }
 
-async function roomFull({setup,ready,want,bytes,settle}) {
+async function roomFull({setup,ready,want,bytes,settle,codec}) {
   const cases=JSON.parse(await readFile(new URL('./client-room-full.json',import.meta.url),'utf8'));
   const roomWant={...want,recovery:{tag:'None'}};
   const value={decode:raw=>raw,encode:raw=>raw};
-  for (const {reason,kind} of cases) {
+  const {sub,limit,ended}=cases.quota;
+  const frame={tag:'Ended',values:[sub,{tag:'Refused',value:{tag:'RoomMembershipQuota',value:limit}}]};
+  assert.deepEqual(codec.decode(unhex(ended)), frame);
+  assert.equal(hex(codec.encode(frame)), ended);
+  for (const {reason,kind} of cases.waiting) {
     const h=await setup(undefined,{wants:[roomWant],kinds:['room']});
     await ready(h);
     const seen=[];
@@ -312,7 +316,7 @@ export function corpusLaws({tap,setup,ready,settle,streamKey,codec,corpus,caller
     }
     if(tapped)for(const p of peers.values())projection(p);
   }
-  const out={corpus_room_full:()=>roomFull({setup,ready,want,bytes,settle}),corpus_room_playout:()=>roomPlayout({setup,ready,want,caller,bytes,settle}),corpus_room_grant_transitions:()=>roomGrantTransitions({setup,ready,want,caller,bytes,complete,delta,batch,settle})};
+  const out={corpus_room_full:()=>roomFull({setup,ready,want,bytes,settle,codec}),corpus_room_playout:()=>roomPlayout({setup,ready,want,caller,bytes,settle}),corpus_room_grant_transitions:()=>roomGrantTransitions({setup,ready,want,caller,bytes,complete,delta,batch,settle})};
   out.corpus_close_loss_before_welcome=async()=>{
     const cases=JSON.parse(await readFile(new URL('./client-close-loss.json',import.meta.url),'utf8'));
     for (const {name,transportCode,peerCode} of cases) {

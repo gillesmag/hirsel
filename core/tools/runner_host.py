@@ -739,7 +739,7 @@ def welcome_n_place(address):
         with peer.makefile('rb') as stream:
             peer.sendall((f'GET /hirsel HTTP/1.1\r\nHost: {address}\r\n'
                           'Upgrade: websocket\r\nConnection: Upgrade\r\n'
-                          'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: hirsel.11\r\n'
+                          'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: hirsel.12\r\n'
                           # The credential rides the upgrade and binds the fixture's application
                           # Caller; the fixtures read a wire token as hex of the law bytes.
                           f'Authorization: Bearer {os.urandom(16).hex()}\r\n'

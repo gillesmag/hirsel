@@ -1621,11 +1621,7 @@ fn wire_owner_input[C: send](
             st.transport.hello_seen = true
         }
     }
-    if match checked {
-        None => true,
-        _ => false
-    }
-        && !wire_service_ready(st) {
+    if option.is_none(checked) && !wire_service_ready(st) {
         list.push(mut st.turn.deferred.deferred, (take f, at, take parts, take backing))
         return Again
     }
@@ -1639,10 +1635,11 @@ fn wire_owner_input[C: send](
     let handled: Result[Option[Frame], u16] = match checked {
         Some(code) => Error(code),
         None => if let Subscribe(sub, wire_slot, take arg, take resume, freshness, _) = f {
+            let full = full_membership_limit(st.work)
             match wire_owner_allocate(
                 mut st,
                 shared,
-                ValidateSubscribe(sub, wire_slot, take arg, take resume, freshness),
+                ValidateSubscribe(sub, wire_slot, take arg, take resume, freshness, full),
             ) {
                 Some(Ok(take plan)) => wire_owner_step(mut st, WPrepared(take plan)),
                 Some(Error(code)) => Error(code),

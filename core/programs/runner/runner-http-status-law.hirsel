@@ -26,6 +26,7 @@ fn http_script_answer(position: u64) -> Outcome {
         12u64 => Failed(Gone),
         13u64 => InDoubt,
         14u64 => Returned(b"\x00\x00\x00\x00\x09\x00\x00\x00\x00\x00\x00\x00"),
+        19u64 => Refused(RoomMembershipQuota(limit: 9u32)),
         18u64 => {
             let mut deep: Bytes = b"\x01\x00\x00\x00"
             for _ in 0 .. 22u64 {
@@ -161,6 +162,7 @@ fn test_l14(c: Clock, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         (500u16, b"{\"fault\":\"raised\",\"kind\":7}", false, true),
         (503u16, b"{\"fault\":\"raised\",\"kind\":7}", false, true),
         (500u16, b"{\"fault\":\"depth\"}", false, true),
+        (429u16, b"{\"refused\":\"room_membership_quota\",\"limit\":9}", false, false),
     ] {
         let got = http_law_post(n, c, addr, "/status", b"", stream, position, b"", 1000u32)
         if got.status != status

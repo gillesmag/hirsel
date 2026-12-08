@@ -1979,7 +1979,7 @@ type TlsPeer: send {
     seen: Sender[Option[Bytes]],
 }
 
-// A TLS server for wire.test in front of a hirsel.11 peer. Its CA draws from
+// A TLS server for wire.test in front of a hirsel.12 peer. Its CA draws from
 // provide.random(6455) exactly as std's websocket_over_tls does, so its PEM is that law's,
 // whose SHA-256 the runner test grant's Tls rule pins. The roots go back on `roots`. A
 // connection whose handshake or upgrade fails is dropped; the first that upgrades gets a
@@ -2157,7 +2157,7 @@ fn tls_until(c: Clock, ms: u64) -> Until {
 }
 
 /// bug: a client cannot reach a Place behind TLS (`wss://`), or accepts a certificate that does not name the server it asked for.
-/// oracle: TLS-9 and RFC 6455 §4.1: a Tls route is `tls.connect` then the hirsel.11 upgrade on its halves. Against a TLS server whose leaf names only wire.test, the route under other.test is refused `Tls(Certificate(NameMismatch))` (the test's Tls rule admits both names, so the refusal is the certificate's); under wire.test the client completes Hello and one call, which returns its own argument 5.
+/// oracle: TLS-9 and RFC 6455 §4.1: a Tls route is `tls.connect` then the hirsel.12 upgrade on its halves. Against a TLS server whose leaf names only wire.test, the route under other.test is refused `Tls(Certificate(NameMismatch))` (the test's Tls rule admits both names, so the refusal is the certificate's); under wire.test the client completes Hello and one call, which returns its own argument 5.
 @test
 fn client_calls_over_tls_route(
     clock: Clock,

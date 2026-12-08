@@ -39,6 +39,7 @@ pub type Refusal: codec + shareable + send =
     | HistoryUnavailable
     | StreamFuture(u64)
     | Behind(store.Position)
+    | RoomMembershipQuota(limit: u32)
 
 pub type Frame: codec + send =
     Hello(List[Want], WindowWant, Option[store.Position])
@@ -151,6 +152,7 @@ fn wire_done_size(o: Outcome) -> u64 noalloc {
             Refused(RequestMismatch) => 8u64,
             Refused(HistoryUnavailable) => 8u64,
             Refused(StreamFuture(_)) => 16u64,
+            Refused(RoomMembershipQuota(limit: _)) => 12u64,
             Refused(Behind(_)) => 8u64 + POSITION_BYTES,
             Abandoned => 4u64,
             InDoubt => 4u64,

@@ -363,6 +363,16 @@ fn frame(name: &str) -> Frame {
         ),
         "set_state" => Frame::Set(7, Some(bytes("aabb"))),
         "send_direct" => Frame::Send(7, Some(8), bytes("aabb")),
+        "live_minimum" => {
+            let Frame::Live(mut parts) = frame("live_all_fields") else {
+                unreachable!()
+            };
+            let part = &mut parts[0];
+            part.joined[0].1.subject = (0..64).collect();
+            part.states[0].1 = Some(Vec::new());
+            part.msgs[0].2.clear();
+            Frame::Live(parts)
+        }
         "live_all_fields" => Frame::Live(vec![Part {
             sub: 7,
             kind: PartKind::Complete(Some(8)),
@@ -401,6 +411,9 @@ fn frame(name: &str) -> Frame {
                     Outcome::Refused(Refusal::HistoryUnavailable)
                 }
                 "ended_refused_stream_future" => Outcome::Refused(Refusal::StreamFuture(KEYED_AT)),
+                "ended_refused_room_membership_quota" => {
+                    Outcome::Refused(Refusal::RoomMembershipQuota(8))
+                }
                 "ended_refused_behind" => Outcome::Refused(Refusal::Behind(APPLIED)),
                 "ended_abandoned" => Outcome::Abandoned,
                 "ended_in_doubt" => Outcome::InDoubt,
@@ -427,7 +440,7 @@ fn frame_vectors_match_w3a_and_decode_strictly() -> Result<()> {
         match vector["type"].as_str().unwrap() {
             "Frame" => (),
             "Want" => {
-                prefix.extend(bytes("000000000000000001000000"));
+                prefix.extend(bytes("0000000001000000"));
                 suffix.extend([0; 20]);
             }
             "Entry" => prefix.extend(5u32.to_le_bytes()),
@@ -490,7 +503,7 @@ fn frame_vectors_match_w3a_and_decode_strictly() -> Result<()> {
             );
         }
     }
-    println!("matched {} canonical hirsel.11 vectors", vectors.len());
+    println!("matched {} canonical hirsel.12 vectors", vectors.len());
     assert!(codec::decode(&[255; 16]).is_err());
     assert!(codec::decode(&bytes("0000000000000000ffffffff")).is_err());
     Ok(())

@@ -366,7 +366,7 @@ position joins a pending answer when its digest matches. A mismatch closes
 the session with 1008. Each send has its own deadline. An unrecovered item
 uses a session-local identifier. `hang_up()` closes the session.
 
-`Frame` is the wire envelope of subprotocol `hirsel.11`. Its declared variants fix tags
+`Frame` is the wire envelope of subprotocol `hirsel.12`. Its declared variants fix tags
 0 through 21 in order. Hello reports the entry Wants, call demand and optional bookmark.
 Welcome carries the Caller, epoch, initial credit, frame maximum, budget, executable
 digest, target, `n_place`, keyed time, stream retention, Store ID and branch. `Window`
@@ -383,12 +383,13 @@ schema prefix. Wire serving runs over `runner.serve_wire` / `runner.operate` (be
 Outcome tags are Returned 0, Failed 1, Refused 2, Abandoned 3 and InDoubt 4.
 Refusal appends RequestMismatch 6, HistoryUnavailable 7 and StreamFuture 8 after NotAllowed 5.
 StreamFuture carries the store's keyed time in milliseconds as a u64. Behind 9 carries
-the applied Store position. An open may end before Welcome with RefusedOpen(Behind) or
+the applied Store position. RoomMembershipQuota 10 carries the session’s u32 membership limit.
+An open may end before Welcome with RefusedOpen(Behind) or
 a Reset with empty outcomes.
 Fault tags are Raised 0, OutOfBytes 1, OutOfTime 2, Gone 3, Conflict 4 and ReplyMax 5.
 ReplyMax carries ReplyOver { reply_max: u64, size: u64 }: the entry's bound and the
 encoded Returned row the reply would have taken.
-An offer containing neither `hirsel.11` nor `hirsel` receives HTTP 400. An offer containing
+An offer containing neither `hirsel.12` nor `hirsel` receives HTTP 400. An offer containing
 only the neutral `hirsel` receives HTTP 101 followed by Close 4405.
 
 The head's stream state is the store's own (`store.admit` and `store.serve`). The gate waits on `store.durable` for the group's last ticket.

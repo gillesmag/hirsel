@@ -299,10 +299,264 @@ fn terminal_law_sub(
     let mut arg: Bytes = list.new()
     result.unwrap(std.codec.encode(std.codec.of_u32(), mut arg, sub))
     let plan = result
-        .unwrap(wire_plan_subscribe(mut ctx, reg, sub, wire_slot, take arg, None, None))
+        .unwrap(wire_plan_subscribe(
+        mut ctx,
+        reg,
+        sub,
+        wire_slot,
+        take arg,
+        None,
+        None,
+        full_membership_limit(work),
+    ))
     result.unwrap(wire_apply_plan(mut ctx, mut work, take plan))
     while let Ok(take ev) = channel.try_receive(inbox) {
         room_relay_event(mut relay, rounds, take ev)
     }
     wire_room_drain(mut work)
+}
+
+@test
+fn terminal_update_releases_lease_and_allows_ninth_room(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), u64] waits {
+    terminal_room_capacity(clock, random, tasks, trace_sink, None)?
+    terminal_room_capacity(clock, random, tasks, trace_sink, Some(9u32))
+}
+
+fn terminal_room_capacity(
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+    requested: Option[u32],
+) -> Result[(), u64] waits {
+    let members = option.unwrap_or(requested, 8u32)
+    let replaced = members - 1u32
+    let excess = members + 1u32
+    let successor = members + 2u32
+    let db = result
+        .unwrap(store.memory(
+        clock,
+        random,
+        store.writer_opening(Memory, 16777216u64, store.default_settings()),
+    ))
+    let reg = result.unwrap(placed(code.describe(terminal_law_entries), 1048576u64))
+    let mut board_reg = result.unwrap(placed(code.describe(terminal_law_entries), 1048576u64))
+    result.unwrap(bind_query_slots(mut board_reg, ()))
+    let mut b = Board(
+        r: take board_reg,
+        h: arc.new(()),
+        read_handle: result.unwrap(store.reader(db)),
+        reads: publisher_reads(),
+        base: RowsAt(store.snapshot(db)),
+        newest: None,
+        subs: subscriptions(),
+    )
+    let mut relay = room_relay_state(random, 1048576u64, 16u64)
+    let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
+    let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(64u64)
+    let (owner_to, _): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(32u64)
+    let (head_to, _): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let (pub_to, pub_from): (PublisherPost, PublisherInbox) = publisher_channel(32u64, RowsOnly)
+    let mut config = wire_defaults(1048576u64, std.http_origin.native_origin())
+    config
+        .room_policy = result
+        .unwrap(room_policy(RoomRelaySettings(
+        room_msg_blocks: None,
+        room_ring_bytes: None,
+        room_memberships: requested,
+        room_live_bytes: None,
+    )))
+    config.max_subs = 16u64
+    let Service(
+        context: take initial,
+        ..,
+    ) = wire_service_seed(random, no_wire(), head_to, clock, tasks, clone(config), string.new())
+    let mut ctx = take initial
+    wire_law_open(mut ctx, law_caller(1u64))
+    if let Open(entries: mut entries, ..) = ctx.seat.handshake {
+        list.push(mut entries, (arc.new(http_law_key(reg.t.exported[0u64])), Registered))
+        list.push(mut entries, (arc.new(http_law_key(reg.t.exported[1u64])), Registered))
+    }
+    ctx.me = Some(wire_port(channel.sender(owner_to)))
+    ctx.publisher = Some(take pub_to)
+    ctx.seat.joined = Some(1u64)
+    ctx
+        .room_link = Some(RoomLink(
+        policy: config.room_policy,
+        relay: take relay_to,
+        round_read: latest.handle(rounds),
+        max_message: int.widen(32768u32),
+        live_limit: int.widen(65536u32),
+        hooks: room_hooks,
+        t: Some(trace_sink),
+    ))
+    let mut work = wire_work()
+    let mut joined: List[Joiner] = list.new()
+    list.push(
+        mut joined,
+        Joiner(
+            grants: None,
+            who: 1u64,
+            slots: result.unwrap(reserve_publication_slots()),
+            to: wire_port(channel.sender(owner_to)),
+            pending: None,
+            identity: None,
+            fence: None,
+            due: false,
+            progressed: false,
+            taken: None,
+            handed: 0u64,
+            http_credit: None,
+            plan: None,
+            signals: join_signals(None, None, None),
+        ),
+    )
+    let mut owes = owes_new()
+    for sub in 0 .. members + 1u32 {
+        let wire_slot = if sub < members {
+            0u32
+        } else {
+            1u32
+        }
+        terminal_law_sub(mut ctx, mut work, reg, mut relay, rounds, relay_in, sub, wire_slot)
+        let Ok(
+            Command(WireSubscribed(1u64, got, gen, take input)),
+        ) = channel.try_receive(plain_messages(pub_from)) else {
+            return Error(1u64)
+        }
+        publish_wire_subscription(mut b, mut joined, mut owes, 1u64, got, gen, take input)
+    }
+    stage_room_grants(b.subs, mut joined, 1u64)
+    let full = full_membership_limit(work)
+    let mut extra_arg: Bytes = list.new()
+    std.codec.put_u32(mut extra_arg, excess)
+    let plan = result
+        .unwrap(wire_service_allocate(
+        mut ctx,
+        reg,
+        ValidateSubscribe(excess, 0u32, take extra_arg, None, None, full),
+    ))
+    let _ = result.unwrap(wire_step(mut ctx, mut work, WPrepared(box.new(take plan))))
+    let Some(
+        Ended(id, Refused(RoomMembershipQuota(limit: n))),
+    ) = transport_receive(mut ctx, mut work) else {
+        return Error(11u64)
+    }
+    if id != excess || n != members {
+        return Error(12u64)
+    }
+    if terminal_law_quota_used(mut ctx.seat.subscription_room) != int.widen(members) + 1u64 {
+        return Error(2u64)
+    }
+    end_entry(mut b.subs, 1u64, replaced)
+    end_entry(mut b.subs, 1u64, members)
+    let mut ended: List[TerminalUpdate] = list.new()
+    list.push(
+        mut ended,
+        TerminalUpdate(
+            sub: replaced,
+            generation: int.widen(members),
+            version: 2u64,
+            outcome: Failed(Gone),
+            over: None,
+        ),
+    )
+    list.push(
+        mut ended,
+        TerminalUpdate(
+            sub: members,
+            generation: int.widen(members) + 1u64,
+            version: 2u64,
+            outcome: Failed(Gone),
+            over: None,
+        ),
+    )
+    let owed = Owe(
+        session: 1u64,
+        version: 2u64,
+        body: Content(OweContent(
+            generations: list.new(),
+            rows: list.new(),
+            groups: list.new(),
+            ended: take ended,
+            group_bytes: 0u64,
+            frame_limit: 18446744073709551615u64,
+        )),
+    )
+    let _ = result
+        .unwrap(wire_step(
+        mut ctx,
+        mut work,
+        WRunner(Notice(
+            e: Updated(Update(
+                version: 2u64,
+                content: Some(take owed),
+                outcomes: list.new(),
+                exact: false,
+                reader_age: None,
+                slot: None,
+            )),
+        )),
+    ))
+    // The owner flushes at the end of every step (wire_step_flush), as for a client Unsubscribe.
+    wire_flush_send(mut ctx, mut work)
+    while let Ok(take ev) = channel.try_receive(relay_in) {
+        room_relay_event(mut relay, rounds, take ev)
+    }
+    wire_room_drain(mut work)
+    terminal_law_sub(mut ctx, mut work, reg, mut relay, rounds, relay_in, successor, 0u32)
+    wire_flush_send(mut ctx, mut work)
+    let mut mode = ()
+    let mut unsubscribed = 0u64
+    let mut subscribed = false
+    while let Ok(Command(take msg)) = channel.try_receive(plain_messages(pub_from)) {
+        match take msg {
+            Unsubscribed(1u64, sub) if !subscribed => {
+                plain_unsubscribe(mut mode, mut b.subs, 1u64, sub)
+                unsubscribed += 1u64
+            },
+            WireSubscribed(1u64, got, gen, take input) if got == successor => {
+                publish_wire_subscription(
+                    mut b,
+                    mut joined,
+                    mut owes,
+                    1u64,
+                    successor,
+                    gen,
+                    take input,
+                )
+                subscribed = true
+            },
+            _ => return Error(6u64),
+        }
+    }
+    stage_room_grants(b.subs, mut joined, 3u64)
+    let Some(group) = seat_value(b.subs.by_session, 1u64) else {
+        return Error(7u64)
+    }
+    let Some(grants) = view joined[0u64].grants else {
+        return Error(8u64)
+    }
+    let Some(ninth) = selected_room_grant(grants.current, 3u64, successor) else {
+        return Error(9u64)
+    }
+    if option.is_some(selected_room_grant(grants.current, 3u64, replaced))
+        || option.is_none(selected_room_grant(grants.current, 1u64, replaced))
+        || option.is_some(selected_room_grant(grants.current, 1u64, successor))
+        || unsubscribed != 2u64
+        || !subscribed
+        || list.len(group.rows) != int.widen(members)
+        || option.is_some(seat_position(group, replaced))
+        || option.is_some(seat_position(group, members))
+        || option.is_none(seat_position(group, successor))
+        || ninth.grant != Join
+        || terminal_law_quota_used(mut ctx.seat.subscription_room) != int.widen(members) {
+        return Error(10u64)
+    }
+    Ok(())
 }

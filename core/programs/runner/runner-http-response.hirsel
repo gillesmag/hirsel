@@ -88,6 +88,26 @@ fn http_binding_reply(
     Ok(take reply)
 }
 
+fn http_refusal_number(reason: String, field: String, value: u32) -> String {
+    let mut body_text = string.new()
+    std.json.write(
+        mut body_text,
+        false,
+        scoped fn(w: std.json.Writer, mut root_out: String) {
+            std.json.object(
+                w,
+                mut root_out,
+                0u64,
+                scoped fn(w2, mut obj_out, mut items) {
+                    std.json.field_string(w2, mut obj_out, mut items, "refused", reason)
+                    std.json.field_u64(w2, mut obj_out, mut items, field, int.widen(value))
+                },
+            )
+        },
+    )
+    take body_text
+}
+
 fn http_refusal(
     take why: Refusal,
     retry_s: u64,
@@ -95,39 +115,26 @@ fn http_refusal(
     match take why {
         NoEntry => http_reply(404u16, "", false, None, false),
         NotAllowed => http_reply(403u16, "", false, None, false),
-        Malformed(detail) => {
-            let mut body_text = string.new()
-            std.json.write(
-                mut body_text,
-                false,
-                scoped fn(w: std.json.Writer, mut root_out: String) {
-                    std.json.object(
-                        w,
-                        mut root_out,
-                        0u64,
-                        scoped fn(w2, mut obj_out, mut items) {
-                            std.json.field_string(
-                                w2,
-                                mut obj_out,
-                                mut items,
-                                "refused",
-                                "malformed",
-                            )
-                            std.json.field_u64(
-                                w2,
-                                mut obj_out,
-                                mut items,
-                                "kind",
-                                int.widen(detail.kind),
-                            )
-                        },
-                    )
-                },
-            )
-            http_reply(400u16, take body_text, false, None, false)
-        },
+        Malformed(
+            detail,
+        ) => http_reply(
+            400u16,
+            http_refusal_number("malformed", "kind", detail.kind),
+            false,
+            None,
+            false,
+        ),
         Overloaded => http_reply(503u16, "", false, Some(retry_s), false),
         Budget(_) => http_reply(503u16, "", false, Some(retry_s), false),
+        RoomMembershipQuota(
+            limit: limit,
+        ) => http_reply(
+            429u16,
+            http_refusal_number("room_membership_quota", "limit", limit),
+            false,
+            None,
+            false,
+        ),
         Behind(_) => http_reply(503u16, "", false, Some(retry_s), false),
         Deadline => http_reply(504u16, "", false, None, false),
         RequestMismatch => http_reply(
@@ -403,6 +410,7 @@ fn http_refused_attempt(
         RequestMismatch => b"request_mismatch",
         HistoryUnavailable => b"history_unavailable",
         StreamFuture(_) => b"stream_future",
+        RoomMembershipQuota(limit: _) => b"room_membership_quota",
         Behind(_) => b"behind",
     }
     let mut response = http_refusal(take why, retry_s)?

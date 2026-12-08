@@ -17,6 +17,8 @@ pub type Place {
     admission: Option[AdmissionSettings],
     room_msg_blocks: Option[u64],
     room_ring_bytes: Option[u64],
+    room_memberships: Option[u32],
+    room_live_bytes: Option[u32],
     upkeep: Option[Upkeep],
     http: Option[Http],
     keyed: Option[Keyed],
@@ -113,7 +115,7 @@ pub type Refusal =
 pub opaque type BoundPlace: shareable + send {
     template_funds: runner.HttpAllowances,
     instance_funds: runner.HttpAllowances,
-    room: Option[(runner.RoomPolicy, Source, String)],
+    room: Option[(runner.RoomPolicy, Source, String, Source, Source)],
     upkeep: UpkeepPolicy,
     http: HttpPolicy,
     ws_assembly_ms: Option[u64],
@@ -151,7 +153,7 @@ fn window_calls() -> Setting {
         min: 1u64,
         max: 4294967295u64,
         effect: "Caps outstanding calls across the Place's session rows. The session task backs each grant and sends its cumulative call and byte totals to the Front. A forwarded call stays charged until its head work and output settle.",
-        refusal: "Refuses a value outside the range of usable call counts in hirsel.11 Credit and Welcome frames, or a window the Place pool cannot fund for one call.",
+        refusal: "Refuses a value outside the range of usable call counts in hirsel.12 Credit and Welcome frames, or a window the Place pool cannot fund for one call.",
     )
 }
 
@@ -165,7 +167,7 @@ fn window_bytes() -> Setting {
         min: runner.CALL_FRAME_HEADER_BYTES + runner.LOCAL_ITEM_HEADER_BYTES,
         max: 18446744073709551615u64 / runner.WIRE_OWNER_LIMIT,
         effect: "Caps outstanding encoded item bytes across the Place. The Front deducts accepted items and forfeits in arrival order. A repeated bound restores no bytes.",
-        refusal: "Refuses a value below the smallest Call frame or above the range that keeps the sum of peer demands representable in the hirsel.11 byte share width. The pool must fund one call with the smaller of this limit and the maximum frame payload after fixed charges.",
+        refusal: "Refuses a value below the smallest Call frame or above the range that keeps the sum of peer demands representable in the hirsel.12 byte share width. The pool must fund one call with the smaller of this limit and the maximum frame payload after fixed charges.",
     )
 }
 
@@ -526,6 +528,8 @@ pub fn resolve(
         admission: None,
         room_msg_blocks: None,
         room_ring_bytes: None,
+        room_memberships: None,
+        room_live_bytes: None,
         upkeep: None,
         http: None,
         keyed: None,
@@ -614,12 +618,7 @@ pub fn resolve(
         document,
         place,
     )?
-    let room = resolve_room(
-        (instance.room_msg_blocks, instance.room_ring_bytes),
-        (template.room_msg_blocks, template.room_ring_bytes),
-        document,
-        place,
-    )?
+    let room = resolve_room(instance, template, document, place)?
     let desk = resolve_desk(instance.desk, template.desk, document, place)?
     let assembly = ws_assembly_setting()
     let (
@@ -685,27 +684,55 @@ fn room_setting(instance: Option[u64], template: Option[u64]) -> (Option[u64], S
 // The room keys bind together: one policy, sourced from the Place instance when it
 // sets either key, and named by the first key set for duplicate and inapplicable refusals.
 fn resolve_room(
-    instance: (Option[u64], Option[u64]),
-    template: (Option[u64], Option[u64]),
+    instance: Place,
+    template: Place,
     document: String,
     place: String,
-) -> Result[Option[(runner.RoomPolicy, Source, String)], Refusal] {
-    let (blocks, block_source) = room_setting(instance.0, template.0)
-    let (ring, ring_source) = room_setting(instance.1, template.1)
-    let source = match (block_source, ring_source) {
-        (Default, Default) => return Ok(None),
-        (PlaceInstance, _) => PlaceInstance,
-        (_, PlaceInstance) => PlaceInstance,
+) -> Result[Option[(runner.RoomPolicy, Source, String, Source, Source)], Refusal] {
+    let (blocks, block_source) = room_setting(instance.room_msg_blocks, template.room_msg_blocks)
+    let (ring, ring_source) = room_setting(instance.room_ring_bytes, template.room_ring_bytes)
+    let (
+        members,
+        member_source,
+    ) = selected(instance.room_memberships, template.room_memberships, 8u32)
+    let (live, live_source) = selected(instance.room_live_bytes, template.room_live_bytes, 65536u32)
+    let source = match (block_source, ring_source, member_source, live_source) {
+        (Default, Default, Default, Default) => return Ok(None),
+        (PlaceInstance, _, _, _) => PlaceInstance,
+        (_, PlaceInstance, _, _) => PlaceInstance,
+        (_, _, PlaceInstance, _) => PlaceInstance,
+        (_, _, _, PlaceInstance) => PlaceInstance,
         _ => HostTemplate,
     }
     let named = if let Some(_) = blocks {
         "place.room_msg_blocks"
-    } else {
+    } else if option.is_some(ring) {
         "place.room_ring_bytes"
+    } else if option.is_some(instance.room_memberships)
+        || option.is_some(template.room_memberships) {
+        "place.room_memberships"
+    } else {
+        "place.room_live_bytes"
     }
     let policy = runner
-        .room_policy(runner.RoomRelaySettings(room_msg_blocks: blocks, room_ring_bytes: ring))
-        ?=> |take key| if key == "place.room_ring_bytes" {
+        .room_policy(runner.RoomRelaySettings(
+        room_msg_blocks: blocks,
+        room_ring_bytes: ring,
+        room_memberships: Some(members),
+        room_live_bytes: Some(live),
+    ))
+        ?=> |take key| if key == "place.room_memberships" || key == "place.room_live_bytes" {
+            let (value, origin) = if key == "place.room_memberships" {
+                (members, member_source)
+            } else {
+                (live, live_source)
+            }
+            Range(
+                document: clone(document),
+                place: clone(place),
+                ranges: one_range(origin, key, int.widen(value), 1u64, int.widen(int.U32_MAX)),
+            )
+        } else if key == "place.room_ring_bytes" {
             Range(
                 document: clone(document),
                 place: clone(place),
@@ -730,7 +757,7 @@ fn resolve_room(
                 ),
             )
         }
-    Ok(Some((policy, source, string.from(named))))
+    Ok(Some((policy, source, string.from(named), member_source, live_source)))
 }
 
 fn funds_of(place: Place) -> runner.HttpAllowances {
@@ -815,18 +842,27 @@ pub fn place_allowances(
     ))
 }
 
+pub fn room_field_sources(settings: BoundPlace, direct: runner.RoomPolicy) -> (Source, Source) {
+    if !runner.room_assigned(direct) {
+        if let Some((_, _, _, members, live)) = settings.room {
+            return (members, live)
+        }
+    }
+    (Default, Default)
+}
+
 pub fn room_at_open(
     settings: BoundPlace,
     supplied: runner.RoomPolicy,
 ) -> Result[runner.RoomPolicy, runner.StartError] {
-    if let Some((policy, source, key)) = settings.room {
+    if let Some((policy, source, key, _, _)) = settings.room {
         if runner.room_assigned(supplied) {
             if let PlaceInstance = source {
                 return Error(DuplicateSetting(clone(key)))
             }
             return Ok(supplied)
         }
-        return Ok(policy)
+        return Ok(runner.operator_room_policy(policy))
     }
     Ok(supplied)
 }

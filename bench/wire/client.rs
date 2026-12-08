@@ -77,7 +77,7 @@ impl Client {
         let mut request = url.into_client_request()?;
         request
             .headers_mut()
-            .insert("Sec-WebSocket-Protocol", "hirsel.11".parse()?);
+            .insert("Sec-WebSocket-Protocol", "hirsel.12".parse()?);
         // The credential rides the upgrade, never a frame (RUNNER-SPEC "Upgrade credential").
         let credential = credential.unwrap_or_else(|| rand::random::<[u8; 16]>().to_vec());
         request.headers_mut().insert(

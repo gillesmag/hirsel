@@ -17,7 +17,7 @@ fn row(chunk: u32) -> runner.Row {
     std.codec.encode_key(std.codec.key_u32(), mut key, chunk)
     let mut value: Bytes = list.new()
     let mut payload: Bytes = list.new()
-    for i in 0u64 .. 64u64 {
+    for i in 0 .. 64u64 {
         let x: u8 = if chunk == 1953u32 && i >= 8u64 {
             0u8
         } else {
@@ -77,7 +77,7 @@ fn batch_caller() -> runner.Frame {
 
 fn batch_board() -> runner.Frame {
     let mut rows: List[runner.Row] = list.new()
-    for i in 0u32 .. 1954u32 {
+    for i in 0 .. 1954u32 {
         list.push(mut rows, row(i))
     }
     Batch(
@@ -1154,6 +1154,22 @@ pub fn law_frame_vectors() -> bool {
     ) {
         return false
     }
+    // ended_refused_room_membership_quota: Ended tag, sub and Outcome
+    let c_ended_refused_room_membership_quota: std.codec.Codec[runner.Frame] = std.codec.of()
+    if !vector(
+        c_ended_refused_room_membership_quota,
+        Ended(0x01020304u32, Refused(RoomMembershipQuota(limit: 8u32))),
+        b("0700000004030201020000000a00000008000000"),
+    ) {
+        return false
+    }
+    if !wire(
+        out,
+        Ended(0x01020304u32, Refused(RoomMembershipQuota(limit: 8u32))),
+        b("82140700000004030201020000000a00000008000000"),
+    ) {
+        return false
+    }
     // ended_abandoned: Ended tag, sub and Outcome
     let c_ended_abandoned: std.codec.Codec[runner.Frame] = std.codec.of()
     if !vector(c_ended_abandoned, Ended(0x01020304u32, Abandoned), b("070000000403020103000000")) {
@@ -1670,6 +1686,66 @@ pub fn law_frame_vectors() -> bool {
         ))),
         b(
             "827e007f0b0000000100000007000000000000000100000008000000000102030405060708090a0b0c0d0e0f08070605040302010101000000090000000210000000000102030405060708090a0b0c0d0e0f01000000090000000100000002000000aabb01000000090000000102000000cafe010000000a0000000b0000000c000000",
+        ),
+    ) {
+        return false
+    }
+    // live_minimum: Complete with maximal Caller and zero-byte state and message
+    let c_live_minimum: std.codec.Codec[runner.Frame] = std.codec.of()
+    if !vector(
+        c_live_minimum,
+        Live(one(runner.Part(
+            sub: 7u32,
+            kind: Complete(Some(8u32)),
+            incarnation: (0x0706050403020100u64, 0x0f0e0d0c0b0a0908u64),
+            revision: 0x0102030405060708u64,
+            snapshot: true,
+            joined: one((
+                9u32,
+                store.Caller(
+                    issuer: 2u8,
+                    subject: b(
+                        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+                    ),
+                ),
+            )),
+            states: one((9u32, Some(b("")))),
+            msgs: one((9u32, true, b(""))),
+            left: one(10u32),
+            gap: 11u32,
+            lost: 12u32,
+        ))),
+        b(
+            "0b0000000100000007000000000000000100000008000000000102030405060708090a0b0c0d0e0f08070605040302010101000000090000000240000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f0100000009000000010000000000000001000000090000000100000000010000000a0000000b0000000c000000",
+        ),
+    ) {
+        return false
+    }
+    if !wire(
+        out,
+        Live(one(runner.Part(
+            sub: 7u32,
+            kind: Complete(Some(8u32)),
+            incarnation: (0x0706050403020100u64, 0x0f0e0d0c0b0a0908u64),
+            revision: 0x0102030405060708u64,
+            snapshot: true,
+            joined: one((
+                9u32,
+                store.Caller(
+                    issuer: 2u8,
+                    subject: b(
+                        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+                    ),
+                ),
+            )),
+            states: one((9u32, Some(b("")))),
+            msgs: one((9u32, true, b(""))),
+            left: one(10u32),
+            gap: 11u32,
+            lost: 12u32,
+        ))),
+        b(
+            "827e00ab0b0000000100000007000000000000000100000008000000000102030405060708090a0b0c0d0e0f08070605040302010101000000090000000240000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f0100000009000000010000000000000001000000090000000100000000010000000a0000000b0000000c000000",
         ),
     ) {
         return false

@@ -776,7 +776,14 @@ fn retired_owner(take seed: RetiredOwner) -> Result[(), ()] waits {
                 .unwrap(wire_service_allocate(
                 mut service.context,
                 places,
-                ValidateSubscribe(sub, wire_slot, take arg, take resume, None),
+                ValidateSubscribe(
+                    sub,
+                    wire_slot,
+                    take arg,
+                    take resume,
+                    None,
+                    full_membership_limit(work),
+                ),
             )))),
             Input(take frame, at, _, _) => WClient(take frame, at),
             FromRunner(take notice) => WRunner(take notice),

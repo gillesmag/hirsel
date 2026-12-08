@@ -148,7 +148,7 @@ fn call_window_codec_range() -> Result[(), String] {
         Some(
             operator.OutOfRange(key, value: 4294967296u64, max: 4294967295u64, ..),
         ) if key == "place.call_window.calls" => Ok(()),
-        _ => Error("a share count wider than the hirsel.11 field must refuse"),
+        _ => Error("a share count wider than the hirsel.12 field must refuse"),
     }
 }
 

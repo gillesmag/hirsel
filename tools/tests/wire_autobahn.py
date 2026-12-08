@@ -39,7 +39,7 @@ def run_group(port, group, cases, resume, network):
     (group/'config.json').write_text(json.dumps({
         'outdir': '/reports/results',
         # The wsock server requires the current wire revision's subprotocol offer.
-        'servers': [{'url': f'ws://127.0.0.1:{port}/hirsel', 'agent': 'Hirsel-W2', 'protocols': ['hirsel.11']}],
+        'servers': [{'url': f'ws://127.0.0.1:{port}/hirsel', 'agent': 'Hirsel-W2', 'protocols': ['hirsel.12']}],
         'cases': cases, 'exclude-cases': [], 'exclude-agent-cases': {},
     }))
     if resume and (group/'results/index.json').is_file():

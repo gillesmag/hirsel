@@ -354,13 +354,15 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let sockets_max = place_front_sockets(limit, app_sockets) ?=> hosting_shortage
     let (take head_http, take split_http, take app_stop) = match (take app_http, take app_funds) {
         (Some(take routes), Some(take selected)) => {
+            let mut http_funds = take selected
+            http_funds.publisher_bytes -= room_publisher_floor(rooms.envelope)
             let (
                 take for_head,
                 take for_serving,
                 take stopping_app,
             ) = split_place_http(
                 take routes,
-                take selected,
+                take http_funds,
                 copy_bind_grant(session_binds),
                 settings,
                 option.is_some(wire_config.site),

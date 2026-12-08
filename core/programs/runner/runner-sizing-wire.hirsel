@@ -48,45 +48,24 @@ pub type SizeWireQuote {
     sessions: u64,
     relay_floor: u64,
     pool_floor: u64,
-}
-
-fn size_wire_room_floor(
-    cfg: WireConfig,
-    sessions: u64,
-    rooms: RoomPlan,
-    rosters: List[SizeRoster],
-) -> Result[u64, SizeError] {
-    if option.is_none(rooms.hooks) {
-        if list.len(rosters) != 0u64 {
-            return Error(InvalidField(
-                path: "session.n_relay",
-                reason: "a roster workload requires a registered Room",
-            ))
-        }
-        return Ok(0u64)
-    }
-    let path = "session.n_relay"
-    let mut owned_rosters = 0u64
-    for roster in rosters {
-        if roster.args > ROOM_ARGS_MAX || roster.peers == 0u32 {
-            return Error(InvalidField(path, reason: "invalid Room argument or peer bound"))
-        }
-        let Some(
-            one,
-        ) = room_roster_bytes(roster.args, int.widen(roster.peers), int.widen(roster.spokes)) else {
-            return Error(SizeOverflow(path, operation: "Room roster charge"))
-        }
-        let all = size_product(path, roster.count, one)?
-        owned_rosters = size_sum(path, owned_rosters, all)?
-    }
-    let owners = size_sum(path, sessions, cfg.local_members)?
-    let fixed = room_relay_fixed_bytes(owners, cfg.room_policy)
-    size_sum(path, fixed, order.max(owned_rosters, rooms.roster))
+    rooms: Option[RoomEnvelope],
 }
 
 fn size_wire_error(take problem: StartError) -> SizeError {
     match take problem {
+        Exceeds(
+            Bound(name: "Room membership charge overflow", ..),
+        ) => SizeOverflow(path: "session peak", operation: "Room owner charge"),
+        Exceeds(
+            Bound(name: "Room roster charge overflow", ..),
+        ) => SizeOverflow(path: "session.n_relay", operation: "Room roster charge"),
         Missing(take path) => InvalidField(path: take path, reason: "required Wire setting"),
+        Exceeds(
+            Bound(name: take field, value, limit),
+        ) if field == "socket.max_frame"
+            || field == "place.room_live_bytes"
+            || field
+                == "session peak" => Underfunded(path: take field, needed: value, available: limit),
         Exceeds(
             Bound(name: take field, ..),
         ) => InvalidField(path: take field, reason: "Wire value exceeds its declared limit"),
@@ -208,11 +187,21 @@ fn size_wire(
             available: cap.available,
         ))
     }
-    let relay_floor = size_wire_room_floor(cfg, sessions, folded, demand.rosters)?
+    if option.is_none(folded.hooks) && list.len(demand.rosters) != 0u64 {
+        return Error(InvalidField(
+            path: "session.n_relay",
+            reason: "a roster workload requires a registered Room",
+        ))
+    }
+    let envelope = resolve_rooms(folded, cfg, sessions, demand.rosters) ?=> size_wire_error
+    let relay_floor = match envelope {
+        Some(e) => e.relay_floor,
+        None => 0u64
+    }
     cfg.n_relay = size_allowance("session.n_relay", relay_floor, relay_floor, pins.n_relay)?
-    let rooms = close_rooms(folded, cfg)
+    let rooms = close_rooms(folded, cfg, envelope)
     check_room_shortage(rooms, cfg, sessions) ?=> size_wire_error
-    Ok(SizeWireQuote(config: take cfg, sessions, relay_floor, pool_floor))
+    Ok(SizeWireQuote(config: take cfg, sessions, relay_floor, pool_floor, rooms: envelope))
 }
 
 fn size_wire_pool_ceiling(

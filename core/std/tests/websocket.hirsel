@@ -535,7 +535,7 @@ fn ping_preserves_assembly() -> bool {
 // expect: run upgrade_frame_handoff() = true
 fn upgrade_frame_handoff() -> bool {
     let mut protocols: List[String] = list.new()
-    list.push(mut protocols, "hirsel.11")
+    list.push(mut protocols, "hirsel.12")
     let offer = result
         .unwrap(websocket.offer(
         "example.com",

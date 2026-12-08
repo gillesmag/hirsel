@@ -36,7 +36,7 @@ Bounds the time from the first incomplete WebSocket message until it completes. 
 
 Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in calls. The default is 4096 and the range is 1 through 4294967295.
 
-Caps outstanding calls across the Place's session rows. The session task backs each grant and sends its cumulative call and byte totals to the Front. A forwarded call stays charged until its head work and output settle. Refuses a value outside the range of usable call counts in hirsel.11 Credit and Welcome frames, or a window the Place pool cannot fund for one call.
+Caps outstanding calls across the Place's session rows. The session task backs each grant and sends its cumulative call and byte totals to the Front. A forwarded call stays charged until its head work and output settle. Refuses a value outside the range of usable call counts in hirsel.12 Credit and Welcome frames, or a window the Place pool cannot fund for one call.
 
 <a id="place-call-window-item-bytes"></a>
 
@@ -44,7 +44,7 @@ Caps outstanding calls across the Place's session rows. The session task backs e
 
 Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in bytes. The default is 786432 and the range is 36 through 1844674407370955.
 
-Caps outstanding encoded item bytes across the Place. The Front deducts accepted items and forfeits in arrival order. A repeated bound restores no bytes. Refuses a value below the smallest Call frame or above the range that keeps the sum of peer demands representable in the hirsel.11 byte share width. The pool must fund one call with the smaller of this limit and the maximum frame payload after fixed charges.
+Caps outstanding encoded item bytes across the Place. The Front deducts accepted items and forfeits in arrival order. A repeated bound restores no bytes. Refuses a value below the smallest Call frame or above the range that keeps the sum of peer demands representable in the hirsel.12 byte share width. The pool must fund one call with the smaller of this limit and the maximum frame payload after fixed charges.
 
 <a id="place-call-window-reclaim-delay-ms"></a>
 
@@ -829,6 +829,18 @@ Runner binds this `u64` at relay creation. Defaults to four message blocks per s
 ## `place.room_ring_bytes`
 
 Runner binds this `u64` at relay creation. Defaults to 65536 bytes, the size of each session's receive ring shared by all its rooms. A value from 65536 to 1048576 bytes is allowed; the owner reserves the whole ring inside the session ceiling, so a larger ring is a per-session cost the operator chooses.
+
+<a id="place-room-memberships"></a>
+
+## `place.room_memberships`
+
+Runner binds this `u32` at relay creation. Defaults to 8. Positive maximum live room memberships per session. Each owner funds this many seats, pens and grant slots. The subscription ledger also applies its own max_subs. An additional room subscription receives RoomMembershipQuota with the session limit.
+
+<a id="place-room-live-bytes"></a>
+
+## `place.room_live_bytes`
+
+Runner binds this `u32` at relay creation. Defaults to 65536. Positive requested Live frame ceiling in bytes. The socket frame ceiling can lower it. Every registered room must fit its largest state and message plus 171 bytes in one Live frame. Each owner funds two such buffers.
 
 <a id="host-shards-place-task-bytes"></a>
 

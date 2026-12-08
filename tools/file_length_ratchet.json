@@ -95,7 +95,7 @@
     "reason": "30494: service transactions add PlaceHttp.services and the worker front holds"
   },
   "core/programs/runner/runner_owner_laws.hirsel": {
-    "lines": 2685,
+    "lines": 2543,
     "raise_revision": 4,
     "reason": "runner-rebind-30385: a publisher join records its HTTP plan, so a switch resets only replaced app HTTP reads"
   },

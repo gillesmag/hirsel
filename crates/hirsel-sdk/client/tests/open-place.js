@@ -37,7 +37,7 @@ try {
   await setImmediate();
   // The credential rides the upgrade as one subprotocol entry after the wire revisions
   // (RUNNER-SPEC "Upgrade credential"): unpadded base64url of the source's bytes.
-  assert.deepEqual(opened, [['wss://client.test/hirsel', ['hirsel.11', 'hirsel', 'hirsel.bearer.' + encoded]]]);
+  assert.deepEqual(opened, [['wss://client.test/hirsel', ['hirsel.12', 'hirsel', 'hirsel.bearer.' + encoded]]]);
   // Close 4402 ends the binding (sdk.md "BindingRevoked"): the page hears the state with its code.
   const states = [];
   place.observeState((state, code) => states.push([state, code]));
@@ -57,7 +57,7 @@ const refused = await openPlace('/hirsel', {
   crashDurable: false,
   socket(url, protocols) {
     assert.equal(url, 'wss://client.test/hirsel');
-    assert.deepEqual(protocols, ['hirsel.11', 'hirsel']);
+    assert.deepEqual(protocols, ['hirsel.12', 'hirsel']);
     const socket = {binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null,
       send() {}, close() {}};
     protectedSockets.push(socket);

@@ -1541,7 +1541,7 @@ package bounds. Other rows identify the policy quantity used in the rule.
 
 | Setting or bound | Default or profile value |
 | --- | --- |
-| SDP `TEXT_LIMIT` (`signal.OFFER_MAX`), [`place.sfu.sdp_limit`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/peer_profile.hirsel#L13) | 32,000 bytes, within one Runner `MESSAGE_MAX` message. The setting lowers a room's offer limit and sizes the retained agreement. |
+| SDP `TEXT_LIMIT` (`signal.OFFER_MAX`), [`place.sfu.sdp_limit`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/peer_profile.hirsel#L13) | 32,000 bytes, within the signaling room’s declared message bound. The setting lowers a room's offer limit and sizes the retained agreement. |
 | SDP `SECTION_LIMIT`, `FORMAT_LIMIT`, `RID_LIMIT`, [`place.sfu.rid_limit`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/peer_profile.hirsel#L15) | 64 sections, 32 formats per section, 4 RIDs per section across both directions, 16 bytes per RID |
 | `PeerLimits.start_bps`, [`place.sfu.min_bps`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/peer_profile.hirsel#L17), [`max_bps`](https://github.com/hirsel-lang/realtime/blob/106520de3018dbf66b2feb4b6aeb57cb4d87915a/webrtc_sfu/peer_profile.hirsel#L18) | Service start 300 kbps, lower bound 30 kbps, upper bound 20 Mbps |
 | `RoomLimits.participants`, `publications`, `down_tracks` | The service requires participant and down-track limits at launch and sets 8 publications per participant. |

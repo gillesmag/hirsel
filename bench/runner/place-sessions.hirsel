@@ -32,7 +32,7 @@ fn sessions_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError] {
         slots(),
         std.codec.of_bytes(),
         std.codec.of_bytes(),
-        RoomBounds(peers: 2u32, spokes: 0u32, state: STATE_MAX, message: 64u32),
+        RoomBounds(peers: 2u32, spokes: 0u32, state: 8192u32, message: 64u32),
         4096u64,
         1024u64,
         DEFAULT_STEPS,

@@ -578,7 +578,7 @@ fn reply_ceiling_subscribe(clock: Clock, random: Random, tasks: Tasks) -> Result
         let plan = wire_service_allocate(
             mut service.context,
             reg,
-            ValidateSubscribe(sub, 0u32, no_arg(), None, None),
+            ValidateSubscribe(sub, 0u32, no_arg(), None, None, None),
         )
             ?=> |_| string.from("Subscribe closed the session during admission")
         // The frame leaves 262108 bytes after its envelope. Each of five

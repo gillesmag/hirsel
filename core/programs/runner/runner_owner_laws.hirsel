@@ -157,13 +157,31 @@ fn leaving_sub_does_not_block_successor(
         list.push(mut entries, (arc.new(http_law_key(reg.t.exported[1u64])), Registered))
     }
     let next = result
-        .unwrap(wire_plan_subscribe(mut ctx, reg, 8u32, 0u32, b"\x00\x00\x00\x00", None, None))
+        .unwrap(wire_plan_subscribe(
+        mut ctx,
+        reg,
+        8u32,
+        0u32,
+        b"\x00\x00\x00\x00",
+        None,
+        None,
+        None,
+    ))
     if let PlannedSubscribe(..) = next {} else {
         return Error(2u64)
     }
     result.unwrap(wire_apply_plan(mut ctx, mut work, take next))
     let excess = result
-        .unwrap(wire_plan_subscribe(mut ctx, reg, 9u32, 0u32, b"\x00\x00\x00\x00", None, None))
+        .unwrap(wire_plan_subscribe(
+        mut ctx,
+        reg,
+        9u32,
+        0u32,
+        b"\x00\x00\x00\x00",
+        None,
+        None,
+        None,
+    ))
     if let SubscriptionRefusal(9u32, Refused(NotAllowed)) = excess {} else {
         return Error(3u64)
     }
@@ -184,7 +202,9 @@ fn leaving_sub_does_not_block_successor(
         || !list.contains(ctx.seat.pub_subs, 8u32) {
         return Error(6u64)
     }
-    if let Error(1002u16) = wire_plan_subscribe(mut ctx, reg, 8u32, 0u32, b"", None, None) {} else {
+    if let Error(
+        1002u16,
+    ) = wire_plan_subscribe(mut ctx, reg, 8u32, 0u32, b"", None, None, None) {} else {
         return Error(8u64)
     }
     if let Error(1002u16) = wire_step(mut ctx, mut work, WClient(Set(8u32, None), 0u64)) {} else {
@@ -235,199 +255,6 @@ fn owner_receive_idle_unsubscribe(take from: PublisherInbox) -> bool waits {
     first && retired
 }
 
-@test
-fn terminal_update_releases_lease_and_allows_ninth_room(
-    clock: Clock,
-    random: Random,
-    tasks: Tasks,
-    trace_sink: Telemetry,
-) -> Result[(), u64] waits {
-    let db = result
-        .unwrap(store.memory(
-        clock,
-        random,
-        store.writer_opening(Memory, 16777216u64, store.default_settings()),
-    ))
-    let reg = result.unwrap(placed(code.describe(terminal_law_entries), 1048576u64))
-    let mut board_reg = result.unwrap(placed(code.describe(terminal_law_entries), 1048576u64))
-    result.unwrap(bind_query_slots(mut board_reg, ()))
-    let mut b = Board(
-        r: take board_reg,
-        h: arc.new(()),
-        read_handle: result.unwrap(store.reader(db)),
-        reads: publisher_reads(),
-        base: RowsAt(store.snapshot(db)),
-        newest: None,
-        subs: subscriptions(),
-    )
-    let mut relay = room_relay_state(random, 1048576u64, 16u64)
-    let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
-    let (relay_to, relay_in): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(64u64)
-    let (owner_to, _): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(32u64)
-    let (head_to, _): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
-    let (pub_to, pub_from): (PublisherPost, PublisherInbox) = publisher_channel(32u64, RowsOnly)
-    let mut config = wire_defaults(1048576u64, std.http_origin.native_origin())
-    config.max_subs = 16u64
-    let Service(
-        context: take initial,
-        ..,
-    ) = wire_service_seed(random, no_wire(), head_to, clock, tasks, clone(config), string.new())
-    let mut ctx = take initial
-    wire_law_open(mut ctx, law_caller(1u64))
-    if let Open(entries: mut entries, ..) = ctx.seat.handshake {
-        list.push(mut entries, (arc.new(http_law_key(reg.t.exported[0u64])), Registered))
-        list.push(mut entries, (arc.new(http_law_key(reg.t.exported[1u64])), Registered))
-    }
-    ctx.me = Some(wire_port(channel.sender(owner_to)))
-    ctx.publisher = Some(take pub_to)
-    ctx.seat.joined = Some(1u64)
-    ctx
-        .room_link = Some(RoomLink(
-        policy: config.room_policy,
-        relay: take relay_to,
-        round_read: latest.handle(rounds),
-        max_message: int.widen(MESSAGE_MAX),
-        live_limit: int.widen(LIVE_MAX),
-        hooks: room_hooks,
-        t: Some(trace_sink),
-    ))
-    let mut work = wire_work()
-    let mut joined: List[Joiner] = list.new()
-    list.push(
-        mut joined,
-        Joiner(
-            grants: None,
-            who: 1u64,
-            slots: result.unwrap(reserve_publication_slots()),
-            to: wire_port(channel.sender(owner_to)),
-            pending: None,
-            identity: None,
-            fence: None,
-            due: false,
-            progressed: false,
-            taken: None,
-            handed: 0u64,
-            http_credit: None,
-            plan: None,
-            signals: join_signals(None, None, None),
-        ),
-    )
-    let mut owes = owes_new()
-    for sub in 0 .. 9u32 {
-        let wire_slot = if sub < 8u32 {
-            0u32
-        } else {
-            1u32
-        }
-        terminal_law_sub(mut ctx, mut work, reg, mut relay, rounds, relay_in, sub, wire_slot)
-        let Ok(
-            Command(WireSubscribed(1u64, got, gen, take input)),
-        ) = channel.try_receive(plain_messages(pub_from)) else {
-            return Error(1u64)
-        }
-        publish_wire_subscription(mut b, mut joined, mut owes, 1u64, got, gen, take input)
-    }
-    stage_room_grants(b.subs, mut joined, 1u64)
-    if terminal_law_quota_used(mut ctx.seat.subscription_room) != 9u64 {
-        return Error(2u64)
-    }
-    end_entry(mut b.subs, 1u64, 0u32)
-    end_entry(mut b.subs, 1u64, 8u32)
-    let mut ended: List[TerminalUpdate] = list.new()
-    list.push(
-        mut ended,
-        TerminalUpdate(
-            sub: 0u32,
-            generation: 1u64,
-            version: 2u64,
-            outcome: Failed(Gone),
-            over: None,
-        ),
-    )
-    list.push(
-        mut ended,
-        TerminalUpdate(
-            sub: 8u32,
-            generation: 9u64,
-            version: 2u64,
-            outcome: Failed(Gone),
-            over: None,
-        ),
-    )
-    let owed = Owe(
-        session: 1u64,
-        version: 2u64,
-        body: Content(OweContent(
-            generations: list.new(),
-            rows: list.new(),
-            groups: list.new(),
-            ended: take ended,
-            group_bytes: 0u64,
-            frame_limit: 18446744073709551615u64,
-        )),
-    )
-    let _ = result
-        .unwrap(wire_step(
-        mut ctx,
-        mut work,
-        WRunner(Notice(
-            e: Updated(Update(
-                version: 2u64,
-                content: Some(take owed),
-                outcomes: list.new(),
-                exact: false,
-                reader_age: None,
-                slot: None,
-            )),
-        )),
-    ))
-    // The owner flushes at the end of every step (wire_step_flush), as for a client Unsubscribe.
-    wire_flush_send(mut ctx, mut work)
-    while let Ok(take ev) = channel.try_receive(relay_in) {
-        room_relay_event(mut relay, rounds, take ev)
-    }
-    wire_room_drain(mut work)
-    terminal_law_sub(mut ctx, mut work, reg, mut relay, rounds, relay_in, 9u32, 0u32)
-    wire_flush_send(mut ctx, mut work)
-    let mut mode = ()
-    let mut unsubscribed = 0u64
-    let mut subscribed = false
-    while let Ok(Command(take msg)) = channel.try_receive(plain_messages(pub_from)) {
-        match take msg {
-            Unsubscribed(1u64, sub) if !subscribed => {
-                plain_unsubscribe(mut mode, mut b.subs, 1u64, sub)
-                unsubscribed += 1u64
-            },
-            WireSubscribed(1u64, 9u32, gen, take input) => {
-                publish_wire_subscription(mut b, mut joined, mut owes, 1u64, 9u32, gen, take input)
-                subscribed = true
-            },
-            _ => return Error(6u64),
-        }
-    }
-    stage_room_grants(b.subs, mut joined, 3u64)
-    let Some(group) = seat_value(b.subs.by_session, 1u64) else {
-        return Error(7u64)
-    }
-    let Some(grants) = view joined[0u64].grants else {
-        return Error(8u64)
-    }
-    let Some(ninth) = selected_room_grant(grants.current, 3u64, 9u32) else {
-        return Error(9u64)
-    }
-    if unsubscribed != 2u64
-        || !subscribed
-        || list.len(group.rows) != 8u64
-        || option.is_some(seat_position(group, 0u32))
-        || option.is_some(seat_position(group, 8u32))
-        || option.is_none(seat_position(group, 9u32))
-        || ninth.grant != Join
-        || terminal_law_quota_used(mut ctx.seat.subscription_room) != 8u64 {
-        return Error(10u64)
-    }
-    Ok(())
-}
-
 fn room_law_admit(
     tx: store.Tx,
     unused: (),
@@ -464,7 +291,7 @@ fn room_law_large_entries(mut reg: Registry[(), ()]) -> Result[(), RegisterError
         slots(),
         state,
         std.codec.of_bytes(),
-        RoomBounds(peers: 9u32, spokes: 0u32, state: STATE_MAX, message: MESSAGE_MAX),
+        RoomBounds(peers: 9u32, spokes: 0u32, state: 8192u32, message: 32768u32),
         4096u64,
         1024u64,
         DEFAULT_STEPS,
@@ -994,7 +821,7 @@ fn room_law_churn_identity(trace_sink: Telemetry) -> Result[(), u64] {
         if peer != expected {
             return Error(14u64)
         }
-        latest.publish(member.grants, arc.new(empty_room_grants()))
+        latest.publish(member.grants, arc.new(empty_room_grants(8u64)))
         let Some(left) = room_law_part(mut relay, rounds, mut watcher, None) else {
             return Error(15u64)
         }
@@ -1186,7 +1013,7 @@ fn message_delivered_under_full_state_churn(trace_sink: Telemetry) -> Result[(),
         let who = senders[i].id
         let carrier = box
             .new(RoomCarrier(
-            room_slot: 0u8,
+            room_slot: 0u32,
             instance: 1u64,
             admission: i + 2u64,
             publish_epoch: 0u32,
@@ -1304,7 +1131,7 @@ fn roster_diffs_served_under_sustained_messages(trace_sink: Telemetry) -> Result
     for i in 0 .. 8u64 {
         let carrier = box
             .new(RoomCarrier(
-            room_slot: 0u8,
+            room_slot: 0u32,
             instance: 1u64,
             admission: i + 2u64,
             publish_epoch: 0u32,
@@ -1403,10 +1230,10 @@ fn room_decode_capacity_reports_loss(
 // seats are charged to the roster, so spokes leave the reservation unchanged.
 @test
 fn room_session_charge_covers_maximum_session(trace_sink: Telemetry) -> Result[(), u64] {
-    let bounds = RoomBounds(peers: 300u32, spokes: 0u32, state: STATE_MAX, message: MESSAGE_MAX)
-    let membership_bytes = room_membership_charge(bounds, ROOM_ARGS_MAX)
-    let spoked = RoomBounds(peers: 300u32, spokes: 300u32, state: STATE_MAX, message: MESSAGE_MAX)
-    if room_membership_charge(spoked, ROOM_ARGS_MAX) != membership_bytes {
+    let bounds = RoomBounds(peers: 300u32, spokes: 0u32, state: 10000u32, message: 60000u32)
+    let membership_bytes = room_membership_charge(bounds, 1500u64)
+    let spoked = RoomBounds(peers: 300u32, spokes: 300u32, state: 10000u32, message: 60000u32)
+    if room_membership_charge(spoked, 1500u64) != membership_bytes {
         return Error(6u64)
     }
     for invalid in [0u64, 18446744073709551615u64] {
@@ -1415,6 +1242,8 @@ fn room_session_charge_covers_maximum_session(trace_sink: Telemetry) -> Result[(
         ) = room_policy(RoomRelaySettings(
             room_msg_blocks: Some(invalid),
             room_ring_bytes: None,
+            room_memberships: None,
+            room_live_bytes: None,
         )) else {
             return Error(4u64)
         }
@@ -1423,21 +1252,27 @@ fn room_session_charge_covers_maximum_session(trace_sink: Telemetry) -> Result[(
         }
     }
     let policy = result
-        .unwrap(room_policy(RoomRelaySettings(room_msg_blocks: Some(5), room_ring_bytes: None)))
-    let reserve = room_session_charge(
+        .unwrap(room_policy(RoomRelaySettings(
+        room_msg_blocks: Some(5),
+        room_ring_bytes: None,
+        room_memberships: Some(9u32),
+        room_live_bytes: Some(80000u32),
+    )))
+    let reserve = result
+        .unwrap(room_session_charge(
         membership_bytes,
-        int.widen(MESSAGE_MAX),
-        int.widen(MESSAGE_MAX),
-        int.widen(LIVE_MAX),
+        int.widen(60000u32),
+        int.widen(60000u32),
+        int.widen(80000u32),
         policy,
-    )
+    ))
     let (
         relay_to,
         relay_in,
     ): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(policy.relay_tokens)
     let (to_owner, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
-    let message_max: u64 = int.widen(MESSAGE_MAX)
+    let message_max: u64 = int.widen(60000u32)
     let input = room_law_bytes(message_max - 4u64, 0x43u8)
     let held = bound bytes (reserve + 32u64) {
         isolate(
@@ -1447,7 +1282,7 @@ fn room_session_charge_covers_maximum_session(trace_sink: Telemetry) -> Result[(
                     relay: channel.sender(relay_to),
                     round_read: latest.handle(rounds),
                     max_message: message_max,
-                    live_limit: int.widen(LIVE_MAX),
+                    live_limit: int.widen(80000u32),
                     hooks: room_hooks,
                     t: Some(trace_sink),
                 )
@@ -1457,9 +1292,9 @@ fn room_session_charge_covers_maximum_session(trace_sink: Telemetry) -> Result[(
                     RoomSession(low: 0u64, high: 0u64),
                     wire_port(channel.sender(to_owner)),
                 ))
-                for sub in 0 .. 8u32 {
-                    let mut arg: Bytes = list.with_capacity(ROOM_ARGS_MAX)
-                    list.fill(mut arg, ROOM_ARGS_MAX, 0x41u8)
+                for sub in 0 .. 9u32 {
+                    let mut arg: Bytes = list.with_capacity(1500u64)
+                    list.fill(mut arg, 1500u64, 0x41u8)
                     let mut subject: Bytes = list.with_capacity(SUBJECT_MAX)
                     list.fill(mut subject, SUBJECT_MAX, 0x42u8)
                     let state_format: std.codec.Codec[Bytes] = std.codec.of()
@@ -1506,7 +1341,7 @@ fn room_session_charge_covers_maximum_session(trace_sink: Telemetry) -> Result[(
         return Error(5u64)
     }
     let _ = take owner
-    if seats != 8u64 {
+    if seats != 9u64 {
         return Error(3u64)
     }
     Ok(())
@@ -2681,5 +2516,28 @@ fn front_withdrawal_keeps_sessions_and_transfers_backlog(
     swap_law_send(mut new_output, Close(first_id, 0u16))
     swap_law_send(mut new_output, Close(second_id, 0u16))
     result.unwrap(result.unwrap(task.join(take last)))
+    Ok(())
+}
+
+@test
+fn ring_preserves_slot_256_across_wrap() -> Result[(), u64] {
+    let mut ring = room_ring(32u64)
+    ring.head = 11u64
+    if !room_ring_append(mut ring, 3u32, 4u64, 5u32, 256u32, true, b"abc") {
+        return Error(1u64)
+    }
+    let record = room_ring_message(ring, 0u64)
+    if ring.used != 31u64
+        || record.room_slot != 256u32
+        || room_ring_word(ring, 20u64, 4u64) != 256u64
+        || room_ring_word(ring, 24u64, 1u64) != 1u64
+        || room_ring_word(ring, 28u64, 3u64) != 0x636261u64 {
+        return Error(2u64)
+    }
+    room_ring_consume(mut ring, 0u64)
+    room_ring_reclaim(mut ring)
+    if ring.used != 0u64 || ring.head != 10u64 {
+        return Error(3u64)
+    }
     Ok(())
 }

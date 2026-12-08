@@ -11,7 +11,7 @@ regexes = ['^\x65yJhbGciOiJSUzI1NiJ9\.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzOD
 [[allowlists]]
 description = "RFC 6455 section 1.3 sample nonce, the public WebSocket handshake fixture"
 condition = "AND"
-paths = ['^core/(programs/runner|std/tests)/[^/]+\.hirsel$', '^crates/hirsel-cli/src/[^/]+\.rs$']
+paths = ['^core/(programs/runner|std/tests)/[^/]+\.hirsel$', '^crates/hirsel-cli/src/[^/]+\.rs$', '^crates/hirsel-cli/src/native/tests/place_starter\.rs$']
 regexTarget = "secret"
 regexes = ['^dGhlIHNhbXBsZSBub25jZQ==$']
 

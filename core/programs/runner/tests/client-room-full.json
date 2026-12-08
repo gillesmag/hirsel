@@ -1,6 +1,9 @@
-[
-  {"reason":"RoomSeats","kind":"0200000000000000"},
-  {"reason":"RosterBytes","kind":"0200000001000000"},
-  {"reason":"PeerIds","kind":"0200000002000000"},
-  {"reason":"AdmissionIds","kind":"0200000003000000"}
-]
+{
+  "waiting": [
+    {"reason":"RoomSeats","kind":"0200000000000000"},
+    {"reason":"RosterBytes","kind":"0200000001000000"},
+    {"reason":"PeerIds","kind":"0200000002000000"},
+    {"reason":"AdmissionIds","kind":"0200000003000000"}
+  ],
+  "quota": {"sub":9,"limit":8,"ended":"0700000009000000020000000a00000008000000"}
+}

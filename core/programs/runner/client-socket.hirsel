@@ -4,7 +4,7 @@
 pub type Route: send = Tcp(Net, Addr, Bytes, String) | Tls(TlsRoute) | InProcess(std.wsock.Dialer)
 
 /// A `wss://` route: TCP to `address`, `tls.connect` under `server_name` and `trust`
-/// (TLS-9), then the hirsel.11 upgrade of `target` with `authority` as Host. The `Net` needs
+/// (TLS-9), then the hirsel.12 upgrade of `target` with `authority` as Host. The `Net` needs
 /// Connect and a Tls rule for the name.
 pub type TlsRoute: send {
     net: Net,

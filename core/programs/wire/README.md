@@ -40,7 +40,7 @@ It releases pending admission at protocol upgrade because it has no runner Hello
 `//:core-wire-autobahn` builds the LLVM echo and runs the pinned independent
 Autobahn fuzzingclient in Docker, sections 1-7 and 9 (Linux CI: every scheduled
 and dispatched run, and pull requests touching std WebSocket or this package).
-The client offers the `hirsel.11` subprotocol the wsock server requires. Every
+The client offers the `hirsel.12` subprotocol the wsock server requires. Every
 case's behavior and close verdicts must be OK or INFORMATIONAL, and every case
 pattern must produce verdicts. The UTF-8 section is split into bounded
 invocations; `--reports <dir> --resume` keeps completed groups. Compression

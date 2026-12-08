@@ -23,15 +23,45 @@ type FullCase: codec {
     reason: String,
 }
 
+type QuotaCase: codec {
+    sub: u32,
+    limit: u32,
+    ended: String
+}
+
+type FullCases: codec {
+    quota: QuotaCase,
+    waiting: List[FullCase]
+}
+
 type RoomCases: codec {
     playout: List[Trace],
-    full: List[FullCase],
+    full: FullCases,
 }
 
 pub fn replay_room(take input: Bytes) {
     let format: std.json.Format[RoomCases] = result.unwrap(std.json.typed())
     let cases = result.unwrap(std.json.decode_typed(format, take input, 262144u64))
-    for test in cases.full {
+    let q = view cases.full.quota
+    let mut encoded: Bytes = list.new()
+    assert(std.hex.decode(mut encoded, string.as_bytes(q.ended)))
+    let frame: std.codec.Codec[runner.Frame] = std.codec.of()
+    let Ended(
+        sub,
+        Refused(RoomMembershipQuota(limit)),
+    ) = result.unwrap(std.codec.decode(frame, encoded)) else {
+        fail("quota frame")
+    }
+    assert(sub == q.sub && limit == q.limit)
+    let mut written: Bytes = list.new()
+    result
+        .unwrap(std.codec.encode(
+        frame,
+        mut written,
+        Ended(q.sub, Refused(RoomMembershipQuota(limit: q.limit))),
+    ))
+    assert(written == encoded)
+    for test in cases.full.waiting {
         let mut raw: Bytes = list.new()
         assert(std.hex.decode(mut raw, string.as_bytes(test.kind)))
         let kind: runner.PartKind = result.unwrap(std.codec.decode(std.codec.of(), raw))

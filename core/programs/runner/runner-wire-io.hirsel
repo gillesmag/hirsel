@@ -53,7 +53,12 @@ pub fn wire_defaults(n_service: u64, take origin: std.http_origin.OriginPolicy) 
         n_service: n_service,
         n_relay: 0u64,
         room_policy: result
-            .unwrap(room_policy(RoomRelaySettings(room_msg_blocks: None, room_ring_bytes: None))),
+            .unwrap(room_policy(RoomRelaySettings(
+            room_msg_blocks: None,
+            room_ring_bytes: None,
+            room_memberships: None,
+            room_live_bytes: None,
+        ))),
         site: None,
         local_members: 0u64,
     )
@@ -635,7 +640,7 @@ resource type CreditEpoch: send {
 pub type ServiceAllocation: send =
     AcceptHello(Caller)
     | PlanCall
-    | ValidateSubscribe(u32, u32, Bytes, Option[Bytes], Option[Freshness])
+    | ValidateSubscribe(u32, u32, Bytes, Option[Bytes], Option[Freshness], Option[u32])
     | DeliverUpdate(DeliveryJob)
     // A generation switch: the activated allocator rebinds a quiet session that it
     // answers as at Hello (RUNNER-SPEC §6 "Resident switch"). It names the generation

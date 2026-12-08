@@ -195,7 +195,20 @@ struct RoomFullCase: Decodable {
     let reason: String
 }
 
-func roomFull(_ cases: [RoomFullCase]) throws {
+struct RoomFullCases: Decodable {
+    struct Quota: Decodable { let sub: UInt32; let limit: UInt32; let ended: String }
+    let quota: Quota
+    let waiting: [RoomFullCase]
+}
+
+func roomFull(_ fixture: RoomFullCases) throws {
+    let q = fixture.quota
+    let encoded = Data(hex: q.ended)
+    let expected = Frame.ended(q.sub, .refused(.roomMembershipQuota(q.limit)))
+    guard try FrameCodec.decode(encoded) == expected, try FrameCodec.encode(expected) == encoded else {
+        throw LawFailure("membership quota frame")
+    }
+    let cases = fixture.waiting
     let (want, place) = roomPlace()
     for test in cases {
         var peer = Peer(place: place)
@@ -547,7 +560,7 @@ struct ClientCorpus {
         try roomGrantTransitions(JSONDecoder().decode([RoomGrantCase].self, from: Data(contentsOf: grantPath)))
         print("PASS room_grant_transitions")
         let full = grantPath.deletingLastPathComponent().appendingPathComponent("client-room-full.json")
-        try roomFull(JSONDecoder().decode([RoomFullCase].self, from: Data(contentsOf: full)))
+        try roomFull(JSONDecoder().decode(RoomFullCases.self, from: Data(contentsOf: full)))
         print("PASS room_full")
         try roomSendCredit()
         print("PASS room_send_credit")

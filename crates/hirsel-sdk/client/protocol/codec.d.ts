@@ -98,7 +98,7 @@ export type FrameDef21 = Room;
 export type ReplyOver = { "reply_max": bigint; "size": bigint };
 export const ReplyOver: Codec<ReplyOver>;
 export type FrameDef22 = ReplyOver;
-export type Refusal = { tag: "NoEntry" } | { tag: "Malformed"; value: Bad } | { tag: "Overloaded" } | { tag: "Deadline" } | { tag: "Budget"; value: Room } | { tag: "NotAllowed" } | { tag: "RequestMismatch" } | { tag: "HistoryUnavailable" } | { tag: "StreamFuture"; value: bigint } | { tag: "Behind"; value: StorePosition };
+export type Refusal = { tag: "NoEntry" } | { tag: "Malformed"; value: Bad } | { tag: "Overloaded" } | { tag: "Deadline" } | { tag: "Budget"; value: Room } | { tag: "NotAllowed" } | { tag: "RequestMismatch" } | { tag: "HistoryUnavailable" } | { tag: "StreamFuture"; value: bigint } | { tag: "Behind"; value: StorePosition } | { tag: "RoomMembershipQuota"; value: number };
 export const Refusal: Codec<Refusal>;
 export type FrameDef23 = Refusal;
 export type Bad = { "kind": number; "at": bigint };

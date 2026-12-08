@@ -6,7 +6,7 @@ type RoomMember: send {
     grant: RoomGrant,
     peer: u32,
     admission: u64,
-    room_slot: u8,
+    room_slot: u32,
     // The room's private seat count, so the relay can size a roster from any member.
     spokes: u32,
     state: Bytes,
@@ -24,7 +24,7 @@ fn room_member(
     sub: u32,
     take caller: Caller,
     grant: RoomGrant,
-    room_slot: u8,
+    room_slot: u32,
     bounds: RoomBounds,
 ) -> RoomMember {
     let peers: u64 = int.widen(bounds.peers)

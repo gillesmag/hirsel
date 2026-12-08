@@ -19,7 +19,7 @@ fn room_law_seed_desk(
         relay_in,
         to_owner,
         settings,
-        (policy, MESSAGE_MAX),
+        (policy, 32768u32),
         trace_sink,
     )
 }
@@ -44,7 +44,7 @@ fn room_law_seed_sized(
         relay_to,
         relay_in,
         to_owner,
-        RoomBounds(peers, spokes: 0u32, state: STATE_MAX, message),
+        RoomBounds(peers, spokes: 0u32, state: 8192u32, message),
         (policy, live_limit),
         grant,
         trace_sink,
@@ -84,7 +84,7 @@ fn room_law_seed_room(
     )
     let caller = store.Caller(issuer: 2u8, subject: b"member")
     result.unwrap(room_owner_join(mut owner, 0u32, 1u64, take req, take caller))
-    let mut grants = empty_room_grants()
+    let mut grants = empty_room_grants(int.widen(policy.members))
     grants.latest[
         0u64
     ] = Some(RoomGrant(sub: 0u32, instance: 1u64, grant, member_epoch: 0u32, publish_epoch: 0u32))
@@ -125,7 +125,7 @@ fn room_law_part(
 }
 
 // A late watcher drains nothing while one sender bursts eight maximal 16 KiB
-// messages: 8 x (24 + 16384) bytes overflow the default 65536-byte ring but fit
+// messages: 8 x (28 + 16384) bytes overflow the default 65536-byte ring but fit
 // place.room_ring_bytes = 262144, so only the raised ring delivers all eight.
 @test
 fn room_ring_bytes_holds_late_joiner_burst(trace_sink: Telemetry) -> Result[(), u64] {
@@ -139,7 +139,12 @@ fn room_ring_bytes_holds_late_joiner_burst(trace_sink: Telemetry) -> Result[(), 
 
 fn room_law_ring_burst(ring: Option[u64], trace_sink: Telemetry) -> Result[(u64, u64), u64] {
     let message = 16384u32
-    let policy = room_policy(RoomRelaySettings(room_msg_blocks: Some(8u64), room_ring_bytes: ring))
+    let policy = room_policy(RoomRelaySettings(
+        room_msg_blocks: Some(8u64),
+        room_ring_bytes: ring,
+        room_memberships: None,
+        room_live_bytes: None,
+    ))
         ?=> |_| 2u64
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 2u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
@@ -214,16 +219,16 @@ fn room_admits_300_funded_peers(
     trace_sink: Telemetry,
 ) -> Result[(), u64] waits {
     let place = budget_config(memory_backing(), clock, random, tasks, net, trace_sink)
-    if option.is_some(room_relay_bytes(place, 1u64, int.U32_MAX, int.U32_MAX, ROOM_ARGS_MAX))
-        || option.is_some(room_relay_bytes(place, int.U64_MAX, 1u32, 0u32, ROOM_ARGS_MAX)) {
+    if option.is_some(room_relay_bytes(place, 1u64, int.U32_MAX, int.U32_MAX, 1024u64))
+        || option.is_some(room_relay_bytes(place, int.U64_MAX, 1u32, 0u32, 1024u64)) {
         return Error(20u64)
     }
     let mut reg: Registry[(), ()] = registry()
     let oversized = RoomBounds(
         peers: int.U32_MAX,
         spokes: int.U32_MAX,
-        state: STATE_MAX,
-        message: MESSAGE_MAX,
+        state: 8192u32,
+        message: 32768u32,
     )
     let Error(
         RoomBounds,
@@ -235,7 +240,7 @@ fn room_admits_300_funded_peers(
         std.codec.of_bytes(),
         oversized,
         4096u64,
-        ROOM_ARGS_MAX,
+        1024u64,
         DEFAULT_STEPS,
     ) else {
         return Error(21u64)
@@ -260,7 +265,7 @@ fn room_law_funded(
     let public: u64 = int.widen(peers)
     let private: u64 = int.widen(spokes)
     let sessions = public + private
-    let bounds = RoomBounds(peers, spokes, state: STATE_MAX, message: MESSAGE_MAX)
+    let bounds = RoomBounds(peers, spokes, state: 8192u32, message: 32768u32)
     let mut reg: Registry[(), ()] = registry()
     room(
         mut reg,
@@ -270,18 +275,20 @@ fn room_law_funded(
         std.codec.of_bytes(),
         bounds,
         4096u64,
-        ROOM_ARGS_MAX,
+        1024u64,
         DEFAULT_STEPS,
     )
         ?=> |_| 1u64
     let mut config = wire_defaults(262144u64, std.http_origin.native_origin())
     config.n_relay = 1u64
-    let short = plan_rooms(reg, config)
+    let folded = fold_rooms(reg)
+    let envelope = result.unwrap(resolve_rooms(folded, config, sessions, list.new()))
+    let short = close_rooms(folded, config, envelope)
     let mut place = budget_config(memory_backing(), clock, random, tasks, net, trace_sink)
     place.max_sessions = sessions
-    let exact = option.unwrap(room_relay_bytes(place, 1u64, peers, spokes, ROOM_ARGS_MAX))
+    let exact = option.unwrap(room_relay_bytes(place, 1u64, peers, spokes, 1024u64))
     config.n_relay = exact - 1u64
-    let one_short = plan_rooms(reg, config)
+    let one_short = close_rooms(folded, config, envelope)
     if let Error(
         cap,
     ) = room_serving_bytes(
@@ -400,7 +407,7 @@ fn room_law_live() -> (RoomPolicy, u64) {
 }
 
 fn room_law_hub_bounds() -> RoomBounds {
-    RoomBounds(peers: 1u32, spokes: 2u32, state: STATE_MAX, message: MESSAGE_MAX)
+    RoomBounds(peers: 1u32, spokes: 2u32, state: 8192u32, message: 32768u32)
 }
 
 fn room_law_pump(mut relay: RoomRelay, rounds: Latest[RoundAt], inbox: Receiver[RoomRelayIn]) {
@@ -438,7 +445,7 @@ fn room_law_regrant(
     grant: Grant,
     publish_epoch: u32,
 ) {
-    let mut grants = empty_room_grants()
+    let mut grants = empty_room_grants(8u64)
     grants.latest[
         0u64
     ] = Some(RoomGrant(sub: 0u32, instance: 1u64, grant, member_epoch: 1u32, publish_epoch))
@@ -843,7 +850,7 @@ fn grant_change_reseats(trace_sink: Telemetry) -> Result[(), u64] {
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     let (to, inbox): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(256u64)
     let (owner, _events): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(8u64)
-    let bounds = RoomBounds(peers: 2u32, spokes: 1u32, state: STATE_MAX, message: MESSAGE_MAX)
+    let bounds = RoomBounds(peers: 2u32, spokes: 1u32, state: 8192u32, message: 32768u32)
     let mut h = room_law_seed_room(
         mut relay,
         rounds,
@@ -903,7 +910,7 @@ fn grant_change_reseats(trace_sink: Telemetry) -> Result[(), u64] {
     if list.len(stated.states) != 1u64 || stated.states[0u64] != (2u32, Some(b"kept")) {
         return Error(4u64)
     }
-    let old = option.unwrap(room_desk_slot(relay, s.id, 0u8)).member.admission
+    let old = option.unwrap(room_desk_slot(relay, s.id, 0u32)).member.admission
     room_law_regrant(mut relay, rounds, s, Join, 0u32)
     let data = b"stale"
     let block = box

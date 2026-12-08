@@ -84,7 +84,7 @@ fn client_member_leaves(
     inbox: Receiver[RoomRelayIn],
     mut owner: RoomOwner,
 ) {
-    latest.publish(owner.grants, arc.new(empty_room_grants()))
+    latest.publish(owner.grants, arc.new(empty_room_grants(8u64)))
     room_desk_flush(mut relay, rounds, owner.id)
     room_law_disconnect(mut relay, rounds, inbox, mut owner)
 }
@@ -857,7 +857,7 @@ fn room_law_join(
     let req = RoomRequest(
         key: RoomKey(entry: 0u32, arg: take arg),
         codec: RoomCodecs(state: check, message: check),
-        bounds: RoomBounds(peers, spokes: 0u32, state: STATE_MAX, message),
+        bounds: RoomBounds(peers, spokes: 0u32, state: 8192u32, message),
     )
     let caller = store.Caller(issuer: 2u8, subject: b"member")
     result.unwrap(room_owner_join(mut owner, sub, instance, take req, take caller))
@@ -892,14 +892,20 @@ fn credit_law_settle(mut relay: RoomRelay, rounds: Latest[RoundAt], mut owner: R
 fn room_credit_is_shared_across_rooms(trace_sink: Telemetry) -> Result[(), u64] {
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, 2u64)
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
-    let policy = wire_defaults(0u64, std.http_origin.native_origin()).room_policy
+    let policy = result
+        .unwrap(room_policy(RoomRelaySettings(
+        room_msg_blocks: None,
+        room_ring_bytes: None,
+        room_memberships: Some(9u32),
+        room_live_bytes: None,
+    )))
     let (
         to,
         inbox,
     ): (Sender[RoomRelayIn], Receiver[RoomRelayIn]) = channel.new(2u64 * policy.relay_tokens)
     let (owner, _bells): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(2u64)
     let room_seat: (u32, u64, Grant) = (2u32, 65536u64, Join)
-    let mut sender = room_law_seed_desk(
+    let mut sender = room_law_seed_sized(
         mut relay,
         rounds,
         RoomSession(low: 1u64, high: 0u64),
@@ -907,9 +913,15 @@ fn room_credit_is_shared_across_rooms(trace_sink: Telemetry) -> Result[(), u64] 
         inbox,
         wire_port(channel.sender(owner)),
         room_seat,
+        (policy, 32768u32),
         trace_sink,
     )
-    room_law_join(mut relay, rounds, mut sender, inbox, (b"B", MESSAGE_MAX), room_seat)
+    for n in 1u32 .. 8u32 {
+        let mut arg: Bytes = list.new()
+        std.codec.put_u32(mut arg, n)
+        room_law_join(mut relay, rounds, mut sender, inbox, (take arg, 32768u32), room_seat)
+    }
+    room_law_join(mut relay, rounds, mut sender, inbox, (b"B", 32768u32), room_seat)
     let mut receiver = result
         .unwrap(room_owner(
         RoomLink(
@@ -924,7 +936,12 @@ fn room_credit_is_shared_across_rooms(trace_sink: Telemetry) -> Result[(), u64] 
         RoomSession(low: 2u64, high: 0u64),
         wire_port(channel.sender(owner)),
     ))
-    room_law_join(mut relay, rounds, mut receiver, inbox, (b"B", MESSAGE_MAX), room_seat)
+    for n in 0u32 .. 8u32 {
+        let mut arg: Bytes = list.new()
+        std.codec.put_u32(mut arg, n + 100u32)
+        room_law_join(mut relay, rounds, mut receiver, inbox, (take arg, 32768u32), room_seat)
+    }
+    room_law_join(mut relay, rounds, mut receiver, inbox, (b"B", 32768u32), room_seat)
     credit_law_settle(mut relay, rounds, mut sender)
     credit_law_settle(mut relay, rounds, mut receiver)
     if room_owner_credit(mut sender) != Some(policy.blocks) {
@@ -937,7 +954,7 @@ fn room_credit_is_shared_across_rooms(trace_sink: Telemetry) -> Result[(), u64] 
     if room_owner_credit(mut sender) != None || list.len(sender.messages) != 0u64 {
         return Error(3u64)
     }
-    if room_owner_send(mut sender, Some(1u32), None, b"in B") != Error(1002u16) {
+    if room_owner_send(mut sender, Some(8u32), Some(2u32), b"in B") != Error(1002u16) {
         return Error(4u64)
     }
     let Ok(take first) = channel.try_receive(inbox) else {
@@ -948,7 +965,7 @@ fn room_credit_is_shared_across_rooms(trace_sink: Telemetry) -> Result[(), u64] 
     if room_owner_credit(mut sender) != Some(policy.blocks + 1u64) {
         return Error(6u64)
     }
-    room_owner_send(mut sender, Some(1u32), None, b"in B") ?=> |_| 7u64
+    room_owner_send(mut sender, Some(8u32), Some(2u32), b"in B") ?=> |_| 7u64
     if list.len(sender.messages) != 0u64 {
         return Error(8u64)
     }
@@ -967,7 +984,7 @@ fn room_credit_is_shared_across_rooms(trace_sink: Telemetry) -> Result[(), u64] 
         || list.len(sender.messages) != policy.blocks {
         return Error(10u64)
     }
-    for i in 0 .. ROOMS_PER_SESSION {
+    for i in 0 .. list.len(sender.pens) {
         if let Some(pen) = sender.pens[i] {
             if pen.lost != 0u32 {
                 return Error(11u64)
@@ -979,9 +996,25 @@ fn room_credit_is_shared_across_rooms(trace_sink: Telemetry) -> Result[(), u64] 
     }
     if part.gap != 0u32
         || list.len(part.msgs) != 1u64
-        || part.msgs[0u64].1
+        || part.sub != 8u32
+        || !part.msgs[0u64].1
         || part.msgs[0u64].2 != b"in B" {
         return Error(13u64)
+    }
+    // Hold a real direct frame across revocation of the last slot.
+    room_owner_send(mut sender, Some(8u32), Some(2u32), b"before revoke") ?=> |_| 14u64
+    room_law_pump(mut relay, rounds, inbox)
+    room_desk_flush(mut relay, rounds, receiver.id)
+    room_owner_drain(mut receiver)
+    if list.len(receiver.fills) != 1u64 {
+        return Error(15u64)
+    }
+    let mut revoked: RoomGrantSet = clone(latest.read(receiver.grants))
+    revoked.latest[8u64] = None
+    revoked.seq += 1u64
+    latest.publish(receiver.grants, arc.new(take revoked))
+    if option.is_some(room_owner_frame(mut receiver)) {
+        return Error(16u64)
     }
     Ok(())
 }
@@ -1057,7 +1090,7 @@ fn room_round_visits_one_room(trace_sink: Telemetry) -> Result[(), u64] {
         ))
         let mut named: Bytes = list.new()
         list.push(mut named, int.truncate(i / 2u64))
-        room_law_join(mut relay, rounds, mut member, inbox, (take named, MESSAGE_MAX), room_seat)
+        room_law_join(mut relay, rounds, mut member, inbox, (take named, 32768u32), room_seat)
         list.push(mut members, take member)
     }
     // Every member reads its image, and one state settles what the joins left queued.
@@ -1101,7 +1134,12 @@ fn room_work_reads_only_its_room(trace_sink: Telemetry) -> Result[(), u64] {
     let rounds = latest.new(arc.new(std.http.ReleaseRound(at: 0u64)))
     // One small message block and buffer per owner keeps 302 owners inside the law's memory.
     let policy = result
-        .unwrap(room_policy(RoomRelaySettings(room_msg_blocks: Some(1u64), room_ring_bytes: None)))
+        .unwrap(room_policy(RoomRelaySettings(
+        room_msg_blocks: Some(1u64),
+        room_ring_bytes: None,
+        room_memberships: None,
+        room_live_bytes: None,
+    )))
     let (
         to,
         inbox,
@@ -1223,7 +1261,7 @@ fn independent_room_sender_progress(trace_sink: Telemetry) -> Result[(), u64] {
     let warmup = policy.blocks + 4u64
     for turn in 0u64 .. warmup + policy.blocks + 1u64 {
         if turn == warmup {
-            let room_seat = option.unwrap(room_desk_slot(relay, desks[1u64].id, 0u8))
+            let room_seat = option.unwrap(room_desk_slot(relay, desks[1u64].id, 0u32))
             if copies != warmup || lost != 0u32 || room_seat.member.gap == 0u32 {
                 return Error(4u64)
             }

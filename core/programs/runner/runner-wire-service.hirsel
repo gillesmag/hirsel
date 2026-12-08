@@ -1569,9 +1569,7 @@ fn wire_service_allocate[G: send, H: shareable + inert + send](
     take allocation: ServiceAllocation,
 ) -> Result[ServicePlan, u16] {
     match take allocation {
-        AcceptHello(take caller) => {
-            Ok(ReplySlots(wire_accept_hello(mut s, r, take caller)?))
-        },
+        AcceptHello(take caller) => Ok(ReplySlots(wire_accept_hello(mut s, r, take caller)?)),
         RebindSession(_) => Ok(Rebound),
         PlanCall => {
             let queued = replace(mut s.calls.pending, list.new())
@@ -1595,7 +1593,8 @@ fn wire_service_allocate[G: send, H: shareable + inert + send](
             take arg,
             take resume,
             freshness,
-        ) => wire_plan_subscribe(mut s, r, sub, wire_slot, take arg, take resume, freshness),
+            full,
+        ) => wire_plan_subscribe(mut s, r, sub, wire_slot, take arg, take resume, freshness, full),
         DeliverUpdate(take delivery) => {
             let DeliveryJob(
                 updates: take published,

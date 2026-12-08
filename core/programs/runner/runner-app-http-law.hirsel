@@ -322,26 +322,6 @@ fn app_http_refuses_sse_handoff_over_budget(
     } else {
         fail("a wire Place cannot spend an HTTP server grant")
     }
-    let room_input =
-        b"operator.Settings(places: Some([(\"web\", Place(room_msg_blocks: Some(4)))]))"
-    let room_settings = result
-        .unwrap(operator.read(
-        room_input,
-        recovery_settings_limits(),
-        "host.hcfg",
-        "web",
-        names,
-        0u64,
-    ))
-    let direct = result
-        .unwrap(room_policy(RoomRelaySettings(room_msg_blocks: Some(4u64), room_ring_bytes: None)))
-    if let Error(DuplicateSetting(k)) = operator.room_at_open(room_settings, direct) {
-        if k != "place.room_msg_blocks" {
-            fail("wrong duplicate room assignment")
-        }
-    } else {
-        fail("an explicit default is still a room assignment")
-    }
     supplied.server_bytes = Some(7u64)
     if let Error(field) = operator.place_allowances(selected, supplied) {
         if field != "place.server_bytes" {

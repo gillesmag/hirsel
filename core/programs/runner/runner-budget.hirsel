@@ -468,6 +468,23 @@ pub fn activation_bytes[G: send, H: shareable + inert + send, S: send, A: send](
     shaped_bytes(activation_shape(made), operator.defaults(), p)
 }
 
+fn room_publisher_floor(envelope: Option[RoomEnvelope]) -> u64 {
+    let Some(e) = envelope else {
+        return 0u64
+    }
+    // Both owner populations have been checked against WIRE_OWNER_LIMIT. The
+    // grant set has at most u32.MAX elements of the fixed RoomGrant width.
+    e.owners * e.grant_publisher_bytes
+}
+
+fn check_room_publisher(rooms: RoomPlan, available: u64) -> Result[(), StartError] {
+    let needed = room_publisher_floor(rooms.envelope)
+    if available < needed {
+        return Error(Exceeds(Bound(name: "place.publisher_bytes", value: needed, limit: available)))
+    }
+    Ok(())
+}
+
 fn check_room_shortage(
     rooms: RoomPlan,
     wire_config: WireConfig,
@@ -504,8 +521,9 @@ fn shaped_wire_bytes[G: send, H: shareable + inert + send, S: send, A: send](
         .socket
         .assembly_ms = operator.ws_assembly_ms(settings, wire_config.socket.assembly_ms)
     let bindings = shape_http_bindings(made)
-    let (claims, rooms) = place_reservations(made, n_place, wire_config) ?=> hosting_shortage
+    let (claims, rooms) = place_reservations(made, n_place, wire_config, p.max_sessions)?
     check_room_shortage(rooms, wire_config, p.max_sessions)?
+    check_room_publisher(rooms, n_publisher)?
     let admission = plan_place_admission(
         p.max_sessions,
         place_http_admission_live(p.http, bindings),
@@ -539,17 +557,24 @@ fn place_reservations[G: send](
     made: Shape[G],
     n_place: u64,
     c: WireConfig,
-) -> Result[(u64, RoomPlan), Capacity] {
+    owners: u64,
+) -> Result[(u64, RoomPlan), StartError] {
     let (count, rooms) = match made {
-        Shaped(template, folded) => (keyed_template_count(template), close_rooms(folded, c)),
+        Shaped(
+            template,
+            folded,
+        ) => (
+            keyed_template_count(template),
+            close_rooms(folded, c, resolve_rooms(folded, c, owners, list.new())?),
+        ),
         Unshaped(_) => (Some(0u64), no_rooms()),
     }
     let capacity: Capacity = Capacity(requested: 18446744073709551615u64, available: n_place)
     let Some(declared) = count else {
-        return Error(capacity)
+        return Error(hosting_shortage(capacity))
     }
     let Some(claims) = claim_recovery_bytes(declared) else {
-        return Error(capacity)
+        return Error(hosting_shortage(capacity))
     }
     Ok((claims, rooms))
 }
@@ -860,8 +885,9 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
         .socket
         .assembly_ms = operator.ws_assembly_ms(settings, wire_config.socket.assembly_ms)
     let bindings = shape_http_bindings(made)
-    let (claims, rooms) = place_reservations(made, n_place, wire_config) ?=> hosting_shortage
+    let (claims, rooms) = place_reservations(made, n_place, wire_config, max_sessions)?
     check_room_shortage(rooms, wire_config, max_sessions)?
+    check_room_publisher(rooms, n_publisher)?
     let admission = plan_place_admission(
         max_sessions,
         place_http_admission_live(http, bindings),

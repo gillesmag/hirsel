@@ -423,7 +423,21 @@ fn local_member_publishes_without_session(
     }
     // The owner's bounds and the send credit, on the bytes a session would send.
     let bytes_state: std.codec.Codec[List[Bytes]] = std.codec.of()
-    let again = room_local.leave(take local)
+    let mut oversized: Bytes = list.with_capacity(1025u64)
+    list.fill(mut oversized, 1025u64, 0u8)
+    let Error(
+        (take again, Argument(Budget(Room(requested: 1025u64, available: 1024u64)))),
+    ) = local_join(
+        room_local.leave(take local),
+        random,
+        keys[0],
+        take oversized,
+        None,
+        bytes_state,
+        std.codec.of_bytes(),
+    ) else {
+        return Error(22u64)
+    }
     let Ok(
         take raw_member,
     ) = local_join(

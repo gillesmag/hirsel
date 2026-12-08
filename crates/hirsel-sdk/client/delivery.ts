@@ -59,6 +59,10 @@ export function httpVerdict(reply: HttpReply, refusal: string | undefined): Http
       (reply.status === 504 && refusal === 'deadline')) return {tag: 'Retry', proven: true};
   if (reply.status === 404 && refusal === 'no_entry') return {tag: 'Refused', refusal: {tag: 'NoEntry'}};
   if (reply.status === 403 && refusal === 'not_allowed') return {tag: 'Refused', refusal: {tag: 'NotAllowed'}};
+  if (reply.status === 429 && refusal === 'room_membership_quota') {
+    const limit = Number(/^\{"refused":"room_membership_quota","limit":([0-9]{1,10})\}$/.exec(reply.body)?.[1]);
+    if (limit <= 0xffffffff) return {tag: 'Refused', refusal: {tag: 'RoomMembershipQuota', value: limit}};
+  }
   if (reply.status === 400 && refusal === 'subject_too_long') {
     const error = subjectLengthError(reply.body);
     if (error) return {tag: 'SubjectTooLong', error};

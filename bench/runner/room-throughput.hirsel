@@ -32,21 +32,22 @@ fn throughput_desk(
         relay: channel.sender(relay_to),
         round_read: latest.handle(rounds),
         max_message: int.widen(message),
-        live_limit: int.widen(LIVE_MAX),
+        live_limit: int.widen(policy.live_bytes),
         hooks: room_hooks,
+        t: None,
     )
-    let mut owner = result.unwrap(room_owner(take link, id, to_owner))
+    let mut owner = result.unwrap(room_owner(take link, id, wire_port(channel.sender(to_owner))))
     let check = fn(raw: Bytes) -> RoomCodecCheck {
         ValidRoomValue
     }
     let req = RoomRequest(
         key: RoomKey(entry: 0u32, arg: list.new()),
         codec: RoomCodecs(state: check, message: check),
-        bounds: RoomBounds(peers: 2u32, spokes: 0u32, state: STATE_MAX, message),
+        bounds: RoomBounds(peers: 2u32, spokes: 0u32, state: 8192u32, message),
     )
     let caller = store.Caller(issuer: 2u8, subject: b"member")
     result.unwrap(room_owner_join(mut owner, 0u32, 1u64, take req, take caller))
-    let mut grants = empty_room_grants()
+    let mut grants = empty_room_grants(int.widen(policy.members))
     grants.latest[
         0u64
     ] = Some(RoomGrant(sub: 0u32, instance: 1u64, grant, member_epoch: 0u32, publish_epoch: 0u32))
@@ -97,6 +98,8 @@ pub fn room_throughput_main(argv: Args, input: Stdin, out: Stdout) -> Result[(),
         .unwrap(room_policy(RoomRelaySettings(
         room_msg_blocks: Some(64u64),
         room_ring_bytes: Some(ring),
+        room_memberships: None,
+        room_live_bytes: None,
     )))
     let sessions = watchers + 1u64
     let mut relay = room_relay_state(provide.random(0u64), 1048576u64, sessions)
@@ -158,7 +161,7 @@ pub fn room_throughput_main(argv: Args, input: Stdin, out: Stdout) -> Result[(),
             if sent == count {
                 break
             }
-            room_owner_send(mut sender, 0u32, None, payload) ?=> |_| Exit(status: 3)
+            room_owner_send(mut sender, Some(0u32), None, payload) ?=> |_| Exit(status: 3)
             sent += 1u64
         }
         loop {

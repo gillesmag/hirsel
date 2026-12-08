@@ -149,6 +149,7 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](
     take arg: Bytes,
     take resume: Option[Bytes],
     freshness: Option[Freshness],
+    full_room_limit: Option[u32],
 ) -> Result[ServicePlan, u16] {
     let Open(caller: subject, entries: entries) = view s.seat.handshake else {
         return Error(1008u16)
@@ -193,9 +194,6 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](
         Some(SessionQuery(None)) => None,
         _ => return Ok(SubscriptionRefusal(sub, Refused(NoEntry))),
     }
-    if list.len(s.seat.subs) >= s.origin.max_subs {
-        return Ok(SubscriptionRefusal(sub, Refused(NotAllowed)))
-    }
     if let Some(registered) = room_entry {
         if list.len(arg) > registered.arg_limit {
             return Ok(SubscriptionRefusal(
@@ -213,6 +211,14 @@ fn wire_plan_subscribe[G: send, H: shareable + inert + send](
     }
     if let Some(take why) = take refused {
         return Ok(SubscriptionRefusal(sub, Refused(take why)))
+    }
+    if option.is_some(room_entry) {
+        if let Some(limit) = full_room_limit {
+            return Ok(SubscriptionRefusal(sub, Refused(RoomMembershipQuota(limit))))
+        }
+    }
+    if list.len(s.seat.subs) >= s.origin.max_subs {
+        return Ok(SubscriptionRefusal(sub, Refused(NotAllowed)))
     }
     if let ReaderHead(_) = s.head {
         let reads = entry_reads(r, key)

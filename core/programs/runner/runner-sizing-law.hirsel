@@ -647,7 +647,7 @@ fn sizing_wire_prices_registered_room_rosters_and_pool_floors() -> Result[(), ()
         slots(),
         std.codec.of_bytes(),
         std.codec.of_bytes(),
-        RoomBounds(peers: 1u32, spokes: 0u32, state: STATE_MAX, message: MESSAGE_MAX),
+        RoomBounds(peers: 1u32, spokes: 0u32, state: 8192u32, message: 32768u32),
         4096u64,
         128u64,
         DEFAULT_STEPS,
@@ -899,6 +899,7 @@ fn sizing_room_stack(
         task_result_bytes: Some(bytes[Result[Ended, StartError]]),
     )
     let description = sizing_law_description(config.place, config.n_place)
+    config.session.socket.assembly_ms = 10u64
     let binding = place_sizing(config, demand) ?=> |_| 2u64
     // Fixture supervision and client work overlap the Place. Their envelope belongs to the root.
     let mut owners: List[
@@ -955,13 +956,19 @@ fn sizing_room_stack(
     let Ok(SizingFit(shown)) = fit_declared_sizing(decoded, target, root) else {
         return Error(25u64)
     }
+    let mut room_reported = false
+    for row in report.root.debits {
+        if string.starts_with(row.path, "place.wire.room_owner M=8 from default") {
+            room_reported = row.multiplicity == sessions && row.own_bytes != 0u64
+        }
+    }
+    assert(room_reported)
     if shown.digest != report.digest || shown.root.total != report.root.total {
         return Error(26u64)
     }
     if let Ok(_) = fit_declared_sizing(decoded, target, root - 1u64) {
         return Error(27u64)
     }
-    config.session.socket.assembly_ms = 10u64
     let configured = apply_place(take config, plan) ?=> |_| 7u64
     let measured = operate_task_bytes(configured) ?=> |_| 8u64
     if configured.session.socket.assembly_ms != 10u64
@@ -1298,6 +1305,209 @@ fn admission_http_quote_starts_at_exact_server_grant(
         let running = fixture.start_settled(config(quote.needed), settings, 5000u64)
             ?=> |_| string.from("managed HTTP refused its exact server grant")
         app_http_law_end(take running)
+    }
+    Ok(())
+}
+
+@test
+fn funded_room_frame_and_owner_floors() -> Result[(), u64] {
+    let mut c = wire_defaults(1048576u64, std.http_origin.native_origin())
+    c.socket.max_frame = 80171u64
+    c
+        .room_policy = result
+        .unwrap(room_policy(RoomRelaySettings(
+        room_msg_blocks: None,
+        room_ring_bytes: None,
+        room_memberships: Some(9u32),
+        room_live_bytes: Some(80171u32),
+    )))
+    c.local_members = 2u64
+    if option.is_some(result.unwrap(resolve_rooms(no_rooms(), c, 1u64, list.new()))) {
+        return Error(1u64)
+    }
+    let mut reg: Registry[(), ()] = registry()
+    room(
+        mut reg,
+        code.describe(room_law_admit),
+        slots(),
+        std.codec.of_bytes(),
+        std.codec.of_bytes(),
+        RoomBounds(peers: 2u32, spokes: 1u32, state: 10000u32, message: 70000u32),
+        4096u64,
+        2048u64,
+        DEFAULT_STEPS,
+    )
+        ?=> |_| 2u64
+    // A different entry dominates state and Subscribe, but the first still has the largest Live.
+    room(
+        mut reg,
+        code.describe(terminal_law_admit),
+        slots(),
+        std.codec.of_bytes(),
+        std.codec.of_bytes(),
+        RoomBounds(peers: 2u32, spokes: 1u32, state: 79999u32, message: 0u32),
+        4096u64,
+        80143u64,
+        DEFAULT_STEPS,
+    )
+        ?=> |_| 8u64
+    let folded = fold_rooms(reg)
+    let exact = option.unwrap(result.unwrap(resolve_rooms(folded, c, 1u64, list.new())))
+    let needed = room_relay_fixed_bytes(3u64, c.room_policy) + folded.roster
+    if exact.relay_floor != needed
+        || exact.owners != 3u64
+        || exact.live_bytes != 80171u32
+        || folded.min_frame != 80171u64 {
+        return Error(3u64)
+    }
+    c.n_relay = needed
+    let closed = close_rooms(folded, c, Some(exact))
+    let publisher = room_publisher_floor(Some(exact))
+    let Error(
+        Exceeds(Bound(name: "place.publisher_bytes", value, limit)),
+    ) = check_room_publisher(closed, publisher - 1u64) else {
+        return Error(4u64)
+    }
+    if value != publisher || limit + 1u64 != value {
+        return Error(5u64)
+    }
+    c.socket.max_frame -= 1u64
+    let Error(
+        Exceeds(Bound(name: "socket.max_frame", value: 80171u64, limit: 80170u64)),
+    ) = resolve_rooms(folded, c, 1u64, list.new()) else {
+        return Error(6u64)
+    }
+    c.socket.max_frame = 100000u64
+    c
+        .room_policy = result
+        .unwrap(room_policy(RoomRelaySettings(
+        room_msg_blocks: None,
+        room_ring_bytes: None,
+        room_memberships: Some(9u32),
+        room_live_bytes: Some(80170u32),
+    )))
+    let Error(
+        Exceeds(Bound(name: "place.room_live_bytes", value: 80171u64, limit: 80170u64)),
+    ) = resolve_rooms(folded, c, 1u64, list.new()) else {
+        return Error(7u64)
+    }
+    c
+        .room_policy = result
+        .unwrap(room_policy(RoomRelaySettings(
+        room_msg_blocks: None,
+        room_ring_bytes: None,
+        room_memberships: Some(9u32),
+        room_live_bytes: Some(80171u32),
+    )))
+    c.n_relay = exact.relay_floor
+    c.socket.max_frame = 80171u64
+    c.n_granted = WIRE_SESSION_CEILING - wire_fixed_pool_bytes(c) - exact.owner_bytes
+    check_room_shortage(closed, c, 1u64) ?=> |_| 9u64
+    c.n_granted += 1u64
+    let Error(
+        Exceeds(Bound(name: "session peak", value, limit)),
+    ) = check_room_shortage(closed, c, 1u64) else {
+        return Error(10u64)
+    }
+    if value != WIRE_SESSION_CEILING + 1u64 || limit != WIRE_SESSION_CEILING {
+        return Error(11u64)
+    }
+    let mut workload: List[SizeRoster] = list.new()
+    list.push(mut workload, SizeRoster(count: int.U64_MAX, args: 0u64, peers: 1u32, spokes: 0u32))
+    let Error(
+        Exceeds(Bound(name: "Room roster charge overflow", value: count, limit: maximum)),
+    ) = resolve_rooms(folded, c, 1u64, workload) else {
+        return Error(12u64)
+    }
+    if count <= maximum {
+        return Error(13u64)
+    }
+    let mut args_reg: Registry[(), ()] = registry()
+    let bounds = RoomBounds(peers: 1u32, spokes: 0u32, state: 0u32, message: 0u32)
+    let Error(
+        RoomBounds,
+    ) = room(
+        mut args_reg,
+        code.describe(terminal_law_admit),
+        slots(),
+        std.codec.of_bytes(),
+        std.codec.of_bytes(),
+        bounds,
+        4096u64,
+        4294967296u64,
+        DEFAULT_STEPS,
+    ) else {
+        return Error(14u64)
+    }
+    room(
+        mut args_reg,
+        code.describe(terminal_law_admit),
+        slots(),
+        std.codec.of_bytes(),
+        std.codec.of_bytes(),
+        bounds,
+        4096u64,
+        80144u64,
+        DEFAULT_STEPS,
+    )
+        ?=> |_| 15u64
+    let arg_plan = fold_rooms(args_reg)
+    let Error(
+        Exceeds(Bound(name: "socket.max_frame", value: 80172u64, limit: 80171u64)),
+    ) = resolve_rooms(arg_plan, c, 1u64, list.new()) else {
+        return Error(16u64)
+    }
+    c.socket.max_frame += 1u64
+    let _ = resolve_rooms(arg_plan, c, 1u64, list.new()) ?=> |_| 17u64
+    Ok(())
+}
+
+@test
+fn room_settings_resolve_program_template_and_place() -> Result[(), ()] {
+    let mut names: List[String] = list.new()
+    list.push(mut names, "web")
+    let envelope_input =
+        b"operator.Settings(place_template: Some(Place(room_live_bytes: Some(80000))), places: Some([(\"web\", Place(room_memberships: Some(9)))]))"
+    let settings = result
+        .unwrap(operator.read(
+        envelope_input,
+        recovery_settings_limits(),
+        "host.hcfg",
+        "web",
+        names,
+        0u64,
+    ))
+    let base = wire_defaults(0u64, std.http_origin.native_origin()).room_policy
+    let chosen = result.unwrap(operator.room_at_open(settings, base))
+    let (PlaceInstance, HostTemplate) = operator.room_field_sources(settings, base) else {
+        fail("room field sources")
+    }
+    assert(chosen.members == 9u32 && chosen.live_bytes == 80000u32)
+    assert(result.unwrap(operator.room_at_open(settings, chosen)) == chosen)
+    let room_input =
+        b"operator.Settings(places: Some([(\"web\", Place(room_msg_blocks: Some(4)))]))"
+    let room_settings = result
+        .unwrap(operator.read(
+        room_input,
+        recovery_settings_limits(),
+        "host.hcfg",
+        "web",
+        names,
+        0u64,
+    ))
+    let direct = result
+        .unwrap(room_policy(RoomRelaySettings(
+        room_msg_blocks: Some(4u64),
+        room_ring_bytes: None,
+        room_memberships: None,
+        room_live_bytes: None,
+    )))
+    if let Error(DuplicateSetting(k)) = operator.room_at_open(room_settings, direct) {
+        if k != "place.room_msg_blocks" {
+            fail("wrong duplicate room assignment")
+        }
+    } else {
+        fail("an explicit default is still a room assignment")
     }
     Ok(())
 }

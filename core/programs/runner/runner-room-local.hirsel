@@ -327,7 +327,12 @@ fn local_enter[S: codec, M: codec](
     let subscriber: Caller = clone(handle.config.caller)
     let mut input = subscription_hold(mut quota, take subscriber, clone(key), take arg)
         ?=> |c| Short(c)
-    input.grants = Some(RoomGrants(root: latest.handle(owner.grants), hooks: owner.link.hooks))
+    input
+        .grants = Some(RoomGrants(
+        members: int.widen(owner.link.policy.members),
+        root: latest.handle(owner.grants),
+        hooks: owner.link.hooks,
+    ))
     let (told, hear): (Sender[Admit], Receiver[Admit]) = channel.new(1u64)
     let closed = latest.new(arc.new(LocalJoin))
     let (token, progress): (Sender[()], Receiver[()]) = channel.new(1u64)

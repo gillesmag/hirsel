@@ -1,5 +1,5 @@
 {
-  "contract": "RUNNER-SPEC sections 3 and 16.3, hirsel.11",
+  "contract": "RUNNER-SPEC sections 3 and 16.3, hirsel.12",
   "oracle": "Derived from codec.md widths. hex is the payload; wire_bytes includes the unmasked server header.",
   "vectors": [
     {
@@ -331,6 +331,13 @@
       "derivation": "Ended tag, sub and Outcome"
     },
     {
+      "name": "ended_refused_room_membership_quota",
+      "type": "Frame",
+      "value": "Ended(0x01020304u32, Refused(RoomMembershipQuota(limit: 8u32)))",
+      "hex": "0700000004030201020000000a00000008000000",
+      "derivation": "Ended tag, sub and Outcome"
+    },
+    {
       "name": "ended_abandoned",
       "type": "Frame",
       "value": "Ended(0x01020304u32, Abandoned)",
@@ -514,6 +521,14 @@
       "hex": "0b0000000100000007000000000000000100000008000000000102030405060708090a0b0c0d0e0f08070605040302010101000000090000000210000000000102030405060708090a0b0c0d0e0f01000000090000000100000002000000aabb01000000090000000102000000cafe010000000a0000000b0000000c000000",
       "derivation": "Live tag and one Part, with 16 incarnation bytes, a little-endian u64 revision and a snapshot byte after you",
       "wire_bytes": 131
+    },
+    {
+      "name": "live_minimum",
+      "type": "Frame",
+      "value": "Live(one(runner.Part(sub: 7u32, kind: Complete(Some(8u32)), incarnation: (0x0706050403020100u64, 0x0f0e0d0c0b0a0908u64), revision: 0x0102030405060708u64, snapshot: true, joined: one((9u32, store.Caller(issuer: 2u8, subject: b(\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f\")))), states: one((9u32, Some(b(\"\")))), msgs: one((9u32, true, b(\"\"))), left: one(10u32), gap: 11u32, lost: 12u32)))",
+      "hex": "0b0000000100000007000000000000000100000008000000000102030405060708090a0b0c0d0e0f08070605040302010101000000090000000240000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f0100000009000000010000000000000001000000090000000100000000010000000a0000000b0000000c000000",
+      "derivation": "Complete with maximal Caller and zero-byte state and message",
+      "wire_bytes": 175
     },
     {
       "name": "send_credit",

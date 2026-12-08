@@ -245,6 +245,8 @@ fn bind_resolved_sizes(mut out: Bytes, sizes: EffectiveSizes) {
             c.n_relay,
             c.room_policy.blocks,
             c.room_policy.ring_bytes,
+            (int.widen(c.room_policy.members) : u64),
+            (int.widen(c.room_policy.live_bytes) : u64),
             c.local_members,
             place.publisher_bytes,
             place.store.share,

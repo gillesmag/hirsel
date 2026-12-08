@@ -2,7 +2,7 @@ pub const ROOM_RING_MIN: u64 = 65536u64
 
 pub const ROOM_RING_MAX: u64 = 1048576u64
 
-const ROOM_RING_HEADER: u64 = 24u64
+const ROOM_RING_HEADER: u64 = 28u64
 
 type RoomRing: send {
     data: Bytes,
@@ -15,7 +15,7 @@ type RingMessage {
     from_peer: u32,
     recv_adm: u64,
     from_slot: u32,
-    room_slot: u8,
+    room_slot: u32,
     direct: bool,
     consumed: bool,
 }
@@ -51,7 +51,7 @@ fn room_ring_append(
     from_peer: u32,
     recv_adm: u64,
     from_slot: u32,
-    room_slot: u8,
+    room_slot: u32,
     direct: bool,
     payload: Bytes,
 ) -> bool {
@@ -65,16 +65,16 @@ fn room_ring_append(
     room_ring_put(mut ring, at + 4u64, int.widen(from_peer), 4u64)
     room_ring_put(mut ring, at + 8u64, recv_adm, 8u64)
     room_ring_put(mut ring, at + 16u64, int.widen(from_slot), 4u64)
-    room_ring_put(mut ring, at + 20u64, int.widen(room_slot), 1u64)
+    room_ring_put(mut ring, at + 20u64, int.widen(room_slot), 4u64)
     room_ring_put(
         mut ring,
-        at + 21u64,
+        at + 24u64,
         if direct {
             1u64
         } else {
             0u64
         },
-        1u64,
+        4u64,
     )
     for i in 0 .. len {
         let offset = room_ring_at(ring, at + ROOM_RING_HEADER + i)
@@ -85,13 +85,13 @@ fn room_ring_append(
 }
 
 fn room_ring_message(ring: RoomRing, at: u64) -> RingMessage {
-    let flags = ring.data[room_ring_at(ring, at + 21u64)]
+    let flags = ring.data[room_ring_at(ring, at + 24u64)]
     RingMessage(
         len: int.truncate(room_ring_word(ring, at, 4u64)),
         from_peer: int.truncate(room_ring_word(ring, at + 4u64, 4u64)),
         recv_adm: room_ring_word(ring, at + 8u64, 8u64),
         from_slot: int.truncate(room_ring_word(ring, at + 16u64, 4u64)),
-        room_slot: ring.data[room_ring_at(ring, at + 20u64)],
+        room_slot: int.truncate(room_ring_word(ring, at + 20u64, 4u64)),
         direct: flags & 1u8 != 0u8,
         consumed: flags & 2u8 != 0u8,
     )
@@ -115,7 +115,7 @@ fn room_ring_emit(ring: RoomRing, at: u64, message: RingMessage, mut out: Bytes)
 }
 
 fn room_ring_consume(mut ring: RoomRing, at: u64) {
-    let flags = room_ring_at(ring, at + 21u64)
+    let flags = room_ring_at(ring, at + 24u64)
     ring.data[flags] |= 2u8
 }
 

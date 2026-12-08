@@ -79,16 +79,17 @@ fn room_owner(
     id: RoomSession,
     owner: WirePort,
 ) -> Result[RoomOwner, Capacity] {
+    let members: u64 = int.widen(link.policy.members)
     let blocks = link.policy.blocks
     let (out, inbox): (Sender[RoomOut], Receiver[RoomOut]) = channel.new(link.policy.owner_tokens)
-    let grants = latest.new(arc.new(empty_room_grants()))
+    let grants = latest.new(arc.new(empty_room_grants(members)))
     let mut free: List[Box[RoomLiveBuffer]] = list.with_capacity(2u64)
     for _ in 0 .. 2u64 {
-        list.push(mut free, box.new(room_live_buffer(link.live_limit)))
+        list.push(mut free, box.new(room_live_buffer(link.live_limit, members)))
     }
-    let mut seats: List[Option[Box[RoomSeat]]] = list.with_capacity(ROOMS_PER_SESSION)
-    let mut pens: List[Option[Box[RoomPen]]] = list.with_capacity(ROOMS_PER_SESSION)
-    for _ in 0 .. ROOMS_PER_SESSION {
+    let mut seats: List[Option[Box[RoomSeat]]] = list.with_capacity(members)
+    let mut pens: List[Option[Box[RoomPen]]] = list.with_capacity(members)
+    for _ in 0 .. members {
         list.push(mut seats, None)
         list.push(mut pens, None)
     }
@@ -151,7 +152,7 @@ fn room_owner(
 }
 
 fn room_owner_slot(owner: RoomOwner, sub: u32) -> Option[u64] {
-    for i in 0 .. ROOMS_PER_SESSION {
+    for i in 0 .. list.len(owner.pens) {
         if let Some(pen) = owner.pens[i] {
             if pen.sub == sub {
                 return Some(i)
@@ -159,6 +160,18 @@ fn room_owner_slot(owner: RoomOwner, sub: u32) -> Option[u64] {
         }
     }
     None
+}
+
+fn full_membership_limit(work: WireWork) -> Option[u32] {
+    let Some(owner) = view work.state.retained.rooms else {
+        return None
+    }
+    for pen in owner.pens {
+        if let None = pen {
+            return None
+        }
+    }
+    Some(owner.link.policy.members)
 }
 
 fn room_owner_join(
@@ -169,20 +182,20 @@ fn room_owner_join(
     take caller: Caller,
 ) -> Result[(), Refusal] {
     let mut available = 0u64
-    while available < ROOMS_PER_SESSION {
+    while available < list.len(owner.pens) {
         if let None = owner.pens[available] {
             break
         }
         available += 1u64
     }
-    if available == ROOMS_PER_SESSION {
-        return Error(NotAllowed)
+    if available == list.len(owner.pens) {
+        return Error(RoomMembershipQuota(limit: owner.link.policy.members))
     }
     let RoomRequest(key: take key, codec: take codec, bounds) = take req
     let state_size: u64 = int.widen(bounds.state)
     let state: Bytes = list.with_capacity(state_size)
     let carried_state: Bytes = list.with_capacity(state_size)
-    let room_slot: u8 = int.narrow(available)
+    let room_slot: u32 = int.narrow(available)
     let carrier = box
         .new(RoomCarrier(
         room_slot,
@@ -317,7 +330,7 @@ fn room_owner_regrant(mut owner: RoomOwner) {
         return
     }
     owner.marked = Some(mark)
-    for i in 0 .. ROOMS_PER_SESSION {
+    for i in 0 .. list.len(owner.pens) {
         let Some(take reserved) = list.set(mut owner.pens, i, None) else {
             continue
         }
@@ -687,7 +700,11 @@ fn wire_room_subscribe[G: send](
         take request,
         take caller,
     )
-    let grants = RoomGrants(root: latest.handle(owned.grants), hooks: owned.link.hooks)
+    let grants = RoomGrants(
+        members: int.widen(owned.link.policy.members),
+        root: latest.handle(owned.grants),
+        hooks: owned.link.hooks,
+    )
     work.state.retained.rooms = Some(take owned)
     if let Error(take refusal) = take installed {
         wire_end(mut s, mut work.state.writes.output, sub, Refused(take refusal))
@@ -712,7 +729,7 @@ fn wire_room_sync[G: send](s: WireSession[G], mut work: WireWork) {
 }
 
 fn room_owner_sync(mut rooms: RoomOwner, pending: Option[u32], subs: List[(u32, u64)]) {
-    for i in 0 .. ROOMS_PER_SESSION {
+    for i in 0 .. list.len(rooms.pens) {
         let sub = match rooms.pens[i] {
             Some(pen) => pen.sub,
             None => continue

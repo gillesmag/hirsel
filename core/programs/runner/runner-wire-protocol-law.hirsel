@@ -157,7 +157,7 @@ fn protocol_serve(take job: ProtocolServing) -> Result[(), std.wsock.Error] wait
     )
 }
 
-// What an offer earns: hirsel.11 selected, the neutral hirsel selected and Close 4405, or 400.
+// What an offer earns: hirsel.12 selected, the neutral hirsel selected and Close 4405, or 400.
 type ProtocolAnswer: key = Current | Revision | BadRequest | ResetBookmark(u64, u32, u64)
 
 fn protocol_exchange(
@@ -285,7 +285,7 @@ fn protocol_exchange(
     // A refusal may close as soon as it has the HTTP head. Queue the full pipeline first.
     let mut owner = task.spawn(tasks, bytes allowance, take job, protocol_serve)
     let expected = if current {
-        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.11\r\n\r\n"
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel.12\r\n\r\n"
     } else if answer == Revision {
         // RFC 6455 §5.5.1: an unmasked Close, payload 4405 then the reason; the stream then ends.
         b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: hirsel\r\n\r\n\x88\x0e\x11\x35WireRevision"
@@ -381,7 +381,7 @@ fn protocol_policy_close(response: Bytes, at: u64) -> bool {
 }
 
 @test
-fn test_refuse_hirsel_10(
+fn test_refuse_hirsel_11(
     d: Dir,
     tasks: Tasks,
     clock: Clock,
@@ -395,7 +395,7 @@ fn test_refuse_hirsel_10(
         random,
         network,
         false,
-        b"hirsel.10, hirsel",
+        b"hirsel.11, hirsel",
         Revision,
         false,
     )
@@ -406,7 +406,7 @@ fn test_refuse_hirsel_10(
             random,
             network,
             true,
-            b"hirsel.10",
+            b"hirsel.11",
             BadRequest,
             false,
         ) {
@@ -439,7 +439,7 @@ fn test_refuse_future_bookmark(
             random,
             network,
             false,
-            b"hirsel.11",
+            b"hirsel.12",
             bookmark,
             false,
         ) {
@@ -458,12 +458,12 @@ fn test_upgrade_protocol(
     network: Net,
 ) -> Result[(), (bool, u64)] waits {
     let cases = [
-        (b"hirsel.1, hirsel.11, hirsel.2", Current),
-        (b"hirsel.11, hirsel.2", Current),
-        (b"hirsel.2, hirsel.11", Current),
-        (b"hirsel.11, hirsel", Current),
-        (b"hirsel, hirsel.11", Current),
-        (b"hirsel.10, hirsel", Revision),
+        (b"hirsel.1, hirsel.12, hirsel.2", Current),
+        (b"hirsel.12, hirsel.2", Current),
+        (b"hirsel.2, hirsel.12", Current),
+        (b"hirsel.12, hirsel", Current),
+        (b"hirsel, hirsel.12", Current),
+        (b"hirsel.11, hirsel", Revision),
         (b"hirsel", Revision),
         (b"", BadRequest),
         (b"unrelated", BadRequest),
@@ -472,8 +472,8 @@ fn test_upgrade_protocol(
         (b"hirsel.5", BadRequest),
         (b"hirsel.6", BadRequest),
         (b"hirsel.7", BadRequest),
-        (b"hirsel.10", BadRequest),
-        (b"Hirsel, hirsel.12", BadRequest),
+        (b"hirsel.11", BadRequest),
+        (b"Hirsel, hirsel.13", BadRequest),
     ]
     for routed in [false, true] {
         for i in 0 .. 16u64 {
@@ -492,7 +492,7 @@ fn test_upgrade_protocol(
             }
         }
     }
-    if !protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.11", Current, true) {
+    if !protocol_exchange(d, tasks, clock, random, network, false, b"hirsel.12", Current, true) {
         return Error((false, 15u64))
     }
     Ok(())

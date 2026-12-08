@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the Runner's hirsel.11 byte oracle directly from the wire widths."""
+"""Generate the Runner's hirsel.12 byte oracle directly from the wire widths."""
 import argparse
 import json
 from pathlib import Path
@@ -177,7 +177,8 @@ def vectors():
                 ('not_allowed', 'NotAllowed', b''), ('request_mismatch', 'RequestMismatch', b''),
                 ('history_unavailable', 'HistoryUnavailable', b''),
                 ('stream_future', f'StreamFuture(0x{NOW:016x}u64)', pack('<Q', NOW)),
-                ('behind', f'Behind({HPOSITION})', APPLIED)]
+                ('behind', f'Behind({HPOSITION})', APPLIED),
+                ('room_membership_quota', 'RoomMembershipQuota(limit: 8u32)', u32(8))]
     for tag, (name, value, payload) in enumerate(refusals):
         outcomes.append(('refused_' + name, f'Refused({value})', pack('<II', 2, tag) + payload))
     outcomes.extend([('abandoned', 'Abandoned', u32(3)), ('in_doubt', 'InDoubt', u32(4))])
@@ -246,6 +247,15 @@ def vectors():
                  'left: one(10u32), gap: 11u32, lost: 12u32)')
     frame('live_all_fields', f'Live(one({part_expr}))', u32(11) + seq([part]),
           'Live tag and one Part, with 16 incarnation bytes, a little-endian u64 revision and a snapshot byte after you', True)
+    # Replacing the 16-byte subject with its maximum and removing the two two-byte
+    # bodies gives the exact fixed requirement of a Complete carrying both fields.
+    max_subject = bytes(range(64))
+    frame_min = (u32(11) + seq([pack('<II', 7, 0) + optional(u32(8)) + incarnation + pack('<QB', V, 1)
+                 + seq([pack('<IB', 9, 2) + blob(max_subject)]) + seq([u32(9) + optional(blob(b''))])
+                 + seq([pack('<IB', 9, 1) + blob(b'')]) + seq([u32(10)]) + pack('<II', 11, 12)]))
+    assert len(frame_min) == 171
+    expression = part_expr.replace(subject.hex(), max_subject.hex()).replace('b("aabb")', 'b("")').replace('b("cafe")', 'b("")')
+    frame('live_minimum', f'Live(one({expression}))', frame_min, 'Complete with maximal Caller and zero-byte state and message', True)
     frame('send_credit', f'SendCredit({HV})', pack('<IQ', 16, V),
           'SendCredit tag and the session total as a little-endian u64', True)
     return cases
@@ -284,7 +294,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', required=True, type=Path)
     args = parser.parse_args()
-    document = dict(contract='RUNNER-SPEC sections 3 and 16.3, hirsel.11',
+    document = dict(contract='RUNNER-SPEC sections 3 and 16.3, hirsel.12',
                     oracle='Derived from codec.md widths. hex is the payload; wire_bytes includes the unmasked server header.',
                     vectors=vectors())
     (RUNNER / 'frame-vectors.json').write_text(json.dumps(document, indent=2) + '\n')
