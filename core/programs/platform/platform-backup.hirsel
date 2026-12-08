@@ -32,6 +32,7 @@ fn empty_vol() -> Vol {
         clean_pending: None,
         admit: None,
         backup: None,
+        last_hub_request: None,
         owed: list.new(),
         awake: None,
     )

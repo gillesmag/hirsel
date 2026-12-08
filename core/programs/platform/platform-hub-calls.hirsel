@@ -1,0 +1,762 @@
+// Catalog checks the installed source at admission, dispatch and reply release. The
+// Launcher owns the target execution's immutable descriptor across Catalog attachments.
+type CalledGrant: codec + key + send {
+    hub: launcher.Group,
+    activation: u64,
+    assembly: Bytes,
+    store_id: (u64, u64),
+    source: runner.HubClassScope,
+    source_assembly: Bytes,
+    source_template: Option[Bytes],
+    parameter: String,
+    position: u64,
+    target: runner.HubClassScope,
+}
+
+type CallerWait: send = Awaiting | Cancelling | Abandoned
+
+type CallStage: send = Waiting | Forwarded(launcher.Child, runner.HubTicket, CallerWait)
+
+type PendingCall: send {
+    child: launcher.Child,
+    n: u64,
+    grant: CalledGrant,
+    end_ns: u64,
+    local_end: u64,
+    arg: Bytes,
+    charged: u64,
+    stage: CallStage,
+}
+
+type HubCalls {
+    session: Option[Inline[u8, 16]],
+    sequence: u64,
+    reservation: u64,
+    bytes: u64,
+    pending: Map[u64, PendingCall],
+    reading: Map[launcher.Child, ()],
+    relaunch: Map[String, bool],
+    origin: Option[u64],
+}
+
+fn empty_hub_calls() -> HubCalls {
+    HubCalls(
+        session: None,
+        sequence: 0u64,
+        reservation: 0u64,
+        bytes: 0u64,
+        pending: map.new(),
+        reading: map.new(),
+        relaunch: map.new(),
+        origin: None,
+    )
+}
+
+pub fn set_hub_clock(mut h: Host, clock: Clock) {
+    h.calls.origin = runner.lifecycle_origin(clock)
+}
+
+fn begin_hub_session(mut h: Host) {
+    let origin = h.calls.origin
+    let mut nonce: Bytes = list.with_capacity(16u64)
+    host.random(h.random, mut nonce)
+    let mut session: Inline[u8, 16] = [0u8; 16]
+    for i in 0u64 .. 16u64 {
+        session[i] = nonce[i]
+    }
+    h.calls = empty_hub_calls()
+    h.calls.origin = origin
+    h.calls.session = Some(session)
+}
+
+fn call_class_scope(h: Host, id: ClassId) -> Result[runner.HubClassScope, u8] waits {
+    let reader = store.reader(h.db) ?=> |_| 5u8
+    let snap = store.snapshot(h.db)
+    let tag = runner.place_class_tag(id.hub, id.param)
+    let found = store.get(reader, snap, h.t.class_tags, tag) ?=> |_| 5u8
+    let Some(owner) = found else {
+        return Error(4u8)
+    }
+    if !same_class(owner, id) {
+        return Error(4u8)
+    }
+    let line = store.get(reader, snap, h.t.classes, id) ?=> |_| 5u8
+    let Some(row) = line else {
+        return Error(3u8)
+    }
+    if option.is_some(row.ending) || option.is_some(row.pending) {
+        return Error(3u8)
+    }
+    let saved = store.get(reader, snap, h.t.class_fences, tag) ?=> |_| 5u8
+    let mut full: Inline[u8, 5] = [0u8; 5]
+    for i in 0u64 .. 5u64 {
+        full[i] = tag[i]
+    }
+    Ok(runner.HubClassScope(
+        class_name: string.from(id.param),
+        tag: full,
+        fence: option.unwrap_or(take saved, b""),
+    ))
+}
+
+fn delegated_target(
+    bindings: List[launcher.Binding],
+    ceiling: List[operator.CeilingBinding],
+    parameter: String,
+    position: u64,
+    source: String,
+) -> Result[String, u8] {
+    for b in bindings {
+        if int.widen(b.slot) != position
+            || b.param != parameter
+            || b.kind != Places
+            || list.len(b.values) != 1u64
+            || b.values[0u64] == source {
+            continue
+        }
+        if option.is_some(unapproved_binding(ceiling, [clone(b)])) {
+            return Error(4u8)
+        }
+        return Ok(string.from(b.values[0u64]))
+    }
+    Error(4u8)
+}
+
+type CalledSource: send {
+    hub: String,
+    class: runner.HubClassScope,
+    assembly: Bytes,
+    template: Option[Bytes],
+    target: String,
+}
+
+fn called_source(
+    h: Host,
+    child: launcher.Child,
+    parameter: String,
+    position: u64,
+) -> Result[CalledSource, u8] waits {
+    let Serving(gen) = child.role else {
+        return Error(4u8)
+    }
+    let Some(row) = group_row(h, child.group.name) ?=> |_| 5u8 else {
+        return Error(3u8)
+    }
+    let Some(class) = view row.class else {
+        return Error(4u8)
+    }
+    let Some(v) = map.get(h.vol, child.group.name) else {
+        return Error(3u8)
+    }
+    let Some(run) = view v.run else {
+        return Error(3u8)
+    }
+    if row.incarnation != child.group.incarnation
+        || serving_ready(h, child.group.name) != Some(gen)
+        || run.gen != gen
+        || run.selected.activation != row.activation
+        || run.selected.assembly != row.assembly
+        || option.is_some(row.retiring)
+        || option.is_some(row.capture_gen)
+        || option.is_some(v.cut)
+        || draining_for_cut(v)
+        || option.is_some(row.record) {
+        return Error(3u8)
+    }
+    if runner.place_key_tag(child.group.name)
+        != Some(runner.place_class_tag(class.hub, class.param)) {
+        return Error(4u8)
+    }
+    let source_scope = call_class_scope(h, class)?
+    if option.is_some(v.deposed) || option.is_some(row.recovery) || list.len(row.moved) != 0u64 {
+        return Error(3u8)
+    }
+    let found = class_catalog_row(h, class) ?=> |_| 5u8
+    let Some(line) = view found else {
+        return Error(3u8)
+    }
+    let target_name = match (view line.code, view row.class_template) {
+        (Pinned(_), None) => match view row.class_called {
+            Some(slots) => delegated_target(slots, line.ceiling, parameter, position, class.param)?,
+            None => return Error(4u8),
+        },
+        (Published(roots, _), Some(recipe)) => {
+            let Some(i) = held_template(line, recipe) else {
+                return Error(4u8)
+            }
+            let t = view line.published[i]
+            if t.assembly != row.assembly || !template_allowed(t, line.ceiling, roots) {
+                return Error(4u8)
+            }
+            delegated_target(t.bindings, line.ceiling, parameter, position, class.param)?
+        },
+        _ => return Error(4u8),
+    }
+    Ok(CalledSource(
+        hub: string.from(class.hub),
+        class: take source_scope,
+        assembly: clone(row.assembly),
+        template: clone(row.class_template),
+        target: take target_name,
+    ))
+}
+
+fn current_call_grant(
+    h: Host,
+    child: launcher.Child,
+    parameter: String,
+    position: u64,
+) -> Result[CalledGrant, u8] waits {
+    let source = called_source(h, child, parameter, position)?
+    let hub_row = group_row(h, source.hub) ?=> |_| 5u8
+    let Some(hub) = view hub_row else {
+        return Error(3u8)
+    }
+    if option.is_some(hub.class)
+        || option.is_some(hub.retiring)
+        || option.is_some(hub.capture_gen)
+        || option.is_some(hub.record)
+        || option.is_some(hub.recovery)
+        || list.len(hub.moved) != 0u64 {
+        return Error(5u8)
+    }
+    let reader = store.reader(h.db) ?=> |_| 5u8
+    let snap = store.snapshot(h.db)
+    if let Some(d) = store.get(reader, snap, h.t.active, source.hub) ?=> |_| 5u8 {
+        let Some(request) = store.get(reader, snap, h.t.requests, d) ?=> |_| 5u8 else {
+            return Error(5u8)
+        }
+        if let DrainingClasses = request.status {
+            return Error(3u8)
+        }
+    }
+    if let Some(v) = map.get(h.vol, source.hub) {
+        if v.failing
+            || option.is_some(v.deposed)
+            || option.is_some(v.cut)
+            || option.is_some(v.control)
+            || draining_for_cut(v) {
+            return Error(5u8)
+        }
+    }
+    let Some(store_id) = hub.store_id else {
+        return Error(5u8)
+    }
+    if option.is_some(fleet_bucket(h)) {
+        let seat = launch_seat(h, source.hub, hub.incarnation) ?=> |_| 5u8
+        if !seat.standalone && option.is_none(seat.place) {
+            return Error(5u8)
+        }
+    }
+    let target = call_class_scope(
+        h,
+        ClassId(hub: string.from(source.hub), param: string.from(source.target)),
+    )?
+    Ok(CalledGrant(
+        hub: group_of(source.hub, hub.incarnation),
+        activation: hub.activation,
+        assembly: clone(hub.assembly),
+        store_id,
+        source: clone(source.class),
+        source_assembly: clone(source.assembly),
+        source_template: clone(source.template),
+        parameter: string.from(parameter),
+        position,
+        target: take target,
+    ))
+}
+
+fn hub_ready_child(h: Host, grant: CalledGrant) -> Option[launcher.Child] {
+    let v = map.get(h.vol, grant.hub.name)?
+    let Some(run) = view v.run else {
+        return None
+    }
+    if serving_ready(h, grant.hub.name) != Some(run.gen)
+        || option.is_some(v.cut)
+        || run.selected.assembly != grant.assembly
+        || run.selected.activation != grant.activation {
+        return None
+    }
+    Some(child_of(grant.hub.name, grant.hub.incarnation, run.gen))
+}
+
+// A forwarded ticket still owns its worker credit when the source has stopped waiting.
+fn class_has_hub_workers(h: Host, class: ClassId) -> bool noalloc {
+    for (_, call) in h.calls.pending {
+        if let Forwarded(..) = view call.stage {
+            if call.grant.hub.name == class.hub
+                && (
+                    call.grant.source.class_name == class.param
+                        || call.grant.target.class_name == class.param
+                ) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn draining_for_cut(v: Vol) -> bool noalloc {
+    if let Some(Prep(stage: WaitingHubWorkers(..), ..)) = view v.prep {
+        return true
+    }
+    false
+}
+
+fn group_has_hub_workers(h: Host, name: String) -> bool noalloc {
+    for (_, call) in h.calls.pending {
+        if let Forwarded(..) = view call.stage {
+            if call.child.group.name == name || call.grant.hub.name == name {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn issue_hub_call(
+    mut h: Host,
+    child: launcher.Child,
+    n: u64,
+    parameter: String,
+    packet: Bytes,
+    mut out: List[launcher.Request],
+) -> Result[(), u8] waits {
+    let Serving(gen) = child.role else {
+        return Error(4u8)
+    }
+    if let Some(v) = map.get(h.vol, child.group.name) {
+        if let Some((g, high)) = v.last_hub_request {
+            if gen == g && n <= high {
+                return Ok(())
+            }
+        }
+    }
+    let mut at = 1u64
+    let position = place_word(packet, mut at) ?=> |_| 22u8
+    let end_ns = place_word(packet, mut at) ?=> |_| 22u8
+    let arg = place_field(packet, mut at) ?=> |_| 22u8
+    if at != list.len(packet) {
+        return Error(22u8)
+    }
+    if arg.end - arg.start > 65536u64 {
+        return Error(21u8)
+    }
+    let Some(origin) = h.calls.origin else {
+        return Error(5u8)
+    }
+    if option.is_none(h.calls.session) {
+        return Error(5u8)
+    }
+    let deadline = int.saturating_sub(end_ns, origin)
+    if deadline <= h.observed_mono_ns {
+        return Error(20u8)
+    }
+    if deadline - h.observed_mono_ns > 10000000000u64 {
+        return Error(22u8)
+    }
+    let grant = current_call_grant(h, child, parameter, position)?
+    let mut v = vol_read(h, child.group.name)
+    v.last_hub_request = Some((gen, n))
+    vol_put(mut h, child.group.name, take v)
+    let mut count = 0u64
+    for (_, call) in h.calls.pending {
+        if launcher.same_group(call.child.group, child.group) {
+            return Error(10u8)
+        }
+        if launcher.same_group(call.grant.hub, grant.hub) {
+            count += 1u64
+        }
+    }
+    // Reserve the largest encoded reply, codec and socket copies, query response, indices
+    // and both endpoint envelopes before any wake. A cancellation retains this credit.
+    let charge = 4u64 * (list.len(packet) + 65537u64 + list.len(plan_bytes(grant)) + 512u64)
+        + 2u64 * 1048576u64
+    if count >= 32u64
+        || map.len(h.calls.pending) >= 1024u64
+        || charge > 268435456u64 - h.calls.bytes {
+        return Error(10u8)
+    }
+    let id = int.checked_add(h.calls.reservation, 1u64) ?=> |_| 10u8
+    h.calls.reservation = id
+    h.calls.bytes += charge
+    let hub = string.from(grant.hub.name)
+    map.insert(
+        mut h.calls.pending,
+        id,
+        PendingCall(
+            child: clone(child),
+            n,
+            grant: take grant,
+            end_ns,
+            local_end: deadline,
+            arg: clone(field_bytes(packet, arg)),
+            charged: charge,
+            stage: Waiting,
+        ),
+    )
+    let now = Now(wall_ms: h.observed_ms, mono_ns: h.observed_mono_ns)
+    if let Error(why) = wake_cause(mut h, hub, Operator, now, mut out) {
+        let _ = map.remove(mut h.calls.pending, id)
+        h.calls.bytes -= charge
+        return Error(
+            match why {
+                Busy(_) | Full(_) => 10u8,
+                _ => 5u8
+            },
+        )
+    }
+    Ok(())
+}
+
+fn release_hub_call(mut h: Host, id: u64, take reply: Bytes, mut out: List[launcher.Request]) {
+    let Some(take call) = map.remove(mut h.calls.pending, id) else {
+        return
+    }
+    h.calls.bytes -= call.charged
+    if let Forwarded(_, _, Abandoned) = call.stage {
+        return
+    }
+    list.push(mut out, PlacesAnswered(clone(call.child), call.n, take reply))
+}
+
+type CallProgress =
+    Keep
+    | BeforeDispatch(u8)
+    | ReadTable(launcher.Child)
+    | CancelCall(launcher.Child, runner.HubTicket, bool, bool)
+
+fn call_progress(h: Host, call: PendingCall) -> CallProgress waits {
+    if let Forwarded(target, ticket, wait) = view call.stage {
+        let expired = h.observed_mono_ns >= call.local_end
+        match wait {
+            Awaiting if expired
+                || !result
+                    .is_ok(verify_call(
+                    h,
+                    call,
+                    target,
+                )) => return CancelCall(clone(target), ticket, true, expired),
+            Cancelling if expired => return CancelCall(clone(target), ticket, false, true),
+            _ => return Keep,
+        }
+    }
+    if h.observed_mono_ns >= call.local_end {
+        return BeforeDispatch(20u8)
+    }
+    match current_call_grant(h, call.child, call.grant.parameter, call.grant.position) {
+        Ok(g) if g == call.grant => (),
+        Ok(_) => return BeforeDispatch(4u8),
+        Error(tag) => return BeforeDispatch(tag),
+    }
+    if let Some(take target) = hub_ready_child(h, call.grant) {
+        if !map.contains(h.calls.reading, target) {
+            return ReadTable(take target)
+        }
+    }
+    Keep
+}
+
+fn schedule_hub_calls(mut h: Host, mut out: List[launcher.Request]) waits {
+    let mut ids: List[u64] = list.new()
+    for (id, _) in h.calls.pending {
+        list.push(mut ids, id)
+    }
+    for id in ids {
+        let progress = {
+            let Some(call) = map.get(h.calls.pending, id) else {
+                continue
+            }
+            call_progress(h, call)
+        }
+        match take progress {
+            Keep => (),
+            BeforeDispatch(tag) => release_hub_call(mut h, id, place_tag(tag), mut out),
+            ReadTable(take child) => {
+                map.insert(mut h.calls.reading, clone(child), ())
+                list.push(mut out, ReadHubBindings(take child))
+            },
+            CancelCall(take target, ticket, send_cancel, expired) => {
+                let Some(take held) = map.remove(mut h.calls.pending, id) else {
+                    continue
+                }
+                let mut slot = take held
+                slot.stage = Forwarded(
+                    clone(target),
+                    ticket,
+                    if expired {
+                        Abandoned
+                    } else {
+                        Cancelling
+                    },
+                )
+                if send_cancel {
+                    list.push(mut out, Command(take target, HostHubCancel(ticket)))
+                }
+                if expired {
+                    list.push(mut out, PlacesAnswered(clone(slot.child), slot.n, b"\x18"))
+                }
+                map.insert(mut h.calls.pending, id, take slot)
+            },
+        }
+    }
+}
+
+fn installed_row(h: Host, table: runner.HubBindings, grant: CalledGrant) -> Option[u32] {
+    if table.hub != grant.hub.name
+        || table.activation != grant.activation
+        || bytebuf.view_inline(table.catalog_instance, 0, 16) != h.catalog_instance {
+        return None
+    }
+    for i in 0u64 .. list.len(table.rows) {
+        let row = view table.rows[i]
+        if row.source != grant.source
+            || row.position != grant.position
+            || row.parameter != grant.parameter {
+            continue
+        }
+        match (row.source_template, view grant.source_template) {
+            (None, None) => (),
+            (Some(hash), Some(want)) if bytebuf.view_inline(hash, 0, 32) == want => (),
+            _ => continue,
+        }
+        if let DelegatedPlaces(target) = view row.endpoint {
+            if target == grant.target {
+                return Some(int.narrow(i))
+            }
+        }
+    }
+    None
+}
+
+fn verify_call(h: Host, call: PendingCall, target: launcher.Child) -> Result[(), u8] waits {
+    let checked = current_call_grant(h, call.child, call.grant.parameter, call.grant.position)?
+    if checked != call.grant || hub_ready_child(h, checked) != Some(clone(target)) {
+        return Error(3u8)
+    }
+    Ok(())
+}
+
+fn installed_hub_bindings(
+    mut h: Host,
+    child: launcher.Child,
+    raw: Bytes,
+    mut out: List[launcher.Request],
+) waits {
+    if option.is_none(map.remove(mut h.calls.reading, child)) {
+        return
+    }
+    let codec: std.codec.Codec[runner.HubBindings] = std.codec.of()
+    let table = if list.len(raw) <= 1048576u64 {
+        match std.codec.decode(codec, raw) {
+            Ok(take t) => Some(take t),
+            Error(_) => None
+        }
+    } else {
+        None
+    }
+    let mut ids: List[u64] = list.new()
+    for (id, call) in h.calls.pending {
+        if let Waiting = call.stage {
+            if launcher.same_group(call.grant.hub, child.group)
+                && hub_ready_child(h, call.grant) == Some(clone(child)) {
+                list.push(mut ids, id)
+            }
+        }
+    }
+    for id in ids {
+        let checked: Result[u32, u8] = {
+            let Some(call) = map.get(h.calls.pending, id) else {
+                continue
+            }
+            if h.observed_mono_ns >= call.local_end {
+                Error(20u8)
+            } else if let Error(tag) = verify_call(h, call, child) {
+                Error(tag)
+            } else if let Some(t) = view table {
+                match installed_row(h, t, call.grant) {
+                    Some(i) => Ok(i),
+                    None => Error(4u8)
+                }
+            } else {
+                Error(4u8)
+            }
+        }
+        let binding = match checked {
+            Ok(index) => index,
+            Error(tag) => {
+                release_hub_call(mut h, id, place_tag(tag), mut out)
+                continue
+            },
+        }
+        let Some(next) = int.checked_add(h.calls.sequence, 1u64) else {
+            release_hub_call(mut h, id, b"\x0a", mut out)
+            continue
+        }
+        let Some(session) = h.calls.session else {
+            return
+        }
+        let Some(take held) = map.remove(mut h.calls.pending, id) else {
+            continue
+        }
+        let mut sending = take held
+        let Serving(gen) = sending.child.role else {
+            fail("non-serving Hub source")
+        }
+        let ticket: runner.HubTicket = (session, next)
+        h.calls.sequence = next
+        sending.stage = Forwarded(clone(child), ticket, Awaiting)
+        {
+            let g = view sending.grant
+            list.push(
+                mut out,
+                Command(
+                    clone(child),
+                    HostHubCall(
+                        ticket,
+                        string.from(sending.child.group.name),
+                        sending.child.group.incarnation,
+                        gen,
+                        string.from(g.source.class_name),
+                        clone(g.source.fence),
+                        g.store_id.0,
+                        g.store_id.1,
+                        g.activation,
+                        binding,
+                        sending.end_ns,
+                        replace(mut sending.arg, b""),
+                    ),
+                ),
+            )
+        }
+        map.insert(mut h.calls.pending, id, take sending)
+    }
+}
+
+fn hub_answer(
+    mut h: Host,
+    target: launcher.Child,
+    ticket: runner.HubTicket,
+    take reply: Bytes,
+    mut out: List[launcher.Request],
+) waits {
+    if h.calls.session != Some(ticket.0) {
+        return
+    }
+    let mut found: Option[u64] = None
+    for (id, call) in h.calls.pending {
+        if let Forwarded(selected, expected, _) = view call.stage {
+            if expected == ticket && launcher.same_child(selected, target) {
+                found = Some(id);
+                break
+            }
+        }
+    }
+    let Some(id) = found else {
+        return
+    }
+    let definitive = list.len(reply) == 1u64
+        && match reply[0u64] {
+            3u8 | 4u8 | 5u8 | 10u8 | 20u8 | 21u8 | 22u8 => true,
+            _ => false,
+        }
+    let allowed = {
+        let Some(call) = map.get(h.calls.pending, id) else {
+            return
+        }
+        let g = view call.grant
+        if h.observed_mono_ns >= call.local_end {
+            false
+        } else if definitive {
+            match called_source(h, call.child, g.parameter, g.position) {
+                Ok(
+                    s,
+                ) => s.hub == g.hub.name
+                    && s.class == g.source
+                    && s.assembly == g.source_assembly
+                    && s.template == g.source_template
+                    && s.target == g.target.class_name,
+                Error(_) => false,
+            }
+        } else if let Forwarded(_, _, Awaiting) = view call.stage {
+            result.is_ok(verify_call(h, call, target))
+        } else {
+            false
+        }
+    }
+    let (source_class, target_class, caller_name) = {
+        let Some(call) = map.get(h.calls.pending, id) else {
+            return
+        }
+        let g = view call.grant
+        (
+            ClassId(hub: string.from(g.hub.name), param: string.from(g.source.class_name)),
+            ClassId(hub: string.from(g.hub.name), param: string.from(g.target.class_name)),
+            string.from(call.child.group.name),
+        )
+    }
+    let body = if allowed && list.len(reply) > 0u64 && list.len(reply) <= 65537u64 {
+        if definitive || reply[0u64] == 0u8 || reply == b"\x17" || reply == b"\x18" {
+            take reply
+        } else {
+            b"\x18"
+        }
+    } else {
+        b"\x18"
+    }
+    release_hub_call(mut h, id, take body, mut out)
+    let now = Now(wall_ms: h.observed_ms, mono_ns: h.observed_mono_ns)
+    for class in [source_class, target_class] {
+        let driven = match class_record(h, class) {
+            Ok(Some(c)) if option.is_some(c.ending) => class_drive(mut h, class, mut out),
+            Error(take e) => Error(take e),
+            _ => Ok(()),
+        }
+        if let Error(e) = driven {
+            if retryable_store_error(e) {
+                defer_class_drop(mut h, class.hub)
+            }
+        }
+    }
+    resume_class_drop(mut h, target.group.name, now, mut out)
+    for group in [caller_name, string.from(target.group.name)] {
+        if group_has_hub_workers(h, group) {
+            continue
+        }
+        if let Some(take p) = prep_of(h, group) {
+            if let WaitingHubWorkers(head, take digest, delivered) = clone(p.stage) {
+                prep_pending(mut h, group, take p, head, digest, delivered, mut out)
+            }
+        }
+        if let Some(probe) = map.remove(mut h.calls.relaunch, group) {
+            if option.is_none(run_gen(h, group)) {
+                if let Some(WakeRow(wake: Dirty(_), ..)) = wake_row(h, group) {
+                    launch_or_retry(mut h, group, probe, now.mono_ns, mut out)
+                }
+            }
+        }
+        if option.is_some(queued_at(h, group)) {
+            retry_queue(mut h, now, mut out)
+        }
+        if let Some(take cut) = cut_of(h, group) {
+            if let CutCommit = cut.pending {
+                if option.is_none(cut.retry_at) {
+                    commit_cut(mut h, group, take cut, now, mut out)
+                }
+            }
+        }
+    }
+}
+
+fn hub_timer(h: Host, prior: Option[u64]) -> Option[u64] {
+    let mut next = prior
+    for (_, call) in h.calls.pending {
+        if let Forwarded(_, _, Abandoned) = call.stage {
+            continue
+        }
+        if option.is_none(next) || call.local_end < option.unwrap(next) {
+            next = Some(call.local_end)
+        }
+    }
+    next
+}

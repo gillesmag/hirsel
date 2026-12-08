@@ -1,0 +1,188 @@
+type CalledSlot: send {
+    source: String,
+    template: Option[Inline[u8, 32]],
+    parameter: String,
+    position: u64,
+    target: String,
+}
+
+type HubGrants: send {
+    classes: List[launcher.ClassBound],
+    table: Option[runner.HubBindings],
+}
+
+fn empty_hub_grants() -> HubGrants {
+    HubGrants(classes: list.new(), table: None)
+}
+
+fn append_called_slots(
+    mut slots: List[CalledSlot],
+    source: String,
+    template: Option[Inline[u8, 32]],
+    ceiling: List[operator.CeilingBinding],
+    bindings: List[launcher.Binding],
+) -> Result[(), Refused] {
+    for b in bindings {
+        if b.kind != Places || list.len(b.values) != 1u64 {
+            continue
+        }
+        if option.is_some(unapproved_binding(ceiling, [clone(b)])) {
+            continue
+        }
+        if list.len(slots) >= 16384u64 {
+            return Error(Denied("Hub binding table exceeds 1 MiB"))
+        }
+        list.push(
+            mut slots,
+            CalledSlot(
+                source: string.from(source),
+                template,
+                parameter: string.from(b.param),
+                position: int.widen(b.slot),
+                target: string.from(b.values[0u64]),
+            ),
+        )
+    }
+    Ok(())
+}
+
+// The `ClassBound` list a Hub's serving launch carries (9424 §11.3). Refuses any live class
+// created before A4 (missing its `class_tags` routing entry).
+fn hub_launch_grants(h: Host, hub: String) -> Result[HubGrants, Refused] waits {
+    let reader = st(store.reader(h.db))?
+    let snap = store.snapshot(h.db)
+    let mut rows = st(store.scan(
+        reader,
+        snap,
+        h.t.classes,
+        Included(ClassId(hub: string.from(hub), param: string.new())),
+        Unbounded,
+    ))?
+    let mut out: List[launcher.ClassBound] = list.new()
+    let mut scopes: Map[String, runner.HubClassScope] = map.new()
+    let mut called: List[CalledSlot] = list.new()
+    let mut front_origin: Option[String] = None
+    while let Some((k, c)) = st(store.next(reader, mut rows))? {
+        if k.hub != hub {
+            break
+        }
+        if option.is_some(c.ending) {
+            continue
+        }
+        let tag = runner.place_class_tag(k.hub, k.param)
+        let registered = match st(store.get(reader, snap, h.t.class_tags, tag))? {
+            Some(owner) => same_class(owner, k),
+            None => false,
+        }
+        if !registered {
+            return Error(Denied(
+                "class registry is node-local; remove the class and approve it again",
+            ))
+        }
+        let fence = match st(store.get(reader, snap, h.t.class_fences, tag))? {
+            Some(take found) => take found,
+            None => list.new(),
+        }
+        let mut full_tag: Inline[u8, 5] = [0u8; 5]
+        for i in 0u64 .. 5u64 {
+            full_tag[i] = tag[i]
+        }
+        map.insert(
+            mut scopes,
+            string.from(k.param),
+            runner.HubClassScope(
+                class_name: string.from(k.param),
+                tag: full_tag,
+                fence: clone(fence),
+            ),
+        )
+        match view c.code {
+            Pinned(_) => {
+                if let Some(built) = view c.image {
+                    if let Some(slots) = view built.selection.called {
+                        append_called_slots(mut called, k.param, None, c.ceiling, slots)?
+                    }
+                }
+            },
+            Published(roots, _) => {
+                for t in c.published {
+                    if template_allowed(t, c.ceiling, roots) {
+                        if list.len(t.recipe) != 32u64 {
+                            return Error(Denied("invalid published template digest"))
+                        }
+                        let mut hash: Inline[u8, 32] = [0u8; 32]
+                        for i in 0u64 .. 32u64 {
+                            hash[i] = t.recipe[i]
+                        }
+                        append_called_slots(mut called, k.param, Some(hash), c.ceiling, t.bindings)?
+                    }
+                }
+            },
+        }
+        if option.is_none(front_origin) {
+            let group = st(store.get(reader, snap, h.t.groups, hub))? ?=> |_| Unknown
+            front_origin = Some(place_front_origin(group.fronts))
+        }
+        list.push(
+            mut out,
+            launcher.ClassBound(
+                param: c.slot,
+                tag: take tag,
+                bound: c.children,
+                fence: take fence,
+                key_bytes: h.policy.place_key_bytes,
+                seed_bytes: h.policy.place_seed_bytes,
+                front_origin: option.unwrap(clone(front_origin)),
+            ),
+        )
+    }
+    let mut bindings: List[runner.HubBinding] = list.new()
+    for slot in called {
+        let Some(source) = map.get(scopes, slot.source) else {
+            return Error(Denied("missing calling class"))
+        }
+        let Some(target) = map.get(scopes, slot.target) else {
+            // The target may have been retired since template admission.
+            continue
+        }
+        list.push(
+            mut bindings,
+            runner.HubBinding(
+                source: clone(source),
+                source_template: slot.template,
+                parameter: string.from(slot.parameter),
+                position: slot.position,
+                endpoint: DelegatedPlaces(clone(target)),
+            ),
+        )
+    }
+    let table = if list.len(bindings) == 0u64 {
+        None
+    } else {
+        if list.len(h.catalog_instance) != 16u64 {
+            return Error(Missing("Catalog instance"))
+        }
+        let mut instance: Inline[u8, 16] = [0u8; 16]
+        for i in 0u64 .. 16u64 {
+            instance[i] = h.catalog_instance[i]
+        }
+        let t = runner.HubBindings(
+            hub: string.from(hub),
+            activation: 0u64,
+            catalog_instance: instance,
+            rows: take bindings,
+        )
+        let codec: std.codec.Codec[runner.HubBindings] = std.codec.of()
+        let size = std.codec.encoded_len(codec, t) ?=> |_| Denied("invalid Hub bindings")
+        if size > 1048576u64 {
+            return Error(Denied("Hub binding table exceeds 1 MiB"))
+        }
+        Some(take t)
+    }
+    Ok(HubGrants(classes: take out, table: take table))
+}
+
+fn hub_class_bounds(h: Host, hub: String) -> Result[List[launcher.ClassBound], Refused] waits {
+    let HubGrants(classes: take classes, ..) = hub_launch_grants(h, hub)?
+    Ok(take classes)
+}

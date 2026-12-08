@@ -94,6 +94,26 @@ fn delegated_class_approval(c: Clock, rnd: Random) -> Result[(), ()] waits {
                         == Some([bound(Places, 0u32, "sessions", ["session_pool"], None)]),
                 "the admitted image did not retain the exact child slot",
             )
+            let grants = must(hub_launch_grants(r.h, registration), "select grants")
+            let Some(table) = view grants.table else {
+                fail("missing delegate descriptor")
+            }
+            expect(
+                list.len(table.rows) == 1u64 && table.hub == registration,
+                "unexpected delegate descriptor",
+            )
+            let installed = view table.rows[0u64]
+            let DelegatedPlaces(target_scope) = view installed.endpoint else {
+                fail("delegate became application entry")
+            }
+            expect(
+                installed.source.class_name == "repos"
+                    && installed.parameter == "sessions"
+                    && installed.position == 0u64
+                    && target_scope.class_name == "session_pool"
+                    && target_scope.tag != installed.source.tag,
+                "source and target class slots were not preserved",
+            )
         } else {
             let denied = match status_of(mut r, d) {
                 Some(

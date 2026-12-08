@@ -332,6 +332,12 @@ fn places_asked(
     take frame: Bytes,
     mut out: List[launcher.Request],
 ) waits {
+    if list.len(frame) > 0u64 && frame[0u64] == 9u8 {
+        if let Error(tag) = issue_hub_call(mut h, c, n, param, frame, mut out) {
+            list.push(mut out, PlacesAnswered(clone(c), n, place_tag(tag)))
+        }
+        return
+    }
     let body = match (place_frame(take frame), group_row(h, c.group.name)) {
         (Some(PlaceFrame(ask: AskSeed, ..)), Ok(Some(row))) => installed_child_seed(h, c, row),
         (Some(take f), Ok(Some(take row))) if row.incarnation == c.group.incarnation => {

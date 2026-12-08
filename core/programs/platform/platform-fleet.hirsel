@@ -1348,6 +1348,7 @@ fn accept(
     let stream_plan = active_stream_plan(h)
     let stream_due = map.contains(h.due_streams, a.place)
     let development = dev_group(h, a.group)
+    let draining = group_has_hub_workers(h, a.group)
     let made = {
         let t = view h.t
         store.run(
@@ -1364,6 +1365,7 @@ fn accept(
                 store.copy_env(genesis_signature),
                 (store.copy_env(stream_plan), stream_due),
                 development,
+                draining,
             ),
             fn(mut tx, call_env) -> Result[Accepted, Refused] {
                 if let Some(
@@ -1413,6 +1415,9 @@ fn accept(
                     if prior.generation == call_env.1.generation {
                         return Ok(AcceptedOnly)
                     }
+                }
+                if call_env.10 {
+                    return Error(Busy(call_env.1.generation))
                 }
                 // Checked before anything is written: a move's `Permit` launches the group, which
                 // a `Dirty` row cannot do now, so the move is `Busy` and commits nothing, and the
@@ -1599,7 +1604,7 @@ fn accept(
             return Error(take e)
         },
     }
-    let classes = hub_class_bounds(h, a.group)?
+    let classes = hub_launch_grants(h, a.group)?
     let req = serving_launch(
         a.group,
         g,

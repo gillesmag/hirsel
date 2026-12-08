@@ -41,7 +41,7 @@ pub type HubBinding: codec + shareable + send {
     endpoint: HubEndpoint,
 }
 
-pub type HubClassScope: codec + shareable + send {
+pub type HubClassScope: codec + key + shareable + send {
     class_name: String,
     tag: Inline[u8, 5],
     fence: Bytes,

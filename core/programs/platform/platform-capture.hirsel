@@ -343,7 +343,7 @@ fn capture_ended(
                 let a = c.attempt
                 // A refused or unreadable class registry ends the capture before the
                 // recording launches (G-96 #8).
-                let classes = match hub_class_bounds(h, name) {
+                let classes = match hub_launch_grants(h, name) {
                     Ok(take cs) => take cs,
                     Error(err) => {
                         capture_fail(mut h, name, class_of(err), refused_text(err), mut out)

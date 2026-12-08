@@ -290,61 +290,6 @@ fn called_bindings(bindings: List[launcher.Binding]) -> Option[List[launcher.Bin
     }
 }
 
-// The `ClassBound` list a Hub's serving launch carries (9424 §11.3). Refuses any live class
-// created before A4 (missing its `class_tags` routing entry).
-fn hub_class_bounds(h: Host, hub: String) -> Result[List[launcher.ClassBound], Refused] waits {
-    let reader = st(store.reader(h.db))?
-    let snap = store.snapshot(h.db)
-    let mut rows = st(store.scan(
-        reader,
-        snap,
-        h.t.classes,
-        Included(ClassId(hub: string.from(hub), param: string.new())),
-        Unbounded,
-    ))?
-    let mut out: List[launcher.ClassBound] = list.new()
-    let mut front_origin: Option[String] = None
-    while let Some((k, c)) = st(store.next(reader, mut rows))? {
-        if k.hub != hub {
-            break
-        }
-        if option.is_some(c.ending) {
-            continue
-        }
-        let tag = runner.place_class_tag(k.hub, k.param)
-        let registered = match st(store.get(reader, snap, h.t.class_tags, tag))? {
-            Some(owner) => same_class(owner, k),
-            None => false,
-        }
-        if !registered {
-            return Error(Denied(
-                "class registry is node-local; remove the class and approve it again",
-            ))
-        }
-        let fence = match st(store.get(reader, snap, h.t.class_fences, tag))? {
-            Some(take found) => take found,
-            None => list.new(),
-        }
-        if option.is_none(front_origin) {
-            let group = st(store.get(reader, snap, h.t.groups, hub))? ?=> |_| Unknown
-            front_origin = Some(place_front_origin(group.fronts))
-        }
-        list.push(
-            mut out,
-            launcher.ClassBound(
-                param: c.slot,
-                tag: take tag,
-                bound: c.children,
-                fence: take fence,
-                key_bytes: h.policy.place_key_bytes,
-                seed_bytes: h.policy.place_seed_bytes,
-                front_origin: option.unwrap(clone(front_origin)),
-            ),
-        )
-    }
-    Ok(take out)
-}
-
 fn harness_class_image(assembly: Bytes) -> ClassImage {
     ClassImage(
         assembly: clone(assembly),
@@ -1283,11 +1228,19 @@ fn place_retire(
             for take req in removed_requests(mut h, place, g, gone) {
                 list.push(mut out, take req)
             }
-            retire_reply(outcome)
+            if group_has_hub_workers(h, place) {
+                place_unavailable()
+            } else {
+                retire_reply(outcome)
+            }
         },
         Ok((outcome, None)) => {
             retire_lookup(mut h, place, mut out)
-            retire_reply(outcome)
+            if group_has_hub_workers(h, place) {
+                place_unavailable()
+            } else {
+                retire_reply(outcome)
+            }
         },
         Error(_) => place_unavailable(),
     }
@@ -1548,6 +1501,10 @@ fn class_drive(
     class: ClassId,
     mut out: List[launcher.Request],
 ) -> Result[(), Refused] waits {
+    if class_has_hub_workers(h, class) {
+        schedule_hub_calls(mut h, mut out)
+        return Ok(())
+    }
     loop {
         let made = {
             let t = view h.t

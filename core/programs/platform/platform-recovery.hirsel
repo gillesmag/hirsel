@@ -1865,7 +1865,7 @@ fn resume_cuts(
             }
             // The class bounds are resolved before the cut resumes (G-96 #8): a refusal fails
             // the deploy and aborts OLD's attempt, and an unreadable registry resumes nothing.
-            let classes = match hub_class_bounds(h, name) {
+            let classes = match hub_launch_grants(h, name) {
                 Ok(take cs) => take cs,
                 Error(e) => {
                     if let Denied(why) = e {

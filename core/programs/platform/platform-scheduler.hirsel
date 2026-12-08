@@ -471,6 +471,7 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
     scheduler_step(mut h, mut out)
     notify(mut h)
     notify_upgrades(mut h, mut out)
+    schedule_hub_calls(mut h, mut out)
     drain_later(mut h, mut out)
     turned(mut h, take out)
 }

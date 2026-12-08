@@ -581,6 +581,7 @@ pub fn main(
     let mut journal_connected: Option[u64] = None
     let mut journal_active: Option[Task[()]] = None
     let mut h = take h0
+    platform.set_hub_clock(mut h, c)
     if args.get(argv, 45u64) == Some("package-dev") {
         platform.enable_package_dev(mut h)
     }

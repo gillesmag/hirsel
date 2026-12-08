@@ -1,0 +1,249 @@
+// Feed authenticated relay events through the Catalog event loop. Observe the lifecycle
+// command and terminal source-stream reply independently at the fake launcher's boundary.
+@test
+fn delegated_cold_hub_relay(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    r.h.calls.origin = Some(0u64)
+    add(mut r, "hub", "ci")
+    let mut built = harness_class_image(image())
+    built.selection.called = Some([bound(Places, 2u32, "sessions", ["pool"], None)])
+    let line = ClassLine(
+        code: Pinned(image()),
+        ceiling: [
+            operator.CeilingBinding(kind: Places, parameter: Some("sessions"), values: ["pool"]),
+        ],
+        room: None,
+        fork: None,
+        children: 4u32,
+        memory: None,
+        retire: Keep,
+    )
+    let made = {
+        let t = view r.h.t
+        store.run(
+            mut r.h.db,
+            None,
+            (store.copy_env(t), store.copy_env(line), take built),
+            fn(mut tx, e) -> Result[(), Refused] {
+                class_put(mut tx, e.0, repos(), e.1, Some(clone(e.2)))?
+                class_put(mut tx, e.0, ClassId(hub: "hub", param: "pool"), e.1, None)
+            },
+        )
+    }
+    must(decided(mut r.h, take made), "install classes")
+    op_wake(mut r, "hub")
+    answer_opened(mut r, "hub", 1u64)
+    idle_stop(mut r, "hub", None)
+    let _ = fill_fixed_child(mut r, PLACE_R1, "r-1", "seed")
+    let caller = start_child(mut r, PLACE_R1)
+    answer_opened(mut r, PLACE_R1, 1u64)
+    let mut packet: Bytes = [9u8]
+    list.put_word_le(mut packet, 2u64)
+    list.put_word_le(mut packet, r.now.mono_ns + SECOND_NS)
+    put_place_bytes(mut packet, b"argument")
+    feed(mut r, [PlacesAsked(clone(caller), 1u64, "other", clone(packet))])
+    expect(
+        is_clean(r, "hub") && list.len(r.starts) == 2u64,
+        "an ungranted parameter woke the cold Hub",
+    )
+    feed(mut r, [PlacesAsked(clone(caller), 2u64, "sessions", clone(packet))])
+    expect(
+        list.len(r.starts) == 3u64 && is_dirty(r, "hub", 2u64),
+        "the bound slot did not wake its owning Hub",
+    )
+    answer_opened(mut r, "hub", 1u64)
+    let target = last(r, "hub")
+    let mut got: Option[runner.HubTicket] = None
+    for cmd in r.asked {
+        if let Command(
+            hub,
+            HostHubCall(
+                ticket,
+                who,
+                inc,
+                gen,
+                class,
+                fence,
+                hi,
+                lo,
+                activation,
+                binding,
+                cutoff,
+                arg,
+            ),
+        ) = cmd {
+            expect(
+                launcher.same_child(hub, target)
+                    && who == caller.group.name
+                    && inc == caller.group.incarnation
+                    && caller.role == Serving(gen)
+                    && class == "repos"
+                    && fence == b""
+                    && hi == 1u64
+                    && lo == 2u64
+                    && activation == 1u64
+                    && binding == 0u32
+                    && cutoff == r.now.mono_ns + SECOND_NS
+                    && arg == b"argument",
+                "dispatch lost an authenticated field",
+            )
+            expect(option.is_none(got), "more than one dispatch")
+            got = Some(ticket)
+        }
+    }
+    let Some(ticket) = got else {
+        fail("missing call to the ready Hub")
+    }
+    feed(mut r, [Placed(clone(caller), PlaceHubAnswer(ticket, b"\x00wrong"))])
+    expect(map.len(r.h.calls.pending) == 1u64, "another endpoint released the ticket")
+    feed(mut r, [Placed(clone(target), PlaceHubAnswer(ticket, b"\x00right"))])
+    expect(map.len(r.h.calls.pending) == 0u64 && r.h.calls.bytes == 0u64, "lost ticket credit")
+    let mut replies = 0u64
+    for cmd in r.asked {
+        if let PlacesAnswered(source, 2u64, payload) = cmd {
+            expect(
+                launcher.same_child(source, caller) && payload == b"\x00right",
+                "wrong ticket payload",
+            )
+            replies += 1u64
+        }
+    }
+    expect(replies == 1u64, "call must have one terminal reply")
+    let replayed = list.len(r.asked)
+    feed(mut r, [PlacesAsked(clone(caller), 2u64, "sessions", clone(packet))])
+    for i in replayed .. list.len(r.asked) {
+        if let Command(_, HostHubCall(..)) = view r.asked[i] {
+            fail("a repeated source request ran twice")
+        }
+        if let PlacesAnswered(_, 2u64, _) = view r.asked[i] {
+            fail("a repeated source request answered twice")
+        }
+    }
+    let _ = fill_fixed_child(mut r, PLACE_R2, "r-2", "seed-b")
+    let other = start_child(mut r, PLACE_R2)
+    answer_opened(mut r, PLACE_R2, 1u64)
+    let from = list.len(r.asked)
+    feed(
+        mut r,
+        [
+            PlacesAsked(clone(caller), 3u64, "sessions", clone(packet)),
+            PlacesAsked(clone(other), 4u64, "sessions", clone(packet)),
+        ],
+    )
+    let mut tickets: List[runner.HubTicket] = list.new()
+    for i in from .. list.len(r.asked) {
+        if let Command(hub, HostHubCall(t, who, ..)) = view r.asked[i] {
+            expect(launcher.same_child(hub, target), "wrong destination")
+            expect(
+                who
+                    == if list.len(tickets) == 0u64 {
+                        string.from(caller.group.name)
+                    } else {
+                        string.from(other.group.name)
+                    },
+                "unexpected dispatch order",
+            )
+            list.push(mut tickets, t)
+        }
+    }
+    expect(list.len(tickets) == 2u64 && tickets[0] != tickets[1], "expected two distinct tickets")
+    idle_stop(mut r, "hub", None)
+    feed(mut r, [Placed(clone(target), PlaceHubAnswer(tickets[1], b"\x05"))])
+    expect(
+        map.len(r.h.calls.pending) == 1u64 && r.h.calls.bytes > 0u64,
+        "pre-forward refusal released another ticket",
+    )
+    feed(mut r, [Placed(clone(target), PlaceHubAnswer(tickets[0], b"\x18"))])
+    let mut answers = 0u64
+    for i in from .. list.len(r.asked) {
+        if let PlacesAnswered(source, number, body) = view r.asked[i] {
+            if number == 3u64 {
+                expect(
+                    launcher.same_child(source, caller) && body == b"\x18",
+                    "lost reply must be ambiguous",
+                )
+            } else {
+                expect(
+                    number == 4u64 && launcher.same_child(source, other) && body == b"\x05",
+                    "exact pre-forward refusal was lost after Ended",
+                )
+            }
+            answers += 1u64
+        }
+    }
+    expect(
+        answers == 2u64 && map.len(r.h.calls.pending) == 0u64 && r.h.calls.bytes == 0u64,
+        "wrong final ticket accounting",
+    )
+    let issued = list.len(r.asked)
+    feed(
+        mut r,
+        [
+            PlacesAsked(clone(caller), 6u64, "sessions", clone(packet)),
+            PlacesAsked(clone(other), 7u64, "sessions", clone(packet)),
+        ],
+    )
+    answer_opened(mut r, "hub", 1u64)
+    let current = last(r, "hub")
+    let mut held: List[runner.HubTicket] = list.new()
+    for i in issued .. list.len(r.asked) {
+        if let Command(hub, HostHubCall(t, ..)) = view r.asked[i] {
+            expect(launcher.same_child(hub, current), "ticket addressed old generation")
+            list.push(mut held, t)
+        }
+    }
+    expect(list.len(held) == 2u64, "missing calls before class retirement")
+    let starts = list.len(r.starts)
+    crash(mut r, PLACE_R1)
+    expect(list.len(r.starts) == starts, "source relaunched before its worker ended")
+    let pool = ClassId(hub: "hub", param: "pool")
+    let ending = must(class_end(mut r.h, pool), "end delegated target")
+    pump(mut r, take ending)
+    expect(class_ending(r.h, pool), "target class fence advanced over active calls")
+    at_mono(mut r, r.now.mono_ns + SECOND_NS)
+    expect(r.h.calls.bytes > 0u64 && class_ending(r.h, pool), "timeout acknowledged withdrawal")
+    feed(mut r, [Placed(clone(current), PlaceHubAnswer(held[1], b"\x00secret"))])
+    expect(class_ending(r.h, pool), "first completion acknowledged both workers")
+    expect(list.len(r.starts) == starts, "another ticket released the source generation")
+    feed(mut r, [Placed(clone(current), PlaceHubAnswer(held[0], b"\x00secret"))])
+    expect(
+        option.is_none(must(class_catalog_row(r.h, pool), "read completed drop"))
+            && r.h.calls.bytes == 0u64,
+        "last completion did not finish class withdrawal",
+    )
+    expect(
+        list.len(r.starts) == starts + 1u64 && last(r, PLACE_R1).role == Serving(2u64),
+        "last worker failed to release the requested source relaunch",
+    )
+    let mut abandoned = 0u64
+    for i in issued .. list.len(r.asked) {
+        if let PlacesAnswered(_, n, raw) = view r.asked[i] {
+            if n == 6u64 || n == 7u64 {
+                expect(raw == b"\x18", "withdrawn call released data or a definite refusal")
+                abandoned += 1u64
+            }
+        }
+    }
+    expect(abandoned == 2u64, "withdrawn callers did not each get one answer")
+    list.clear(mut packet)
+    list.push(mut packet, 9u8)
+    list.put_word_le(mut packet, 2u64)
+    list.put_word_le(mut packet, r.now.mono_ns + SECOND_NS)
+    put_place_bytes(mut packet, b"argument")
+    park_deposed(mut r.h, "hub", 9u64, b"successor")
+    let parked = list.len(r.asked)
+    feed(mut r, [PlacesAsked(clone(other), 8u64, "sessions", clone(packet))])
+    let mut refused = false
+    for i in parked .. list.len(r.asked) {
+        match view r.asked[i] {
+            Start(_) => fail("a call started a second Hub after its Store moved"),
+            PlacesAnswered(source, 8u64, body) => {
+                refused = launcher.same_child(source, other) && body == b"\x05"
+            },
+            _ => (),
+        }
+    }
+    expect(refused && r.h.calls.bytes == 0u64, "a deposed Hub was still callable")
+    unplug(mut r)
+    Ok(())
+}

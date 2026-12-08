@@ -362,7 +362,7 @@ fn launch_woken_old(
     mut out: List[launcher.Request],
 ) -> Result[(), Refused] waits {
     let c = host_config(h)?
-    let classes = hub_class_bounds(h, name)?
+    let classes = hub_launch_grants(h, name)?
     let req = serving_launch(
         name,
         g,
@@ -1391,6 +1391,13 @@ fn prep_pending(
             return
         }
     }
+    if group_has_hub_workers(h, name) {
+        let mut waiting = take p
+        waiting.stage = WaitingHubWorkers(head, clone(digest), policy_delivered)
+        set_prep(mut h, name, Some(take waiting))
+        schedule_hub_calls(mut h, mut out)
+        return
+    }
     let activation = head + 1u64
     let now_s = h.clock_s
     let seat = match launch_seat(h, name, p.incarnation) {
@@ -1402,7 +1409,7 @@ fn prep_pending(
     }
     // A Hub's class bounds are resolved before the row goes Pending: a refused or unreadable
     // registry fails the attempt and sends no cutover (G-96 #8).
-    let classes = match hub_class_bounds(h, name) {
+    let classes = match hub_launch_grants(h, name) {
         Ok(take cs) => take cs,
         Error(e) => {
             prep_fail_as(mut h, name, take p, refused_text(e), class_of(e), true, mut out)
@@ -1570,6 +1577,7 @@ type Stage =
     | RowRestart
     | Imported(u64, Bytes)
     | WaitingHorizon(u64, Bytes, operator.HorizonRelease)
+    | WaitingHubWorkers(u64, Bytes, bool)
     | Aborting(String, operator.Class)
 
 type Prep {

@@ -352,6 +352,7 @@ type Vol {
     clean_pending: Option[PendingClean],
     admit: Option[Admitting],
     backup: Option[BackupWait],
+    last_hub_request: Option[(u64, u64)],
     // Each serving child's last owed list (platform-owed.hirsel), by its generation.
     owed: List[HeldOwed],
     // The serving child's last `PlaceAwake`, by its generation (platform-owed.hirsel).
@@ -478,6 +479,7 @@ pub opaque type Host {
     // The last `HostChild` attempt number this host issued.
     lookup_asks: u64,
     class_count_waits: Map[String, ClassCountWait],
+    calls: HubCalls,
 }
 
 // The host's tables, declared into the caller's declaration: one store may hold the host
@@ -819,6 +821,10 @@ fn launch_dirty(
     probe: bool,
     mut out: List[launcher.Request],
 ) -> Result[(), Refused] waits {
+    if group_has_hub_workers(h, name) {
+        map.insert(mut h.calls.relaunch, string.from(name), probe)
+        return Ok(())
+    }
     if let Some(g) = group_row(h, name)? {
         if option.is_some(g.class_template) {
             if let Some(d) = class_deploy_row(h, name)? {
@@ -953,7 +959,7 @@ fn launch_dirty(
         }
     }
     let c = host_config(h)?
-    let classes = hub_class_bounds(h, name)?
+    let classes = hub_launch_grants(h, name)?
     let req = serving_launch(
         name,
         g,
@@ -1043,7 +1049,7 @@ fn activate(
         due_stream_recorded(mut h, place, seq)
     }
     let c = host_config(h)?
-    let classes = hub_class_bounds(h, name)?
+    let classes = hub_launch_grants(h, name)?
     let req = serving_launch(
         name,
         g,
@@ -1129,6 +1135,13 @@ fn wake_cause(
         return Ok(())
     }
     if option.is_some(v.run) || option.is_some(v.class_install) {
+        return Ok(())
+    }
+    if group_has_hub_workers(h, name) {
+        if operator {
+            return Error(Busy(0u64))
+        }
+        enqueue(mut h, name, now.wall_ms)
         return Ok(())
     }
     if let Some(class) = g.class {
@@ -1518,7 +1531,10 @@ fn ended(
             }
             // An end that relaunched nothing (a retiring or deposed group) leaves no OLD
             // to hold: the deploy fails. A relaunch waiting for the Store is still due.
-            if relaunches && holds_old(h, name, gen) && option.is_none(vol_read(h, name).retry_at) {
+            if relaunches
+                && holds_old(h, name, gen)
+                && option.is_none(vol_read(h, name).retry_at)
+                && !map.contains(h.calls.relaunch, name) {
                 if let Some(take p) = prep_of(h, name) {
                     prep_fail(mut h, name, take p, "OLD ended before the cutover", false, mut out)
                 }
@@ -1600,31 +1616,21 @@ fn dirty_names(h: Host) -> List[String] waits {
     names
 }
 
-fn binds(mut h: Host, mut out: List[launcher.Request]) waits {
-    let read_handle = result.unwrap(store.reader(h.db))
-    let Ok(
-        take scanned,
-    ) = store.scan(read_handle, store.snapshot(h.db), h.t.groups, Unbounded, Unbounded) else {
-        return
-    }
-    let mut rows = take scanned
-    while let Ok(Some((name, g))) = store.next(read_handle, mut rows) {
-        list.push(mut out, bind_request(name, g))
-        map.insert(mut h.binding, string.from(name), ())
-    }
-}
-
 pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Request] waits {
     h.clock_s = now.wall_ms / 1000u64
     h.observed_ms = now.wall_ms
     h.observed_mono_ns = now.mono_ns
     let mut out: List[launcher.Request] = list.new()
     match take e {
-        Inventory(
-            children,
-            readable,
-            held,
-        ) => reconcile(mut h, children, readable, held, now, mut out),
+        Inventory(children, readable, held) => {
+            begin_hub_session(mut h)
+            reconcile(mut h, children, readable, held, now, mut out)
+        },
+        InstalledHubBindings(child, raw) => installed_hub_bindings(mut h, child, raw, mut out),
+        Placed(
+            child,
+            PlaceHubAnswer(ticket, take reply),
+        ) => hub_answer(mut h, child, ticket, take reply, mut out),
         Launched(_, Pending) => (),
         Launched(c, Started) => launched(mut h, c),
         Launched(c, Exited(_)) if dev_child(h, c) => {
@@ -1779,7 +1785,6 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         AssetsNeed(a, digests, done) => assets_needed(mut h, a, digests, done),
         AssetsStaged(a, digest) => assets_staged(mut h, a, digest, now, mut out),
         AssetsFailed(a, why) => assets_failed(mut h, a, why),
-        InstalledHubBindings(_, _) => (),
         OperatorOffer(_, _, _) => (), // platform_main opens the private handoff.
         WorkloadsSampled(conn, take samples) => workloads_sampled(mut h, conn, take samples),
         ForkReaped(
@@ -1808,6 +1813,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
     }
     notify(mut h)
     notify_upgrades(mut h, mut out)
+    schedule_hub_calls(mut h, mut out)
     drain_later(mut h, mut out)
     turned(mut h, take out)
 }

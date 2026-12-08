@@ -382,6 +382,18 @@ fn retry_pending_store_ops(mut h: Host, now: Now, mut out: List[launcher.Request
     }
     for hub in drops {
         let before = list.len(h.store_retries.class_drops)
+        if let Error(e) = classes_drive(mut h, Some(string.from(hub)), mut out) {
+            if retryable_store_error(e) {
+                defer_class_drop(mut h, hub)
+                continue
+            }
+        }
+        if let Error(e) = classes_drive(mut h, Some(string.from(hub)), mut out) {
+            if retryable_store_error(e) {
+                defer_class_drop(mut h, hub)
+            }
+            continue
+        }
         resume_class_drop(mut h, hub, now, mut out)
         if list.len(h.store_retries.class_drops) == before {
             progressed = true
@@ -493,9 +505,14 @@ fn commit_cut(
     now: Now,
     mut out: List[launcher.Request],
 ) waits {
-    let control_launch: Option[
-        (LiveLimits, LaunchSeat, List[launcher.ClassBound]),
-    ] = if cut.control {
+    if group_has_hub_workers(h, name) {
+        let mut held = take cut
+        held.pending = CutCommit
+        held.retry_at = None
+        set_cut(mut h, name, Some(take held))
+        return
+    }
+    let control_launch: Option[(LiveLimits, LaunchSeat, HubGrants)] = if cut.control {
         let limits = match host_config(h) {
             Ok(c) => c,
             Error(err) => {
@@ -516,7 +533,7 @@ fn commit_cut(
         }
         // The class bounds are resolved before the install commits (G-96 #8): a refusal aborts
         // the cut, and an unreadable registry commits nothing.
-        let classes = match hub_class_bounds(h, name) {
+        let classes = match hub_launch_grants(h, name) {
             Ok(take cs) => take cs,
             Error(Denied(why)) => {
                 if let Ok(Some(g)) = group_row(h, name) {

@@ -976,6 +976,7 @@ fn classes_approved(
         refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
         return false
     }
+    let draining_workers = group_has_hub_workers(h, name)
     let classes = approved_classes(name, spec.classes)
     let made = {
         let t = view h.t
@@ -988,6 +989,7 @@ fn classes_approved(
                 store.copy_env(t),
                 store.copy_env(classes),
                 store.copy_env(name),
+                draining_workers,
             ),
             fn(mut tx, env) -> Result[(launcher.Attempt, bool), Refused] {
                 let found = st(store.fetch(tx, env.2.requests, env.0))? ?=> |_| Missing("request")
@@ -1021,7 +1023,7 @@ fn classes_approved(
                 let a = fresh_attempt(mut tx, env.2)?
                 row.attempt = a
                 row.deadline_ms = env.1
-                row.status = if dropping {
+                row.status = if dropping || env.5 {
                     DrainingClasses
                 } else {
                     Open
@@ -1048,7 +1050,8 @@ fn classes_approved(
         fail_request(mut h, d, class_of(e), refused_text(e))
         return dropping
     }
-    if dropping {
+    if dropping || draining_workers {
+        schedule_hub_calls(mut h, mut out)
         resume_class_drop(mut h, name, now, mut out)
     } else {
         open_input(
@@ -1129,7 +1132,7 @@ fn resume_class_drop(mut h: Host, hub: String, now: Now, mut out: List[launcher.
         DrainingClasses => true,
         _ => false,
     }
-    if !dropping {
+    if !dropping || group_has_hub_workers(h, hub) {
         return
     }
     let Ok(ending) = ending_classes(h, Some(string.from(hub))) else {

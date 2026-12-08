@@ -114,7 +114,7 @@ fn serving_launch(
     candidate: Option[u64],
     witness: Option[u64],
     take backing: LaunchSeat,
-    take classes: List[launcher.ClassBound],
+    take grants: HubGrants,
 ) -> launcher.Request {
     let LaunchSeat(
         place: place,
@@ -126,6 +126,15 @@ fn serving_launch(
         g.store_id
     } else {
         None
+    }
+    let HubGrants(classes: take classes, table: take incoming) = take grants
+    let table = match take incoming {
+        None => b"",
+        Some(take raw) => {
+            let mut selected = take raw
+            selected.activation = activation
+            plan_bytes(selected)
+        },
     }
     let mode: launcher.Mode = ServingMode(
         gen,
@@ -143,7 +152,7 @@ fn serving_launch(
             horizon: take horizon,
             recipe: None,
             classes: take classes,
-            hub_bindings: b"",
+            hub_bindings: take table,
         ),
     )
     let recording: Option[launcher.Recording] = match g.record {

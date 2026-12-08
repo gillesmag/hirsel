@@ -498,7 +498,7 @@ fn local_launch_dirty(
             None,
             None,
             no_launch_seat(),
-            list.new(),
+            empty_hub_grants(),
         ),
     )
     let mut v = vol_read(h, name)
@@ -556,7 +556,7 @@ fn local_activate(
             None,
             None,
             no_launch_seat(),
-            list.new(),
+            empty_hub_grants(),
         ),
     )
     set_run(
@@ -1510,7 +1510,7 @@ pub fn timers(h: Host) -> Timers waits {
             }
         }
     }
-    let mut mono: Option[u64] = capture_timer(h, None)
+    let mut mono: Option[u64] = hub_timer(h, capture_timer(h, None))
     for (name, v) in h.vol {
         if let Some(adm) = v.admit {
             if let Some(deadline) = active_admission_deadline(adm) {
