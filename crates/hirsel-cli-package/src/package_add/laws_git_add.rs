@@ -545,22 +545,3 @@ fn add_local_git_commit_and_test_it() {
         );
     }
 }
-
-/// bug: a release whose dependency is bound to a source on this machine goes to the registry,
-/// or fails later without naming that source. oracle: section 12's publish rule, by hand.
-#[test]
-fn publish_refuses_a_local_source() {
-    let law = PackageLaw::new();
-    let (_, co) = local_repository(&law);
-    law.app("app", "");
-    PackageLaw::pass(invoke(&law, "app", &[&format!("../repos/co/wrap@{C1}")]));
-    let (status, stdout, stderr) = law.run(&["publish", "app"]);
-    assert_ne!(status, Some(0), "{stdout}\n{stderr}");
-    let refusal = format!(
-        "dependency fixture.test/wrap@1 {PACKAGE_W} is bound to git:file://{co}#{C1}/wrap, a source on this machine; bind a registry release before publishing"
-    );
-    assert!(
-        stdout.contains(&refusal) || stderr.contains(&refusal),
-        "{stdout}\n{stderr}"
-    );
-}

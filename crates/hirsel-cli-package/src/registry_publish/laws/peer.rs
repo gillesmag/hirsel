@@ -28,6 +28,7 @@ struct State {
     checkpoint_unavailable: bool,
     stale_checkpoints: BTreeMap<&'static str, Vec<u8>>,
     frames: BTreeMap<String, Vec<u8>>,
+    exact_chain: bool,
     misdirect_hint: bool,
     hint_error: Option<u16>,
     fail: bool,
@@ -190,11 +191,38 @@ impl State {
             .push((subject.clone(), signed.clone(), proof.clone()));
         let member = member.as_str();
         let frame = item(&mut body);
+        let roots = frame_roots.as_array().unwrap();
+        assert!(
+            roots[1..]
+                .windows(2)
+                .all(|pair| pair[0].as_str() < pair[1].as_str())
+        );
+        let exact_frames = roots[1..]
+            .iter()
+            .map(|value| {
+                let digest = value.as_str().unwrap();
+                let frame = item(&mut body);
+                let (root, library) = hirsel_pkg::package_content::Library::read_frame(
+                    frame,
+                    Some(frame.len() as u64),
+                )
+                .unwrap();
+                assert_eq!(digest, crate::registry_laws::hex(&root.0));
+                let previous = &self.frames[digest];
+                let (_, logged) = hirsel_pkg::package_content::Library::read_frame(
+                    &previous[..],
+                    Some(previous.len() as u64),
+                )
+                .unwrap();
+                assert_eq!(library.encoded, logged.encoded);
+                (root, library)
+            })
+            .collect::<Vec<_>>();
         // registry.md §3: a signed docs digest is followed by exactly its payload.
         let docs = intent[6][8].as_str().map(|_| item(&mut body).to_vec());
         assert!(
             body.is_empty(),
-            "logged dependencies should not be uploaded again"
+            "all submitted frames and the optional docs must be declared in metadata"
         );
         let size = zstd_safe::get_frame_content_size(frame).unwrap().unwrap();
         let mut expanded = vec![0; size as usize];
@@ -218,7 +246,12 @@ impl State {
         let content = Content::decode_as(&bytes::Bytes::copy_from_slice(&expanded), false).unwrap();
         assert_eq!(content.id.to_string(), format!("fixture.test/{member}@1"));
         assert_eq!(content.version.to_string(), "1.2.3");
-        assert_eq!(frame_roots, json!([digest]));
+        assert_eq!(roots[0], digest);
+        let supplied: BTreeSet<_> = exact_frames.iter().map(|(root, _)| *root).collect();
+        assert!(!supplied.contains(&root));
+        if !self.exact_chain {
+            assert!(exact_frames.is_empty());
+        }
         assert_eq!(
             intent,
             json!([
@@ -239,6 +272,7 @@ impl State {
                     match member {
                         "base" => json!([]),
                         "left" | "right" => json!([["base", []]]),
+                        "root" if self.exact_chain => json!([["left", ["Clock", "Net"]]]),
                         "root" => json!([["left", ["Clock", "Net"]], ["right", []]]),
                         _ => panic!("unexpected member {member}"),
                     },
@@ -261,26 +295,43 @@ impl State {
         let direct = match member {
             "base" => &[][..],
             "left" | "right" => &["base"][..],
+            "root" if self.exact_chain => &["left"][..],
             "root" => &["left", "right"][..],
             _ => panic!("unexpected member {member}"),
         };
-        let closure = if member == "root" {
-            &["base", "left", "right"][..]
-        } else {
-            direct
+        let closure = match member {
+            "root" if self.exact_chain => &["base", "left"][..],
+            "root" => &["base", "left", "right"][..],
+            _ => direct,
         };
         assert_eq!(content.bindings.len(), direct.len());
         for dep in direct {
             let (id, binding) = &content.bindings[*dep];
             assert_eq!(id.to_string(), format!("fixture.test/{dep}@1"));
-            assert!(
-                matches!(binding, Binding::Floor { tested, minor: 2, patch: 3 }
-                if *tested == self.committed[*dep].1),
-                "{member} -> {dep}"
-            );
+            let root = self.committed[*dep].1;
+            if self.exact_chain {
+                assert_eq!(*binding, Binding::Exact(root), "{member} -> {dep}");
+            } else {
+                assert_eq!(
+                    *binding,
+                    Binding::Floor {
+                        tested: root,
+                        minor: 2,
+                        patch: 3
+                    },
+                    "{member} -> {dep}"
+                );
+            }
+        }
+        if self.exact_chain {
+            let expected_frames: BTreeSet<_> =
+                closure.iter().map(|dep| self.committed[*dep].1).collect();
+            assert_eq!(supplied, expected_frames);
+            local_git::check_on_receiving_worker(&library, &exact_frames);
         }
         let expected = closure
             .iter()
+            .filter(|dep| !supplied.contains(&self.committed[**dep].1))
             .map(|dep| {
                 let (index, root) = self.committed[*dep];
                 (
@@ -391,19 +442,22 @@ impl State {
         if path.starts_with("/status/") {
             return self.status_object(authority, path);
         }
-        if path == "/versions/fixture.test/base" {
-            if let Some(status) = self.hint_error {
+        if let Some(member) = path.strip_prefix("/versions/fixture.test/") {
+            if member == "base"
+                && let Some(status) = self.hint_error
+            {
                 return (status, Vec::new());
             }
-            let Some(&(index, _)) = self.committed.get("base") else {
+            let Some(&(index, _)) = self.committed.get(member) else {
                 return (404, Vec::new());
             };
-            let index = index + u64::from(self.misdirect_hint);
+            let row: Value = serde_json::from_slice(&self.rows[index as usize]).unwrap();
+            let index = index + u64::from(member == "base" && self.misdirect_hint);
             return (
                 200,
                 serde_json::to_vec(&json!([[
-                    "1.2.3",
-                    "0.5.0",
+                    row[2],
+                    row[3],
                     index.to_string(),
                     (index + 1).to_string()
                 ]]))
@@ -515,7 +569,6 @@ impl Peer {
                 match listener.accept() {
                     Ok((socket, _)) => {
                         let mut state = serve_state.lock().unwrap();
-                        state.connections += 1;
                         serve(socket, &config, &serve_authority, &mut state).unwrap();
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -559,7 +612,21 @@ fn serve(
     let connection = rustls::ServerConnection::new(config.clone()).unwrap();
     let mut stream = BufReader::new(rustls::StreamOwned::new(connection, socket));
     let mut line = String::new();
-    stream.read_line(&mut line)?;
+    match stream.read_line(&mut line) {
+        // A plaintext probe of an ephemeral port on a shared host is not a registry request.
+        Err(error)
+            if error
+                .get_ref()
+                .and_then(|cause| cause.downcast_ref::<rustls::Error>())
+                == Some(&rustls::Error::InvalidMessage(
+                    rustls::InvalidMessage::InvalidContentType,
+                )) =>
+        {
+            return Ok(());
+        }
+        result => result?,
+    };
+    state.connections += 1;
     let request = line.clone();
     let mut size = 0;
     let mut content_type = String::new();

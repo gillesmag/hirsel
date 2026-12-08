@@ -10,7 +10,7 @@ use hirsel_pkg_registry::package_resolve::Resolution;
 use hirsel_pkg_registry::package_sources::PackageSources;
 use hirsel_pkg_registry::registry_fetch::now;
 use hirsel_pkg_registry::registry_verify::{
-    Action, Error as TrustError, Grant, Release, ScopeBinding, decimal,
+    Action, Error as TrustError, Grant, ScopeBinding, decimal,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -119,7 +119,6 @@ pub fn run(
         .ok_or_else(|| Refusal::usage(format!("{} has no workspace manifest", dir.display())))?
         .with_library_root(options.libraries.as_deref().map(Path::new));
     let order = plan::order(&workspace, options.workspace).map_err(check_refusal)?;
-    preflight::local_sources(&workspace, &order).map_err(check_refusal)?;
     let scratch = options
         .dry_run
         .then(tempfile::tempdir)
@@ -151,7 +150,7 @@ pub fn run(
             );
         }
     }
-    let (jobs, mut frames, mut history, store) = {
+    let (jobs, mut frames, store) = {
         let history = preflight::declared(&workspace, &order, options.workspace, &store)
             .map_err(check_refusal)?;
         let mut resolution = Resolution::resolve(workspace, store, false).map_err(check_refusal)?;
@@ -163,7 +162,7 @@ pub fn run(
                 scratch.as_ref().map(tempfile::TempDir::path),
             )?;
         }
-        let (jobs, frames, history) = plan::prepare(
+        let (jobs, frames) = plan::prepare(
             &mut resolution,
             order,
             options.workspace,
@@ -171,8 +170,9 @@ pub fn run(
             prove_minimum,
         )
         .map_err(check_refusal)?;
-        (jobs, frames, history, resolution.store)
+        (jobs, frames, resolution.store)
     };
+    let mut confirmed_children = wire::ConfirmedChildren::default();
     let bindings = enrolled_scopes(&store, jobs.iter().map(|job| &job.id))?;
     let mut signers = (!options.dry_run)
         .then(|| signer::Signers::discover(options.key.take(), options.agent_key.take()))
@@ -198,7 +198,7 @@ pub fn run(
                 store: &store,
                 signers: signers.as_mut(),
                 options: &options,
-                history: &mut history,
+                confirmed_children: &mut confirmed_children,
                 frames: &mut frames,
                 binding,
             },
@@ -295,7 +295,7 @@ struct Publication<'a, 'route> {
     store: &'a PackageSources,
     signers: Option<&'a mut signer::Signers>,
     options: &'a Options,
-    history: &'a mut BTreeMap<hirsel_pkg::package_content::Root, Release>,
+    confirmed_children: &'a mut wire::ConfirmedChildren,
     frames: &'a mut wire::Frames,
     binding: &'a ScopeBinding,
 }
@@ -339,6 +339,9 @@ fn publish_member(
         let human = vec![format!("plan {receipt}")];
         return Ok(Outcome::new(receipt, warnings, human).dry_run(true));
     }
+    let children = publication
+        .confirmed_children
+        .hints(publication.client, &job.logged)?;
     let signed = publication
         .signers
         .as_deref_mut()
@@ -346,19 +349,6 @@ fn publish_member(
         .authorize(&intent, grants, Action::Publish(name), Some(http))
         .map_err(signer_refusal)?;
     eprintln!("publish: {} signed by {}", job.id, signed.report);
-    let children = job
-        .logged
-        .iter()
-        .map(|root| {
-            publication
-                .history
-                .get(root)
-                .map(release_hint)
-                .ok_or_else(|| {
-                    Refusal::internal(format!("{root}: child release was not confirmed"))
-                })
-        })
-        .collect::<Result<Vec<_>>>()?;
     let metadata = json!([
         intent.value(),
         signed.subject,
@@ -384,7 +374,9 @@ fn publish_member(
         }
         Err(error) => return Err(error),
     };
-    publication.history.insert(job.root, confirmed.release);
+    publication
+        .confirmed_children
+        .record(publication.client, confirmed.release);
     let mut lines = vec![format!(
         "{} {} {} (release #{}) {}",
         job.id,
@@ -421,18 +413,14 @@ fn dry_plan(
         "proof":null,
         "ceilings":job.ceilings,"entries":entries,
         "frames":job.frames.iter().map(|root| root.to_string()).collect::<Vec<_>>(),
-        "child_roots":job.logged.iter().map(|root| root.to_string()).collect::<Vec<_>>(),
+        "child_roots":job.logged.iter().filter_map(|(root, child)| {
+            matches!(child, plan::ChildRelease::Verified(_)).then(|| root.to_string())
+        }).collect::<Vec<_>>(),
+        "planned_child_roots":job.logged.iter().filter_map(|(root, child)| {
+            matches!(child, plan::ChildRelease::Planned).then(|| root.to_string())
+        }).collect::<Vec<_>>(),
     });
     (value, warnings)
-}
-
-fn release_hint(release: &Release) -> Value {
-    json!([
-        release.id().to_string(),
-        release.version().to_string(),
-        hex(&release.root().0),
-        release.index().to_string(),
-    ])
 }
 
 fn members(jobs: &[plan::Job]) -> Vec<String> {

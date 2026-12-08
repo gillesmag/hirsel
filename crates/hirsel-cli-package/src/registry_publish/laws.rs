@@ -8,7 +8,7 @@ use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -21,6 +21,7 @@ use std::time::Duration;
 mod admin;
 mod agents;
 mod diagnostics;
+mod local_git;
 mod signers;
 
 const ORDER: [&str; 4] = ["base", "left", "right", "root"];
@@ -139,6 +140,60 @@ fn diamond_workspace_retries_the_middle_upload() {
     roots.sort();
     roots.dedup();
     assert_eq!(roots.len(), 4);
+}
+
+#[test]
+fn dry_workspace_jobs_are_planned_not_authenticated_child_releases() {
+    let fixture = Fixture::new();
+    let peer = Peer::start();
+    fixture.configure(&peer);
+    let output = fixture.publish("workspace", &["--workspace", "--dry-run", "--json"]);
+    assert_eq!(output.0, Some(0), "{output:?}");
+    let result: Value = serde_json::from_str(&output.1).unwrap();
+    let jobs = result["result"]["members"].as_array().unwrap();
+    assert_eq!(jobs[1]["planned_child_roots"], json!([jobs[0]["root"]]));
+    assert_eq!(jobs[1]["child_roots"], json!([]));
+    assert_eq!(peer.state.lock().unwrap().submissions, 0);
+}
+
+#[test]
+fn workspace_job_cannot_supply_a_child_at_another_receiving_log() {
+    let fixture = Fixture::new();
+    let peer = Peer::start();
+    let other = Peer::start();
+    fixture.configure(&peer);
+    let root = fixture.dir.path().join("workspace");
+    for member in ["base", "left", "right"] {
+        let path = root.join(member).join("hirsel.hcfg");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(
+            path,
+            text.replace("fixture.test/base", "fixture.test/tenant/base"),
+        )
+        .unwrap();
+    }
+    let pin = |prefix, authority, legal| {
+        route(prefix, authority, true, legal)
+            .trim_start_matches("user_v1.Config(routes: [")
+            .trim_end_matches("])")
+            .to_owned()
+    };
+    for (authority, diagnostic) in [
+        (&other.authority, "with different log trust"),
+        (&peer.authority, "contradictory registry trust"),
+    ] {
+        let config = format!(
+            "user_v1.Config(routes: [{}{}])",
+            pin("fixture.test/*", &peer.authority, 42),
+            pin("fixture.test/tenant/*", authority, 43),
+        );
+        fs::write(fixture.dir.path().join("config/hirsel/config.hcfg"), config).unwrap();
+        let output = fixture.publish("workspace", &["--workspace"]);
+        assert_ne!(output.0, Some(0), "{output:?}");
+        assert!(output.2.contains(diagnostic), "{output:?}");
+        assert_eq!(peer.state.lock().unwrap().submissions, 0);
+        assert_eq!(other.state.lock().unwrap().submissions, 0);
+    }
 }
 
 #[test]

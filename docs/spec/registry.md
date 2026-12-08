@@ -1055,14 +1055,16 @@ signers or submitting a release. A scope with no bind is unclaimed: the client r
 publish until it is explicitly enrolled. `hirsel registry enroll` signs an `enroll` intent at
 generation zero with the complete initial grant set. `hirsel publish` sends `publish-v4` at
 the verified positive generation, with enrollment null. Historical combined genesis
-entries remain verifiable under the same wire rules. For a registry-derived tested
-dependency, encode a floor only after checking
-a stable child release's inclusion and matching its C. Prerelease dependencies use exact pins.
-The publisher builds the C bytes before computing P, compressing and obtaining root-bound
-authorization. Deliver the head and any required exact-pin closure frames. Every uploaded
-child root must already have a committed release at the receiving registry. The registry
-fetches or verifies logged children through their trusted routes. A single publish cannot
-upload under another scope's release label.
+entries remain verifiable under the same wire rules. For every tested non-toolchain child,
+check its C and match its identity, full version and root to a release proved at the receiving
+log's accepted checkpoint. A child must route to that origin under the same trust policy.
+An earlier workspace submission counts only after verified readback; a dry run lists it as
+planned, not as a release locator. Encode floors only for eligible stable registry or workspace
+bindings. Local exact pins and prereleases remain exact. Send active registry roots, tested
+floor roots, and confirmed earlier workspace jobs as release hints. Send other exact children
+as verified frames. The publisher builds the C bytes before computing P, compressing and
+obtaining root-bound authorization. Neither the content nor the hints carry acquisition
+paths or URLs. A single publish cannot upload under another scope's release label.
 
 Every command that changes a grant set builds the complete next grant set from the current
 one, at the generation it derived from the verified release log, and signs a `scope-rebind`

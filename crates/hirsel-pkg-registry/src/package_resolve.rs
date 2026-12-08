@@ -298,7 +298,7 @@ fn acquire(
                 && graph
                     .selections
                     .get(id)
-                    .is_none_or(|(selected, _)| selected == root)
+                    .is_none_or(|(selected, source)| selected == root && source.is_none())
             {
                 declared
                     .entry(*root)

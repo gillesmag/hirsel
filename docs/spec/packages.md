@@ -489,7 +489,7 @@ covers the library's first admitting release (`since`), regardless of the host o
 selected target. The release belongs to the library, not to individual symbols.
 
 Each binding keeps its alias. Offline `pack` writes exact pins.
-Registry publication may encode an authenticated tested dependency as a floor before
+Registry publication may encode a tested stable registry or workspace dependency as a floor before
 computing the member's root ([registry client](registry.md#5-client-selection-and-transport)). The member's
 closure must have no displaced edge: when a selection or a member's root displaces the root
 that a published package of the member's closure records, `pack` refuses (`pack, displaced
@@ -506,16 +506,16 @@ that aliases a manifest, captured file, lock or store entry by file identity.
 Install entries and output in the order in §8. Print one line per archive entry,
 head first, as `<name@major> <version> sha256:<root>`.
 
-**Publishing to a registry.** `hirsel publish` refuses, before it routes, signs or uploads
-anything, a member whose closure binds a published package, or whose root manifest selects
-one, from a `file://` git source: a commit on this machine, which no consumer and no
-publishing CI can fetch. The refusal names the manifest, the dependency's identity and root,
-and its source (`publish, local source`, section 9). Bind a registry release or a remote git
-commit instead. A binding to the package store or an `archive` path is published when its
-root is a logged release, as any dependency is. `hirsel pack` writes the archive whatever its
-bindings' sources are. Publishing preserves every
-manifest and path binding. Section 5 governs coalescing a member with a published
-edge, §8 its pin in the lock, and §10 its root in the check environment.
+**Publishing to a registry.** Every non-toolchain child in the checked closure, including
+transitive children, needs an authenticated release matching its identity, full version, and
+content root at the receiving registry. The child's configured route must match the receiving
+origin and trust policy. An earlier workspace job can supply that proof only after its release
+is confirmed at the same log. A `file://` Git locator, archive path, or package store can supply
+checked bytes but cannot supply release authority. An unused selection is not a dependency.
+Local exact pins remain exact; the acquisition locator stays in the producer's manifest or
+lock, not in the content or submission. `hirsel pack` writes the archive regardless of its
+bindings' sources. Section 5 governs coalescing a member with a published edge, §8 its pin in
+the lock, and §10 its root in the check environment.
 
 ## 7. Package archives, fetching and the store
 
@@ -1201,7 +1201,7 @@ Roots are always written in full.
 | member cycle | `hirsel: the members' path bindings form a cycle: local/a@1 -> local/b@1 -> local/a@1`, starting at the smallest identity on the cycle |
 | inherit missing | `hirsel: <manifest>: dependencies.<alias>: the workspace declares no <alias>` |
 | no source | `hirsel: <id> sha256:<P> is not in the package store and its binding names no source` |
-| publish, local source | `hirsel: <manifest>: dependency <id> sha256:<P> is bound to <source>, a source on this machine; bind a registry release before publishing`, where `<source>` is the binding's `git:file://…` source spelling (section 6) |
+| publish, unlogged dependency | `dependency <id> [version] has no authenticated release locator at <origin> for expected root sha256:<P>. Publish the dependency with this root to <origin> first.` |
 | archive outside | `hirsel: <manifest>: dependencies.<alias>: archive "<path>" is not inside the workspace root. To share an archive across packages, add a parent hirsel.hcfg with a pkg_v1.Workspace and members listing the package directories, then use a relative path within that workspace` |
 | archive incomplete | `hirsel: <id>: <source> is not a package archive: closure lacks sha256:<P>, which <binder> binds as <name>@<major>`, the first missing edge in the walk |
 | archive extra | `hirsel: <id>: <source> is not a package archive: closure holds sha256:<Q>, which nothing in it binds`, the least such root |

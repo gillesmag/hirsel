@@ -9,6 +9,7 @@ use hirsel_pkg_registry::package_resolve::Resolution;
 use hirsel_pkg_registry::package_sources::PackageSources;
 use hirsel_pkg_registry::registry_verify::Release;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub(super) struct Job {
     pub(super) id: Id,
@@ -18,10 +19,16 @@ pub(super) struct Job {
     pub(super) ceilings: Vec<(String, Vec<&'static str>)>,
     /// The head followed by the supplied exact-pin frames in digest order.
     pub(super) frames: Vec<Root>,
-    /// Each of these needs a verified locator before this job may be sent.
-    pub(super) logged: BTreeSet<Root>,
+    /// Children delivered by locator rather than frame, in root order.
+    pub(super) logged: BTreeMap<Root, ChildRelease>,
     /// The head's publisher documents (G-51); the intent signs their digest.
     pub(super) docs: Option<PackageDocs>,
+}
+
+pub(super) enum ChildRelease {
+    Verified(Arc<Release>),
+    /// A prior job on this receiving log. No locator until verified readback.
+    Planned,
 }
 
 pub(super) fn order(workspace: &Workspace, all: bool) -> Result<Vec<Id>, Failure> {
@@ -75,9 +82,9 @@ pub(super) fn prepare(
     resolution: &mut Resolution,
     order: Vec<Id>,
     all: bool,
-    mut history: BTreeMap<Root, Release>,
+    mut history: preflight::History,
     prove_minimum: impl Fn(&std::path::Path, &Id, Root, &Libraries) -> Result<(), Failure>,
-) -> Result<(Vec<Job>, Frames, BTreeMap<Root, Release>), Failure> {
+) -> Result<(Vec<Job>, Frames), Failure> {
     let coalesced: Vec<_> = resolution
         .published
         .keys()
@@ -93,7 +100,7 @@ pub(super) fn prepare(
     let mut planned = Libraries::new();
     let mut jobs = Vec::new();
     let mut frames = Frames::new()?;
-    let mut published = BTreeSet::new();
+    let mut earlier_jobs = BTreeSet::new();
     let selected = resolution.workspace.member.as_ref();
     for id in order {
         let member = &resolution.workspace.members[&id];
@@ -105,7 +112,7 @@ pub(super) fn prepare(
                     let root = members[child];
                     bind(root, &planned[&root].content.version, all)
                 }
-                Edge::Published(recorded, _) => {
+                Edge::Published(recorded, source) => {
                     let root = resolution
                         .published
                         .get(child)
@@ -114,7 +121,14 @@ pub(super) fn prepare(
                     let library = resolution.libraries.get(&root).ok_or_else(|| {
                         format!("{id}: published binding to {child} {root} uses a workspace member; use a path binding to publish it with the workspace")
                     })?;
-                    bind(root, &library.content.version, registry.contains(&root))
+                    let registry = registry_binding(
+                        &resolution.workspace,
+                        child,
+                        *recorded,
+                        source.as_ref(),
+                        root,
+                    );
+                    bind(root, &library.content.version, registry)
                 }
             };
             content
@@ -164,29 +178,30 @@ pub(super) fn prepare(
                 min_hirsel,
                 root,
                 frames: vec![root],
-                logged: BTreeSet::new(),
+                logged: BTreeMap::new(),
                 docs,
             };
+            let target = resolution.store.registry().package(&job.id.name, None)?;
             let mut graph = PublicationGraph {
                 resolution,
                 planned: &planned,
                 registry: &registry,
-                published: &published,
+                earlier_jobs: &earlier_jobs,
                 history: &mut history,
             };
-            let closure = graph.stage(&mut job, &mut frames)?;
+            let closure = graph.stage(&mut job, &mut frames, &target)?;
             prove_minimum(&member.manifest_path, &job.id, job.root, &closure)?;
             jobs.push(job);
-            published.insert(root);
+            earlier_jobs.insert((preflight::ReceivingLog::of(&target), root));
         }
     }
     // Drop the preflight compression buffer before sending any request.
     frames.finish_staging();
-    Ok((jobs, frames, history))
+    Ok((jobs, frames))
 }
 
-fn bind(root: Root, version: &Version, logged: bool) -> Binding {
-    if logged && version.pre.is_empty() {
+fn bind(root: Root, version: &Version, allow_floor: bool) -> Binding {
+    if allow_floor && version.pre.is_empty() {
         Binding::Floor {
             tested: root,
             minor: version.minor,
@@ -197,6 +212,24 @@ fn bind(root: Root, version: &Version, logged: bool) -> Binding {
     }
 }
 
+fn registry_binding(
+    workspace: &Workspace,
+    id: &Id,
+    recorded: Root,
+    source: Option<&SourceLocation>,
+    tested: Root,
+) -> bool {
+    let selected = workspace
+        .selections
+        .get(id)
+        .filter(|(root, _)| *root == tested)
+        .and_then(|(_, source)| source.as_ref());
+    matches!(
+        selected.or_else(|| (recorded == tested).then_some(source).flatten()),
+        Some(SourceLocation::Registry(_))
+    )
+}
+
 fn registry_roots(resolution: &Resolution) -> BTreeSet<Root> {
     let active = |id, root| resolution.published.get(id) == Some(root);
     let mut roots = BTreeSet::new();
@@ -205,10 +238,11 @@ fn registry_roots(resolution: &Resolution) -> BTreeSet<Root> {
             continue;
         }
         for (id, edge) in &member.edges {
-            if let Edge::Published(root, Some(SourceLocation::Registry(_))) = edge
-                && active(id, root)
+            if let Edge::Published(recorded, source) = edge
+                && let Some(&root) = resolution.published.get(id)
+                && registry_binding(&resolution.workspace, id, *recorded, source.as_ref(), root)
             {
-                roots.insert(*root);
+                roots.insert(root);
             }
         }
     }
@@ -226,9 +260,8 @@ struct PublicationGraph<'a> {
     resolution: &'a Resolution,
     planned: &'a Libraries,
     registry: &'a BTreeSet<Root>,
-    // Earlier jobs in dependency order. Their locators only become available after submit.
-    published: &'a BTreeSet<Root>,
-    history: &'a mut BTreeMap<Root, Release>,
+    earlier_jobs: &'a BTreeSet<(preflight::ReceivingLog, Root)>,
+    history: &'a mut preflight::History,
 }
 
 impl PublicationGraph<'_> {
@@ -238,7 +271,12 @@ impl PublicationGraph<'_> {
             .or_else(|| self.resolution.libraries.get(&root))
     }
 
-    fn stage(&mut self, job: &mut Job, frames: &mut Frames) -> Result<Libraries, Failure> {
+    fn stage(
+        &mut self,
+        job: &mut Job,
+        frames: &mut Frames,
+        target: &hirsel_pkg_registry::registry_fetch::Client<'_>,
+    ) -> Result<Libraries, Failure> {
         let mut pending = vec![job.root];
         let mut closure = BTreeSet::new();
         let mut history_required = BTreeSet::new();
@@ -249,6 +287,11 @@ impl PublicationGraph<'_> {
                 continue;
             }
             let library = self.library(root).expect("known closure entry");
+            if Root::of(&library.encoded) != root {
+                return Err(
+                    format!("{}: content does not match root {root}", library.content.id).into(),
+                );
+            }
             if identities
                 .insert(&library.content.id, root)
                 .is_some_and(|prior| prior != root)
@@ -295,37 +338,31 @@ impl PublicationGraph<'_> {
         }
         frames.stage(job.root, &self.planned[&job.root].encoded)?;
         let store = &self.resolution.store;
-        let target = store.registry().package(&job.id.name, None)?;
+        let receiving = preflight::ReceivingLog::of(target);
         for root in closure.iter().copied().filter(|root| *root != job.root) {
             let content = &self.library(root).expect("known closure entry").content;
-            let (id, version) = (&content.id, Some(&content.version));
-            preflight::require_route(store, &target, id).map_err(|error| {
-                format!(
-                    "dependency {} with expected root {root}: {error}",
-                    preflight::label(id, version)
-                )
+            let id = content.id.clone();
+            let version = content.version.clone();
+            preflight::require_route(store, target, &id).map_err(|error| {
+                format!("dependency {id} {version} with expected root {root}: {error}")
             })?;
-            if self.published.contains(&root) {
-                job.logged.insert(root);
+            if self.earlier_jobs.contains(&(receiving.clone(), root)) {
+                job.logged.insert(root, ChildRelease::Planned);
+                continue;
+            }
+            let release = self
+                .history
+                .prove(target, &id, Some(&version), root)?
+                .ok_or_else(|| preflight::unlogged(target, &id, Some(&version), root))?;
+            if self.registry.contains(&root) || history_required.contains(&root) {
+                job.logged
+                    .insert(root, ChildRelease::Verified(Arc::clone(release)));
             } else {
-                if let Some(release) = self.history.get(&root) {
-                    if release.id() != id || Some(release.version()) != version {
-                        return Err(preflight::unlogged(&target, id, version, root).into());
-                    }
-                } else {
-                    let release = preflight::lookup(&target, id, version, root)?
-                        .ok_or_else(|| preflight::unlogged(&target, id, version, root))?;
-                    self.history.insert(root, release);
-                }
-                if self.registry.contains(&root) || history_required.contains(&root) {
-                    job.logged.insert(root);
-                } else {
-                    frames.stage(
-                        root,
-                        &self.library(root).expect("known closure entry").encoded,
-                    )?;
-                    job.frames.push(root);
-                }
+                frames.stage(
+                    root,
+                    &self.library(root).expect("known closure entry").encoded,
+                )?;
+                job.frames.push(root);
             }
         }
         frames.check_total(&job.frames)?;

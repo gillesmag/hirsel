@@ -2171,7 +2171,7 @@ Scopes, grants, proofs and the wire are specified in [the registry protocol](reg
 
 | Command | Does | Signer's role |
 |---|---|---|
-| `hirsel publish [DIR] [--workspace]` | Checks, packs, routes, signs and uploads releases under enrolled scopes, then verifies inclusion and prints the receipt. Refuses a closure that binds a dependency to a `file://` git source, naming it ([Packages](packages.md#6-publishing-a-library)) | Owner or publisher |
+| `hirsel publish [DIR] [--workspace]` | Checks, packs, routes, signs and uploads releases under enrolled scopes, then verifies inclusion and prints the receipt. Every non-toolchain dependency in the checked closure needs a matching release at the receiving registry; local Git pins stay exact ([Packages](packages.md#6-publishing-a-library)) | Owner or publisher |
 | `hirsel registry keygen PATH [--json]` | Creates an ML-DSA-65 seed-only PKCS#8 PEM file at PATH with mode 0600, creating missing parent directories and refusing an existing file. Prints the path, algorithm, fingerprint and public subject. The JSON object also includes the base64 public key in `public_key`. | None |
 | `hirsel registry enroll (SCOPE \| --self-certified)` | Enrolls a scope without a release (below) | Member of the new grant set |
 | `hirsel registry whoami` | Lists the signers the client can use and, for each, the scopes where it holds a grant and its role, each checked against the scope's newest bind or rebind entry | None |

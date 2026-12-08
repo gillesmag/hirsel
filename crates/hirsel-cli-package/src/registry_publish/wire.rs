@@ -1,5 +1,7 @@
 use super::contract::{self, Refusal, Result as AgentResult};
-use super::{Failure, METADATA_LIMIT, decimal, hex, now, trust};
+use super::{
+    Failure, METADATA_LIMIT, decimal, hex, now, plan::ChildRelease, preflight::ReceivingLog, trust,
+};
 use hirsel_config_schema::registry::{DEFAULT_UPLOAD_FRAME_BYTES, DEFAULT_UPLOAD_TOTAL_BYTES};
 use hirsel_envelope::RefusalCode;
 use hirsel_pkg::package_content::{CONTENT_LIMIT, Id, Root};
@@ -9,7 +11,7 @@ use hirsel_pkg_registry::package_sources::PackageSources;
 use hirsel_pkg_registry::registry_fetch::Client;
 use hirsel_pkg_registry::registry_verify::notes::{Checkpoint, Log};
 use hirsel_pkg_registry::registry_verify::{Release, ReleaseClaim};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, Write};
@@ -98,6 +100,45 @@ impl Read for Body<'_> {
         self.frames.file.read_exact(&mut output[..n])?;
         self.remaining -= n;
         Ok(n)
+    }
+}
+
+/// Live workspace jobs can supply a locator only after their signed release is read back
+/// under the receiving log's trust. Dry runs never populate this table.
+#[derive(Default)]
+pub(super) struct ConfirmedChildren(BTreeMap<(ReceivingLog, Root), Release>);
+
+impl ConfirmedChildren {
+    pub(super) fn record(&mut self, client: &Client<'_>, release: Release) {
+        self.0
+            .insert((ReceivingLog::of(client), release.root()), release);
+    }
+
+    pub(super) fn hints(
+        &self,
+        client: &Client<'_>,
+        children: &BTreeMap<Root, ChildRelease>,
+    ) -> AgentResult<Vec<Value>> {
+        let receiving = ReceivingLog::of(client);
+        children
+            .iter()
+            .map(|(&root, child)| {
+                let release = match child {
+                    ChildRelease::Verified(release) => release,
+                    ChildRelease::Planned => {
+                        self.0.get(&(receiving.clone(), root)).ok_or_else(|| {
+                            Refusal::internal(format!("{root}: child release was not confirmed"))
+                        })?
+                    }
+                };
+                Ok(json!([
+                    release.id().to_string(),
+                    release.version().to_string(),
+                    hex(&release.root().0),
+                    release.index().to_string(),
+                ]))
+            })
+            .collect()
     }
 }
 

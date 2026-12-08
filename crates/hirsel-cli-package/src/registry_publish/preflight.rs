@@ -1,56 +1,70 @@
 use super::{Failure, now};
+use hirsel_pkg::origin::Origin;
 use hirsel_pkg::package_content::{Id, Root};
 use hirsel_pkg::package_lock::parse_rows;
-use hirsel_pkg::package_manifest::SourceLocation;
 use hirsel_pkg::package_manifest::name::Version;
 use hirsel_pkg::package_store::Entry;
 use hirsel_pkg::package_workspace::{Edge, Workspace};
 use hirsel_pkg_registry::package_lock::Lock;
 use hirsel_pkg_registry::package_sources::PackageSources;
 use hirsel_pkg_registry::registry_fetch::Client;
-use hirsel_pkg_registry::registry_verify::{Error as TrustError, Release};
+use hirsel_pkg_registry::registry_verify::notes::Checkpoint;
+use hirsel_pkg_registry::registry_verify::{Error as TrustError, Hash, Release};
 use std::collections::{BTreeMap, btree_map};
+use std::sync::Arc;
 
-/// The source a published binding names when it is a repository on this machine. A store or
-/// archive binding is left to the logged-root check, which a registry release passes.
-fn local_source(source: Option<&SourceLocation>) -> Option<String> {
-    match source {
-        Some(SourceLocation::Git(git)) if git.local().is_some() => {
-            Some(SourceLocation::Git(git.clone()).to_string())
-        }
-        _ => None,
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) struct ReceivingLog(Origin, Hash);
+
+impl ReceivingLog {
+    pub(super) fn of(client: &Client<'_>) -> Self {
+        let route = client.route();
+        Self(route.origin().clone(), route.trust_digest())
     }
 }
 
-/// Refuses a publication whose closure binds a dependency to a `file://` repository: a commit
-/// on this machine, which no consumer or publishing CI can fetch.
-pub(super) fn local_sources(workspace: &Workspace, order: &[Id]) -> Result<(), Failure> {
-    for member in order {
-        let member = &workspace.members[member];
-        for (id, edge) in &member.edges {
-            if let Edge::Published(root, source) = edge
-                && !workspace.members.contains_key(id)
-                && let Some(local) = local_source(source.as_ref())
-            {
-                return Err(local_refusal(&member.manifest_path, id, *root, &local));
+/// Each receiving log is pinned to one accepted checkpoint during planning. Releases in
+/// this cache are valid only at that checkpoint, never under another route or trust policy.
+#[derive(Default)]
+pub(super) struct History(BTreeMap<ReceivingLog, CheckpointHistory>);
+
+struct CheckpointHistory {
+    head: Checkpoint,
+    releases: BTreeMap<(Id, Root), BTreeMap<Version, Arc<Release>>>,
+}
+
+impl History {
+    pub(super) fn prove(
+        &mut self,
+        target: &Client<'_>,
+        id: &Id,
+        version: Option<&Version>,
+        root: Root,
+    ) -> Result<Option<&Arc<Release>>, Failure> {
+        let log = match self.0.entry(ReceivingLog::of(target)) {
+            btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            btree_map::Entry::Vacant(entry) => {
+                let head = now()
+                    .and_then(|time| target.after_submit().release_checkpoint(time))
+                    .map_err(|error| unavailable(target, id, version, root, error))?;
+                entry.insert(CheckpointHistory {
+                    head,
+                    releases: BTreeMap::new(),
+                })
             }
+        };
+        let versions = log.releases.entry((id.clone(), root)).or_default();
+        if versions.is_empty() {
+            versions.extend(
+                lookup(target, &log.head, id, version, root)?
+                    .map(|release| (release.version().clone(), Arc::new(release))),
+            );
         }
+        Ok(match version {
+            Some(version) => versions.get(version),
+            None => versions.values().next(),
+        })
     }
-    for (id, (root, source)) in &workspace.selections {
-        if let Some(local) = local_source(source.as_ref()) {
-            let manifest = workspace.directory.join(hirsel_pkg::package_dir::MANIFEST);
-            return Err(local_refusal(&manifest, id, *root, &local));
-        }
-    }
-    Ok(())
-}
-
-fn local_refusal(manifest: &std::path::Path, id: &Id, root: Root, local: &str) -> Failure {
-    format!(
-        "{}: dependency {id} {root} is bound to {local}, a source on this machine; bind a registry release before publishing",
-        manifest.display()
-    )
-    .into()
 }
 
 /// Check declared release pins before the resolver tries to acquire their frames.
@@ -59,8 +73,8 @@ pub(super) fn declared(
     order: &[Id],
     all: bool,
     store: &PackageSources,
-) -> Result<BTreeMap<Root, Release>, Failure> {
-    let mut history = BTreeMap::new();
+) -> Result<History, Failure> {
+    let mut history = History::default();
     for member in order {
         for (id, edge) in &workspace.members[member].edges {
             let Edge::Published(recorded, _) = edge else {
@@ -82,11 +96,9 @@ pub(super) fn declared(
                     label(id, version().as_ref())
                 )
             })?;
-            if let btree_map::Entry::Vacant(entry) = history.entry(root) {
-                let release = lookup(&target, id, None, root)?
-                    .ok_or_else(|| unlogged(&target, id, version().as_ref(), root))?;
-                entry.insert(release);
-            }
+            history
+                .prove(&target, id, None, root)?
+                .ok_or_else(|| unlogged(&target, id, version().as_ref(), root))?;
         }
     }
     Ok(history)
@@ -118,7 +130,7 @@ pub(super) fn require_route(
     let dependency = store.registry().package(&id.name, None)?;
     let route = dependency.route();
     let receiving = target.route();
-    if route.origin() != receiving.origin() || route.trust_digest() != receiving.trust_digest() {
+    if ReceivingLog::of(&dependency) != ReceivingLog::of(target) {
         return Err(format!(
             "its registry route selects {} with different log trust from {}; route the dependency to the receiving registry and publish it there first",
             route.origin(),
@@ -129,27 +141,33 @@ pub(super) fn require_route(
     Ok(())
 }
 
-pub(super) fn lookup(
+fn unavailable(
     target: &Client<'_>,
+    id: &Id,
+    version: Option<&Version>,
+    root: Root,
+    error: Box<dyn std::error::Error + Send + Sync>,
+) -> Failure {
+    if error.is::<TrustError>() {
+        return error;
+    }
+    format!(
+        "{}: could not verify dependency {} with expected root {root}: {error}",
+        target.route().origin(),
+        label(id, version)
+    )
+    .into()
+}
+
+fn lookup(
+    target: &Client<'_>,
+    head: &Checkpoint,
     id: &Id,
     version: Option<&Version>,
     root: Root,
 ) -> Result<Option<Release>, Failure> {
     let origin = target.route().origin();
-    let unavailable = |error: Box<dyn std::error::Error + Send + Sync>| -> Failure {
-        if error.is::<TrustError>() {
-            return error;
-        }
-        format!(
-            "{origin}: could not verify dependency {} with expected root {root}: {error}",
-            label(id, version)
-        )
-        .into()
-    };
-    let head = now()
-        .and_then(|time| target.release_checkpoint(time))
-        .map_err(unavailable)?;
-    let hints = match target.verified_hints(&head, &id.name) {
+    let hints = match target.verified_hints(head, &id.name) {
         Ok(hints) => hints,
         // The client uses this diagnostic for a 404 on /versions/<name>.
         Err(error)
@@ -157,7 +175,7 @@ pub(super) fn lookup(
         {
             return Ok(None);
         }
-        Err(error) => return Err(unavailable(error)),
+        Err(error) => return Err(unavailable(target, id, version, root, error)),
     };
     Ok(hints
         .into_iter()

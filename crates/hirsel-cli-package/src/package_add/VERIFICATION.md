@@ -839,10 +839,12 @@ X's encoded bytes; adding `../vendor/jx.hpkg` again reports `unchanged`, and `bu
 passes. The law catches the `prefix not found` refusal of Runtime 9354, an archive not put in
 `--package-store`, and `--root` unchecked for a binding with no locator.
 
-**L65. Publish refuses a local source (`publish_refuses_a_local_source`).** After L63's add,
-`hirsel publish app` fails with `dependency fixture.test/wrap@1 W is bound to
-git:file://<co>#C1/wrap, a source on this machine; bind a registry release before
-publishing`. The law catches a release whose dependency no consumer can refill.
+**L65. Publish proves a local source's closure at the receiving log.**
+`publish_local_git_proves_the_exact_closure_and_cold_install_needs_no_git` refuses when the
+child or its grandchild has no verifiable release locator. It publishes the same exact pin
+from a direct Git locator and from a workspace selection once both releases can be proved.
+The receiving compiler checks the uploaded exact frames. A consumer installs from a cold
+store after the producer's repository has been deleted.
 
 **L37. Every bound holds before memory or the store is spent.** Each of these servers makes
 `hirsel check` of L31's binding with root W exit 2 with `sent a bad pack: over the limit of
