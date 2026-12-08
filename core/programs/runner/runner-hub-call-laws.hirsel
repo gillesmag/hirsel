@@ -770,10 +770,13 @@ fn hub_law_drive(take p: HubLawPeer) -> () waits {
     result.unwrap(std.codec.put_string(mut held, who.birth))
     deploy_law_send(mut output, hub_law_command(who, 8u64, 0u32, "tenant", end, held))
     assert(result.unwrap(channel.receive_until(observed, At(c, end - origin))) == who.birth)
+    deploy_law_send(mut output, hub_law_command(who, 9u64, 0u32, "tenant", end, claim))
+    assert(hub_law_answer(mut input, c, 9u64) == b"\x0a")
+    assert(result.is_err(channel.try_receive(observed)))
     deploy_law_send(mut output, HostHubCancel(([9u8; 16], 8u64)))
     assert(hub_law_answer(mut input, c, 8u64) == b"\x18")
-    deploy_law_send(mut output, hub_law_command(who, 9u64, 0u32, "tenant", end, claim))
-    assert(hub_law_answer(mut input, c, 9u64) == expected)
+    deploy_law_send(mut output, hub_law_command(who, 10u64, 0u32, "tenant", end, claim))
+    assert(hub_law_answer(mut input, c, 10u64) == expected)
     assert(result.unwrap(channel.receive_until(observed, At(c, end - origin))) == who.birth)
 }
 
@@ -820,6 +823,7 @@ fn host_lifecycle_dispatches_only_authorized_hub_tickets(
     ) else {
         fail("manager startup")
     }
+    let funds = result.unwrap(hub_task_funding(fields))
     let Some(
         take attached,
     ) = result
@@ -831,8 +835,8 @@ fn host_lifecycle_dispatches_only_authorized_hub_tickets(
         )),
         tasks,
         c,
-        16777216u64,
-        16777216u64,
+        65536u64,
+        65536u64 + funds.reader,
         to,
         events,
         fields.hub_bindings,
@@ -868,7 +872,7 @@ fn host_lifecycle_dispatches_only_authorized_hub_tickets(
         clock: c,
         tasks: tasks,
         head_to: channel.sender(to),
-        n_place: 16777216u64,
+        n_place: 65536u64,
         cut: result.unwrap(cut_activity()),
         idle: None,
         fields: take fields,

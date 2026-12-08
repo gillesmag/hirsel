@@ -35,6 +35,52 @@ const HOST_WRITER_BYTES: u64 = 16384
 
 const HOST_ACK_BYTES: u64 = 4096
 
+const HUB_WRITE_EXTRA: u64 = 16384u64
+
+// A serving Hub funds the class broker on the Head and one complete call from the
+// lifecycle reader. Additional concurrent calls must fit that reader's remaining room.
+type HubTaskFunding {
+    head: u64,
+    reader: u64,
+    writer: u64
+}
+
+fn hub_task_funding(fields: ServingFields) -> Result[HubTaskFunding, Capacity] {
+    let mut funds = HubTaskFunding(head: 0u64, reader: 0u64, writer: 0u64)
+    if list.len(fields.classes) != 0u64 {
+        funds.head = charged_task(HUB_BROKER_BYTES)
+    }
+    if let Some(table) = view fields.hub_bindings {
+        funds
+            .writer = add_place_bytes(
+            HUB_WRITE_EXTRA,
+            option.unwrap(charge.channel(bytes[HubWrite], 33u64)),
+        )?
+        for row in table.rows {
+            let Some(limit) = hub_relay_allowance(row.endpoint) else {
+                return Error(Capacity(requested: int.U64_MAX, available: 0u64))
+            }
+            let Some(n) = charge.task(bytes[()], limit) else {
+                return Error(Capacity(requested: limit, available: 0u64))
+            }
+            funds.reader = std.order.max(funds.reader, n)
+        }
+    }
+    Ok(take funds)
+}
+
+fn hub_startup_reserve(startup: ServingStartup) -> Result[u64, Capacity] {
+    let funds = hub_task_funding(startup.fields)?
+    add_place_bytes(funds.reader, add_place_bytes(funds.head, funds.writer)?)
+}
+
+fn installed_hub_reserve(startup: Option[ServingStartup]) -> Result[u64, Capacity] {
+    match view startup {
+        Some(s) => hub_startup_reserve(s),
+        None => Ok(0u64),
+    }
+}
+
 fn add_place_bytes(a: u64, b: u64) -> Result[u64, Capacity] {
     match int.checked_add(a, b) {
         Some(n) => Ok(n),
@@ -475,6 +521,7 @@ fn shaped_wire_bytes[G: send, H: shareable + inert + send, S: send, A: send](
             p.max_sessions,
             listen_sockets(p.listen),
             option.is_some(p.startup),
+            installed_hub_reserve(p.startup) ?=> hosting_shortage,
             n_place,
             transfer_bytes,
             claims,
@@ -542,6 +589,7 @@ fn operate_reservation[G: send, H: shareable + inert + send, S: send](
     sessions: u64,
     sockets: bool,
     host_control: bool,
+    hub_reserve: u64,
     n_place: u64,
     transfer_bytes: u64,
     claims: u64,
@@ -563,7 +611,11 @@ fn operate_reservation[G: send, H: shareable + inert + send, S: send](
     )?
     let tasks = add_place_bytes(funded_head, serving)?
     let local = add_place_bytes(tasks, app_bytes)?
-    let hosted = add_place_bytes(local, host_control_bytes(n_place, host_control, transfer_bytes)?)?
+    let operating = add_place_bytes(local, hub_reserve)?
+    let hosted = add_place_bytes(
+        operating,
+        host_control_bytes(n_place, host_control, transfer_bytes)?,
+    )?
     add_place_bytes(hosted, OPERATE_OWN_BYTES)
 }
 
@@ -752,9 +804,9 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send, A: send](
     (store.Opening, u64, u64, Option[store.FollowerPlan], (u64, RoomPlan, bool, PlaceAdmission)),
     StartError,
 ] waits {
-    let hosted = match p.startup {
-        InstalledStartup(_) => true,
-        LocalStartup(control) => option.is_some(control),
+    let (hosted, hub_reserve) = match view p.startup {
+        InstalledStartup(s) => (true, hub_startup_reserve(s) ?=> hosting_shortage),
+        LocalStartup(control) => (option.is_some(control), 0u64),
     }
     reserve_store_for_place(
         made,
@@ -770,6 +822,7 @@ fn reserve_place_store[G: send, H: shareable + inert + send, S: send, A: send](
         p.publisher_bytes,
         has_listener(p.listen),
         hosted,
+        hub_reserve,
         n_place,
         held,
         opening,
@@ -791,6 +844,7 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
     publisher_bytes: Option[u64],
     sockets: bool,
     hosted: bool,
+    hub_reserve: u64,
     n_place: u64,
     held: u64,
     opening: bool,
@@ -828,6 +882,7 @@ fn reserve_store_for_place[G: send, H: shareable + inert + send, S: send, A: sen
             max_sessions,
             sockets,
             hosted,
+            hub_reserve,
             n_place,
             transfer_bytes,
             claims,

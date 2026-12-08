@@ -113,6 +113,8 @@ const HUB_PLACES_FRAME_MAX: u64 = 33554432u64
 
 const HUB_PLACES_BYTES: u64 = 524288u64
 
+const HUB_BROKER_BYTES: u64 = 2u64 * HUB_PLACES_BYTES + 32768u64
+
 const PLACE_REPLY_OK: u8 = 0u8
 
 const PLACE_REPLY_FULL: u8 = 1u8
@@ -1370,12 +1372,7 @@ fn start_hub_places_task(
         head: take to_head,
         classes: clone(classes),
     )
-    match task.try_spawn(
-        tasks,
-        bytes 2u64 * HUB_PLACES_BYTES + 32768u64,
-        take job,
-        serve_hub_places,
-    ) {
+    match task.try_spawn(tasks, bytes HUB_BROKER_BYTES, take job, serve_hub_places) {
         Ok(take running) => Some((take running, take to)),
         Error(_) => None,
     }

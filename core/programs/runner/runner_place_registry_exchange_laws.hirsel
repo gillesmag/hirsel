@@ -311,12 +311,18 @@ fn exchange_template_law(
     list.push(mut requests, exchange_ensure(b"r-b", template))
     list.push(mut requests, exchange_ensure(b"r-2", template))
     list.push(mut requests, clone(publication))
+    let mut seed_ask: Bytes = b"\x04"
+    list.put_word_le(mut seed_ask, 0u64)
+    list.put_word_le(mut seed_ask, 0u64)
+    list.push(mut requests, take seed_ask)
     let mut answers: List[Bytes] = list.new()
     list.push(mut answers, b"\x04")
     list.push(mut answers, b"\x06")
     list.push(mut answers, b"\x00")
     list.push(mut answers, clone(full))
     let (replies, asked) = exchange_with_catalog(n, tasks, head, classes, requests, answers)
+    // A real Seed frame on the manager stream gets no seed, app key or Catalog ask.
+    assert(replies[4u64] == b"\x04")
     if replies[0u64] != b"\x04" || replies[1u64] != b"\x06" {
         fail("#10: an ensure the Catalog refused must answer the Catalog's refusal")
     }

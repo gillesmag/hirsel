@@ -191,6 +191,7 @@ fn reserve_local_store[G: send, H: shareable + inert + send, S: send, A: send](
         p.publisher_bytes,
         listen_sockets(p.listen),
         option.is_some(p.startup),
+        installed_hub_reserve(p.startup) ?=> hosting_shortage,
         n_place,
         held,
         opening,
@@ -241,7 +242,7 @@ fn budget_task(n: u64) -> u64 {
 // opening window. A link frame is the 256 KiB WebSocket frame plus its 128-byte
 // header. The link's reader and writer each hold two frames, and the group keeps
 // its refusal pool, shared-readiness relay task, compact per-seat FrontGroup rows
-// (connections, sessions, boxed FrontRow, writers and local inbox), its opening
+// (connections, sessions, boxed FrontRow, writers, local inbox and deadline heap), its opening
 // window scratch and dial credentials, its Place-link backlog, its end of the link (a 64-byte record, a
 // Bytes and one frame with a 16-byte length prefix) and a 64-byte start answer.
 // The served Net holds 128 KiB, one frame and one row with its 1,052-byte record
@@ -261,6 +262,7 @@ fn budget_front_bytes() -> u64 {
         + option.unwrap(charge.map(bytes[u64], bytes[FrontConnWriter], 4u64))
         + option.unwrap(charge.map(bytes[u64], bytes[Inbox[Bytes]], 4u64))
         + 2u64 * (option.unwrap(charge.boxed(bytes[FrontRow])) + std.wsock.local_session_bytes())
+        + option.unwrap(charge.seq(bytes[FrontDeadline], 2u64))
     // The Place-link backlog: 4 reports per connection plus twice the 2-connection opening
     // window is a ring of 12 entries, and the window's 2 boxed announcements.
     let outbound = option.unwrap(charge.seq(bytes[FrontOwed], 12u64))

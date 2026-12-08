@@ -97,6 +97,15 @@ fn reap_hub_flights(mut intake: HubIntake) {
     intake.active = take kept
 }
 
+fn hub_relay_allowance(endpoint: HubEndpoint) -> Option[u64] {
+    let limit = match view endpoint {
+        HubEntry(entry) => entry.bytes_max,
+        DelegatedPlaces(_) => HUB_PLACES_BYTES,
+    }
+    let job_charge = charge.task(bytes[Result[Bytes, places.HubError]], limit)?
+    int.checked_add(job_charge, 5u64 * 65536u64 + 32768u64)
+}
+
 fn maybe_hub_call(
     mut intake: HubIntake,
     table: Option[HubBindings],
@@ -135,15 +144,7 @@ fn maybe_hub_call(
     if list.len(intake.active) >= 32u64 {
         return ticket_error(answer, ticket, Busy)
     }
-    let limit = match view bindings.rows[at].endpoint {
-        HubEntry(entry) => entry.bytes_max,
-        DelegatedPlaces(_) => HUB_PLACES_BYTES,
-    }
-    let Some(job_charge) = charge.task(bytes[Result[Bytes, places.HubError]], limit) else {
-        return ticket_error(answer, ticket, Busy)
-    }
-    // The relay owns its bounded request, the check copy, the reply frame and the join observer.
-    let Some(hub_allowance) = int.checked_add(job_charge, 5u64 * 65536u64 + 32768u64) else {
+    let Some(hub_allowance) = hub_relay_allowance(bindings.rows[at].endpoint) else {
         return ticket_error(answer, ticket, Busy)
     }
     let cancelled = latest.new(arc.new(false))

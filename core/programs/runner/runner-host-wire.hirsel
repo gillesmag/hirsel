@@ -975,7 +975,7 @@ fn start_host_control(
         )
         let handle = task.try_spawn(
             tasks,
-            bytes HOST_WRITER_BYTES + 16384u64,
+            bytes HOST_WRITER_BYTES + HUB_WRITE_EXTRA,
             take work,
             write_hub_control,
         )

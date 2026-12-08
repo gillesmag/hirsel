@@ -96,10 +96,11 @@ pub fn place_sizing_settled[G: send, H: shareable + inert + send, S: send, A: se
     let parked_head = head_bytes(0u64, config.grants, rooms, config.wire, true)
         ?=> size_place_capacity
     let transfer = host_transfer_bytes(config.backing, config.sizes) ?=> size_place_capacity
+    let hub_reserve = installed_hub_reserve(config.startup) ?=> size_place_capacity
     let control = host_control_bytes(n_place, option.is_some(config.startup), transfer)
         ?=> size_place_capacity
     let mut fixed = 0u64
-    for term in [fixed_head, claims, control, n_place, PLACE_KEEP, OPERATE_OWN_BYTES] {
+    for term in [fixed_head, claims, control, hub_reserve, n_place, PLACE_KEEP, OPERATE_OWN_BYTES] {
         fixed = size_sum("place", fixed, term)?
     }
     let mut sized_wire: WireConfig = clone(config.session)

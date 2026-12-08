@@ -271,8 +271,9 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         Sender[SessionPool[WireSession[G]]],
         Receiver[SessionPool[WireSession[G]]],
     ) = channel.new(1u64)
+    let hub_funds = hub_task_funding(fields) ?=> hosting_shortage
     let reader_bytes = add_place_bytes(
-        n_place,
+        add_place_bytes(n_place, hub_funds.reader) ?=> hosting_shortage,
         host_transfer_bytes(backing, store_sizes) ?=> hosting_shortage,
     )
         ?=> hosting_shortage
@@ -374,7 +375,9 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         None => None,
     }
     let mut serve_http = take split_http
-    let funded_head = add_place_bytes(head, claims - recovery_inbox_slot()) ?=> hosting_shortage
+    let with_broker = add_place_bytes(head, hub_funds.head) ?=> hosting_shortage
+    let funded_head = add_place_bytes(with_broker, claims - recovery_inbox_slot())
+        ?=> hosting_shortage
     let allowance = add_place_bytes(funded_head, store_bytes) ?=> hosting_shortage
     let phase = store.opening_phase_bytes(options)
     let (opening, lent) = fund_open(allowance, phase, widen_unit_workspace)?
