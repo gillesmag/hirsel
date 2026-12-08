@@ -2,10 +2,6 @@
 /// (core.md, Host files: `Durable` and `Direct`).
 pub const SECTOR: u64 = 512
 
-/// The most durable writes one image holds pending at a time. sim.fs fails
-/// when one more would be recorded.
-pub const LIMIT: u64 = 64
-
 /// A write on a Durable or Direct handle that became readable and whose
 /// success was never delivered: request `site` of serve `mount` wrote
 /// `[at, at + len)` of inode `node` as the image's operation `sequence`.

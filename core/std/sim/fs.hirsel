@@ -844,9 +844,6 @@ fn stage(
 // bytes are visible; a sync or a later durable write makes them durable, and
 // a power cut before that keeps a subset of its sectors.
 fn pend(mut fs: Fs, session: Session, node: u64, take v: sim.fs_disk.Version, at: u64, len: u64) {
-    if list.len(fs.pending) == sim.fs_disk.LIMIT {
-        fail("sim.fs: too many pending durable writes")
-    }
     list.push(
         mut fs.pending,
         sim.fs_disk.Pending(

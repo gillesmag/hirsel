@@ -1,8 +1,7 @@
 # Simulation filesystem disk model
 
 The inode version model of `sim.fs` and the power-cut rule for a pending
-durable write. `sim.fs` is the only intended caller; tests read `SECTOR`
-and `LIMIT`.
+durable write. `sim.fs` is the only intended caller; tests read `SECTOR`.
 
 A `Version` holds a file's intended bytes and, while it carries write
 damage, the bytes the disk presents. `write` applies one write and its

@@ -265,15 +265,17 @@ type TearMount: send {
     fs: sim.fs.Fs,
     port: Served[DirOp],
     clock: Clock,
-    refused: Option[u64]
+    refused: Option[(u64, u64)]
 }
 
 fn serve_tear(take mount: TearMount) -> sim.fs.Fs waits {
     let TearMount(fs: take image, port: take port, clock, refused) = take mount
     let mut fs = take image
     let mut plan = sim.world.plan(0)
-    if let Some(site) = refused {
-        sim.world.script(mut plan, site, Eio)
+    if let Some((start, end)) = refused {
+        for site in start .. end {
+            sim.world.script(mut plan, site, Eio)
+        }
     }
     sim.fs.serve(mut fs, mut plan, clock, take port)
     take fs
@@ -358,7 +360,7 @@ fn torn_write(
     let server = task.spawn(
         tasks,
         bytes 1048576,
-        TearMount(fs: sim.fs.new(), port: take port, clock: c, refused: Some(3)),
+        TearMount(fs: sim.fs.new(), port: take port, clock: c, refused: Some((3u64, 4u64))),
         serve_tear,
     )
     let before = torn_writes_before(d, sync)
@@ -686,4 +688,123 @@ fn sim_fs_rename_dir_laws(tasks: Tasks) -> bool waits {
         && sim_rename_dir_check(tasks, false, 1)
         && sim_rename_dir_check(tasks, false, 2)
         && sim_rename_dir_check(tasks, false, 3)
+}
+
+// All 65 failed durable writes reach the cut. Only the even write indices land.
+// expect: run sim_torn_writes_past_64(tasks) = true
+fn sim_torn_writes_past_64(tasks: Tasks) -> bool waits {
+    let writes = 65u64
+    let size = writes * 512u64
+    let (c, _hand) = provide.clock(0, 0)
+    let (d, port) = provide.dir(bytes 65536)
+    let server = task.spawn(
+        tasks,
+        bytes 8388608,
+        TearMount(
+            fs: sim.fs.new(),
+            port: take port,
+            clock: c,
+            refused: Some((2u64, 2u64 + writes)),
+        ),
+        serve_tear,
+    )
+    let mut f = result.unwrap(host.open(d, "j", Durable))
+    result.unwrap(host.sync_dir(d))
+    let mut refused = 0u64
+    for i in 0u64 .. writes {
+        let mut block: Bytes = list.with_capacity(512)
+        list.fill(mut block, 512, int.narrow(i + 1))
+        let Error(
+            WriteError(written: 0, error: Other(5)),
+        ) = host.write_at(mut f, i * 512u64, block) else {
+            break
+        }
+        refused += 1
+    }
+    drop(take f)
+    drop(take d)
+    let mut image = match task.join(take server) {
+        Ok(take image) => take image,
+        Error(Failed(causes)) => {
+            for cause in causes {
+                if let Fail(message) = cause.kind {
+                    fail("after \(refused) EIO replies: \(message)")
+                }
+            }
+            fail("disk server failed after \(refused) EIO replies")
+        },
+        Error(Cancelled(_)) => fail("disk server cancelled"),
+    }
+    if refused != writes {
+        fail("expected 65 EIO replies, got \(refused)")
+    }
+    let mut words: List[u64] = list.new()
+    list.push(mut words, 0xffffffffffffffff)
+    for i in 0u64 .. writes {
+        list.push(
+            mut words,
+            if i % 2u64 == 0 {
+                0x8000000000000000
+            } else {
+                0
+            },
+        )
+    }
+    let mut cut = sim.world.plan_from(sim.world.Script(tail: Some(0), streams: [take words]), 0)
+    sim.fs.crash(mut image, mut cut)
+    let mut torn: List[sim.world.Receipt] = list.new()
+    sim.fs.torn_writes(image, mut torn)
+    if list.len(torn) != writes {
+        return false
+    }
+    let first_sequence = torn[0].sequence
+    let mut want: Bytes = list.with_capacity(size)
+    for i in 0u64 .. writes {
+        let at = i * 512u64
+        let keep = i % 2u64 == 0
+        let receipt = torn[i]
+        let Torn(t) = receipt.outcome else {
+            return false
+        }
+        if receipt.mount != 1
+            || receipt.site != i + 2
+            || receipt.sequence != first_sequence + i
+            || receipt.at != at
+            || receipt.len != 512
+            || receipt.crashes != 0
+            || list.len(t.candidates) != 1
+            || t.candidates[0] != (at, 512u64) {
+            return false
+        }
+        if keep {
+            if list.len(t.kept) != 1 || t.kept[0] != (at, 512u64) {
+                return false
+            }
+        } else if list.len(t.kept) != 0 {
+            return false
+        }
+        list.fill(
+            mut want,
+            512,
+            if keep {
+                int.narrow(i + 1)
+            } else {
+                0
+            },
+        )
+    }
+    let (after, port2) = provide.dir(bytes 65536)
+    let reader = task.spawn(
+        tasks,
+        bytes 8388608,
+        Mount(fs: take image, port: take port2, clock: c),
+        serve,
+    )
+    let mut read = result.unwrap(host.open(after, "j", Read))
+    let mut got: Bytes = list.with_capacity(size + 1)
+    let n = result.unwrap(host.read(mut read, mut got))
+    drop(take read)
+    drop(take after)
+    let _ = result.unwrap(task.join(take reader))
+    n == size && got == want
 }

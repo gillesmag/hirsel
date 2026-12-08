@@ -67,9 +67,9 @@ handle of it makes a pending write durable. `crash` tears a pending write
 instead of cutting it whole: after its cut pick it calls `sim.fs_disk.tear`
 for each pending write, in inode order and then issue order, which keeps a
 drawn subset of the write's 512-byte sectors over the bytes the cut kept.
-An image holds at most `sim.fs_disk.LIMIT` pending writes and fails on one
-more. With no pending write a crash draws exactly what it drew before
-pending writes existed.
+Pending records are charged to the simulation's memory budget. Exhaustion
+fails the run rather than losing a write. With no pending write, no sector
+choices are drawn.
 
 `torn_writes(fs, mut out)` appends one `Torn` receipt to `out` for each
 write the last `crash` tore. Each carries the serve and site of the write, its range, and a
