@@ -727,3 +727,101 @@ fn fork_reaper_drains_the_worker_and_removes_only_attempt_scratch() {
         assert_eq!(fs::read(group.join("payload")).unwrap(), b"retained");
     }
 }
+
+#[test]
+fn launcher_restart_keeps_only_the_requested_holder_capture() {
+    let attempt = [11; 16];
+    let command = HostCommand::CaptureForkDirectory(7, 8, attempt, 4096);
+    let response = HostReply::ForkCaptured(attempt, 7, 8, 51);
+    let name = format!("backup-fork-{}", hirsel_core_ids::hex::encode(&attempt));
+    let mut frame = vec![];
+    write_frame(&mut frame, &command).unwrap();
+    let mut reply = vec![];
+    write_frame(&mut reply, &response).unwrap();
+    let octal: String = reply.iter().map(|b| format!("\\{b:03o}")).collect();
+    let script = format!(
+        r#"head -c {} <&4 > received
+mkdir -p "$HIRSEL_SCRATCH/{name}"
+printf original > "$HIRSEL_SCRATCH/{name}/bound"
+printf '{octal}' >&4
+exec cat <&4 > /dev/null"#,
+        frame.len()
+    );
+    let mut rig = rig(&[&script]);
+    let state = rig.dir.path().join("state");
+    let source = Group {
+        name: format!("c{}", "b".repeat(40)),
+        incarnation: 7,
+    };
+    let child = Child {
+        group: source.clone(),
+        role: Role::Serving(1),
+    };
+    let _ = rig.ask(Request::Bind(source.clone(), "127.0.0.1:0".into()));
+    let Request::Start(mut start) = launch(0, Mode::Serving(1, serve(1, None))) else {
+        unreachable!()
+    };
+    start.group = source.clone();
+    rig.ask(Request::Start(start));
+    let request = Request::Command(child.clone(), command);
+    let accepted = Event::Placed(child.clone(), response);
+    let sent = rig.ask(request.clone());
+    if !sent.contains(&accepted) {
+        rig.until(|events| events.contains(&accepted));
+    }
+    let scratch = rig.launcher.scratch_of(&source);
+    let export = scratch.join(&name);
+    let guessed = scratch.join(format!("backup-fork-{}", "cc".repeat(16)));
+    fs::create_dir_all(&guessed).unwrap();
+    fs::write(guessed.join("bound"), b"not ours").unwrap();
+    let peer = source.name.replace('b', "c");
+    let foreign = state
+        .join("scratch")
+        .join(format!(
+            "{}-7",
+            hirsel_core_ids::hex::encode(peer.as_bytes())
+        ))
+        .join(&name);
+    fs::create_dir_all(&foreign).unwrap();
+    fs::write(foreign.join("bound"), b"wrong group").unwrap();
+
+    let saved = state
+        .join("forks")
+        .join(hirsel_core_ids::hex::encode(&attempt))
+        .join("capture");
+    assert_eq!(fs::read(saved.join("bound")).unwrap(), b"original");
+    assert!(export.is_dir() && !export.join("bound").exists());
+    use std::os::unix::fs::MetadataExt;
+    assert_ne!(
+        fs::metadata(export.join("capture-transferred"))
+            .unwrap()
+            .ino(),
+        fs::metadata(saved.with_file_name("captured-head"))
+            .unwrap()
+            .ino(),
+    );
+    // Crash after the exchange, before the final private name was synced.
+    fs::rename(&saved, saved.with_file_name("capture-swap")).unwrap();
+    // Lose the correlated reply before the Catalog can dispatch RunFork.
+    drop(rig.launcher);
+    rig.launcher = Launcher::new(&state, Leader, || Ok(images(rig.dir.path(), &[]))).unwrap();
+    assert!(!guessed.exists() && !foreign.exists());
+    assert_eq!(
+        rig.ask(request),
+        [Event::Placed(
+            child.clone(),
+            HostReply::ForkCaptured(attempt, 7, 8, 51)
+        )]
+    );
+    assert_eq!(fs::read(saved.join("bound")).unwrap(), b"original");
+    assert_eq!(
+        rig.ask(Request::Command(
+            child.clone(),
+            HostCommand::CaptureForkDirectory(7, 9, attempt, 4096)
+        )),
+        [Event::Placed(
+            child,
+            HostReply::ForkRefused(attempt, vec![5])
+        )]
+    );
+}

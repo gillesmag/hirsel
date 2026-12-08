@@ -30,7 +30,7 @@ fn job_scope(job: &[u8]) -> io::Result<(u64, u32, [u8; 16])> {
     Ok((generation, step, job[job.len() - 16..].try_into().unwrap()))
 }
 
-fn class_tag(group: &Group) -> io::Result<&str> {
+pub(super) fn class_tag(group: &Group) -> io::Result<&str> {
     let n = group.name.as_bytes();
     if group.incarnation == 0
         || n.len() != 41
@@ -62,7 +62,12 @@ pub(super) fn private_child(parent: &File, name: &str) -> io::Result<File> {
 
 // The caller has synced the staged contents. Use only the open parent directories
 // to publish the name and sync both parents before acknowledging the move.
-fn publish_synced_at(from: &File, staged: &str, to: &File, target: &str) -> io::Result<()> {
+pub(super) fn publish_synced_at(
+    from: &File,
+    staged: &str,
+    to: &File,
+    target: &str,
+) -> io::Result<()> {
     #[expect(
         clippy::disallowed_methods,
         reason = "durable_publish between retained descriptors: callers sync contents, this helper syncs parents"
@@ -75,7 +80,7 @@ fn publish_synced_at(from: &File, staged: &str, to: &File, target: &str) -> io::
     Ok(())
 }
 
-fn worker_lease(state: &Path) -> io::Result<(File, File)> {
+pub(super) fn worker_lease(state: &Path) -> io::Result<(File, File)> {
     let forks = private_child(&File::open(state)?, "forks")?;
     let lease = File::from(rustix::fs::openat(
         &forks,
@@ -173,13 +178,14 @@ fn capture_for(state: &File, root: &File, source: &Group, attempt: &[u8; 16]) ->
         Err(e) => return Err(e),
     }
     let scratch = open_beneath(state.as_fd(), "scratch")?;
-    let group = format!(
-        "{}-{}",
-        hirsel_core_ids::hex::encode(source.name.as_bytes()),
-        source.incarnation
-    );
+    let group = super::fork_claim::group_scratch(source);
     let dir = File::from(open_beneath(scratch.as_fd(), group)?);
     let name = format!("backup-fork-{}", hirsel_core_ids::hex::encode(attempt));
+    if super::fork_claim::issued(root)? {
+        return Err(malformed(
+            "registered Directory capture has not been transferred",
+        ));
+    }
     let _capture = open_beneath(dir.as_fd(), &name)?;
     // The holder's Store export synced the completed capture before replying.
     publish_synced_at(&dir, &name, root, "capture")?;
@@ -231,11 +237,7 @@ pub(super) fn reclaim_capture(
         Err(e) => return Err(e),
     }
     let scratch = File::open(state.join("scratch"))?;
-    let group = format!(
-        "{}-{}",
-        hirsel_core_ids::hex::encode(source.name.as_bytes()),
-        source.incarnation
-    );
+    let group = super::fork_claim::group_scratch(source);
     match open_beneath(scratch.as_fd(), group) {
         Ok(dir) => {
             let dir = File::from(dir);
@@ -282,13 +284,11 @@ impl<I: super::Images> super::Launcher<I> {
             let name = hirsel_core_ids::hex::encode(&attempt.bytes());
             match open_beneath(forks.as_fd(), &name) {
                 Ok(root) => {
-                    if read_scope(
-                        &File::from(root),
-                        &job_owner(&source.group, &target),
-                        generation,
-                    )
-                    .is_err()
-                    {
+                    let root = File::from(root);
+                    if !super::fork_claim::may_reap(&root, &source, expected).unwrap_or(false) {
+                        return;
+                    }
+                    if read_scope(&root, &job_owner(&source.group, &target), generation).is_err() {
                         return;
                     }
                 }
@@ -321,7 +321,7 @@ struct Running {
 }
 
 pub(super) struct DirectoryForks {
-    state: PathBuf,
+    pub(super) state: PathBuf,
     groups: GroupDirs,
     running: Option<Running>,
 }
@@ -374,6 +374,7 @@ impl DirectoryForks {
         let state = File::open(&self.state)?;
         let (forks, lease) = worker_lease(&self.state)?;
         let root = private_child(&forks, &hirsel_core_ids::hex::encode(&attempt.bytes()))?;
+        super::fork_claim::check_worker(&root, source, job)?;
         bind_job(&root, source, target, generation, step, &job[36..])?;
         let source_dir = if step == 2 {
             private_child(&root, "empty")?

@@ -45,6 +45,7 @@ mod ready;
 mod reaping;
 mod recovery;
 pub(crate) use reaping::{wait_pid, wait_pid_until};
+mod fork_claim;
 mod fork_job;
 mod fork_target;
 mod restoring;
@@ -353,11 +354,7 @@ impl<I: Images> Launcher<I> {
         let poll = Readiness::new()?;
         let images = open()?;
         let scratch = state.join("scratch");
-        match std::fs::remove_dir_all(&scratch) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
-        std::fs::create_dir_all(&scratch)?;
+        fork_claim::reset_scratch(state)?;
         let groups = group_dir::GroupDirs::open(state)?;
         let places = place_dir::PlaceDirs::open(state)?;
         let deleting = deleting::Deletions::new(&poll, groups.clone(), places.clone())?;
@@ -511,6 +508,7 @@ impl<I: Images> Launcher<I> {
                     self.hub_answer(child, ticket, body);
                 }
                 ChildNotice::Reply(child, reply) => {
+                    let reply = self.capture_answer(&child, reply);
                     if let HostReply::MailboxDepth(at, depth) = reply {
                         self.supervisor.record_mailbox_depth(&child, at, depth);
                         continue;
@@ -788,6 +786,10 @@ impl<I: Images> Launcher<I> {
     }
 
     fn command(&mut self, child: Child, command: &HostCommand) {
+        if let Some(reply) = self.capture_request(&child, command) {
+            self.emit(Event::Placed(child, reply));
+            return;
+        }
         match command {
             HostCommand::HubCall(call) => return self.forward_hub(child, command, call),
             HostCommand::HubCancel(ticket) => return self.cancel_hub(&child, *ticket),

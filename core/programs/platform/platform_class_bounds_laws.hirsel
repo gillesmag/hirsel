@@ -704,7 +704,15 @@ fn workload_quota(
     Quota(groups: groups, live: live, template_bytes: templates, deploy_rate: rate, fork: None)
 }
 
-type CaptureCase: send = RestoreOnDemand | SelectorFuture | HolderFull
+type CaptureCase: send = RestoreOnDemand | SelectorFuture | HolderFull | LostHolderReply
+
+@test
+fn catalog_recovers_the_accepted_capture_after_the_holder_ends(
+    c: Clock,
+    rnd: Random,
+) -> Result[(), ()] waits {
+    exercise_directory_capture(c, rnd, LostHolderReply)
+}
 
 @test
 fn catalog_dispatches_capture_only_to_its_registered_holder(
@@ -797,6 +805,37 @@ fn exercise_directory_capture(
     }
     let Some((hi, lo, tag)) = capture else {
         fail("admitted fork issued no bounded capture to the live Directory holder")
+    }
+    if let LostHolderReply = scenario {
+        let Serving(serving) = holder.role else {
+            fail("missing Directory holder")
+        }
+        idle_stop_child(mut r, holder.group.name, serving)
+        let from = list.len(r.asked)
+        open_place_ask(mut r, hub, 65, begin_fork_frame(job, approval.withdrawal))
+        let mut replayed = false
+        for i in from .. list.len(r.asked) {
+            if let Command(child, HostCaptureForkDirectory(h, l, a, q)) = r.asked[i] {
+                assert(child == holder && h == hi && l == lo && a == tag && q == 3072)
+                replayed = true
+            }
+        }
+        expect(replayed, "the accepted capture became unreachable when its holder ended")
+        let requests = apply(
+            mut r,
+            Got(Placed(clone(holder), PlaceForkCaptured(clone(tag), hi, lo, 19))),
+        )
+        let mut selected = false
+        for req in requests {
+            if let RunFork(src, dst, a, _, _) = req {
+                assert(src == holder.group && dst.name == dest && attempt_bytes(a) == tag)
+                selected = true
+            }
+        }
+        assert(selected && !has_group(r, dest) && launches(r, dest) == 0)
+        result.unwrap(store.close(take db))
+        close_rig(take r)
+        return Ok(())
     }
     if let HolderFull = scenario {
         let version = catalog_version(r)

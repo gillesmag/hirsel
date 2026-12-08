@@ -391,14 +391,8 @@ fn drive_directory_fork(
                 return Ok(None)
             }
             if let Some(prior) = take existing {
-                if option.is_none(prior.captured_head) {
-                    let Some(gen) = e.3 else {
-                        return Ok(None)
-                    }
-                    if prior.source != child_of(w.intent.source, source.incarnation, gen) {
-                        return Ok(None)
-                    }
-                }
+                // The launcher can replay the original holder's durable capture
+                // after that child exits. No other generation receives the command.
                 return Ok(Some((take prior, take job)))
             }
             let Some(gen) = e.3 else {
