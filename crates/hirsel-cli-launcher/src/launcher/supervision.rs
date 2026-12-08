@@ -715,7 +715,6 @@ impl ChildSupervisor {
     pub(super) fn inventory_for_hello(
         &mut self,
     ) -> Option<(Vec<ChildState>, Vec<Group>, Vec<(Child, HostReply)>)> {
-        self.abandon_places();
         let children = self.control.inventory()?;
         let mut cold = Vec::new();
         for (name, listener) in &mut self.listeners {

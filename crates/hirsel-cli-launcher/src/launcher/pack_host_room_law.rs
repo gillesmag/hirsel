@@ -74,3 +74,167 @@ while True:
     assert_ne!(pid(101), pid(102), "distinct rooms shared one process");
     assert_eq!(pid(101), pid(103), "one room did not reuse its process");
 }
+
+/// Replace Catalog with one lifecycle worker in each of two Pools and a process.
+/// A reply carrying the other Room's ticket cannot release that Room's credit.
+#[test]
+fn hello_waits_for_every_hub_worker_across_rooms() {
+    use crate::operator::Room;
+    let dir = tempfile::tempdir().unwrap();
+    let state = crate::launcher::private_dir(dir.path().join("state")).unwrap();
+    let dedicated = "cat <&4 > received";
+    let launcher = Launcher::new(&state, Leader, || {
+        Ok(Modules(images(dir.path(), &["", dedicated])))
+    })
+    .unwrap();
+    let mut rig = Rig { dir, launcher };
+    let work = rig.work();
+    let mut witness = Vec::new();
+    write_frame(&mut witness, &HostReply::Rows(b"released".to_vec())).unwrap();
+    fs::write(work.join("witness"), witness).unwrap();
+    let host = work.join("hub-worker");
+    fs::write(
+        &host,
+        r#"#!/usr/bin/env python3
+import socket, struct, sys
+from pathlib import Path
+room = sys.argv[-1]
+orders = socket.socket(fileno=3)
+header, rights, _, _ = socket.recv_fds(orders, 4, 8)
+orders.recv(struct.unpack("<I", header)[0], socket.MSG_WAITALL)
+child = Path(room + ".child").read_bytes()
+started = struct.pack("<I", 1) + child
+orders.sendall(struct.pack("<I", len(started)) + started)
+life = socket.socket(fileno=rights[0])
+def frame():
+    size = struct.unpack("<I", life.recv(4, socket.MSG_WAITALL))[0]
+    return life.recv(size, socket.MSG_WAITALL)
+call = frame()
+assert struct.unpack_from("<I", call)[0] == 22
+ticket = call[4:28]
+assert frame() == struct.pack("<I", 23) + ticket
+def reply(t):
+    body = struct.pack("<I", 30) + t + struct.pack("<I", 2) + b"\x00s"
+    life.sendall(struct.pack("<I", len(body)) + body)
+# The test releases each Room independently over its own lifecycle stream.
+assert struct.unpack_from("<I", frame())[0] == 21
+if room == "first":
+    reply(ticket[:16] + struct.pack("<Q", 2))
+reply(ticket)
+# The ordinary Rows reply is an independent ordered witness that Launcher read both.
+body = Path("witness").read_bytes()
+life.sendall(body)
+if room == "last":
+    call = frame()
+    assert struct.unpack_from("<I", call)[0] == 22
+    assert call[4:20] == bytes([12]) * 16
+    assert struct.unpack_from("<Q", call, 20)[0] == 1
+    reply(call[4:28])
+orders.recv(4)
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).unwrap();
+    rig.launcher.supervise_pack_host(
+        host,
+        crate::launcher::pack_host::WorkspaceSettings::DEFAULT,
+        3,
+        work.clone(),
+    );
+    let command = |ticket| {
+        HostCommand::HubCall(HubCall {
+            ticket,
+            caller: format!("c{}", "a".repeat(40)),
+            group_inc: 1,
+            generation: 1,
+            source_class: "tenant".into(),
+            source_fence: vec![],
+            store: (2, 3),
+            activation: 4,
+            binding: 0,
+            end_ns: u64::MAX,
+            arg: vec![1],
+        })
+    };
+    let mut targets = Vec::new();
+    for (generation, pool) in [(1, Some("first")), (2, Some("last")), (3, None)] {
+        let mut target = serving(generation);
+        target.group.name = format!("worker-{generation}");
+        rig.ask(Request::Bind(target.group.clone(), "127.0.0.1:0".into()));
+        let mut fields = serve(0, None);
+        let image = if let Some(room) = pool {
+            fs::write(work.join(format!("{room}.child")), target.encode()).unwrap();
+            fields.room = ServingRoom::Required(Room::Pool(room.into()));
+            0
+        } else {
+            fields.room = ServingRoom::Required(Room::Process);
+            1
+        };
+        let Request::Start(mut order) = launch(image, Mode::Serving(generation, fields)) else {
+            unreachable!()
+        };
+        order.group = target.group.clone();
+        rig.launcher.handle(Request::Start(order));
+        assert_eq!(
+            rig.launcher.wait_start_reply(&target),
+            Event::Launched(target.clone(), Phase::Started)
+        );
+        let ticket = HubTicket {
+            session: [11; 16],
+            sequence: generation,
+        };
+        let call = command(ticket);
+        assert!(rig.ask(Request::Command(target.clone(), call)).is_empty());
+        targets.push(target);
+    }
+    assert!(rig.ask(Request::Hello).is_empty());
+    let fresh = HubTicket {
+        session: [12; 16],
+        sequence: 1,
+    };
+    assert!(
+        rig.ask(Request::Command(targets[1].clone(), command(fresh)))
+            .is_empty()
+    );
+    let mut observed = rig.ask(Request::Kill(targets[2].clone()));
+    if !ended(&observed, &targets[2]) {
+        observed.extend(rig.until(|ev| ended(ev, &targets[2])));
+    }
+    assert!(!observed.iter().any(|e| matches!(e, Event::Inventory(..))));
+    for (i, target) in targets[..2].iter().enumerate() {
+        let signal = HostCommand::RegistryCountsRelease(vec![1]);
+        let ack = Event::Placed(target.clone(), HostReply::Rows(b"released".to_vec()));
+        let mut events = rig.ask(Request::Command(target.clone(), signal));
+        if !events.contains(&ack) {
+            events.extend(rig.until(|ev| ev.contains(&ack)));
+        }
+        observed.extend(events);
+        if i == 0 {
+            assert!(!observed.iter().any(|e| matches!(e, Event::Inventory(..))));
+        }
+    }
+    if !observed.iter().any(|e| matches!(e, Event::Inventory(..))) {
+        observed.extend(rig.until(|ev| ev.iter().any(|e| matches!(e, Event::Inventory(..)))));
+    }
+    assert_eq!(
+        observed
+            .iter()
+            .filter(|e| matches!(e, Event::Inventory(..)))
+            .count(),
+        1
+    );
+    assert!(
+        !observed
+            .iter()
+            .any(|e| matches!(e, Event::Placed(_, HostReply::HubAnswer(..))))
+    );
+    let answer = Event::Placed(
+        targets[1].clone(),
+        HostReply::HubAnswer(fresh, vec![0, b's']),
+    );
+    let mut events = rig.ask(Request::Command(targets[1].clone(), command(fresh)));
+    if !events.contains(&answer) {
+        events.extend(rig.until(|ev| ev.contains(&answer)));
+    }
+    assert_eq!(events.iter().filter(|e| **e == answer).count(), 1);
+}

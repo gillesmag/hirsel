@@ -440,6 +440,7 @@ impl<I: super::Images> super::Launcher<I> {
     pub(super) fn serve_session(&mut self) {
         self.read_requests();
         if self.session.flush() {
+            self.detach_hubs(false);
             if let Some(remote) = &mut self.remote_operator {
                 remote.session(None);
             }
@@ -447,5 +448,32 @@ impl<I: super::Images> super::Launcher<I> {
             // keep running and the successor learns their state from Hello.
             self.collection(super::supervision::Collection::End);
         }
+    }
+}
+
+impl<I: super::Images> super::Launcher<I> {
+    pub(super) fn send_inventory(&mut self) -> bool {
+        let Some((children, cold, replayed)) = self.supervisor.inventory_for_hello() else {
+            return false;
+        };
+        let Some(cutovers) = self.held_cuts() else {
+            return false;
+        };
+        self.emit(Event::Inventory(children, cold, cutovers));
+        if self
+            .telemetry
+            .as_ref()
+            .is_some_and(super::telemetry::Unit::refused_settings)
+        {
+            self.emit(Event::TelemetryRefusedSettings);
+        }
+        let refused = self.supervisor.edge_refused();
+        if !refused.is_empty() {
+            self.emit(Event::EdgeRowsRefused(refused.to_vec()));
+        }
+        for (child, reply) in replayed {
+            self.session.emit(Event::Placed(child, reply));
+        }
+        true
     }
 }

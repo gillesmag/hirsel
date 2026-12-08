@@ -622,24 +622,24 @@ type HubLawPeer: send {
     tasks: Tasks,
 }
 
-fn hub_law_answer(mut input: ReadHalf, c: Clock, seq: u64) -> Bytes waits {
+fn hub_law_answer(mut input: ReadHalf, c: Clock, expected: HubTicket) -> Bytes waits {
     let Some(PlaceHubAnswer(ticket, take raw)) = deploy_law_receive(mut input, c) else {
-        fail("no terminal for ticket \(seq)")
+        fail("no terminal for ticket \(expected.1)")
     }
-    assert(ticket.0 == [9u8; 16] && ticket.1 == seq)
+    assert(ticket == expected)
     take raw
 }
 
 fn hub_law_command(
     p: HubLawBirth,
-    seq: u64,
+    ticket: HubTicket,
     index: u32,
     source: String,
     end: u64,
     payload: Bytes,
 ) -> HostCommand {
     HostHubCall(
-        ([9u8; 16], seq),
+        ticket,
         string.from(p.birth),
         3u64,
         5u64,
@@ -687,8 +687,8 @@ fn hub_law_drive(take p: HubLawPeer) -> () waits {
     result.unwrap(std.codec.put_string(mut claim, who.other))
     let origin = lifecycle_epoch_word(c) - 1u64
     let end = int.saturating_add(origin, std.clock.deadline_after_ms(host.mono_ns(c), 10000u64))
-    deploy_law_send(mut output, hub_law_command(who, 1u64, 0u32, "tenant", end, claim))
-    assert(hub_law_answer(mut input, c, 1u64) == b"\x05")
+    deploy_law_send(mut output, hub_law_command(who, ([9u8; 16], 1u64), 0u32, "tenant", end, claim))
+    assert(hub_law_answer(mut input, c, ([9u8; 16], 1u64)) == b"\x05")
     deploy_law_send(mut output, HostStoreAccepted)
     let StoreAccepted(
         take ack,
@@ -697,17 +697,23 @@ fn hub_law_drive(take p: HubLawPeer) -> () waits {
         fail("acceptance")
     }
     result.unwrap(channel.send(ack, ()))
-    deploy_law_send(mut output, hub_law_command(who, 1u64, 0u32, "tenant", end, claim))
+    deploy_law_send(mut output, hub_law_command(who, ([9u8; 16], 1u64), 0u32, "tenant", end, claim))
     deploy_law_send(mut output, HostHubCancel(([9u8; 16], 1u64)))
-    deploy_law_send(mut output, hub_law_command(who, 2u64, 0u32, "sibling", end, claim))
-    assert(hub_law_answer(mut input, c, 2u64) == b"\x04")
-    deploy_law_send(mut output, hub_law_command(who, 3u64, 0u32, "tenant", origin, claim))
-    assert(hub_law_answer(mut input, c, 3u64) == b"\x14")
-    deploy_law_send(mut output, hub_law_command(who, 4u64, 2u32, "tenant", end, claim))
-    assert(hub_law_answer(mut input, c, 4u64) == b"\x04")
+    deploy_law_send(
+        mut output,
+        hub_law_command(who, ([9u8; 16], 2u64), 0u32, "sibling", end, claim),
+    )
+    assert(hub_law_answer(mut input, c, ([9u8; 16], 2u64)) == b"\x04")
+    deploy_law_send(
+        mut output,
+        hub_law_command(who, ([9u8; 16], 3u64), 0u32, "tenant", origin, claim),
+    )
+    assert(hub_law_answer(mut input, c, ([9u8; 16], 3u64)) == b"\x14")
+    deploy_law_send(mut output, hub_law_command(who, ([9u8; 16], 4u64), 2u32, "tenant", end, claim))
+    assert(hub_law_answer(mut input, c, ([9u8; 16], 4u64)) == b"\x04")
     assert(result.is_err(channel.try_receive(observed)))
-    deploy_law_send(mut output, hub_law_command(who, 5u64, 0u32, "tenant", end, claim))
-    let echoed = hub_law_answer(mut input, c, 5u64)
+    deploy_law_send(mut output, hub_law_command(who, ([9u8; 16], 5u64), 0u32, "tenant", end, claim))
+    let echoed = hub_law_answer(mut input, c, ([9u8; 16], 5u64))
     let mut expected: Bytes = b"\x00"
     list.append(mut expected, claim)
     assert(
@@ -726,14 +732,17 @@ fn hub_law_drive(take p: HubLawPeer) -> () waits {
         mut requested,
         places.DelegateReq(prefix: b"", template: None, op: Ensure(clone(key), b"seed")),
     ))
-    deploy_law_send(mut output, hub_law_command(who, 6u64, 1u32, "tenant", end, requested))
+    deploy_law_send(
+        mut output,
+        hub_law_command(who, ([9u8; 16], 6u64), 1u32, "tenant", end, requested),
+    )
     let cat = task.spawn(
         tasks,
         bytes 262144u64,
         (take catalog_socket, c, end - origin, clone(key)),
         hub_law_catalog,
     )
-    let raw = hub_law_answer(mut input, c, 6u64)
+    let raw = hub_law_answer(mut input, c, ([9u8; 16], 6u64))
     if let Error(Failed(causes)) = task.join(take cat) {
         fail("catalog: \(std.task.causes_text(causes))")
     }
@@ -752,8 +761,11 @@ fn hub_law_drive(take p: HubLawPeer) -> () waits {
         mut list_call,
         places.DelegateReq(prefix: b"", template: None, op: List(None, 4u32)),
     ))
-    deploy_law_send(mut output, hub_law_command(who, 7u64, 1u32, "tenant", end, list_call))
-    let listed = hub_law_answer(mut input, c, 7u64)
+    deploy_law_send(
+        mut output,
+        hub_law_command(who, ([9u8; 16], 7u64), 1u32, "tenant", end, list_call),
+    )
+    let listed = hub_law_answer(mut input, c, ([9u8; 16], 7u64))
     assert(listed[0u64] == 0u8)
     let Ok(
         ListedResult(Ok(items)),
@@ -768,16 +780,30 @@ fn hub_law_drive(take p: HubLawPeer) -> () waits {
     )
     let mut held: Bytes = list.new()
     result.unwrap(std.codec.put_string(mut held, who.birth))
-    deploy_law_send(mut output, hub_law_command(who, 8u64, 0u32, "tenant", end, held))
+    deploy_law_send(mut output, hub_law_command(who, ([9u8; 16], 8u64), 0u32, "tenant", end, held))
     assert(result.unwrap(channel.receive_until(observed, At(c, end - origin))) == who.birth)
-    deploy_law_send(mut output, hub_law_command(who, 9u64, 0u32, "tenant", end, claim))
-    assert(hub_law_answer(mut input, c, 9u64) == b"\x0a")
+    deploy_law_send(mut output, hub_law_command(who, ([9u8; 16], 9u64), 0u32, "tenant", end, claim))
+    assert(hub_law_answer(mut input, c, ([9u8; 16], 9u64)) == b"\x0a")
     assert(result.is_err(channel.try_receive(observed)))
     deploy_law_send(mut output, HostHubCancel(([9u8; 16], 8u64)))
-    assert(hub_law_answer(mut input, c, 8u64) == b"\x18")
-    deploy_law_send(mut output, hub_law_command(who, 10u64, 0u32, "tenant", end, claim))
-    assert(hub_law_answer(mut input, c, 10u64) == expected)
+    assert(hub_law_answer(mut input, c, ([9u8; 16], 8u64)) == b"\x18")
+    deploy_law_send(
+        mut output,
+        hub_law_command(who, ([9u8; 16], 10u64), 0u32, "tenant", end, claim),
+    )
+    assert(hub_law_answer(mut input, c, ([9u8; 16], 10u64)) == expected)
     assert(result.unwrap(channel.receive_until(observed, At(c, end - origin))) == who.birth)
+    // Launcher drained the previous control session. The surviving Hub accepts counter 1
+    // under the replacement nonce and never dispatches a replay from the previous Catalog.
+    let next: HubTicket = ([10u8; 16], 1u64)
+    deploy_law_send(mut output, hub_law_command(who, next, 0u32, "tenant", end, claim))
+    assert(hub_law_answer(mut input, c, next) == expected)
+    assert(result.unwrap(channel.receive_until(observed, At(c, end - origin))) == who.birth)
+    deploy_law_send(mut output, hub_law_command(who, ([9u8; 16], 9u64), 0u32, "tenant", end, claim))
+    let witness: HubTicket = ([10u8; 16], 2u64)
+    deploy_law_send(mut output, hub_law_command(who, witness, 0u32, "sibling", end, claim))
+    assert(hub_law_answer(mut input, c, witness) == b"\x04")
+    assert(result.is_err(channel.try_receive(observed)))
 }
 
 fn hub_law_supervise(

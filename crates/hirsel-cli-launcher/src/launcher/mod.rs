@@ -24,6 +24,7 @@ mod flight;
 pub mod found;
 mod grants;
 pub mod group_dir;
+mod hub_calls;
 #[cfg(test)]
 mod incident_law;
 mod ingress;
@@ -239,6 +240,7 @@ pub struct Launcher<I> {
     supervisor: ChildSupervisor,
     pub(super) objects: ObjectLifecycle<I>,
     session: ControlSession,
+    hub_calls: hub_calls::HubCalls,
     admitting: Option<Admissions>,
     deleting: deleting::Deletions,
     /// The open `STATE/groups`, beneath which every group's directory is derived.
@@ -382,6 +384,7 @@ impl<I: Images> Launcher<I> {
             assets: assets::AssetStager::new(state),
             objects: ObjectLifecycle::new(images),
             session: ControlSession::default(),
+            hub_calls: Default::default(),
             admitting: None,
             controller: None,
             link: link::Link::new(None, state.to_path_buf()),
@@ -505,6 +508,9 @@ impl<I: Images> Launcher<I> {
                     self.session.emit(event);
                 }
                 ChildNotice::ClaimReleased(child) => self.supervisor.release_claim(&child),
+                ChildNotice::Reply(child, HostReply::HubAnswer(ticket, body)) => {
+                    self.hub_answer(child, ticket, body);
+                }
                 ChildNotice::Reply(child, reply) => {
                     if let HostReply::MailboxDepth(at, depth) = reply {
                         self.supervisor.record_mailbox_depth(&child, at, depth);
@@ -555,7 +561,10 @@ impl<I: Images> Launcher<I> {
                         self.session.emit(Event::Placed(child, reply));
                     }
                 }
-                ChildNotice::Exited(child) => self.settle_cut(Cut::Lost(&child)),
+                ChildNotice::Exited(child) => {
+                    self.hub_exited(&child);
+                    self.settle_cut(Cut::Lost(&child));
+                }
                 ChildNotice::Restart(launch) => {
                     self.supervisor.acknowledge(&launch.child());
                     self.start(launch);
@@ -766,30 +775,15 @@ impl<I: Images> Launcher<I> {
         self.publications.clear();
         self.assets.clear();
         self.hello_journal();
-        let Some((children, cold, replayed)) = self.supervisor.inventory_for_hello() else {
-            return;
-        };
-        let Some(cutovers) = self.held_cuts() else {
-            return;
-        };
-        self.emit(Event::Inventory(children, cold, cutovers));
-        if self
-            .telemetry
-            .as_ref()
-            .is_some_and(telemetry::Unit::refused_settings)
-        {
-            self.emit(Event::TelemetryRefusedSettings);
-        }
-        let refused = self.supervisor.edge_refused();
-        if !refused.is_empty() {
-            self.emit(Event::EdgeRowsRefused(refused.to_vec()));
-        }
-        for (child, reply) in replayed {
-            self.session.emit(Event::Placed(child, reply));
-        }
+        self.detach_hubs(true);
     }
 
     fn command(&mut self, child: Child, command: &HostCommand) {
+        match command {
+            HostCommand::HubCall(call) => return self.forward_hub(child, command, call),
+            HostCommand::HubCancel(ticket) => return self.cancel_hub(&child, *ticket),
+            _ => (),
+        }
         let cutover = matches!(command, HostCommand::Cutover(..));
         if cutover && !self.route_cut(&child, command) {
             return;
@@ -807,13 +801,11 @@ impl<I: Images> Launcher<I> {
         } else if *command == HostCommand::Drain {
             // The generation cannot flush its report without a live endpoint.
             self.supervisor.signal(&child, libc::SIGKILL);
-        } else {
-            let reply = match command {
-                HostCommand::HubCall(call) => HostReply::HubAnswer(call.ticket, vec![5]),
-                HostCommand::StoreAccepted | HostCommand::HubCancel(_) => return,
-                _ => HostReply::Refused("the child has no live endpoint".into()),
-            };
-            self.emit(Event::Placed(child, reply));
+        } else if *command != HostCommand::StoreAccepted {
+            self.emit(Event::Placed(
+                child,
+                HostReply::Refused("the child has no live endpoint".into()),
+            ));
         }
     }
 
@@ -961,6 +953,7 @@ impl<I: Images> Launcher<I> {
             .as_ref()
             .map_or(PeerPolicy::Any, |b| PeerPolicy::Only(b.pid()));
         if self.session.accept_if_ready(&self.poll, events, policy) {
+            self.detach_hubs(false);
             self.collection(Collection::End);
             self.restoring.new_session();
             self.forks.clear();

@@ -566,7 +566,7 @@ fn row_outcome(take result: Result[HostReply, store.DeployError]) -> HostReply {
 }
 
 fn host_reader(take reader: HostReader) -> () waits {
-    let mut hub = HubIntake(session: None, last: 0u64, active: list.new())
+    let mut hub = HubIntake(session: None, previous: None, last: 0u64, active: list.new())
     read_lifecycle_commands(take reader, mut hub)
     for flight in hub.active {
         hub_stop(flight)

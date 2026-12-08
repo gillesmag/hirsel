@@ -125,6 +125,10 @@ fn missing_hub_endpoint_refuses_only_the_unforwarded_ticket() {
         events.extend(rig.until(|events| ended(events, &target)));
     }
     assert_eq!(fs::read(rig.work().join("received")).unwrap(), frame);
+    assert!(events.contains(&Event::Placed(
+        target.clone(),
+        HostReply::HubAnswer(ticket(1), vec![24])
+    )));
     assert!(!events.contains(&Event::Placed(
         target.clone(),
         HostReply::HubAnswer(ticket(1), vec![5])

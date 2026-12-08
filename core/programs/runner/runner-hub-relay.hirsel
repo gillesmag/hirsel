@@ -9,6 +9,7 @@ type HubFlight {
 
 type HubIntake {
     session: Option[Inline[u8, 16]],
+    previous: Option[Inline[u8, 16]],
     last: u64,
     active: List[HubFlight]
 }
@@ -47,12 +48,19 @@ fn ticket_error(answer: Sender[HostOut], ticket: HubTicket, error: places.HubErr
 }
 
 fn fresh_hub_ticket(mut intake: HubIntake, ticket: HubTicket) -> bool {
-    if let Some(session) = intake.session {
-        if session != ticket.0 || ticket.1 <= intake.last {
+    if intake.session == Some(ticket.0) {
+        if ticket.1 <= intake.last {
             return false
         }
+    } else {
+        // This ordered private stream has one writer. Launcher admits the next
+        // session only after all older tickets have finished or their targets exited.
+        if intake.previous == Some(ticket.0) {
+            return false
+        }
+        intake.previous = intake.session
+        intake.session = Some(ticket.0)
     }
-    intake.session = Some(ticket.0)
     intake.last = ticket.1
     true
 }

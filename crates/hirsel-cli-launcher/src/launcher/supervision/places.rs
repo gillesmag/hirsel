@@ -205,7 +205,7 @@ impl ChildSupervisor {
     }
 
     /// Hello: every request a host had is answered `Unavailable`.
-    pub(super) fn abandon_places(&mut self) {
+    pub(in crate::launcher) fn abandon_places(&mut self) {
         for pack in self.named_packs.values_mut() {
             for prepared in pack.starting.values_mut() {
                 if let Some(stream) = prepared.places.as_mut() {
