@@ -18,6 +18,26 @@
 // 3. A4d ruling 2 (tag drops `hub_incarnation`): when Catalog 2 registers another group first
 //    (shifting `hub`'s incarnation from 1 to 2), the derived 41-char PlaceKeys still equal the
 //    hand-derived vectors.
+fn law14_hub_bucket(
+    source: s3.bucket.Bucket,
+    tasks: Tasks,
+    rnd: Random,
+    expected: Option[store.StoreId],
+    claim: Option[store.ClaimAuth],
+) -> store.Db waits {
+    let lanes = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
+    let mut opts = store.writer_opening(
+        Bucket(Lanes(lanes)),
+        268435456u64,
+        store.default_settings(),
+    )
+    opts.expect = expected
+    opts.claim_auth = clone(claim)
+    opts.settings.create = Some(option.is_none(expected))
+    let authority = recovery_bucket_client(source, tasks, 944314u64)
+    result.unwrap(store.open_authority(tasks, take authority, source.time, rnd, opts))
+}
+
 @test
 fn class_registry_survives_the_loss_of_node_state(
     d: Dir,
@@ -28,18 +48,29 @@ fn class_registry_survives_the_loss_of_node_state(
     let mut prefix = string.with_capacity(64u64)
     string.push(mut prefix, "law14-hub-")
     let root = result.unwrap(host.mkdtemp(d, mut prefix))
-    result.unwrap(host.mkdir(root, "hub-src"))
     result.unwrap(host.mkdir(root, "hub-bak"))
     result.unwrap(host.mkdir(root, "hub-rst"))
-    let src_dir = result.unwrap(host.open_dir(root, "hub-src"))
     let bak_dir = result.unwrap(host.open_dir(root, "hub-bak"))
     let rst_dir = result.unwrap(host.open_dir(root, "hub-rst"))
     let disk_opts = store.writer_opening(Directory, 268435456u64, store.default_settings())
-    let mut hub_db = result.unwrap(store.open(tasks, src_dir, c, rnd, clone(disk_opts)))
+    let bucket = recovery_bucket_with(tasks, c, 944314u64, list.new())
+    let mut hub_db = law14_hub_bucket(bucket, tasks, rnd, None, None)
     let decl = result.unwrap(store.declare(hub_db, Migrate))
     let mut stage = result.unwrap(store.finish_migration(hub_db, take decl))
     result.unwrap(runner.stage_place_registry(mut stage))
-    result.unwrap(store.install_activation(mut hub_db, take stage))
+    let desc = describe_of(image())
+    let schema_binding = result.unwrap(runner.identity_digest(desc))
+    let release_record = runner.ReleaseRecord(
+        release: result.unwrap(runner.described_release(desc)),
+        digest: clone(desc.digest),
+        binding: clone(schema_binding),
+        n_place: desc.n_place,
+        prepared: list.new(),
+    )
+    let rc: std.codec.Codec[runner.ReleaseRecord] = std.codec.of()
+    let encoded = result.unwrap(runner.encode_describe(desc))
+    result.unwrap(store.stage_activation(mut stage, 1u64, None, encoded, rc, release_record))
+    result.unwrap(store.install_bound_activation(mut hub_db, take stage, 1u64, schema_binding))
     let orig_id = store.identity(hub_db)
     let (classes, _) = result.unwrap(runner.place_registry(hub_db))
     let init_res = result
@@ -159,6 +190,13 @@ fn class_registry_survives_the_loss_of_node_state(
     let cat1_instance: Bytes = clone(cat1.h.catalog_instance)
     let Rig(h: take cat1_host, ..) = take cat1
     result.unwrap(store.close(close(take cat1_host)))
+    let continuing = store.ClaimAuth(
+        expect: Some(result.unwrap(store.claim_of(hub_db))),
+        expect_progress: None,
+        attempt: bytes_of(16u64, 5u8),
+        class: Continue,
+    )
+    result.unwrap(store.close(take hub_db))
 
     // Catalog 2 (rebuilt node after loss of node state): registers another group FIRST so
     // `hub` gets incarnation 2 instead of 1 (A4d ruling 2).
@@ -180,6 +218,8 @@ fn class_registry_survives_the_loss_of_node_state(
     // matches the hand-derived vectors.
     let hub2_conn = order_place(mut cat2, rnd, "hub", 99u64)
     expect(option.is_none(error_on(cat2, hub2_conn)), "Law 14: seat hub on Catalog 2")
+    let mut reopened_hub = law14_hub_bucket(bucket, tasks, rnd, Some(orig_id), Some(continuing))
+    expect(store.identity(reopened_hub) == orig_id, "Law 14: second Hub opened a different Store")
     answer_opened(mut cat2, "hub", 1u64)
     let hub2 = last(cat2, "hub")
     let hub2_launches = serving_launches(cat2, "hub")
@@ -192,19 +232,61 @@ fn class_registry_survives_the_loss_of_node_state(
         "Law 14 (A4d #2): shifted hub_incarnation changed the class tag",
     )
 
+    let class_limit = runner.place_class(0u32, tag, 8u32)
+    for (
+        application,
+        seed,
+        wanted,
+    ) in [(b"r-1", b"seed-a", PLACE_R1), (b"r-2", b"seed-b", PLACE_R2)] {
+        let RegistryExists(
+            same,
+        ) = result
+            .unwrap(runner.place_registry_ensure(
+            mut reopened_hub,
+            class_limit,
+            application,
+            seed,
+            None,
+            256u64,
+            65536u64,
+        )) else {
+            fail("Law 14: the reopened Hub did not return Exists")
+        }
+        expect(same == wanted, "Law 14: the reopened Hub changed a PlaceKey")
+    }
+    let RegistryGone = result
+        .unwrap(runner.place_registry_ensure(
+        mut reopened_hub,
+        class_limit,
+        b"r-3",
+        b"seed-c",
+        None,
+        256u64,
+        65536u64,
+    )) else {
+        fail("Law 14: the reopened Hub did not retain the removed key")
+    }
+
     // 1a. Child A (never handed to Catalog 1): arrival on Catalog 2 gets First, fills & asks Fleet.
     expect(
-        found_waking(seek_via_hub(mut cat2, mut hub_db, hub2, place_a)),
+        found_waking(seek_via_hub(mut cat2, mut reopened_hub, hub2, place_a)),
         "Law 14: never-woken child A did not wake on Catalog 2",
     )
     let Some(want_a) = place_need_of(mut cat2, 0u64) else {
         fail("Law 14: never-woken child A did not ask Fleet on Catalog 2")
     }
     expect(want_a.group == place_a && has_group(cat2, place_a), "Law 14: child A fill/want wrong")
+    let bound_a = order_place(mut cat2, rnd, place_a, want_a.place)
+    expect(option.is_none(error_on(cat2, bound_a)), "Law 14: Catalog 2 refused A's seat")
+    answer_opened(mut cat2, place_a, 1u64)
+    expect(
+        launches(cat2, place_a) == 1u64 && is_dirty(cat2, place_a, 1u64),
+        "Law 14: A did not start",
+    )
 
     // 1b. Child B (handed to Catalog 1): arrival on Catalog 2 gets Other, refused with exact text
     //     and Unwakeable, creating no Catalog row and no Fleet ask.
-    let found_b = seek_via_hub(mut cat2, mut hub_db, hub2, place_b)
+    let found_b = seek_via_hub(mut cat2, mut reopened_hub, hub2, place_b)
     expect(
         match found_b {
             Some(Unwakeable) => true,
@@ -219,23 +301,35 @@ fn class_registry_survives_the_loss_of_node_state(
         "Law 14: child B refusal message or Catalog row mismatch",
     )
 
+    expect(option.is_none(place_need_of(mut cat2, 0u64)), "Law 14: child B asked Fleet")
+
     // 1c. Dropped-reply retry for child D: Hub hands D to Catalog 2 (First), reply is dropped
     //     before Catalog 2 commits; retry via seek_via_hub gets Same and succeeds.
+    let lookup_from = list.len(cat2.asked)
+    expect(found_waking(sought_as(mut cat2, place_d)), "Law 14: first arrival for D did not wake")
+    let Some((_, lookup_instance)) = asked_lookup(cat2, lookup_from, hub2, place_d) else {
+        fail("Law 14: Catalog 2 did not ask the Hub about D")
+    }
     let ChildLive(
         runner.ChildFill(handed: First, ..),
     ) = result
-        .unwrap(runner.place_registry_host_child(
-        mut hub_db,
-        place_d,
-        clone(cat2.h.catalog_instance),
-    )) else {
+        .unwrap(runner.place_registry_host_child(mut reopened_hub, place_d, lookup_instance)) else {
         fail("Law 14: first lookup for D did not return First")
     }
     expect(!has_group(cat2, place_d), "Law 14: dropped reply must leave Catalog 2 without D")
+    at_mono(mut cat2, cat2.now.mono_ns + LOOKUP_ANSWER_NS)
     expect(
-        found_waking(seek_via_hub(mut cat2, mut hub_db, hub2, place_d)) && has_group(cat2, place_d),
+        found_waking(seek_via_hub(mut cat2, mut reopened_hub, hub2, place_d))
+            && has_group(cat2, place_d),
         "Law 14: retry for child D (Same) did not succeed on Catalog 2",
     )
+    let Some(want_d) = place_need_of(mut cat2, 0u64) else {
+        fail("Law 14: the retry did not ask Fleet for D")
+    }
+    expect(want_d.group == place_d, "Law 14: the retry asked Fleet for the wrong child")
+    let bound_d = order_place(mut cat2, rnd, place_d, want_d.place)
+    expect(option.is_none(error_on(cat2, bound_d)), "Law 14: Catalog 2 refused D's seat")
+    answer_opened(mut cat2, place_d, 1u64)
 
     // 1d. Removing B on Catalog 2 (handed = Some(cat1_instance)): Catalog 2 answers Lost and
     //     Hub keeps retired = false.
@@ -244,7 +338,7 @@ fn class_registry_survives_the_loss_of_node_state(
         handed_b,
     ) = result
         .unwrap(runner.place_registry_remove(
-        mut hub_db,
+        mut reopened_hub,
         runner.place_class(0u32, tag, 0u32),
         b"r-2",
     )) else {
@@ -258,7 +352,7 @@ fn class_registry_survives_the_loss_of_node_state(
         retire_child_on(mut cat2, place_b, clone(handed_b)) == Lost,
         "Law 14: Catalog 2 did not answer Lost when retiring child B from Catalog 1",
     )
-    let unretired_b = result.unwrap(runner.place_registry_unretired_gone(hub_db))
+    let unretired_b = result.unwrap(runner.place_registry_unretired_gone(reopened_hub))
     expect(
         list.len(unretired_b) == 1u64 && unretired_b[0u64].1 == place_b,
         "Law 14: Hub Store did not keep B unretired after Lost",
@@ -271,7 +365,7 @@ fn class_registry_survives_the_loss_of_node_state(
         take place_e,
     ) = result
         .unwrap(runner.place_registry_ensure(
-        mut hub_db,
+        mut reopened_hub,
         runner.place_class(0u32, tag, 8u32),
         b"b/1",
         b"seed-e",
@@ -281,18 +375,13 @@ fn class_registry_survives_the_loss_of_node_state(
     )) else {
         fail("Law 14 (A4d #1): ensure never-woken b/1 failed")
     }
-    result.unwrap(store.close(take hub_db))
+    let nonce = b"0123456789abcdef"
+    let export = result.unwrap(store.begin_backup(mut reopened_hub, bak_dir, clone(nonce)))
+    let _ = result.unwrap(store.export_copy(take export))
+    store.release_export(mut reopened_hub, nonce)
+    result.unwrap(store.close(take reopened_hub))
+    let _ = s3.bucket.finish(take bucket)
 
-    let _ = result
-        .unwrap(store.backup_with_writer(
-        tasks,
-        src_dir,
-        bak_dir,
-        c,
-        rnd,
-        clone(disk_opts),
-        b"0123456789abcdef",
-    ))
     let rst_attempt = store.restore_attempt(rnd)
     let restored_info = result
         .unwrap(store.restore(
@@ -350,11 +439,10 @@ fn class_registry_survives_the_loss_of_node_state(
     }
     // Arrival for parent PlaceKey `place_e` (never cached on Catalog 2) against restored Hub
     // answers Unregistered with no Fleet ask and no retire ask.
-    let due_before = due_count(cat2)
     expect(
         found_unregistered(seek_via_hub(mut cat2, mut rst_db, hub2, place_e))
             && !has_group(cat2, place_e)
-            && due_count(cat2) == due_before,
+            && option.is_none(place_need_of(mut cat2, 0u64)),
         "Law 14 (A4d #1): arrival for parent PlaceKey on restored Hub was not Unregistered",
     )
     result.unwrap(store.close(take rst_db))
