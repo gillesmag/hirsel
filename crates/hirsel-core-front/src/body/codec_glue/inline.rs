@@ -4,14 +4,71 @@ impl Derive<'_> {
     /// The element and count of an `Inline[T, n]`, or of a `Simd[T, n]`, whose codec is
     /// `Inline[T, n]`'s (SEM-11): n lanes of T in index order.
     pub(super) fn inline_array(&self) -> Option<(FieldTy, u64)> {
-        if self.rows.format != Format::Value {
-            return None;
-        }
         match &self.module.types[self.rows.tuple.index()].held {
             Some(FieldTy::Array(item, count)) => Some(((**item).clone(), *count)),
             Some(FieldTy::Vector(v)) => Some((FieldTy::Scalar(v.lane()), v.lanes())),
             _ => None,
         }
+    }
+
+    pub(super) fn encode_inline(
+        &mut self,
+        c: &mut Code,
+        tuple: AddressId,
+        out: AddressId,
+        outcome: Option<(BlockId, AddressId)>,
+        item: FieldTy,
+        count: u64,
+    ) -> Result<(), String> {
+        if let Some((_, result)) = outcome {
+            c.inst(Inst::SetCase {
+                address: result,
+                case: 0,
+            });
+        }
+        if count == 0 {
+            Self::returns(c);
+            if let Some((failed, _)) = outcome {
+                c.start(failed);
+                Self::returns(c);
+            }
+            return Ok(());
+        }
+        let array = c.project_field_pointer(tuple, None, 0);
+        let count = c.constant(count);
+        let stride = c.field_size(&item);
+        for_elements(c, count, |c, index| {
+            let part = self.rows.parts[0].ty;
+            let mut args = Vec::new();
+            if let Some((_, result)) = outcome {
+                args.push(Arg::Address(result));
+            }
+            let carried = self.module.types[part.index()].carried;
+            if carried != Carried::Nothing {
+                let offset = c.mul(index, stride);
+                let ptr = c.offset_value(array, offset);
+                // A vector part stays by address, as the codec ABI is indirect.
+                args.push(match carried {
+                    Carried::Value(ty @ Ty::Vector(_)) => {
+                        Arg::Address(c.address(ptr, PlaceTy::Value(ty)))
+                    }
+                    Carried::Value(ty) => Arg::Value(c.read(ptr, ty)),
+                    _ => Arg::Address(c.address(ptr, PlaceTy::Declared(part))),
+                });
+            }
+            args.push(Arg::Address(out));
+            self.call_part(c, 0, CodecOp::Encode, args)?;
+            if let Some((failed, result)) = outcome {
+                Self::unless_failed(c, result, failed);
+            }
+            Ok(())
+        })?;
+        Self::returns(c);
+        if let Some((failed, _)) = outcome {
+            c.start(failed);
+            Self::returns(c);
+        }
+        Ok(())
     }
 
     /// Encode a vector's lanes from its place in index order, as `Inline[T, n]` writes

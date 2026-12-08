@@ -585,45 +585,8 @@ impl Derive<'_> {
             &[],
             PlaceTy::Declared(rows.tuple),
         );
-        if let (Some((item, count)), Some((failed, result))) = (self.inline_array(), outcome) {
-            c.inst(Inst::SetCase {
-                address: result,
-                case: 0,
-            });
-            if count == 0 {
-                Self::returns(c);
-                c.start(failed);
-                Self::returns(c);
-                return Ok(());
-            }
-            let array = c.project_field_pointer(tuple, None, 0);
-            let count = c.constant(count);
-            let stride = c.field_size(&item);
-            for_elements(c, count, |c, index| {
-                let part = rows.parts[0].ty;
-                let mut args = vec![Arg::Address(result)];
-                let carried = self.module.types[part.index()].carried;
-                if carried != Carried::Nothing {
-                    let offset = c.mul(index, stride);
-                    let ptr = c.offset_value(array, offset);
-                    // A vector part stays by address, as the codec ABI is indirect.
-                    args.push(match carried {
-                        Carried::Value(ty @ Ty::Vector(_)) => {
-                            Arg::Address(c.address(ptr, PlaceTy::Value(ty)))
-                        }
-                        Carried::Value(ty) => Arg::Value(c.read(ptr, ty)),
-                        _ => Arg::Address(c.address(ptr, PlaceTy::Declared(part))),
-                    });
-                }
-                args.push(Arg::Address(out));
-                self.call_part(c, 0, CodecOp::Encode, args)?;
-                Self::unless_failed(c, result, failed);
-                Ok(())
-            })?;
-            Self::returns(c);
-            c.start(failed);
-            Self::returns(c);
-            return Ok(());
+        if let Some((item, count)) = self.inline_array() {
+            return self.encode_inline(c, tuple, out, outcome, item, count);
         }
         if rows.format == Format::Desc {
             let key = self.part_codec(c, 0)?;
