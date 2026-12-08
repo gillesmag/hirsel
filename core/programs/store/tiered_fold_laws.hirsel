@@ -222,12 +222,10 @@ fn l79_cut_candidate(
 ) -> Result[pages.Roots, Error] waits {
     let mut roots = l79_cut_table(base, 3, 258, mut next_stamp)?
     let mut account = pager.ReplayTieredAccount(total: 258, exact: true)
-    let change = format.JournalOp(
-        key: failure_result_from_rep(pager.log_key(9, 1))?,
-        value: Some(clone(body)),
-        direct: None,
-        prior: 7,
-        trim: None,
+    let change = format.journal_row(
+        failure_result_from_rep(pager.log_key(9, 1))?,
+        7,
+        JournalPut(clone(body)),
     )
     replay_tiered_op(
         "j-1",
@@ -705,13 +703,7 @@ fn l87_fold_fork_shape(
     let mut deleted: List[format.JournalOp] = list.with_capacity(1)
     list.push(
         mut deleted,
-        format.JournalOp(
-            key: failure_result_from_rep(pager.log_key(9, 2))?,
-            value: None,
-            direct: None,
-            prior: 7,
-            trim: None,
-        ),
+        format.journal_row(failure_result_from_rep(pager.log_key(9, 2))?, 7, JournalDelete),
     )
     journal_apply(
         "j-1",
@@ -722,6 +714,7 @@ fn l87_fold_fork_shape(
             at: 1,
             data: take deleted,
             streams: list.new(),
+            control: None,
             keyed: list.new(),
             payload: 0,
         )),

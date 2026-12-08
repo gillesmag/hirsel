@@ -256,7 +256,7 @@ pub fn journal_law_call_vector() -> bool {
         || decoded.streams[0u64].key != stream {
         return false
     }
-    let Some(reply) = view decoded.streams[0u64].value else {
+    let JournalPut(reply) = view decoded.streams[0u64].edit else {
         return false
     }
     if list.len(reply) != 60u64 {

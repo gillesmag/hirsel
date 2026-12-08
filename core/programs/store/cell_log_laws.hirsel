@@ -245,18 +245,13 @@ fn cell_log_frame_case() -> bool {
     )
     if list.len(frame_ops.data) != 2
         || list.len(frame_ops.streams) != 1
-        || frame_ops.streams[0].key != result.unwrap(stream_key_bytes(stream))
-        || frame_ops.data[0].key != seven
-        || frame_ops.data[1].key != eight {
+        || frame_ops.streams[0].key != result.unwrap(stream_key_bytes(stream)) {
         return false
     }
-    if let Some(_) = frame_ops.streams[0].trim {
+    let LogTrim(7, one) = frame_ops.data[0] else {
         return false
     }
-    let Some(one) = frame_ops.data[0].trim else {
-        return false
-    }
-    let Some(two) = frame_ops.data[1].trim else {
+    let LogTrim(8, two) = frame_ops.data[1] else {
         return false
     }
     if one.floor != 258 || one.dropped != 1030 || two.floor != 513 || two.dropped != 0 {

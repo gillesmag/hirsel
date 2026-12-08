@@ -19,24 +19,19 @@ pub fn journal_law_apply() -> bool {
         }
         list.push(
             mut data,
-            format.JournalOp(
-                key: result.unwrap(failure_result_from_rep(types.copied(key))),
-                value: Some(types.key_word(head * 10)),
-                direct: None,
-                prior: prior,
-                trim: None,
+            format.journal_row(
+                result.unwrap(failure_result_from_rep(types.copied(key))),
+                prior,
+                JournalPut(types.key_word(head * 10)),
             ),
         )
-        let mut streams: List[format.JournalOp] = list.new()
+        let mut streams: List[format.JournalStream] = list.new()
         list.push(
             mut streams,
-            format.JournalOp(
+            format.JournalStream(
                 key: result
                     .unwrap(failure_result_from_rep(types.copied(string.as_bytes("stream")))),
-                value: Some(types.key_word(head)),
-                direct: None,
-                prior: 0,
-                trim: None,
+                edit: JournalPut(types.key_word(head)),
             ),
         )
         let commit = format.JournalCommit(
@@ -45,6 +40,7 @@ pub fn journal_law_apply() -> bool {
             at: 100 + head,
             data: take data,
             streams: take streams,
+            control: None,
             keyed: list.new(),
             payload: 0,
         )
@@ -72,6 +68,7 @@ pub fn journal_law_apply() -> bool {
         at: 103,
         data: list.new(),
         streams: list.new(),
+        control: None,
         keyed: list.new(),
         payload: 0,
     )
@@ -88,6 +85,7 @@ pub fn journal_law_apply() -> bool {
         at: 104,
         data: list.new(),
         streams: list.new(),
+        control: None,
         keyed: list.new(),
         payload: 0,
     )
@@ -102,12 +100,10 @@ pub fn journal_law_apply() -> bool {
     let mut deletes: List[format.JournalOp] = list.new()
     list.push(
         mut deletes,
-        format.JournalOp(
-            key: result.unwrap(failure_result_from_rep(types.copied(key))),
-            value: None,
-            direct: None,
-            prior: 9,
-            trim: None,
+        format.journal_row(
+            result.unwrap(failure_result_from_rep(types.copied(key))),
+            9,
+            JournalDelete,
         ),
     )
     let removed = format.JournalCommit(
@@ -116,6 +112,7 @@ pub fn journal_law_apply() -> bool {
         at: 104,
         data: take deletes,
         streams: list.new(),
+        control: None,
         keyed: list.new(),
         payload: 0,
     )
@@ -157,6 +154,433 @@ fn journal_end_bytes(id: StoreId, seq: u64, end: u64) -> Bytes {
 
 fn journal_initial() -> pager.JournalReplay {
     journal_main(pages.empty_roots(), 0, 0, 0)
+}
+
+fn push_golden_blob(mut out: Bytes, b: Bytes) {
+    let size: u32 = int.truncate(list.len(b))
+    list.put_word_le(mut out, size)
+    list.append(mut out, b)
+}
+
+@test
+fn format22_journal_ops_preserve_tags_and_direct_residency(c: Clock) -> Result[(), Error] waits {
+    // 1. Independent golden Format 22 COMMIT payload with data tags 1 (nonempty + empty),
+    //    2 (delete), 3 (log trim), 4 (direct put), streams (put + delete) and stream control.
+    let mut db = test_db(c, 1073741824)
+    let mut schema = declare(db, Migrate)?
+    let blobs = declare_blobs(
+        mut schema,
+        "chunks",
+        std.codec.key_u64(),
+        BlobLimits(chunk: 128, max: 512),
+    )?
+    let _ = seal(mut db, take schema)?
+    let (_, blob_id) = blobs_identity(blobs)
+    let put_key = failure_result_from_rep(catalog.logical_key(1, b"k1"))?
+    let empty_key = failure_result_from_rep(catalog.logical_key(1, b"k2"))?
+    let del_key = failure_result_from_rep(catalog.logical_key(1, b"k3"))?
+    let trim_key = failure_result_from_rep(catalog.prefix(5))?
+    let direct_key = blob_chunk_key(blob_id, 1, 0, false)?
+    let mut direct_stored: Bytes = list.new()
+    assert(std.hex.decode(mut direct_stored, b"010003000000616263"))
+    let (
+        sealed_place,
+        _,
+    ) = failure_result_from_rep(pager.seal_direct_chunk(
+        store_key_to_rep(db.store),
+        7,
+        81,
+        0,
+        0,
+        direct_key,
+        arc.new(clone(direct_stored)),
+    ))?
+    let stream_put_key: Bytes = clone(b"\x01\x01a")
+    let stream_put_val: Bytes = clone(b"\x01\x00\x00\x00\x00\x00\x00\x00\x00")
+    let stream_del_key: Bytes = clone(b"\x01\x01b")
+    let control_bytes = txn
+        .encode_stream_control(txn.StreamControl(max: 10, count: 1, expiry_floor: None))
+
+    let mut golden: Bytes = list.new()
+    list.put_word_le(mut golden, 0u32)
+    list.put_word_le(mut golden, 1u64)
+    list.put_word_le(mut golden, 4200u64)
+    list.push(mut golden, 3u8)
+    // Section 0: data (5 ops: tag 1 nonempty, tag 1 empty, tag 2 delete, tag 3 trim, tag 4 direct)
+    list.push(mut golden, 0u8)
+    list.put_word_le(mut golden, 5u32)
+    list.push(mut golden, 1u8)
+    push_golden_blob(mut golden, put_key)
+    list.put_word_le(mut golden, 7u32)
+    push_golden_blob(mut golden, b"body")
+    list.push(mut golden, 1u8)
+    push_golden_blob(mut golden, empty_key)
+    list.put_word_le(mut golden, 0u32)
+    list.put_word_le(mut golden, 0u32)
+    list.push(mut golden, 2u8)
+    push_golden_blob(mut golden, del_key)
+    list.put_word_le(mut golden, 11u32)
+    list.push(mut golden, 3u8)
+    list.put_word_be(mut golden, 5u32)
+    list.put_word_be(mut golden, 9u64)
+    list.put_word_be(mut golden, 86u64)
+    list.push(mut golden, 4u8)
+    push_golden_blob(mut golden, direct_key)
+    list.put_word_le(mut golden, 0u32)
+    list.put_word_le(mut golden, sealed_place.stamp)
+    list.put_word_le(mut golden, sealed_place.len)
+    list.put_word_le(mut golden, sealed_place.checksum)
+    list.put_word_le(mut golden, sealed_place.pack)
+    list.put_word_le(mut golden, sealed_place.offset)
+    list.put_word_le(mut golden, sealed_place.epoch)
+    list.put_word_le(mut golden, sealed_place.pack_len)
+    list.put_word_le(mut golden, sealed_place.digest)
+    // Section 1: streams (2 ops: put, delete)
+    list.push(mut golden, 1u8)
+    list.put_word_le(mut golden, 2u32)
+    list.push(mut golden, 1u8)
+    push_golden_blob(mut golden, stream_put_key)
+    push_golden_blob(mut golden, stream_put_val)
+    list.push(mut golden, 2u8)
+    push_golden_blob(mut golden, stream_del_key)
+    // Section 2: stream control (1 empty-key put)
+    list.push(mut golden, 2u8)
+    list.put_word_le(mut golden, 1u32)
+    list.push(mut golden, 1u8)
+    list.put_word_le(mut golden, 0u32)
+    push_golden_blob(mut golden, control_bytes)
+
+    // Compare writer output against the independently assembled golden Format 22 bytes.
+    let mut staged_data = pages.new_data_rows()
+    pages.push_data_row(
+        mut staged_data,
+        format.DataOp(
+            key: clone(put_key),
+            value: Some(PageValue(clone(b"body"))),
+            trim: None,
+            prior: None,
+        ),
+    )
+    pages.push_data_row(
+        mut staged_data,
+        format.DataOp(
+            key: clone(empty_key),
+            value: Some(PageValue(list.new())),
+            trim: None,
+            prior: None,
+        ),
+    )
+    pages.push_data_row(
+        mut staged_data,
+        format.DataOp(key: clone(del_key), value: None, trim: None, prior: None),
+    )
+    pages.push_data_row(
+        mut staged_data,
+        format.DataOp(
+            key: clone(trim_key),
+            value: None,
+            trim: Some(format.JournalTrim(floor: 9, dropped: 86)),
+            prior: None,
+        ),
+    )
+    pages.push_data_row(
+        mut staged_data,
+        format.DataOp(
+            key: clone(direct_key),
+            value: Some(SealedChunk(arc
+                .new(format.DirectWrite(
+                place: sealed_place,
+                stored: arc.new(clone(direct_stored)),
+                wire: list.new(),
+            )))),
+            trim: None,
+            prior: None,
+        ),
+    )
+    let mut staged_streams = pages.new_data_rows()
+    pages.push_data_row(
+        mut staged_streams,
+        format.DataOp(
+            key: list.new(),
+            value: Some(PageValue(clone(control_bytes))),
+            trim: None,
+            prior: None,
+        ),
+    )
+    pages.push_data_row(
+        mut staged_streams,
+        format.DataOp(
+            key: clone(stream_put_key),
+            value: Some(PageValue(clone(stream_put_val))),
+            trim: None,
+            prior: None,
+        ),
+    )
+    pages.push_data_row(
+        mut staged_streams,
+        format.DataOp(key: clone(stream_del_key), value: None, trim: None, prior: None),
+    )
+    let deltas: List[
+        Option[format.TieredDataDelta],
+    ] = [
+        Some(TieredPrior(7)),
+        Some(TieredPrior(0)),
+        Some(TieredPrior(11)),
+        None,
+        Some(TieredPrior(0)),
+    ]
+    let mut active: Bytes = list.new()
+    let written = failure_result_from_rep(types
+        .capacity(pager.encode_frame(
+        mut active,
+        0,
+        store_key_to_rep(db.store),
+        0,
+        1,
+        4200,
+        None,
+        None,
+        Some(view deltas),
+        mut staged_data,
+        InOrder,
+        pages.OPEN_FRAME_TAIL,
+        staged_streams,
+        None,
+        1,
+        0,
+        65536,
+        None,
+    )))?
+    let Detached(frame) = take written else {
+        return Error(Missing("detached commit frame"))
+    }
+    assert(list.slice(frame, 16, list.len(frame)) == view golden)
+
+    // Decode the golden vector and verify all tags, priors, empty put != delete, streams & control.
+    let decoded = journal_decode_commit("j-1", golden)?
+    assert(decoded.branch == 0 && decoded.version == 1 && decoded.at == 4200)
+    assert(list.len(decoded.data) == 5)
+    match view decoded.data[0] {
+        Row(row) => {
+            assert(row.key == view put_key && row.prior == 7)
+            match view row.edit {
+                JournalPut(raw) => assert(raw == b"body"),
+                _ => return Error(Missing("tag 1 nonempty put value")),
+            }
+        },
+        _ => return Error(Missing("tag 1 nonempty put")),
+    }
+    match view decoded.data[1] {
+        Row(row) => {
+            assert(row.key == view empty_key && row.prior == 0)
+            match view row.edit {
+                JournalPut(raw) => assert(list.len(raw) == 0),
+                _ => return Error(Missing("tag 1 empty put value")),
+            }
+        },
+        _ => return Error(Missing("tag 1 empty put must stay put")),
+    }
+    match view decoded.data[2] {
+        Row(row) => {
+            assert(row.key == view del_key && row.prior == 11)
+            match view row.edit {
+                JournalDelete => (),
+                _ => return Error(Missing("tag 2 delete value")),
+            }
+        },
+        _ => return Error(Missing("tag 2 delete")),
+    }
+    match view decoded.data[3] {
+        LogTrim(collection, trim) => {
+            assert(collection == 5 && trim.floor == 9 && trim.dropped == 86)
+        },
+        _ => return Error(Missing("tag 3 log trim")),
+    }
+    let decoded_direct = match view decoded.data[4] {
+        DirectPut(edit) => {
+            assert(edit.key == view direct_key && edit.prior == 0)
+            assert(
+                edit.place.stamp == sealed_place.stamp
+                    && edit.place.len == sealed_place.len
+                    && edit.place.checksum == sealed_place.checksum
+                    && edit.place.pack == sealed_place.pack
+                    && edit.place.offset == sealed_place.offset
+                    && edit.place.epoch == sealed_place.epoch
+                    && edit.place.pack_len == sealed_place.pack_len
+                    && edit.place.digest == sealed_place.digest
+                    && option.is_none(edit.body),
+            )
+            clone(edit)
+        },
+        _ => return Error(Missing("tag 4 cold direct put")),
+    }
+    assert(list.len(decoded.streams) == 2)
+    assert(decoded.streams[0].key == view stream_put_key)
+    match view decoded.streams[0].edit {
+        JournalPut(raw) => assert(raw == view stream_put_val),
+        _ => return Error(Missing("stream put")),
+    }
+    assert(decoded.streams[1].key == view stream_del_key)
+    match view decoded.streams[1].edit {
+        JournalDelete => (),
+        _ => return Error(Missing("stream delete")),
+    }
+    let Some(decoded_control) = view decoded.control else {
+        return Error(Missing("separate stream control"))
+    }
+    assert(decoded_control.stored == view control_bytes)
+
+    // Replay control + streams: control is applied at reserved empty key, streams retain order.
+    let mut stream_replay = journal_initial()
+    let mut seed_stamp = 1u64
+    failure_result_from_rep(pages.put_page_row(
+        mut stream_replay.state.tips[0].roots.streams,
+        stream_del_key,
+        stream_put_val,
+        0,
+        mut seed_stamp,
+    ))?
+    stream_replay.next_node = seed_stamp - 1
+    journal_apply_commit(
+        "j-1",
+        mut stream_replay,
+        format.JournalCommit(
+            branch: 0,
+            version: 1,
+            at: 4200,
+            data: list.new(),
+            streams: clone(decoded.streams),
+            control: clone(decoded.control),
+            keyed: list.new(),
+            payload: 0,
+        ),
+    )?
+    let st = view stream_replay.state.tips[0].roots.streams
+    assert(option.unwrap(pages.get_page_row(st, b"")) == view control_bytes)
+    assert(option.unwrap(pages.get_page_row(st, stream_put_key)) == view stream_put_val)
+    assert(option.is_none(pages.get_page_row(st, stream_del_key)))
+
+    // Hydrate the decoded DirectPut and verify cold vs hydrated replay produce the same edge/stamp.
+    let roots = snapshot(db)
+    let mut cold_edge: Option[page_layout.BlobRef] = None
+    let mut cold_stamp = 0u64
+    for hydrate in [false, true] {
+        let mut known = pages.share_page_tree(roots.roots.collections)
+        let mut ids = 81u64
+        let mut account = pager.ReplayTieredAccount(total: 0, exact: true)
+        let mut edit = clone(decoded_direct)
+        if hydrate {
+            edit.body = Some(clone(direct_stored))
+        }
+        let op: format.JournalOp = DirectPut(take edit)
+        match view op {
+            DirectPut(d) => {
+                assert(
+                    d.key == view direct_key
+                        && d.prior == 0
+                        && d.place.stamp == sealed_place.stamp
+                        && d.place.checksum == sealed_place.checksum
+                        && option.is_some(d.body) == hydrate,
+                )
+            },
+            _ => return Error(Missing("hydrated op must remain DirectPut")),
+        }
+        let mut ops: List[format.JournalOp] = list.new()
+        list.push(mut ops, take op)
+        journal_apply_ops("j-1", mut ids, mut known, ops, mut account, false)?
+        let child = option
+            .unwrap(page_layout.collection_child(known.root, list.slice(direct_key, 0, 4)))
+        let Some(BlobEdge(edge)) = page_layout.owning_edge(page_layout.image_of(child), 0) else {
+            return Error(Missing("direct edge"))
+        }
+        let stamp = page_layout.stamp(page_layout.image_of(child))
+        assert(edge == format.direct_ref(sealed_place))
+        if hydrate {
+            assert(cold_edge == Some(edge) && cold_stamp == stamp)
+            assert(
+                page_layout.lookup(child, list.slice(direct_key, 4, list.len(direct_key)))
+                    == Some(view direct_stored),
+            )
+        } else {
+            cold_edge = Some(edge)
+            cold_stamp = stamp
+            let Some(ColdBlob(_)) = page_layout.blob_slot(child, edge.body) else {
+                return Error(Missing("cold direct body"))
+            }
+        }
+    }
+
+    // 2. Discriminating regression: a sorted Table run stops before a DirectPut and gives
+    //    the same Malformed collection-kind refusal as singleton replay; plain run still batches.
+    let place = format.DirectBlob(
+        stamp: 10,
+        len: 9,
+        checksum: 0,
+        pack: 1,
+        offset: 72,
+        epoch: 0,
+        pack_len: 128,
+        digest: 0,
+    )
+    for (first_row, direct) in [(false, true), (true, true), (true, false)] {
+        let mut replay = journal_initial()
+        failure_result_from_rep(catalog.define_store_collection(
+            mut replay.state.tips[0].roots.collections,
+            1,
+            1,
+            mut replay.next_node,
+        ))?
+        let first = failure_result_from_rep(catalog.logical_key(1, b"a"))?
+        let second = failure_result_from_rep(catalog.logical_key(1, b"b"))?
+        let mut data: List[format.JournalOp] = list.new()
+        if first_row {
+            list.push(mut data, format.journal_row(clone(first), 0, JournalPut(types.key_word(1))))
+        }
+        let second_edit: format.JournalOp = if direct {
+            DirectPut(format.JournalDirect(
+                key: clone(second),
+                prior: 0,
+                place: arc.new(place),
+                body: None,
+            ))
+        } else {
+            format.journal_row(clone(second), 0, JournalPut(types.key_word(2)))
+        }
+        list.push(mut data, take second_edit)
+        let applied = journal_apply_commit(
+            "j-1",
+            mut replay,
+            format.JournalCommit(
+                branch: 0,
+                version: 1,
+                at: 0,
+                data: take data,
+                streams: list.new(),
+                control: None,
+                keyed: list.new(),
+                payload: 0,
+            ),
+        )
+        let tree = view replay.state.tips[0].roots.collections
+        if direct {
+            match applied {
+                Error(Corrupt(fault)) => match fault.why {
+                    Malformed => (),
+                    _ => return Error(Missing("collection-kind refusal")),
+                },
+                _ => return Error(Missing("direct edit in a plain collection must refuse")),
+            }
+            assert(replay.state.tips[0].head == 0)
+            assert(pages.get_page_row(tree, first) == None)
+            assert(pages.get_page_row(tree, second) == None)
+        } else {
+            applied?
+            assert(replay.state.tips[0].head == 1)
+            assert(option.unwrap(pages.get_page_row(tree, first)) == types.key_word(1))
+            assert(option.unwrap(pages.get_page_row(tree, second)) == types.key_word(2))
+        }
+    }
+    Ok(())
 }
 
 fn read_journal_prefix(d: Dir, path: String, size: u64) -> Result[Bytes, Error] waits {

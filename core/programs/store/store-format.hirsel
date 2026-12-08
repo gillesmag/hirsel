@@ -375,12 +375,44 @@ pub type JournalTrim: shareable + send {
     dropped: u64
 }
 
-pub type JournalOp: shareable + send {
+pub type JournalValue: shareable + send = JournalPut(Bytes) | JournalDelete
+
+pub type JournalRow: shareable + send {
     key: Bytes,
-    value: Option[Bytes],
-    direct: Option[Arc[DirectBlob]],
     prior: u32,
-    trim: Option[JournalTrim]
+    edit: JournalValue
+}
+
+pub type JournalDirect: shareable + send {
+    key: Bytes,
+    prior: u32,
+    place: Arc[DirectBlob],
+    body: Option[Bytes]
+}
+
+pub type JournalOp: shareable + send =
+    Row(JournalRow)
+    | DirectPut(JournalDirect)
+    | LogTrim(u32, JournalTrim)
+
+pub type JournalStream {
+    key: Bytes,
+    edit: JournalValue
+}
+
+pub type JournalControl {
+    stored: Bytes
+}
+
+pub fn journal_value(take value: Option[Bytes]) -> JournalValue {
+    match take value {
+        Some(take raw) => JournalPut(take raw),
+        None => JournalDelete,
+    }
+}
+
+pub fn journal_row(take key: Bytes, prior: u32, take edit: JournalValue) -> JournalOp {
+    Row(JournalRow(key: take key, prior, edit: take edit))
 }
 
 pub type JournalCommit {
@@ -388,7 +420,8 @@ pub type JournalCommit {
     version: u64,
     at: u64,
     data: List[JournalOp],
-    streams: List[JournalOp],
+    streams: List[JournalStream],
+    control: Option[JournalControl],
     keyed: List[KeyedEdit],
     // The COMMIT payload's length, checked against the recorded limits.
     payload: u64
@@ -411,95 +444,53 @@ pub fn journal_event_kind(kind: u16) -> bool noalloc {
 pub fn journal_ops(
     file: String,
     raw: Bytes,
-    stream: bool,
     mut at: u64,
 ) -> Result[List[JournalOp], types.Failure] {
-    let operation_count = disk_count(
-        file,
-        raw,
-        mut at,
-        if stream {
-            5u64
-        } else {
-            9u64
-        },
-    )?
+    let operation_count = disk_count(file, raw, mut at, 9)?
     let mut ops: List[JournalOp] = list.new()
     let mut identities: Option[DirectIdentities] = None
-    let value_limit = if stream {
-        1048576u64
-    } else {
-        types.FORMAT_VALUE_MAX
-    }
-    for i in 0 .. operation_count {
+    for _ in 0 .. operation_count {
         let op_at = at
         let kind = disk_number(file, raw, mut at, 1)?
-        if kind == 3 && !stream {
+        if kind == 3 {
             if list.len(raw) - at < 20 {
                 return Error(disk_fault(file, op_at, Malformed))
             }
-            let key = types.copied(list.slice(raw, at, at + 4))?
+            let collection: u32 = list.word_be(raw, at)
             let floor = word_be(raw, at + 4)
             let dropped = word_be(raw, at + 12)
             at += 20
-            list.push(
-                mut ops,
-                JournalOp(
-                    key: take key,
-                    value: None,
-                    direct: None,
-                    prior: 0,
-                    trim: Some(JournalTrim(floor: floor, dropped: dropped)),
-                ),
-            )
+            list.push(mut ops, LogTrim(collection, JournalTrim(floor: floor, dropped: dropped)))
             continue
         }
-        if kind < 1 || kind > 4 || (stream && kind > 2) {
+        if kind < 1 || kind > 4 {
             return Error(disk_fault(file, op_at, Malformed))
         }
         let key = disk_blob(file, raw, mut at, 4096)?
-        let prior = if stream {
-            0u64
-        } else {
-            disk_number(file, raw, mut at, 4)?
-        }
+        let prior = disk_number(file, raw, mut at, 4)?
         if prior > types.FORMAT_VALUE_MAX + 1 {
             return Error(disk_fault(file, op_at, Malformed))
         }
         if kind == 4 {
-            let place = decode_direct_blob(file, raw, mut at, key, value_limit)?
+            let place = decode_direct_blob(file, raw, mut at, key, types.FORMAT_VALUE_MAX)?
             record_direct_identity(file, op_at, mut identities, place)?
             list.push(
                 mut ops,
-                JournalOp(
+                DirectPut(JournalDirect(
                     key: take key,
-                    value: None,
-                    direct: Some(arc.new(place)),
                     prior: int.truncate(prior),
-                    trim: None,
-                ),
+                    place: arc.new(place),
+                    body: None,
+                )),
             )
             continue
         }
-        let value: Option[Bytes] = if kind == 2 {
-            None
+        let edit: JournalValue = if kind == 2 {
+            JournalDelete
         } else {
-            let stored = disk_blob(file, raw, mut at, value_limit)?
-            if stream && list.len(key) != 0u64 && !valid_journal_stream_value(key, stored) {
-                return Error(disk_fault(file, op_at, Malformed))
-            }
-            Some(take stored)
+            JournalPut(disk_blob(file, raw, mut at, types.FORMAT_VALUE_MAX)?)
         }
-        list.push(
-            mut ops,
-            JournalOp(
-                key: take key,
-                value: take value,
-                direct: None,
-                prior: int.truncate(prior),
-                trim: None,
-            ),
-        )
+        list.push(mut ops, journal_row(take key, int.truncate(prior), take edit))
     }
     Ok(take ops)
 }
@@ -531,15 +522,13 @@ pub fn replay_within_limits(
         return Error(disk_fault(file, 0, Malformed))
     }
     for op in commit.data {
-        if let Some(place) = op.direct {
-            if place.len > limits.value {
-                return Error(disk_fault(file, 0, Malformed))
-            }
+        let width = match op {
+            Row(JournalRow(edit: JournalPut(value), ..)) => list.len(value),
+            DirectPut(direct) => direct.place.len,
+            _ => 0u64,
         }
-        if let Some(value) = view op.value {
-            if list.len(value) > limits.value {
-                return Error(disk_fault(file, 0, Malformed))
-            }
+        if width > limits.value {
+            return Error(disk_fault(file, 0, Malformed))
         }
     }
     Ok(())

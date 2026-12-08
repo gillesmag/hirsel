@@ -592,13 +592,12 @@ fn direct_blob_resident_and_cold_replay(c: Clock) -> Result[(), Error] waits {
         }
         list.push(
             mut ops,
-            format.JournalOp(
+            DirectPut(format.JournalDirect(
                 key: clone(key),
-                value: take value,
-                direct: Some(arc.new(direct)),
                 prior: 0,
-                trim: None,
-            ),
+                place: arc.new(direct),
+                body: take value,
+            )),
         )
         journal_apply_ops("j-1", mut ids, mut known, ops, mut account, false)?
         {
@@ -626,10 +625,7 @@ fn direct_blob_resident_and_cold_replay(c: Clock) -> Result[(), Error] waits {
         }
         let prior: u32 = int.truncate(list.len(stored) + 1)
         list.clear(mut ops)
-        list.push(
-            mut ops,
-            format.JournalOp(key: clone(key), value: None, direct: None, prior: prior, trim: None),
-        )
+        list.push(mut ops, format.journal_row(clone(key), prior, JournalDelete))
         journal_apply_ops("j-1", mut ids, mut known, ops, mut account, false)?
         if pages.blob_row_prior(known, key) != 0 {
             return Error(Missing("delete of direct chunk"))

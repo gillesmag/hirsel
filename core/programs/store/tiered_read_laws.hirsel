@@ -488,12 +488,10 @@ fn l62_read_replayed_point(
     let mut account = pager.ReplayTieredAccount(total: 258, exact: true)
     let mut ids = 101u64
     let before = pager.ReplayDescriptor(rows: 3, row_bytes: 258, seq_bounds: None)
-    let put_op = format.JournalOp(
-        key: clone(key),
-        value: Some(string.into_bytes(string.from("second"))),
-        direct: None,
-        prior: 7,
-        trim: None,
+    let put_op = format.journal_row(
+        clone(key),
+        7,
+        JournalPut(string.into_bytes(string.from("second"))),
     )
     replay_tiered_op("j-1", mut tree, mut ids, mut account, before, put_op)?
     root.root_stamp = pages.tree_stamp(tree)
@@ -524,7 +522,7 @@ fn l62_read_replayed_point(
     if list.compare_bytes(untouched, string.as_bytes("stored")) != Equal {
         fail("L62: reading past an overlay changed a base row")
     }
-    let deleted = format.JournalOp(key: clone(key), value: None, direct: None, prior: 7, trim: None)
+    let deleted = format.journal_row(clone(key), 7, JournalDelete)
     replay_tiered_op("j-1", mut tree, mut ids, mut account, before, deleted)?
     root.root_stamp = pages.tree_stamp(tree)
     if let Some(_) = l62_read_point_bytes(overlay_only, grant, root, tree, key)? {
@@ -774,13 +772,7 @@ fn test_l63_plan_prior_uses_deciding_leaf() -> Result[(), Error] {
     let mut ids = 102u64
     let before_edit = pager.ReplayDescriptor(rows: 3, row_bytes: 258, seq_bounds: None)
     let new_bytes = string.into_bytes(string.from("second"))
-    let op = format.JournalOp(
-        key: clone(key),
-        value: Some(take new_bytes),
-        direct: None,
-        prior: 7,
-        trim: None,
-    )
+    let op = format.journal_row(clone(key), 7, JournalPut(take new_bytes))
     replay_tiered_op("j-1", mut before, mut ids, mut account, before_edit, op)?
     let folded = pager.tiered_attempt(0, 0)
     let Error(
@@ -1423,12 +1415,9 @@ fn test_l62_replayed_log_masks_cold_rows() -> Result[(), Error] waits {
         row_bytes: 258,
         seq_bounds: Some(pages.LogBoundsRep(first: 1, next: 4)),
     )
-    let trim = format.JournalOp(
-        key: take id,
-        value: None,
-        direct: None,
-        prior: 0,
-        trim: Some(format.JournalTrim(floor: 2, dropped: 86)),
+    let trim: format.JournalOp = LogTrim(
+        list.word_be(id, 0),
+        format.JournalTrim(floor: 2, dropped: 86),
     )
     replay_tiered_op("j-1", mut tree, mut ids, mut account, before, trim)?;
     // There is no pager to answer. The former first row is in the base but

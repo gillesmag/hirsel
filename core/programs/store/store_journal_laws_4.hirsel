@@ -1470,8 +1470,11 @@ fn seq_prefix_cuts(
     for commit in [take first_frame, take second_frame, take last_frame] {
         let mut counters = 0u64
         for op in commit.data {
-            if op.key == counter {
-                let Some(raw) = op.value else {
+            let Row(row) = view op else {
+                fail("sequence frame contains a non-row edit")
+            }
+            if row.key == counter {
+                let JournalPut(raw) = view row.edit else {
                     fail("sequence frame deleted its counter")
                 }
                 if list.len(raw) != 10

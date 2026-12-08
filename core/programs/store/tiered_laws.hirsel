@@ -1154,12 +1154,10 @@ fn l68_replay_put(
     let mut ops: List[format.JournalOp] = list.new()
     list.push(
         mut ops,
-        format.JournalOp(
-            key: failure_result_from_rep(pager.log_key(9, 2))?,
-            value: Some(string.into_bytes(string.from(value))),
-            direct: None,
-            prior: prior,
-            trim: None,
+        format.journal_row(
+            failure_result_from_rep(pager.log_key(9, 2))?,
+            prior,
+            JournalPut(string.into_bytes(string.from(value))),
         ),
     )
     Ok(Commit(format.JournalCommit(
@@ -1168,6 +1166,7 @@ fn l68_replay_put(
         at: head,
         data: take ops,
         streams: list.new(),
+        control: None,
         keyed: list.new(),
         payload: 0,
     )))

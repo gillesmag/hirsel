@@ -118,12 +118,10 @@ fn l62_prepare_count_snapshot(mut db: Db, d: Dir, collection: u32) -> Result[(),
     )))
     let mut draw = failure_result_from_rep(catalog.stamp_after(map_stamp))?
     let mut account = pager.ReplayTieredAccount(total: 172, exact: true)
-    let inserted = format.JournalOp(
-        key: failure_result_from_rep(pager.log_key(collection, 2))?,
-        value: Some(string.into_bytes(string.from("insert"))),
-        direct: None,
-        prior: 0,
-        trim: None,
+    let inserted = format.journal_row(
+        failure_result_from_rep(pager.log_key(collection, 2))?,
+        0,
+        JournalPut(string.into_bytes(string.from("insert"))),
     )
     replay_tiered_op(
         "j-1",
@@ -133,12 +131,10 @@ fn l62_prepare_count_snapshot(mut db: Db, d: Dir, collection: u32) -> Result[(),
         pager.ReplayDescriptor(rows: 2, row_bytes: 172, seq_bounds: None),
         inserted,
     )?
-    let deleted = format.JournalOp(
-        key: failure_result_from_rep(pager.log_key(collection, 3))?,
-        value: None,
-        direct: None,
-        prior: 7,
-        trim: None,
+    let deleted = format.journal_row(
+        failure_result_from_rep(pager.log_key(collection, 3))?,
+        7,
+        JournalDelete,
     )
     replay_tiered_op(
         "j-1",

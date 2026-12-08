@@ -255,33 +255,51 @@ pub fn capture_fence(
     }
 }
 
-pub fn journal_sorted_run(ops: List[format.JournalOp], start: u64) -> u64 noalloc {
-    let collection = list.slice(ops[start].key, 0, 4)
-    let mut end = start + 1
-    while end < list.len(ops) limit list.len(ops) {
-        let op = view ops[end]
-        if let Some(_) = op.trim {
-            break
-        }
-        if list.len(op.key) < 4
-            || list.slice(op.key, 0, 4) != collection
-            || list.compare_bytes(ops[end - 1].key, op.key) != Less {
-            break
-        }
-        end += 1
-    }
-    end
-}
-
-pub fn journal_collection_batch(
+pub fn journal_collection_run(
     file: String,
     mut tree: pages.PageTree,
     ops: List[format.JournalOp],
     start: u64,
-    end: u64,
+    first_key: Bytes,
+    empty: bool,
     mut draw: u64,
-) -> Result[(), types.Failure] {
-    let collection = list.slice(ops[start].key, 0, 4)
+) -> Result[u64, types.Failure] {
+    let collection = list.slice(first_key, 0, 4)
+    let mut end = start + 1
+    while end < list.len(ops) limit list.len(ops) {
+        let Row(row) = view ops[end] else {
+            break
+        }
+        let Row(previous) = view ops[end - 1] else {
+            return Error(format.disk_fault(file, 0, Malformed))
+        }
+        if list.len(row.key) < 4
+            || list.slice(row.key, 0, 4) != collection
+            || list.compare_bytes(previous.key, row.key) != Less {
+            break
+        }
+        end += 1
+    }
+    if end == start + 1 {
+        return Ok(end)
+    }
+    if empty {
+        let mut has_put = false
+        for slot in start .. end {
+            let Row(row) = view ops[slot] else {
+                return Error(format.disk_fault(file, 0, Malformed))
+            }
+            if row.prior != 0 {
+                return Error(format.disk_fault(file, 0, Malformed))
+            }
+            if let JournalPut(_) = view row.edit {
+                has_put = true
+            }
+        }
+        if !has_put {
+            return Ok(end)
+        }
+    }
     match pages.apply_collection_batch(
         mut tree,
         collection,
@@ -292,7 +310,7 @@ pub fn journal_collection_batch(
         0,
         mut draw,
     ) {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(end),
         Error(MalformedPage) => Error(format.disk_fault(file, 0, Malformed)),
         Error(problem) => Error(pages.page_error(problem)),
     }
@@ -303,38 +321,16 @@ pub fn visit_journal_edit(
     slot: u64,
     visit: scoped fn(page_layout.SourceEdit) -> Result[(), page_layout.Error],
 ) -> Result[(), page_layout.Error] {
-    let op = view ops[slot]
-    let value: Option[(View[Bytes], Option[View[Arc[Bytes]]])] = match view op.value {
-        Some(raw) => Some((raw, None)),
-        None => None,
+    let Row(row) = view ops[slot] else {
+        return Error(MalformedPage)
+    }
+    let value: Option[(View[Bytes], Option[View[Arc[Bytes]]])] = match view row.edit {
+        JournalPut(raw) => Some((raw, None)),
+        JournalDelete => None,
     }
     visit(page_layout.SourceEdit(
-        key: list.slice(op.key, 4, list.len(op.key)),
+        key: list.slice(row.key, 4, list.len(row.key)),
         value: value,
-        prior: Some(op.prior),
+        prior: Some(row.prior),
     ))
-}
-
-pub fn journal_collection_empty(
-    file: String,
-    mut tree: pages.PageTree,
-    ops: List[format.JournalOp],
-    start: u64,
-    end: u64,
-    mut draw: u64,
-) -> Result[(), types.Failure] {
-    let mut has_put = false
-    for slot in start .. end {
-        let op = view ops[slot]
-        if op.prior != 0 {
-            return Error(format.disk_fault(file, 0, Malformed))
-        }
-        if let Some(_) = view op.value {
-            has_put = true
-        }
-    }
-    if !has_put {
-        return Ok(())
-    }
-    journal_collection_batch(file, mut tree, ops, start, end, mut draw)
 }

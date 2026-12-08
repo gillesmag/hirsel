@@ -8,14 +8,13 @@ fn capture_directory_event(
         Commit(take captured) => {
             let mut commit = take captured
             for i in 0 .. list.len(commit.data) {
-                let fixed: Option[Arc[format.DirectBlob]] = clone(commit.data[i].direct)
-                if let Some(d) = fixed {
-                    commit.data[i]
-                        .value = Some(
+                if let DirectPut(mut edit) = commit.data[i] {
+                    edit
+                        .body = Some(
                         failure_result_from_rep(manifest.read_directory_direct(
                             dir,
                             store_key_to_rep(id),
-                            d,
+                            edit.place,
                             None,
                             true,
                             deadline,
@@ -86,7 +85,8 @@ fn capture_object_event(
             let mut high = 0u64
             let mut collision = false
             for op in commit.data {
-                if let Some(place) = view op.direct {
+                if let DirectPut(edit) = view op {
+                    let place = view edit.place
                     high = order.max(high, place.stamp)
                     if place.stamp > cell.get(domain) && place.stamp <= replay.next_node {
                         collision = true
@@ -100,8 +100,8 @@ fn capture_object_event(
             replay.next_node = order.max(replay.next_node, high)
             let mut introductions: List[Arc[format.DirectBlob]] = list.new()
             for i in 0 .. list.len(commit.data) {
-                let fixed: Option[Arc[format.DirectBlob]] = clone(commit.data[i].direct)
-                if let Some(place) = fixed {
+                if let DirectPut(mut edit) = commit.data[i] {
+                    let place = arc.share(edit.place)
                     let ref = history.direct_history_ref(place)
                     let rel = failure_result_from_rep(history.history_read_key("p-", ref))?
                     let path = disk_allocation(
@@ -123,8 +123,8 @@ fn capture_object_event(
                         authority,
                         epoch,
                     ))?
-                    commit.data[i]
-                        .value = Some(
+                    edit
+                        .body = Some(
                         failure_result_from_rep(types
                             .copied(list.slice(raw, frame.payload + 8, frame.end)))?,
                     )

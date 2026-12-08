@@ -369,7 +369,10 @@ fn prior_ceiling_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), E
     let mut body = failure_result_from_rep(types.copied(list.slice(wire, start + 16, start + 63)))?
     list.set_word_le(mut body, 43, 16711681u32)
     let at_ceiling = journal_decode_commit(path, body)?
-    if at_ceiling.data[0].prior != 16711681 {
+    let Row(at_limit) = view at_ceiling.data[0] else {
+        return Error(Missing("maximum wire prior row"))
+    }
+    if at_limit.prior != 16711681 {
         return Error(Missing("maximum wire prior"))
     }
     list.set_word_le(mut body, 43, 16711682u32)
@@ -724,16 +727,7 @@ fn source_layout_witness(outlined: bool) -> Result[(), Error] {
             mut staged,
             format.DataOp(key: clone(logical), value: Some(take value), trim: None, prior: None),
         )
-        list.push(
-            mut journal,
-            format.JournalOp(
-                key: take logical,
-                value: Some(take raw),
-                direct: None,
-                prior: 0,
-                trim: None,
-            ),
-        )
+        list.push(mut journal, format.journal_row(take logical, 0, JournalPut(take raw)))
     }
     let mut expected_tree = pages.share_page_tree(base)
     let mut expected_next = first
@@ -795,10 +789,13 @@ fn source_layout_witness(outlined: bool) -> Result[(), Error] {
             }
         }
         for op in journal {
-            let Some(stored) = pages.get_page_row(replay, op.key) else {
+            let Row(row) = view op else {
+                return Error(Missing("source layout fixture is not a row"))
+            }
+            let Some(stored) = pages.get_page_row(replay, row.key) else {
                 return Error(Missing("source layout lost a row"))
             }
-            let Some(wanted) = view op.value else {
+            let JournalPut(wanted) = view row.edit else {
                 return Error(Missing("source layout fixture deleted a row"))
             }
             if stored != wanted {
@@ -848,12 +845,10 @@ fn source_rightmost_witness() -> Result[(), Error] {
         let raw = prior_fixture_value(32)
         list.push(
             mut right_ops,
-            format.JournalOp(
-                key: failure_result_from_rep(catalog.logical_key(1, key))?,
-                value: Some(clone(raw)),
-                direct: None,
-                prior: 0,
-                trim: None,
+            format.journal_row(
+                failure_result_from_rep(catalog.logical_key(1, key))?,
+                0,
+                JournalPut(clone(raw)),
             ),
         )
         list.push(
@@ -965,12 +960,10 @@ fn batch_law_rows(ops: List[u64], prior: u32) -> Result[List[format.JournalOp], 
         list.set_word_le(mut raw, 0, n)
         list.push(
             mut rows,
-            format.JournalOp(
-                key: failure_result_from_rep(catalog.logical_key(1, types.key_word(n)))?,
-                value: Some(take raw),
-                direct: None,
-                prior: prior,
-                trim: None,
+            format.journal_row(
+                failure_result_from_rep(catalog.logical_key(1, types.key_word(n)))?,
+                prior,
+                JournalPut(take raw),
             ),
         )
     }
@@ -1378,10 +1371,13 @@ fn sorted_batch_equivalence() -> Result[(), Error] {
         )))?
         let frame = journal_decode_commit("batch", list.slice(wire, 16, list.len(wire)))?
         for op in frame.data {
-            if let Some(value) = op.value {
+            let Row(row) = view op else {
+                return Error(Missing("batch fixture is not a row edit"))
+            }
+            if let JournalPut(value) = view row.edit {
                 failure_result_from_rep(pages.put_page_row(
                     mut oracle,
-                    op.key,
+                    row.key,
                     value,
                     0,
                     mut oracle_ids,
@@ -1389,7 +1385,7 @@ fn sorted_batch_equivalence() -> Result[(), Error] {
             } else {
                 let _ = failure_result_from_rep(pages.remove_page_row(
                     mut oracle,
-                    op.key,
+                    row.key,
                     0,
                     mut oracle_ids,
                 ))?
@@ -1462,22 +1458,18 @@ fn replay_prior_grants() -> Result[(), Error] {
     let mut wrong: List[format.JournalOp] = list.new()
     list.push(
         mut wrong,
-        format.JournalOp(
-            key: failure_result_from_rep(catalog.logical_key(1, types.key_word(0)))?,
-            value: Some(prior_fixture_value(65536)),
-            direct: None,
-            prior: 0,
-            trim: None,
+        format.journal_row(
+            failure_result_from_rep(catalog.logical_key(1, types.key_word(0)))?,
+            0,
+            JournalPut(prior_fixture_value(65536)),
         ),
     )
     list.push(
         mut wrong,
-        format.JournalOp(
-            key: failure_result_from_rep(catalog.logical_key(1, types.key_word(1)))?,
-            value: None,
-            direct: None,
-            prior: 1,
-            trim: None,
+        format.journal_row(
+            failure_result_from_rep(catalog.logical_key(1, types.key_word(1)))?,
+            1,
+            JournalDelete,
         ),
     )
     let mut account = pager.ReplayTieredAccount(total: 0, exact: true)
@@ -1501,7 +1493,8 @@ fn replay_prior_grants() -> Result[(), Error] {
     if ids != seed || page_row_count(base) != 0 {
         return Error(Missing("failed prior published a prefix"))
     }
-    wrong[1].prior = 0
+    let valid_delete = failure_result_from_rep(catalog.logical_key(1, types.key_word(1)))?
+    wrong[1] = format.journal_row(clone(valid_delete), 0, JournalDelete)
     for immutable in [true, false] {
         let mut candidate = pages.share_page_tree(base)
         let mut candidate_ids = seed
@@ -1518,34 +1511,31 @@ fn replay_prior_grants() -> Result[(), Error] {
             },
         ))??
         {
-            let Some(stored) = pages.get_page_row(candidate, wrong[0].key) else {
+            let valid_put = failure_result_from_rep(catalog.logical_key(1, types.key_word(0)))?
+            let Some(stored) = pages.get_page_row(candidate, valid_put) else {
                 return Error(Missing("zero-prior put is absent"))
             }
             if page_row_count(candidate) != 1
                 || list.len(stored) != 65536
-                || pages.get_page_row(candidate, wrong[1].key) != None {
+                || pages.get_page_row(candidate, valid_delete) != None {
                 return Error(Missing("put with an absent zero-prior delete"))
             }
         }
         let mut mismatch: List[format.JournalOp] = list.new()
         list.push(
             mut mismatch,
-            format.JournalOp(
-                key: failure_result_from_rep(catalog.logical_key(1, types.key_word(0)))?,
-                value: None,
-                direct: None,
-                prior: 65536,
-                trim: None,
+            format.journal_row(
+                failure_result_from_rep(catalog.logical_key(1, types.key_word(0)))?,
+                65536,
+                JournalDelete,
             ),
         )
         list.push(
             mut mismatch,
-            format.JournalOp(
-                key: failure_result_from_rep(catalog.logical_key(1, types.key_word(1)))?,
-                value: None,
-                direct: None,
-                prior: 0,
-                trim: None,
+            format.journal_row(
+                failure_result_from_rep(catalog.logical_key(1, types.key_word(1)))?,
+                0,
+                JournalDelete,
             ),
         )
         match journal_apply_ops(
@@ -1559,9 +1549,14 @@ fn replay_prior_grants() -> Result[(), Error] {
             Error(Corrupt(Fault(why: Malformed, ..))) => (),
             _ => return Error(Missing("existing row accepted a mismatched prior")),
         }
-        mismatch[0].key = failure_result_from_rep(catalog.logical_key(1, types.key_word(1)))?
-        mismatch[0].prior = 0
-        mismatch[1].key = failure_result_from_rep(catalog.logical_key(1, types.key_word(2)))?
+        mismatch[0] = format.journal_row(clone(valid_delete), 0, JournalDelete)
+        mismatch[
+            1
+        ] = format.journal_row(
+            failure_result_from_rep(catalog.logical_key(1, types.key_word(2)))?,
+            0,
+            JournalDelete,
+        )
         let mut empty = pages.share_page_tree(base)
         let mut empty_ids = seed
         journal_apply_ops(

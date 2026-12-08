@@ -59,7 +59,8 @@ fn select_directory_prefix(
             ) -> Result[(), Error] {
                 if let Commit(commit) = view event {
                     for op in commit.data {
-                        if let Some(place) = view op.direct {
+                        if let DirectPut(edit) = view op {
+                            let place = view edit.place
                             failure_result_from_rep(types
                                 .capacity(list.try_reserve(mut selected.introduced, 1)))?
                             list.push(mut selected.introduced, arc.share(place))

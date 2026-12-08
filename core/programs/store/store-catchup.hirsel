@@ -80,19 +80,33 @@ pub fn catch_up_rows(
         scoped fn(tree: pages.PageTree, ops: List[format.JournalOp]) {
             if let Some(registered) = view staged.plan.row_builds {
                 for op in ops {
-                    if reads_point(registered, op.key) {
-                        let same = match (pages.get_page_row(tree, op.key), view op.value) {
-                            (Some(prior), Some(value)) => prior == value,
-                            (None, None) => if let Some(_) = view op.direct {
-                                false
-                            } else {
-                                true
-                            },
-                            _ => false,
-                        }
-                        if !same {
-                            count_point_write(mut writes, op.key)
-                        }
+                    match view op {
+                        Row(row) => {
+                            if reads_point(registered, row.key) {
+                                let prior = pages.get_page_row(tree, row.key)
+                                let same = match view row.edit {
+                                    JournalPut(value) => prior == Some(value),
+                                    JournalDelete => option.is_none(prior),
+                                }
+                                if !same {
+                                    count_point_write(mut writes, row.key)
+                                }
+                            }
+                        },
+                        DirectPut(edit) => {
+                            if reads_point(registered, edit.key) {
+                                let same = match view edit.body {
+                                    Some(
+                                        value,
+                                    ) => pages.get_page_row(tree, edit.key) == Some(value),
+                                    None => false,
+                                }
+                                if !same {
+                                    count_point_write(mut writes, edit.key)
+                                }
+                            }
+                        },
+                        LogTrim(_, _) => (),
                     }
                 }
             }
@@ -101,8 +115,10 @@ pub fn catch_up_rows(
     if let Some(registered) = view staged.plan.row_builds {
         for step in steps {
             for op in step.rows {
-                if reads_point(registered, op.key) {
-                    count_point_write(mut writes, op.key)
+                if let Row(row) = view op {
+                    if reads_point(registered, row.key) {
+                        count_point_write(mut writes, row.key)
+                    }
                 }
             }
         }

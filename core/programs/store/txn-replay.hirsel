@@ -40,12 +40,11 @@ pub fn journal_apply_commit(
                 mut tiered,
                 replay.immutable,
             )?
-            journal_apply_ops(
-                file,
+            journal_apply_streams(
                 mut next_node,
                 mut roots.streams,
+                commit.control,
                 commit.streams,
-                mut tiered,
                 replay.immutable,
             )?
             if list.len(commit.keyed) != 0 {
@@ -105,31 +104,42 @@ pub fn journal_apply_ops(
             continue
         }
         let op = view ops[slot]
-        if domain == CollectionMap {
-            if list.len(op.key) < 4 {
+        if domain != CollectionMap {
+            let Row(row) = view op else {
                 return Error(format.disk_fault(file, 0, Malformed))
             }
-            let (kind, tiered_descriptor, row_count) = {
-                let Some(
-                    descriptor,
-                ) = page_layout.lookup(tree.root, list.slice(op.key, 0, 4)) else {
-                    return Error(format.disk_fault(file, 0, Malformed))
-                }
-                pager.journal_collection_descriptor(descriptor)
+            apply_journal_row(mut tree, row.key, row.edit, mut next_stamp)?
+            continue
+        }
+        let trim_key = journal_trim_key(op)?
+        let key = match view op {
+            Row(row) => view row.key,
+            DirectPut(edit) => view edit.key,
+            LogTrim(_, _) => view trim_key,
+        }
+        if list.len(key) < 4 {
+            return Error(format.disk_fault(file, 0, Malformed))
+        }
+        let (kind, tiered_descriptor, row_count) = {
+            let Some(descriptor) = page_layout.lookup(tree.root, list.slice(key, 0, 4)) else {
+                return Error(format.disk_fault(file, 0, Malformed))
             }
-            if let Some(_) = op.direct {
-                if kind != BlobsCollection {
-                    return Error(format.disk_fault(file, 0, Malformed))
-                }
+            pager.journal_collection_descriptor(descriptor)
+        }
+        if let DirectPut(_) = view op {
+            if kind != BlobsCollection {
+                return Error(format.disk_fault(file, 0, Malformed))
             }
-            if let Some(before) = tiered_descriptor {
-                replay_tiered_op(file, mut tree, mut next_stamp, mut account, before, op)?
-                continue
-            }
-            if let Some(trim) = op.trim {
+        }
+        if let Some(before) = tiered_descriptor {
+            replay_tiered_edit(file, mut tree, mut next_stamp, mut account, before, key, op)?
+            continue
+        }
+        match view op {
+            LogTrim(_, trim) => {
                 match trim_log_page(
                     mut tree,
-                    op.key,
+                    key,
                     trim.floor,
                     Some(trim.dropped),
                     0,
@@ -139,108 +149,77 @@ pub fn journal_apply_ops(
                     Error(Corrupt(_)) => return Error(format.disk_fault(file, 0, Malformed)),
                     Error(take problem) => return Error(take problem),
                 }
-                continue
-            }
-            if kind == LogCollection {
-                let Some(value) = view op.value else {
+            },
+            DirectPut(direct) => {
+                if direct.prior != pages.blob_row_prior(tree, key) {
                     return Error(format.disk_fault(file, 0, Malformed))
                 }
-                if list.len(op.key) != 12 || op.prior != 0 || list.len(value) < 2 {
-                    return Error(format.disk_fault(file, 0, Malformed))
-                }
-                let seq: u64 = list.word_be(op.key, 4)
-                let id: u32 = list.word_be(op.key, 0)
-                let limits = committed_log_bounds(tree, id)?
-                if seq != limits.next || seq == 18446744073709551615u64 {
-                    return Error(format.disk_fault(file, 0, Malformed))
-                }
-                journal.apply_log_append(mut tree, op.key, value, None, 0, mut next_stamp)?
-                continue
-            }
-            if kind == TableCollection || kind == IndexCollection {
-                processed = journal.journal_sorted_run(ops, slot)
-                if processed > slot + 1 {
-                    if immutable && row_count == 0 {
-                        journal.journal_collection_empty(
-                            file,
-                            mut tree,
-                            ops,
-                            slot,
-                            processed,
-                            mut next_stamp,
-                        )?
-                        continue
-                    }
-                    journal.journal_collection_batch(
-                        file,
-                        mut tree,
-                        ops,
-                        slot,
-                        processed,
-                        mut next_stamp,
-                    )?
-                    continue
-                }
-            }
-            let prior = if kind == BlobsCollection {
-                pages.blob_row_prior(tree, op.key)
-            } else {
-                format.stored_prior(pages.get_page_row(tree, op.key))
-            }
-            if op.prior != prior {
-                return Error(format.disk_fault(file, 0, Malformed))
-            }
-            if let Some(place) = op.direct {
-                let resident: Option[Arc[Bytes]] = match op.value {
-                    Some(bytes_value) => {
-                        if list.len(bytes_value) != place.len
-                            || std.check.xxh3(bytes_value, 0, list.len(bytes_value))
-                                != place.checksum {
-                            return Error(format.disk_fault(file, place.offset, Checksum))
-                        }
-                        Some(
-                            manifest.disk_allocation(
-                                scoped fn() -> Result[Arc[Bytes], types.Failure] {
-                                    Ok(arc.new(types.copied(bytes_value)?))
-                                },
-                            )?,
-                        )
-                    },
-                    None => None,
-                }
+                let resident = journal_direct_body(file, direct)?
                 pages.put_direct_page_row(
                     mut tree,
-                    op.key,
-                    format.direct_ref(place),
+                    key,
+                    format.direct_ref(direct.place),
                     take resident,
                     0,
                     mut next_stamp,
                 )?
-                continue
-            }
-            if kind == CellCollection {
-                if list.len(op.key) != 4 {
-                    return Error(format.disk_fault(file, 0, Malformed))
-                }
-                let raw = match op.value {
-                    Some(stored) => Some(view stored),
-                    None => None
-                }
-                if let Some(stored) = raw {
-                    if list.len(stored) < 2 {
+            },
+            Row(row) => {
+                if kind == LogCollection {
+                    let JournalPut(value) = view row.edit else {
                         return Error(format.disk_fault(file, 0, Malformed))
                     }
+                    if list.len(key) != 12 || row.prior != 0 || list.len(value) < 2 {
+                        return Error(format.disk_fault(file, 0, Malformed))
+                    }
+                    let seq: u64 = list.word_be(key, 4)
+                    let id: u32 = list.word_be(key, 0)
+                    let limits = committed_log_bounds(tree, id)?
+                    if seq != limits.next || seq == 18446744073709551615u64 {
+                        return Error(format.disk_fault(file, 0, Malformed))
+                    }
+                    journal.apply_log_append(mut tree, key, value, None, 0, mut next_stamp)?
+                    continue
                 }
-                apply_cell(mut tree, op.key, raw, None, 0, mut next_stamp)?
-                continue
-            }
-        } else if let Some(_) = op.trim {
-            return Error(format.disk_fault(file, 0, Malformed))
-        }
-        match op.value {
-            Some(value) => pages.put_page_row(mut tree, op.key, value, 0, mut next_stamp)?,
-            None => {
-                let _ = pages.remove_page_row(mut tree, op.key, 0, mut next_stamp)?
+                if kind == TableCollection || kind == IndexCollection {
+                    processed = journal.journal_collection_run(
+                        file,
+                        mut tree,
+                        ops,
+                        slot,
+                        key,
+                        immutable && row_count == 0,
+                        mut next_stamp,
+                    )?
+                    if processed > slot + 1 {
+                        continue
+                    }
+                }
+                let prior = if kind == BlobsCollection {
+                    pages.blob_row_prior(tree, key)
+                } else {
+                    format.stored_prior(pages.get_page_row(tree, key))
+                }
+                if row.prior != prior {
+                    return Error(format.disk_fault(file, 0, Malformed))
+                }
+                if kind == CellCollection {
+                    if list.len(key) != 4 {
+                        return Error(format.disk_fault(file, 0, Malformed))
+                    }
+                    let raw: Option[View[Bytes]] = match view row.edit {
+                        JournalPut(stored) => {
+                            if list.len(stored) < 2 {
+                                return Error(format.disk_fault(file, 0, Malformed))
+                            }
+                            Some(stored)
+                        },
+                        JournalDelete => None,
+                    }
+                    apply_cell(mut tree, key, raw, None, 0, mut next_stamp)?
+                } else {
+                    apply_journal_row(mut tree, key, row.edit, mut next_stamp)?
+                }
             },
         }
     }
@@ -249,6 +228,70 @@ pub fn journal_apply_ops(
     }
     ids = next_stamp - 1
     Ok(())
+}
+
+fn apply_journal_row(
+    mut tree: pages.PageTree,
+    key: Bytes,
+    edit: format.JournalValue,
+    mut stamp: u64,
+) -> Result[(), types.Failure] {
+    match edit {
+        JournalPut(value) => pages.put_page_row(mut tree, key, value, 0, mut stamp)?,
+        JournalDelete => {
+            let _ = pages.remove_page_row(mut tree, key, 0, mut stamp)?
+        },
+    }
+    Ok(())
+}
+
+fn journal_apply_streams(
+    mut ids: u64,
+    mut tree: pages.PageTree,
+    control: Option[format.JournalControl],
+    streams: List[format.JournalStream],
+    immutable: bool,
+) -> Result[(), types.Failure] {
+    if option.is_none(control) && list.len(streams) == 0 {
+        return Ok(())
+    }
+    let mut stamp = catalog.stamp_after(ids)?
+    if let Some(row) = view control {
+        pages.put_page_row(mut tree, b"", row.stored, 0, mut stamp)?
+    }
+    for stream in streams {
+        apply_journal_row(mut tree, stream.key, stream.edit, mut stamp)?
+    }
+    if !immutable {
+        pages.canonical_tree(mut tree)?
+    }
+    ids = stamp - 1
+    Ok(())
+}
+
+fn journal_direct_body(
+    file: String,
+    edit: format.JournalDirect,
+) -> Result[Option[Arc[Bytes]], types.Failure] {
+    let Some(value) = view edit.body else {
+        return Ok(None)
+    }
+    let place = view edit.place
+    if list.len(value) != place.len || std.check.xxh3(value, 0, list.len(value)) != place.checksum {
+        return Error(format.disk_fault(file, place.offset, Checksum))
+    }
+    manifest.disk_allocation(
+        scoped fn() -> Result[Option[Arc[Bytes]], types.Failure] {
+            Ok(Some(arc.new(types.copied(value)?)))
+        },
+    )
+}
+
+fn journal_trim_key(op: format.JournalOp) -> Result[Bytes, types.Failure] {
+    match op {
+        LogTrim(collection, _) => catalog.prefix(collection),
+        _ => Ok(list.new()),
+    }
 }
 
 // Account for the suffix appends before dropping their overlay_entries. Only the
@@ -344,7 +387,25 @@ pub fn replay_tiered_op(
     before: pager.ReplayDescriptor,
     op: format.JournalOp,
 ) -> Result[(), types.Failure] {
-    let id: u32 = list.word_be(op.key, 0)
+    let trim_key = journal_trim_key(op)?
+    let key = match view op {
+        Row(row) => view row.key,
+        DirectPut(edit) => view edit.key,
+        LogTrim(_, _) => view trim_key,
+    }
+    replay_tiered_edit(file, mut tree, mut next_stamp, mut account, before, key, op)
+}
+
+fn replay_tiered_edit(
+    file: String,
+    mut tree: pages.PageTree,
+    mut next_stamp: u64,
+    mut account: pager.ReplayTieredAccount,
+    before: pager.ReplayDescriptor,
+    key: Bytes,
+    op: format.JournalOp,
+) -> Result[(), types.Failure] {
+    let id: u32 = list.word_be(key, 0)
     let (
         take ready_root,
         take next_branch_overlay,
@@ -378,9 +439,25 @@ pub fn replay_tiered_op(
                 ),
             }
             let mut overlay = take current
-            let (after, removed, added) = match op.trim {
-                Some(trim) => replay_trim_edit(file, mut overlay, id, before, op, trim)?,
-                None => replay_row_edit(file, mut overlay, before, op)?,
+            let (after, removed, added) = match view op {
+                LogTrim(_, trim) => replay_trim_edit(file, mut overlay, id, before, trim)?,
+                Row(row) => {
+                    let now: pages.ReplayValue = match view row.edit {
+                        JournalPut(value) => ReplayPut(arc.new(types.copied(value)?)),
+                        JournalDelete => ReplayAbsent,
+                    }
+                    replay_row_edit(file, mut overlay, before, key, row.prior, take now)?
+                },
+                DirectPut(
+                    edit,
+                ) => replay_row_edit(
+                    file,
+                    mut overlay,
+                    before,
+                    key,
+                    edit.prior,
+                    ReplayDirect(arc.share(edit.place)),
+                )?,
             }
             let new_total = pager.replay_charge(
                 file,
@@ -401,7 +478,7 @@ pub fn replay_tiered_op(
             pages
                 .page_result(page_layout.replay_collection_totals(
                 mut root,
-                list.slice(op.key, 0, 4),
+                list.slice(key, 0, 4),
                 after.rows,
                 after.row_bytes,
                 seq_bounds,
@@ -438,17 +515,19 @@ fn replay_row_edit(
     file: String,
     mut overlay: Arc[pages.ReplayOverlay],
     before: pager.ReplayDescriptor,
-    op: format.JournalOp,
+    key: Bytes,
+    prior: u32,
+    take now: pages.ReplayValue,
 ) -> Result[(pager.ReplayDescriptor, u64, u64), types.Failure] {
     let mut seq_bounds = before.seq_bounds
     if let Some(window) = before.seq_bounds {
-        let Some(value) = view op.value else {
+        let ReplayPut(value) = view now else {
             return Error(format.disk_fault(file, 0, Malformed))
         }
-        if op.prior != 0
-            || list.len(op.key) != 12
+        if prior != 0
+            || list.len(key) != 12
             || list.len(value) < 2
-            || list.word_be(op.key, 4) != window.next {
+            || list.word_be(key, 4) != window.next {
             return Error(format.disk_fault(file, 0, Malformed))
         }
         let Some(following) = int.checked_add(window.next, 1) else {
@@ -456,31 +535,20 @@ fn replay_row_edit(
         }
         seq_bounds = Some(pages.LogBoundsRep(first: window.first, next: following))
     }
-    let (
-        now,
-        added,
-        added_rows,
-    ): (pages.ReplayValue, u64, u64) = match (view op.direct, view op.value) {
-        (
-            Some(place),
-            _,
-        ) => (
-            ReplayDirect(arc.share(place)),
-            capture.stored_row_charge(list.len(op.key), place.len),
-            1,
-        ),
-        (None, Some(value)) => (ReplayPut(arc.new(types.copied(value)?)), entry(op.key, value), 1),
-        (None, None) => (ReplayAbsent, 0, 0),
+    let (added, added_rows) = match view now {
+        ReplayDirect(place) => (capture.stored_row_charge(list.len(key), place.len), 1u64),
+        ReplayPut(value) => (entry(key, value), 1u64),
+        ReplayAbsent => (0u64, 0u64),
     }
-    let removed = pager.prior_row_charge(op.key, op.prior)
-    let removed_rows = if op.prior == 0 {
+    let removed = pager.prior_row_charge(key, prior)
+    let removed_rows = if prior == 0 {
         0u64
     } else {
         1u64
     }
     let rows = pager.replay_charge(file, before.rows, removed_rows, added_rows)?
     let row_bytes = pager.replay_charge(file, before.row_bytes, removed, added)?
-    pager.replay_overlay_edit(mut overlay, file, 0, op.key, op.prior, now)?
+    pager.replay_overlay_edit(mut overlay, file, 0, key, prior, now)?
     Ok((
         pager.ReplayDescriptor(rows: rows, row_bytes: row_bytes, seq_bounds: seq_bounds),
         removed,
@@ -493,13 +561,9 @@ fn replay_trim_edit(
     mut overlay: Arc[pages.ReplayOverlay],
     collection: u32,
     before: pager.ReplayDescriptor,
-    op: format.JournalOp,
     trim: format.JournalTrim,
 ) -> Result[(pager.ReplayDescriptor, u64, u64), types.Failure] {
     let Some(window) = before.seq_bounds else {
-        return Error(format.disk_fault(file, 0, Malformed))
-    }
-    if list.len(op.key) != 4 {
         return Error(format.disk_fault(file, 0, Malformed))
     }
     let start = pager.ReplayLogHead(

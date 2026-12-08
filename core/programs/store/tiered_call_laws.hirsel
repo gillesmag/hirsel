@@ -645,8 +645,10 @@ fn l63_parked_prior(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
     let k = failure_result_from_rep(catalog.logical_key(rows.id, types.key_word(4)))?
     let mut prior: Option[u32] = None
     for op in frame.data {
-        if op.key == k {
-            prior = Some(op.prior)
+        if let Row(row) = view op {
+            if row.key == k {
+                prior = Some(row.prior)
+            }
         }
     }
     if prior != Some(7) {

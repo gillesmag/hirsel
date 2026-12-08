@@ -160,7 +160,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | version | u64: must equal the branch head + 1 during replay, else `Gap(version)` |
 | at | u64 milliseconds |
 | sections | u8 count, 1–4; each section is: tag u8, strictly ascending (the catalog never appears). Tags 0 (data) and 1 (streams) are ops u32, then ops. Tag 2 is the stream control row and tag 3 the keyed edits ([HTTP K-4](../../../docs/spec/http.md#k-4-the-store-control-extension)). No section carries a call (AP1a). |
-| op | tag u8 (1 put, 2 delete), key bytes, value bytes only when tag = 1 |
+| op | Data (section 0): tag u8: `1` inline put (`key` blob, `prior` u32 LE, `value` blob), `2` delete (`key` blob, `prior` u32 LE), `3` log trim (collection u32 BE, floor u64 BE, dropped u64 BE), `4` direct put (`key` blob, `prior` u32 LE, 64-byte `DirectBlob` locator of 8 × u64 LE). Streams (section 1): tag `1` put (`key` blob, `value` blob) or `2` delete (`key` blob), no prior, nonempty key. Stream control (section 2): count `1`, tag `1`, empty key blob, checked control value blob, no prior. |
 
 <a id="end-fields"></a>
 

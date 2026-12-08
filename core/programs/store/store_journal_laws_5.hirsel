@@ -34,28 +34,33 @@ pub fn journal_law_payload() -> bool {
         || list.len(got.streams) != 1 {
         return false
     }
-    if got.data[0].key != string.as_bytes("key") || got.data[0].prior != 0 {
+    let Row(put) = view got.data[0] else {
         return false
     }
-    match got.data[0].value {
-        Some(v) => if v != string.as_bytes("value") {
-            return false
-        },
-        None => return false
+    let JournalPut(value) = view put.edit else {
+        return false
     }
-    if got.data[1].key != string.as_bytes("gone")
-        || got.data[1].value != None
-        || got.data[1].prior != 10 {
+    let Row(deleted) = view got.data[1] else {
+        return false
+    }
+    let JournalDelete = deleted.edit else {
+        return false
+    }
+    if put.key != b"key"
+        || put.prior != 0
+        || value != b"value"
+        || deleted.key != b"gone"
+        || deleted.prior != 10 {
         return false
     }
     if got.streams[0].key != stream {
         return false
     }
-    match got.streams[0].value {
-        Some(v) => if v != replied {
-            return false
-        },
-        None => return false
+    let JournalPut(got_reply) = view got.streams[0].edit else {
+        return false
+    }
+    if got_reply != replied {
+        return false
     }
     for i in 0 .. list.len(payload) {
         if !disk_corrupt(journal_decode_commit("j-7", list.slice(payload, 0, i))) {

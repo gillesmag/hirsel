@@ -122,7 +122,10 @@ fn restore_mark_workspace(size: u64) -> u64 noalloc {
 // reserve also covers owned blobs, Arc direct refs, and the direct-identity
 // and branch indexes; the payload term covers the input and byte copies.
 fn restore_journal_workspace(size: u64) -> u64 noalloc {
-    let row = order.max(bytes[format.JournalOp], bytes[format.KeyedEdit])
+    let row = order.max(
+        bytes[format.JournalOp],
+        order.max(bytes[format.KeyedEdit], bytes[format.JournalStream]),
+    )
     int.saturating_add(
         4096,
         int.saturating_add(
@@ -324,7 +327,8 @@ fn restore_scan_event(
         Commit(take commit) => {
             if walk.inspect_direct {
                 for op in commit.data {
-                    if let Some(d) = view op.direct {
+                    if let DirectPut(edit) = view op {
+                        let d = view edit.place
                         failure_result_from_rep(types
                             .capacity(list.try_reserve(mut walk.direct, 1)))?
                         list.push(mut walk.direct, arc.share(d))

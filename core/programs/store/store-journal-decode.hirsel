@@ -9,7 +9,8 @@ fn journal_decode_commit(file: String, raw: Bytes) -> Result[format.JournalCommi
         return Error(failure_from_rep(format.disk_fault(file, at - 1, Malformed)))
     }
     let mut data: List[format.JournalOp] = list.new()
-    let mut streams: List[format.JournalOp] = list.new()
+    let mut streams: List[format.JournalStream] = list.new()
+    let mut control: Option[format.JournalControl] = None
     let mut keyed: List[format.KeyedEdit] = list.new()
     let mut previous_tag: Option[u64] = None
     for _ in 0 .. sections {
@@ -27,35 +28,13 @@ fn journal_decode_commit(file: String, raw: Bytes) -> Result[format.JournalCommi
         previous_tag = Some(tag)
         match tag {
             0 => {
-                data = failure_result_from_rep(format.journal_ops(file, raw, false, mut at))?
+                data = failure_result_from_rep(format.journal_ops(file, raw, mut at))?
             },
             1 => {
-                streams = failure_result_from_rep(format.journal_ops(file, raw, true, mut at))?
-                for operation in streams {
-                    if list.len(operation.key) == 0u64 {
-                        return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
-                    }
-                }
+                streams = failure_result_from_rep(journal_decode_streams(file, raw, mut at))?
             },
             2 => {
-                let mut control_rows = failure_result_from_rep(format.journal_ops(
-                    file,
-                    raw,
-                    true,
-                    mut at,
-                ))?
-                if list.len(control_rows) != 1u64 || list.len(control_rows[0u64].key) != 0u64 {
-                    return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
-                }
-                let row = option.unwrap(list.pop(mut control_rows))
-                {
-                    let Some(control) = view row.value else {
-                        return Error(failure_from_rep(format.disk_fault(file, at, Malformed)))
-                    }
-                    let _ = txn.decode_stream_control(control)
-                        ?=> |_| failure_from_rep(format.disk_fault(file, at, Malformed))
-                }
-                list.insert(mut streams, 0u64, take row)
+                control = Some(failure_result_from_rep(journal_decode_control(file, raw, mut at))?)
             },
             _ => {
                 if br != 0 {
@@ -74,9 +53,56 @@ fn journal_decode_commit(file: String, raw: Bytes) -> Result[format.JournalCommi
         at: wall,
         data: take data,
         streams: take streams,
+        control: take control,
         keyed: take keyed,
         payload: list.len(raw),
     ))
+}
+
+fn journal_decode_streams(
+    file: String,
+    raw: Bytes,
+    mut at: u64,
+) -> Result[List[format.JournalStream], types.Failure] {
+    let count = format.disk_count(file, raw, mut at, 5)?
+    let mut streams: List[format.JournalStream] = list.new()
+    for _ in 0 .. count {
+        let op_at = at
+        let tag = format.disk_number(file, raw, mut at, 1)?
+        if tag != 1 && tag != 2 {
+            return Error(format.disk_fault(file, op_at, Malformed))
+        }
+        let key = format.disk_blob(file, raw, mut at, 4096)?
+        if list.len(key) == 0 {
+            return Error(format.disk_fault(file, at, Malformed))
+        }
+        let edit: format.JournalValue = if tag == 1 {
+            let stored = format.disk_blob(file, raw, mut at, 1048576)?
+            if !format.valid_journal_stream_value(key, stored) {
+                return Error(format.disk_fault(file, op_at, Malformed))
+            }
+            JournalPut(take stored)
+        } else {
+            JournalDelete
+        }
+        list.push(mut streams, format.JournalStream(key: take key, edit: take edit))
+    }
+    Ok(take streams)
+}
+
+fn journal_decode_control(
+    file: String,
+    raw: Bytes,
+    mut at: u64,
+) -> Result[format.JournalControl, types.Failure] {
+    if format.disk_count(file, raw, mut at, 5)? != 1
+        || format.disk_number(file, raw, mut at, 1)? != 1
+        || format.disk_number(file, raw, mut at, 4)? != 0 {
+        return Error(format.disk_fault(file, at, Malformed))
+    }
+    let stored = format.disk_blob(file, raw, mut at, 1048576)?
+    let _ = txn.decode_stream_control(stored) ?=> |_| format.disk_fault(file, at, Malformed)
+    Ok(format.JournalControl(stored: take stored))
 }
 
 fn journal_decode(file: String, kind: u16, raw: Bytes) -> Result[format.JournalEvent, Error] {
