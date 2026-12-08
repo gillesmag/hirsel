@@ -61,7 +61,7 @@ fn propose_retirement(
         Ok(_) => (),
     }
     let input: operator.Input = PublicationInput(clone(subject.assembly))
-    let mut facts = decision_of(
+    let facts = decision_of(
         input,
         None,
         RetirementStage(disposal),
@@ -69,7 +69,7 @@ fn propose_retirement(
         operator.no_triggers(),
     )
     // Retiring a Hub ends its classes: the decision states each and its children.
-    facts.classes = match class_counts(h, subject.name) {
+    let params = match retirement_params(h, subject.name) {
         Ok(take counts) => take counts,
         Error(e) => {
             refuse(mut h, conn, class_of(e), refused_text(e))
@@ -94,6 +94,14 @@ fn propose_retirement(
         gate: None,
         assets: None,
     )
+    if list.len(params) == 0u64 {
+        save_retirement_hold(mut h, conn, d, row)
+    } else {
+        ask_class_counts(mut h, conn, d, row, HoldRetirementCounts, params, None)
+    }
+}
+
+fn save_retirement_hold(mut h: Host, conn: u64, d: Bytes, row: RequestRow) waits {
     let written = {
         let t = view h.t
         store.run(
@@ -101,6 +109,9 @@ fn propose_retirement(
             None,
             (store.copy_env(t), store.copy_env(d), store.copy_env(row)),
             fn(mut tx, env) -> Result[(), Refused] {
+                if option.is_some(st(store.fetch(tx, env.0.requests, env.1))?) {
+                    return Error(Exists)
+                }
                 st(store.put(mut tx, env.0.requests, env.1, env.2))
             },
         )
@@ -118,17 +129,30 @@ fn approve_retirement(
     conn: u64,
     d: Bytes,
     proposal: RequestRow,
+    counted: List[String],
     mut out: List[launcher.Request],
-) waits {
+) -> bool waits {
     let Some(RetireAsk(_, subject, disposal)) = operator.decode_ask(proposal.begin) else {
         refuse(mut h, conn, ProtocolClass, "expected a retirement proposal")
-        return
+        return false
     }
     let _ = map.remove(mut h.shown, d)
     map.insert(mut h.owners, clone(d), conn)
     if !matches_subject(h, subject) {
         fail_request(mut h, d, ConflictClass, "the approved incarnation or its selection changed")
-        return
+        return false
+    }
+    match retirement_params(h, subject.name) {
+        Ok(params) if params == counted => (),
+        _ => {
+            fail_request(
+                mut h,
+                d,
+                ConflictClass,
+                "the Hub's retired classes changed after the decision",
+            )
+            return false
+        },
     }
     let disposition = disposition_of(disposal)
     let mut row: RequestRow = clone(proposal)
@@ -158,7 +182,12 @@ fn approve_retirement(
             },
         )
     }
-    let sent: Result[(), Refused] = match decided(mut h, take marked) {
+    let decided_mark = decided(mut h, take marked)
+    let committed = match decided_mark {
+        Ok(n) => n != 0u64,
+        _ => false,
+    }
+    let sent: Result[(), Refused] = match take decided_mark {
         Ok(
             0u64,
         ) => match remove_turn(
@@ -184,6 +213,7 @@ fn approve_retirement(
     if let Error(e) = sent {
         fail_request(mut h, d, class_of(e), refused_text(e))
     }
+    committed
 }
 
 // The launcher answered `Retired`: the drained group's rows go in one transaction, with the

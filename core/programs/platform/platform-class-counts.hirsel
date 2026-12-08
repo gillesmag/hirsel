@@ -1,0 +1,329 @@
+// The operator's snapshot comes from the current Hub, identified by serving generation.
+// Approval repeats the read and fences those Registry records before the Catalog marks
+// its classes ending.
+type CountPurpose =
+    HoldClassCounts
+    | HoldRetirementCounts
+    | ApproveClassCounts
+    | ApproveRetirementCounts
+
+type ClassCountWait {
+    conn: u64,
+    request: Bytes,
+    proposal: RequestRow,
+    purpose: CountPurpose,
+    child: launcher.Child,
+    ask: Bytes,
+    expires_ns: u64,
+    scope: List[(String, runner.ClassCountKey)],
+}
+
+const CLASS_COUNT_UNAVAILABLE: String = "the Hub's registered child counts are unavailable"
+
+fn class_count_scope(
+    h: Host,
+    hub: String,
+    params: List[String],
+) -> Result[List[(String, runner.ClassCountKey)], Refused] waits {
+    let reader = st(store.reader(h.db))?
+    let snap = store.snapshot(h.db)
+    let mut scope: List[(String, runner.ClassCountKey)] = list.with_capacity(list.len(params))
+    for param in params {
+        let tag = runner.place_class_tag(hub, param)
+        let class = ClassId(hub: string.from(hub), param: string.from(param))
+        let found = st(store.get(reader, snap, h.t.class_tags, tag))?
+        let Some(owner) = found else {
+            return Error(Missing(CLASS_COUNT_UNAVAILABLE))
+        }
+        if !same_class(owner, class) {
+            return Error(Missing(CLASS_COUNT_UNAVAILABLE))
+        }
+        let fence = match st(store.get(reader, snap, h.t.class_fences, tag))? {
+            Some(take held) => take held,
+            None => list.new(),
+        }
+        list.push(
+            mut scope,
+            (string.from(param), runner.ClassCountKey(tag: take tag, fence: take fence)),
+        )
+    }
+    Ok(take scope)
+}
+
+fn class_count_params(counts: List[operator.ClassCount]) -> List[String] {
+    let mut params: List[String] = list.with_capacity(list.len(counts))
+    for c in counts {
+        list.push(mut params, string.from(c.param))
+    }
+    take params
+}
+
+fn class_count_keys(scope: List[(String, runner.ClassCountKey)]) -> List[runner.ClassCountKey] {
+    let mut keys: List[runner.ClassCountKey] = list.with_capacity(list.len(scope))
+    for (_, key) in scope {
+        list.push(mut keys, clone(key))
+    }
+    take keys
+}
+
+fn class_count_child(h: Host, grp: launcher.Group) -> Option[launcher.Child] waits {
+    let Ok(Some(g)) = group_row(h, grp.name) else {
+        return None
+    }
+    if g.incarnation != grp.incarnation || option.is_some(g.retiring) {
+        return None
+    }
+    let v = vol_read(h, grp.name)
+    if option.is_some(g.capture_gen) {
+        return None
+    }
+    match view v.run {
+        Some(
+            Run(gen, phase: Ready(_), ..),
+        ) if only_live_store_holder(
+            v,
+            Serving(gen),
+        ) => Some(child_of(grp.name, grp.incarnation, gen)),
+        _ => None,
+    }
+}
+
+fn ask_class_counts(
+    mut h: Host,
+    conn: u64,
+    d: Bytes,
+    proposal: RequestRow,
+    purpose: CountPurpose,
+    params: List[String],
+    take expected: Option[List[u32]],
+) waits {
+    let name = string.from(proposal.group.name)
+    if map.contains(h.class_count_waits, name) {
+        refuse(mut h, conn, BusyClass, "the Hub is already answering a class decision")
+        return
+    }
+    let Some(child) = class_count_child(h, proposal.group) else {
+        refuse(mut h, conn, BusyClass, CLASS_COUNT_UNAVAILABLE)
+        return
+    }
+    let scope = match class_count_scope(h, name, params) {
+        Ok(take checked) => take checked,
+        Error(why) => {
+            refuse(mut h, conn, class_of(why), refused_text(why))
+            return
+        },
+    }
+    let ask = fresh_claim_attempt(h)
+    list.push(
+        mut h.later,
+        Command(
+            clone(child),
+            HostRegistryCounts(clone(ask), class_count_keys(scope), take expected),
+        ),
+    )
+    map.insert(
+        mut h.class_count_waits,
+        string.from(name),
+        ClassCountWait(
+            conn,
+            request: clone(d),
+            proposal: clone(proposal),
+            purpose,
+            child: take child,
+            ask,
+            expires_ns: h.observed_mono_ns + LOOKUP_ANSWER_NS,
+            scope: take scope,
+        ),
+    )
+}
+
+fn approve_with_class_counts(
+    mut h: Host,
+    conn: u64,
+    d: Bytes,
+    proposal: RequestRow,
+    decision: operator.Decision,
+    purpose: CountPurpose,
+) waits {
+    let mut expected: List[u32] = list.with_capacity(list.len(decision.classes))
+    for c in decision.classes {
+        list.push(mut expected, c.children)
+    }
+    ask_class_counts(
+        mut h,
+        conn,
+        d,
+        proposal,
+        purpose,
+        class_count_params(decision.classes),
+        Some(take expected),
+    )
+}
+
+fn release_class_counts(waiting: ClassCountWait, mut out: List[launcher.Request]) {
+    match waiting.purpose {
+        ApproveClassCounts | ApproveRetirementCounts => {
+            list.push(
+                mut out,
+                Command(clone(waiting.child), HostRegistryCountsRelease(clone(waiting.ask))),
+            )
+        },
+        _ => (),
+    }
+}
+
+fn class_count_answered(
+    mut h: Host,
+    c: launcher.Child,
+    ask: Bytes,
+    found: Option[runner.RegistryCounts],
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
+    {
+        let Some(waiting) = map.get(h.class_count_waits, c.group.name) else {
+            return
+        }
+        if waiting.ask != ask || !launcher.same_child(waiting.child, c) {
+            return
+        }
+    }
+    let take saved = option.unwrap(map.remove(mut h.class_count_waits, c.group.name))
+    if !apply_class_counts(mut h, c, saved, found, now, mut out) {
+        release_class_counts(saved, mut out)
+    }
+}
+
+fn apply_class_counts(
+    mut h: Host,
+    c: launcher.Child,
+    waiting: ClassCountWait,
+    found: Option[runner.RegistryCounts],
+    now: Now,
+    mut out: List[launcher.Request],
+) -> bool waits {
+    let Some(current_child) = class_count_child(h, c.group) else {
+        refuse(mut h, waiting.conn, BusyClass, CLASS_COUNT_UNAVAILABLE)
+        return false
+    }
+    let Some(counted) = found else {
+        refuse(mut h, waiting.conn, BusyClass, CLASS_COUNT_UNAVAILABLE)
+        return false
+    }
+    let mut params: List[String] = list.with_capacity(list.len(waiting.scope))
+    for (param, _) in waiting.scope {
+        list.push(mut params, string.from(param))
+    }
+    let scope_matches = match class_count_scope(h, c.group.name, params) {
+        Ok(scope) => plan_bytes(scope) == plan_bytes(waiting.scope),
+        Error(_) => false,
+    }
+    if !launcher.same_child(current_child, c)
+        || now.mono_ns >= waiting.expires_ns
+        || list.len(counted.children) != list.len(params)
+        || !scope_matches {
+        refuse(mut h, waiting.conn, BusyClass, CLASS_COUNT_UNAVAILABLE)
+        return false
+    }
+    let mut counts: List[operator.ClassCount] = list.with_capacity(list.len(params))
+    for i in 0u64 .. list.len(params) {
+        list.push(
+            mut counts,
+            operator.ClassCount(param: string.from(params[i]), children: counted.children[i]),
+        )
+    }
+    let conn = waiting.conn
+    let d = clone(waiting.request)
+    let mut proposal = clone(waiting.proposal)
+    let Held(shown) = waiting.proposal.status else {
+        return false
+    }
+    let mut facts = clone(shown)
+    facts.classes = take counts
+    match waiting.purpose {
+        HoldClassCounts => {
+            if !subject_still_current(h, proposal) {
+                refuse(mut h, conn, ConflictClass, "the Hub changed while reading its class counts")
+                return false
+            }
+            proposal.status = Held(take facts)
+            save_class_hold(mut h, conn, d, proposal)
+            false
+        },
+        HoldRetirementCounts => {
+            let Some(RetireAsk(_, subject, _)) = operator.decode_ask(proposal.begin) else {
+                return false
+            }
+            let retirement_matches = match retirement_params(h, subject.name) {
+                Ok(live) => live == params,
+                Error(_) => false,
+            }
+            if !matches_subject(h, subject) || !retirement_matches {
+                refuse(mut h, conn, ConflictClass, "the Hub changed while reading its class counts")
+                return false
+            }
+            proposal.status = Held(take facts)
+            save_retirement_hold(mut h, conn, d, proposal)
+            false
+        },
+        ApproveClassCounts | ApproveRetirementCounts => {
+            let Ok(Some(latest)) = request_row(h, d) else {
+                refuse(mut h, conn, ConflictClass, "the class decision changed")
+                return false
+            }
+            if plan_bytes(latest) != plan_bytes(proposal) {
+                refuse(mut h, conn, ConflictClass, "the class decision changed")
+                return false
+            }
+            if plan_bytes(facts.classes) != plan_bytes(shown.classes) {
+                let reply = plan_answer(h, d, proposal, facts)
+                hold(mut h, d, facts)
+                say(mut h, conn, take reply, true)
+                return false
+            }
+            if !counted.fenced {
+                refuse(mut h, conn, BusyClass, CLASS_COUNT_UNAVAILABLE)
+                return false
+            }
+            match waiting.purpose {
+                ApproveClassCounts => classes_approved(
+                    mut h,
+                    conn,
+                    d,
+                    proposal,
+                    params,
+                    now,
+                    mut out,
+                ),
+                _ => approve_retirement(mut h, conn, d, proposal, params, mut out),
+            }
+        },
+    }
+}
+
+fn class_count_timer(h: Host, mono: Option[u64]) -> Option[u64] {
+    let mut earliest = mono
+    for (_, wait) in h.class_count_waits {
+        earliest = Some(
+            match earliest {
+                Some(at) => order.min(at, wait.expires_ns),
+                None => wait.expires_ns,
+            },
+        )
+    }
+    earliest
+}
+
+fn expire_class_counts(mut h: Host, now_ns: u64, mut out: List[launcher.Request]) {
+    let mut expired: List[String] = list.new()
+    for (name, wait) in h.class_count_waits {
+        if wait.expires_ns <= now_ns {
+            list.push(mut expired, string.from(name))
+        }
+    }
+    for name in expired {
+        let waiting = option.unwrap(map.remove(mut h.class_count_waits, name))
+        release_class_counts(waiting, mut out)
+        refuse(mut h, waiting.conn, BusyClass, CLASS_COUNT_UNAVAILABLE)
+    }
+}

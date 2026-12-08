@@ -163,9 +163,14 @@ fn retire_hub_ends_classes_first(c: Clock, rnd: Random) -> Result[(), ()] waits 
     let _ = fill_fixed_child(mut r, PLACE_R1, "r-1", "seed-a")
     let _ = fill_fixed_child(mut r, PLACE_R2, "r-2", "seed-a")
     let serving = start_child(mut r, PLACE_R2)
+    op_wake(mut r, "hub")
+    answer_opened(mut r, "hub", 1u64)
+    let hub_serving = last(r, "hub")
     let hub = must(subject_of(r.h, "hub"), "hub subject")
     let d = request_id(50)
+    let from = list.len(r.asked)
     send(mut r, 50, RetireAsk(clone(d), clone(hub), KeepDisposal))
+    answer_law_count(mut r, hub_serving, from, 2u32, None)
     match status_of(mut r, d) {
         Some(
             AwaitDecision(x),
@@ -181,7 +186,9 @@ fn retire_hub_ends_classes_first(c: Clock, rnd: Random) -> Result[(), ()] waits 
         has_group(r, PLACE_R1) && has_group(r, PLACE_R2),
         "cascade: a held retirement changed the class",
     )
+    let approve_from = list.len(r.asked)
     let _ = decide_on(mut r, d, launcher.no_grants(), Approve(runner.fate.none()))
+    answer_law_count(mut r, hub_serving, approve_from, 2u32, Some(2u32))
     expect(
         match cache_fill_child(
             mut r.h,
@@ -215,6 +222,7 @@ fn retire_hub_ends_classes_first(c: Clock, rnd: Random) -> Result[(), ()] waits 
     )
     finish(mut again, serving, Code(0i32), None)
     expect(!has_group(again, PLACE_R2), "cascade: the drained child's rows remain")
+    finish(mut again, hub_serving, Code(0i32), None)
     expect(!has_group(again, "hub"), "cascade: the Hub did not go after its last child")
     expect(class_is_gone(mut again), "cascade: the class row outlived its Hub")
     let Some(RetiredPhase) = status_of(mut again, d) else {

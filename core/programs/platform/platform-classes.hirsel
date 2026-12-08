@@ -414,24 +414,6 @@ fn live_classes(h: Host, hub: String) -> Result[List[(String, ClassRow)], Refuse
     Ok(take live)
 }
 
-// Counts non-retiring cached children of `class` in `t.groups`.
-fn cached_class_count(h: Host, class: ClassId) -> Result[u32, Refused] waits {
-    let reader = st(store.reader(h.db))?
-    let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.groups, Unbounded, Unbounded))?
-    let mut n = 0u32
-    while let Some((_, g)) = st(store.next(reader, mut rows))? {
-        if option.is_some(g.retiring) {
-            continue
-        }
-        if let Some(owner) = view g.class {
-            if same_class(owner, class) {
-                n += 1u32
-            }
-        }
-    }
-    Ok(n)
-}
-
 // Why a document's line reshapes a live class (launch.md "Open classes"): a line that changes
 // between a recipe and `Open` on one parameter is one class dropped and another declared, and
 // a deploy cannot do both under one parameter.
@@ -460,7 +442,7 @@ fn is_open(t: operator.ClassTemplate) -> bool noalloc {
 
 // What a deploy's group document does to the Hub's live classes `live` (launch.md "The class
 // line"): each added or changed line in full, the line each change or drop replaces, and the
-// classes it drops with their cached children. An unchanged line adds nothing. `tenant`
+// classes it drops. An unchanged line adds nothing. `tenant`
 // is the Hub's, for the lines the document adds.
 fn class_changes(
     h: Host,
@@ -468,9 +450,9 @@ fn class_changes(
     live: List[(String, ClassRow)],
     tenant: String,
     lines: List[operator.ClassLine],
-) -> Result[(launcher.Grants, List[operator.ClassCount]), Refused] waits {
+) -> Result[(launcher.Grants, List[String]), Refused] waits {
     let mut g = launcher.no_grants()
-    let mut dropped: List[operator.ClassCount] = list.new()
+    let mut dropped: List[String] = list.new()
     for (param, c) in live {
         let old = row_line(param, c)
         if list.any(
@@ -488,14 +470,7 @@ fn class_changes(
                 line.param == param
             },
         ) {
-            let class = ClassId(hub: string.from(hub), param: string.from(param))
-            list.push(
-                mut dropped,
-                operator.ClassCount(
-                    param: string.from(param),
-                    children: cached_class_count(h, class)?,
-                ),
-            )
+            list.push(mut dropped, string.from(param))
         }
     }
     for line in lines {
@@ -527,6 +502,7 @@ fn refresh_class_approval(
     proposal: RequestRow,
     g: GroupRow,
     lines: List[operator.ClassLine],
+    counted: List[String],
 ) -> bool waits {
     let Held(shown) = view proposal.status else {
         return false
@@ -541,8 +517,16 @@ fn refresh_class_approval(
         },
     }
     let mut latest: operator.Decision = clone(shown)
+    if dropped != counted {
+        fail_request(
+            mut h,
+            d,
+            ConflictClass,
+            "the Hub's dropped classes changed after the decision",
+        )
+        return false
+    }
     latest.grants = take diff
-    latest.classes = take dropped
     if plan_bytes(latest) == plan_bytes(shown) {
         return true
     }
@@ -558,7 +542,7 @@ fn class_approval_grants(
     name: String,
     g: GroupRow,
     lines: List[operator.ClassLine],
-) -> Result[(launcher.Grants, List[operator.ClassCount]), Refused] waits {
+) -> Result[(launcher.Grants, List[String]), Refused] waits {
     let live = live_classes(h, name)?
     if let Some(why) = class_reshaped(live, lines) {
         return Error(Denied(why))
@@ -672,8 +656,7 @@ fn class_hold(
     if list.len(grants.added) == 0u64 && list.len(grants.dropped) == 0u64 {
         return false
     }
-    let mut facts = decision_of(requested, None, ClassStage, grants, operator.no_triggers())
-    facts.classes = take dropped
+    let facts = decision_of(requested, None, ClassStage, grants, operator.no_triggers())
     let proposal = RequestRow(
         principal: OperatorPrincipal(clone(principal)),
         begin: clone(canonical),
@@ -692,6 +675,15 @@ fn class_hold(
         gate: None,
         assets: None,
     )
+    if list.len(dropped) != 0u64 {
+        ask_class_counts(mut h, conn, d, proposal, HoldClassCounts, dropped, None)
+    } else {
+        save_class_hold(mut h, conn, d, proposal)
+    }
+    true
+}
+
+fn save_class_hold(mut h: Host, conn: u64, d: Bytes, proposal: RequestRow) waits {
     let saved = {
         let t = view h.t
         store.run(
@@ -699,6 +691,9 @@ fn class_hold(
             None,
             (store.copy_env(t), store.copy_env(d), store.copy_env(proposal)),
             fn(mut tx, env) -> Result[(), Refused] {
+                if option.is_some(st(store.fetch(tx, env.0.requests, env.1))?) {
+                    return Error(Exists)
+                }
                 if let Some(x) = st(store.fetch(tx, env.0.active, env.2.group.name))? {
                     if x != env.1 {
                         return Error(Busy(0u64))
@@ -711,11 +706,10 @@ fn class_hold(
     }
     if let Error(e) = decided(mut h, take saved) {
         refuse(mut h, conn, class_of(e), refused_text(e))
-        return true
+        return
     }
     let p = phase_of(h, d, proposal)
     say(mut h, conn, state_answer(d, proposal, p), true)
-    true
 }
 
 // A PlaceKey names one class's child and is never another group's route: an ordinary
@@ -1319,25 +1313,14 @@ fn child_drained(mut tx: store.Tx, t: Tables, class: ClassId) -> Result[(), Refu
     st(store.put(mut tx, t.classes, class, c))
 }
 
-// The cached children of each class of `hub`, as a held decision states them.
-fn class_counts(h: Host, hub: String) -> Result[List[operator.ClassCount], Refused] waits {
-    let reader = st(store.reader(h.db))?
-    let mut rows = st(store.scan(
-        reader,
-        store.snapshot(h.db),
-        h.t.classes,
-        Included(ClassId(hub: string.from(hub), param: string.new())),
-        Unbounded,
-    ))?
-    let mut out: List[operator.ClassCount] = list.new()
-    while let Some((k, _)) = st(store.next(reader, mut rows))? {
-        if k.hub != hub {
-            break
-        }
-        list.push(
-            mut out,
-            operator.ClassCount(param: string.from(k.param), children: cached_class_count(h, k)?),
-        )
+// A second destructive decision waits while a class of this Hub is already draining.
+fn retirement_params(h: Host, hub: String) -> Result[List[String], Refused] waits {
+    if list.len(ending_classes(h, Some(string.from(hub)))?) != 0u64 {
+        return Error(Retiring)
+    }
+    let mut out: List[String] = list.new()
+    for (param, _) in live_classes(h, hub)? {
+        list.push(mut out, string.from(param))
     }
     Ok(take out)
 }

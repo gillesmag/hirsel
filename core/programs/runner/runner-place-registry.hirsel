@@ -891,6 +891,79 @@ pub fn place_registry_set_template(
     }
 }
 
+// A count is bound to the identity and drop fence that the Catalog is deciding on.
+pub type ClassCountKey: codec + send {
+    tag: Bytes,
+    fence: Bytes
+}
+
+pub type RegistryCounts: codec + send {
+    children: List[u32],
+    fenced: bool
+}
+
+// Read all the counted classes from one snapshot. A missing or replaced record makes
+// the decision unavailable.
+fn registry_counts(
+    db: store.Db,
+    classes: List[ClassCountKey],
+) -> Result[List[u32], store.Error] waits {
+    let (classes_table, _) = place_registry(db)?
+    let reader = store.reader(db)?
+    let snap = store.snapshot(db)
+    let id = store.identity(db)
+    let mut counts: List[u32] = list.with_capacity(list.len(classes))
+    for class in classes {
+        if list.len(class.tag) != 5u64 {
+            return Error(Changed("class tag"))
+        }
+        let number = place_class_number(class.tag)
+        let row = store.get(reader, snap, classes_table, number)?
+            ?=> |_| Missing("class registry record")
+        if row.store != id || row.fence != class.fence {
+            return Error(Changed("class registry record"))
+        }
+        list.push(mut counts, row.live)
+    }
+    Ok(take counts)
+}
+
+fn count_registry_decision(
+    db: store.Db,
+    mut fences: Map[u32, Bytes],
+    ask: Bytes,
+    classes: List[ClassCountKey],
+    expected: Option[List[u32]],
+) -> Option[RegistryCounts] waits {
+    for class in classes {
+        if list.len(class.tag) != 5u64 || map.contains(fences, place_class_number(class.tag)) {
+            return None
+        }
+    }
+    let Ok(take counts) = registry_counts(db, classes) else {
+        return None
+    }
+    let fenced = expected == Some(clone(counts))
+    if fenced {
+        for class in classes {
+            map.insert(mut fences, place_class_number(class.tag), clone(ask))
+        }
+    }
+    Some(RegistryCounts(children: take counts, fenced))
+}
+
+fn release_registry_decision(mut fences: Map[u32, Bytes], ask: Bytes) {
+    let mut ours: List[u32] = list.new()
+    for (number, held) in fences {
+        if held == ask {
+            list.push(mut ours, number)
+        }
+    }
+    for number in ours {
+        let _ = map.remove(mut fences, number)
+    }
+}
+
 // Head-serialized place registry operations (run on the Head task against `head.db`).
 pub type PlaceRegistryOp: send =
     RegistryHostChildOp(String, Bytes, Sender[ChildAnswer])
@@ -919,9 +992,17 @@ pub type PlaceRegistryOp: send =
     )
     | RegistrySetTemplateOp(String, Bytes, Sender[Result[(), store.Error]])
     | RegistryTemplatesOp(PlaceClassBound, Sender[Result[List[Bytes], store.Error]])
+    | RegistryCountsOp(
+        Bytes,
+        List[ClassCountKey],
+        Option[List[u32]],
+        Sender[Option[RegistryCounts]],
+    )
+    | RegistryCountsRelease(Bytes, Sender[()])
 
 fn handle_place_registry(
     mut db: store.Db,
+    mut fences: Map[u32, Bytes],
     take op: PlaceRegistryOp,
 ) -> Result[(), store.Error] waits {
     match take op {
@@ -937,20 +1018,28 @@ fn handle_place_registry(
             let _ = channel.try_send(reply, take answer)
         },
         RegistryEnsureOp(take class, take key, take seed, take template, take reply) => {
-            let res = place_registry_ensure(
-                mut db,
-                class,
-                take key,
-                take seed,
-                take template,
-                class.key_bytes,
-                class.seed_bytes,
-            )
+            let res = if map.contains(fences, place_class_number(class.tag)) {
+                Error(Conflict("class retirement decision"))
+            } else {
+                place_registry_ensure(
+                    mut db,
+                    class,
+                    take key,
+                    take seed,
+                    take template,
+                    class.key_bytes,
+                    class.seed_bytes,
+                )
+            }
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take res)
         },
         RegistryRemoveOp(take class, take key, take reply) => {
-            let res = place_registry_remove(mut db, class, take key)
+            let res = if map.contains(fences, place_class_number(class.tag)) {
+                Error(Conflict("class retirement decision"))
+            } else {
+                place_registry_remove(mut db, class, take key)
+            }
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take res)
         },
@@ -990,6 +1079,16 @@ fn handle_place_registry(
             let res = place_registry_templates(db, class)
             // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, take res)
+        },
+        RegistryCountsOp(ask, take classes, take expected, take reply) => {
+            let count = count_registry_decision(db, mut fences, ask, classes, expected)
+            // try_send-drop-ok: a lost answer is released by the Catalog or ends with the head
+            let _ = channel.try_send(reply, take count)
+        },
+        RegistryCountsRelease(ask, take reply) => {
+            release_registry_decision(mut fences, ask)
+            // try_send-drop-ok: requester-owned reply
+            let _ = channel.try_send(reply, ())
         },
     }
     Ok(())

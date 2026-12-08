@@ -1,0 +1,329 @@
+// G-96 #12. Both destructive decisions count children whose keys the Catalog has
+// never seen. A prior approval cannot end the class after the count changes.
+@test
+fn class_retirement_counts_never_woken_children(
+    d: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    n: Net,
+    tel: Telemetry,
+) -> Result[(), ()] waits {
+    let source = recovery_bucket_with(tasks, c, 944312u64, list.new())
+    let scratch = restore_law_dir(d)
+    for retires_hub in [true, false] {
+        let mut r = bucket_rig(c, rnd)
+        stream_host(mut r)
+        let added = must(
+            add_group(
+                mut r.h,
+                NewGroup(
+                    name: "hub",
+                    tenant: "ci",
+                    author: Trusted,
+                    listen: "127.0.0.1:0",
+                    fronts: list.new(),
+                    memory: None,
+                    assembly: image(),
+                    activation: 0u64,
+                    args: list.new(),
+                    record: None,
+                ),
+            ),
+            "#12: register Hub",
+        )
+        pump(mut r, take added)
+        class_on(mut r, 8u32)
+        let mut seed = join_seed()
+        seed
+            .bucket = operator.BucketCoordinates(
+            endpoint: "http://s3.test:8080",
+            aws_region: "us-east-1",
+            name: "bucket",
+            prefix: "f/",
+        )
+        must(enroll(mut r.h, 7u64, seed), "#12: enroll Catalog")
+        launcher.installed_image(mut r.f, image(), 1048576u64)
+        let number = if retires_hub {
+            121u64
+        } else {
+            122u64
+        }
+        let conn = order_place(mut r, rnd, "hub", number)
+        expect(option.is_none(error_on(r, conn)), "#12: seat Hub")
+        let (take local, take caller) = law14_stream(n)
+        let (take upstream, take catalog) = law14_stream(n)
+        let (
+            _,
+            take actor,
+        ) = law14_start_ready(
+            mut r,
+            "hub",
+            source,
+            scratch,
+            rnd,
+            n,
+            tasks,
+            tel,
+            Some((take local, take upstream)),
+        )
+        let hub = last(r, "hub")
+        let (take caller_r, take caller_w) = net.split(take caller)
+        let (take catalog_r, take catalog_w) = net.split(take catalog)
+        let mut places = CountLawPlaces(
+            reader: take caller_r,
+            writer: take caller_w,
+            upstream_r: take catalog_r,
+            upstream_w: take catalog_w,
+        )
+        let first_key = count_law_ensure(mut r, hub, mut places, "registered one", 51u64)
+        let second_key = count_law_ensure(mut r, hub, mut places, "registered two", 52u64)
+        expect(
+            !has_group(r, first_key) && !has_group(r, second_key),
+            "#12: a registered child woke before the decision",
+        )
+        let Law14Running(
+            front: take connected_front,
+            reader: take lifecycle_r,
+            writer: take lifecycle_w,
+            stop_to,
+            running: take running,
+            ..,
+        ) = take actor
+        let mut reader = take lifecycle_r
+        let mut writer = take lifecycle_w
+        let request = request_id(944312u64)
+        let hold_from = list.len(r.asked)
+        if retires_hub {
+            let subject = must(subject_of(r.h, "hub"), "#12: retirement subject")
+            send(mut r, 88u64, RetireAsk(clone(request), take subject, KeepDisposal))
+        } else {
+            let _ = redeploy(mut r, request, hub_with_class("hub", list.new()))
+        }
+        let counts = count_law_reply(r, hub, hold_from, mut reader, mut writer)
+        feed(mut r, [Placed(clone(hub), take counts)])
+        let held = count_law_held(mut r, request, 2u32)
+
+        let three = count_law_ensure(mut r, hub, mut places, "registered three", 53u64)
+        expect(!has_group(r, three), "#12: the extra registered child woke")
+        let outdated_from = list.len(r.asked)
+        let _ = decide_with(mut r, request, take held, Approve(runner.fate.none()))
+        let outdated = count_law_reply(r, hub, outdated_from, mut reader, mut writer)
+        feed(mut r, [Placed(clone(hub), take outdated)])
+        let refreshed = count_law_held(mut r, request, 3u32)
+        expect(
+            list.len(class_rows(r, "hub")) == 1u64 && !class_ending(r.h, repos()),
+            "#12: a stale approval ended the class",
+        )
+
+        let valid_from = list.len(r.asked)
+        let _ = decide_with(mut r, request, take refreshed, Approve(runner.fate.none()))
+        let valid = count_law_reply(r, hub, valid_from, mut reader, mut writer)
+        let PlaceRegistryCounts(
+            _,
+            Some(runner.RegistryCounts(fenced: true, ..)),
+        ) = view valid else {
+            fail("#12: the unchanged authoritative count was not fenced")
+        }
+        let attempted = count_law_places(mut r, hub, mut places, "behind the fence", 54u64)
+        expect(
+            attempted == bytes_of(1u64, 5u8),
+            "#12: a registration crossed the fence before approval committed",
+        )
+        feed(mut r, [Placed(clone(hub), clone(valid))])
+        expect(
+            list.len(class_rows(r, "hub")) == 0u64,
+            "#12: the fresh approval did not end its class",
+        )
+        law14_finish(take reader, take writer, stop_to, take running)
+        let _ = take connected_front
+        let Rig(h: take host_state, ..) = take r
+        result.unwrap(store.close(close(take host_state)))
+    }
+    let _ = s3.bucket.finish(take source)
+    Ok(())
+}
+
+type CountLawPlaces {
+    reader: ReadHalf,
+    writer: WriteHalf,
+    upstream_r: ReadHalf,
+    upstream_w: WriteHalf,
+}
+
+fn count_law_places(
+    mut r: Rig,
+    hub: launcher.Child,
+    mut places: CountLawPlaces,
+    key: String,
+    n: u64,
+) -> Bytes waits {
+    let request = ensure_request(key, "seed", list.new())
+    law14_write_places(mut places.writer, request)
+    let forwarded = law14_read_places(mut places.upstream_r)
+    expect(forwarded == request, "#12: the ensure was not forwarded by the Hub")
+    open_place_ask(mut r, hub, n, take forwarded)
+    let admitted_reply = option.unwrap(open_place_answer(r, hub, n))
+    law14_write_places(mut places.upstream_w, admitted_reply)
+    law14_read_places(mut places.reader)
+}
+
+fn count_law_ensure(
+    mut r: Rig,
+    hub: launcher.Child,
+    mut places: CountLawPlaces,
+    key: String,
+    n: u64,
+) -> String waits {
+    let body = count_law_places(mut r, hub, mut places, key, n)
+    expect(
+        list.len(body) >= 51u64 && body[0u64] == 0u8 && body[1u64] == 1u8,
+        "#12: the Hub did not register a new child",
+    )
+    result.unwrap(string.from_utf8(clone(list.slice(body, 10u64, 51u64))))
+}
+
+fn count_law_held(mut r: Rig, d: Bytes, children: u32) -> operator.Decision waits {
+    let Some(AwaitDecision(shown)) = status_of(mut r, d) else {
+        fail("#12: destructive request did not hold")
+    }
+    expect(
+        list.len(shown.classes) == 1u64
+            && shown.classes[0u64].param == "repos"
+            && shown.classes[0u64].children == children,
+        "#12: destructive decision omits never-woken children",
+    )
+    take shown
+}
+
+fn count_law_reply(
+    r: Rig,
+    hub: launcher.Child,
+    from: u64,
+    mut reader: ReadHalf,
+    mut writer: WriteHalf,
+) -> runner.HostReply waits {
+    for i in from .. list.len(r.asked) {
+        if let Command(child, ask) = r.asked[i] {
+            if launcher.same_child(child, hub) {
+                let wire_command: std.codec.Codec[runner.HostCommand] = std.codec.of()
+                let mut packet: Bytes = list.new()
+                result.unwrap(std.codec.encode(wire_command, mut packet, ask))
+                assert(launcher.send_frame(mut writer, packet, Never))
+                let wire_reply: std.codec.Codec[runner.HostReply] = std.codec.of()
+                loop {
+                    let Some(raw) = launcher.read_frame(mut reader, Never) else {
+                        fail("#12: Hub closed before its count reply")
+                    }
+                    match result.unwrap(std.codec.decode(wire_reply, raw)) {
+                        WakeReport(_) | PlaceAwake(_) => (),
+                        take reply => return take reply,
+                    }
+                }
+            }
+        }
+    }
+    fail("#12: Catalog did not ask the Hub for its authoritative counts")
+}
+
+// Other Catalog laws model the launcher. Their retirement-ordering assertions
+// give the authoritative count at the lifecycle boundary.
+fn answer_law_count(
+    mut r: Rig,
+    hub: launcher.Child,
+    from: u64,
+    children: u32,
+    expected: Option[u32],
+) waits {
+    for i in from .. list.len(r.asked) {
+        let command = clone(r.asked[i])
+        if let Command(child, HostRegistryCounts(ask, _, previous)) = take command {
+            if launcher.same_child(child, hub) {
+                let prior: Option[List[u32]] = match expected {
+                    Some(n) => Some([n]),
+                    None => None,
+                }
+                expect(previous == prior, "wrong expected count at the Hub")
+                let fenced_reply = expected == Some(children)
+                feed(
+                    mut r,
+                    [
+                        Placed(
+                            clone(hub),
+                            PlaceRegistryCounts(
+                                clone(ask),
+                                Some(runner.RegistryCounts(
+                                    children: [children],
+                                    fenced: fenced_reply,
+                                )),
+                            ),
+                        ),
+                    ],
+                )
+                return
+            }
+        }
+    }
+    fail("Catalog did not ask the Hub for its authoritative counts")
+}
+
+@test
+fn class_drop_drains_before_hub_deploy(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    live_hub(mut r, "hub")
+    op_wake(mut r, "hub")
+    answer_opened(mut r, "hub", 1u64)
+    let hub = last(r, "hub")
+    let alive = rollout_child(mut r, hub, 1u64, "live")
+    let cold = rollout_child(mut r, hub, 2u64, "cold")
+    expect(found_waking(sought_as(mut r, alive)), "R3: no live child to drain")
+    let child = last(r, alive)
+    let request = request_id(85u64)
+    let before = admits(r)
+    let hold_from = list.len(r.asked)
+    let _ = redeploy(mut r, request, hub_with_class("hub", list.new()))
+    answer_law_count(mut r, hub, hold_from, 2u32, None)
+    let Some(AwaitDecision(shown)) = status_of(mut r, request) else {
+        fail("R3: dropping a class did not hold")
+    }
+    expect(
+        list.len(shown.classes) == 1u64
+            && shown.classes[0u64].param == "repos"
+            && shown.classes[0u64].children == 2u32
+            && has_group(r, cold)
+            && has_group(r, alive),
+        "R3: the hold did not report both children or changed them",
+    )
+    let added = rollout_child(mut r, hub, 3u64, "new")
+    let outdated_from = list.len(r.asked)
+    let _ = decide_with(mut r, request, take shown, Approve(runner.fate.none()))
+    answer_law_count(mut r, hub, outdated_from, 3u32, Some(2u32))
+    let Some(AwaitDecision(updated)) = status_of(mut r, request) else {
+        fail("R3: approval removed a class after its child count changed")
+    }
+    expect(
+        list.len(updated.classes) == 1u64
+            && updated.classes[0u64].children == 3u32
+            && has_group(r, added),
+        "R3: the renewed decision did not report the new child",
+    )
+    let approve_from = list.len(r.asked)
+    let _ = decide_with(mut r, request, take updated, Approve(runner.fate.none()))
+    answer_law_count(mut r, hub, approve_from, 3u32, Some(3u32))
+    expect(
+        admits(r) == before
+            && has_group(r, alive)
+            && !has_group(r, cold)
+            && found_unregistered(sought_as(mut r, alive)),
+        "R3: the Hub deploy began before the old class's children drained",
+    )
+    finish(mut r, child, Code(0i32), None)
+    expect(
+        !has_group(r, alive)
+            && list.len(class_rows(r, "hub")) == 0u64
+            && admits(r) == before + 1u64
+            && has_group(r, "hub"),
+        "R3: the Hub's deploy did not follow the child and class retirement",
+    )
+    Ok(())
+}

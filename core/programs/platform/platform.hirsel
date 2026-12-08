@@ -468,6 +468,7 @@ pub opaque type Host {
     sought_lookups: Map[String, SoughtLookup],
     // The last `HostChild` attempt number this host issued.
     lookup_asks: u64,
+    class_count_waits: Map[String, ClassCountWait],
 }
 
 // The host's tables, declared into the caller's declaration: one store may hold the host
@@ -1785,6 +1786,7 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
     }
     link_due(mut h, now.mono_ns, mut out)
     expire_lookups(mut h, now.mono_ns, mut out)
+    expire_class_counts(mut h, now.mono_ns, mut out)
     expire_admissions(mut h, now.wall_ms, mut out)
     publish_expire(mut h, now.wall_ms, mut out)
     due_wakes(mut h, now, mut out)

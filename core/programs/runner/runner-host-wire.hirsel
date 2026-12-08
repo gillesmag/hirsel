@@ -713,6 +713,37 @@ fn host_reader(take reader: HostReader) -> () waits {
                 }
                 PlaceChild(take key, ask, take child_answer)
             },
+            HostRegistryCounts(ask, keys, expected) => {
+                let counted = host_head(
+                    head,
+                    scoped fn(
+                        take done: Sender[Option[RegistryCounts]],
+                    ) -> Result[HeadInput, Capacity] {
+                        Ok(PlaceRegistryCommand(box
+                            .new(RegistryCountsOp(
+                            clone(ask),
+                            clone(keys),
+                            clone(expected),
+                            take done,
+                        ))))
+                    },
+                )
+                let found = match take counted {
+                    Some(take reported) => take reported,
+                    None => None,
+                }
+                PlaceRegistryCounts(ask, take found)
+            },
+            HostRegistryCountsRelease(ask) => {
+                let _ = host_head(
+                    head,
+                    scoped fn(take done: Sender[()]) -> Result[HeadInput, Capacity] {
+                        Ok(PlaceRegistryCommand(box
+                            .new(RegistryCountsRelease(clone(ask), take done))))
+                    },
+                )
+                continue
+            },
             HostHorizonTime(_, _) => PlaceRefused("HorizonTime"),
         }
         if let Error(_) = channel.send(answer, Reply(take host_result)) {
@@ -978,6 +1009,8 @@ pub type HostCommand: codec + send =
     // The launcher binds the lifecycle stream to the selected incarnation.
     | HostSettleForFork(u64, u64, Bytes)
     | HostCaptureForkDirectory(u64, u64, Bytes, u64)
+    | HostRegistryCounts(Bytes, List[ClassCountKey], Option[List[u32]])
+    | HostRegistryCountsRelease(Bytes)
 
 // The host relays these messages between its prepare child and the serving head.
 // The launcher routes them by Child, including its incarnation and attempt.
@@ -1146,3 +1179,4 @@ pub type HostReply: codec + send =
     // Ask the host for a fresh Fleet HorizonTime proof for this Place's scope (9431 §4.2).
     | PlaceHorizonTimeAsk(u64)
     | PlaceForkSettled(Bytes, Bytes)
+    | PlaceRegistryCounts(Bytes, Option[RegistryCounts])

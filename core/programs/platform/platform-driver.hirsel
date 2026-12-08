@@ -1541,7 +1541,10 @@ pub fn timers(h: Host) -> Timers waits {
         wall_ms: wall,
         mono_ns: bucket_log_timer(
             h,
-            store_retry_timer(h, journal_timer(h, link_timer(h, lookup_timer(h, mono)))),
+            store_retry_timer(
+                h,
+                journal_timer(h, link_timer(h, lookup_timer(h, class_count_timer(h, mono)))),
+            ),
         ),
     )
 }

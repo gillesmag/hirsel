@@ -50,6 +50,7 @@ pub type HeadInput: send =
     | PlaceRegistryCommand(Box[PlaceRegistryOp])
 
 type HeadLoop {
+    class_decisions: Map[u32, Bytes],
     closed: bool,
     settled: bool,
     live_sessions: u64,
@@ -114,6 +115,7 @@ fn serve_generations[G: send, H: shareable + inert + send, A: send](
 ) -> Result[bool, store.Error] waits {
     let mut staged: Option[Box[StagedGeneration[G, H]]] = None
     let mut state = HeadLoop(
+        class_decisions: map.new(),
         closed: false,
         settled: false,
         live_sessions: 0u64,
@@ -572,7 +574,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 continue
             },
             Some(PlaceRegistryCommand(take op)) => {
-                handle_place_registry(mut head.db, box.unbox(take op))?
+                handle_place_registry(mut head.db, mut state.class_decisions, box.unbox(take op))?
                 continue
             },
             Some(SettleForkCommand(expected, take answer)) => {

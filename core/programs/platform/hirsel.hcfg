@@ -33,6 +33,7 @@ pkg_v1.Package(
         ("platform-desk.hirsel", "platform"),
         ("platform-groups.hirsel", "platform"),
         ("platform-classes.hirsel", "platform"),
+        ("platform-class-counts.hirsel", "platform"),
         ("platform-rollout.hirsel", "platform"),
         ("platform-places.hirsel", "platform"),
         ("platform-upgrade.hirsel", "platform"),
@@ -171,6 +172,7 @@ pkg_v1.Package(
             ("platform_seat_control_laws.hirsel", "platform"),
             ("platform_class_laws.hirsel", "platform"),
             ("platform_class_bounds_laws.hirsel", "platform"),
+            ("platform-class-counts-law.hirsel", "platform"),
             ("platform_class_lookup_laws.hirsel", "platform"),
             ("platform_template_authority_laws.hirsel", "platform"),
             ("platform_prea4_fixture.hirsel", "platform"),
@@ -229,6 +231,10 @@ pkg_v1.Package(
             ),
             (
                 "platform@1/platform/class_registry_survives_the_loss_of_node_state",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "platform@1/platform/class_retirement_counts_never_woken_children",
                 TestRun(root_limit: Some(268435456)),
             ),
             ("platform@1/platform/replaced_catalog", TestRun(root_limit: Some(134217728))),

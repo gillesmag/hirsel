@@ -279,7 +279,11 @@ fn decide(
         return
     }
     if let RetirementStage(_) = decision.stage {
-        approve_retirement(mut h, conn, d, r, mut out)
+        if list.len(decision.classes) == 0u64 {
+            let _ = approve_retirement(mut h, conn, d, r, list.new(), mut out)
+        } else {
+            approve_with_class_counts(mut h, conn, d, r, decision, ApproveRetirementCounts)
+        }
         return
     }
     if let CreationStage = decision.stage {
@@ -287,7 +291,11 @@ fn decide(
         return
     }
     if let ClassStage = decision.stage {
-        classes_approved(mut h, conn, d, r, now, mut out)
+        if list.len(decision.classes) == 0u64 {
+            let _ = classes_approved(mut h, conn, d, r, list.new(), now, mut out)
+        } else {
+            approve_with_class_counts(mut h, conn, d, r, decision, ApproveClassCounts)
+        }
         return
     }
     let _ = map.remove(mut h.shown, d)

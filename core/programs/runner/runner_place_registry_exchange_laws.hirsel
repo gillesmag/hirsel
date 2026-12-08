@@ -45,9 +45,11 @@ fn exchange_bytes(n: u64, fill: u8) -> Bytes {
 
 fn exchange_host_child(mut db: store.Db, place: String, instance: Bytes) -> ChildAnswer waits {
     let (take reply, take answer): (Sender[ChildAnswer], Receiver[ChildAnswer]) = channel.new(1u64)
+    let mut fences: Map[u32, Bytes] = map.new()
     result
         .unwrap(handle_place_registry(
         mut db,
+        mut fences,
         RegistryHostChildOp(string.from(place), clone(instance), take reply),
     ))
     result.unwrap(channel.receive(answer))
@@ -189,11 +191,12 @@ fn unreceived_retire_is_not_a_completed_withdrawal(
             exchange_removals(net, spawner, to_head, bounds, key)
         },
     )
+    let mut fences: Map[u32, Bytes] = map.new()
     while let Ok(take input) = channel.receive(inbox) {
         let PlaceRegistryCommand(take command) = take input else {
             fail("the remove law sent the head a non-registry command")
         }
-        result.unwrap(handle_place_registry(mut db, box.unbox(take command)))
+        result.unwrap(handle_place_registry(mut db, mut fences, box.unbox(take command)))
     }
     result.unwrap(task.join(take running))
     Ok(())
@@ -359,11 +362,12 @@ fn hub_registry_follows_the_template_authority(
             exchange_template_law(net, spawner, to_head, bounds)
         },
     )
+    let mut fences: Map[u32, Bytes] = map.new()
     while let Ok(take input) = channel.receive(inbox) {
         let PlaceRegistryCommand(take command) = take input else {
             fail("the template law sent the head a non-registry command")
         }
-        result.unwrap(handle_place_registry(mut db, box.unbox(take command)))
+        result.unwrap(handle_place_registry(mut db, mut fences, box.unbox(take command)))
     }
     match task.join(take running) {
         Ok(()) => (),
@@ -406,6 +410,7 @@ fn exchange_registry_turn_with_read_failure(
         },
     )
     let mut next_read = take failure
+    let mut fences: Map[u32, Bytes] = map.new()
     while let Ok(take input) = channel.receive(inbox) {
         let PlaceRegistryCommand(take command) = take input else {
             fail("the Places stream sent the head a non-registry command")
@@ -415,7 +420,7 @@ fn exchange_registry_turn_with_read_failure(
                 let problem = option.unwrap(replace(mut next_read, None))
                 result.unwrap(channel.send(reply, Error(take problem)))
             },
-            take live => result.unwrap(handle_place_registry(mut db, take live)),
+            take live => result.unwrap(handle_place_registry(mut db, mut fences, take live)),
         }
     }
     if option.is_some(next_read) {

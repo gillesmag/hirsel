@@ -877,12 +877,13 @@ fn classes_approved(
     conn: u64,
     d: Bytes,
     proposal: RequestRow,
+    counted: List[String],
     now: Now,
     mut out: List[launcher.Request],
-) waits {
+) -> bool waits {
     let Some(BeginAsk(_, _, _, _, _, spec, _)) = operator.decode_ask(proposal.begin) else {
         refuse(mut h, conn, ProtocolClass, "expected a deploy")
-        return
+        return false
     }
     let _ = map.remove(mut h.shown, d)
     map.insert(mut h.owners, clone(d), conn)
@@ -891,34 +892,34 @@ fn classes_approved(
         Ok(Some(g)) if g.incarnation == proposal.group.incarnation => g,
         _ => {
             fail_request(mut h, d, UnknownGroupClass, "the group was removed")
-            return
+            return false
         },
     }
     if !subject_still_current(h, proposal) {
         fail_request(mut h, d, ConflictClass, "the Hub changed after the class decision")
-        return
+        return false
     }
-    if !refresh_class_approval(mut h, conn, d, proposal, g, spec.classes) {
-        return
+    if !refresh_class_approval(mut h, conn, d, proposal, g, spec.classes, counted) {
+        return false
     }
     if list.len(spec.classes) > 0u64 {
         if let Error(e) = class_needs_stream(h) {
             fail_request(mut h, d, class_of(e), refused_text(e))
-            return
+            return false
         }
     }
     let Some((input, gate, foreign, exec)) = admission_ask(proposal.begin) else {
         fail_request(mut h, d, StoreClass, "the recorded request does not decode")
-        return
+        return false
     }
     if let Some((class, why)) = admission_refusal(h, name, g, d, input, foreign, exec, true) {
         let _ = map.remove(mut h.owners, d)
         refuse(mut h, conn, class, why)
-        return
+        return false
     }
     let Some(deadline) = admission_deadline(h, now) else {
         refuse(mut h, conn, InvalidClass, "host.operator.admission_ms exceeds the clock")
-        return
+        return false
     }
     let classes = approved_classes(name, spec.classes)
     let made = {
@@ -980,17 +981,17 @@ fn classes_approved(
         Error(Busy(_)) => {
             let _ = map.remove(mut h.owners, d)
             refuse(mut h, conn, BusyClass, "a cutover is still using the previous class line")
-            return
+            return false
         },
         Error(e) => {
             fail_request(mut h, d, class_of(e), refused_text(e))
-            return
+            return false
         },
     }
     stop_revoked_open_children(h, Some(string.from(name)), mut out)
     if let Error(e) = classes_drive(mut h, Some(string.from(name)), mut out) {
         fail_request(mut h, d, class_of(e), refused_text(e))
-        return
+        return dropping
     }
     if dropping {
         resume_class_drop(mut h, name, now, mut out)
@@ -1011,6 +1012,7 @@ fn classes_approved(
             mut out,
         )
     }
+    dropping
 }
 
 // A registering group's catalog row: no assembly yet, activation 0.
