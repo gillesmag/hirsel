@@ -1107,7 +1107,7 @@ fn template_admitted(
     if list.any(
         summary.bindings,
         fn(b: launcher.Binding) -> bool {
-            b.kind == Places
+            b.kind == Places && list.len(b.values) != 1u64
         },
     ) {
         why = "the template of Places `\(class.param)` itself declares a Places parameter"

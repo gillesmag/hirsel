@@ -1046,7 +1046,7 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let nest_d = request_id(43u64)
     let nest_a = approve_hub(mut r, clone(nest_d), "nest", clone(nest_t))
     let mut nested = repos_bindings()
-    list.push(mut nested, bound_kind(Places, 2u32, "kids"))
+    list.push(mut nested, bound(Places, 2u32, "kids", list.new(), None))
     template_grants(mut r, nest_a, clone(nest_t), take nested)
     let nest_refused = match status_of(mut r, nest_d) {
         Some(

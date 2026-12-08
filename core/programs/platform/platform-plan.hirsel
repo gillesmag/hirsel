@@ -410,7 +410,7 @@ fn push_preview_value(mut out: String, value: String) {
 // A binding's exact value, with named parameters for per-parameter grants.
 fn binding_scope(b: launcher.Binding) -> operator.CeilingBinding {
     let parameter = match b.kind {
-        Secret | Cred => Some(string.from(b.param)),
+        Secret | Cred | Places => Some(string.from(b.param)),
         _ => None,
     }
     operator.CeilingBinding(kind: b.kind, parameter: take parameter, values: clone(b.values))
@@ -523,6 +523,33 @@ fn class_refusal(classes: List[operator.ClassLine]) -> Option[String] {
                     return Some("a package root is a 32-byte hash")
                 }
             },
+        }
+        for j in 0 .. list.len(c.ceiling) {
+            let grant = view c.ceiling[j]
+            if grant.kind != Places {
+                continue
+            }
+            let Some(name) = view grant.parameter else {
+                return Some("a delegated Places ceiling names its child parameter")
+            }
+            if name == "" || list.len(grant.values) != 1u64 {
+                return Some("a delegated Places ceiling names one target class")
+            }
+            let target = view grant.values[0u64]
+            if target == c.param
+                || !list.any(
+                    classes,
+                    fn(other: operator.ClassLine) -> bool {
+                        other.param == target
+                    },
+                ) {
+                return Some("a delegated Places target must be another class of this Hub")
+            }
+            for k in 0 .. j {
+                if c.ceiling[k].parameter == grant.parameter {
+                    return Some("a child parameter may have only one delegated binding")
+                }
+            }
         }
         if let Some(Pool(_)) = c.room {
             if let Some(grant) = process_owner(c.ceiling) {

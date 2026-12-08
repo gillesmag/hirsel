@@ -244,7 +244,7 @@ fn record_hub_class_slots(
 ) -> Result[(), Refused] waits {
     let mut slots: List[(String, u32)] = list.new()
     for b in bindings {
-        if b.kind == Places {
+        if b.kind == Places && list.len(b.values) == 0u64 {
             list.push(mut slots, (string.from(b.param), b.slot))
         }
     }

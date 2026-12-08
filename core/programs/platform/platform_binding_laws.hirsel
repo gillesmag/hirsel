@@ -30,6 +30,70 @@ fn class_template_secret_binding_admitted(c: Clock, rnd: Random) -> Result[(), (
     Ok(())
 }
 
+// A delegate must match both the named child parameter and the sibling class.
+@test
+fn delegated_class_approval(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let recipe = bytes_of(32u64, 86u8)
+    let mut source = repos_class()
+    source.code = Pinned(clone(recipe))
+    source
+        .ceiling = [
+        operator.CeilingBinding(
+            kind: Places,
+            parameter: Some("sessions"),
+            values: ["session_pool"],
+        ),
+    ]
+    let mut target = open_class(2u32)
+    target.param = "session_pool"
+    for index in 0u64 .. 3u64 {
+        let registration = "delegate\(index:d)"
+        let d = request_id(31u64 + index)
+        let lines: List[operator.ClassLine] = [clone(source), clone(target)]
+        let _ = propose(mut r, d, hub_with_class(registration, take lines))
+        let Some(AwaitDecision(shown)) = status_of(mut r, d) else {
+            fail("delegated class line did not reach approval")
+        }
+        let _ = decide_with(mut r, d, take shown, Approve(runner.fate.none()))
+        let Some((a, Publication(hash))) = last_admit(r) else {
+            fail("missing delegated class template admission")
+        }
+        expect(hash == recipe, "approved a different template")
+        let name = if index == 1u64 {
+            "other"
+        } else {
+            "sessions"
+        }
+        let class = if index == 2u64 {
+            "repos"
+        } else {
+            "session_pool"
+        }
+        template_executor(
+            mut r,
+            a,
+            recipe,
+            [bound(Places, 0u32, clone(name), [clone(class)], None)],
+            None,
+        )
+        if index == 0u64 {
+            expect(asked_assemble(r, a), "the approved delegate was refused")
+        } else {
+            let denied = match status_of(mut r, d) {
+                Some(
+                    FailedPhase(InvalidClass, why, _),
+                ) => why
+                    == "the template of Places `repos` uses an unapproved grant: Places:\(name)=\(class)",
+                _ => false,
+            }
+            expect(denied && !asked_assemble(r, a), "a substituted delegate reached assembly")
+        }
+    }
+    unplug(mut r)
+    Ok(())
+}
+
 // G-33 (9311): a fixed line approves one binding exactly. A verified Secret binding that
 // differs from the line's in its parameter, its source or its policy is refused
 // Invalid naming the binding, assembles nothing and leaves no class row. Red when admission

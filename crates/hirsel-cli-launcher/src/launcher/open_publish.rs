@@ -49,7 +49,7 @@ impl Hub<'_> {
         }
         if let Some(binding) = bindings
             .iter()
-            .find(|binding| binding.kind == GrantKind::Places)
+            .find(|binding| binding.kind == GrantKind::Places && binding.values.len() != 1)
         {
             return Err(Failure::Denied(format!(
                 "the template declares Places parameter `{}`",
