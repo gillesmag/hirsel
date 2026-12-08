@@ -8,7 +8,7 @@ use hirsel_core_driver::{
 };
 use hirsel_core_layout::OutputKind;
 use hirsel_core_resolve::CorpusManifest;
-use hirsel_pkg::{package_lock::Mode, package_manifest::name};
+use hirsel_pkg::package_lock::Mode;
 use hirsel_pkg_registry::package_lock::Lock;
 use packages::{PackageInput, PackageStages};
 use std::path::{Path, PathBuf};
@@ -145,12 +145,8 @@ fn run_compiler_request(
     use hirsel_core_driver::installation::Flavour;
     let test_coverage = coverage.on();
     let (test_sim, seed_base) = test_command::rounds(test_sim, test_seed, test_seeds, seed_base)?;
-    let archive = packages::archive_path(dir.as_deref(), inspection.is_some())?;
-    let dependency = dir
-        .as_deref()
-        .filter(|_| inspection.is_some())
-        .and_then(Path::to_str)
-        .filter(|name| name::alias(name) && !Path::new(name).exists());
+    let (archive, dependency) =
+        packages::input_paths(dir.as_deref(), command, inspection.is_some())?;
     let vector = dir
         .as_deref()
         .filter(|dir| test_explain && dir.join("test.hcfg").is_file());
@@ -183,6 +179,7 @@ fn run_compiler_request(
     let pack_check = workspace_app.is_some();
     let mut package_stages = PackageStages::new(metrics.is_some());
     let mut foreign_symbols = None;
+    let mut minimum = packages::Minimums::default();
     let explicit_definition = entry.is_some() || !test_exact.is_empty();
     let mut pending_lock = None;
     if manifest.is_some() {
@@ -200,6 +197,7 @@ fn run_compiler_request(
                 module,
             )?);
         }
+        minimum.archive(&archive)?;
         workspace_app = Some(packages::inspect_archive(&archive)?);
     } else if let Some(package_store) = package_store
         && matches!(
@@ -230,6 +228,7 @@ fn run_compiler_request(
                     historical || package_mode.offline,
                     include_tests,
                 )?;
+                minimum.resolution(&resolved, &selected)?;
                 if let Some((path, _)) = inspect_foreign {
                     foreign_symbols = Some(hirsel_core_driver::foreign_header::symbol_prefix(
                         resolved
@@ -691,7 +690,7 @@ fn run_compiler_request(
     let variant = (source_core, source_std, core_product.is_some());
     let recordable = sizing_check.is_none()
         && command != "image"
-        && !(pack_check || output_kind == OutputKind::Module)
+        && !(archive.is_some() || pack_check || output_kind == OutputKind::Module)
         && !test_command
         && (!recipe_command || dev.is_some())
         && grants.foreign.is_empty()
@@ -866,7 +865,7 @@ fn run_compiler_request(
         .as_ref()
         .map_or_else(|| product.accepted(), |r| r.accepted());
     if accepted && let Some(inspection) = inspection {
-        inspection.write(&product, selected_entry.as_ref(), json)?;
+        inspection.write(&product, selected_entry.as_ref(), minimum.declared, json)?;
         return conclude(Outcome::Exit(0));
     }
     if accepted && let Some(out) = &bundle_out {
@@ -1081,6 +1080,7 @@ fn run_compiler_request(
         undelivered.as_ref(),
         &mut meter,
     )?;
+    minimum.append(&product, &mut output)?;
     finish_build(&output, &mut meter, metrics)
 }
 #[path = "request_launch.rs"]

@@ -193,29 +193,40 @@ impl Manifest {
         Self::classify_with(bytes, path, running, false)
     }
 
+    pub(crate) fn minimum_refusal(
+        bytes: &[u8],
+        path: &Path,
+        running: &HirselVersion,
+    ) -> Option<(bool, String)> {
+        let (workspace, [minimum, name, version]) =
+            hirsel_config_schema::pre_read_min_hirsel(bytes)?;
+        let minimum = Core::parse(minimum.as_deref()?)?;
+        if running.satisfies(minimum) {
+            return None;
+        }
+        let id = match (name, version.as_deref().and_then(Version::parse)) {
+            (Some(name), Some(version)) => format!("{name}@{}", version.major),
+            (Some(name), None) => name,
+            (None, _) => "this package".into(),
+        };
+        Some((
+            workspace,
+            format!(
+                "{}: min_hirsel: {id} requires Hirsel {minimum} or later; this is Hirsel {running}\n  {}",
+                path.display(),
+                hirsel_core_ids::hirsel_version::minimum_remedy(),
+            ),
+        ))
+    }
+
     fn classify_with(
         bytes: &[u8],
         path: &Path,
         running: &HirselVersion,
         tolerant: bool,
     ) -> (bool, Result<Self, String>) {
-        if let Some([Some(minimum), name, version]) =
-            hirsel_config_schema::pre_read_min_hirsel(bytes)
-            && let Some(minimum) = Core::parse(&minimum)
-            && !running.satisfies(minimum)
-        {
-            let id = match (name, version.as_deref().and_then(Version::parse)) {
-                (Some(name), Some(version)) => format!("{name}@{}", version.major),
-                (Some(name), None) => name,
-                (None, _) => "this package".into(),
-            };
-            return (
-                false,
-                Err(format!(
-                    "{}: min_hirsel: {id} requires Hirsel {minimum} or later; this is Hirsel {running}\n  to upgrade, run: hirsel upgrade",
-                    path.display()
-                )),
-            );
+        if let Some((workspace, refusal)) = Self::minimum_refusal(bytes, path, running) {
+            return (workspace, Err(refusal));
         }
         let mut workspace = false;
         let document = match package_document(bytes, &mut workspace) {

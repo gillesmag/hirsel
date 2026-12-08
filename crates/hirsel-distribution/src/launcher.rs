@@ -16,7 +16,7 @@ mod setup;
 mod upgrade;
 
 use crate::{
-    Code, Failure, Result, fsx,
+    Code, Digest, Failure, ReleaseSource, Result, Tag, fsx,
     host::HOST,
     install::STATE,
     selection::{self, Invocation, LocalCompiler, Request, Resolution},
@@ -243,6 +243,120 @@ pub fn bootstrap(request: &Bootstrap<'_>, authority: &Authority<'_>) -> Result<B
         prefix,
         notes,
     })
+}
+
+/// Use the managed compiler for the one published tag with this numeric core.
+/// Git refs only locate candidates; the signed release catalog and the normal
+/// generation installer authenticate the compiler. Keep the generation leased
+/// until the caller has finished using it.
+pub fn with_tagged_compiler<T>(
+    core: (u32, u32, u32),
+    use_compiler: impl FnOnce(&Tag, &Path, Digest) -> Result<T>,
+) -> Result<T> {
+    let source = ReleaseSource::published();
+    let authority = Authority::production(&source);
+    let (major, minor, patch) = core;
+    let name = format!("{major}.{minor}.{patch}");
+    let (body, length) = source.get(
+        &format!("https://api.github.com/repos/hirsel-lang/hirsel/git/matching-refs/tags/v{name}"),
+        "toolchain tag discovery",
+    )?;
+    let refs = crate::transport::metadata(body, length, 1 << 20, "toolchain tag discovery")?;
+    let executable = env::current_exe().map_err(fsx::io_failure("locate compiler"))?;
+    with_tagged_compiler_at(&authority, &executable, core, &refs, use_compiler)
+}
+
+/// Explicit release authority and discovery bytes for the qualification harness.
+/// The tag list is only a locator; it cannot authorize a release.
+pub fn with_tagged_compiler_at<T>(
+    authority: &Authority<'_>,
+    executable: &Path,
+    core: (u32, u32, u32),
+    refs: &[u8],
+    use_compiler: impl FnOnce(&Tag, &Path, Digest) -> Result<T>,
+) -> Result<T> {
+    let tag = exact_core_tag(refs, core)?.ok_or_else(|| {
+        let (major, minor, patch) = core;
+        Failure::new(
+            Code::ReleaseMissing,
+            format!("no tagged Hirsel release for {major}.{minor}.{patch}"),
+        )
+    })?;
+    let home = home(executable)?;
+    let state = state(&home)?;
+    let selector = crate::Channel::Exact(tag);
+    let Resolution::Release(release) = catalog::resolve(
+        &home,
+        executable,
+        catalog::Selection::Bootstrap(&selector),
+        authority,
+        false,
+        state.as_ref(),
+        &[],
+    )?
+    else {
+        unreachable!()
+    };
+    let _lease = generations::ensure(&home, &release, false, authority)?;
+    use_compiler(&release.tag, &release.root.join("hirsel"), release.record)
+}
+
+fn exact_core_tag(bytes: &[u8], core: (u32, u32, u32)) -> Result<Option<Tag>> {
+    #[derive(serde::Deserialize)]
+    struct GitRef {
+        #[serde(rename = "ref")]
+        name: String,
+    }
+    let refs: Vec<GitRef> = serde_json::from_slice(bytes)
+        .map_err(|_| Failure::integrity("invalid published toolchain tag list"))?;
+    let mut found = None;
+    for reference in refs {
+        let Some(tag) = reference
+            .name
+            .strip_prefix("refs/tags/")
+            .and_then(|tag| Tag::try_from(tag.to_owned()).ok())
+        else {
+            continue;
+        };
+        let version = tag.version();
+        if (version.major, version.minor, version.patch)
+            != (core.0.into(), core.1.into(), core.2.into())
+            || crate::statements::Class::of_tag(&tag).is_rolling()
+            || !version.build.is_empty()
+        {
+            continue;
+        }
+        if found.as_ref().is_some_and(|existing| *existing != tag) {
+            return Err(Failure::integrity(
+                "more than one tagged Hirsel release has the declared core",
+            ));
+        }
+        found = Some(tag);
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+#[test]
+fn tag_discovery_uses_one_exact_non_rolling_core() {
+    let refs = br#"[{"ref":"refs/tags/v0.5.01"},{"ref":"refs/tags/v0.5.10"},
+        {"ref":"refs/tags/v0.5.1-nightly.20261207.g1234567"},
+        {"ref":"refs/tags/v0.5.1-preview.2"}]"#;
+    assert_eq!(
+        exact_core_tag(refs, (0, 5, 1))
+            .unwrap()
+            .unwrap()
+            .canonical(),
+        "v0.5.1-preview.2"
+    );
+    assert!(exact_core_tag(refs, (0, 5, 2)).unwrap().is_none());
+    assert!(
+        exact_core_tag(
+            br#"[{"ref":"refs/tags/v0.5.1"},{"ref":"refs/tags/v0.5.1-pre"}]"#,
+            (0, 5, 1)
+        )
+        .is_err()
+    );
 }
 
 pub fn run() -> Result<i32> {
@@ -647,7 +761,15 @@ fn dispatch(
             command
         }
     };
+    let selected_by = match &winner.source {
+        selection::Source::Argument => "+SPEC".into(),
+        selection::Source::Environment => "HIRSEL_TOOLCHAIN".into(),
+        selection::Source::Override(dir) => format!("private override at {}", dir.display()),
+        selection::Source::Project(manifest) => format!("project:{}", manifest.display()),
+        selection::Source::Default => "default".into(),
+    };
     let error = command
+        .env("HIRSEL_COMPILER_SELECTED_BY", selected_by)
         .current_dir(&invocation.directory)
         .args(&invocation.arguments)
         .exec();

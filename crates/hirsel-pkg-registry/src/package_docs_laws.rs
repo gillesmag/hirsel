@@ -10,7 +10,7 @@ use hirsel_pkg::package_docs::*;
 use hirsel_pkg::publication_closure::{Key, write_member_prefix};
 use std::fs;
 
-const MANIFEST: &str = r#"pkg_v1.Package(name: "fixture.test/demo", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1, sources: [("demo.hirsel", "demo")], dependencies: [])"#;
+const MANIFEST: &str = r#"pkg_v1.Package(name: "fixture.test/demo", version: "1.0.0", min_hirsel: "0.5.0", charge: ChargeV1, sources: [("demo.hirsel", "demo")], dependencies: [])"#;
 
 /// A one-package workspace with `docs` written beside it, packed by `make_archive`.
 fn pack(docs: &[(&str, &[u8])]) -> Result<(Bytes, PackageArchive), String> {

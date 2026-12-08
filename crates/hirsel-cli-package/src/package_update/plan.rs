@@ -28,6 +28,7 @@ pub(crate) struct Plan {
     exports: BTreeMap<String, BTreeMap<String, ExportChange>>,
     authority: BTreeMap<String, Diff>,
     pub(crate) registry: Vec<serde_json::Value>,
+    pub(crate) held: Vec<hirsel_pkg_registry::registry_select::HeldRelease>,
     #[serde(skip)]
     pub(crate) checks_authority: bool,
 }
@@ -321,6 +322,7 @@ impl Plan {
             exports,
             authority: BTreeMap::new(),
             registry: Vec::new(),
+            held: Vec::new(),
             checks_authority,
         })
     }

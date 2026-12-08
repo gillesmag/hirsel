@@ -114,14 +114,11 @@ impl<'a> Client<'a> {
             receive(n)?;
             Ok(n)
         });
-        let (actual, library) = Library::read_frame(&mut counted, len)
+        let library = Library::read_frame_pinned(&mut counted, len, root)
             .map_err(|error| format!("{id} {root}: {error}"))?;
         // ureq returns the connection to the pool when its body reader reaches EOF.
         if counted.read(&mut [0])? != 0 {
             return Err(format!("{id} {root}: registry frame has trailing bytes").into());
-        }
-        if actual != root {
-            return Err(format!("{id}: registry frame has root {actual}, expected {root}").into());
         }
         check_identity(id, root, &library.content.id)?;
         Ok(library)

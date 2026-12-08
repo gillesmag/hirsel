@@ -206,16 +206,26 @@ fn write_projection(
 /// decoding from a `Package` or `Workspace` root (its `root_package`) of any
 /// `pkg_v<n>` generation (packages.md MIN-3). Each is `None` unless it is a string
 /// literal; the whole is `None` for a document that does not parse or another root.
-pub fn pre_read_min_hirsel(bytes: &[u8]) -> Option<[Option<String>; 3]> {
-    let [minimum, name, version] = hirsel_data::pre_read_strings(
+pub fn pre_read_min_hirsel(bytes: &[u8]) -> Option<(bool, [Option<String>; 3])> {
+    let (root, fields) = hirsel_data::pre_read_strings(
         bytes,
         "pkg_v",
         &[("Package", None), ("Workspace", Some("root_package"))],
         &["min_hirsel", "name", "version"],
-    )?
-    .try_into()
+    )?;
+    Some((root == "Workspace", fields.try_into().ok()?))
+}
+
+/// Read only the member list, without decoding an incompatible root package.
+pub fn project_workspace_members(bytes: &[u8]) -> Option<Vec<String>> {
+    let (_, value, _) = hirsel_data::project_field(
+        bytes,
+        &[pkg_v1::Workspace::schema()],
+        Some("members"),
+        Limits::default(),
+    )
     .ok()?;
-    Some([minimum, name, version])
+    sequence(&value?, |row| Some(row.as_str()?.to_owned()))
 }
 
 /// Bootstrap projection, independent of package dependency and member decoding.

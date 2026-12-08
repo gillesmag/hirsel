@@ -310,15 +310,15 @@ fn nominal<'s>(head: Site, roots: &[&'s Descriptor]) -> Result<&'s Descriptor, R
 /// The root is `<family><digits>.<root>` for one of `roots`, of any generation.
 /// When `nested` names a field of that root, the record read is the one in
 /// `nested: Some(<Ctor>(...))` instead. Nothing else is checked, so other fields
-/// may use labels, types and constructors this reader does not know. Returns, for
-/// each of `names`, its value when it is a string literal; `None` when the
-/// document does not parse or has another root.
-pub fn pre_read_strings(
+/// may use labels, types and constructors this reader does not know. Returns the
+/// matching root name and each requested field's value if it is a string literal.
+/// Returns `None` when the document does not parse or has another root.
+pub fn pre_read_strings<'a>(
     bytes: &[u8],
     family: &str,
-    roots: &[(&str, Option<&str>)],
+    roots: &[(&'a str, Option<&str>)],
     names: &[&str],
-) -> Option<Vec<Option<String>>> {
+) -> Option<(&'a str, Vec<Option<String>>)> {
     let limits = Limits::default();
     input_limit(bytes, limits).ok()?;
     let parsed = parse_data(bytes).ok()?;
@@ -335,7 +335,7 @@ pub fn pre_read_strings(
         return None;
     }
     let name = words.nth(1)?;
-    let (_, nested) = roots.iter().find(|(root, _)| *root == name)?;
+    let &(name, nested) = roots.iter().find(|(root, _)| *root == name)?;
     fn labelled<'a>(site: Site<'a>, label: &str) -> Option<Site<'a>> {
         site.kids()
             .filter(|arg| arg.kind() == NodeKind::LabelledArgument)
@@ -356,12 +356,13 @@ pub fn pre_read_strings(
         Some((Decoded::Scalar(Value::String(text)), _)) => Some(text),
         _ => None,
     };
-    Some(
+    Some((
+        name,
         names
             .iter()
             .map(|name| labelled(record, name).and_then(string))
             .collect(),
-    )
+    ))
 }
 
 /// Whether a value of `shape` contains a nominal that declares a hook.

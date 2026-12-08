@@ -8,22 +8,22 @@ use super::PACKAGE_X_SOURCE;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Mutex;
 
-const C1: &str = "10db31da08f6c22e51d217d4502d215ca1b54582";
-const C2: &str = "b5bed782129ccadfbb8d1719ef99285fd73a706a";
-const C1_TREE: &str = "5e2470f9c03ea2ea84de5c28c3252b2d0cb94972";
+const C1: &str = "1f49119bdd93be5d704afef76b1582707a24ef3c";
+const C2: &str = "70ba8cddff934d55945e09f953c18c6f78105ac2";
+const C1_TREE: &str = "88b2755e708fc88d92a7c71d4d72587eaaa745e3";
 const C1_WRAP_BLOB: &str = "b8b63ee2ea62f1ec73509eedeed52c7206deaffe";
-const R2: &str = "91d4ba30f6624af2398c3671f2cabb4ba6a5a95b";
-const R3: &str = "369829c363236705524e1cd6cdf7124d17ab9f41";
-const R4: &str = "c44c0cdf7ad5c1b32601e1491d0bb5bdc64a633d";
-const R5: &str = "b3a21e39ed838e6a0cd214ba3623b7fc765e5e14";
+const R2: &str = "ac4680bf3989bca987af23e3ddc801ce478d1d93";
+const R3: &str = "e6844cb151027c05c6e006450b1d9fab1a4a801b";
+const R4: &str = "1de3ca52b73b27d49034be43ab3d9bb948678fee";
+const R5: &str = "762c6ceb4788b2166a01f8b2400fab5a3b9c1ada";
 const R6: &str = "1e9048d71fb05b321d0789b1f880b56885e4a44d";
-const PACKAGE_W2: &str = "sha256:8464de2ae16a6411f7cbab6309653f60b4205e13db752929badcc5be5cead0b2";
+const PACKAGE_W2: &str = "sha256:f25e7c600470d98048d70c91c227b4498462edd0e53b2032ac4fe6a7b6c67288";
 
-const JSON_MANIFEST: &str = "pkg_v1.Package(name: \"fixture.test/json\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"json.hirsel\", \"json\")], dependencies: [])\n";
+const JSON_MANIFEST: &str = "pkg_v1.Package(name: \"fixture.test/json\", version: \"1.0.0\", min_hirsel: \"0.5.0\", charge: ChargeV1, sources: [(\"json.hirsel\", \"json\")], dependencies: [])\n";
 const WRAP_MANIFEST: &str = r#"pkg_v1.Package(
     name: "fixture.test/wrap",
     version: "1.0.0",
-    min_hirsel: "0.4.4",
+    min_hirsel: "0.5.0",
     charge: ChargeV1,
     sources: [("wrap.hirsel", "wrap")],
     dependencies: [

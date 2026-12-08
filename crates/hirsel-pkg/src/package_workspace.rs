@@ -510,7 +510,47 @@ impl Workspace {
         let selected_id = identity(&selected.dir)?;
         let root_manifest = root.path.join(MANIFEST);
         let selected_manifest = selected.path.join(MANIFEST);
-        let mut root_config = root.manifest?;
+        let mut root_config = match root.manifest {
+            Ok(config) => config,
+            Err(error) => {
+                let running = crate::installed::running_version()?;
+                let mut refusals = vec![error];
+                // The embedded root package is the first member. An incompatible
+                // root package must not prevent reading the listed members' minimums.
+                if let Some(captured) = manifests.get(&root_id).and_then(Option::as_ref)
+                    && matches!(
+                        Manifest::minimum_refusal(&captured.bytes, &root_manifest, running),
+                        Some((true, _))
+                    )
+                    && let Some(members) =
+                        hirsel_config_schema::project_workspace_members(&captured.bytes)
+                {
+                    let mut seen = BTreeSet::from([root_id]);
+                    for member in members {
+                        let Ok(dir) =
+                            walk(&root.dir, Path::new(&member)).and_then(|item| item.directory())
+                        else {
+                            continue;
+                        };
+                        if !seen.insert(identity(&dir)?) {
+                            continue;
+                        }
+                        let path = root.path.join(member);
+                        if let Ok(Some(captured)) =
+                            capture_manifest(&mut trace, &mut manifests, &dir, &path, budget)
+                            && let Some((_, refusal)) = Manifest::minimum_refusal(
+                                &captured.bytes,
+                                &path.join(MANIFEST),
+                                running,
+                            )
+                        {
+                            refusals.push(refusal);
+                        }
+                    }
+                }
+                return Err(refusals.join("\nhirsel: ").into());
+            }
+        };
         let mut selected_config = Some(selected.manifest);
         if root_id == selected_id {
             let same = selected_config.take().unwrap()?;

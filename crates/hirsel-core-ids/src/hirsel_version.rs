@@ -108,6 +108,15 @@ impl HirselVersion {
         self.core
     }
 
+    pub fn rolling_channel(&self) -> Option<&'static str> {
+        let (_, suffix) = self.text.split_once('-')?;
+        ["canary", "nightly"].into_iter().find(|channel| {
+            suffix
+                .strip_prefix(channel)
+                .is_some_and(|rest| rest.starts_with('.'))
+        })
+    }
+
     /// A toolchain built outside the release process (core `0.0.0`).
     pub fn is_local(&self) -> bool {
         self.core == Core::LOCAL
@@ -133,6 +142,20 @@ impl HirselVersion {
 impl fmt::Display for HirselVersion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.text)
+    }
+}
+
+/// Remedy for the compiler actually selected by the launcher, not for the
+/// default toolchain when an explicit selector took precedence.
+pub fn minimum_remedy() -> String {
+    match std::env::var("HIRSEL_COMPILER_SELECTED_BY").as_deref() {
+        Ok("default") => "to upgrade, run: hirsel upgrade".into(),
+        Ok(source) if source.starts_with("project:") => format!(
+            "to upgrade, run: hirsel toolchain pin --update (pin in {})",
+            &source["project:".len()..],
+        ),
+        Ok(source) => format!("this compiler was selected by {source}"),
+        Err(_) => "this compiler was selected by direct path".into(),
     }
 }
 

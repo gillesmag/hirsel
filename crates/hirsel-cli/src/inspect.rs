@@ -158,6 +158,7 @@ impl Inspection {
         self,
         product: &CheckProduct,
         entry: Option<&DefPath>,
+        minimum: Option<hirsel_core_ids::hirsel_version::Core>,
         json: bool,
     ) -> io::Result<()> {
         hirsel_core_ids::published::catch_io(|| {
@@ -173,6 +174,7 @@ impl Inspection {
                         self.module.as_deref(),
                         self.filter.as_deref(),
                     )?,
+                    minimum,
                     json,
                 );
             }
@@ -311,12 +313,23 @@ fn walk<I: IntoIterator<Item = DefinitionId>>(
     visited
 }
 
-fn write_interface(interface: Interface<'_>, json: bool) -> io::Result<()> {
+fn write_interface(
+    interface: Interface<'_>,
+    minimum: Option<hirsel_core_ids::hirsel_version::Core>,
+    json: bool,
+) -> io::Result<()> {
     if json {
         let mut env = hirsel_cli_output::Envelope::read("inspect");
-        env.set_result(serde_json::to_value(&interface)?);
+        let mut result = serde_json::to_value(&interface)?;
+        if let Some(minimum) = minimum {
+            result["min_hirsel"] = minimum.to_string().into();
+        }
+        env.set_result(result);
         env.render(true);
     } else {
+        if let Some(minimum) = minimum {
+            println!("min_hirsel: {minimum}");
+        }
         for module in interface.modules {
             for item in module.items {
                 println!("{}\t{}", item.definition, item.signature);

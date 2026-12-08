@@ -47,7 +47,7 @@ elif sys.argv[1:] == ["env", "--json"]:
                                for name in ("core", "std")}}),
         diagnostics=[], error=None, next=[],
     )))
-elif sys.argv[1:2] in (["serve"], ["build"]) and (root / "native/hirsel").is_file():
+elif sys.argv[1:2] in (["serve"], ["build"], ["check"]) and (root / "native/hirsel").is_file():
     import os
     os.execv(root / "native/hirsel", [str(root / "native/hirsel"), *sys.argv[1:]])
 elif sys.argv[1:] == ["synthetic-read-after"]:

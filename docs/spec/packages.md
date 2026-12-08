@@ -192,6 +192,28 @@ Every package with a scoped or local name declares `min_hirsel` (MIN-1), the lea
 release that can build it. This is a `MAJOR.MINOR.PATCH` in the number ranges above without a
 prerelease suffix. It enters `C`. The minimum base is recorded in `docs/spec/package-minimum-base`.
 
+The executing toolchain satisfies a minimum if its numeric version core is at least that
+minimum, regardless of prerelease suffix. A local build (`0.0.0`) satisfies every minimum
+(MIN-2). Check member manifests and published content before interpreting the rest of the
+manifest or content, and before writing a lock or output (MIN-3, MIN-4). An old compiler
+reports the required and running versions. A default toolchain suggests `hirsel upgrade`;
+a project pin suggests `hirsel toolchain pin --update` and names the manifest. An explicitly
+selected compiler reports how it was selected instead.
+
+After binding, every member's minimum must cover every package it reaches through the
+effective workspace graph, including selected replacements for tested roots (MIN-5).
+A refusal names the member, the dependency and the shortest violating path, breaking ties
+by package identity. Raise the member's `min_hirsel` or select a dependency that fits.
+`inspect --interface` shows a package's declaration; `audit` shows declarations alongside
+dependency rows and the highest dependency minimum reached by each audited member.
+
+A pack or registry publication must use a minimum at least as new as the first reader
+of the package encoding (MIN-6). For encoding 5 that reader is Hirsel 0.5.0. Before
+signing, `registry publish` checks the planned package and its captured closure with the
+single authenticated tagged compiler whose numeric core equals the declaration, using
+that compiler's bundled libraries. No matching signed release or a failed check refuses
+publication. A local, nightly or canary compiler cannot supply this proof.
+
 ## 2. `hirsel.hcfg`
 
 The [HCFG specification](hcfg.md#project-and-workspace-manifests) defines the
@@ -1556,8 +1578,10 @@ object. `--locked` and `--frozen` refuse; under `--offline` add fetches nothing.
 directory. At a virtual workspace root require `--workspace`. For a registry
 name the source key is the routed origin and identity. Verify candidate releases,
 status and frames under [registry selection](registry.md#5-client-selection-and-transport),
-including its minimum age and exact-version rule. Check the edited workspace
-before any manifest rename.
+including its minimum age and exact-version rule. The authenticated release minimum must
+fit the least declared `min_hirsel` of members reaching the proposed binding, even for an
+exact version (MIN-7). An unused declaration uses the executing release's numeric core;
+a local build supplies no bound. Check the edited workspace before any manifest rename.
 
 **Bindings already present.** `add` binds what it is given and never moves a binding it was
 not given. The same URL or archive already bound to another root is refused, printing both
@@ -1740,6 +1764,10 @@ after the edit, including binders on longer paths. The ordinary plan shows the
 classification, paths and distinct outside packages. Request `--json` for the
 introducing edges. Each non-null `before` or `after` row in `result.plan.locks`
 also includes `edges`, the array of bound identity strings from the lock row.
+`result.plan.held` lists higher registry releases excluded by the minimum alone, as
+`{id, selected, held, requires, declared_by}`. The human plan names the declaration to
+change. If no eligible release fits, the edit refuses without changing the manifest or lock.
+Neither `add` nor `update` writes `min_hirsel`.
 
 Exit 0 means the requested plan or edit succeeded. Exit 1 means a definitive refusal or
 publication failure. Exit 2 means invalid or stale input. Exit 4 means `add` needs
@@ -1776,7 +1804,8 @@ transaction as `add`.
    accepted by every edge is the `diamond` refusal, naming the exact edges whose binders must
    be republished. When a retained exact edge blocks a registry candidate in selection, the
    command names the candidate, the binder, and the pinned root. An identity a member provides
-   is never selected: the member is its root.
+   is never selected: the member is its root. Registry candidates obey MIN-7 on direct
+   and transitive updates; a newer compatible release may be held by the minimum.
 3. **Write selections.** A row of `selections` is written for each identity whose selected
    root differs from what some edge records, with the selected root and a source that holds it;
    rows no edge needs any more are removed. A selection row never names a member.

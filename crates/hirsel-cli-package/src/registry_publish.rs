@@ -104,6 +104,12 @@ fn signer_refusal(error: Failure) -> Refusal {
 pub fn run(
     request: Request<PublishOption>,
     check: impl Fn(&Resolution, &Id, Option<&str>, Option<&Path>) -> Result<()>,
+    prove_minimum: impl Fn(
+        &Path,
+        &Id,
+        hirsel_pkg::package_content::Root,
+        &hirsel_pkg::package_store::Libraries,
+    ) -> std::result::Result<(), Failure>,
 ) -> Result<Outcome> {
     let mut options = Options::read(request.options)?;
     let dir = Path::new(request.positional.as_deref().unwrap_or("."));
@@ -147,8 +153,6 @@ pub fn run(
                 .map_err(Refusal::usage)?;
         }
     }
-    let mut signers = signer::Signers::discover(options.key.take(), options.agent_key.take())
-        .map_err(Refusal::usage)?;
     let (jobs, mut frames, mut history, store) = {
         let history = preflight::declared(&workspace, &order, options.workspace, &store)
             .map_err(check_refusal)?;
@@ -161,11 +165,18 @@ pub fn run(
                 scratch.as_ref().map(tempfile::TempDir::path),
             )?;
         }
-        let (jobs, frames, history) =
-            plan::prepare(&mut resolution, order, options.workspace, history)
-                .map_err(check_refusal)?;
+        let (jobs, frames, history) = plan::prepare(
+            &mut resolution,
+            order,
+            options.workspace,
+            history,
+            prove_minimum,
+        )
+        .map_err(check_refusal)?;
         (jobs, frames, history, resolution.store)
     };
+    let mut signers = signer::Signers::discover(options.key.take(), options.agent_key.take())
+        .map_err(Refusal::usage)?;
     let mut bindings = BTreeMap::new();
     for job in &jobs {
         let client = store

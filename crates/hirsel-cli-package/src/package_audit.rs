@@ -617,6 +617,29 @@ pub fn run(
             .keys()
             .filter(|id| selected.is_none_or(|selected| selected == *id)),
     );
+    let minimums: Vec<_> = resolution
+        .workspace
+        .members
+        .keys()
+        .filter(|id| selected.is_none_or(|selected| selected == *id))
+        .filter_map(|id| {
+            let declared = resolution.minimum(id)?;
+            let (requires, package) = audited_packages(&rows, [id])
+                .into_iter()
+                .filter(|dependency| *dependency != id)
+                .filter_map(|dependency| Some((resolution.minimum(dependency)?, dependency)))
+                .max_by(|(a, aid), (b, bid)| a.cmp(b).then_with(|| bid.cmp(aid)))?;
+            if !json {
+                println!(
+                    "{id}: min_hirsel {declared}; highest dependency minimum {requires} ({package})"
+                );
+            }
+            Some(
+                serde_json::json!({"member": id.to_string(), "min_hirsel": declared.to_string(),
+                "dependency": package.to_string(), "requires": requires.to_string()}),
+            )
+        })
+        .collect();
     let mut bindings = bindings(&resolution, &audited);
     let mut packages = Vec::new();
     let mut printed = false;
@@ -634,12 +657,14 @@ pub fn run(
             continue;
         }
         let version = version.to_string();
+        let minimum = resolution.minimum(id).map(|minimum| minimum.to_string());
         let root = row.root().map(|root: Root| root.to_string());
         let source = row.source_display();
         let tested: Vec<String> = row.tested().iter().map(ToString::to_string).collect();
         if json {
             packages.push(serde_json::json!({
                 "id": id.to_string(), "version": version, "root": root, "source": source,
+                "min_hirsel": minimum,
                 "registry": finding, "bindings": bindings, "tested": tested, "card": card.as_ref().map(card_json),
             }));
         } else {
@@ -649,6 +674,9 @@ pub fn run(
                 root.as_deref().unwrap_or("member"),
                 source
             );
+            if let Some(minimum) = minimum {
+                println!("  min_hirsel: {minimum}");
+            }
             for binding in bindings {
                 println!(
                     "  {}{}",
@@ -676,7 +704,7 @@ pub fn run(
             RetryPolicy,
         };
         let mut env = Envelope::read("audit");
-        env.set_result(serde_json::json!({"packages": packages}));
+        env.set_result(serde_json::json!({"packages": packages, "minimums": minimums}));
         if !passed {
             let mut diags: Vec<Diagnostic> = checked
                 .authority_violations

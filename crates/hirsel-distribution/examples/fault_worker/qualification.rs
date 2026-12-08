@@ -124,6 +124,38 @@ impl Fixture {
         {
             return run_at(&authority, Path::new(launcher), argv.to_vec());
         }
+        if let [flag, core, refs, argv @ ..] = self.argv.as_slice()
+            && flag == "--use-tagged-compiler"
+        {
+            let version: hirsel_distribution::Tag = core.to_string_lossy().parse()?;
+            let version = version.version();
+            let core = (
+                version.major as u32,
+                version.minor as u32,
+                version.patch as u32,
+            );
+            let refs = read(Path::new(refs), 1 << 20)?;
+            let caller = std::env::current_exe()
+                .map_err(|error| Failure::new(Code::Filesystem, error.to_string()))?;
+            return hirsel_distribution::launcher::with_tagged_compiler_at(
+                &authority,
+                &caller,
+                core,
+                &refs,
+                |_, compiler, record| {
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "test the leased compiler in the qualification session"
+                    )]
+                    let status = std::process::Command::new(compiler)
+                        .env("HIRSEL_TOOLCHAIN", format!("record:{record}"))
+                        .args(argv)
+                        .status()
+                        .map_err(|error| Failure::new(Code::Filesystem, error.to_string()))?;
+                    Ok(status.code().unwrap_or(1))
+                },
+            );
+        }
         run_with(&authority, self.argv.clone())
     }
 }

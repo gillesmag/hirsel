@@ -168,7 +168,7 @@ fn l34_locked_builds_use_the_commit() {
     empty(&law, "s");
     PackageLaw::refuse(
         server.run(&law, &["check", "app", "--locked"], "s"),
-        "fixture.test/wrap@1: fetching git:https://alpha.test/r1#10db31da08f6c22e51d217d4502d215ca1b54582/wrap failed: the server would not send commit 10db31da08f6c22e51d217d4502d215ca1b54582",
+        "fixture.test/wrap@1: fetching git:https://alpha.test/r1#1f49119bdd93be5d704afef76b1582707a24ef3c/wrap failed: the server would not send commit 1f49119bdd93be5d704afef76b1582707a24ef3c",
     );
     server.with(|served| served.hook = None);
     server.log();
@@ -177,7 +177,7 @@ fn l34_locked_builds_use_the_commit() {
     empty(&law, "s");
     PackageLaw::refuse(
         server.run(&law, &["check", "app", "--frozen"], "s"),
-        "fixture.test/wrap@1 sha256:80a83ca8ae0190eecddd2e8c986ee5bf35049e9f947a41480d485b3bafc1e5c5 is not in the package store, and --offline does not fetch (source git:https://alpha.test/r1#10db31da08f6c22e51d217d4502d215ca1b54582/wrap)",
+        "fixture.test/wrap@1 sha256:7e742dd408aafff057a3b0439b2d1b911dd8852806776aa2d87a9523e46a7036 is not in the package store, and --offline does not fetch (source git:https://alpha.test/r1#1f49119bdd93be5d704afef76b1582707a24ef3c/wrap)",
     );
     assert_eq!(server.log(), Vec::<String>::new());
 

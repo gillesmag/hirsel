@@ -2,6 +2,83 @@ mod bruteforce;
 mod test_dependencies;
 
 #[test]
+fn minimum_covers_a_transitive_selected_floor_not_just_its_tested_root() {
+    use super::*;
+    use crate::package_content::Content;
+    use hirsel_core_ids::hirsel_version::Core;
+    use std::fs;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("hirsel.hcfg");
+    let store = PackageSources::new(Some(scratch.path().join("store"))).unwrap();
+    let base = Core::minimum_base();
+    let high = Core::new(0, 5, 0);
+    let install = |name: &str, version: &str, min_hirsel, bindings| {
+        let content = Content {
+            id: Id {
+                name: name.into(),
+                major: 1,
+            },
+            version: Version::parse(version).unwrap(),
+            min_hirsel,
+            bindings,
+            files: BTreeMap::from([(
+                "main.hirsel".into(),
+                crate::package_content::Source {
+                    module: vec!["main".into()],
+                    bytes: "pub fn value() -> u64 { 0u64 }\n".into(),
+                },
+            )]),
+            foreign: BTreeMap::new(),
+        };
+        let (root, encoded) = content.inventory().unwrap().encode().unwrap();
+        store.cache.install_entry(root, &encoded).unwrap();
+        (content.id, root)
+    };
+    let (dep, tested) = install("fixture.test/dep", "1.0.0", base, BTreeMap::new());
+    let (_, selected) = install("fixture.test/dep", "1.1.0", high, BTreeMap::new());
+    let (_, reader) = install(
+        "fixture.test/reader",
+        "1.0.0",
+        base,
+        BTreeMap::from([(
+            "dep".into(),
+            (
+                dep.clone(),
+                Binding::Floor {
+                    minor: 0,
+                    patch: 0,
+                    tested,
+                },
+            ),
+        )]),
+    );
+    fs::write(scratch.path().join("main.hirsel"), "").unwrap();
+    let resolve = |minimum, picks: Selections| {
+        fs::write(
+            &path,
+            format!(
+                r#"pkg_v1.Package(name: "local/app", version: "1.0.0",
+            min_hirsel: "{minimum}", charge: ChargeV1, sources: [("main.hirsel", "main")],
+            dependencies: [("reader", Published(package: "fixture.test/reader", major: 1,
+                root: "{reader}", locator: Store, authority: []))])"#
+            ),
+        )
+        .unwrap();
+        let mut workspace = Workspace::discover(scratch.path()).unwrap().unwrap();
+        workspace.selections = picks;
+        Resolution::resolve(workspace, store.clone(), true)
+    };
+    assert!(resolve(base, Selections::new()).is_ok());
+    let picks = Selections::from([(dep, (selected, None))]);
+    let refusal = resolve(base, picks.clone()).err().expect("minimum refusal");
+    assert!(refusal.to_string().contains(
+        "local/app@1 declares 0.4.4, but fixture.test/dep@1 1.1.0 requires Hirsel 0.5.0\n  local/app@1 -> fixture.test/reader@1 -> fixture.test/dep@1",
+    ), "{refusal}");
+    assert!(resolve(high, picks).is_ok());
+}
+
+#[test]
 fn published_toolchain_edge_reaches_the_source_workspace_member() {
     use crate::package_content::{Binding, Content, Id, Source};
     use crate::package_lock::make_rows;
@@ -179,7 +256,7 @@ fn source_toolchain_member_uses_its_own_bindings_in_lock_and_pack() {
     .unwrap();
     fs::write(
         app.join("hirsel.hcfg"),
-        r#"pkg_v1.Package(name: "fixture.test/app", version: "1.0.0", min_hirsel: "0.4.4",
+        r#"pkg_v1.Package(name: "fixture.test/app", version: "1.0.0", min_hirsel: "0.5.0",
             charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [
                 ("jwtbind", Toolchain(package: "jwtbind", major: 1, authority: [])),
             ])"#,
@@ -589,14 +666,12 @@ fn system_library_list_enters_the_package_root() {
 }
 
 /// L60 (MIN-6), the encoding half: a member whose minimum is below the first Hirsel that
-/// reads the encoding is refused before the archive leaves `make_archive`. The first
-/// reader is the minimum base today, which no manifest can go below, so the law raises it.
+/// reads the encoding is refused by `make_archive` before giving the caller archive bytes.
 #[test]
 fn package_l60_pack_refuses_a_minimum_below_the_encodings_first_reader() {
     use crate::package_resolve::Resolution;
     use crate::package_sources::PackageSources;
     use crate::package_workspace::Workspace;
-    use hirsel_core_ids::hirsel_version::Core;
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("demo.hirsel"), "").unwrap();
@@ -606,10 +681,8 @@ fn package_l60_pack_refuses_a_minimum_below_the_encodings_first_reader() {
     let manifest = workspace.members[&id].manifest_path.display().to_string();
     let store = PackageSources::new(Some(dir.path().join("packages"))).unwrap();
     let mut res = Resolution::resolve(workspace, store, false).unwrap();
-    let (_, archive) = res.make_archive(&id).unwrap();
-    assert_eq!(res.pack_minimums(&archive, Core::new(0, 4, 4)), Ok(()));
     assert_eq!(
-        res.pack_minimums(&archive, Core::new(0, 5, 0)).unwrap_err(),
+        res.make_archive(&id).err().unwrap(),
         format!(
             "{manifest}: min_hirsel: this Hirsel writes package encoding 5, which Hirsel 0.5.0 first reads; declare at least \"0.5.0\""
         )

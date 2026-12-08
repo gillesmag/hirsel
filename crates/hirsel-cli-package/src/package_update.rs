@@ -12,7 +12,7 @@ use hirsel_pkg::package_manifest::{Dependency, Manifest, SourceLocation, name};
 use hirsel_pkg::package_store::Libraries;
 use hirsel_pkg::package_workspace::{Workspace, archive_path};
 use hirsel_pkg_registry::package_lock::Lock;
-use hirsel_pkg_registry::package_resolve::{Resolution, select};
+use hirsel_pkg_registry::package_resolve::{MinimumBound, MinimumBounds, Resolution, select};
 use hirsel_pkg_registry::package_sources::PackageSources;
 use hirsel_pkg_registry::registry_select::YoungTrials;
 use serde::Serialize;
@@ -108,6 +108,8 @@ struct Rebound {
 struct Refresh<'a> {
     registry: hirsel_pkg_registry::registry_select::Registry,
     constraints: hirsel_pkg_registry::registry_select::Constraints,
+    bounds: MinimumBounds,
+    running_bound: Option<MinimumBound>,
     blocked: BTreeMap<Id, String>,
     choices: BTreeMap<Id, BTreeSet<Root>>,
     editable: BTreeSet<(PathBuf, String, bool)>,
@@ -205,6 +207,7 @@ impl Refresh<'_> {
                 let choice = self.registry.select(
                     &query,
                     Some((origin, *before, if alias_scope { alias } else { &id.name })),
+                    |id| self.bounds.get(id).or(self.running_bound.as_ref()),
                     |root, version| {
                         let accepts = self.constraints.accepts(id, root, version);
                         if !accepts && blocked.is_none() {
@@ -383,6 +386,8 @@ pub(crate) fn execute(
         choices: Default::default(),
         editable: Default::default(),
         constraints: Default::default(),
+        bounds: MinimumBounds::for_workspace(&workspace, &Libraries::new()),
+        running_bound: MinimumBound::running()?,
         blocked: Default::default(),
         workspace: &workspace,
         store: &store,
@@ -485,10 +490,15 @@ pub(crate) fn execute(
                     .contains(&(at, alias.to_owned(), inherited))
             },
         );
+        let bounds = MinimumBounds::for_workspace(&rebound, &libs);
         let fits = refresh.choices.iter().all(|(id, roots)| {
             roots.iter().all(|root| {
-                libs.get(root)
-                    .is_none_or(|lib| constraints.accepts(id, *root, &lib.content.version))
+                libs.get(root).is_none_or(|lib| {
+                    constraints.accepts(id, *root, &lib.content.version)
+                        && bounds
+                            .get(id)
+                            .is_none_or(|bound| lib.content.min_hirsel <= bound.minimum)
+                })
             })
         });
         refresh.libraries = libs;
@@ -499,6 +509,7 @@ pub(crate) fn execute(
             return Err("no compatible registry selection settles the dependency graph".into());
         }
         refresh.constraints = constraints;
+        refresh.bounds = bounds;
     };
     let requested = target
         .version()
@@ -632,6 +643,7 @@ pub(crate) fn execute(
         old.as_ref(),
     )?;
     plan.registry = plan::registry_heads(&refresh.registry);
+    plan.held = refresh.registry.held(&trial);
     let expansion = plan.authority(prior.as_ref().map(|old| &old.cards), &checked.cards);
     let change = if plan.files.is_empty() {
         "unchanged"

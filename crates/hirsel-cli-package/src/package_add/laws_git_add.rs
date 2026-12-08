@@ -2,7 +2,7 @@
 // of laws_git.rs, included after it.
 
 /// The L23 binding, copied from the spec's text block: W (section 6) and C1 (Git 2.43.0).
-const L23_BINDING: &str = "(\"wrap\", Published(package: \"fixture.test/wrap\", major: 1, root: \"sha256:80a83ca8ae0190eecddd2e8c986ee5bf35049e9f947a41480d485b3bafc1e5c5\", locator: Git(url: \"https://github.com/o/r\", rev: \"10db31da08f6c22e51d217d4502d215ca1b54582\", reference: Some(\"refs/tags/v1\"), dir: Some(\"wrap\")), authority: []))";
+const L23_BINDING: &str = "(\"wrap\", Published(package: \"fixture.test/wrap\", major: 1, root: \"sha256:7e742dd408aafff057a3b0439b2d1b911dd8852806776aa2d87a9523e46a7036\", locator: Git(url: \"https://github.com/o/r\", rev: \"1f49119bdd93be5d704afef76b1582707a24ef3c\", reference: Some(\"refs/tags/v1\"), dir: Some(\"wrap\")), authority: []))";
 
 /// Moves `name` of the repository at `key` to `commit`.
 fn point(server: &GitServer, key: &str, name: &str, commit: &str) {
@@ -256,8 +256,8 @@ fn l35_moved_tag_is_reported() {
     PackageLaw::refuse(
         server.add(&law, "app", &[tagged]),
         "https://alpha.test/r1 refs/tags/v1 moved:
-  bound: 10db31da08f6c22e51d217d4502d215ca1b54582 sha256:80a83ca8ae0190eecddd2e8c986ee5bf35049e9f947a41480d485b3bafc1e5c5
-  fetched: b5bed782129ccadfbb8d1719ef99285fd73a706a sha256:8464de2ae16a6411f7cbab6309653f60b4205e13db752929badcc5be5cead0b2
+  bound: 1f49119bdd93be5d704afef76b1582707a24ef3c sha256:7e742dd408aafff057a3b0439b2d1b911dd8852806776aa2d87a9523e46a7036
+  fetched: 70ba8cddff934d55945e09f953c18c6f78105ac2 sha256:f25e7c600470d98048d70c91c227b4498462edd0e53b2032ac4fe6a7b6c67288
 to take it, run: hirsel update wrap",
     );
     assert_eq!(manifest_text(&law, "app"), manifest);
@@ -290,8 +290,8 @@ to take it, run: hirsel update wrap",
     PackageLaw::refuse(
         server.add(&law, "branch", &[branch]),
         "https://alpha.test/r1 refs/heads/main now names another commit:
-  bound: 10db31da08f6c22e51d217d4502d215ca1b54582 sha256:80a83ca8ae0190eecddd2e8c986ee5bf35049e9f947a41480d485b3bafc1e5c5
-  fetched: b5bed782129ccadfbb8d1719ef99285fd73a706a sha256:8464de2ae16a6411f7cbab6309653f60b4205e13db752929badcc5be5cead0b2
+  bound: 1f49119bdd93be5d704afef76b1582707a24ef3c sha256:7e742dd408aafff057a3b0439b2d1b911dd8852806776aa2d87a9523e46a7036
+  fetched: 70ba8cddff934d55945e09f953c18c6f78105ac2 sha256:f25e7c600470d98048d70c91c227b4498462edd0e53b2032ac4fe6a7b6c67288
 to take it, run: hirsel update wrap",
     );
     point(&server, "alpha.test/r1", "refs/heads/main", C1);

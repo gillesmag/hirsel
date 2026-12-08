@@ -76,6 +76,7 @@ pub(super) fn prepare(
     order: Vec<Id>,
     all: bool,
     mut history: BTreeMap<Root, Release>,
+    prove_minimum: impl Fn(&std::path::Path, &Id, Root, &Libraries) -> Result<(), Failure>,
 ) -> Result<(Vec<Job>, Frames, BTreeMap<Root, Release>), Failure> {
     let coalesced: Vec<_> = resolution
         .published
@@ -133,6 +134,12 @@ pub(super) fn prepare(
                 Some((alias.clone(), kinds))
             })
             .collect();
+        if all || selected == Some(&id) {
+            hirsel_pkg::package_content::check_encoding_minimum(
+                content.min_hirsel,
+                &member.manifest_path,
+            )?;
+        }
         let (root, bytes) = content.inventory()?.encode()?;
         let version = content.version.clone();
         let min_hirsel = content.min_hirsel;
@@ -167,7 +174,8 @@ pub(super) fn prepare(
                 published: &published,
                 history: &mut history,
             };
-            graph.stage(&mut job, &mut frames)?;
+            let closure = graph.stage(&mut job, &mut frames)?;
+            prove_minimum(&member.manifest_path, &job.id, job.root, &closure)?;
             jobs.push(job);
             published.insert(root);
         }
@@ -230,7 +238,7 @@ impl PublicationGraph<'_> {
             .or_else(|| self.resolution.libraries.get(&root))
     }
 
-    fn stage(&mut self, job: &mut Job, frames: &mut Frames) -> Result<(), Failure> {
+    fn stage(&mut self, job: &mut Job, frames: &mut Frames) -> Result<Libraries, Failure> {
         let mut pending = vec![job.root];
         let mut closure = BTreeSet::new();
         let mut history_required = BTreeSet::new();
@@ -288,7 +296,7 @@ impl PublicationGraph<'_> {
         frames.stage(job.root, &self.planned[&job.root].encoded)?;
         let store = &self.resolution.store;
         let target = store.registry().package(&job.id.name, None)?;
-        for root in closure.into_iter().filter(|root| *root != job.root) {
+        for root in closure.iter().copied().filter(|root| *root != job.root) {
             let content = &self.library(root).expect("known closure entry").content;
             let (id, version) = (&content.id, Some(&content.version));
             preflight::require_route(store, &target, id).map_err(|error| {
@@ -320,6 +328,19 @@ impl PublicationGraph<'_> {
                 }
             }
         }
-        frames.check_total(&job.frames)
+        frames.check_total(&job.frames)?;
+        Ok(closure
+            .into_iter()
+            .map(|root| {
+                let library = self.library(root).expect("known closure entry");
+                (
+                    root,
+                    Library {
+                        content: library.content.clone(),
+                        encoded: library.encoded.clone(),
+                    },
+                )
+            })
+            .collect())
     }
 }

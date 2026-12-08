@@ -378,7 +378,7 @@ fn inspect_interface_and_empty_audit_use_current_package() {
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&PackageLaw::pass(law.run(&["audit", "--json"])))
             .unwrap()["result"],
-        serde_json::json!({"packages": []})
+        serde_json::json!({"packages": [], "minimums": []})
     );
 }
 

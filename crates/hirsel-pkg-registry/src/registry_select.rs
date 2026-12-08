@@ -1,14 +1,16 @@
 //! Named commands share one accepted pair of checkpoints per trust domain.
+mod minimum_selection;
 use crate::origin::Origin;
 use crate::package_content::{Binding, Id, Library, Root};
 use crate::package_manifest::{SourceLocation, name::Version};
-use crate::package_resolve::Resolution;
+use crate::package_resolve::{MinimumBound, MinimumBounds, Resolution};
 use crate::package_sources::Libraries;
 use crate::package_sources::{Entry, PackageSources};
 use crate::package_workspace::{Edge, Workspace};
 use crate::registry_verify::Release;
 use crate::registry_verify::notes::Checkpoint;
 use crate::registry_verify::status::{Disposition, Status, StatusReplay};
+use hirsel_core_ids::hirsel_version::Core;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -171,7 +173,59 @@ impl Constraints {
     }
 }
 
+#[derive(Clone, Serialize)]
+pub struct HeldRelease {
+    id: String,
+    selected: String,
+    held: String,
+    requires: String,
+    declared_by: Option<String>,
+    #[serde(skip)]
+    bound: MinimumBound,
+    #[serde(skip)]
+    required: Core,
+}
+
+fn bound_owner(bound: &MinimumBound) -> String {
+    bound
+        .member
+        .as_ref()
+        .map_or_else(|| "the running toolchain".into(), ToString::to_string)
+}
+
+fn minimum_edit(bound: &MinimumBound, required: Core) -> String {
+    let upgrade = hirsel_pkg::installed::running_version().is_ok_and(|v| !v.satisfies(required));
+    let remedy = hirsel_core_ids::hirsel_version::minimum_remedy();
+    match &bound.manifest {
+        Some(path) => {
+            let mut text = format!("set min_hirsel: \"{required}\" in {}", path.display());
+            if upgrade {
+                text.push_str(&format!("\n  then {remedy}"));
+            }
+            text
+        }
+        None => format!("use a compiler with Hirsel {required} or later; {remedy}"),
+    }
+}
+
+impl std::fmt::Display for HeldRelease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} held at {}: {} requires Hirsel {}, and {} sets min_hirsel {}\n  to take it, {}",
+            self.id,
+            self.selected,
+            self.held,
+            self.requires,
+            bound_owner(&self.bound),
+            self.bound.minimum,
+            minimum_edit(&self.bound, self.required)
+        )
+    }
+}
+
 pub struct Registry {
+    held: BTreeMap<(Id, Root), HeldRelease>,
     store: PackageSources,
     now: u64,
     logs: BTreeMap<Origin, LogState>,
@@ -276,6 +330,7 @@ impl Registry {
     pub fn new(store: &PackageSources) -> Result<Self, Failure> {
         let now = crate::registry_fetch::now().map_err(boxed)?;
         Ok(Self {
+            held: BTreeMap::new(),
             store: store.clone(),
             now,
             logs: BTreeMap::new(),
@@ -394,128 +449,6 @@ impl Registry {
             .collect()
     }
 
-    pub fn select(
-        &mut self,
-        query: &Query,
-        pin: Option<(&Origin, Root, &str)>,
-        mut accepts: impl FnMut(Root, &Version) -> bool,
-    ) -> Result<Selection, Failure> {
-        let name = &query.name;
-        let origin = self.open(name, pin.map(|p| p.0))?;
-        self.candidates(name, &origin)?;
-        let versions = &self.names[name];
-        let statuses = &self.logs[&origin].statuses;
-        let client = self.store.registry().package(name, Some(&origin))?;
-        let before = pin
-            .map(|(_, root, alias)| {
-                versions
-                    .iter()
-                    .find(|(v, c)| {
-                        c.leaf.root() == root && query.major.is_none_or(|major| v.major == major)
-                    })
-                    .map(|(v, _)| (v, statuses.state(root), alias))
-                    .ok_or_else(|| format!("{name} {root} lacks verified release inclusion"))
-            })
-            .transpose()?;
-        let wait = self.store.registry().routes()?.policy.age;
-        let mut young = Vec::new();
-        let mut selected = None;
-        for (v, candidate) in versions.iter().rev() {
-            let current = pin.is_some_and(|(_, root, _)| candidate.leaf.root() == root);
-            if query.major.is_some_and(|major| major != v.major)
-                || query
-                    .exact
-                    .as_ref()
-                    .map_or(!current && !v.pre.is_empty(), |exact| exact != v)
-                || before
-                    .is_some_and(|(old, _, _)| v < old || (old.major == 0 && old.minor != v.minor))
-                || self.denied.contains(&candidate.leaf.root())
-                || statuses
-                    .state(candidate.leaf.root())
-                    .is_some_and(|s| s.disposition != Disposition::Active)
-                || !accepts(candidate.leaf.root(), v)
-            {
-                continue;
-            }
-            if candidate.leaf.time() > self.now {
-                return Err("registry publication is in the future".into());
-            }
-            if query.exact.is_none() && !current {
-                let published = client
-                    .publication_time(&candidate.leaf, Some(candidate.covering), self.now)
-                    .map_err(boxed)?;
-                let age = self
-                    .now
-                    .checked_sub(published)
-                    .ok_or("registry publication is in the future")?;
-                if age < wait {
-                    young.push((candidate, age));
-                    continue;
-                }
-            }
-            selected = Some(candidate);
-            break;
-        }
-        let reason = if selected.is_none()
-            && let Some((
-                old,
-                Some(Status {
-                    disposition: Disposition::Retired { reason, message },
-                    ..
-                }),
-                alias,
-            )) = before
-            && let Some((candidate, age)) = young.first()
-        {
-            selected = Some(candidate);
-            Some(RetiredRelease {
-                alias: alias.to_owned(),
-                previous: old.clone(),
-                reason: reason.clone(),
-                message: message.clone(),
-                wait_seconds: wait,
-                only_replacement: (young.len() == 1)
-                    .then(|| (candidate.leaf.version().clone(), *age)),
-            })
-        } else {
-            None
-        };
-        if selected.is_none()
-            && pin.is_none()
-            && let Some((candidate, age)) = young.first()
-        {
-            return Err(RegistryCooldown {
-                origin,
-                package: name.clone(),
-                wait_seconds: wait,
-                youngest: (candidate.leaf.version().clone(), *age),
-            }
-            .into());
-        }
-        let candidate = selected.ok_or_else(|| NoEligible(name.clone()))?;
-        let root = candidate.leaf.root();
-        let library = match self.store.cache.read(root)? {
-            Entry::Present(lib) => lib,
-            _ => client
-                .frame(statuses, candidate.leaf.id(), root, |_| Ok(()))
-                .map_err(boxed)?,
-        };
-        if library.content.id != *candidate.leaf.id()
-            || library.content.version != *candidate.leaf.version()
-        {
-            return Err(format!("{name} {root}: registry release differs from its content").into());
-        }
-        let trial = Selected {
-            root,
-            library,
-            origin,
-        };
-        Ok(match reason {
-            Some(reason) => Selection::YoungOnly { trial, reason },
-            None => Selection::Eligible(trial),
-        })
-    }
-
     pub fn deny(&mut self, root: Root) -> bool {
         self.denied.insert(root)
     }
@@ -538,16 +471,45 @@ impl Registry {
                             Some(crate::package_manifest::Dependency::Inherited)
                         )))
         });
-        match self.select(query, None, |r, v| {
-            constraints.accepts(
-                &Id {
-                    name: query.name.clone(),
-                    major: v.major,
-                },
-                r,
-                v,
-            )
-        })? {
+        let bounds = MinimumBounds::for_workspace(workspace, libs);
+        // The new edge is added to the selected member, and on --workspace to
+        // every member already inheriting this shared alias.
+        let prospective = workspace
+            .members
+            .iter()
+            .filter(|(id, member)| {
+                workspace.member.as_ref() == Some(*id)
+                    || shared
+                        && matches!(
+                            member.package.dependencies.get(alias),
+                            Some(crate::package_manifest::Dependency::Inherited),
+                        )
+            })
+            .filter_map(|(id, _)| bounds.get(id))
+            .min();
+        let running = MinimumBound::running()?;
+        match self.select(
+            query,
+            None,
+            |id| {
+                bounds
+                    .get(id)
+                    .into_iter()
+                    .chain(prospective)
+                    .min()
+                    .or(running.as_ref())
+            },
+            |r, v| {
+                constraints.accepts(
+                    &Id {
+                        name: query.name.clone(),
+                        major: v.major,
+                    },
+                    r,
+                    v,
+                )
+            },
+        )? {
             Selection::Eligible(selected) => Ok(selected),
             Selection::YoungOnly { .. } => Err(NoEligible(query.name.clone()).into()),
         }

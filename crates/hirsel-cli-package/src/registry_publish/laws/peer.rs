@@ -254,7 +254,7 @@ impl State {
                     "publish-v4",
                     format!("fixture.test/{member}@1"),
                     "1.2.3",
-                    "0.4.4",
+                    "0.5.0",
                     intent[6][4].as_str().expect("description text"),
                     SOURCE,
                     if genesis { json!(grants) } else { Value::Null },
@@ -374,7 +374,7 @@ impl State {
                     "release",
                     content.id.to_string(),
                     "1.2.3",
-                    "0.4.4",
+                    "0.5.0",
                     digest,
                     description,
                     SOURCE,
@@ -443,7 +443,7 @@ impl State {
                 200,
                 serde_json::to_vec(&json!([[
                     "1.2.3",
-                    "0.4.4",
+                    "0.5.0",
                     index.to_string(),
                     (index + 1).to_string()
                 ]]))

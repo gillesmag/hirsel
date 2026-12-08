@@ -1,6 +1,9 @@
+#[path = "publish_minimum.rs"]
+mod publish_minimum;
 use super::output::admit_target;
 use super::*;
 use hirsel_cli_args::{ExplainOption, FmtOption, Invocation, NewOption};
+use publish_minimum::prove_registry_minimum;
 #[path = "compute.rs"]
 mod compute;
 #[path = "envelope.rs"]
@@ -216,6 +219,7 @@ pub(super) fn run(
                         |resolution, id, libraries, scratch| {
                             check_registry_member(compiler, resolution, id, libraries, scratch)
                         },
+                        prove_registry_minimum,
                     ),
                 ),
             ))

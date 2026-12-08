@@ -150,6 +150,24 @@ fn pack_and_publish_ignore_test_only_dependencies() {
     let bare = run(&["pack", "--offline", "-o", "bare.hpkg"]);
     let production_lock = root.join("hirsel.lock");
     let lock_bytes = fs::read(&production_lock).unwrap();
+    // The proof runs on an archive outside the publisher's workspace. This
+    // checks that the compiler can consume those bytes without a manifest or lock.
+    let proof = fixture.dir.path().join("proof");
+    fs::create_dir(&proof).unwrap();
+    fs::copy(root.join("base/bare.hpkg"), proof.join("proof.hpkg")).unwrap();
+    let result = fixture.run(
+        "proof",
+        &[
+            "check",
+            "proof.hpkg",
+            "--store",
+            "compiler",
+            "--libraries",
+            fixture.libraries.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(result.0, Some(0), "{result:?}");
+    assert!(!proof.join("hirsel.lock").exists());
 
     fs::write(
         &manifest,
@@ -268,7 +286,7 @@ fn workspace_refuses_unpublishable_members_before_contact() {
     let run = |name: &str, omit_version: bool, source: &str, extra: &str, expected: &str| {
         fs::write(&manifest, format!(
             "pkg_v1.Package(name: {name:?}, {}charge: ChargeV1, sources: [(\"no.hirsel\", \"no\")], {})\n",
-            if omit_version { "" } else { "version: \"1.0.0\", min_hirsel: \"0.4.4\", " }, if extra.is_empty() { "dependencies: []," } else { extra },
+            if omit_version { "" } else { "version: \"1.0.0\", min_hirsel: \"0.5.0\", " }, if extra.is_empty() { "dependencies: []," } else { extra },
         )).unwrap();
         fs::write(root.join("workspace/no/no.hirsel"), source).unwrap();
         let result = fixture.publish("workspace", &["--workspace"]);
@@ -308,7 +326,7 @@ fn write_registry_dependency(fixture: &Fixture, peer: &Peer, root: Root) {
             r#"pkg_v1.Package(
     name: "fixture.test/left",
     version: "1.2.3",
-    min_hirsel: "0.4.4",
+    min_hirsel: "0.5.0",
     charge: ChargeV1,
     sources: [("lib.hirsel", "lib")],
     dependencies: [
@@ -486,7 +504,7 @@ impl Fixture {
                 format!(r#"("{dep}", Path(package: "fixture.test/{dep}", major: 1, path: "../{dep}", authority: {kinds}))"#)
             }).collect();
             let manifest = format!(
-                r#"pkg_v1.Package(name: "fixture.test/{name}", version: "1.2.3", min_hirsel: "0.4.4", description: Some("{description}"),
+                r#"pkg_v1.Package(name: "fixture.test/{name}", version: "1.2.3", min_hirsel: "0.5.0", description: Some("{description}"),
                 charge: ChargeV1, sources: [("lib.hirsel", "lib")], dependencies: [{}])"#,
                 deps.join(", ")
             );
@@ -495,7 +513,7 @@ impl Fixture {
         }
         fs::create_dir(root.join("recipe")).unwrap();
         fs::write(root.join("recipe/hirsel.hcfg"),
-            "pkg_v1.Package(name: \"local/recipe\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n").unwrap();
+            "pkg_v1.Package(name: \"local/recipe\", version: \"1.0.0\", min_hirsel: \"0.5.0\", charge: ChargeV1, sources: [(\"main.hirsel\", \"main\")], dependencies: [])\n").unwrap();
         fs::write(
             root.join("recipe/main.hirsel"),
             "pub fn main() -> Result[(), Exit] { Ok(()) }\n",
@@ -619,6 +637,7 @@ impl Fixture {
             command.env_remove(inherited);
         }
         command
+            .env("HIRSEL_TEST_PUBLISH_FIXTURE", "1")
             .env("REQUEST_CHILD_NO_STDIN", "1")
             .env("SSL_CERT_FILE", root.join("ca.pem"))
             .env_remove("SSL_CERT_DIR")

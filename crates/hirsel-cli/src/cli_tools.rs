@@ -398,6 +398,13 @@ pub(crate) fn new_package(target: &str, template: Scaffold) -> io::Result<()> {
     Ok(())
 }
 
+pub(crate) fn new_package_minimum() -> io::Result<hirsel_core_ids::hirsel_version::Core> {
+    let running = hirsel_pkg::installed::running_version()?;
+    Ok(running
+        .new_package_minimum()
+        .max(hirsel_pkg::package_content::encoding_first_reader()))
+}
+
 fn scaffold_manifest(
     name: &str,
     version: &name::Version,
@@ -405,7 +412,7 @@ fn scaffold_manifest(
     stdout: bool,
 ) -> io::Result<String> {
     use std::fmt::Write;
-    let minimum = hirsel_pkg::installed::running_version()?.new_package_minimum();
+    let minimum = new_package_minimum()?;
     let mut manifest = format!(
         "pkg_v1.Package(\n    name: \"{name}\", version: \"{version}\", min_hirsel: \"{minimum}\", charge: ChargeV1,\n    sources: [\n",
     );

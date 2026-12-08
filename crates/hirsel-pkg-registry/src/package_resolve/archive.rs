@@ -1,20 +1,15 @@
 use super::*;
-use crate::package_docs::PackageDocs;
-
-/// The archive `hirsel pack` writes for member `id`: its content and every package it
-/// reaches, decoded again so the decoder checks the packer.
-pub(super) fn assemble(
+/// The exact archive built from a Git snapshot, decoded again to verify it.
+pub(super) fn git_archive(
     published: &BTreeMap<Id, Root>,
     members: &Members,
     encoded: &mut Encoded,
     libraries: &Libraries,
     id: &Id,
-    docs: impl FnOnce(Root) -> Result<Option<PackageDocs>, String>,
 ) -> Result<(Bytes, PackageArchive), String> {
     let head = member_root(members, encoded, id)?;
     let reached = archive_entries(published, encoded, libraries, head)?;
-    let docs = docs(head)?;
-    let bytes = Bytes::from(PackageArchive::encode(head, &reached, docs.as_ref())?);
+    let bytes = Bytes::from(PackageArchive::encode(head, &reached, None)?);
     let decoded = PackageArchive::decode_as(bytes.clone(), members[id].is_toolchain())?;
     Ok((bytes, decoded))
 }
@@ -121,4 +116,31 @@ pub(super) fn member_root(
         );
     }
     Ok(encoded[id].0)
+}
+
+impl Resolution {
+    /// The archive `hirsel pack` writes for member `id`, with the head's publisher documents
+    /// captured from the member's directory (G-51).
+    pub fn make_archive(&mut self, id: &Id) -> Result<(Bytes, PackageArchive), String> {
+        let dir = (self.workspace.members[id].manifest_path.parent()).map(|dir| {
+            if dir.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                dir
+            }
+        });
+        let head = member_root(&self.workspace.members, &mut self.encoded, id)?;
+        let entries = archive_entries(&self.published, &self.encoded, &self.libraries, head)?;
+        self.pack_minimums(&entries)?;
+        let docs = match dir {
+            Some(dir) => crate::package_docs::PackageDocs::capture(dir, head)
+                .map_err(|refusal| format!("pack: {}: {refusal}", dir.display()))?,
+            None => None,
+        };
+        let bytes = Bytes::from(PackageArchive::encode(head, &entries, docs.as_ref())?);
+        let decoded =
+            PackageArchive::decode_as(bytes.clone(), self.workspace.members[id].is_toolchain())?;
+        decoded.expect_root(id, head, "pack output")?;
+        Ok((bytes, decoded))
+    }
 }

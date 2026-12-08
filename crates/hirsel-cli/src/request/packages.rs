@@ -1,3 +1,5 @@
+#[path = "minimums.rs"]
+mod minimums;
 use super::{Opt, Outcome, Remote, Request, launch, run_compiler_request};
 use hirsel_cli_args::PrepareClosureOption;
 use hirsel_core_layout::OutputKind;
@@ -9,6 +11,7 @@ use hirsel_pkg::package_workspace::Workspace;
 use hirsel_pkg_registry::package_lock::{Lock, PackOutput};
 use hirsel_pkg_registry::package_resolve::Resolution;
 use hirsel_pkg_registry::package_sources::PackageSources;
+pub(super) use minimums::Minimums;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -47,6 +50,21 @@ pub(super) fn archive_path(
         Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+pub(super) fn input_paths<'a>(
+    path: Option<&'a Path>,
+    command: &str,
+    inspecting: bool,
+) -> std::io::Result<(Option<&'a Path>, Option<&'a str>)> {
+    let archive = archive_path(path, inspecting || command == "check")?;
+    let dependency = path
+        .filter(|_| inspecting)
+        .and_then(Path::to_str)
+        .filter(|name| {
+            hirsel_pkg::package_manifest::name::alias(name) && !Path::new(name).exists()
+        });
+    Ok((archive, dependency))
 }
 
 pub(super) fn app_directory(

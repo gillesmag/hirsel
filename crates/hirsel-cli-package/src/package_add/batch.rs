@@ -173,6 +173,7 @@ pub(super) fn add(
         }
     }
     plan.registry = crate::package_update::plan::registry_heads(registry);
+    plan.held = registry.held(&trial);
     let unchanged = writes.values().all(|write| !write.changes());
     let result = if unchanged { "unchanged" } else { "added" };
     let reports = bindings

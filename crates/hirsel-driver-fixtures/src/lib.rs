@@ -112,7 +112,7 @@ impl<C: PackageCommand> PackageLaw<C> {
         self.write(
             &format!("{dir}/hirsel.hcfg"),
             format!(
-                "pkg_v1.Package(name: {name:?}, version: {version:?}, min_hirsel: \"0.4.4\", charge: ChargeV1, {fields})\n"
+                "pkg_v1.Package(name: {name:?}, version: {version:?}, min_hirsel: \"0.5.0\", charge: ChargeV1, {fields})\n"
             ),
         );
     }
@@ -275,9 +275,9 @@ impl<C: PackageCommand> PackageLaw<C> {
 }
 
 pub const PACKAGE_X: &str =
-    "sha256:605e02d107f5db0e3eca2716032b9e8ce9e29f0ffb0043f3c889c1621af0f803";
+    "sha256:bdc59640da37001cd0e4e50c90e836a1c388e8262ed62a0a48a0f09c60b88df4";
 pub const PACKAGE_Y: &str =
-    "sha256:e2925633321869dc27ae9c6cc0896c60bd725623b7583c98fd1371a816254f72";
+    "sha256:b53312b9ae6eedeb2cfebca299ee90576dde68e76bb23d18193450ff2948b5b4";
 pub const PACKAGE_X_SOURCE: &str = "pub fn version() -> u64 { 1u64 }\n";
 pub const PACKAGE_Y_SOURCE: &str = "pub fn version() -> u64 { 2u64 }\n";
 pub const PACKAGE_MAIN: &str = "pub fn main() -> Result[(), Exit] { Ok(()) }\n";
@@ -323,7 +323,7 @@ fn falsified() -> Result[(), ()] {
 "#;
 
 pub const PACKAGE_W: &str =
-    "sha256:80a83ca8ae0190eecddd2e8c986ee5bf35049e9f947a41480d485b3bafc1e5c5";
+    "sha256:7e742dd408aafff057a3b0439b2d1b911dd8852806776aa2d87a9523e46a7036";
 pub const PACKAGE_D: &str =
     "sha256:d6b977b9aac2eff6221bc0c8ce7a483e0ce8a59de9ea87d02a637fb306e85e29";
 

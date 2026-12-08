@@ -69,6 +69,9 @@ impl EditReceipt {
     ) -> Result<(), Failure> {
         if !self.json {
             plan.print_graph_delta();
+            for held in &plan.held {
+                println!("{held}");
+            }
         }
         let plan = serde_json::to_value(plan).map_err(|e| Failure::input("plan", e))?;
         let intent = serde_json::to_value(&self.intent).map_err(|e| Failure::input("intent", e))?;

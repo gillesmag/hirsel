@@ -502,7 +502,8 @@ fn add(
             })?,
         );
     }
-    plan.registry = crate::package_update::plan::registry_heads(&registry);
+    plan.registry = crate::package_update::plan::registry_heads(registry);
+    plan.held = registry.held(&trial);
     let mut denial = None;
     if let Some(checked) = checked {
         let prior = baseline

@@ -1,3 +1,4 @@
+mod minimum_laws;
 use crate::registry_laws::{Server, auth, bundle, compress, frame_path, hex, merkle, note, route};
 use hirsel_native_fixtures::process::{request_command_at, tape_request_output};
 use hirsel_pkg::package_content::{Binding, Content, Id, Root, Source};
@@ -55,14 +56,26 @@ impl Catalog<'_> {
         time: u64,
         bindings: BTreeMap<String, (Id, Binding)>,
     ) -> Root {
-        let (id, version, root, bytes) = library(name, version, source, bindings);
+        self.publish_at(name, version, source, time, bindings, "0.4.4")
+    }
+
+    fn publish_at(
+        &mut self,
+        name: &str,
+        version: &str,
+        source: &str,
+        time: u64,
+        bindings: BTreeMap<String, (Id, Binding)>,
+        minimum: &str,
+    ) -> Root {
+        let (id, version, root, bytes) = library_at(name, version, source, bindings, minimum);
         self.server
             .serve(HOST, &frame_path(root), compress(&bytes, 1, false));
         let row = json!([
             "release",
             id.to_string(),
             version.to_string(),
-            "0.4.4",
+            minimum,
             hex(&root.0),
             "fixture",
             null,
@@ -78,7 +91,7 @@ impl Catalog<'_> {
         let size = self.rows.len();
         self.hints.entry(name.into()).or_default().push(json!([
             version.to_string(),
-            "0.4.4",
+            minimum,
             index.to_string(),
             size.to_string()
         ]));
@@ -109,6 +122,16 @@ fn library(
     source: &str,
     bindings: BTreeMap<String, (Id, Binding)>,
 ) -> (Id, Version, Root, Vec<u8>) {
+    library_at(name, version, source, bindings, "0.4.4")
+}
+
+fn library_at(
+    name: &str,
+    version: &str,
+    source: &str,
+    bindings: BTreeMap<String, (Id, Binding)>,
+    minimum: &str,
+) -> (Id, Version, Root, Vec<u8>) {
     let version = Version::parse(version).unwrap();
     let id = Id {
         name: name.into(),
@@ -118,7 +141,7 @@ fn library(
     let content = Content {
         id: id.clone(),
         version: version.clone(),
-        min_hirsel: hirsel_core_ids::hirsel_version::Core::minimum_base(),
+        min_hirsel: hirsel_core_ids::hirsel_version::Core::parse(minimum).unwrap(),
         bindings,
         files: [(
             format!("{module}.hirsel"),

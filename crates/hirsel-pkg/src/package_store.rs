@@ -302,12 +302,31 @@ fn capture_entries(
     hirsel_host_tools::prefault_capture(&mut buffer.spare_capacity_mut()[..total]);
     for (root, file, length) in files.drain(..) {
         let tail = buffer.split_off(length + 1);
-        results.insert(root, Ok(capture(file, length, root, buffer)));
+        results.insert(root, capture(file, length, root, buffer));
         buffer = tail;
     }
 }
 
-fn capture(file: File, length: usize, root: Root, mut buffer: BytesMut) -> Entry {
+#[derive(Debug)]
+pub struct UnsatisfiedMinimum {
+    pub subject: Option<(Id, crate::package_manifest::name::Version)>,
+    pub required: hirsel_core_ids::hirsel_version::Core,
+    pub running: &'static hirsel_core_ids::hirsel_version::HirselVersion,
+}
+
+impl std::fmt::Display for UnsatisfiedMinimum {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "requires Hirsel {} or later; this is Hirsel {}",
+            self.required, self.running
+        )
+    }
+}
+
+impl std::error::Error for UnsatisfiedMinimum {}
+
+fn capture(file: File, length: usize, root: Root, mut buffer: BytesMut) -> io::Result<Entry> {
     let needed = length + 1;
     let spare = &mut buffer.spare_capacity_mut()[..needed];
     let mut read = 0;
@@ -316,21 +335,29 @@ fn capture(file: File, length: usize, root: Root, mut buffer: BytesMut) -> Entry
             Ok(([], _)) => break,
             Ok((filled, _)) => read += filled.len(),
             Err(rustix::io::Errno::INTR) => continue,
-            Err(_) => return Entry::Damaged,
+            Err(_) => return Ok(Entry::Damaged),
         }
     }
     if read != length {
-        return Entry::Damaged;
+        return Ok(Entry::Damaged);
     }
     // SAFETY: read initialized exactly the first length bytes, leaving the EOF probe.
     unsafe { buffer.set_len(length) };
     let encoded = buffer.freeze();
     if Root::of(&encoded) != root {
-        return Entry::Damaged;
+        return Ok(Entry::Damaged);
     }
-    match Content::decode_as(&encoded, false) {
-        Ok(content) => Entry::Present(Library { content, encoded }),
-        Err(_) => Entry::Damaged,
+    let running = crate::installed::running_version()?;
+    match Content::decode_for(&encoded, false, running) {
+        Ok(content) => Ok(Entry::Present(Library { content, encoded })),
+        Err(_) => match Content::unsatisfied_minimum(&encoded, running) {
+            Some(required) => Err(io::Error::other(UnsatisfiedMinimum {
+                subject: Content::minimum_subject(&encoded),
+                required,
+                running,
+            })),
+            None => Ok(Entry::Damaged),
+        },
     }
 }
 

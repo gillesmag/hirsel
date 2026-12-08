@@ -1,3 +1,4 @@
+mod library_frame;
 use super::*;
 use crate::package_docs::{DOCS, DOCS_LIMIT, DocsDigest, PackageDocs};
 use crate::publication_closure::{BundleReader, Key, LIBRARY, LOCK, write_header};
@@ -278,7 +279,22 @@ fn library_entry(
             "closure key {claimed} does not match computed {root}"
         ));
     }
-    let content = Content::decode_as(&encoded, toolchain)?;
+    decode_verified(root, encoded, toolchain)
+}
+
+fn decode_verified(root: Root, encoded: Bytes, toolchain: bool) -> Result<Library, String> {
+    let running = crate::installed::running_version().map_err(|error| error.to_string())?;
+    if let Some(required) = Content::unsatisfied_minimum(&encoded, running) {
+        let subject = Content::minimum_subject(&encoded).map_or_else(
+            || root.to_string(),
+            |(id, version)| format!("{id} {version}"),
+        );
+        return Err(format!(
+            "{subject} requires Hirsel {required} or later; this is Hirsel {running}\n  {}",
+            hirsel_core_ids::hirsel_version::minimum_remedy()
+        ));
+    }
+    let content = Content::decode_for(&encoded, toolchain, running)?;
     Ok(Library { content, encoded })
 }
 
@@ -401,36 +417,6 @@ pub(crate) fn archive_file(path: &Path, limit: usize) -> io::Result<std::fs::Fil
         return Err(io::Error::other(format!("over the limit of {limit} bytes")));
     }
     Ok(file)
-}
-
-impl Library {
-    pub fn read_frame(reader: impl Read, len: Option<u64>) -> Result<(Root, Self), String> {
-        Self::read_frame_observed(reader, len, |_, _, _| {})
-    }
-
-    fn read_frame_observed(
-        reader: impl Read,
-        len: Option<u64>,
-        observe: impl FnMut(&Vec<u8>, usize, &DCtx<'_>),
-    ) -> Result<(Root, Self), String> {
-        if len.is_some_and(|len| len > FRAME_LIMIT as u64) {
-            return Err("compressed frame exceeds 65 MiB".into());
-        }
-        let mut decoder = DCtx::try_create().ok_or("could not allocate a Zstandard decoder")?;
-        decoder
-            .set_parameter(DParameter::WindowLogMax(WINDOW_LOG))
-            .map_err(zstd_safe::get_error_name)?;
-        let (root, encoded) = entry(
-            reader.take(FRAME_LIMIT as u64 + 1),
-            len.map(|len| len as usize),
-            &mut 0,
-            ARCHIVE_LIMIT,
-            &mut decoder,
-            observe,
-        )?;
-        let content = Content::decode_as(&encoded, false)?;
-        Ok((root, Self { content, encoded }))
-    }
 }
 
 fn key(root: Root) -> Key {
@@ -723,6 +709,7 @@ mod short_reads {
         let decoded = Library::read_frame_observed(
             &mut reader,
             known.then_some(frame.len() as u64),
+            None,
             |buf, chunk, decoder| {
                 observations.push((buf.len(), buf.capacity(), chunk + decoder.sizeof()));
             },
@@ -859,9 +846,10 @@ mod short_reads {
     pub(super) fn discovered(frame: &[u8], max_read: usize, expect: Option<&str>) -> String {
         let id = "discovered";
         let mut inflated = 0;
-        let answer = Library::read_frame_observed(frame, Some(frame.len() as u64), |buf, _, _| {
-            inflated = buf.len()
-        });
+        let answer =
+            Library::read_frame_observed(frame, Some(frame.len() as u64), None, |buf, _, _| {
+                inflated = buf.len()
+            });
         let (expected, observation) = match answer {
             Ok((root, library)) => (
                 Expected::Decoded {

@@ -86,7 +86,7 @@ depndencies: [],
         .err()
         .unwrap();
     assert!(
-        err.contains("demo/hirsel.hcfg:7:5: unknown field `depndencies`"),
+        err.contains("demo/hirsel.hcfg:7:1: unknown field `depndencies`"),
         "{err}"
     );
     assert!(err.contains("did you mean `dependencies`?"), "{err}");

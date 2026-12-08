@@ -216,8 +216,20 @@ pub const CONTENT_VERSION: u64 = 5;
 /// The first Hirsel that reads [`CONTENT_VERSION`]: `pack` refuses a member whose
 /// minimum is below it (MIN-6), so an older Hirsel meeting this encoding always
 /// reports the unsatisfied minimum rather than an unknown version.
-pub fn encoding_first_reader() -> Core {
-    Core::minimum_base()
+pub const fn encoding_first_reader() -> Core {
+    Core::new(0, 5, 0)
+}
+
+/// Refuse a package declaration that promises compatibility with an earlier reader.
+pub fn check_encoding_minimum(declared: Core, manifest: &std::path::Path) -> Result<(), String> {
+    let first = encoding_first_reader();
+    if declared != Core::LOCAL && declared < first {
+        return Err(format!(
+            "{}: min_hirsel: this Hirsel writes package encoding {CONTENT_VERSION}, which Hirsel {first} first reads; declare at least \"{first}\"",
+            manifest.display(),
+        ));
+    }
+    Ok(())
 }
 
 /// How a binding of `C` binds its dependency (packages section 1, item 4).
@@ -349,10 +361,42 @@ impl Content {
         (!running.satisfies(minimum)).then_some(minimum)
     }
 
+    /// The identity prefix of a known encoding, useful to name the subject of a
+    /// minimum refusal without interpreting any of its bindings or source bytes.
+    pub fn minimum_subject(bytes: &Bytes) -> Option<(Id, Version)> {
+        let mut input = Reader::new(bytes, CONTENT_LIMIT).ok()?;
+        let (encoding, _) = leading_items(&mut input).ok()?;
+        if encoding != CONTENT_VERSION {
+            return None;
+        }
+        let name = input.text().ok()?;
+        if !names::scoped(name) {
+            return None;
+        }
+        let mut number = || input.number(u32::MAX as u64).ok().map(|n| n as u32);
+        let (major, minor, patch) = (number()?, number()?, number()?);
+        let pre = input.text().ok()?;
+        if !pre.is_empty() && !names::prerelease(pre) {
+            return None;
+        }
+        Some((
+            Id {
+                name: name.to_owned(),
+                major,
+            },
+            Version {
+                major,
+                minor,
+                patch,
+                pre: pre.to_owned(),
+            },
+        ))
+    }
+
     /// `decode_as` as the toolchain `running` reads it. Items 1 and 2 come first, and
-    /// decide in order (MIN-3): an encoding version below 4 is unknown; a minimum
-    /// `running` does not satisfy is refused whatever follows it; an encoding version
-    /// above 4 is unknown.
+    /// decide in order (MIN-3): an encoding version below 5 is unknown; a minimum
+    /// `running` does not satisfy is refused whatever follows it; a later encoding
+    /// is unknown.
     pub fn decode_for(
         bytes: &Bytes,
         toolchain: bool,

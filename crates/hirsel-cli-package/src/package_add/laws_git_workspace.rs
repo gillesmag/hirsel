@@ -75,7 +75,7 @@ pkg_v1.Lock(
         (\"fixture.test/json@1\", LockRow(
             kind: Published(
                 version: \"1.0.0\",
-                root: \"sha256:605e02d107f5db0e3eca2716032b9e8ce9e29f0ffb0043f3c889c1621af0f803\",
+                root: \"sha256:bdc59640da37001cd0e4e50c90e836a1c388e8262ed62a0a48a0f09c60b88df4\",
                 source: Via(\"fixture.test/wrap@1\"),
             ),
             edges: [],
@@ -83,8 +83,8 @@ pkg_v1.Lock(
         (\"fixture.test/wrap@1\", LockRow(
             kind: Published(
                 version: \"1.0.0\",
-                root: \"sha256:80a83ca8ae0190eecddd2e8c986ee5bf35049e9f947a41480d485b3bafc1e5c5\",
-                source: Git(url: \"https://alpha.test/r1\", rev: \"10db31da08f6c22e51d217d4502d215ca1b54582\", dir: Some(\"wrap\")),
+                root: \"sha256:7e742dd408aafff057a3b0439b2d1b911dd8852806776aa2d87a9523e46a7036\",
+                source: Git(url: \"https://alpha.test/r1\", rev: \"1f49119bdd93be5d704afef76b1582707a24ef3c\", dir: Some(\"wrap\")),
             ),
             edges: [\"fixture.test/json@1\"],
         )),

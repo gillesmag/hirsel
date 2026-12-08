@@ -33,6 +33,8 @@ pub fn select(
             ..graph
         };
         let paths = best_paths(&graph, &libraries);
+        let bounds = MinimumBounds::from_graph(&graph, &libraries);
+        let running = MinimumBound::running()?;
         let mut next = Selections::new();
         let mut young = direct_trials.clone();
         let logged = logged_floors(&graph, &libraries, &declared, &paths);
@@ -69,6 +71,7 @@ pub fn select(
                     let selected = registry.select(
                         &query,
                         Some((&origin, current, &id.name)),
+                        |id| bounds.get(id).or(running.as_ref()),
                         |root, v| edges.iter().all(|e| e.accepts(root, v)),
                     )?;
                     let selected = selected.for_trial(store, &mut young)?;

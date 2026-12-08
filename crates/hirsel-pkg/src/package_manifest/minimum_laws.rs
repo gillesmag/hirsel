@@ -12,7 +12,7 @@ fn minimum_hirsel_is_read_before_the_schema() {
     };
     let future = ", later_field: Some(Later(depth: 3))";
     let unsatisfied = "app/hirsel.hcfg: min_hirsel: fixture.test/demo@2 requires Hirsel 9.0.0 or later; \
-                   this is Hirsel 0.5.0-pre\n  to upgrade, run: hirsel upgrade";
+                   this is Hirsel 0.5.0-pre";
     let released = HirselVersion::from_release(Some("v0.5.0-pre")).unwrap();
     let local = HirselVersion::from_release(None).unwrap();
     let nested = format!(

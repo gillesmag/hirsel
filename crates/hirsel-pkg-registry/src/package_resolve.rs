@@ -11,9 +11,10 @@ mod directory;
 pub use directory::open_directory;
 mod guest_archives;
 mod minimums;
+pub use minimums::{MinimumBound, MinimumBounds};
 mod pins;
 use crate::package_workspace::supply;
-use archive::{archive_entries, assemble, member_root};
+use archive::{archive_entries, git_archive, member_root};
 pub(crate) use pins::via;
 use pins::{incoming, source, toolchain_bound};
 
@@ -154,12 +155,20 @@ fn best_paths(graph: &Graph, libraries: &Libraries) -> Paths {
                 .filter_map(|(id, edge)| matches!(edge, Edge::Member).then_some(id))
         })
         .collect();
-    let mut queue: BTreeSet<_> = members
+    let queue = members
         .iter()
         .filter(|(id, member)| !bound.contains(*id) && !member.supplied())
         .map(|(id, _)| id)
         .map(|id| (1, vec![id.clone()], Node::Member(id.clone())))
         .collect();
+    walk_paths(graph, libraries, queue)
+}
+
+fn walk_paths(
+    graph: &Graph<'_>,
+    libraries: &Libraries,
+    mut queue: BTreeSet<(usize, Vec<Id>, Node)>,
+) -> Paths {
     let mut paths = BTreeMap::new();
     while let Some((_, path, node)) = queue.pop_first() {
         if paths.contains_key(&node) {
@@ -352,7 +361,22 @@ fn acquire(
                         Some(_) if !store.cache.supplies(source, root)? => Entry::Missing,
                         Some(library) => Entry::Present(library?),
                         None => match entries.remove(&root) {
-                            Some(entry) => match entry? {
+                            Some(entry) => match entry.map_err(|error| -> Failure {
+                                if let Some(minimum) = error.get_ref().and_then(|error| {
+                                    error.downcast_ref::<hirsel_pkg::package_store::UnsatisfiedMinimum>()
+                                }) {
+                                    let paths = best_paths(graph, &libraries);
+                                    let required_by = paths.get(&Node::Published(id.clone(), root))
+                                        .map(|path| format!("\n  required by: {}", path_text(path)))
+                                        .unwrap_or_default();
+                                    let subject = minimum.subject.as_ref().filter(|(named, _)| named == &id)
+                                        .map_or_else(|| id.to_string(), |(_, version)| format!("{id} {version}"));
+                                    return format!("{subject} {minimum}{required_by}\n  {}",
+                                        hirsel_core_ids::hirsel_version::minimum_remedy(),
+                                    ).into();
+                                }
+                                error.into()
+                            })? {
                                 Entry::Present(_) if !store.cache.supplies(source, root)? => {
                                     Entry::Missing
                                 }
@@ -473,6 +497,7 @@ fn settle(
             );
         }
     }
+    minimums::check(graph, libraries)?;
     Ok((toolchain, published))
 }
 
@@ -733,13 +758,12 @@ pub fn pack_members(
     };
     let (_, published) = settle(&graph, &libraries, &mut encoded, None)?;
     guest_archives::check(pins, &published)?;
-    Ok(assemble(
+    Ok(git_archive(
         &published,
         &members,
         &mut encoded,
         &libraries,
         id,
-        |_| Ok(None),
     )?)
 }
 
@@ -956,33 +980,6 @@ impl Resolution {
     #[cfg(test)]
     fn member_root(&mut self, id: &Id) -> Result<Root, String> {
         member_root(&self.workspace.members, &mut self.encoded, id)
-    }
-
-    /// The archive `hirsel pack` writes for member `id`, with the head's publisher documents
-    /// captured from the member's directory (G-51).
-    pub fn make_archive(&mut self, id: &Id) -> Result<(Bytes, PackageArchive), String> {
-        let dir = (self.workspace.members[id].manifest_path.parent()).map(|dir| {
-            if dir.as_os_str().is_empty() {
-                Path::new(".")
-            } else {
-                dir
-            }
-        });
-        let (bytes, decoded) = assemble(
-            &self.published,
-            &self.workspace.members,
-            &mut self.encoded,
-            &self.libraries,
-            id,
-            |head| match dir {
-                Some(dir) => crate::package_docs::PackageDocs::capture(dir, head)
-                    .map_err(|refusal| format!("pack: {}: {refusal}", dir.display())),
-                None => Ok(None),
-            },
-        )?;
-        decoded.expect_root(id, decoded.head, "pack output")?;
-        self.pack_minimums(&decoded, crate::package_content::encoding_first_reader())?;
-        Ok((bytes, decoded))
     }
 }
 
