@@ -94,6 +94,9 @@ fn run(
         );
     }
     let root = invocation.positional.as_deref().unwrap_or(".");
+    let _workspace = (invocation.command.name == "test").then(|| {
+        hirsel_guard::process_memory_context(format_args!("discovering workspace tests in {root}"))
+    });
     let manifest = read_root(root)?.ok_or_else(|| {
         format!(
             "{root}/{MANIFEST}: --workspace needs a workspace root; this is no workspace manifest"
@@ -251,6 +254,13 @@ fn run_manifest(
                     let _turn = turn.wait(k);
                     return Ok((MemberResult::Skipped(*reason), Vec::new()));
                 }
+                // Workspace tests prepare and run one member at a time. Give
+                // backend workers the same diagnostic label as the member thread.
+                let preparing = test_mode.then(|| {
+                    hirsel_guard::process_memory_context(format_args!(
+                        "preparing workspace tests for {root}/{member}"
+                    ))
+                });
                 if test_mode {
                     let mut sets = hirsel_core_driver::working_sets::sets();
                     sets.begin(hirsel_core_driver::working_sets::Input::Package(
@@ -264,6 +274,12 @@ fn run_manifest(
                     .map(Vec::as_slice);
                 let (result, session, printed, misses) =
                     run_member(compiler, &invocation, &root, member, selectors);
+                drop(preparing);
+                let _running = test_mode.then(|| {
+                    hirsel_guard::process_memory_context(format_args!(
+                        "running workspace tests for {root}/{member}"
+                    ))
+                });
                 // A test session stays on the thread that built it.
                 let _turn = turn.wait(k);
                 print_member_output(printed, list || json, Some(member))?;

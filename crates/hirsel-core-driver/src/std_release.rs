@@ -448,7 +448,7 @@ fn lower<U: LowerUnit>(
     };
     if prebuilt {
         for module in modules {
-            let _context = hirsel_guard::process_memory_context(format!(
+            let _context = hirsel_guard::process_memory_context(format_args!(
                 "prebuilding release code for {} ({} roots, {} instances)",
                 module.roots[0].definition,
                 module.roots.len(),

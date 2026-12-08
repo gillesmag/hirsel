@@ -56,7 +56,7 @@ thread_local! {
     static MEMORY_CONTEXT_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// The work a thread without its own context does for the process.
-static PROCESS_CONTEXT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+static PROCESS_CONTEXT: std::sync::Mutex<Line> = std::sync::Mutex::new(Line::new());
 /// Whether PROCESS_CONTEXT has been locked. Its first lock allocates on Darwin (std boxes the
 /// pthread mutex), so the refusal path locks it only once this is set, as MEMORY_CONTEXT_USED.
 static PROCESS_CONTEXT_USED: std::sync::atomic::AtomicBool =
@@ -82,17 +82,20 @@ pub fn with_memory_context<R>(doing: String, work: impl FnOnce() -> R) -> R {
 /// Name the work the process does, as `doing`, for every thread that has no
 /// context of its own (such as the workers a foreign library like LLVM
 /// starts), until the returned value is dropped.
-pub fn process_memory_context(doing: String) -> ProcessMemoryContext {
-    ProcessMemoryContext(swap_process_context(doing))
+pub fn process_memory_context(doing: std::fmt::Arguments<'_>) -> ProcessMemoryContext {
+    use std::fmt::Write;
+    let mut label = Line::new();
+    let _ = label.write_fmt(doing);
+    ProcessMemoryContext(swap_process_context(label))
 }
 /// Restores the previous process context when dropped.
-pub struct ProcessMemoryContext(String);
+pub struct ProcessMemoryContext(Line);
 impl Drop for ProcessMemoryContext {
     fn drop(&mut self) {
-        swap_process_context(std::mem::take(&mut self.0));
+        swap_process_context(std::mem::replace(&mut self.0, Line::new()));
     }
 }
-fn swap_process_context(doing: String) -> String {
+fn swap_process_context(doing: Line) -> Line {
     let mut context = PROCESS_CONTEXT
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
@@ -558,8 +561,14 @@ struct Line {
     bytes: [u8; 512],
     len: usize,
 }
+impl std::fmt::Write for Line {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.text(s.as_bytes());
+        Ok(())
+    }
+}
 impl Line {
-    fn new() -> Self {
+    const fn new() -> Self {
         Line {
             bytes: [0; 512],
             len: 0,
@@ -776,9 +785,9 @@ fn limit_reached(failed: impl FnOnce(&mut Line)) -> ! {
     if !named
         && PROCESS_CONTEXT_USED.load(Ordering::Acquire)
         && let Ok(doing) = PROCESS_CONTEXT.try_lock()
-        && !doing.is_empty()
+        && doing.len != 0
     {
-        line.text(b" while ").text(doing.as_bytes());
+        line.text(b" while ").text(&doing.bytes[..doing.len]);
     }
     line.text(
         b". Under Buck2 the limit is the test's measured reservation \

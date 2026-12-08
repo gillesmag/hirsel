@@ -12,6 +12,11 @@ directory. The generator writes the shared client and declarations in the siblin
 both use `web/dist/sdk/client`. If the existing client files differ from those
 in the toolchain, generate the SDKs under a fresh parent. A minimal
 `package.json` marks the emitted JavaScript as ES modules for Node.
+Use `--browser-only` with native `sdk ts` or `sdk ts-protocol` for a plain ESM
+asset tree. It omits `package.json` and, for native bindings, the sibling client's
+`node.js` and `node.d.ts`. It leaves browser assets and their inventories unchanged.
+Generate into a separate tree from Node-enabled output. This option does not apply
+to freestanding Wasm exports, which use `--package NAME` to add package metadata.
 The output contains `manifest.json` from the same Describe response.
 Each generated directory has a `modules.json` array of its public asset paths.
 Paths are relative to that directory. `std.wsock.Site` with `sdk: true` serves

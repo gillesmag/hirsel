@@ -1423,6 +1423,10 @@ thread's stack. The compiler itself stayed within its limit, so the build
 fails with its usual status, not 71. Any other tool failure reports the
 tool's exit status or signal and its standard error.
 
+If the compiler reaches its own limit during `test --workspace`, it exits 71
+and prints the workspace member and phase in progress to standard error, if
+known. It does not emit a completed JSON test verdict.
+
 A request that panics fails alone: its client is answered with status 101,
 and the server drops every remembered derivation, since the request may
 have left one half made, and serves the next request. After each request,

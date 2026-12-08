@@ -784,27 +784,83 @@ fn generate_with_frame(
     browser::manifest(&mut files)?;
     Ok(files)
 }
+/// How to publish a TypeScript SDK. Browser-only output is plain ESM with no
+/// package metadata or Node entry point.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TsOutput {
+    #[default]
+    Packaged,
+    BrowserOnly,
+}
+
 /// Generate the shared TypeScript protocol sources independently of any Place.
 pub fn write_ts_protocol(frame_schema: &[u8], out: &Path) -> Result<(), Error> {
+    write_ts_protocol_as(frame_schema, out, TsOutput::Packaged)
+}
+
+pub fn write_ts_protocol_as(
+    frame_schema: &[u8],
+    out: &Path,
+    format: TsOutput,
+) -> Result<(), Error> {
     let mut files = BTreeMap::from([
         ("codec.js".into(), RUNTIME.into()),
         ("codec.d.ts".into(), DECLARATIONS.into()),
     ]);
     protocol::emit(frame_schema, &mut files)?;
+    if format == TsOutput::BrowserOnly {
+        require_browser_output(out, &["package.json"])?;
+        files.remove("package.json");
+    }
     write_files(&files, out)
 }
 
 pub fn write(describe: &Describe, out: &Path) -> Result<(), Error> {
     let files = generate(describe)?;
-    write_place(&files, out)
+    write_place(&files, out, TsOutput::Packaged)
 }
 
 pub fn write_with_frame(describe: &Describe, frame_schema: &[u8], out: &Path) -> Result<(), Error> {
-    let files = generate_with_frame(describe, frame_schema)?;
-    write_place(&files, out)
+    write_with_frame_as(describe, frame_schema, out, TsOutput::Packaged)
 }
 
-fn write_place(files: &BTreeMap<String, String>, out: &Path) -> Result<(), Error> {
+pub fn write_with_frame_as(
+    describe: &Describe,
+    frame_schema: &[u8],
+    out: &Path,
+    format: TsOutput,
+) -> Result<(), Error> {
+    let mut files = generate_with_frame(describe, frame_schema)?;
+    if format == TsOutput::BrowserOnly {
+        require_browser_output(out, &["package.json"])?;
+        files.remove("package.json");
+    }
+    write_place(&files, out, format)
+}
+
+fn require_browser_output(dir: &Path, absent: &[&str]) -> Result<(), Error> {
+    for name in absent {
+        let path = dir.join(name);
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+            Ok(_) => {
+                return Err(format!(
+                    "{}: use a fresh output tree for --browser-only",
+                    path.display()
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_place(
+    files: &BTreeMap<String, String>,
+    out: &Path,
+    format: TsOutput,
+) -> Result<(), Error> {
     let name = out
         .file_name()
         .ok_or("SDK output must name a Place directory")?;
@@ -824,7 +880,7 @@ fn write_place(files: &BTreeMap<String, String>, out: &Path) -> Result<(), Error
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    browser::write_client(parent)?;
+    browser::write_client(parent, format)?;
     publish::place(out, files, &["http.js", "http.d.ts"])
 }
 

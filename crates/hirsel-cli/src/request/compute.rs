@@ -35,6 +35,9 @@ pub(super) fn sdk(
             S::Backend(v) => Opt::Backend(v),
             S::Libraries(v) => Opt::Libraries(v),
             S::Store(v) => Opt::Store(v),
+            S::BrowserOnly => {
+                return Err("sdk ts --browser-only applies only to native Places".into());
+            }
             S::Package(v) => {
                 package_name = Some(v);
                 continue;

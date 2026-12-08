@@ -1,5 +1,6 @@
 mod explain;
 mod fleet;
+mod sdk;
 
 use crate::{Action, parse};
 

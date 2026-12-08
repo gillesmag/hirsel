@@ -562,6 +562,22 @@ fn sdk_event_entry_contract() {
         files
     }
     assert_eq!(contents(first.path()), contents(second.path()));
+    let browser = tempfile::tempdir().unwrap();
+    let browser_place = browser.path().join("place");
+    write_with_frame_as(&extended, frame, &browser_place, TsOutput::BrowserOnly).unwrap();
+    // The shared client is reused by every Place in this SDK tree.
+    write_with_frame_as(&extended, frame, &browser_place, TsOutput::BrowserOnly).unwrap();
+    assert!(write_with_frame_as(&extended, frame, &place, TsOutput::BrowserOnly).is_err());
+    let mut expected = contents(first.path());
+    for name in [
+        "place/package.json",
+        "client/package.json",
+        "client/node.js",
+        "client/node.d.ts",
+    ] {
+        assert!(expected.remove(Path::new(name)).is_some(), "{name}");
+    }
+    assert_eq!(contents(browser.path()), expected);
     let mut watch_key = feed.identity.clone();
     watch_key.extend(0x679b0e2adaf39430u64.to_le_bytes());
     watch_key.extend(fp.to_le_bytes());
@@ -585,6 +601,12 @@ fn sdk_event_entry_contract() {
     extended.bindings.clear();
     let protocol = place.join("protocol");
     write_ts_protocol(frame, &protocol).unwrap();
+    let browser_protocol = browser_place.join("protocol");
+    write_ts_protocol_as(frame, &browser_protocol, TsOutput::BrowserOnly).unwrap();
+    let mut expected = contents(&protocol);
+    assert!(expected.remove(Path::new("package.json")).is_some());
+    assert_eq!(contents(&browser_protocol), expected);
+    assert!(write_ts_protocol_as(frame, &protocol, TsOutput::BrowserOnly).is_err());
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     assert_eq!(
         contents(&protocol),

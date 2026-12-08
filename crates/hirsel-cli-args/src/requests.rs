@@ -476,6 +476,7 @@ pub enum ComputeParityOption {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SdkOption {
+    BrowserOnly,
     Setting(String),
     Backend(String),
     Cc(String),

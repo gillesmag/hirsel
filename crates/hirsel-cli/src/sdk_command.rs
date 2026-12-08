@@ -2,7 +2,7 @@
 use crate::launch_settings as settings;
 use hirsel_bundled::FRAME_SCHEMA;
 use hirsel_cli_args::{Request, SdkOption as Opt};
-use hirsel_sdk::{Describe, manifest_json, write_with_frame};
+use hirsel_sdk::{Describe, TsOutput, manifest_json, write_with_frame_as};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -20,6 +20,7 @@ pub struct Options {
     pub timeout: Duration,
     pub n_place: u64,
     pub build: Vec<String>,
+    ts_output: TsOutput,
 }
 impl Options {
     pub fn read(invocation: Request<Opt>) -> Result<Self, Error> {
@@ -35,11 +36,13 @@ impl Options {
             })?
             .into();
         let mut out = None;
+        let mut ts_output = TsOutput::default();
         let mut settings = settings::Assignments::default();
         let mut build = Vec::new();
         for option in invocation.options {
             match option {
                 Opt::Output(text) => out = Some(PathBuf::from(text)),
+                Opt::BrowserOnly => ts_output = TsOutput::BrowserOnly,
                 Opt::Package(_) => {
                     return Err("sdk ts --package applies only to Wasm exports".into());
                 }
@@ -119,6 +122,7 @@ impl Options {
             timeout,
             n_place,
             build,
+            ts_output,
         })
     }
 }
@@ -131,6 +135,11 @@ pub fn run(options: Options) -> Result<i32, Error> {
 
 pub(crate) fn write_protocol(request: Request<Opt>) -> Result<(), Error> {
     let name = request.command.name;
+    let format = if request.options.contains(&Opt::BrowserOnly) {
+        TsOutput::BrowserOnly
+    } else {
+        TsOutput::Packaged
+    };
     let out = request
         .options
         .into_iter()
@@ -142,7 +151,7 @@ pub(crate) fn write_protocol(request: Request<Opt>) -> Result<(), Error> {
     if name == "sdk rust-protocol" {
         hirsel_sdk::write_rust_protocol(FRAME_SCHEMA, Path::new(&out))
     } else {
-        hirsel_sdk::write_ts_protocol(FRAME_SCHEMA, Path::new(&out))
+        hirsel_sdk::write_ts_protocol_as(FRAME_SCHEMA, Path::new(&out), format)
     }
 }
 
@@ -199,9 +208,10 @@ fn run_with(
     options: Options,
     describe: impl FnOnce(&Path, u64, Duration) -> Result<Vec<u8>, Error>,
 ) -> Result<i32, Error> {
+    let format = options.ts_output;
     launch_and_generate(options, describe, |description, out| {
         if let Some(out) = out {
-            write_with_frame(&description, FRAME_SCHEMA, &out)?;
+            write_with_frame_as(&description, FRAME_SCHEMA, &out, format)?;
         } else {
             let manifest: serde_json::Value = serde_json::from_str(&manifest_json(&description)?)?;
             let mut env = hirsel_cli_output::Envelope::read("sdk json");
@@ -277,6 +287,13 @@ mod tests {
     fn sdk_command_options() {
         let options = parse(&["sdk", "ts", "server", "-o", "bindings"]).unwrap();
         assert_eq!(options.out, Some(PathBuf::from("bindings")));
+        assert_eq!(options.ts_output, TsOutput::Packaged);
+        assert_eq!(
+            parse(&["sdk", "ts", "server", "--browser-only"])
+                .unwrap()
+                .ts_output,
+            TsOutput::BrowserOnly
+        );
         assert!(parse(&["sdk", "ts", "server", "--out", "bindings"]).is_err());
         assert_eq!(options.timeout, Duration::from_secs(10));
         assert_eq!(options.n_place, 16 * 1024 * 1024);
@@ -345,6 +362,7 @@ mod tests {
             timeout: Duration::from_secs(10),
             n_place: 7,
             build: vec![],
+            ts_output: TsOutput::Packaged,
         };
         let error = run_with(options, |_, n_place, _| {
             assert_eq!(n_place, 7);
@@ -373,6 +391,7 @@ mod tests {
                 timeout,
                 n_place,
                 build: vec![],
+                ts_output: TsOutput::Packaged,
             };
             assert_eq!(run(options).unwrap_err().to_string(), expected);
             assert_eq!(std::fs::read_to_string(&marker).unwrap(), "unchanged");

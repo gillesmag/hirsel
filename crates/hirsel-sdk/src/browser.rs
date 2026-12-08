@@ -94,13 +94,17 @@ pub(super) fn module_manifest<'a>(names: impl Iterator<Item = &'a str>) -> Resul
     Ok(format!("{}\n", serde_json::to_string(&modules)?))
 }
 
-pub(super) fn write_client(parent: &Path) -> Result<(), Error> {
+pub(super) fn write_client(parent: &Path, format: crate::TsOutput) -> Result<(), Error> {
     let client = parent.join("client");
+    let browser = format == crate::TsOutput::BrowserOnly;
     let mut files: BTreeMap<String, String> = SOURCES
         .iter()
+        .filter(|(name, _)| !browser || !matches!(*name, "node.js" | "node.d.ts"))
         .map(|&(name, source)| (name.into(), source.into()))
         .collect();
-    files.insert("package.json".into(), crate::ESM.into());
+    if !browser {
+        files.insert("package.json".into(), crate::ESM.into());
+    }
     let modules = module_manifest(
         files
             .keys()
@@ -121,6 +125,9 @@ pub(super) fn write_client(parent: &Path) -> Result<(), Error> {
                 ) => {}
             Err(error) => return Err(error.into()),
         }
+    }
+    if browser {
+        crate::require_browser_output(&client, &["package.json", "node.js", "node.d.ts"])?;
     }
     for (name, expected) in files {
         let path = client.join(name);

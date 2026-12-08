@@ -174,6 +174,7 @@ flags! {
     Json ["--json"] => "Print structured JSON.";
     DataSchema ["--schema"] "MODULE.FUNCTION" => "Read the document with this witness function of the owning package.";
     Package ["--package"] "NAME" => "Emit a named package.json for the freestanding Wasm SDK.";
+    BrowserOnly ["--browser-only"] => "Emit browser ESM without package.json or Node-only files (native TypeScript and protocol SDKs only).";
     DataPackage ["--package"] "NAME" => "Select the owning package when several register the document root.";
     FixMaybe ["--maybe"] => "Also apply fixes that need review.";
     FixPlaceholder ["--placeholder"] => "Also apply fixes that insert code the author must complete.";

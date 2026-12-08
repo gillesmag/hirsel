@@ -138,7 +138,7 @@ fn emit_release_image(
     joined.pack_module = options.output_kind == hirsel_core_layout::OutputKind::Module;
     joined.store_teardown = options.store_teardown;
     joined.coverage = options.coverage.clone();
-    let _context = hirsel_guard::process_memory_context(format!(
+    let _context = hirsel_guard::process_memory_context(format_args!(
         "building the release image of {}",
         instance.definition.0.name
     ));

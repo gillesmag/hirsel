@@ -279,6 +279,10 @@ fn an_os_enomem_under_the_limit_ends_the_process_with_the_message() {
         ),
         "{stderr}"
     );
+    assert!(
+        stderr.contains("while preparing workspace tests for ./packages/control"),
+        "{stderr}"
+    );
     assert!(!String::from_utf8_lossy(&output.stdout).contains("enomem returned"));
 }
 
@@ -292,7 +296,12 @@ fn os_enomem_child() {
         std::io::ErrorKind::OutOfMemory,
         "synthetic limit",
     ));
-    exit_on_os_exhausted(&std::io::Error::from_raw_os_error(libc::ENOMEM));
+    let _context = process_memory_context(format_args!(
+        "preparing workspace tests for ./packages/control"
+    ));
+    std::thread::spawn(|| exit_on_os_exhausted(&std::io::Error::from_raw_os_error(libc::ENOMEM)))
+        .join()
+        .unwrap();
     println!("enomem returned");
 }
 
