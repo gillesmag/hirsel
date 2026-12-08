@@ -955,20 +955,6 @@ fn approve_class_hub(
     }
 }
 
-// The verifier admits template admission `a` with the template's own verified `bindings`.
-fn template_grants(
-    mut r: Rig,
-    a: launcher.Attempt,
-    template: Bytes,
-    take bindings: List[launcher.Binding],
-) waits {
-    let mut summary = summary_of(1u64, 0u64, launcher.no_grants())
-    summary.bindings = take bindings
-    let mut events: List[launcher.Event] = list.new()
-    list.push(mut events, Admitted(a, clone(template), take summary, ""))
-    feed(mut r, take events)
-}
-
 // Template admission `a` assembles as `key` and passes its describe check.
 fn template_built(mut r: Rig, a: launcher.Attempt, key: Bytes) waits {
     template_assembles(mut r, a, key)
@@ -1058,12 +1044,13 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
         clone(secret_t),
         take vault_line,
     )
-    template_grants(mut r, secret_a, clone(secret_t), take sealed)
+    template_executor(mut r, secret_a, clone(secret_t), take sealed, Some("Secret"))
     template_built(mut r, secret_a, bytes_of(32u64, 24u8))
     expect(
         class_image_is(r, "vault", bytes_of(32u64, 24u8), "Secret"),
         "L2: a template reaching Secret did not record a dedicated image",
     )
+    env_executor_preview(mut r)
     // Nesting: a template declaring its own `Places` parameter (red when the template's grants
     // are not checked for Places).
     let nest_t = bytes_of(32u64, 25u8)

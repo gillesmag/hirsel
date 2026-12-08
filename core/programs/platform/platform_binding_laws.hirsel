@@ -12,7 +12,7 @@ fn class_template_secret_binding_admitted(c: Clock, rnd: Random) -> Result[(), (
     let secret_t = bytes_of(32u64, 26u8)
     let d = request_id(44u64)
     let a = approve_class_hub(mut r, clone(d), "sealed", clone(secret_t), sealed_line(secret_t))
-    template_grants(mut r, a, clone(secret_t), sealed_bindings(sealed_pin()))
+    template_executor(mut r, a, clone(secret_t), sealed_bindings(sealed_pin()), Some("Secret"))
     let why = match status_of(mut r, d) {
         Some(FailedPhase(_, text, _)) => text,
         _ => string.new(),
@@ -162,7 +162,7 @@ fn sealed_refused(
     let t = bytes_of(32u64, n)
     let d = request_id(int.widen(n))
     let a = approve_class_hub(mut r, clone(d), name, clone(t), sealed_line(t))
-    template_grants(mut r, a, clone(t), sealed_bindings(take secret))
+    template_executor(mut r, a, clone(t), sealed_bindings(take secret), Some("Secret"))
     let denied = match status_of(mut r, d) {
         Some(
             FailedPhase(class, text, _),
@@ -227,4 +227,71 @@ fn repos_bindings() -> List[launcher.Binding] {
 // A fixed class template of `recipe` whose line approves `bindings`.
 fn fixed_line(take recipe: Bytes, take bindings: List[launcher.Binding]) -> operator.ClassTemplate {
     FixedTemplate(operator.FixedLine(recipe: take recipe, bindings: take bindings))
+}
+
+// The verifier admits template admission `a` with the template's own verified `bindings`.
+fn template_grants(
+    mut r: Rig,
+    a: launcher.Attempt,
+    template: Bytes,
+    take bindings: List[launcher.Binding],
+) waits {
+    template_executor(mut r, a, template, take bindings, None)
+}
+
+fn template_executor(
+    mut r: Rig,
+    a: launcher.Attempt,
+    template: Bytes,
+    take bindings: List[launcher.Binding],
+    take dedicated: Option[String],
+) waits {
+    let mut summary = summary_of(1u64, 0u64, launcher.no_grants())
+    summary.bindings = take bindings
+    summary.dedicated = take dedicated
+    let mut events: List[launcher.Event] = list.new()
+    list.push(mut events, Admitted(a, clone(template), take summary, ""))
+    feed(mut r, take events)
+}
+
+fn env_executor_preview(mut r: Rig) waits {
+    let env_t = bytes_of(32u64, 27u8)
+    let mut env_bindings = repos_bindings()
+    list.push(mut env_bindings, bound(Env, 2u32, "env", ["LANG"], None))
+    let mut env_line = repos_class()
+    env_line.template = fixed_line(clone(env_t), clone(env_bindings))
+    let env_a = approve_class_hub(mut r, request_id(44u64), "process", clone(env_t), take env_line)
+    template_executor(mut r, env_a, clone(env_t), take env_bindings, Some("Env"))
+    template_built(mut r, env_a, bytes_of(32u64, 28u8))
+    expect(
+        class_image_is(r, "process", bytes_of(32u64, 28u8), "Env"),
+        "the class preview disagrees with the launcher's dedicated Env executor",
+    )
+    let rows = class_rows(r, "process")
+    let (param, row) = rows[0u64]
+    let preview = class_line(row_line(param, row), "ci", row_executor(row))
+    expect(
+        string.contains(preview, "(dedicated: reaches Env)")
+            && !string.contains(preview, "(packed)"),
+        "deploy preview printed the wrong executor for the admitted class",
+    )
+}
+
+// The verifier's summary of NEW (target "t", one place) beside OLD's recipe.
+fn summary_of(
+    root_limit: u64,
+    old_root_limit: u64,
+    take grants: launcher.Grants,
+) -> launcher.Summary {
+    launcher.Summary(
+        root_limit: root_limit,
+        old_root_limit: old_root_limit,
+        grants: take grants,
+        bindings: list.new(),
+        dedicated: None,
+        target: "t",
+        n_place: 1u64,
+        gate: None,
+        sizing: None,
+    )
 }

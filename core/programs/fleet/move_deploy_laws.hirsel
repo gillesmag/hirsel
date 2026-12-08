@@ -184,6 +184,7 @@ fn prepare_seat_deploy(
                     old_root_limit: SEAT_TASK_BYTES,
                     grants: platform.launcher.no_grants(),
                     bindings: list.new(),
+                    dedicated: None,
                     target: "x86_64-unknown-linux-gnu",
                     n_place: SEAT_BYTES,
                     gate: None,

@@ -1231,7 +1231,10 @@ fn template_described(
                 }
                 let built = ClassImage(
                     assembly: clone(key),
-                    executor: executor_of(summary.bindings),
+                    executor: match summary.dedicated {
+                        Some(reason) => Dedicated(string.from(reason)),
+                        None => Packed,
+                    },
                     digest: clone(description.digest),
                     target: string.from(summary.target),
                     n_place: summary.n_place,
@@ -1357,27 +1360,6 @@ fn template_assembled(
         now,
         mut out,
     )
-}
-
-// The executor a template's own verified bindings select (launch.md "Serving executor"): the
-// first secret-bearing or unconfined kind it binds names a dedicated process.
-fn executor_of(bindings: List[launcher.Binding]) -> Executor {
-    let mut kinds: List[launcher.GrantKind] = list.new()
-    list.push(mut kinds, Secret)
-    list.push(mut kinds, Cred)
-    list.push(mut kinds, Exec)
-    list.push(mut kinds, Foreign)
-    for kind in kinds {
-        if list.any(
-            bindings,
-            fn(b: launcher.Binding) -> bool {
-                b.kind == kind
-            },
-        ) {
-            return Dedicated(kind_name(kind))
-        }
-    }
-    Packed
 }
 
 fn sorted_unique(xs: List[String]) -> bool noalloc {

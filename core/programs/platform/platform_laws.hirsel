@@ -1150,24 +1150,6 @@ fn old_says(mut r: Rig, old: launcher.Child, take said: runner.HostReply) waits 
     feed(mut r, take events)
 }
 
-// The verifier's summary of NEW (target "t", one place) beside OLD's recipe.
-fn summary_of(
-    root_limit: u64,
-    old_root_limit: u64,
-    take grants: launcher.Grants,
-) -> launcher.Summary {
-    launcher.Summary(
-        root_limit: root_limit,
-        old_root_limit: old_root_limit,
-        grants: take grants,
-        bindings: list.new(),
-        target: "t",
-        n_place: 1u64,
-        gate: None,
-        sizing: None,
-    )
-}
-
 // The host opens group g's admission of NEW, attested, and the verifier admits it with
 // `summary` and the approval text `display`.
 fn admit_new(mut r: Rig, take summary: launcher.Summary, display: String) waits {

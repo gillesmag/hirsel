@@ -45,6 +45,7 @@ pub(in crate::launcher) struct PackHost {
     /// The pack host's [`memory_limit`].
     memory_limit: u64,
     cwd: PathBuf,
+    protected: hirsel_rt_host::os::launcher_paths::LauncherPaths,
     dev_store: Option<OwnedFd>,
     /// Dev's working directory, which its Place runs in instead of a group directory.
     dev_workdir: Option<OwnedFd>,
@@ -140,6 +141,7 @@ impl PackHost {
         max_places: u64,
         cwd: PathBuf,
         sinks: Option<Sinks>,
+        protected: hirsel_rt_host::os::launcher_paths::LauncherPaths,
     ) -> Self {
         Self {
             program,
@@ -150,6 +152,7 @@ impl PackHost {
                 crate::host::host_memory_capacity_bytes(),
             ),
             cwd,
+            protected,
             dev_store: None,
             dev_workdir: None,
             sinks,
@@ -194,6 +197,7 @@ impl PackHost {
     fn start(&self, poll: &Readiness) -> io::Result<Running> {
         let (ours, theirs) = UnixStream::pair()?;
         let mut command = command(&self.program, self.workspace, self.memory_limit);
+        self.protected.designate(&mut command);
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
             (above_launch_slots(null.as_raw_fd())?, Pack::Stdin),
@@ -415,6 +419,7 @@ impl ChildSupervisor {
             max_places,
             cwd,
             self.sinks.clone(),
+            self.protected.clone(),
         ));
     }
 
@@ -432,6 +437,7 @@ impl ChildSupervisor {
             0,
             cwd,
             self.sinks.clone(),
+            self.protected.clone(),
         );
         pack.dev_store = Some(store);
         pack.dev_workdir = Some(workdir);

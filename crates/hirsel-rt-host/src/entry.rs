@@ -44,7 +44,7 @@ use hirsel_rt_kernel::{
 };
 use std::ffi::OsStr;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
@@ -360,7 +360,6 @@ impl OsProcess {
             let denied = || io::Error::from_raw_os_error(libc::EACCES);
             let dirs = match directory_ops {
                 Some(ops) if isolated_store.is_some() || !describe_mode => {
-                    use std::os::fd::AsFd;
                     let workdir = workdir.as_ref().map(|dir| dir.as_fd());
                     let assets = assets.as_ref().map(|dir| dir.as_fd());
                     (ops.open_slots)(
@@ -375,7 +374,7 @@ impl OsProcess {
                 _ if isolated_store.is_some() => return Err(denied().into()),
                 _ => startup::DirectorySlots::default(),
             };
-            drop((workdir, assets));
+            drop(assets);
             // Only a Place host opens a Store in the launcher's scratch, and
             // only its image links the directory operations. An image without
             // them runs its program and leaves the serving streams unread.
@@ -411,7 +410,7 @@ impl OsProcess {
             } else if ops.net_rules_len != 0 {
                 let ops = net_ops.ok_or(StartupError::NetRules)?;
                 let rules = (ops.rules)(rows).ok_or(StartupError::NetRules)?;
-                (ops.unix_roots)(&mut os, rows)?;
+                (ops.unix_roots)(&mut os, rows, workdir.as_ref().map(AsFd::as_fd))?;
                 Some(rules)
             } else if net_granted {
                 return Err(StartupError::NetRules);

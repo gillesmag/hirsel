@@ -17,11 +17,12 @@ enforces the stack watermark ([FAIL-17](failure.md)) and byte and step bounds
 restricts calls to the closed import mask (PACK-7).
 
 Places in one pool remain exposed to each other's speculative side channels.
-A Place with secret-bearing capabilities, including Secret, Cred or a TLS private
-key, or a Place that requires confidentiality from its co-tenants runs in a
-dedicated OS process. Operators may also use separate processes for efficiency
-or to spread load. A hardware fault in loaded code stops the pool and quarantines
-the image (PACK-9).
+The launcher admits Places to the pool under the verified release's
+[serving executor](launch.md#the-launcher) and the pool import mask (PACK-7).
+A Place that needs confidentiality from its co-tenants requires a dedicated process.
+The same isolation applies to a Place requiring independent hard-kill. A hardware
+fault in loaded serving code retires the pack host process and ends every Place
+it serves (PACK-9).
 
 ## PACK-1: Trust
 
@@ -844,7 +845,8 @@ classes. The concrete host binds row addresses when it loads the module.
    words are the thread id, then four words for each address an image owns: the address's
    index in the sample, its text offset, and the digest prefix as two little-endian words.
 6. **Faults.** A hardware fault whose PC is in the text band, taken while a task of an
-   execution runs, is a fault in loaded code. Its execution stops with the run stop `Code`
+   execution runs, is a fault in loaded code. In a serving pool the process exits with
+   status 102. In an embedded loader pool the execution stops with the run stop `Code`
    ([FAIL-15](failure.md#fail-15-run-stops)): the pool stops and the process goes on. The
    report names the module digest, text offset and span name, and the digest is
    **quarantined**: this host refuses to load it again (`Quarantined`). The handler
@@ -860,9 +862,8 @@ classes. The concrete host binds row addresses when it loads the module.
      goes to the action the handler replaced. The PC of an x86-64 breakpoint trap is the
      address of the trap byte, one less than the address the kernel reports.
    - **A stale address.** A PC in the text band that no row owns is in the text of a dead
-     image (PACK-4 step 5). The execution stops with `Code` all the same, the report names
-     no image and nothing is quarantined: the fault is its caller's, which kept an address
-     past its `Code[F]`.
+     image (PACK-4 step 5). A serving pack host still exits. An embedded execution stops
+     with `Code`. Its report names no image and nothing is quarantined.
    - **A stack fault first.** A fault on a task stack's guard or growth pages keeps its
      own meaning (`Stack`, `HostMemory`, growth) wherever its PC is.
    - **The join.** The runtime does not link the loader. A pack host registers each
@@ -1042,7 +1043,8 @@ parks on that thread. This rule also applies while the host runs an untied pool.
 
 A pack host's workers bind the Unit's execution for each turn. A recycled Unit ID
 belongs to the execution that next claims it. A stop wakes that execution's Units
-and waiters. The pool continues dispatching Units for other Places.
+and waiters. The pool continues dispatching Units for other Places after an
+execution stop. A hardware fault in loaded serving code retires the entire pack host (PACK-9).
 Loaded code called through `Code[F]` (PACK-6) therefore runs in its caller's execution,
 and a run stop raised while it runs ends its caller too. `isolate` does not contain a run
 stop ([FAIL-16](failure.md)).

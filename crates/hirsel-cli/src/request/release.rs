@@ -17,7 +17,10 @@ pub(super) fn dev_dedicated_reason(
 ) -> Option<&'static str> {
     use hirsel_core_driver::native::recipe_build::ServingExecutor;
     let (plan, executor) = publication.serving_plan(options).ok()?;
-    if executor == ServingExecutor::Dedicated {
+    if executor == ServingExecutor::Dedicated("Resolve") {
+        return Some("the release needs the launcher's resolver in its own process");
+    }
+    if executor != ServingExecutor::Packed {
         return Some("the release serves in a dedicated process");
     }
     let services = hirsel_core_driver::native_entry::launch_config::services(&plan);

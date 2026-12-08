@@ -961,3 +961,29 @@ fn ended_place_refuses_registration_and_fresh_calls() {
         Some(Ok(0))
     );
 }
+
+/// A serving installer's hardware fault retires the process before it can dispatch another Place.
+#[test]
+fn serving_code_fault_retires_the_pack_host_process() {
+    const CHILD: &str = "HIRSEL_SERVING_FAULT_LAW";
+    if std::env::var_os(CHILD).is_some() {
+        let loader = start_serving(config(0, Mask::PURE, 16 << 20, 1 << 20, 1 << 20))
+            .unwrap()
+            .loader();
+        let bytes = root(9, "fault", trap().0);
+        let module = hirsel_mod::Module::parse(&bytes).unwrap();
+        loader.admit(module.header.key(), hirsel_mod::digest(&bytes));
+        let code = loader.load::<Root>(&bytes, &IDENTITY, true).unwrap();
+        let _ = run(&Execution::contained(), code.entry().0);
+        return;
+    }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::serving_code_fault_retires_the_pack_host_process",
+        ])
+        .env(CHILD, "1")
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(102));
+}

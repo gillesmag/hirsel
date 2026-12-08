@@ -339,3 +339,12 @@ impl Admissions {
         Ok(())
     }
 }
+
+impl<I: super::Images> super::Launcher<I> {
+    /// Admit releases with `admission`'s stores; without it every `Admit` fails.
+    pub(crate) fn admit_with(&mut self, mut admission: Admission) -> io::Result<()> {
+        admission.protected = self.supervisor.protected.clone();
+        self.admitting = Some(Admissions::new(&self.poll, admission)?);
+        Ok(())
+    }
+}

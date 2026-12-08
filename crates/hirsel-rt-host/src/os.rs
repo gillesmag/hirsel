@@ -4,6 +4,7 @@ use crate::{host, provider::*};
 use hirsel_rt_kernel::provider::*;
 
 pub mod directory_grant;
+pub mod launcher_paths;
 mod listing;
 pub(crate) mod metadata;
 pub(crate) mod path;
@@ -81,6 +82,7 @@ pub struct OsProvider {
     tables: std::sync::OnceLock<Installed<Mutex<Tables>>>,
     /// Written only while the run starts, before any unit issues.
     pub unix_roots: UnixRoots,
+    pub(crate) unix_protection: Option<Box<launcher_paths::GrantBoundary>>,
     pub resolver: crate::host::resolver::Resolver,
     pub(crate) seat: Option<Installed<Box<crate::secret::rights::SeatRights>>>,
     next: AtomicU64,
@@ -114,6 +116,7 @@ impl OsProvider {
             epoch,
             tables: Default::default(),
             unix_roots: Default::default(),
+            unix_protection: None,
             resolver: Default::default(),
             seat: None,
             next: AtomicU64::new(1),

@@ -109,3 +109,117 @@ fn a_packed_places_grant_takes_the_stream_of_its_start() {
         .is_err()
     );
 }
+
+#[test]
+fn application_grants_cannot_cover_the_launcher_or_operator() {
+    use std::os::unix::{fs::symlink, net::UnixListener};
+    use std::path::Path;
+    const CHILD: &str = "HIRSEL_PRIVATE_GRANTS_LAW";
+    let Some(root) = std::env::var_os(CHILD) else {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        let work = state.join("groups/app");
+        std::fs::create_dir_all(&work).unwrap();
+        let op = root.path().join("control/socket");
+        std::fs::create_dir(op.parent().unwrap()).unwrap();
+        let listener = UnixListener::bind(&op).unwrap();
+        std::fs::hard_link(&op, work.join("alias.sock")).unwrap();
+        symlink(&state, work.join("state-alias")).unwrap();
+        symlink(op.parent().unwrap(), work.join("control-alias")).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!(
+                    "{}::application_grants_cannot_cover_the_launcher_or_operator",
+                    module_path!().split_once("::").unwrap().1
+                ),
+            ])
+            .env(CHILD, root.path())
+            .env("HIRSEL_LAUNCHER_PRIVATE_STATE", &state)
+            .env("HIRSEL_LAUNCHER_OPERATOR_SOCKET", &op)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        return;
+    };
+    let root = Path::new(&root);
+    let work = root.join("state/groups/app");
+    let private = hirsel_rt_host::os::launcher_paths::LauncherPaths {
+        state: root.join("state"),
+        operator: root.join("control/socket"),
+    };
+    let check = |plan: &LaunchPlan| {
+        let admitted = private.check_plan(plan, &work).map_err(|why| why.kind());
+        let installed = open(&work, plan);
+        assert_eq!(
+            admitted, installed,
+            "admission and grant installation disagree"
+        );
+        installed
+    };
+    let mut plan = LaunchPlan {
+        parameters: Vec::new(),
+        net_rules: Vec::new(),
+        unix_roots: Default::default(),
+        env_patterns: None,
+        root_limit: 1 << 20,
+        place_allowance: None,
+        target: "test".into(),
+    };
+    let dir = |path: &str| LaunchParameter {
+        index: 0,
+        name: "dir".into(),
+        binding: LaunchBinding::Dir(Some(path.into())),
+    };
+    plan.parameters = vec![dir(".")];
+    assert_eq!(check(&plan), Ok(()));
+    for path in [
+        root.to_str().unwrap(),
+        "state-alias",
+        "control-alias",
+        root.join("state/new").to_str().unwrap(),
+    ] {
+        plan.parameters = vec![dir(path)];
+        assert_eq!(check(&plan), Err(io::ErrorKind::PermissionDenied), "{path}");
+    }
+    assert!(!root.join("state/new").exists());
+    plan.parameters = vec![LaunchParameter {
+        index: 0,
+        name: "net".into(),
+        binding: LaunchBinding::Masked {
+            kind: MaskedGrant::Net,
+            granted: true,
+        },
+    }];
+    let mut grant = |base: &Path, path: &str| {
+        let grants = hirsel_core_net::NetGrant::parse([
+            format!("UnixRoot control {}", base.display()),
+            format!("UnixConnect control {path}"),
+        ])
+        .unwrap();
+        plan.net_rules = grants.rules;
+        plan.unix_roots = grants.roots;
+        check(&plan)
+    };
+    assert_eq!(grant(Path::new("."), "peer.sock"), Ok(()));
+    assert_eq!(
+        grant(Path::new("."), "alias.sock"),
+        Err(io::ErrorKind::PermissionDenied)
+    );
+    assert_eq!(
+        grant(&work.join("control-alias"), "socket"),
+        Err(io::ErrorKind::PermissionDenied)
+    );
+    assert_eq!(
+        grant(&work.join("state-alias"), "operator.sock"),
+        Err(io::ErrorKind::PermissionDenied)
+    );
+}

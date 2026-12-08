@@ -82,6 +82,7 @@ pub struct Summary {
     pub(crate) old_root_limit: u64,
     pub grants: Grants,
     pub bindings: Vec<EntryBinding>,
+    pub dedicated: Option<String>,
     pub target: String,
     pub n_place: u64,
     /// The law gate's green verdict when the admission ran it.
@@ -263,6 +264,7 @@ impl Wire for Summary {
         w.u64(self.old_root_limit);
         self.grants.put(w);
         self.bindings.put(w);
+        w.option(&self.dedicated, |w, reason| w.bytes(reason.as_bytes()));
         w.bytes(self.target.as_bytes());
         w.u64(self.n_place);
         w.option(&self.gate, |w, green| {
@@ -278,6 +280,7 @@ impl Wire for Summary {
             old_root_limit: r.u64()?,
             grants: Grants::get(r)?,
             bindings: Vec::get(r)?,
+            dedicated: r.option(|r| r.string())?,
             target: r.string()?,
             n_place: r.u64()?,
             gate: r.option(|r| {

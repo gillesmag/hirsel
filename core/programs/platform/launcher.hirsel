@@ -414,6 +414,7 @@ pub type Summary: codec + send {
     old_root_limit: u64,
     grants: Grants,
     bindings: List[Binding],
+    dedicated: Option[String],
     target: String,
     n_place: u64,
     // A gated source's green verdict (launch.md "The law gate" step 5); None when ungated.

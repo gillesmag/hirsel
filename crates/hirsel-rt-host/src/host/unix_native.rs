@@ -32,10 +32,11 @@ thread_local! {
 pub(crate) unsafe fn configure_roots(
     os: &mut OsProvider,
     rows: &[hirsel_core_net::RuleView],
+    workdir: Option<BorrowedFd<'_>>,
 ) -> std::result::Result<(), crate::entry::StartupError> {
     use crate::entry::StartupError;
     use hirsel_core_net::GrantRule;
-    use std::{collections::BTreeMap, fs::OpenOptions, os::unix::fs::OpenOptionsExt};
+    use std::{collections::BTreeMap, path::Path};
 
     let mut roots = BTreeMap::new();
     for row in rows.iter().filter(|row| row.is_unix_root()) {
@@ -44,8 +45,23 @@ pub(crate) unsafe fn configure_roots(
             return Err(StartupError::NetRules);
         }
     }
+    if !roots.is_empty() {
+        os.unix_protection =
+            crate::os::launcher_paths::GrantBoundary::for_application(workdir, None)?.map(Box::new);
+    }
+    for (label, path) in &roots {
+        let directory = crate::os::directory_grant::open_directory_at(
+            workdir,
+            Path::new(path),
+            DIRECTORY_HANDLE,
+        )
+        .map_err(|error| {
+            StartupError::path_grant(&format!("Net UnixRoot {label}"), Path::new(path), error)
+        })?;
+        os.unix_roots.insert((*label).to_owned(), directory);
+    }
     for row in rows.iter().filter(|row| row.is_unix()) {
-        let Some((label, _)) = (match unsafe { row.decode() } {
+        let Some((label, name)) = (match unsafe { row.decode() } {
             Some(GrantRule::Unix(rule)) => rule
                 .endpoint()
                 .map(|(label, path)| (label.to_owned(), path.to_owned())),
@@ -53,21 +69,33 @@ pub(crate) unsafe fn configure_roots(
         }) else {
             return Err(StartupError::NetRules);
         };
-        if !roots.contains_key(label.as_str()) {
-            return Err(StartupError::NetRules);
+        let directory = os.unix_roots.get(&label).ok_or(StartupError::NetRules)?;
+        if let Some(boundary) = &os.unix_protection {
+            boundary.unix_grant(directory.as_fd(), &name)?;
         }
     }
-    for (label, path) in roots {
-        let directory = OpenOptions::new()
-            .read(true)
-            .custom_flags(DIRECTORY_HANDLE)
-            .open(path)
-            .map_err(|error| {
-                StartupError::path_grant(&format!("Net UnixRoot {label}"), path.as_ref(), error)
-            })?;
-        os.unix_roots.insert(label.to_owned(), directory.into());
-    }
     Ok(())
+}
+
+impl crate::os::launcher_paths::GrantBoundary {
+    fn unix_grant(&self, root: BorrowedFd<'_>, path: &str) -> io::Result<()> {
+        let mut existing = path;
+        let (parent, name) = loop {
+            match pinned_parent(root, existing) {
+                Ok(endpoint) => break endpoint,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    existing = existing.rsplit_once('/').ok_or(e)?.0;
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        self.socket_parent(&parent, name)?;
+        let name = std::ffi::CString::new(name)?;
+        if let Some(stat) = crate::os::path::leaf_stat(parent.as_raw_fd(), &name)? {
+            self.socket_identity((stat.st_dev as u64, stat.st_ino as u64))?;
+        }
+        Ok(())
+    }
 }
 
 /// The environment naming the launcher's operator listener: `PPID:3:UID`.
@@ -292,6 +320,13 @@ pub fn bound(
     let Ok((parent, name)) = pinned_parent(root.as_fd(), n.path) else {
         return DENIED;
     };
+    if os
+        .unix_protection
+        .as_ref()
+        .is_some_and(|b| b.socket_parent(&parent, name).is_err())
+    {
+        return DENIED;
+    }
     let make = || {
         socket(if listen {
             libc::SOCK_STREAM
@@ -350,7 +385,15 @@ fn endpoint(os: &OsProvider, n: &UnixRequest) -> io::Result<Endpoint> {
         .unix_roots
         .get(n.root)
         .ok_or_else(|| io::Error::from_raw_os_error(libc::EACCES))?;
-    pinned_socket(root.as_fd(), n.path)
+    let (parent, name) = pinned_parent(root.as_fd(), n.path)?;
+    if let Some(boundary) = &os.unix_protection {
+        boundary.socket_parent(&parent, name)?;
+    }
+    let endpoint = Endpoint::pin(parent, name)?;
+    if let Some(boundary) = &os.unix_protection {
+        boundary.socket_identity(endpoint.identity()?)?;
+    }
+    Ok(endpoint)
 }
 
 fn connect(fd: i32, target: &Endpoint) -> Result<isize> {

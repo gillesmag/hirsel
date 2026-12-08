@@ -23,8 +23,11 @@ pub struct SocketActivation {
     pub(crate) empty_rules:
         fn() -> hirsel_rt_kernel::installed::Installed<crate::net::RulesStorage>,
     pub(crate) unix_probe: fn() -> io::Result<()>,
-    pub(crate) unix_roots:
-        unsafe fn(&mut OsProvider, &[hirsel_core_net::RuleView]) -> Result<(), StartupError>,
+    pub(crate) unix_roots: unsafe fn(
+        &mut OsProvider,
+        &[hirsel_core_net::RuleView],
+        Option<std::os::fd::BorrowedFd<'_>>,
+    ) -> Result<(), StartupError>,
     pub(crate) operator: unsafe fn() -> io::Result<Option<(OwnedFd, u32)>>,
     pub(crate) receive_launch: fn(bool) -> Result<LaunchChannels, StartupError>,
     pub(crate) receive_rights: crate::secret::rights::Receive,

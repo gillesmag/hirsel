@@ -123,6 +123,7 @@ pub(super) struct ChildSupervisor {
     failed_cleanup: FxHashMap<Child, pending::Cleanup>,
     cleanup_at: Option<Instant>,
     cgroup_root: Option<PathBuf>,
+    pub(super) protected: hirsel_rt_host::os::launcher_paths::LauncherPaths,
     scratch: PathBuf,
     groups: super::group_dir::GroupDirs,
     places: super::place_dir::PlaceDirs,
@@ -177,6 +178,7 @@ impl ChildSupervisor {
     pub(super) fn new(
         poll: &Readiness,
         cgroup_root: Option<PathBuf>,
+        protected: hirsel_rt_host::os::launcher_paths::LauncherPaths,
         scratch: PathBuf,
         groups: super::group_dir::GroupDirs,
         places: super::place_dir::PlaceDirs,
@@ -187,6 +189,7 @@ impl ChildSupervisor {
             failed_cleanup: FxHashMap::default(),
             cleanup_at: None,
             cgroup_root,
+            protected,
             scratch,
             groups,
             places,

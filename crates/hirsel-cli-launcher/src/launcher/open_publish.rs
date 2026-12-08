@@ -6,9 +6,8 @@ use super::{
 use crate::operator::OpenKind;
 use hirsel_core_driver::native::recipe_build::ServingExecutor;
 use hirsel_core_driver::native::recipe_grants::EntryBinding;
-use hirsel_core_driver::{Link, NativeOptions};
 use hirsel_core_ids::launch::GrantKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
@@ -27,7 +26,6 @@ pub(super) fn check_tree(tree: &Tree) -> Result<(), Failure> {
 }
 
 pub(super) struct Hub<'a> {
-    pub(super) compiler: hirsel_core_ids::CompilerIdentity,
     pub(super) requested: Vec<String>,
     pub(super) roots: Vec<[u8; 32]>,
     pub(super) image_bytes: u64,
@@ -74,6 +72,8 @@ impl Hub<'_> {
         &self,
         release: &RuntimeRelease,
         bindings: &[EntryBinding],
+        plan: &hirsel_core_net::LaunchPlan,
+        executor: ServingExecutor,
     ) -> Result<(), Failure> {
         let recipe = release.recipe();
         if recipe.has_foreign() {
@@ -87,17 +87,6 @@ impl Hub<'_> {
         {
             return Err(Failure::Denied("the template requests Exec".into()));
         }
-        let options = NativeOptions::development(
-            self.compiler,
-            recipe.launch.target.clone(),
-            PathBuf::new(),
-            Link::Driver(PathBuf::new()),
-            PathBuf::new(),
-            PathBuf::new(),
-        );
-        let (plan, executor) = release
-            .serving_plan(&options)
-            .map_err(|why| Failure::Denied(crate::toolchain::diagnostic(&why)))?;
         let directories: Vec<String> = plan.directories().map(str::to_owned).collect();
         check_grants(&self.requested, bindings, &directories)?;
         if let Some(param) = plan

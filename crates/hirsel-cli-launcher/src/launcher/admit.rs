@@ -70,6 +70,7 @@ pub(super) fn compiler_at(program: PathBuf) -> Compiler {
 /// The admission side of the launcher's stores: the code store with its staging, and the
 /// assembly records the image store shares with launches.
 pub struct Admission {
+    pub(super) protected: hirsel_rt_host::os::launcher_paths::LauncherPaths,
     identity: hirsel_core_ids::CompilerIdentity,
     pub(super) tree_limits: TreeLimits,
     diagnostics_bytes: u64,
@@ -118,6 +119,10 @@ impl Admission {
         }
         let code = state.join("code");
         Ok(Self {
+            protected: hirsel_rt_host::os::launcher_paths::LauncherPaths {
+                state: state.into(),
+                operator: state.join(hirsel_bundled::OPERATOR_SOCKET),
+            },
             identity,
             tree_limits: TreeLimits::from(policy),
             diagnostics_bytes: policy.diagnostics_bytes,
@@ -331,7 +336,6 @@ impl Worker {
                         };
                         if let Some(image_bytes) = image_bytes {
                             hub = Some(open_publish::Hub {
-                                compiler: admission.identity,
                                 requested: tree.grants.clone(),
                                 roots,
                                 image_bytes,
@@ -820,15 +824,40 @@ fn work(
     let fetch = nanos(start);
     let recipe = admitted.release().recipe();
     let root = admitted.release().root();
+    use hirsel_core_driver::native::recipe_build::ServingExecutor;
+    let options = NativeOptions::development(
+        ad.identity,
+        recipe.launch.target.clone(),
+        PathBuf::new(),
+        hirsel_core_driver::Link::Driver(PathBuf::new()),
+        PathBuf::new(),
+        PathBuf::new(),
+    );
+    let (plan, executor) = match admitted.release().serving_plan(&options) {
+        Ok(pair) => pair,
+        Err(why) => return fail(Failure::Invalid(crate::toolchain::diagnostic(&why))),
+    };
+    if let Err(why) = ad.protected.check_plan(&plan, policy_dir.display) {
+        return fail(Failure::Denied(why.to_string()));
+    }
+    let executor = if approvals.recording {
+        ServingExecutor::Dedicated("recording")
+    } else {
+        executor
+    };
     let summary = match summary(ad, admitted.release(), approvals.old.as_deref()) {
         Ok(summary) => Summary {
+            dedicated: match executor {
+                ServingExecutor::Packed => None,
+                ServingExecutor::Dedicated(reason) => Some(reason.to_owned()),
+            },
             gate: green,
             ..summary
         },
         Err(why) => return fail(why),
     };
     if let Some(hub) = &hub
-        && let Err(why) = hub.check(admitted.release(), &summary.bindings)
+        && let Err(why) = hub.check(admitted.release(), &summary.bindings, &plan, executor)
     {
         return fail(why);
     }
@@ -875,6 +904,7 @@ fn work(
         ad,
         admitted,
         approvals.recording,
+        executor,
         hub,
         deadline,
         recovered.as_ref(),
@@ -945,45 +975,9 @@ impl Admission {
     }
 }
 
-fn old_recipe(ad: &Admission, old: &[u8]) -> Result<Recipe, Failure> {
-    let key = <[u8; 32]>::try_from(old)
-        .map_err(|_| Failure::Invalid("the old assembly name is not 32 bytes".into()))?;
-    ad.records
-        .assembly(ContentHash(key))
-        .and_then(|record| record.read_recipe(&ad.code))
-        .map_err(|e| Failure::Invalid(format!("old assembly: {e}")))
-}
-
-fn summary(ad: &Admission, rel: &RuntimeRelease, old: Option<&[u8]>) -> Result<Summary, Failure> {
-    let recipe = rel.recipe();
-    super::sealed::Entry::check_recipe(&recipe.launch.grants)
-        .map_err(|why| Failure::Denied(why.to_string()))?;
-    let mut summary = Summary {
-        bindings: rel.entry_bindings().map_err(Failure::Invalid)?,
-        root_limit: recipe.launch.root_limit,
-        target: recipe.launch.target.clone(),
-        n_place: recipe.launch.n_place,
-        ..Summary::default()
-    };
-    if let Some(raw) = &recipe.launch.sizing {
-        let evidence = crate::sizing::read(raw).map_err(|e| Failure::Invalid(e.to_string()))?;
-        if let Some(root) = evidence.root_limit
-            && root != recipe.launch.root_limit
-        {
-            return Err(Failure::Invalid(format!(
-                "sizing proof root {root} B differs from the recipe root {} B",
-                recipe.launch.root_limit
-            )));
-        }
-        summary.sizing = Some(raw.clone());
-    }
-    let predecessor = old.map(|key| old_recipe(ad, key)).transpose()?;
-    if let Some(old) = &predecessor {
-        summary.old_root_limit = old.launch.root_limit;
-    }
-    summary.grants = grant_diff(predecessor.as_ref(), recipe);
-    Ok(summary)
-}
+#[path = "admission_summary.rs"]
+mod admission_summary;
+use admission_summary::{old_recipe, summary};
 
 /// The wake pipe's write end: a worker writes one byte after each note; a full pipe
 /// already wakes the loop.

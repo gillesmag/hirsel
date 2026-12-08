@@ -4,6 +4,7 @@ use crate::launcher::supervision::PlacesStream;
 
 #[expect(clippy::too_many_arguments, reason = "resources for a launcher child")]
 pub(super) fn spawn(
+    protected: &hirsel_rt_host::os::launcher_paths::LauncherPaths,
     poll: &Readiness,
     cgroup_root: Option<&Path>,
     workdir: BorrowedFd<'_>,
@@ -24,6 +25,7 @@ pub(super) fn spawn(
             .map_err(|why| io::Error::other(format!("pack host helper: {why}")))?,
     };
     let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
+    protected.designate(&mut command);
     command
         .arg("--prepare")
         .arg(&packed.code)
@@ -114,4 +116,15 @@ pub(super) fn spawn(
             Err(error)
         }
     }
+}
+
+pub(super) fn prepare_export(scratch: &Path, export: &str) -> io::Result<PathBuf> {
+    if export.is_empty()
+        || !export
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "export name"));
+    }
+    Ok(scratch.join(export))
 }

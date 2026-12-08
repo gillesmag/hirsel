@@ -274,6 +274,7 @@ impl ChildSupervisor {
                 let place_live = &self.place_live;
                 let deferred_reap = &mut self.deferred_reap;
                 spawn_child(
+                    &self.protected,
                     poll,
                     self.cgroup_root.as_deref(),
                     state,

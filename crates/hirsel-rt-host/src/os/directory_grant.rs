@@ -32,18 +32,18 @@ pub fn open(path: &Path) -> io::Result<OwnedFd> {
 /// Open `path` with `base` as the directory a relative path starts from.
 /// Without a base that is the process's working directory.
 pub(crate) fn open_in(base: Option<BorrowedFd<'_>>, path: &Path) -> io::Result<OwnedFd> {
-    let Some(base) = base else {
-        return open(path);
-    };
+    open_directory_at(base, path, libc::O_RDONLY | libc::O_DIRECTORY)
+}
+
+pub(crate) fn open_directory_at(
+    base: Option<BorrowedFd<'_>>,
+    path: &Path,
+    flags: i32,
+) -> io::Result<OwnedFd> {
+    let dir = base.map_or(libc::AT_FDCWD, |fd| fd.as_raw_fd());
     let path = CString::new(path.as_os_str().as_bytes())?;
     // SAFETY: the caller holds the base and the path through openat.
-    let fd = unsafe {
-        libc::openat(
-            base.as_raw_fd(),
-            path.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
-        )
-    };
+    let fd = unsafe { libc::openat(dir, path.as_ptr(), flags | libc::O_CLOEXEC) };
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -211,7 +211,7 @@ impl Directory {
 }
 
 /// Walk `(st_dev, st_ino)` parent chain from an opened directory fd to filesystem root.
-/// Uses only `fstat` and `openat(fd, "..", O_RDONLY | O_DIRECTORY | O_CLOEXEC)` so
+/// Uses only `fstat` and search handles opened relative to the current descriptor so
 /// symlinks, bind mounts, and relative hops resolve strictly through kernel descriptors.
 pub fn ancestor_identities(dir_fd: i32) -> io::Result<Vec<(u64, u64)>> {
     let mut chain = Vec::new();
@@ -226,7 +226,7 @@ pub fn ancestor_identities(dir_fd: i32) -> io::Result<Vec<(u64, u64)>> {
             libc::openat(
                 current_fd,
                 dotdot.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+                crate::host::path::DIRECTORY_HANDLE | libc::O_CLOEXEC,
             )
         };
         if parent < 0 {
@@ -236,14 +236,16 @@ pub fn ancestor_identities(dir_fd: i32) -> io::Result<Vec<(u64, u64)>> {
         let parent_fd = unsafe { OwnedFd::from_raw_fd(parent) };
         let id = fstat_dev_ino(parent_fd.as_raw_fd())?;
         if Some(&id) == chain.last() {
-            break;
+            return Ok(chain);
         }
         chain.push(id);
         current_fd = parent_fd.as_raw_fd();
         owned = Some(parent_fd);
     }
     drop(owned);
-    Ok(chain)
+    Err(io::Error::other(
+        "directory ancestry exceeds the lookup limit",
+    ))
 }
 
 fn fstat_dev_ino(fd: i32) -> io::Result<(u64, u64)> {

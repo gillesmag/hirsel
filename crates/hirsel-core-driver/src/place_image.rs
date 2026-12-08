@@ -100,7 +100,7 @@ pub fn packed_module(
 ) -> Result<Option<BuildProduct>, NativeStop> {
     let verified = admit_local(options.compiler, store, root, limits, &NativeSemantics)?;
     let plan = verified.launch_plan(options)?;
-    if verified.serving_executor(&plan) == ServingExecutor::Dedicated {
+    if verified.serving_executor(&plan) != ServingExecutor::Packed {
         return Ok(None);
     }
     match verified.assemble_place_from(options, Default::default(), None, Some(store)) {
@@ -120,26 +120,43 @@ fn serving_executor(place: bool, plan: &hirsel_core_net::LaunchPlan) -> ServingE
         Compiler, Cred, Env, Exec, Foreign, Loader, Secret, Stdin,
     };
     use hirsel_core_net::{AddressDirection, GrantRule, UnixDirection};
-    let process_kind = [Stdin, Env, Secret, Foreign, Exec, Cred, Compiler, Loader]
-        .into_iter()
-        .any(|kind| plan.has_kind(kind));
-    let ambient_directory = plan.directories().any(|slot| {
-        slot.strip_prefix(hirsel_core_ids::launch::READ_ONLY_DIR_PREFIX)
+    if !place {
+        return ServingExecutor::Dedicated("Program");
+    }
+    for kind in [Secret, Cred, Exec, Foreign, Stdin, Env, Compiler, Loader] {
+        if plan.has_kind(kind) {
+            return ServingExecutor::Dedicated(hirsel_core_ids::launch::GRANT_NAMES[kind as usize]);
+        }
+    }
+    if plan.directories().any(|slot| {
+        hirsel_core_ids::launch::read_only_dir_path(slot)
             .unwrap_or(slot)
             .starts_with('\0')
-    });
-    let binds = plan.net_rules.iter().any(|rule| match rule {
-        GrantRule::Address(rule) => rule.direction() == AddressDirection::UdpBind,
-        GrantRule::Unix(rule) => {
-            matches!(rule.direction, UnixDirection::Listen | UnixDirection::Bind)
-        }
-        GrantRule::Tls(_) | GrantRule::TlsClient(_) | GrantRule::Resolve(_) => false,
-    });
-    if place && !process_kind && !ambient_directory && !binds {
-        ServingExecutor::Packed
-    } else {
-        ServingExecutor::Dedicated
+    }) {
+        return ServingExecutor::Dedicated("Dir");
     }
+    for rule in &plan.net_rules {
+        match rule {
+            GrantRule::Address(rule) if rule.direction() == AddressDirection::UdpBind => {
+                return ServingExecutor::Dedicated("UdpBind");
+            }
+            GrantRule::Unix(rule)
+                if matches!(rule.direction, UnixDirection::Listen | UnixDirection::Bind) =>
+            {
+                return ServingExecutor::Dedicated(rule.direction.word());
+            }
+            GrantRule::Resolve(_) => return ServingExecutor::Dedicated("Resolve"),
+            _ => {}
+        }
+    }
+    if !hirsel_core_layout::Target::from_triple(&plan.target).is_some_and(|target| {
+        target
+            .admits(hirsel_core_layout::OutputKind::Module)
+            .is_ok()
+    }) {
+        return ServingExecutor::Dedicated("target without module support");
+    }
+    ServingExecutor::Packed
 }
 
 #[cfg(test)]
@@ -150,7 +167,7 @@ mod executor_laws;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ServingExecutor {
     /// Its own OS process.
-    Dedicated,
+    Dedicated(&'static str),
     /// An Execution in a pack host shared with other Places.
     Packed,
 }

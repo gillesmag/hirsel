@@ -397,6 +397,7 @@ pub(super) fn spawn_store_control(
 /// via `begin` (nonblocking exec-ack on Linux, synchronous `posix_spawn` on Darwin).
 #[expect(clippy::too_many_arguments, reason = "child launch context")]
 pub(super) fn spawn_child(
+    protected: &hirsel_rt_host::os::launcher_paths::LauncherPaths,
     poll: &Readiness,
     cgroup_root: Option<&Path>,
     state: &Path,
@@ -441,6 +442,7 @@ pub(super) fn spawn_child(
         Artifact::Executable { path, file } => (path, file),
         Artifact::Packed(packed) if matches!(launch.mode, Mode::Prepare(..)) => {
             return packed_prepare::spawn(
+                protected,
                 poll,
                 cgroup_root,
                 workdir.as_fd(),
@@ -492,6 +494,9 @@ pub(super) fn spawn_child(
         }
     };
     let mut command = crate::child_env::command(path, kind);
+    if image.edge.is_none() {
+        protected.designate(&mut command);
+    }
     let mut slots = Vec::new();
     let mut endpoint = None;
     let mut front = None;
@@ -676,7 +681,7 @@ pub(super) fn spawn_child(
             }
         }
         Mode::Prepare(attempt, export, fates) => {
-            let path = prepare_export(scratch, export)?;
+            let path = packed_prepare::prepare_export(scratch, export)?;
             let (ours, theirs) = UnixStream::pair()?;
             slots.push((
                 above_launch_slots(theirs.as_raw_fd())?,
@@ -854,17 +859,6 @@ pub(super) fn spawn_child(
             Err(error)
         }
     }
-}
-
-fn prepare_export(scratch: &Path, export: &str) -> io::Result<PathBuf> {
-    if export.is_empty()
-        || !export
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-    {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "export name"));
-    }
-    Ok(scratch.join(export))
 }
 
 /// Run a Packed Place's grant-free Describe or Preview in a one-shot helper.

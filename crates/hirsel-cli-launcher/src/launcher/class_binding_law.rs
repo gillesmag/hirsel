@@ -95,5 +95,6 @@ fn fixed_class_projects_the_verified_secret_slots() {
         .collect::<Vec<_>>();
     assert_eq!(line.bindings, expected);
     assert_eq!(summary.bindings, expected);
+    assert_eq!(summary.dedicated.as_deref(), Some("Program"));
     assert_eq!(summary.grants.added.len(), 1);
 }

@@ -55,7 +55,7 @@ pub fn start_serving(config: Config) -> Result<&'static hirsel_code::ServingInst
     let installer = Box::leak(Box::new(
         hirsel_code::ServingInstaller::new(config).map_err(Refused::Loader)?,
     ));
-    pools::register(installer.loader())?;
+    pools::register(installer.loader(), true)?;
     Ok(installer)
 }
 

@@ -38,7 +38,7 @@ fn plan(kinds: &[GrantKind], granted: &[GrantKind]) -> LaunchPlan {
         env_patterns: None,
         root_limit: 0,
         place_allowance: None,
-        target: String::new(),
+        target: crate::host::HOST_TARGET.triple().to_owned(),
     }
 }
 
@@ -55,21 +55,40 @@ fn process_only_grants_select_a_dedicated_process() {
     );
     assert_eq!(
         serving_executor(false, &plan(&shared, &shared)),
-        ServingExecutor::Dedicated
+        ServingExecutor::Dedicated("Program")
     );
     for kind in [Exec, Foreign, Secret, Cred, Compiler, Loader, Env, Stdin] {
         let bound: Vec<_> = shared.iter().copied().chain([kind]).collect();
         assert_eq!(
             serving_executor(true, &plan(&bound, &shared)),
-            ServingExecutor::Dedicated,
+            ServingExecutor::Dedicated(hirsel_core_ids::launch::GRANT_NAMES[kind as usize]),
             "{kind:?} unbound parameter"
         );
         assert_eq!(
             serving_executor(true, &plan(&bound, &bound)),
-            ServingExecutor::Dedicated,
+            ServingExecutor::Dedicated(hirsel_core_ids::launch::GRANT_NAMES[kind as usize]),
             "{kind:?} granted parameter"
         );
     }
+    let mut network = plan(&[Net], &[Net]);
+    for (rule, reason) in [
+        ("Resolve *", "Resolve"),
+        ("UnixListen peer service.sock", "UnixListen"),
+        ("UnixBind peer service.sock", "UnixBind"),
+        ("UdpBind 127.0.0.0/8 0-65535", "UdpBind"),
+    ] {
+        network.net_rules = vec![hirsel_core_net::GrantRule::parse(rule).unwrap()];
+        assert_eq!(
+            serving_executor(true, &network),
+            ServingExecutor::Dedicated(reason)
+        );
+    }
+    network.net_rules.clear();
+    network.target = "unsupported".into();
+    assert_eq!(
+        serving_executor(true, &network),
+        ServingExecutor::Dedicated("target without module support")
+    );
 }
 
 /// Bug law (O3, PACK-7): `check_serving_pack7` admits every row inside the serving pool's

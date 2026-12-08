@@ -357,7 +357,17 @@ impl<I: Images> Launcher<I> {
         let captures = capture::Captures::new(&poll, scratch.clone())?;
         let restoring = restoring::Restoring::new(&poll, state)?;
         Ok(Self {
-            supervisor: ChildSupervisor::new(&poll, cgroup_root, scratch, groups.clone(), places)?,
+            supervisor: ChildSupervisor::new(
+                &poll,
+                cgroup_root,
+                hirsel_rt_host::os::launcher_paths::LauncherPaths {
+                    state: state.canonicalize()?,
+                    operator: std::path::absolute(endpoint.unwrap_or(&default_endpoint))?,
+                },
+                scratch,
+                groups.clone(),
+                places,
+            )?,
             groups,
             poll,
             deleting,
@@ -384,12 +394,6 @@ impl<I: Images> Launcher<I> {
     /// Serve the control session on `listener`; the socket's permission is the host's.
     pub fn listen(&mut self, listener: UnixListener) -> io::Result<()> {
         self.session.listen(&self.poll, listener)
-    }
-
-    /// Admit releases with `admission`'s stores; without it every `Admit` fails.
-    pub(crate) fn admit_with(&mut self, admission: Admission) -> io::Result<()> {
-        self.admitting = Some(Admissions::new(&self.poll, admission)?);
-        Ok(())
     }
 
     /// Keep the objects that `attempt` synced until the host releases it. Admission calls

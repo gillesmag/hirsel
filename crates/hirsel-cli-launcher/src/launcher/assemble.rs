@@ -36,6 +36,7 @@ pub(super) fn assemble<'a>(
     ad: &'a Admission,
     admitted: AdmittedRelease<'_, RuntimeRelease>,
     recording: bool,
+    executor: hirsel_core_driver::native::recipe_build::ServingExecutor,
     hub: Option<open_publish::Hub<'_>>,
     deadline: Instant,
     recovery: Option<&super::super::recovery::Verified>,
@@ -47,6 +48,11 @@ pub(super) fn assemble<'a>(
     if let Some(proof) = recovery
         && let Release::Retained(record) = &proof.release
     {
+        if record.packed != (executor == ServingExecutor::Packed) {
+            return Err(Failure::Denied(
+                "the retained artifact disagrees with its verified serving executor".into(),
+            ));
+        }
         let guard = ad.publish.lock().unwrap();
         return Ok((note(record, None)?, guard));
     }
@@ -110,23 +116,7 @@ pub(super) fn assemble<'a>(
     native.optimize = launch_backend == hirsel_core_ir::release_recipe::Backend::Llvm;
     native.recording = recording;
 
-    // Decide ServingExecutor before codegen: a plain Place that needs no dedicated-only
-    // capability or resolver builds ONLY a packed `hirsel_mod` (zero standalone ELF,
-    // zero redundant `admit_local`). Any other release builds ONLY a dedicated executable.
-    let (plan, executor) = verified
-        .serving_plan(&native)
-        .map_err(native_assembly_failure)?;
-    let services = hirsel_core_driver::native_entry::launch_config::services(&plan);
-    let target_supports_module = hirsel_core_layout::Target::from_triple(&launch_target)
-        .is_some_and(|target| {
-            target
-                .admits(hirsel_core_layout::OutputKind::Module)
-                .is_ok()
-        });
-    let wants_packed = !recording
-        && executor == ServingExecutor::Packed
-        && !services.resolver.needed()
-        && target_supports_module;
+    let wants_packed = executor == ServingExecutor::Packed;
     if hub.is_some() && !wants_packed {
         return Err(Failure::Denied(
             "the release has no packed serving image".into(),

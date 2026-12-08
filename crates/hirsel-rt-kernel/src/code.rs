@@ -140,6 +140,8 @@ pub struct LiteralOwner {
 
 /// One pool's text and data bands and its loader's lock-free lookups.
 pub struct Band {
+    /// A hardware fault in a launcher-owned serving band retires the process.
+    pub serving: bool,
     /// The text band is `[low, high)`.
     pub low: usize,
     pub high: usize,

@@ -476,13 +476,17 @@ pub unsafe extern "C" fn fault(
         }
         // A fault whose PC is in the code band is a fault in loaded code (PACK-9).
         // SAFETY: `context` is the kernel's live ucontext for this fault.
-        if kind == StackKind::Recoverable
-            && let Some(pc) = unsafe { crate::host::fault::fault_pc(signal, context) }
+        if let Some(pc) = unsafe { crate::host::fault::fault_pc(signal, context) }
+            && let Some(band) = crate::code::text(pc)
         {
+            if band.serving {
+                // SAFETY: _exit is async-signal-safe. No worker may re-enter this serving pool.
+                unsafe { libc::_exit(102) }
+            }
             let generation = slot.generation();
-            if let Some(hit) = crate::code::locate(pc)
-                && !generation.is_null()
-            {
+            if kind == StackKind::Recoverable && !generation.is_null() {
+                // SAFETY: the registered band and its loader live for the process.
+                let hit = unsafe { (band.resolve)(band.loader, pc) };
                 // SAFETY: ExecutionScope pins `generation` while its slot names it.
                 unsafe {
                     (*generation.cast::<crate::execution::Generation>())

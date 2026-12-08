@@ -101,16 +101,17 @@ pub fn loader_handle(loader: &Loader) -> Option<u64> {
 pub fn start(config: Config) -> Result<&'static Loader, Refused> {
     let loader: &'static Loader =
         Box::leak(Box::new(Loader::new(config).map_err(Refused::Loader)?));
-    register(loader)?;
+    register(loader, false)?;
     Ok(loader)
 }
 
-pub(super) fn register(loader: &'static Loader) -> Result<(), Refused> {
+pub(super) fn register(loader: &'static Loader, serving: bool) -> Result<(), Refused> {
     let (low, high) = loader.text_band();
     let (data_low, data_high) = loader.data_band();
     runtime::install_ops();
     hirsel_rt_kernel::code::register(
         Box::leak(Box::new(hirsel_rt_kernel::code::Band {
+            serving,
             low,
             high,
             data_low,

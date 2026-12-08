@@ -32,6 +32,7 @@ unsafe fn abort(_: &OsProvider, _: &mut Request, _: u64, _: u8) -> Outcome {
 pub(crate) unsafe fn configure_roots(
     _: &mut OsProvider,
     rows: &[hirsel_core_net::RuleView],
+    _: Option<std::os::fd::BorrowedFd<'_>>,
 ) -> Result<(), crate::entry::StartupError> {
     if rows.iter().any(|row| row.is_unix() || row.is_unix_root()) {
         return Err(std::io::Error::from_raw_os_error(libc::ENOTSUP).into());

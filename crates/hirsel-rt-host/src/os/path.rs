@@ -138,7 +138,7 @@ pub(super) fn leaf_kind(parent: &OwnedFd, name: &CString) -> io::Result<Option<l
     host::leaf_mode(parent.as_raw_fd(), name)
 }
 
-pub(super) fn leaf_stat(parent: i32, name: &CStr) -> io::Result<Option<libc::stat>> {
+pub(crate) fn leaf_stat(parent: i32, name: &CStr) -> io::Result<Option<libc::stat>> {
     // SAFETY: the parent descriptor and basename are live. The final link is not followed.
     let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
     let rc = unsafe {

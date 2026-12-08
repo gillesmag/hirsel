@@ -256,9 +256,17 @@ pub fn run(
     let bounds = production
         .then(|| crate::operator_cli::bounds::to_wire(&envelope, policy, &state))
         .transpose()?;
-    let operator_endpoint = match &bootstrap_spec {
-        Some((Some(path), ..)) => Some(std::path::absolute(path)?),
-        _ => None,
+    let operator_endpoint = match &activated_operator {
+        Some(listener) => Some(std::path::absolute(
+            listener
+                .local_addr()?
+                .as_pathname()
+                .ok_or("operator socket activation requires a pathname")?,
+        )?),
+        None => match &bootstrap_spec {
+            Some((Some(path), ..)) => Some(std::path::absolute(path)?),
+            _ => None,
+        },
     };
     if development
         && local_profile.is_some()

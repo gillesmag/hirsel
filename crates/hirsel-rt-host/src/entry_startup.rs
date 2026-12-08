@@ -569,6 +569,11 @@ pub(crate) unsafe fn open_slots(
     assets: Option<BorrowedFd<'_>>,
 ) -> Result<DirectorySlots, StartupError> {
     let mut slots = DirectorySlots::default();
+    let boundary = if input.directories_len > 0 && isolated.is_none() {
+        crate::os::launcher_paths::GrantBoundary::for_application(workdir, assets)?
+    } else {
+        None
+    };
     let isolated_handle = isolated
         .map(|path| os.grant(path).map_err(|error| directory_error(path, error)))
         .transpose()?;
@@ -592,6 +597,9 @@ pub(crate) unsafe fn open_slots(
     // program the Secret's bytes.
     let exposes = |fd: &OwnedFd, path: &Path| {
         use std::os::fd::AsRawFd;
+        if let Some(boundary) = &boundary {
+            boundary.directory(fd, false)?;
+        }
         match directory_grant::exposed_secret(fd.as_raw_fd(), &secret_sources) {
             Ok(None) => Ok(()),
             Ok(Some(secret)) => Err(StartupError::DirSecretOverlap(
@@ -658,6 +666,9 @@ pub(crate) unsafe fn open_slots(
                         .map_err(|error| directory_error(&path, error))?
                 }
                 Directory::Missing { parent, names } => {
+                    if let Some(boundary) = &boundary {
+                        boundary.directory(&parent, true)?;
+                    }
                     let handle = os
                         .adopt(parent)
                         .map_err(|error| directory_error(&path, error))?;

@@ -2789,7 +2789,8 @@ grant set beneath it:
   A child then names an assembled image by hash. Registering a child needs no compile,
   no install child and no launcher request.
 - **The executor is decided once.** Executor selection ("The launcher") runs on the
-  template's launch plan at approval. The line states the result: `(packed)` or
+  template's verified launch plan at admission. The launcher sends its selection with the
+  grant summary and uses the same selection for assembly. The line states the result: `(packed)` or
   `(dedicated: reaches Secret)`, naming the grant that selects a dedicated process. A
   packed class gives children with no process and no listener of their own.
 - **No nesting.** A template that itself declares a `Places` parameter is refused at
@@ -3466,12 +3467,15 @@ finishes its admitted exchanges and closes each connection at the exchange
 boundary. Withdrawal also releases a listener whose Place has yet to publish routes.
 
 **Serving executor.** The launcher resolves the admitted recipe named by the selected
-assembly. A Place runs in a dedicated OS process if it reaches Foreign or Exec,
-requires independent hard-kill, requires a raw TCP or UDP listener outside the
-Front's protocols, or declares a need for confidentiality from its co-tenants.
-The launcher also selects a dedicated process when the recipe grants `Exec` or a
-secret-bearing capability, including Secret, Cred or a TLS private key.
-Other Places may share a pack host across owners when their policy bits permit it.
+assembly. The driver's [serving-executor rule](../../crates/hirsel-core-driver/src/place_image.rs)
+over the verified Serve entry and its launch plan selects the artifact. Admission reports that decision to the deploy preview, including
+the reason for a dedicated process. A recorded execution uses a dedicated process.
+A packed Place uses the Front for TCP listening and holds only per-execution grants.
+For every group, admission refuses a directory grant exposing launcher state or the
+operator listener, and a Unix grant naming a private state endpoint or that listener.
+Relative paths resolve in the assigned work directory. Startup checks the opened
+directory and Unix operations check the pinned endpoint, including aliases. The group
+retains its own work directory, Store and staged asset grants.
 The host must admit the serving module's complete import table under
 [PACK-7](packing.md#pack-7-the-import-mask). The launcher supplies the release and
 its recipe under the group's approved grants. The endpoint starts the package's
@@ -3597,7 +3601,7 @@ read it from the same serving record. Fleet's claim protocol is specified in
      requests wait only until the verifier takes that frame.
   3. `Admitted(attempt, root, summary, display)` reports the verified root, its root
      limit beside the approved OLD recipe's, the grant diff against OLD's recipe,
-     the recipe's target and place allowance, the gate's `Green(tree, H, toolchain)` when
+     the dedicated executor reason (absent for a packed release), the recipe's target and place allowance, the gate's `Green(tree, H, toolchain)` when
      the admission ran it, and the approval text (foreign archives and `Exec` profiles).
      The host records the green verdict in D's row and decides the approvals from it. OLD and NEW serve side by
      side through the cutover, so the two root limits together must fit the group's
