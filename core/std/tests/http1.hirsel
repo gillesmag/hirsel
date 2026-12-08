@@ -1,6 +1,37 @@
 // httparse a0fa552e and Go ebe2feefc400, ported from 64d4d617.
 // These laws parse request heads only. Go's body, URL and transfer-framing
 // checks belonged to the deleted HTTP adapter, not httparse's head parser.
+// expect: run explicit_event_stream_acceptance() = true
+fn explicit_event_stream_acceptance() -> bool {
+    let cases: Inline[
+        (Bytes, bool),
+        16,
+    ] = [
+        (b"text/event-stream", true),
+        (b" \tTEXT/Event-Stream \t; Q=0.001 \t", true),
+        (b"text/event-stream;q=1.000", true),
+        (b"text/event-stream;q=0", false),
+        (b"text/event-stream ;q=0", false),
+        (b"text/event-stream;q=0.000", false),
+        (b"text/event-stream;q=1.001", false),
+        (b"text/event-stream;q=0.1234", false),
+        (b"text/event-stream;q=\"1\"", false),
+        (b"text/event-stream;q=0;q=1", false),
+        (b"text/event-stream; charset=utf-8; q=1", false),
+        (b"text/plain;note=\"x, text/event-stream, y\\\"z\"", false),
+        (b"text/plain;note=\"x,y\", text/event-stream;q=0.5", true),
+        (b"text/event-stream;q=bogus, text/event-stream;q=1", true),
+        (b"application/json, text/*, */*", false),
+        (b"", false),
+    ]
+    for (field, offered) in cases {
+        if http1.accepts_event_stream(field) != offered {
+            return false
+        }
+    }
+    true
+}
+
 fn same_head(a: http1.Head, b: http1.Head) -> bool {
     if a.method != b.method
         || a.target != b.target

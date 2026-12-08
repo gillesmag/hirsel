@@ -1375,8 +1375,12 @@ identity returns the saved reply under B-7.
 
 ### B-9: SSE as a subscription sink
 
-A GET on a Subscribe binding with `Accept: text/event-stream` joins the publisher as its own
-subscription session. It waits for the subscription's first complete group, including an
+A GET on a Subscribe binding joins the publisher as its own subscription session only if
+at least one `Accept` field contains an explicit `text/event-stream` range with absent or
+valid positive `q` and no unmatched media parameters. A missing field, wildcards alone,
+a zero weight, or an invalid range do not request a subscription. Without a qualifying
+range, a Subscribe binding (or an explicit managed subscribe) returns 406.
+A subscription waits for its first complete group, including an
 empty result, before writing the head. The group receives reader-funded frames and holds
 the session budget. An earlier `Ended` gives B-7's ordinary response. An oversize initial
 result (`Refused(Budget(Room))`) gives 503 with

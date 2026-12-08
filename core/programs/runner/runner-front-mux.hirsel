@@ -388,9 +388,7 @@ fn front_mux_req_field(mut acc: MuxReqAccum, nm: Bytes, val: Bytes) -> Result[()
     } else if nm == b"content-length" {
         acc.has_content_length = true
     } else if nm == b"accept" {
-        if std.http1.contains(val, b"text/event-stream") {
-            acc.accept_events = true
-        }
+        acc.accept_events = acc.accept_events || std.http1.accepts_event_stream(val)
     } else if nm == b"accept-encoding" {
         std.http1.accept_encoding(mut acc.weights, val)
     } else if nm == b"traceparent" {

@@ -1008,7 +1008,7 @@ fn http_generated_subscription(
 fn http_accepts_events(req: std.http.Request) -> bool {
     let mut index = 0u64
     while let Some(field) = std.http.field_at(req, b"accept", index) {
-        if std.http1.contains(field, b"text/event-stream") {
+        if std.http1.accepts_event_stream(field) {
             return true
         }
         index += 1u64

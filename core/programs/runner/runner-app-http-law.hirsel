@@ -659,7 +659,7 @@ fn app_http_attenuates_managed_handlers(
     if denied.status != 403u16 {
         fail("the route forwarded a call outside its entry list")
     }
-    let mut events = sse_law_dial(n, c, addr, "/managed-events", false)
+    let mut events = sse_law_dial_accept(n, c, addr, "/managed-events", b"text/event-stream;q=0.5")
     result.unwrap(std.http_client.finish_request(mut events, 65536u64))
     let initial = sse_law_event(mut events)
     if initial != sse_law_vector(B9_EMPTY, 1u64) {
@@ -689,7 +689,7 @@ fn app_http_attenuates_managed_handlers(
         n,
         c,
         addr,
-        b"GET /managed-read HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nConnection: close\r\n\r\n",
+        b"GET /managed-read HTTP/1.1\r\nHost: a\r\nAuthorization: token\r\nAccept: text/event-stream ;q=0\r\nAccept: */*\r\nConnection: close\r\n\r\n",
     )
     if read.status != 200u16 || !std.http1.contains(read.body, b"\"present\":true") {
         fail("the managed one-shot read did not see the call's committed rows")

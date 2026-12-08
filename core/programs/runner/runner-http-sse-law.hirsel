@@ -651,21 +651,7 @@ fn sse_law_dial_from(
             std.http_client.Header(name: "Last-Event-ID", value: Public(std.http.copy_bytes(id))),
         )
     }
-    let req = std.http_client.Request(
-        method: "GET",
-        target: clone(path),
-        headers: take headers,
-        body: Fixed(0u64),
-    )
-    result
-        .unwrap(std.http_client.dial(
-        n,
-        addr,
-        "a",
-        c,
-        req,
-        std.clock.deadline_after_ms(host.mono_ns(c), 4000u64),
-    ))
+    sse_law_dial_headers(n, c, addr, path, take headers)
 }
 
 fn sse_law_event(mut client: std.http_client.Connection) -> Bytes waits {
@@ -889,7 +875,13 @@ fn test_l16(c: Clock, r: Random, tasks: Tasks, n: Net) -> Result[(), ()] waits {
         take _server_owner,
     ) = sse_law_start(pub_in, n, c, r, tasks, 65536u64)
     sse_law_check_overrides(n, c, address)
-    let mut first = sse_law_dial(n, c, address, "/events", false)
+    let mut refused = sse_law_dial_accept(n, c, address, "/events", b"text/*;q=1")
+    result.unwrap(std.http_client.finish_request(mut refused, 65536u64))
+    if std.http_client.status(std.http_client.head(refused)) != 406u16 {
+        fail("a zero-weight explicit range and a wildcard must not open a subscription")
+    }
+    std.http_client.close(take refused)
+    let mut first = sse_law_dial_accept(n, c, address, "/events", b"text/event-stream;q=0.5")
     result.unwrap(std.http_client.finish_request(mut first, 65536u64))
     if std.http_client.status(std.http_client.head(first)) != 200u16 {
         fail("L16 expected SSE head")

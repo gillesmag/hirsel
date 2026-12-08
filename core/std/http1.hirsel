@@ -674,6 +674,54 @@ fn weight(parameter: Bytes) -> Option[u16] noalloc {
     Some(value)
 }
 
+/// Whether one Accept field explicitly accepts the parameterless text/event-stream
+/// representation. A range needs no weight or a valid positive q; wildcards
+/// and ranges with unmatched parameters do not qualify. O(n), no allocation.
+pub fn accepts_event_stream(raw: Bytes) -> bool noalloc {
+    let n = list.len(raw)
+    let mut from = 0u64
+    while from < n {
+        let mut end = from
+        let mut semicolon: Option[u64] = None
+        let mut quoted = false
+        while end < n {
+            let c = raw[end]
+            if quoted && c == b'\\' {
+                // A quoted-pair shields the next byte, if present.
+                end += 1u64
+                if end == n {
+                    break
+                }
+            } else if c == b'"' {
+                quoted = !quoted
+            } else if !quoted {
+                if c == b',' {
+                    break
+                }
+                if c == b';' && option.is_none(semicolon) {
+                    semicolon = Some(end)
+                }
+            }
+            end += 1u64
+        }
+        let media_end = option.unwrap_or(semicolon, end)
+        let media = trim_ows(list.slice(raw, from, media_end))
+        if equal_ascii(media, string.as_bytes("text/event-stream")) {
+            // The offered media type has no parameters. A sole weight is allowed;
+            // any additional parameter (including a second q) invalidates this range.
+            if media_end == end {
+                return true
+            }
+            let q = option.unwrap_or(weight(list.slice(raw, media_end + 1u64, end)), 0u16)
+            if q > 0u16 {
+                return true
+            }
+        }
+        from = end + 1u64
+    }
+    false
+}
+
 fn higher(current: Option[u16], proposed: u16) -> Option[u16] noalloc {
     match current {
         Some(existing) => Some(order.max(existing, proposed)),

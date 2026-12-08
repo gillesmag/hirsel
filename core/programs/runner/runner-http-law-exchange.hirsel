@@ -81,3 +81,73 @@ fn http_law_answer(take read_half: ReadHalf, until: Until) -> HttpLawReply waits
         served,
     )
 }
+
+fn sse_law_dial_accept(
+    n: Net,
+    c: Clock,
+    addr: Addr,
+    path: String,
+    second: Bytes,
+) -> std.http_client.Connection waits {
+    let headers: List[
+        std.http_client.Header,
+    ] = [
+        std.http_client.Header(name: "Authorization", value: Public(b"token")),
+        std.http_client.Header(name: "Accept", value: Public(b"text/event-stream ;q=0")),
+        std.http_client.Header(name: "Accept", value: Public(std.http.copy_bytes(second))),
+    ]
+    sse_law_dial_headers(n, c, addr, path, take headers)
+}
+
+fn sse_law_dial_headers(
+    n: Net,
+    c: Clock,
+    addr: Addr,
+    path: String,
+    take headers: List[std.http_client.Header],
+) -> std.http_client.Connection waits {
+    let req = std.http_client.Request(
+        method: "GET",
+        target: clone(path),
+        headers: take headers,
+        body: Fixed(0u64),
+    )
+    result
+        .unwrap(std.http_client.dial(
+        n,
+        addr,
+        "a",
+        c,
+        req,
+        std.clock.deadline_after_ms(host.mono_ns(c), 4000u64),
+    ))
+}
+
+@test
+fn sse_accept_sets_only_the_default_mux_priority() -> Result[(), u16] {
+    let cases: Inline[
+        (Bytes, Option[Bytes], u8, bool),
+        3,
+    ] = [
+        (b"text/*", None, 3u8, false),
+        (b"text/event-stream;q=0.5", None, 3u8, true),
+        (b"text/event-stream;q=0.5", Some(b"u=6, i=?0"), 6u8, false),
+    ]
+    for (second, priority, urgency, incremental) in cases {
+        let mut acc = front_mux_req_accum(Some(b"a"))
+        front_mux_req_field(mut acc, b"accept", b"text/event-stream ;q=0")?
+        front_mux_req_field(mut acc, b"accept", second)?
+        if let Some(header) = priority {
+            front_mux_req_field(mut acc, b"priority", header)?
+        }
+        let parsed = front_mux_req_finish(take acc, b"GET", b"/events", true)?
+        let applied = front_route_priority(
+            parsed.method,
+            parsed.path,
+            parsed.accept_events,
+            parsed.priority_header,
+        )
+        assert(applied.urgency == urgency && applied.incremental == incremental)
+    }
+    Ok(())
+}

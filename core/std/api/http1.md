@@ -47,6 +47,13 @@ policies are intentionally excluded. Response coverage includes the upstream
 
 `decode_body` advances the decoder used by `http.decode` through a body fragment.
 
+`accepts_event_stream` checks one Accept field for explicit `text/event-stream`,
+ignoring ASCII case and optional whitespace around the range and weight. A
+range qualifies only with no parameters other than an optional valid, positive
+`q` weight. Quoted parameter values do not split the list at internal commas.
+Wildcards never qualify. With repeated Accept fields, any qualifying field is
+sufficient. The scan allocates nothing.
+
 `encoding_weights` starts with all content codings absent. Call
 `accept_encoding` with each Accept-Encoding field to collect the highest
 valid weight for gzip, Brotli, identity and the wildcard. Weights are in
